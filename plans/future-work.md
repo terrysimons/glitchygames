@@ -258,28 +258,24 @@ local branches are deleted. The decisions made on the way, for the record:
     reproduced; `CONTROLLERTOUCHPADUP` by reading).
   - A key pressed and let go during a demo or instant replay reaches the live game as a lone release at
     its end (reproduced): the playback scope drops the press and holds the release.
-- **Key repeat on a pause screen or dialog leaves the game's key held** (found 2026-12-16, reproduced): a
-  takeover takes the repeat of a key the game held for a press of its own, so it never keeps the
-  release, and the game walks on after the resume. It needs `pygame.key.set_repeat` on, which a focused
-  text input turns on. A strict xfail in `tests/scenes/builtin_scenes/test_pause_screen.py`:
-  `test_a_key_that_repeats_on_the_pause_screen_is_not_held_after`.
-  - The better design, as its own item: one record in the scene manager of who was given each press that
-    is still down (nobody, a takeover or a scene), in place of `PressesAroundTransitions` and the
-    takeover's own set. A repeat never lowers the holder (a scene over a takeover over nobody), and
-    `keep_input_for_scene_behind` keeps every release but one whose press only a takeover was given.
-    Tried 2026-12-16: it fixes this fault.
-  - It would also stop a lone release: pressed on one pause screen and let go on the next one, a button's
-    release is kept for the game, which never had the press. The random ride test models that fault, so
-    its 19 saved seeds fail until `RandomButtonPlayer._let_go` changes.
-  - 32 `pushed-during` cases of `TestEveryHandBackEndsInTheDevicesRealState` fail with it. They send a
-    press, a release and a press of a key or button the game already holds, and expect the first press and
-    the release to be the takeover's, so the game still holds it. They would have to say: for a key, the
-    first press is a repeat, and the release lets the game's key go; a mouse, joystick or controller button
-    is not down before the takeover, as no device presses one twice. The owner decides.
-- **A key that repeats in a ride ends a demo early** (found 2026-12-16 in review, reproduced; new with the
-  fix above): held since before the scene the playback starts at, it repeats in a ride that scene
-  starts. The playback does not know it was held, so it drops the release the live scene got, and
-  diverges. The scene's start would have to hold the keys held then too.
+- ~~**Key repeat on a pause screen or dialog leaves the game's key held**~~ Fixed 2026-12-16: one record
+  in the scene manager of who was given each press that is down
+  (bugs/2026-12-16-key-repeat-on-a-pause-screen-leaves-the-games-key-held.md).
+- ~~**A key held since before a demo's scene, which repeats in a ride or on a pause screen, ends the demo
+  early**~~ Fixed 2026-12-16: the playback counts what the recording's polled input says was down as a
+  scene's (the bug record above). A recording from before key codes were recorded plays as it did.
+- **A key held since a pause screen ends a demo early** (found 2026-12-16, reproduced, a strict xfail:
+  `test_one_pressed_on_a_pause_screen_left_for_the_scene_is_let_go_unseen` in
+  `tests/replay/test_instant_replay.py`): pressed on a pause screen that is left for a new scene, and let go on a
+  pause screen over that scene. The live scene rightly gets no release. A demo or instant replay that starts at
+  it doesn't know the press was a takeover's, gives it the release and ends as diverged. The live game goes on
+  untouched. Rare: the shared pause screen only resumes or quits.
+  - The fix would be a field in the scene's start, written only when needed, as `presses_dropped_before`
+    is: the controls down then that only a takeover was given. An engine from before it refuses those
+    starts only, but the key that leaves the pause screen is often still down then, so a game with such a choice
+    would write it often. The owner decides.
+  - Not the way without a field (count a takeover's keys as the scene's when a new scene begins): it
+    brings the lone release back to the live game.
 - **A pause screen over a pause screen never resumes the game** (found 2026-12-16, reproduced, a strict
   xfail): bugs/2026-12-16-a-pause-screen-over-a-pause-screen-never-resumes-the-game.md.
 - ~~**A run stopped in mid-transition leaves its held stick, trigger and hat motion for the next run
@@ -1158,6 +1154,16 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
   cursor and the click still use unshaped measurements for it; per-character places need the
   helper to report them. A glyph that overhangs its advance (a `j`'s hook) sticks one pixel out of
   its highlight.
+- **Multi-line text box: wrapping leftovers** (2026-12-16, from the review of
+  bugs/2026-12-16-multi-line-text-box-loses-a-newline-after-a-dropped-space.md; not approved yet;
+  all in `src/glitchygames/ui/text_widgets.py`, `MultiLineTextBox`):
+  - A typed line loses its indent once it wraps: `'    indented text that wraps'` is drawn as
+    `indented text` and `that wraps`, while a line that fits keeps it.
+  - Changing the box's width or font does not wrap its text again until the text changes.
+  - `tests/ui/test_widgets.py`'s `test_map_cursor_pos_stops_at_the_end_of_a_shorter_wrapped_text`
+    sets `_text` by hand to a state no wrap makes, and is the only reason for the `min(...)` in
+    `_map_cursor_pos_to_wrapped_text`: the record is always as long as the drawn text. Retire the
+    two together (changing the test is the owner's call).
 - **Tell the player when a save may not survive a reload in the browser** (2026-12-13, from
   bugs/2026-12-13-browser-failed-file-open-is-silent.md). `browser/browser_storage.py` `flush()`
   now logs a write-back IndexedDB refuses (a warning on `game.browser`), but the player is not
@@ -1258,6 +1264,21 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
   cycle: whether `/health` counts as activity (a connected but idle game would then never let a
   model sleep), and what it returns while a model sleeps (a 503 would read as "gone" to the
   watcher, which cancels a pending wait; the next poll arms it again).
+
+- **The AI service keeps the model working for a client that has left** (found 2026-12-16;
+  bugs/2026-12-16-the-ai-service-keeps-working-for-a-client-that-left.md): a request that is not
+  streamed (Bitmappy's) is held until the model answers, up to 900 s. Watch for the client's
+  disconnect while the model works, and drop the request to it.
+
+- **Four hand-run tools leave their child running when they are killed** (found 2026-12-16, the sweep
+  of bugs/2026-12-15-a-killed-bitmappy-leaves-its-ai-worker-running.md; read, not run). Each stops it in
+  a `finally`, which SIGKILL skips, and so does SIGTERM, which none of them handles. Most impactful
+  first: the clone of `scripts/mirror_measurements/live_stream_cost.py` (replays for ever at full
+  speed), the llama-server of `scripts/ai_model_comparison.py` (keeps a model loaded; `ai_behaviour`
+  uses it too), Chrome in `scripts/measure_browser_frames.py`, and the model server of
+  `ansible/roles/ai_service/files/smoke_test.py`. `process.end_with_the_parent` serves only a
+  `multiprocessing` child: these start other programs, so each needs SIGTERM turned into an exit, and
+  the clone, which is ours, could watch its parent as well.
 
 - **Keep the game, the mirror and the AI apart on macOS too** (the owner, 2026-11-18), as
   plans/lucid-circuit-linux.md 6.2 does on Linux (game on the fastest core, mirror on the next, the

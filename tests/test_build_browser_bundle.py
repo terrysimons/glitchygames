@@ -1498,6 +1498,10 @@ BROWSER_UNREACHED_STARTS: Final[dict[str, UnreachedStart]] = {
     'glitchygames.process:_run_owned_child': UnreachedStart(
         calls=('subprocess.Popen',), gate='the launcher itself: its callers are listed here'
     ),
+    'glitchygames.process:end_with_the_parent': UnreachedStart(
+        calls=('threading.Thread',),
+        gate='raises NotAChildProcessError first: a page has no multiprocessing parent',
+    ),
     'glitchygames.process:start_command': UnreachedStart(
         calls=('subprocess.Popen',), gate='the launcher itself: its callers are listed here'
     ),
@@ -1959,6 +1963,11 @@ class TestBrowserCodePaths:
                 'import multiprocessing\nmultiprocessing.Process().start()\n',
                 'multiprocessing.Process',
             ),
+            (
+                'import multiprocessing\nmultiprocessing.get_context("spawn").Process().start()\n',
+                'multiprocessing.get_context',
+            ),
+            ('import multiprocessing\nmultiprocessing.Manager()\n', 'multiprocessing.Manager'),
             ('import os\nos.execv("a", [])\n', 'os.execv'),
             ('import asyncio\nasyncio.to_thread(print)\n', 'asyncio.to_thread'),
             (
@@ -2344,8 +2353,13 @@ BROWSER_STARTER_CALLS: Final[dict[str, str]] = {
     # _thread.start_joinable_thread, the only row that reaches it: threading binds its own alias
     # at import, so Thread.start never goes through the patched _thread attribute
     '_thread.start_joinable_thread': '_thread.start_joinable_thread(print)',
-    # BaseProcess.start: the only row that reaches it (Pool and ProcessPoolExecutor stop earlier)
+    # BaseProcess.start: the only rows that reach it (Pool and ProcessPoolExecutor stop earlier;
+    # get_context and Manager measured on macOS, 2026-12-16, with and without _posixsubprocess)
     'multiprocessing.Process': 'multiprocessing.Process(target=print).start()',
+    'multiprocessing.get_context': (
+        "multiprocessing.get_context('spawn').Process(target=print).start()"
+    ),
+    'multiprocessing.Manager': 'multiprocessing.Manager()',
     # multiprocessing.util.spawnv_passfds, the only rows that reach it: the first lock's SemLock
     # takes its POSIX branch under the faked platform and launches the resource tracker before any
     # worker, on every host (a host without _posixsubprocess, win32, included); with that refusal

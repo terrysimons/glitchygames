@@ -7,10 +7,16 @@ why that counts as a live run). Sprites are real AnimatedSprites loaded from TOM
 temporary file the manager writes goes to the test's tmp_path.
 """
 
+import contextlib
 import json
 import logging
 import os
 import queue
+import re
+import select
+import signal
+import socket
+import struct
 import sys
 import tempfile
 import textwrap
@@ -18,11 +24,17 @@ import tomllib
 from collections import deque
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, override
+from typing import IO, TYPE_CHECKING, override
 
 import pygame
 import pytest
 from src.apps.bitmappy.tests.ai_run_support import WINDOWED_ARGUMENTS, make_engine
+from src.apps.bitmappy.tests.ai_worker_stand_ins import (
+    ASKED,
+    END,
+    REPORT,
+    SERVICE_PORT_ENVIRONMENT_VARIABLE,
+)
 from src.apps.bitmappy.tests.training_library_support import use_training_library
 
 import bitmappy
@@ -61,10 +73,11 @@ from glitchygames.sprites.animated import AnimatedSprite
 from glitchygames.sprites.constants import DEFAULT_FILE_FORMAT
 from glitchygames.sprites.sprite_text import sprite_from_text, sprite_to_text
 from glitchygames.sprites.sprite_toml import CURRENT_SPRITE_FORMAT_VERSION, sprite_header_text
-from tests.wait_for_work import wait_for_exit, wait_until
+from tests.wait_for_work import WAIT_SECONDS, wait_for_exit, wait_until
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    import subprocess
+    from collections.abc import Callable, Generator, Sequence
 
     from bitmappy.protocols import AICanvas
     from glitchygames.events import HashableEvent
@@ -3097,6 +3110,22 @@ def ask_and_quit(
     )
 
 
+def child_environment() -> dict[str, str]:
+    """Return a child run's environment: the dummy drivers, and the AI service nowhere.
+
+    Returns:
+        The whole environment.
+
+    """
+    return {
+        **os.environ,
+        'PYGAME_HIDE_SUPPORT_PROMPT': '1',
+        'SDL_VIDEODRIVER': 'dummy',
+        'SDL_AUDIODRIVER': 'dummy',
+        ai_link.INSTALL_ROOT_ENVIRONMENT_VARIABLE: NOWHERE,
+    }
+
+
 def run_in_a_child(
     *, program: str, argument: object, timeout_seconds: float = CHILD_TIMEOUT_SECONDS
 ) -> tuple[int, dict]:
@@ -3113,13 +3142,6 @@ def run_in_a_child(
         Its exit code, and the JSON its last line of output is.
 
     """
-    environment = {
-        **os.environ,
-        'PYGAME_HIDE_SUPPORT_PROMPT': '1',
-        'SDL_VIDEODRIVER': 'dummy',
-        'SDL_AUDIODRIVER': 'dummy',
-        ai_link.INSTALL_ROOT_ENVIRONMENT_VARIABLE: NOWHERE,
-    }
     with (
         tempfile.TemporaryDirectory() as argument_folder,
         tempfile.TemporaryFile(mode='w+', encoding='utf-8', errors='replace') as output_file,
@@ -3132,7 +3154,7 @@ def run_in_a_child(
         assert sum(2 * len(part) + 3 for part in command) < WINDOWS_COMMAND_LINE_CHARACTERS
         child = start_command(
             command=command,
-            environment=environment,
+            environment=child_environment(),
             output=output_file,
             errors=ErrorOutput.TO_FILE,
             # The root, which the child's workers import these tests' stand-ins from
@@ -3188,6 +3210,370 @@ def nothing_started(*, reason: str) -> dict[str, object]:
         'shown': off_message(reason=reason),
         'children_after_cleanup': 0,
     }
+
+
+# A live run with the real worker, whose AI service is the test. Told to by the test, it ends with
+# no cleanup at all, as a killed editor does, or reads every answer and quits
+WATCHED_WORKER_PROGRAM = textwrap.dedent("""
+    import json
+    import multiprocessing
+    import os
+    import sys
+    from types import SimpleNamespace
+
+    arguments = json.loads(sys.argv[1])
+    sys.argv = ['bitmappy', '--no-unhandled-events', *arguments['command_line']]
+
+    if __name__ == '__main__':
+        from bitmappy import ai_manager
+        from bitmappy.editor import BitmapEditorScene
+        from glitchygames.engine import GameEngine
+        from src.apps.bitmappy.tests import ai_worker_stand_ins
+
+        ai_worker_stand_ins.log_where_it_hangs()
+        # Before its worker starts: the test takes the editor's connection first
+        test = ai_worker_stand_ins.connect_to_the_test()
+        multiprocessing.set_start_method('spawn')
+        ai_manager.run_ai_worker_process = (
+            ai_worker_stand_ins.run_with_the_test_as_its_service
+            if arguments['worker_connects']
+            else ai_worker_stand_ins.never_connect
+        )
+        # The worker ends by itself at a quit, however slow the machine
+        ai_manager.AI_WORKER_JOIN_TIMEOUT_SECONDS = 60.0
+        GameEngine(game=BitmapEditorScene)
+        editor = SimpleNamespace(canvas=None, debug_text=SimpleNamespace(text=''), all_sprites=[])
+        manager = ai_manager.AIManager(editor)
+        manager.setup()
+        worker = manager.ai_process
+        responses = manager.ai_response_queue
+        for _ in range(arguments['requests']):
+            manager.on_text_submit_event('a ball')
+        ai_worker_stand_ins.wait_to_be_told_to_end(lines=test, worker=worker)
+        if arguments['quits']:
+            answers = [
+                len(responses.get(timeout=60)[1].content) for _ in range(arguments['requests'])
+            ]
+            manager.cleanup()
+            print(json.dumps({'answers': answers, 'worker_exit_code': worker.exitcode}))
+        else:
+            if arguments['leaves_an_answer_unread']:
+                responses._reader.poll(None)
+            os._exit(arguments['exit_code'])
+""")
+# What the program above exits with when it ends with no cleanup: no other end gives it (1 is an
+# exception, and 3 is ``abort`` on Windows)
+ENDED_WITHOUT_CLEANUP = 97
+# How long a failing test waits for the editor to say how its worker is: it may still be starting
+REPORT_SECONDS = 30.0
+
+
+class WatchedEditor:
+    """The process that starts a watched worker, and the test's connection to it."""
+
+    def __init__(self, *, process: subprocess.Popen[str], connection: socket.socket) -> None:
+        """Take the editor's connection."""
+        connection.settimeout(REPORT_SECONDS)
+        self.process = process
+        self.connection = connection
+        self.lines = connection.makefile('r', encoding='utf-8', newline='\n')
+        # Not ``process.pid`` on Windows: that is the virtual environment's launcher
+        self.pid = int(self.lines.readline())
+
+    def tell_to_end(self) -> None:
+        """Send the line ``WATCHED_WORKER_PROGRAM`` waits for before it ends."""
+        self.connection.sendall(f'{END}\n'.encode())
+
+    def describe(self) -> str:
+        """Say whether it and its worker run, for a failure message.
+
+        Returns:
+            The description.
+
+        """
+        exit_code = self.process.poll()
+        if exit_code is not None:
+            return f'the editor, process {self.pid}, ended with {exit_code}'
+        try:
+            self.connection.sendall(f'{REPORT}\n'.encode())
+            report = self.lines.readline().strip() or 'nothing: it closed the connection'
+        except OSError as error:
+            report = f'nothing ({error!r})'
+        return f'the editor, process {self.pid}, runs, and asked about its worker says {report}'
+
+    def close(self) -> None:
+        """Close the connection."""
+        with self.connection, self.lines:
+            pass
+
+
+class WatchedWorker:
+    """The test's end of a real worker's connection: its AI service, and how its end is seen."""
+
+    def __init__(self, *, connection: socket.socket) -> None:
+        """Take the worker's connection, and read which process it is."""
+        connection.settimeout(WAIT_SECONDS)
+        self.connection = connection
+        self.lines = connection.makefile('r', encoding='utf-8', newline='\n')
+        self.pid = int(self.lines.readline())
+        self.has_ended = False
+
+    def wait_for_a_request(self) -> None:
+        """Wait until the worker starts on a request: it is then busy until it is answered."""
+        assert self.lines.readline() == f'{ASKED}\n'
+
+    def answer(self, *, characters: int) -> None:
+        """Answer the request it is waiting on."""
+        self.connection.sendall(f'{characters}\n'.encode())
+
+    def wait_for_its_end(self) -> None:
+        """Wait for the process to end: the system then closes its connection."""
+        try:
+            remaining = self.lines.read()
+        except TimeoutError:
+            pytest.fail(f'hung: the worker did not end within {WAIT_SECONDS} s', pytrace=False)
+        except ConnectionError:
+            # How Windows may close it
+            remaining = ''
+        self.has_ended = True
+        assert not remaining
+
+    def stop(self) -> None:
+        """End it if it still runs, and close the connection, whatever happened to the worker.
+
+        Its end is looked for first, as a test that failed early has not waited for it, and the
+        system may have given its process id to another process since. It may still end between
+        the look and the signal, which is then no error: a failing test's own error must show.
+        """
+        with self.connection, self.lines:
+            if not self.has_ended and not self._connection_has_ended():
+                # Windows has more than one error for a process that has gone
+                with contextlib.suppress(OSError):
+                    os.kill(self.pid, signal.SIGTERM)
+
+    def _connection_has_ended(self) -> bool:
+        """Look, without waiting, whether the worker's end of the connection is closed.
+
+        Returns:
+            True when it is; False while the worker holds it open.
+
+        """
+        self.connection.settimeout(0)
+        try:
+            while self.connection.recv(1024):
+                # Lines the test did not read
+                pass
+        except BlockingIOError:
+            return False
+        except ConnectionError:
+            # How Windows may close it
+            pass
+        return True
+
+
+def accept_from(
+    *,
+    listener: socket.socket,
+    process: subprocess.Popen[str],
+    who: str,
+    describe: Callable[[], str],
+    seconds: float,
+) -> socket.socket:
+    """Take the next connection, or fail with what runs instead; the log follows it.
+
+    Args:
+        listener: Where it connects.
+        process: The editor: once it has ended, nothing will connect.
+        who: Who connects, for the failure message.
+        describe: Says what runs, for the failure message.
+        seconds: The hang backstop.
+
+    Returns:
+        The connection.
+
+    """
+
+    def is_connecting() -> bool:
+        return bool(select.select([listener], [], [], 0)[0])
+
+    wait_until(
+        lambda: process.poll() is not None or is_connecting(),
+        what=lambda: f'{who} connecting ({describe()})',
+        seconds=seconds,
+    )
+    # Looked at again: an editor that has ended may have connected first
+    if not is_connecting():
+        pytest.fail(f'{who} never connected: {describe()}')
+    connection, _address = listener.accept()
+    return connection
+
+
+@contextlib.contextmanager
+def editor_with_a_watched_worker(
+    *,
+    requests: int,
+    quits: bool = False,
+    leaves_an_answer_unread: bool = False,
+    worker_connects: bool = True,
+    worker_seconds: float = WAIT_SECONDS,
+) -> Generator[tuple[WatchedEditor, WatchedWorker]]:
+    """Start a live run in a process of its own with a real worker, and stop both afterwards.
+
+    Args:
+        requests: How many requests it makes.
+        quits: Told to end, it reads an answer to each and quits; False ends it with ``os._exit``.
+        leaves_an_answer_unread: It ends only once the worker is writing an answer.
+        worker_connects: False starts a worker that does nothing, for the failure it gives.
+        worker_seconds: The hang backstop for the worker connecting.
+
+    Yields:
+        The running editor, and its worker.
+
+    """
+    with (
+        socket.create_server(('127.0.0.1', 0)) as listener,
+        tempfile.TemporaryFile(mode='w+', encoding='utf-8', errors='replace') as error_file,
+    ):
+        arguments = {
+            'command_line': WINDOWED_ARGUMENTS,
+            'requests': requests,
+            'quits': quits,
+            'leaves_an_answer_unread': leaves_an_answer_unread,
+            'worker_connects': worker_connects,
+            'exit_code': ENDED_WITHOUT_CLEANUP,
+        }
+        process = start_command(
+            command=[sys.executable, '-c', WATCHED_WORKER_PROGRAM, json.dumps(arguments)],
+            environment={
+                **child_environment(),
+                SERVICE_PORT_ENVIRONMENT_VARIABLE: str(listener.getsockname()[1]),
+            },
+            output=None,
+            errors=ErrorOutput.TO_FILE,
+            options=StartOptions(error_file=error_file, working_directory=REPOSITORY_ROOT),
+        )
+        with contextlib.ExitStack() as stops:
+            # Run last to first: the worker, its starter, then the log of both
+            stops.callback(lambda: sys.stderr.write(read_from_the_start(file=error_file)))
+            stops.callback(stop_command, process=process)
+            editor = WatchedEditor(
+                process=process,
+                connection=accept_from(
+                    listener=listener,
+                    process=process,
+                    who='the editor',
+                    describe=lambda: f'its exit status is {process.poll()}',
+                    seconds=WAIT_SECONDS,
+                ),
+            )
+            stops.callback(editor.close)
+            worker = WatchedWorker(
+                connection=accept_from(
+                    listener=listener,
+                    process=process,
+                    who='the worker',
+                    describe=editor.describe,
+                    seconds=worker_seconds,
+                )
+            )
+            stops.callback(worker.stop)
+            yield editor, worker
+
+
+def read_from_the_start(*, file: IO[str]) -> str:
+    """Read a file a child wrote through its descriptor.
+
+    Returns:
+        Its text.
+
+    """
+    file.seek(0)
+    return file.read()
+
+
+class TestAWatchedWorkerThatNeverConnects:
+    """The failure says what ran and shows its log: PR #406's Windows run left only a timeout."""
+
+    def test_one_that_runs_is_named(self):
+        with (
+            pytest.raises(pytest.fail.Exception, match='hung: the worker connecting') as failure,
+            editor_with_a_watched_worker(requests=0, worker_connects=False, worker_seconds=0),
+        ):
+            pytest.fail('the worker connected')
+
+        message = str(failure.value)
+        assert re.search(r'the editor, process \d+, runs', message)
+        assert re.search(r'"worker_pid": \d+, "worker_exit_code": null', message)
+
+    def test_an_editor_that_ended_is_not_waited_for(self, mocker, capsys):
+        mocker.patch.object(
+            sys.modules[__name__], 'WATCHED_WORKER_PROGRAM', "import sys; sys.exit('why')"
+        )
+
+        with (
+            pytest.raises(
+                pytest.fail.Exception, match='the editor never connected: its exit status is 1'
+            ),
+            editor_with_a_watched_worker(requests=0),
+        ):
+            pytest.fail('the editor connected')
+
+        assert capsys.readouterr().err == 'why\n'
+
+
+class TestStoppingAWatchedWorker:
+    """The tests' own cleanup signals only a worker that still runs, and raises nothing."""
+
+    @staticmethod
+    def watched_worker() -> tuple[socket.socket, WatchedWorker]:
+        """Connect a stand-in worker, whose process id is never signaled for real.
+
+        Returns:
+            The worker's end of the connection, and the test's.
+
+        """
+        workers_end, tests_end = socket.socketpair()
+        workers_end.sendall(b'123456789\n')
+        return workers_end, WatchedWorker(connection=tests_end)
+
+    def test_one_that_ended_unnoticed_is_not_signaled(self, mocker):
+        """Its process id may be another process's by now."""
+        kill = mocker.patch.object(os, 'kill')
+        workers_end, worker = self.watched_worker()
+        workers_end.sendall(f'{ASKED}\n'.encode())
+        workers_end.close()
+
+        worker.stop()
+
+        kill.assert_not_called()
+        assert worker.connection.fileno() == -1
+
+    def test_one_that_ends_before_the_signal_is_no_error(self, mocker):
+        kill = mocker.patch.object(os, 'kill', side_effect=ProcessLookupError)
+        workers_end, worker = self.watched_worker()
+        with workers_end:
+            worker.stop()
+
+        kill.assert_called_once_with(123456789, signal.SIGTERM)
+        assert worker.connection.fileno() == -1
+
+    def test_one_whose_connection_is_reset_has_ended(self, mocker):
+        """As Windows may end a killed process's connection."""
+        kill = mocker.patch.object(os, 'kill')
+        with socket.create_server(('127.0.0.1', 0)) as listener:
+            workers_end = socket.create_connection(listener.getsockname())
+            workers_end.sendall(b'123456789\n')
+            connection, _address = listener.accept()
+        worker = WatchedWorker(connection=connection)
+        # Closed with no time to linger, a connection is reset. Windows' structure has shorts
+        linger = struct.pack('hh' if sys.platform == 'win32' else 'ii', 1, 0)
+        workers_end.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, linger)
+        workers_end.close()
+
+        worker.wait_for_its_end()
+        worker.stop()
+
+        kill.assert_not_called()
 
 
 class TestRealWorker:
@@ -3315,6 +3701,59 @@ class TestRealWorker:
         # It ended by itself: stopped, it would have a signal's code
         assert result['worker_exit_code'] == 0
         assert exit_code == ExitCode.SUCCESS
+
+    def test_an_idle_worker_ends_with_an_editor_that_cleans_nothing_up(self):
+        """bugs/2026-12-15-a-killed-bitmappy-leaves-its-ai-worker-running.md."""
+        with editor_with_a_watched_worker(requests=0) as (editor, worker):
+            editor.tell_to_end()
+
+            assert wait_for_exit(child=editor.process) == ENDED_WITHOUT_CLEANUP
+            worker.wait_for_its_end()
+
+    def test_a_busy_worker_ends_with_an_editor_that_cleans_nothing_up(self):
+        """Its request is never answered: waiting on the queue alone would not see the end."""
+        with editor_with_a_watched_worker(requests=1) as (editor, worker):
+            worker.wait_for_a_request()
+            editor.tell_to_end()
+
+            assert wait_for_exit(child=editor.process) == ENDED_WITHOUT_CLEANUP
+            worker.wait_for_its_end()
+
+    def test_a_worker_with_an_unread_answer_ends_with_an_editor_that_cleans_nothing_up(self):
+        """More than its pipe holds: an ordinary exit would wait for it to be read."""
+        with editor_with_a_watched_worker(requests=1, leaves_an_answer_unread=True) as (
+            editor,
+            worker,
+        ):
+            worker.wait_for_a_request()
+            worker.answer(characters=4 * PIPE_BYTES)
+            editor.tell_to_end()
+
+            assert wait_for_exit(child=editor.process) == ENDED_WITHOUT_CLEANUP
+            worker.wait_for_its_end()
+
+    @pytest.mark.skipif(sys.platform == 'win32', reason='SIGSTOP and SIGCONT are POSIX')
+    def test_a_suspended_editor_keeps_its_worker(self):
+        """While it is stopped the worker answers one request and starts the next."""
+        with editor_with_a_watched_worker(requests=2, quits=True) as (editor, worker):
+            worker.wait_for_a_request()
+            os.kill(editor.process.pid, signal.SIGSTOP)
+            try:
+                _pid, status = os.waitpid(editor.process.pid, os.WUNTRACED)
+                assert os.WIFSTOPPED(status)
+                worker.answer(characters=1)
+                worker.wait_for_a_request()
+                worker.answer(characters=2)
+            finally:
+                os.kill(editor.process.pid, signal.SIGCONT)
+            editor.tell_to_end()
+            result = json.loads(required(editor.process.stdout, what="the editor's output").read())
+
+            assert wait_for_exit(child=editor.process) == ExitCode.SUCCESS
+            worker.wait_for_its_end()
+
+        # 0: it ended by itself, at the shutdown message
+        assert result == {'answers': [1, 2], 'worker_exit_code': 0}
 
     @pytest.mark.parametrize(('arguments', 'reason'), OFF_RUNS)
     def test_a_run_it_is_off_in_starts_no_process(self, arguments, reason):

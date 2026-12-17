@@ -657,17 +657,12 @@ class TestAPausedSceneStaysSetUp:
         assert game.calls == ENTERED
         _draw_the_active_scene(isolated_scene_manager)
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason=(
-            'The pause screen takes the repeat for a press of its own '
-            '(plans/future-work.md, "Key repeat on a pause screen or dialog")'
-        ),
-    )
     @pytest.mark.draws_frames
     def test_a_key_that_repeats_on_the_pause_screen_is_not_held_after(self, isolated_scene_manager):
-        """Held before the pause, it repeats and is let go on the pause screen."""
+        """Held before the pause, it repeats and is let go on the pause screen.
+
+        bugs/2026-12-16-key-repeat-on-a-pause-screen-leaves-the-games-key-held.md
+        """
         game = _held_game_paused_between(
             isolated_scene_manager,
             before=_key_right(pygame.KEYDOWN),
@@ -1443,27 +1438,38 @@ PRESS_OF_RELEASE = {
 }
 
 
+def _pressed_control(event: pygame.event.Event) -> tuple[int, object, object]:
+    """Return which key or button a press or release is: the same answer for both."""
+    number = event.dict.get('key', event.dict.get('button'))
+    press_type = PRESS_OF_RELEASE.get(event.type, event.type)
+    return press_type, event.dict.get('instance_id'), number
+
+
 def _without_presses_made_during(
-    during: Sequence[pygame.event.Event],
+    *, before: Sequence[pygame.event.Event], during: Sequence[pygame.event.Event]
 ) -> list[pygame.event.Event]:
     """Return the input made during a takeover that a game that never paused is compared with.
 
     The owner's rule (2026-12-13): a press made during a takeover never reaches the game, nor
-    its release; everything else does.
+    its release; everything else does. A press of what the game already holds is a key's repeat
+    (no device presses a button twice), so the release after it lets the game's own press go. The
+    control may be down again at the end, by a press made during the takeover: the game is not told.
 
     Returns:
         The events, without those presses and their releases.
 
     """
+    held_by_the_game = {_pressed_control(event) for event in before if event.type in PRESS_TYPES}
     pressed: set[tuple[int, object, object]] = set()
     kept: list[pygame.event.Event] = []
     for event in during:
-        number = event.dict.get('key', event.dict.get('button'))
+        control = _pressed_control(event)
         if event.type in PRESS_TYPES:
-            pressed.add((event.type, event.dict.get('instance_id'), number))
+            if control not in held_by_the_game:
+                pressed.add(control)
             continue
         if event.type in RELEASE_TYPES:
-            control = (PRESS_OF_RELEASE[event.type], event.dict.get('instance_id'), number)
+            held_by_the_game.discard(control)
             if control in pressed:
                 pressed.discard(control)
                 continue
@@ -1615,7 +1621,7 @@ def _view_of_a_game_that_never_paused(
 
     """
     game = _start_held_input_game(scene_manager)
-    for event in [*before, *_without_presses_made_during(during)]:
+    for event in [*before, *_without_presses_made_during(before=before, during=during)]:
         step(scene_manager, event)
     return _view(game)
 
@@ -1866,7 +1872,9 @@ class TestEveryRideEndsInTheDevicesRealState:
 
 # Seeds of the random input test: any that fails is added, so a fix can't quietly regress
 SAVED_RIDE_INPUT_SEEDS: tuple[int, ...] = (
-    # A button given to one pause screen and let go on the next one (RandomButtonPlayer._let_go)
+    # Each failed when a button given to one pause screen and let go on the next one was still the
+    # game's. The player repeats keys on the pause screen since, so a seed now plays other input;
+    # with the two records HeldPresses replaced, nine of them still fail
     *(109377419, 251993504, 1493436341, 1204454639, 48828323, 1950102685, 1840237388),
     *(1808147908, 1938522755, 1086594654, 1714469651, 1415853298, 20961673, 586514818),
     *(1749736829, 1326947261, 1121610666, 1702339804, 1440354536),
@@ -1983,10 +1991,7 @@ class RandomButtonPlayer:
         for _event in range(self._chance.randrange(4)):
             index = self._chance.randrange(len(self._buttons))
             press, release = self._buttons[index]
-            # A takeover takes a repeat for a press of its own, so a key repeats only while a game
-            # is active or a ride plays. The strict xfail
-            # test_a_key_that_repeats_on_the_pause_screen_is_not_held_after tells when that ends
-            can_repeat = press.type == pygame.KEYDOWN and (is_riding or not is_paused)
+            can_repeat = press.type == pygame.KEYDOWN
             is_press = index not in self._held or (can_repeat and self._chance.random() < 0.5)
             event = press if is_press else release
             frame_events.append(event)
@@ -2006,16 +2011,22 @@ class RandomButtonPlayer:
         """Note the release.
 
         Returns:
-            True if a game gets it, now or as the pause screen hands back: any scene was given the
-            press but the pause screen it is let go on (one given to an earlier pause screen
-            counts: plans/future-work.md, "A press in one scene let go in the next").
+            True if a game gets it: let go on a pause screen, as that hands back and only if a
+            game was given the press; let go in a game, at once, if any scene was (one given to a
+            pause screen counts: plans/future-work.md, "A press in one scene let go in the next").
 
         """
         given_to = self._held.pop(index)
         self.unseen_release_count += not given_to
         if isinstance(scene, PauseScene):
-            return any(given_scene is not scene for given_scene in given_to)
+            return any(not isinstance(given_scene, PauseScene) for given_scene in given_to)
         return bool(given_to)
+
+
+class OpensTheGame(HeldInputGame):
+    """A takeover's class, as the run's first scene: nothing waits behind it."""
+
+    PAUSES_PREVIOUS_SCENE = True
 
 
 class TestAReleaseGoesWhereItsPressWent:
@@ -2235,6 +2246,49 @@ class TestAReleaseGoesWhereItsPressWent:
         assert [name for name, _number in arriving.arrivals] == [*expected, 'device removed']
 
     @pytest.mark.draws_frames
+    @pytest.mark.parametrize('kind_name', BUTTON_KINDS)
+    def test_a_press_on_one_pause_screen_let_go_on_the_next_is_not_the_games(
+        self, isolated_scene_manager, kind_name
+    ):
+        """The game never had the press, so it gets no release at either resume."""
+        press, release, *_rest = INPUT_KINDS[kind_name].pushed_during
+        game = _start_held_input_game(isolated_scene_manager)
+        _open_the_pause_screen(isolated_scene_manager, game)
+        step(isolated_scene_manager, press)
+        _resume_from_the_pause_screen(isolated_scene_manager, game)
+        if isolated_scene_manager.active_scene is not game:
+            pytest.fail('The first pause screen never resumed the game')
+        _open_the_pause_screen(isolated_scene_manager, game)
+        if not isinstance(isolated_scene_manager.active_scene, PauseScene):
+            pytest.fail('The second pause screen never came up')
+        step(isolated_scene_manager, release)
+        _resume_from_the_pause_screen(isolated_scene_manager, game)
+
+        assert isolated_scene_manager.active_scene is game
+        assert pygame.event.event_name(release.type) not in {
+            name for name, number in game.arrivals if number != pygame.K_SPACE
+        }
+
+    @pytest.mark.draws_frames
+    def test_a_key_that_repeats_in_the_game_after_the_pause_screen_is_the_games(
+        self, isolated_scene_manager
+    ):
+        """Pressed on the pause screen, it repeats in the game: a later pause keeps its release."""
+        game = _start_held_input_game(isolated_scene_manager)
+        _open_the_pause_screen(isolated_scene_manager, game)
+        step(isolated_scene_manager, _key_right(pygame.KEYDOWN))
+        _resume_from_the_pause_screen(isolated_scene_manager, game)
+        step(isolated_scene_manager, _key_right(pygame.KEYDOWN))
+        if not game.actions.is_held(WALK_ACTION):
+            pytest.fail('The repeat never reached the game')
+        _open_the_pause_screen(isolated_scene_manager, game)
+        step(isolated_scene_manager, _key_right(pygame.KEYDOWN), _key_right(pygame.KEYUP))
+        _resume_from_the_pause_screen(isolated_scene_manager, game)
+
+        assert isolated_scene_manager.active_scene is game
+        assert not game.actions.is_held(WALK_ACTION)
+
+    @pytest.mark.draws_frames
     def test_a_new_run_knows_no_press_of_the_last_one(self, isolated_scene_manager):
         """A run that ended in mid-ride leaves no dropped press to the next."""
         game = _start_held_input_game(isolated_scene_manager)
@@ -2251,6 +2305,43 @@ class TestAReleaseGoesWhereItsPressWent:
         assert arriving.arrivals == [('KeyUp', pygame.K_RIGHT)]
 
     @pytest.mark.draws_frames
+    def test_a_key_held_since_before_the_run_let_go_on_the_pause_screen_is_the_games(
+        self, isolated_scene_manager
+    ):
+        """Its press was never seen: the game may hold the key, so it gets the release."""
+        game = _start_held_input_game(isolated_scene_manager)
+        step(isolated_scene_manager, _key_right(pygame.KEYDOWN))
+        isolated_scene_manager.begin_run()
+        _open_the_pause_screen(isolated_scene_manager, game)
+        step(isolated_scene_manager, _key_right(pygame.KEYUP))
+        _resume_from_the_pause_screen(isolated_scene_manager, game)
+
+        assert isolated_scene_manager.active_scene is game
+        assert not game.actions.is_held(WALK_ACTION)
+
+    @pytest.mark.draws_frames
+    def test_a_press_on_a_takeover_with_nothing_behind_it_is_a_scenes(self, isolated_scene_manager):
+        """A dialog a game opens with takes over from no scene: its press is as any scene's.
+
+        So is the release, however much later: here on a pause screen over the next scene.
+        """
+        opening = _start_held_input_game(isolated_scene_manager, game_class=OpensTheGame)
+        if opening.takes_over_input:
+            pytest.fail('A scene waits behind the opening screen')
+        step(isolated_scene_manager, _key_right(pygame.KEYDOWN))
+        game = HeldInputGame(options=opening.options)
+        opening.next_scene = game
+        step(isolated_scene_manager)
+        _open_the_pause_screen(isolated_scene_manager, game)
+        if not isinstance(isolated_scene_manager.active_scene, PauseScene):
+            pytest.fail('The pause screen never came up')
+        step(isolated_scene_manager, _key_right(pygame.KEYUP))
+        _resume_from_the_pause_screen(isolated_scene_manager, game)
+
+        assert isolated_scene_manager.active_scene is game
+        assert ('KeyUp', pygame.K_RIGHT) in game.arrivals
+
+    @pytest.mark.draws_frames
     @pytest.mark.parametrize('ride_to', ['another-game', 'the-pause-screen'])
     @pytest.mark.parametrize('seed_case', ['random', *SAVED_RIDE_INPUT_SEEDS])
     def test_random_input_around_rides_never_splits_a_press_from_its_release(
@@ -2260,7 +2351,7 @@ class TestAReleaseGoesWhereItsPressWent:
 
         Over random presses, key repeats and releases, a few a frame, with rides in between: the
         games get a press unless a ride (or the pause screen) took it, and a release just when
-        its press was delivered.
+        its press was delivered, also one let go on the pause screen.
         """
         seed = random.SystemRandom().randrange(2**31) if seed_case == 'random' else int(seed_case)
         with _naming_the_seed(seed):

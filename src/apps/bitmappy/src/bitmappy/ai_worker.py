@@ -20,6 +20,7 @@ from glitchygames.ai import get_sprite_size_hint
 from glitchygames.ai.chat_models import ChatChoice
 from glitchygames.ai.sprite_generator import PIXEL_ROWS_ERROR_PREFIX
 from glitchygames.checks import required
+from glitchygames.process import end_with_the_parent
 from glitchygames.sprites.pixel_utils import normalize_pixel_rows
 from glitchygames.sprites.sprite_toml import NOT_VALID_TOML
 
@@ -587,11 +588,15 @@ def run_ai_worker_process(
     is not killed by KeyboardInterrupt and instead exits on the shutdown message the editor
     sends while it shuts down (AIManager.cleanup). terminate() (SIGTERM) still stops it.
 
+    An editor that was killed sends no message, so the worker also ends as soon as the editor
+    has, whatever it is doing (``end_with_the_parent``).
+
     Args:
         request_queue: Queue to receive requests from (None asks the worker to exit).
         response_queue: Queue to send responses to.
 
     """
+    end_with_the_parent()
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     run_ai_worker(request_queue, response_queue)
 

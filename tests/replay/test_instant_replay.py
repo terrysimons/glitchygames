@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
-from typing import TYPE_CHECKING, Any, ClassVar, Self, cast, override
+from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple, Self, cast, override
 
 import pygame
 import pytest
@@ -21,7 +21,7 @@ from glitchygames.input import devices as devices_module
 from glitchygames.input.devices import MIDI_INPUT_KIND, MidiPortInfo, ReplayMidiInput
 from glitchygames.input.input_devices import scene_start_devices_record
 from glitchygames.input.stand_in_devices import StandInMidiInput
-from glitchygames.input.state import IDLE_INPUT, current_input
+from glitchygames.input.state import IDLE_INPUT, InputSnapshot, current_input
 from glitchygames.instant_replay import (
     JOURNAL_BYTES_PER_MINUTE_LIMIT,
     JOURNAL_START_FRAME,
@@ -67,6 +67,7 @@ from glitchygames.state.manager import DiskSaveManager
 from glitchygames.supervision import BREAKPOINT_KIND
 from glitchygames.tracing import read_trace_result, write_trace
 from glitchygames.transitions import FadeTransition
+from tests.input.stand_in_devices import STAND_IN_PAD, STAND_IN_STICK, install_stand_in_devices
 from tests.replay.playback_fixtures import (
     COUNTING_SAVE_NAMESPACE,
     COUNTING_SAVE_SLOT,
@@ -89,8 +90,14 @@ if TYPE_CHECKING:
 
     from pytest_mock import MockerFixture
 
-    from glitchygames.events.base import HashableEvent, KeyEvent
-    from glitchygames.replay.playback import PlaybackSources
+    from glitchygames.events.base import (
+        ControllerButtonEvent,
+        HashableEvent,
+        JoyButtonEvent,
+        KeyEvent,
+        MouseButtonEvent,
+    )
+    from glitchygames.replay.playback import PlaybackEndReason, PlaybackSources
 
 INSTANT_REPLAY_TEST_SECONDS = 10.0
 # Spec 5.4: 60 s of scene time by default
@@ -1615,6 +1622,248 @@ class KeyReleaseInstantScene(KeyReleaseCountingScene):
     INSTANT_REPLAY_SECONDS: ClassVar[float | None] = INSTANT_REPLAY_TEST_SECONDS
 
 
+class HeldControlScene(InstantCountingScene):
+    """Moves its marker per key or button release; P pauses it, T fades to a pause screen."""
+
+    @override
+    def on_key_down_event(self: Self, event: KeyEvent) -> None:
+        """Fade to a pause screen on T."""
+        if event.key == pygame.K_t:
+            self.transition_to(
+                PauseScene(options=self.options), FadeTransition(duration=TEST_FADE_SECONDS)
+            )
+            return
+        super().on_key_down_event(event)
+
+    def _count_release(self: Self) -> None:
+        """Move the marker down, so a lost or an extra release diverges."""
+        self.marker.rect.y += 1
+
+    @override
+    def on_key_up_event(self: Self, event: KeyEvent) -> None:
+        """Count the held key's release (not those of the keys that pause)."""
+        if event.key == pygame.K_RIGHT:
+            self._count_release()
+
+    @override
+    def on_mouse_button_down_event(self: Self, event: MouseButtonEvent) -> None:
+        """Ignore a press: only releases are counted."""
+
+    @override
+    def on_mouse_button_up_event(self: Self, event: MouseButtonEvent) -> None:
+        """Count the release."""
+        self._count_release()
+
+    @override
+    def on_joy_button_down_event(self: Self, event: JoyButtonEvent) -> None:
+        """Ignore a press: only releases are counted."""
+
+    @override
+    def on_joy_button_up_event(self: Self, event: JoyButtonEvent) -> None:
+        """Count the release."""
+        self._count_release()
+
+    @override
+    def on_controller_button_down_event(self: Self, event: ControllerButtonEvent) -> None:
+        """Ignore a press: only releases are counted."""
+
+    @override
+    def on_controller_button_up_event(self: Self, event: ControllerButtonEvent) -> None:
+        """Count the release."""
+        self._count_release()
+
+
+HELD_BUTTON = 2
+HELD_BUTTON_IS_DOWN = (False, False, True)
+
+
+class HeldControl(NamedTuple):
+    """A key or button: its press, its release, and the polled input while it is down."""
+
+    pressed: pygame.event.Event
+    let_go: pygame.event.Event
+    polled: InputSnapshot
+
+
+# One of each kind of key and button the polled input holds
+HELD_CONTROLS = {
+    'key': HeldControl(
+        pressed=press(pygame.K_RIGHT),
+        let_go=release(pygame.K_RIGHT),
+        polled=dataclasses.replace(IDLE_INPUT, pressed_scancodes=frozenset({pygame.KSCAN_RIGHT})),
+    ),
+    'mouse-button': HeldControl(
+        pressed=pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=HELD_BUTTON + 1, pos=(1, 1)),
+        let_go=pygame.event.Event(pygame.MOUSEBUTTONUP, button=HELD_BUTTON + 1, pos=(1, 1)),
+        polled=dataclasses.replace(IDLE_INPUT, mouse_buttons=HELD_BUTTON_IS_DOWN),
+    ),
+    'joystick-button': HeldControl(
+        pressed=pygame.event.Event(
+            pygame.JOYBUTTONDOWN, instance_id=STAND_IN_STICK.instance_id, button=HELD_BUTTON
+        ),
+        let_go=pygame.event.Event(
+            pygame.JOYBUTTONUP, instance_id=STAND_IN_STICK.instance_id, button=HELD_BUTTON
+        ),
+        polled=dataclasses.replace(
+            IDLE_INPUT, device_buttons={STAND_IN_STICK.instance_id: HELD_BUTTON_IS_DOWN}
+        ),
+    ),
+    'controller-button': HeldControl(
+        pressed=pygame.event.Event(
+            pygame.CONTROLLERBUTTONDOWN, instance_id=STAND_IN_PAD.instance_id, button=HELD_BUTTON
+        ),
+        let_go=pygame.event.Event(
+            pygame.CONTROLLERBUTTONUP, instance_id=STAND_IN_PAD.instance_id, button=HELD_BUTTON
+        ),
+        polled=dataclasses.replace(
+            IDLE_INPUT, controller_buttons={STAND_IN_PAD.instance_id: HELD_BUTTON_IS_DOWN}
+        ),
+    ),
+}
+
+
+class TestAControlHeldSinceBeforeTheReplayedScene:
+    """An instant replay gives the scene the releases the live scene got, and no other.
+
+    bugs/2026-12-16-key-repeat-on-a-pause-screen-leaves-the-games-key-held.md
+    """
+
+    @staticmethod
+    def _let_go_resume_and_replay(
+        *,
+        manager: GoldenTraceSceneManager,
+        live_scene: HeldControlScene,
+        control: HeldControl,
+        live_release_count: int,
+    ) -> PlaybackEndReason:
+        """Let the control go on the pause screen, resume the live scene, and replay it.
+
+        Args:
+            manager: The running scene manager, its pause screen up.
+            live_scene: The scene waiting behind it.
+            control: The control, down.
+            live_release_count: How many releases the live scene must get.
+
+        Returns:
+            Why the instant replay ended.
+
+        """
+        pause_screen = manager.active_scene
+        if not isinstance(pause_screen, PauseScene):
+            pytest.fail('The pause screen is not up')
+        row_before = live_scene.marker.rect.y
+        step(manager, control.let_go)
+        step(manager, press(pygame.K_SPACE))
+        step(manager, release(pygame.K_SPACE))
+        step(manager)
+        if manager.active_scene is not live_scene:
+            pytest.fail('The pause screen never resumed the scene')
+        if live_scene.marker.rect.y - row_before != live_release_count:
+            pytest.fail('The live scene got the wrong releases')
+        if not manager.instant_replay():
+            pytest.fail('The instant replay was refused')
+        step(manager, frames=2 * INSTANT_LIVE_FRAMES)
+        return required(manager.last_playback_outcome, what="the replay's outcome").reason
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('rides_to_the_pause_screen', [False, True])
+    @pytest.mark.parametrize('control_name', list(HELD_CONTROLS))
+    def test_a_repeat_away_from_the_scene_leaves_it_the_release(
+        self, mocker: MockerFixture, control_name: str, *, rides_to_the_pause_screen: bool
+    ):
+        """It repeats on a pause screen, or in the ride to it: the press is still a scene's.
+
+        Only a key repeats, but a button the recording says was down is held to the same rule.
+        """
+        control = HELD_CONTROLS[control_name]
+        with running_scene(HeldControlScene) as manager:
+            install_stand_in_devices(descriptors=[STAND_IN_STICK, STAND_IN_PAD])
+            step(
+                manager,
+                pygame.event.Event(
+                    pygame.JOYDEVICEADDED,
+                    device_index=STAND_IN_STICK.device_index,
+                    guid=STAND_IN_STICK.guid,
+                ),
+                pygame.event.Event(
+                    pygame.CONTROLLERDEVICEADDED,
+                    device_index=STAND_IN_PAD.device_index,
+                    guid=STAND_IN_PAD.guid,
+                ),
+            )
+            mocker.patch.object(active_sources(), 'input_snapshot', return_value=control.polled)
+            step(manager, control.pressed)
+            live_scene = HeldControlScene(options=manager.OPTIONS)
+            manager.switch_to_scene(live_scene)
+            step(manager, frames=2)
+            if rides_to_the_pause_screen:
+                step(manager, press(pygame.K_t))
+                step(manager)
+                step(manager, control.pressed)
+                if manager._active_transition is None:
+                    pytest.fail('The ride is over before the repeat')
+                step(manager, frames=round(TEST_FADE_SECONDS / FRAME_SECONDS) + 1)
+            else:
+                step(manager, press(pygame.K_p))
+                step(manager, control.pressed)
+            reason = self._let_go_resume_and_replay(
+                manager=manager, live_scene=live_scene, control=control, live_release_count=1
+            )
+
+        assert reason == 'end_of_recording'
+
+    @pytest.mark.draws_frames
+    def test_one_a_ride_dropped_the_press_of_stays_dropped(self, mocker: MockerFixture):
+        """The recording says both that it was down and that nobody was given the press."""
+        control = HELD_CONTROLS['key']
+        with running_scene(HeldControlScene) as manager:
+            live_scene = HeldControlScene(options=manager.OPTIONS)
+            leaving_scene = required(manager.active_scene, what='the scene left')
+            leaving_scene.transition_to(live_scene, FadeTransition(duration=TEST_FADE_SECONDS))
+            step(manager)
+            mocker.patch.object(active_sources(), 'input_snapshot', return_value=control.polled)
+            step(manager, control.pressed)
+            step(manager, frames=round(TEST_FADE_SECONDS / FRAME_SECONDS) + 1)
+            step(manager, press(pygame.K_p))
+            reason = self._let_go_resume_and_replay(
+                manager=manager, live_scene=live_scene, control=control, live_release_count=0
+            )
+
+        assert reason == 'end_of_recording'
+
+    @pytest.mark.xfail(
+        strict=True,
+        raises=AssertionError,
+        reason=(
+            "The start does not say the press was a pause screen's "
+            '(plans/future-work.md, "A key held since a pause screen ends a demo early")'
+        ),
+    )
+    @pytest.mark.expected_log('WARNING', 'game.scenes', 'instant diverged')
+    @pytest.mark.draws_frames
+    def test_one_pressed_on_a_pause_screen_left_for_the_scene_is_let_go_unseen(
+        self, mocker: MockerFixture
+    ):
+        """Let go on a pause screen over the new scene: told neither live nor in the replay."""
+        control = HELD_CONTROLS['key']
+        with running_scene(HeldControlScene) as manager:
+            mocker.patch.object(active_sources(), 'input_snapshot', return_value=control.polled)
+            step(manager, press(pygame.K_p))
+            pause_screen = manager.active_scene
+            if not isinstance(pause_screen, PauseScene):
+                pytest.fail('The first scene is not paused')
+            step(manager, control.pressed)
+            live_scene = HeldControlScene(options=manager.OPTIONS)
+            pause_screen.next_scene = live_scene
+            step(manager, frames=2)
+            step(manager, press(pygame.K_p))
+            reason = self._let_go_resume_and_replay(
+                manager=manager, live_scene=live_scene, control=control, live_release_count=0
+            )
+
+        assert reason == 'end_of_recording'
+
+
 class TestInstantReplay:
     """SceneManager.instant_replay(): fast-forward, show the last seconds, return."""
 
@@ -1643,6 +1892,25 @@ class TestInstantReplay:
             outcome = manager.last_playback_outcome
             assert outcome is not None
             assert outcome.reason == 'end_of_recording'
+
+    @pytest.mark.draws_frames
+    def test_a_key_pressed_on_a_pause_screen_is_not_one_a_ride_dropped(self):
+        """Left for a new scene with the key down: that scene gets the release, as live."""
+        with running_scene(CountingScene) as manager:
+            paused_scene = active_counting_scene(manager)
+            paused_scene.pause()
+            step(manager)
+            pause_screen = manager.active_scene
+            if not isinstance(pause_screen, PauseScene):
+                pytest.fail('The scene is not paused')
+            step(manager, press(pygame.K_RIGHT))
+            pause_screen.next_scene = InstantCountingScene(options=paused_scene.options)
+            step(manager, frames=2)
+            start = manager.active_scene_start
+
+        assert start is not None
+        assert start.first_logic_frame is not None
+        assert start.first_logic_frame.presses_dropped_before == ()
 
     @pytest.mark.draws_frames
     def test_instant_replay_shows_the_last_seconds_and_returns(self, mocker: MockerFixture):

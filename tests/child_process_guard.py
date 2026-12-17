@@ -7,7 +7,9 @@ child led a group of its own (``start_new_session`` or ``process_group``). At th
 teardown, after its own fixtures stopped what they started, it finds:
 
 1. each recorded child still running (``poll()``: our own child, so a reused pid cannot fool
-   it; a zombie the test never waited for is reaped by it and left out, since nothing runs);
+   it; a zombie the test never waited for is reaped by it and left out, since nothing runs), and
+   each ``multiprocessing`` worker of this process that was not there as the test began
+   (``multiprocessing.active_children()``, which keeps its own list: nothing is recorded);
 2. every process in a group a recorded child led, which outlives its leader (a tool that ended
    with its game still running in its group: BUGS.md #275);
 3. every descendant of either.
@@ -23,14 +25,16 @@ and ended left nothing behind.
 Limits: POSIX only (on Windows the guard records nothing and checks nothing: no process
 groups). A grandchild that both left its group (``setsid``) and lost its parent is not found.
 A child started before the test's function-scoped fixtures (a module- or session-scoped
-fixture's) is not the test's, and is not recorded. A child started without ``subprocess`` (a
-``multiprocessing`` worker, ``os.fork``) is not recorded.
+fixture's) is not the test's, and is not recorded. A child started by ``os.fork`` is not
+recorded. The resource tracker ``multiprocessing`` starts with its first worker serves the whole
+process, and is not a worker.
 """
 
 from __future__ import annotations
 
 import contextlib
 import functools
+import multiprocessing
 import os
 import re
 import signal
@@ -44,6 +48,7 @@ from glitchygames.process import is_zombie_state
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
+    from multiprocessing.process import BaseProcess
     from pathlib import Path
 
 # What ps prints for every process: pid, parent, process group, state and the whole command line
@@ -167,12 +172,14 @@ class ChildProcessGuard:
     def __init__(self) -> None:
         """Start not recording, with nothing recorded."""
         self.children: list[RecordedChild] = []
+        self.workers_before: list[BaseProcess] = []
         self.list_processes: Callable[[], list[ListedProcess]] = list_processes
 
     def start_recording(self) -> None:
         """Record every child started from now until ``stop_leftovers``."""
         install_popen_recorder()
         self.children = []
+        self.workers_before = multiprocessing.active_children()
         RECORDING_GUARDS.append(self)
 
     def record(self, *, process: subprocess.Popen[Any], leads_group: bool) -> None:
@@ -189,17 +196,24 @@ class ChildProcessGuard:
         with contextlib.suppress(ValueError):
             RECORDING_GUARDS.remove(self)
         children, self.children = self.children, []
+        workers_before, self.workers_before = self.workers_before, []
         if sys.platform == 'win32':
             return []
         running = [child.process for child in children if child.process.poll() is None]
         group_leaders = [child.process.pid for child in children if child.leads_group]
-        if not running and not group_leaders:
+        workers = [
+            worker for worker in multiprocessing.active_children() if worker not in workers_before
+        ]
+        if not running and not group_leaders and not workers:
             return []
         own_group = os.getpgrp()
         listing = self.list_processes()
         leftovers = leftover_processes(
             processes=listing,
-            running=[process.pid for process in running],
+            running=[
+                *(process.pid for process in running),
+                *(worker.pid for worker in workers if worker.pid is not None),
+            ],
             group_leaders=group_leaders,
             own_pid=os.getpid(),
             own_group=own_group,
@@ -208,6 +222,8 @@ class ChildProcessGuard:
         for process in running:
             with contextlib.suppress(subprocess.TimeoutExpired):
                 process.wait(timeout=REAP_TIMEOUT_SECONDS)
+        for worker in workers:
+            worker.join(timeout=REAP_TIMEOUT_SECONDS)
         return leftovers
 
 

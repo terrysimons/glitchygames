@@ -993,6 +993,8 @@ class TestAiWorkerShutdown:
 
         from bitmappy import ai_worker
 
+        # This process is no worker, and has no parent to end with
+        mocker.patch.object(ai_worker, 'end_with_the_parent')
         set_handler = mocker.patch.object(ai_worker.signal, 'signal')
         worker = mocker.patch.object(ai_worker, 'run_ai_worker')
         request_queue = mocker.Mock()
@@ -1002,6 +1004,23 @@ class TestAiWorkerShutdown:
 
         set_handler.assert_called_once_with(signal.SIGINT, signal.SIG_IGN)
         worker.assert_called_once_with(request_queue, response_queue)
+
+    def test_worker_process_watches_the_editor_before_anything_else(self, mocker):
+        """An editor killed while its worker still starts must not leave it either."""
+        from bitmappy import ai_worker
+
+        calls = mocker.Mock()
+        mocker.patch.object(ai_worker, 'end_with_the_parent', calls.end_with_the_parent)
+        mocker.patch.object(ai_worker.signal, 'signal', calls.set_handler)
+        mocker.patch.object(ai_worker, 'run_ai_worker', calls.run_ai_worker)
+
+        ai_worker.run_ai_worker_process(mocker.Mock(), mocker.Mock())
+
+        assert [call[0] for call in calls.mock_calls] == [
+            'end_with_the_parent',
+            'set_handler',
+            'run_ai_worker',
+        ]
 
 
 # ---------------------------------------------------------------------------
