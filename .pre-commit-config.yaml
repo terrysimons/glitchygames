@@ -1,6 +1,6 @@
 # pre-commit install installs the commit stage (the large-file check) and the pre-push stage
-# (format, lint, types, security, complexity, the suite, compare-drivers, the large-file check
-# again); .envrc runs it. No hook measures the golden replays into the repository any more: the
+# (format, lint, types, security, complexity, the AI service's tests, the suite,
+# compare-drivers, the large-file check again); .envrc runs it. No hook measures the golden replays into the repository any more: the
 # owner, 2026-11-22, stopped committing replay-ledger rows (too many files in git; they move to
 # S3, plans/future-work.md). nox -s measure-staged and measure-on-raspberry-pi still measure by
 # hand
@@ -84,6 +84,16 @@ repos:
       exclude: *markdown
       language: system
       entry: uv run --all-extras --all-groups --all-packages nox -s code-complexity
+      pass_filenames: false
+      stages: [pre-push]
+
+    # The local AI service's own tests (services/ai-service), in its own locked environment and
+    # held to its own 100% coverage; they read no font
+    - id: test-ai-service
+      name: test-ai-service (the local AI service's own tests)
+      exclude: *markdown
+      language: system
+      entry: uv run --all-extras --all-groups --all-packages nox -s test-ai-service
       pass_filenames: false
       stages: [pre-push]
 

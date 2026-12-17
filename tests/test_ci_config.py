@@ -3066,6 +3066,52 @@ def test_the_pre_push_hooks_run_the_shuffled_suite():
     assert 'entry: uv run --all-extras --all-groups --all-packages nox -s test-random' in hooks
 
 
+def test_the_ai_service_session_runs_its_own_project_and_coverage_rule(mocker):
+    """The service's tests run on its own lock, in its own folder, and fail when none is found.
+
+    In its folder pytest reads the service's settings (its tests, its 100% rule) and writes its
+    coverage data there, not over the suite's; only the JUnit report goes to test-results/.
+    """
+    import noxfile
+
+    mocker.patch.object(noxfile, '_stay_awake_program', return_value=None)
+    session = RecordingSession(posargs=[])
+
+    noxfile.test_ai_service(session)
+
+    (command,) = session.commands
+    report = PROJECT_ROOT / 'test-results' / 'junit-ai-service.xml'
+    assert command == (
+        *('uv', 'run', '--directory', 'services/ai-service', '--frozen', '--exact'),
+        *('--python', *noxfile.PINNED_PYTHONS, 'pytest', f'--junitxml={report}'),
+    )
+    # No exit status but 0 passes: pytest's 5 is "no tests collected"
+    assert session.options[command]['success_codes'] is None
+    settings = tomllib.loads(
+        (PROJECT_ROOT / 'services/ai-service/pyproject.toml').read_text(encoding='utf-8')
+    )['tool']['pytest']['ini_options']
+    assert settings['testpaths'] == ['tests']
+    assert {'--cov=glitchygames_ai_service', '--cov-fail-under=100'} <= set(
+        settings['addopts'].split()
+    )
+
+
+def test_the_pre_push_hooks_and_the_linux_checks_run_the_ai_services_tests():
+    """One session for both; CI runs it whatever failed before it, and keeps its JUnit report."""
+    hooks = (PROJECT_ROOT / '.pre-commit-config.yaml').read_text(encoding='utf-8')
+    configuration = yaml.safe_load(CIRCLECI_CONFIG_PATH.read_text(encoding='utf-8'))
+    run, results, artifacts = configuration['commands']['nox-test-ai-service']['steps']
+
+    assert 'entry: uv run --all-extras --all-groups --all-packages nox -s test-ai-service' in hooks
+    assert 'nox-test-ai-service' in configuration['jobs'][CHECKS_JOB]['steps']
+    assert run['run']['command'].splitlines()[-1] == 'nox -s test-ai-service'
+    assert run['run']['when'] == 'always'
+    report = 'test-results/junit-ai-service.xml'
+    assert results == {'store_test_results': {'path': report, 'when': 'always'}}
+    assert artifacts['store_artifacts']['path'] == report
+    assert artifacts['store_artifacts']['when'] == 'always'
+
+
 def executable_stand_in(*, directory: Path, name: str) -> str:
     """Write an executable stand-in that ``shutil.which`` finds on this OS (nothing runs it).
 
@@ -4288,7 +4334,7 @@ def test_the_macos_job_runs_only_what_is_there_for_a_mac():
 
 
 def test_the_checks_run_on_a_large_linux_container_beside_the_tests():
-    """Format, lint (the docs build with it), the type checkers and the security scan: Linux.
+    """Format, lint (with the docs build), types, the AI service's tests, the security scan: Linux.
 
     large (4 CPUs, 8 GB): the strict docs build was killed for memory at 4 GB (deploy-docs).
     Beside the tests: it waits for no job, and runs only where the tests do (test-scope all).
@@ -4301,6 +4347,7 @@ def test_the_checks_run_on_a_large_linux_container_beside_the_tests():
         'nox-format',
         'nox-lint',
         'nox-static-analysis',
+        'nox-test-ai-service',
         'nox-security-scan',
     ]
     assert job.index('      - install-supply-chain-tools-linux\n') < job.index(
@@ -5060,6 +5107,7 @@ SELF_HOSTED_RUNNER_MARKER = 'resource_class: terrysimons/'
 # that runs pytest must fill the font cache first (noxfile.FONT_CACHE_FILLING_SESSIONS)
 PYTEST_SESSIONS_READING_NO_ENGINE_FONTS = {
     'infra-test': "tests the website's AWS infrastructure (infra/tests): no engine, no font",
+    'test-ai-service': 'tests the local AI service (services/ai-service): no engine, no font',
 }
 # A nox session's Python suffix (test-3.15 is the test session on 3.15)
 NOX_PYTHON_SUFFIX = re.compile(r'-\d+\.\d+$')
@@ -5778,8 +5826,8 @@ def test_the_font_cache_session_fills_the_kept_folder():
     assert environment['GLITCHYGAMES_FONT_CACHE_ROOT'] == str(folder)
 
 
-# The pre-push hooks' nox sessions that run no test and replay no golden, each with why: every
-# other hook session must fill the font cache first (the gate's sessions, carry 1 of Task 18)
+# The pre-push hooks' nox sessions that run no engine test and replay no golden, each with why:
+# every other hook session must fill the font cache first (the gate's sessions, carry 1 of Task 18)
 PRE_PUSH_SESSIONS_READING_NO_FONTS = {
     'format': 'formats code and TOML files',
     'lint': 'lints code, docs, YAML, TOML, dependencies and dead code',
@@ -5787,6 +5835,7 @@ PRE_PUSH_SESSIONS_READING_NO_FONTS = {
     'static-analysis': 'runs the type checkers',
     'security-scan': 'scans for vulnerabilities and licenses',
     'code-complexity': 'measures code complexity',
+    'test-ai-service': 'tests the local AI service, which has no engine and no font',
 }
 PRE_PUSH_FONT_CACHE_FILLING_SESSIONS = {
     'test-random': 'test_random',

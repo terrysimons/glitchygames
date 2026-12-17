@@ -241,10 +241,11 @@ wall-clock deadlines (`bugs/2026-12-11-a-host-sleep-failed-two-gate-tests.md`).
   none). Under pytest-xdist each worker notes its own reports, and only the controller writes
   the line.
 - **The gate stays awake where it can.** On macOS, if `caffeinate` is on PATH, every pytest run
-  of `test`, `test-random`, `compare-drivers`, `performance-test` and `test-markdown`, and the
+  of `test`, `test-random`, `compare-drivers`, `performance-test`, `test-markdown` and
+  `test-ai-service`, and the
   Docker runs of `test-linux-x11` and `test-linux-ci`, runs with `caffeinate -i -s` held for it
-  (`noxfile._run_awake`). That covers the pre-push hooks, which run test-random and
-  compare-drivers through nox. `-i` stops idle sleep, and `-s` stops system sleep on AC power
+  (`noxfile._run_awake`). That covers the pre-push hooks, which run test-random,
+  compare-drivers and test-ai-service through nox. `-i` stops idle sleep, and `-s` stops system sleep on AC power
   only. **Neither stops a lid-close sleep on battery**, which is what happened on 2026-12-11; the
   plugin's note is what names that case. Elsewhere (or without caffeinate) nothing keeps the
   host awake, and the commands run as given, under the environment rule below.
@@ -370,6 +371,19 @@ drivers, the owner's Mac). Every ordinary run keeps the files' order (`-p no:ran
   `glitchygames.testing.entry_points.run_package_as_main`, which removes `<package>.__main__`
   from `sys.modules` first; `tests/test_suite_collection.py` fails on any direct
   `runpy.run_module` in a test.
+
+## The local AI service's tests
+
+**Intent:** the service (`services/ai-service/`) is a project of its own, outside the suite, so
+nothing ran its tests but a person (the owner, 2026-12-16).
+
+- `nox -s test-ai-service` runs them with the service's own `uv.lock`, environment and pytest
+  settings, on the Python every other session uses. Its 100% coverage rule is in its
+  `pyproject.toml`. The session fails when no test is collected.
+- It runs in the service's folder, so its coverage data never mixes with the suite's. Its report is
+  `test-results/junit-ai-service.xml`.
+- The pre-push hook `test-ai-service` and CircleCI's `checks-linux` job both run it. A Markdown-only
+  change skips it, as it does the suite.
 
 ## Docs-only pull requests
 

@@ -69,7 +69,7 @@ three above, the throttle (Stage 5), and moving `glitchygames.api`.
 ## Evidence (2026-11-06)
 
 - 67 tests at 100% coverage, against a real local fake model server (`cd services/ai-service && uv run
-  pytest`).
+  pytest`; since 2026-12-16 `nox -s test-ai-service`, in the pre-push hook and CI's `checks-linux`).
 - `ai_sidecar` builds a 91 MB sidecar, and checks that it uses nothing outside itself. The `.pkg` is 34 MB.
 - From the `.pkg`, as a plain user, with real models: nothing runs after install; chat, streaming and
   embeddings answer correctly; a session is welcomed and a website refused; and everything stopped by
@@ -82,6 +82,5 @@ three above, the throttle (Stage 5), and moving `glitchygames.api`.
 
 - `/docs` shows Scalar's cloud buttons ("Ask AI", "Generate SDK", "Deploy API"). Nothing reaches out until
   one is clicked, as far as the load shows; hide them or replace the page before players see it.
-- The SBOM and license check read the root `uv.lock`, so they don't cover the service's own lock file yet,
-  and nothing in CI runs the service's tests yet.
+- The SBOM and license check read the root `uv.lock`, so they don't cover the service's own lock file yet.
 - Agents surviving a crash and a reboot, and an install on another Mac or account.

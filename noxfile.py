@@ -1871,6 +1871,42 @@ def test_random(session: nox.Session) -> None:
         session.error(_font_cache_fill_failure())
 
 
+# The local AI service: its own uv project with its own lock (not a workspace member), as infra/
+_AI_SERVICE_PROJECT = 'services/ai-service'
+
+
+@nox.session(venv_backend='none', name='test-ai-service', default=False)
+def test_ai_service(session: nox.Session) -> None:
+    """Run the local AI service's own tests (services/ai-service), held to its 100% coverage.
+
+    The pre-push hook and CircleCI's checks-linux job both run this. The service's pyproject.toml
+    holds the pytest settings and the coverage rule, and its uv.lock the environment
+    (``--exact``: nothing the lock doesn't name), on the Python every other session runs on.
+    Run from the service's folder, so its coverage data stays there, apart from the suite's; only
+    the JUnit report goes beside the suite's. No test collected fails the session: the coverage
+    rule's failure, or pytest's exit status 5 without it.
+
+    Usage:
+        nox -s test-ai-service
+    """
+    _run_awake(
+        session,
+        'uv',
+        'run',
+        '--directory',
+        _AI_SERVICE_PROJECT,
+        '--frozen',
+        '--exact',
+        '--python',
+        *PINNED_PYTHONS,
+        'pytest',
+        f'--junitxml={_REPOSITORY / "test-results" / "junit-ai-service.xml"}',
+        external=True,
+        # Unset (nox drops None): the hook's own environment is the repository's, and uv would warn
+        env={'VIRTUAL_ENV': None},
+    )
+
+
 # The Linux X11 test image and the X server it draws on (XQuartz's display :0, over TCP)
 _LINUX_X11_IMAGE = 'glitchygames-linux-x11'
 _LINUX_X11_VENV_VOLUME = 'glitchygames-linux-venv'
