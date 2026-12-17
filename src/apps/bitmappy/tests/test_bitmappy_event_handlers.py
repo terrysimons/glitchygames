@@ -672,6 +672,30 @@ class TestOnMouseButtonUpEvent:
         submit.assert_called_once()
 
     @pytest.mark.draws_frames
+    def test_a_release_with_no_stroke_is_submitted_by_the_editor_alone(self, idle_editor, mocker):
+        """A left release with no stroke in progress is submitted once, by the editor alone.
+
+        The canvas is handed every left release (a drag let go outside it must still end), and
+        ``end_stroke`` does nothing with no stroke in progress: it used to submit anyway, so every
+        left release submitted twice
+        (bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md).
+        """
+        scene = idle_editor.scene
+        position = idle_editor.empty_place()
+        assert not scene.canvas.rect.collidepoint(position)
+        idle_editor.mouse_down(position)
+        submit = mocker.spy(scene._frame_operations, 'submit_pixel_changes_if_ready')
+        canvas_release = mocker.spy(scene.canvas, 'on_left_mouse_button_up_event')
+        canvas_submit = mocker.spy(scene, 'submit_pixel_changes_if_ready')
+
+        idle_editor.mouse_up(position)
+
+        # The release reached the canvas, and only the editor's own handler submitted
+        canvas_release.assert_called_once()
+        canvas_submit.assert_not_called()
+        submit.assert_called_once()
+
+    @pytest.mark.draws_frames
     def test_releases_stuck_sliders(self, idle_editor):
         """The left button's release releases sliders that are in dragging state."""
         scene = idle_editor.scene

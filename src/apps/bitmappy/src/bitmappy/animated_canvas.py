@@ -1193,6 +1193,10 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         A stroke whose frame is no longer the frame shown still goes on its own frame
         (``_end_stroke_off_the_frame_shown``).
         """
+        # No stroke in progress: the editor hands the canvas every left release (a drag let go
+        # outside it must still end), and submitting here too made each release submit twice
+        if self._stroke_frame is None and not self._drag_active:
+            return
         if (
             self._stroke_frame is not None
             and self._stroke_frame is not self._current_sprite_frame()

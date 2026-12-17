@@ -499,8 +499,9 @@ NOT_A_DEVICE = 'an instance that is not a device: the engine drops its events'
 SELECTION_SET_UP_AGAIN = 'an unassigned controller with no selection: each frame makes one'
 # The running editor does not meet the test's expectation: the owner's decision
 NO_EDITOR_OR_A_STAND_IN_SCENE = (
-    'a canvas with no editor, or a stand-in scene recording what a stroke submits, and a frame'
-    ' writer that does not end the stroke: the running editor has none (merged with the undo fix)'
+    "the canvas's own stroke contract, including a canvas with no editor attached: a stand-in"
+    ' scene records what a stroke submits, and a frame writer that does not end the stroke, which'
+    ' the running editor has neither of (merged with the undo fix)'
 )
 
 EXPECTATION_TO_DECIDE = 'the running editor does not meet its expectation: the owner decides'

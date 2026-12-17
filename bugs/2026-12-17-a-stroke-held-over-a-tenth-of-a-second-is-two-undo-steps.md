@@ -149,6 +149,12 @@
     its pixel in no undo step; Shoulder+A with no controller drag active paints pixels nothing
     submits; and whether the engine should send releases for presses held through a focus loss or
     a transition, for every game.
+  - Found in the bundle merge with the input-through-the-engine tests (2026-12-17), and fixed:
+    every left release submitted twice, once through the canvas
+    (`canvas.on_left_mouse_button_up_event` → `end_stroke`, which submitted even with no stroke
+    in progress, against its docstring) and once from the editor's own handler. `end_stroke` now
+    returns at once with no stroke in progress (test:
+    `TestOnMouseButtonUpEvent.test_a_release_with_no_stroke_is_submitted_by_the_editor_alone`).
 - **Reporter**: found 2026-12-16 (plans/future-work.md)
 - **Date Reported**: 2026-12-16
 - **Files**: `src/apps/bitmappy/src/bitmappy/frame_operations.py`, `editor.py`, `editor_setup.py`,
