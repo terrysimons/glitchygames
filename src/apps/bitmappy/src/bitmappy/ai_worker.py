@@ -219,13 +219,15 @@ def _make_ai_api_call(
         duration = end_time - start_time
         # One record with the traceback, not two (BUGS.md #178 item 8)
         log.exception('API call failed after %.2f seconds', duration)
-        # And what was asked and with which seed: the worker cannot know which attempt of the
-        # request this is (the manager's record of its answer does)
+        # The headline, the seed and the parameters, not the whole request: this runs once per
+        # transport try (up to AI_MAX_RETRIES), and the editor's own record of the failed
+        # attempt carries the whole request and reply once. The worker's logger writes to the
+        # worker's stderr, not into the game's logging
         log_failed_attempt(
             log=log,
             failure=FailedAttempt(
                 headline=f'AI API call failed: {type(error).__name__}: {error}',
-                messages=request.messages,
+                messages_note="(left out here: the editor's record of this attempt has it)",
                 seed=request.seed,
                 parameters=ai_call_parameters(seed=request.seed),
             ),

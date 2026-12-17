@@ -230,8 +230,8 @@ class TestMakeAiApiCall:
 
     @pytest.mark.expected_log('ERROR', 'test.ai_worker', 'API call failed after 0.25 seconds')
     @pytest.mark.expected_log('WARNING', 'test.ai_worker', 'AI API call failed: TimeoutError: slow')
-    def test_a_failed_call_logs_the_request_and_the_seed(self, caplog):
-        """A call that raises logs what was sent and the seed (no reply came)."""
+    def test_a_failed_call_logs_the_seed_and_parameters_not_the_whole_request(self, caplog):
+        """A call that raises logs the failure, the seed and the parameters (no reply came)."""
         completions = FakeCompletions(error=TimeoutError('slow'))
         request = _request()
         request.seed = 31337
@@ -246,7 +246,10 @@ class TestMakeAiApiCall:
         )
         assert 'seed: 31337' in text
         assert 'attempt: unknown' in text
-        assert 'a red ball' in text
+        # Not the whole request on every transport try: the editor's record has it
+        assert 'a red ball' not in text
+        assert 'left out here' in text
+        assert f'parameters: {ai_worker.ai_call_parameters(seed=31337)}' in text
         assert text.endswith('reply:\n(none)')
 
     def test_the_api_call_arguments_are_logged_at_debug_level(self, mocker, caplog):

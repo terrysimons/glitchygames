@@ -96,3 +96,14 @@ def test_a_failed_attempt_says_what_it_does_not_know(caplog):
     assert 'attempt: unknown' in text
     assert '(not recorded)' in text
     assert text.endswith('reply:\n(none)')
+
+
+@pytest.mark.expected_log('WARNING', 'test.request_log', 'failed')
+def test_a_failed_attempt_can_say_why_its_request_is_left_out(caplog):
+    """The note stands in for the messages; a request that is given is still written whole."""
+    log_failed_attempt(
+        log=LOG,
+        failure=FailedAttempt(headline='failed', messages_note='(left out: logged elsewhere)'),
+    )
+
+    assert 'request:\n(left out: logged elsewhere)' in caplog.records[0].getMessage()

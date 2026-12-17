@@ -470,6 +470,29 @@ class TestGenerateSprite:
         'ERROR', 'glitchygames.services.sprite_generation', 'AI API call failed'
     )
     @pytest.mark.expected_log(
+        'WARNING', 'glitchygames.services.sprite_generation', 'AI generation failed: timed out'
+    )
+    def test_a_failed_generation_call_logs_the_request_and_the_seed(self, caplog):
+        """A raised call on the generate path is logged with what was asked and the seed."""
+        service, client = _service_answering(ConnectionError('timed out'))
+
+        with pytest.raises(AIProviderError):
+            service.generate_sprite('a heart with a marker_prompt_text')
+
+        (request,) = client.requests
+        text = next(
+            record.getMessage()
+            for record in caplog.records
+            if record.getMessage().startswith('AI generation failed')
+        )
+        assert f'seed: {request["seed"]}' in text
+        assert 'marker_prompt_text' in text
+        assert text.endswith('reply:\n(none)')
+
+    @pytest.mark.expected_log(
+        'ERROR', 'glitchygames.services.sprite_generation', 'AI API call failed'
+    )
+    @pytest.mark.expected_log(
         'WARNING', 'glitchygames.services.sprite_generation', 'AI refinement failed: timed out'
     )
     def test_a_failed_refinement_call_logs_the_request_and_the_seed(self, caplog):

@@ -92,7 +92,8 @@ class FailedAttempt(BaseModel):
             validation failed: Missing [colors] section').
         attempt: The attempt number, starting at 1, or None when the logger cannot know it.
         attempts_allowed: How many attempts the request may make in all, or None when unknown.
-        messages: The messages sent for this attempt, when known.
+        messages: The messages sent for this attempt, or None to leave them out.
+        messages_note: What the record says in place of the messages when there are none.
         reply: The reply received, whole, or None when none came.
         seed: The seed this attempt sent, when it sent one.
         parameters: The other request parameters (the model, the output limit).
@@ -105,6 +106,7 @@ class FailedAttempt(BaseModel):
     attempt: int | None = None
     attempts_allowed: int | None = None
     messages: list[dict[str, Any]] | None = None
+    messages_note: str = '(not recorded)'
     reply: str | None = None
     seed: int | None = None
     parameters: dict[str, Any] = Field(default_factory=dict)
@@ -129,6 +131,8 @@ def log_failed_attempt(*, log: logging.Logger, failure: FailedAttempt) -> None:
         attempt_text,
         failure.seed,
         failure.parameters,
-        describe_messages(failure.messages) if failure.messages is not None else '(not recorded)',
+        describe_messages(failure.messages)
+        if failure.messages is not None
+        else failure.messages_note,
         failure.reply if failure.reply is not None else '(none)',
     )

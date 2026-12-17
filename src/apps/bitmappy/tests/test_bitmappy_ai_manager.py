@@ -40,6 +40,7 @@ from src.apps.bitmappy.tests.training_library_support import use_training_librar
 
 import bitmappy
 from bitmappy import ai_manager as ai_manager_module
+from bitmappy import ai_worker
 from bitmappy.ai_manager import (
     AI_WORKER_JOIN_TIMEOUT_SECONDS,
     AI_WORKER_KILL_TIMEOUT_SECONDS,
@@ -1636,6 +1637,33 @@ class TestFailedAttemptRecords:
         assert request_state.current_seed == retry_request.seed
         assert request_state.first_seed == first_request.seed
         assert request_state.current_messages == retry_request.messages
+
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response validation failed: Missing [colors] section',
+    )
+    @pytest.mark.usefixtures('live_run_with_the_ai_on')
+    def test_the_logged_parameters_are_what_the_worker_sent(self, caplog):
+        """The record's parameters equal the worker's call arguments but for the messages."""
+        manager = _manager_with_queues(_editor())
+        manager.on_text_submit_event('a ball')
+        request = _queued_requests(manager)[0]
+        sent = ai_worker._build_ai_api_arguments(request=request, log=logging.getLogger('test'))
+        sent_parameters = {name: value for name, value in sent.items() if name != 'messages'}
+
+        manager._process_ai_response(
+            request.request_id,
+            AIResponse(content='[sprite]\nname = "x"\npixels = """\n#\n"""\n'),
+        )
+
+        text = next(
+            record.getMessage()
+            for record in caplog.records
+            if record.getMessage().startswith('AI response validation failed')
+        )
+        assert f'parameters: {sent_parameters}\n' in text
+        assert 'seed' in sent_parameters
 
     @pytest.mark.expected_log(
         'WARNING',

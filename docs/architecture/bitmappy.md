@@ -143,8 +143,9 @@ Every AI sprite request has a seed, and every failed attempt logs what it asked 
   own seed, `retry_seed(first_seed=..., attempt=...)`, a hash of the first seed and the attempt
   number, never a new draw: one first seed fixes the whole chain. Every attempt sends its seed as
   `seed` in the chat request (`AIRequest.seed`, `LocalAIClient.create(seed=...)`); the AI service
-  accepts `seed` (0 up to 2**32 - 2: 0xFFFFFFFF is llama.cpp's `LLAMA_DEFAULT_SEED`, "use a random seed") and forwards it to the model server with `max_tokens`,
-  `temperature`, `top_p` and `response_format`.
+  accepts `seed` (0 up to 2**32 - 2: 0xFFFFFFFF is llama.cpp's `LLAMA_DEFAULT_SEED`, "use a
+  random seed") and forwards it to the model server with `max_tokens`, `temperature`, `top_p`
+  and `response_format`.
 - **Failure logs.** A reply that fails validation, an error or apology reply, and a reply whose
   pixel rows need repair each log one warning, which a player sees at the default level, through
   `log_failed_attempt`. Its first line is the failure (`AI response validation failed: <reason>`),
@@ -152,8 +153,9 @@ Every AI sprite request has a seed, and every failed attempt logs what it asked 
   message sent, whole) and `reply:` (the whole reply). When the retries run out, the error line
   `Max retries (2) reached, ...` adds the request's first seed. An answer with no content (the
   worker's error, an empty reply, a failed call) logs the same record with `reply:` `(none)`, from
-  the manager and, per failed call, from the worker (`AI API call failed: ...`, whose attempt is
-  `unknown`). A reply for a request no longer pending logs `(not recorded)` for the request,
+  the manager and, per failed call, from the worker (`AI API call failed: ...`: its headline, seed
+  and parameters only, its attempt `unknown`, as the editor's record carries the whole request;
+  the worker's logger writes to the worker's own stderr, not into the game's logging). A reply for a request no longer pending logs `(not recorded)` for the request,
   `seed: None` and `attempt: unknown`. The parameters logged are the ones the worker sends
   (`ai_worker.ai_call_parameters`). The sprite generation service (the API and console path) logs
   its failures the same way, one attempt of one.
