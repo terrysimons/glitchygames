@@ -158,7 +158,8 @@ class WatchedChild(subprocess.Popen[str]):
     - A watcher that dies stops nothing. The child runs on, and ``stop_command`` still stops it;
       but if this process is then killed as well, the child is left.
     - A child that leaves the group (``setsid``) is out of the watcher's reach, so it is left when
-      this process is killed. ``stop_command`` still stops it.
+      this process is killed. ``stop_command`` still stops it, but not the children it starts in
+      its own new group: they are out of reach of both.
     - A copy of this process made by ``os.fork`` with no exec (``multiprocessing``'s ``fork``)
       holds the pipe too, so the child then runs until that has ended as well.
 
@@ -1158,7 +1159,8 @@ def _stop_the_watched_child(
             another user refuses it. Its watcher is left to it.
 
     """
-    for signal_number in (first_signal, signal.SIGTERM, signal.SIGKILL):
+    # Each once: a pytest run takes a second signal as a wish to skip its cleanup
+    for signal_number in dict.fromkeys((first_signal, signal.SIGTERM, signal.SIGKILL)):
         if process.poll() is not None:
             break
         _signal_the_watched_child(process=process, watcher=watcher, signal_number=signal_number)

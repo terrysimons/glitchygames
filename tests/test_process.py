@@ -1288,6 +1288,27 @@ class TestAChildThatEndsWithThisProcessOnEveryPlatform:
         assert child.returncode is not None
         assert group == []
 
+    def test_on_posix_each_signal_is_sent_once_and_each_waited_for_once(self, group, mocker):
+        """A first signal that is SIGTERM is not sent again a grace later: one grace, then the kill.
+
+        A pytest run takes a second signal as a wish to skip its cleanup.
+        """
+        child = self.start()
+
+        def wait(timeout: float):
+            if SIGKILL_NUMBER not in group:
+                raise process.TimeoutExpired(cmd='game', timeout=timeout)
+            child.returncode = -SIGKILL_NUMBER
+            return child.returncode
+
+        waits = mocker.patch.object(child, 'wait', side_effect=wait)
+
+        stop_command(process=child, first_signal=signal.SIGTERM)
+
+        assert group == [signal.SIGTERM, SIGKILL_NUMBER, SIGKILL_NUMBER, 0]
+        assert child.signals == [SIGKILL_NUMBER]
+        assert waits.call_count == 2
+
     def test_on_posix_one_that_cannot_be_killed_is_an_error_not_a_hang(self, group):
         """A program running as another user, for one, whose signals are refused."""
         child = self.start()

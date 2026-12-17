@@ -238,6 +238,24 @@ def has_the_option(*, call: ast.Call) -> bool:
     )
 
 
+def annotation_expressions(*, tree: ast.Module) -> list[ast.expr]:
+    """Find every annotation in a module: of arguments, returns and annotated assignments.
+
+    Returns:
+        The annotations' expressions.
+
+    """
+    found: list[ast.expr | None] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.arg):
+            found.append(node.annotation)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            found.append(node.returns)
+        elif isinstance(node, ast.AnnAssign):
+            found.append(node.annotation)
+    return [annotation for annotation in found if annotation is not None]
+
+
 def starts_that_may_outlive_their_starter(*, source: str) -> list[int]:
     """Find each use of ``start_command`` whose child may outlive a killed starter.
 
@@ -255,6 +273,12 @@ def starts_that_may_outlive_their_starter(*, source: str) -> list[int]:
         )
 
     calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)]
+    # Naming it in a type starts nothing
+    in_annotations = {
+        id(node)
+        for annotation in annotation_expressions(tree=tree)
+        for node in ast.walk(annotation)
+    }
     with_the_option = {id(call.func) for call in calls if has_the_option(call=call)}
     launchers = [
         node
@@ -262,6 +286,7 @@ def starts_that_may_outlive_their_starter(*, source: str) -> list[int]:
         if isinstance(node, (ast.Name, ast.Attribute))
         and is_a(node, LONG_LIVED_LAUNCHER)
         and id(node) not in with_the_option
+        and id(node) not in in_annotations
     ]
     made_directly = [call for call in calls if is_a(call.func, WATCHED_CHILD)]
     return sorted(node.lineno for node in (*launchers, *made_directly))
@@ -423,6 +448,22 @@ def test_a_start_that_may_outlive_its_starter_is_found(imported, launcher, optio
     source = f'{imported}\n{launcher}(command=[]{options})'
 
     assert starts_that_may_outlive_their_starter(source=source) == found
+
+
+@pytest.mark.parametrize(
+    'annotation',
+    [
+        'def launch(starter: type[start_command]) -> None: ...',
+        'def launcher() -> start_command: ...',
+        'chosen: start_command | None = None',
+        'def launch(*starters: start_command, **named: start_command) -> None: ...',
+    ],
+)
+def test_an_annotation_is_no_start(annotation):
+    """Naming it in a type starts nothing."""
+    source = f'from glitchygames.process import start_command\n{annotation}'
+
+    assert starts_that_may_outlive_their_starter(source=source) == []
 
 
 @pytest.mark.parametrize(
