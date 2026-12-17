@@ -3067,12 +3067,15 @@ def test_the_pre_push_hooks_run_the_shuffled_suite():
     assert 'entry: uv run --all-extras --all-groups --all-packages nox -s test-random' in hooks
 
 
-# Unset: what the caller set must not make uv test an older build, skip the sync or use another
-# environment
+# Unset: what the caller set must not make either session check another copy of the service, skip
+# uv's sync, or use another project or environment
 AI_SERVICE_ENVIRONMENT = dict.fromkeys((
     'VIRTUAL_ENV',
+    'PYTHONPATH',
     'UV_NO_EDITABLE',
+    'UV_NO_PROJECT',
     'UV_NO_SYNC',
+    'UV_PROJECT',
     'UV_PROJECT_ENVIRONMENT',
 ))
 

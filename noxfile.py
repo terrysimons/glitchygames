@@ -1874,15 +1874,19 @@ def test_random(session: nox.Session) -> None:
 
 # The local AI service: its own uv project with its own lock (not a workspace member), as infra/
 _AI_SERVICE_PROJECT = 'services/ai-service'
-# What the caller's environment must not choose for its tests (nox drops a variable set to None).
-# VIRTUAL_ENV: the hook's own environment is the repository's, and uv would warn. The rest are uv's
-# (https://docs.astral.sh/uv/reference/environment/) and made the session pass on the wrong code:
-# UV_NO_EDITABLE tests a copy built earlier, UV_NO_SYNC leaves packages the lock doesn't name, and
-# UV_PROJECT_ENVIRONMENT empties another project's environment to hold the service
+# What the caller's environment must not choose for its sessions (nox drops a variable set to None).
+# VIRTUAL_ENV: the hook's own environment is the repository's, and uv would warn. PYTHONPATH: any
+# copy of the service there is imported before this one. The rest are uv's
+# (https://docs.astral.sh/uv/reference/environment/): UV_NO_EDITABLE tests a copy built earlier,
+# UV_NO_SYNC and UV_NO_PROJECT leave packages the lock doesn't name, and UV_PROJECT_ENVIRONMENT and
+# UV_PROJECT empty another project's environment (--exact)
 _AI_SERVICE_ENVIRONMENT = {
     'VIRTUAL_ENV': None,
+    'PYTHONPATH': None,
     'UV_NO_EDITABLE': None,
+    'UV_NO_PROJECT': None,
     'UV_NO_SYNC': None,
+    'UV_PROJECT': None,
     'UV_PROJECT_ENVIRONMENT': None,
 }
 # What basedpyright --stats says of the files it checked, as opposed to read for their types
