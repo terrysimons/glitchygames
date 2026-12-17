@@ -464,6 +464,7 @@ local branches are deleted. The decisions made on the way, for the record:
 
 | Item | Where | Notes |
 |---|---|---|
+| A refused dropped sprite file carries on as if it had loaded: its first frame is copied into the canvas's own pixel list, also when another frame is shown, and an AI request reads that list for the current frame (the sprite, its saved file, the picture and undo stayed right in a probe) | `src/apps/bitmappy/src/bitmappy/file_io.py` (`_load_toml_into_canvas`) | Found 2026-12-16 with the refused AI answer, whose fix is the pattern: stop when the canvas still holds the sprite it held before (bugs/2026-12-16-a-one-frame-sprite-lost-its-name-and-duration-on-save.md). |
 | `CollisionManager.check_overlap` computes each sprite's rect once per pass, so a callback that moves a sprite leaves later pairs using its old rect | `src/glitchygames/collision/layers.py` (documented in the docstring) | Harmless in PaddleSlap; matters for generic reuse. |
 | Frame-anchor reference cache doesn't notice a frame hitbox edited in place (only frame add/remove/replace) | `src/glitchygames/sprites/animated.py` (documented) | Nothing edits in place today. |
 | Frames loaded from TOML keep magenta (255, 0, 255) opaque (no colorkey, alpha 255), so the visible-pixel hitbox fallback of a magenta-keyed sprite is its whole frame (ghosty: `Rect(0, 0, 32, 32)`) | `src/glitchygames/sprites/animated.py` (loader), `src/glitchygames/collision/bounds.py` | Found while testing the viewport-save hitbox rule; confirm whether games rely on explicit hitboxes or set a colorkey themselves. |
@@ -1297,11 +1298,6 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
   cycle: whether `/health` counts as activity (a connected but idle game would then never let a
   model sleep), and what it returns while a model sleeps (a 503 would read as "gone" to the
   watcher, which cancels a pending wait; the next poll arms it again).
-
-- **The AI service keeps the model working for a client that has left** (found 2026-12-16;
-  bugs/2026-12-16-the-ai-service-keeps-working-for-a-client-that-left.md): a request that is not
-  streamed (Bitmappy's) is held until the model answers, up to 900 s. Watch for the client's
-  disconnect while the model works, and drop the request to it.
 
 - **Four hand-run tools leave their child running when they are killed** (found 2026-12-16, the sweep
   of bugs/2026-12-15-a-killed-bitmappy-leaves-its-ai-worker-running.md; read, not run). Each stops it in
