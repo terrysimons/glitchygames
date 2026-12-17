@@ -51,7 +51,7 @@ A ghost is appearance, not play (plans/2026-10-19-gameplay-replay.md, section 5.
    (``visible`` 0). ``hidden`` is the game's own flag only, as for every world sprite (set
    ``hidden = True`` to hide it, never ``visible = False``), so saving and restoring it is
    safe. It has no hitbox: never add it to a collision group. It has no event handlers
-   either, so a press, release, drag or drop passes through it to what is below
+   either, so the mouse passes through it to what is below
    (``sprites_under_pointer``, glitchygames/events/mouse.py).
 6. In traces: a ghost in ``all_sprites`` is sampled like every sprite (its rect and
    ``visible``), and it is deterministic: its track comes from saves (rule 4) and its position

@@ -22,9 +22,9 @@
   a sprite with no mouse handler, and `Scene.sprites_at_position` and the menus use it. Giving the ghost
   every sprite's silent handlers would also have stopped the crash, but the ghost would then have been
   hit: a left drag goes to the topmost sprite only, so one over a widget would have taken its drag.
+  The mouse manager's focus and motion use the same hit test (the owner, 2026-12-16), so a widget below a
+  ghost keeps the hover. Before, the ghost took it, without a crash.
 - **Limits**:
-  - The mouse manager's focus and motion still find the ghost, so a widget below one loses the hover.
-    An existing test holds that (plans/future-work.md, "A ghost still takes the mouse focus").
   - A sprite built on pygame's own class with some mouse handlers and not others is still hit, and
     still raises for one it lacks. `tests/test_sprite_classes_are_root_sprites.py` allows no such class
     here.
@@ -35,7 +35,8 @@
     "Bitmappy's editor calls every sprite's mouse handlers unguarded").
 - **Tests**: `TestAnySpriteUnderThePointer` in `tests/scenes/test_scene_mouse_events.py` (every mouse
   event over each kind of sprite), two in `tests/replay/test_instant_replay.py` (live, in the replay, and
-  a button let go during it) and one in `tests/ui/test_menubar_events.py`.
+  a button let go during it), one in `tests/ui/test_menubar_events.py`, and the hover in
+  `TestMouseEventProxyMotionWithCollision` in `tests/events/test_mouse_events.py`.
 - **Test gap**: ghosts were tested for what they draw and record, never with the pointer over one.
 - **Defect class**: a handler called on whatever is under the pointer, without knowing it has one. The
   menus had it too: a sprite without a `name` over a menu in the same group raised.

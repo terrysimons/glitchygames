@@ -899,10 +899,9 @@ class TestMouseEventProxyMotionWithCollision:
         assert manager.proxies[0].previous_focus is sprite
 
     def test_a_sprite_without_mouse_handlers_under_the_pointer_is_left_alone(self, mouse_scene):
-        """A plain pygame sprite in a scene (a replay's ghost is one) gets no call it lacks.
+        """A plain pygame sprite in a scene (a replay's ghost is one) gets no call and no focus.
 
-        The focus still follows the pointer, as for any sprite: only the missing handlers are
-        not called, as the scene's click dispatch already skips them.
+        bugs/2026-12-16-a-mouse-release-over-a-replays-ghost-crashes.md.
         """
         sprite = pygame.sprite.DirtySprite(mouse_scene.all_sprites)
         sprite.image = pygame.Surface((20, 20))
@@ -912,12 +911,50 @@ class TestMouseEventProxyMotionWithCollision:
         manager.on_mouse_motion_event(
             MouseMotionEvent(pygame.MOUSEMOTION, pos=(100, 100), rel=(1, 1), buttons=(0, 0, 0))
         )
-        assert manager.proxies[0].current_focus is sprite
+        assert manager.proxies[0].current_focus is None
         manager.on_mouse_motion_event(
             MouseMotionEvent(pygame.MOUSEMOTION, pos=(300, 300), rel=(1, 1), buttons=(0, 0, 0))
         )
 
         assert manager.proxies[0].current_focus is None
+
+    def test_a_sprite_without_mouse_handlers_leaves_the_focus_to_the_one_below(self, mouse_scene):
+        """A ghost moving over a widget takes neither the focus nor the motion from it."""
+        widget = RecordingSprite(rect=pygame.Rect(90, 90, 20, 20))
+        mouse_scene.all_sprites.add(widget)
+        manager = MouseEventManager(game=mouse_scene)
+        motion = MouseMotionEvent(pygame.MOUSEMOTION, pos=(100, 100), rel=(1, 1), buttons=(0, 0, 0))
+        manager.on_mouse_motion_event(motion)
+        calls_before = len(widget.received)
+
+        cover = pygame.sprite.DirtySprite()
+        cover.image = pygame.Surface((20, 20))
+        cover.rect = pygame.Rect(90, 90, 20, 20)
+        mouse_scene.all_sprites.add(cover, layer=1)
+        manager.on_mouse_motion_event(motion)
+
+        assert manager.proxies[0].current_focus is widget
+        assert widget.received[calls_before:] == [('motion', motion)]
+
+    def test_a_sprite_with_only_some_mouse_handlers_is_not_called_for_the_rest(self, mouse_scene):
+        """It takes the press it handles, and the focus without a handler for it."""
+
+        class PressOnlySprite(pygame.sprite.DirtySprite):
+            """Handles the left press, and nothing else."""
+
+            def on_left_mouse_button_down_event(self, event):
+                """Take the press."""
+
+        sprite = PressOnlySprite(mouse_scene.all_sprites)
+        sprite.image = pygame.Surface((20, 20))
+        sprite.rect = pygame.Rect(90, 90, 20, 20)
+        manager = MouseEventManager(game=mouse_scene)
+
+        manager.on_mouse_motion_event(
+            MouseMotionEvent(pygame.MOUSEMOTION, pos=(100, 100), rel=(1, 1), buttons=(0, 0, 0))
+        )
+
+        assert manager.proxies[0].current_focus is sprite
 
 
 # ---------------------------------------------------------------------------

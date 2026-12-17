@@ -523,10 +523,8 @@ class MousePointer:
 def call_sprite_handler(sprite: object, handler_name: str, *arguments: object) -> None:
     """Call a sprite's mouse handler, if it has one.
 
-    Every RootSprite has them all (silent by default), but a scene may hold a plain pygame
-    sprite (a replay's ghost is one): it gets no call it lacks. The scene's presses, releases,
-    drags and drops never find such a sprite (``sprites_under_pointer``). The pointer over a
-    sprite without handlers once ended the game.
+    Every RootSprite has them all (silent by default), and a sprite with none is never under the
+    pointer (``sprites_under_pointer``). One with only some of them gets no call it lacks.
 
     Args:
         sprite: The sprite under the pointer, or the one leaving or taking the focus.
@@ -566,10 +564,10 @@ def sprites_under_pointer(
 ) -> list[Any]:
     """Return the sprites at a position that the mouse can touch, the lowest first.
 
-    The hit test of the scene's presses, releases, drags and drops, and of the menus. A sprite
-    with no mouse handlers is left out here, so it gets none of them and no dispatcher has to look
-    for a missing handler (bugs/2026-12-16-a-mouse-release-over-a-replays-ghost-crashes.md). The
-    mouse manager's focus and motion use ``collided_sprites``, which still finds it.
+    The one hit test of the engine's mouse dispatch: the mouse manager's focus and motion, the
+    scene's presses, releases, drags and drops, and the menus. A sprite with no mouse handlers is
+    left out here, so it gets no event, takes no focus and hides nothing below it
+    (bugs/2026-12-16-a-mouse-release-over-a-replays-ghost-crashes.md).
 
     Args:
         group: The sprites to look in.
@@ -597,14 +595,7 @@ def collided_sprites(scene: object, event: HashableEvent, index: int | None = No
         list: The list of collided sprites.
 
     """
-    mouse = MousePointer(pos=event.pos)
-
-    all_sprites = cast('Any', scene).all_sprites
-    sprites: list[Any] = pygame.sprite.spritecollide(
-        sprite=mouse,
-        group=all_sprites,
-        dokill=False,
-    )
+    sprites = sprites_under_pointer(group=cast('Any', scene).all_sprites, pos=event.pos)
 
     if sprites:
         if index is None:
