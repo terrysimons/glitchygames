@@ -283,6 +283,13 @@ local branches are deleted. The decisions made on the way, for the record:
 - ~~**A mouse release or drag over a replay's ghost raises `AttributeError`**~~ Fixed 2026-12-16: the
   same as "A mouse release, drag or drop over a replay's ghost crashes the game" below
   (bugs/2026-12-16-a-mouse-release-over-a-replays-ghost-crashes.md).
+- **A press only a takeover had, let go after the hand-back, reaches the game as a lone release**
+  (found 2026-12-16 in the review of
+  bugs/2026-12-16-multi-line-text-box-ignores-the-wheel-and-a-new-width.md; on main too, with no
+  box). Seen with button 5 in a dialog that takes notches as clicks, pressed there
+  and let go once the game is back: `HeldPresses` notes the press as the takeover's, and once the
+  takeover is gone nothing keeps the release from the game. It is the other half of the rule that
+  keeps such a release for nobody (`Scene.keep_input_for_scene_behind`): drop it in the game too.
 - **A press in one scene let go in the next** (found 2026-12-15): the mouse manager's button state
   also outlives a switch, so a scene switched to with a button held gets the drag, the release and
   the drop of a press it never saw. Decide whether a new scene should get only the release, as a
