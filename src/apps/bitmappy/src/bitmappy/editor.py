@@ -36,6 +36,7 @@ from glitchygames.user_files import installed_user_files
 
 from .ai_manager import AIManager, shut_down_running_ai_workers
 from .animated_canvas import AnimatedCanvasSprite  # ruff: ignore[typing-only-first-party-import] - re-exported for test imports
+from .canvas_fit import pixel_size_that_fits, too_large_message
 from .constants import (
     LOG,
     SPRITE_FILE_EXTENSIONS,
@@ -385,11 +386,11 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         else:
             self.log.info('Parsed dimensions: %sx%s', width, height)
 
-            available_height = self.screen_height - 80 - 24
-            new_pixel_size = min(
-                available_height // height,
-                (self.screen_width * 1 // 2) // width,
-                350 // width,
+            new_pixel_size = pixel_size_that_fits(
+                sprite_width=width,
+                sprite_height=height,
+                screen_width=self.screen_width,
+                screen_height=self.screen_height,
             )
             self.log.info('Calculated new pixel size: %s', new_pixel_size)
 
@@ -400,10 +401,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
                 self.log.warning(
                     "Invalid dimensions '%s': too large to fit the canvas area", dimensions
                 )
-                self._show_new_canvas_message(
-                    f"Can't make a canvas of '{dimensions}': too large to fit; try a smaller"
-                    ' size, e.g. 32x32'
-                )
+                self._show_new_canvas_message(too_large_message(size=dimensions))
                 self.dirty = 1
                 return
 
