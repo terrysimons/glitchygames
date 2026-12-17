@@ -42,6 +42,10 @@ class ChatRequest(BaseModel):
     max_tokens: int | None = Field(default=None, gt=0)
     temperature: float | None = Field(default=None, ge=0.0, le=2.0)
     top_p: float | None = Field(default=None, gt=0.0, le=1.0)
+    # The model server's sampling seed: the same seed with the same request repeats an answer
+    # on a model server that honors it (llama.cpp's llama-server takes ``seed`` per request).
+    # None leaves it to the model server
+    seed: int | None = Field(default=None, ge=0, lt=2**32)
     stream: bool = False
     response_format: dict[str, Any] | None = None
     reasoning_effort: ReasoningEffort | None = None

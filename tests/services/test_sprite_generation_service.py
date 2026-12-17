@@ -3,8 +3,12 @@
 The AI client (the local AI service's) is the boundary and is replaced with a fake.
 """
 
+import logging
+
 import pytest
 
+from glitchygames import randomness
+from glitchygames.ai.request_log import AI_SEED_BITS, AI_SEED_STREAM_NAME
 from glitchygames.services.config import ServiceConfig
 from glitchygames.services.exceptions import AIProviderError
 from glitchygames.services.sprite_generation_service import (
@@ -401,6 +405,44 @@ class TestGenerateSprite:
         assert result.success is False
         assert result.error == 'Missing [colors] section'
         assert result.raw_response == raw_reply
+
+    @pytest.mark.expected_log(
+        'WARNING',
+        'glitchygames.services.sprite_generation',
+        'AI response validation failed: Missing [colors] section',
+    )
+    def test_failed_reply_is_logged_with_the_request_the_whole_reply_and_the_seed(self, caplog):
+        """A failed attempt logs what was asked, what came back whole and the seed it sent."""
+        raw_reply = '[sprite]\nname = "x"\n# the whole reply, to its last line'
+        service, client = _service_answering(raw_reply)
+
+        service.generate_sprite('a heart with a marker_prompt_text')
+
+        (request,) = client.requests
+        (record,) = [
+            logged for logged in caplog.records if 'validation failed' in logged.getMessage()
+        ]
+        assert record.levelno == logging.WARNING
+        text = record.getMessage()
+        assert f'seed: {request["seed"]}' in text
+        assert 'marker_prompt_text' in text
+        assert raw_reply in text
+
+    def test_each_request_sends_a_seed_drawn_from_the_named_stream(self):
+        """The seed is the named stream's draw, so --random-seed repeats a request."""
+        service, client = _service_answering(VALID_STATIC_TOML)
+
+        randomness.reset_streams(seed=5)
+        service.generate_sprite('a heart')
+        service.refine_sprite('bigger', VALID_STATIC_TOML)
+        randomness.reset_streams(seed=5)
+        service.generate_sprite('a heart')
+
+        first, refinement, repeated = (request['seed'] for request in client.requests)
+        assert first == repeated
+        assert first != refinement
+        randomness.reset_streams(seed=5)
+        assert first == randomness.random_stream(AI_SEED_STREAM_NAME).getrandbits(AI_SEED_BITS)
 
     @pytest.mark.expected_log(
         'WARNING',

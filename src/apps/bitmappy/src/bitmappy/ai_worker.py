@@ -243,6 +243,9 @@ def _build_ai_api_arguments(*, request: AIRequest, log: logging.Logger) -> dict[
         'messages': request.messages,
         'max_tokens': AI_MAX_OUTPUT_TOKENS,  # Use OUTPUT token limit for AI response
     }
+    # The attempt's seed (glitchygames.ai.request_log); a request with none sends none
+    if request.seed is not None:
+        api_kwargs['seed'] = request.seed
     # Diagnostics (the whole request, prompt included), not an event of any severity
     log.debug('API call kwargs: %s', api_kwargs)
     return api_kwargs

@@ -8,6 +8,11 @@ import logging
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
+from glitchygames.ai.request_log import (
+    FailedAttempt,
+    draw_request_seed,
+    log_failed_attempt,
+)
 from glitchygames.ai.sprite_generator import (
     build_refinement_messages,
     build_sprite_generation_messages,
@@ -158,11 +163,20 @@ class SpriteGenerationService:
     def _validate_and_build_result(
         self,
         raw_content: str | None,
+        *,
+        messages: list[dict[str, Any]],
+        model: str,
+        seed: int,
     ) -> GenerationResult:
         """Validate AI response content and build a GenerationResult.
 
+        A reply that fails validation is logged with the request, the whole reply and the seed.
+
         Args:
             raw_content: Raw AI response content (may be None).
+            messages: The messages the request sent.
+            model: The model the request asked.
+            seed: The seed the request sent.
 
         Returns:
             GenerationResult with validated sprite data or error details.
@@ -181,7 +195,18 @@ class SpriteGenerationService:
         is_valid, error_message = validate_ai_response(cleaned_content)
 
         if not is_valid:
-            LOG.warning('AI response validation failed: %s', error_message)
+            log_failed_attempt(
+                log=LOG,
+                failure=FailedAttempt(
+                    headline=f'AI response validation failed: {error_message}',
+                    attempt=1,
+                    attempts_allowed=1,
+                    messages=messages,
+                    reply=raw_content,
+                    seed=seed,
+                    parameters={'model': model},
+                ),
+            )
             return GenerationResult(
                 success=False,
                 error=error_message,
@@ -262,11 +287,13 @@ class SpriteGenerationService:
         )
 
         # Make the API call
+        seed = draw_request_seed()
         try:
-            LOG.info('Generating sprite with model: %s', model_string)
+            LOG.info('Generating sprite with model: %s (seed %s)', model_string, seed)
             response = client.chat.completions.create(
                 model=model_string,
                 messages=messages,
+                seed=seed,
             )
 
             raw_content: str | None = response.choices[0].message.content
@@ -281,7 +308,9 @@ class SpriteGenerationService:
                 original_error=e,
             ) from e
 
-        return self._validate_and_build_result(raw_content)
+        return self._validate_and_build_result(
+            raw_content, messages=messages, model=model_string, seed=seed
+        )
 
     def refine_sprite(
         self,
@@ -313,11 +342,13 @@ class SpriteGenerationService:
         )
 
         # Make the API call
+        seed = draw_request_seed()
         try:
-            LOG.info('Refining sprite with model: %s', self.config.ai_model)
+            LOG.info('Refining sprite with model: %s (seed %s)', self.config.ai_model, seed)
             response = client.chat.completions.create(
                 model=self.config.ai_model,
                 messages=messages,
+                seed=seed,
             )
 
             raw_content: str | None = response.choices[0].message.content
@@ -332,7 +363,9 @@ class SpriteGenerationService:
                 original_error=e,
             ) from e
 
-        return self._validate_and_build_result(raw_content)
+        return self._validate_and_build_result(
+            raw_content, messages=messages, model=self.config.ai_model, seed=seed
+        )
 
     def _extract_sprite_metadata(self, toml_content: str) -> tuple[str | None, bool, int]:
         """Extract metadata from sprite TOML content.

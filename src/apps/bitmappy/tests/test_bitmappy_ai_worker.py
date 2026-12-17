@@ -70,18 +70,24 @@ class FakeCompletions:
         self.error = error
         self.calls: list[dict[str, object]] = []
 
-    def create(self, *, model: str, messages: list, max_tokens: int) -> object:
+    def create(
+        self, *, model: str, messages: list, max_tokens: int, seed: int | None = None
+    ) -> object:
         """Record the call and answer it.
 
         Returns:
             The configured response.
 
         """
-        self.calls.append({
+        call: dict[str, object] = {
             'model': model,
             'messages': messages,
             'max_tokens': max_tokens,
-        })
+        }
+        # Recorded only when sent, as the real client sends it only when given
+        if seed is not None:
+            call['seed'] = seed
+        self.calls.append(call)
         if self.error is not None:
             raise self.error
         return self.response
@@ -198,6 +204,16 @@ class TestMakeAiApiCall:
                 'max_tokens': ai_worker.AI_MAX_OUTPUT_TOKENS,
             },
         ]
+
+    def test_the_requests_seed_is_sent_with_the_call(self):
+        """A request's seed reaches create(), so the AI service can pass it on."""
+        completions = FakeCompletions(response=_response_with_content('[sprite]'))
+        request = _request()
+        request.seed = 4242
+
+        ai_worker._make_ai_api_call(request, _client_with(completions), LOG)
+
+        assert completions.calls[0]['seed'] == 4242
 
     def test_the_api_call_arguments_are_logged_at_debug_level(self, mocker, caplog):
         """The request's arguments (the whole prompt) are diagnostics, not a critical event."""

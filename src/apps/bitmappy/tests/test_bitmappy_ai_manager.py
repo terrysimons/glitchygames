@@ -54,8 +54,9 @@ from bitmappy.constants import (
     TRANSPARENT_GLYPH,
 )
 from bitmappy.models import AIRequest, AIRequestState, AIResponse
-from glitchygames import ai_link, feature_flags
+from glitchygames import ai_link, feature_flags, randomness
 from glitchygames.ai import build_refinement_messages, build_sprite_generation_messages
+from glitchygames.ai.request_log import draw_request_seed, retry_seed
 from glitchygames.audio import reserve_inner_game_channels
 from glitchygames.checks import MissingValueError, required
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
@@ -1366,6 +1367,156 @@ class TestProcessAiResponse:
         assert _text_box(editor).text.startswith(
             f'Retrying with corrections... (attempt 2/{AI_VALIDATION_MAX_RETRIES + 1})',
         )
+
+    @pytest.mark.usefixtures('live_run_with_the_ai_on')
+    def test_a_submitted_request_carries_a_seed_from_the_named_stream(self):
+        """The first seed is the named stream's, so --random-seed repeats a request."""
+        randomness.reset_streams(seed=21)
+        manager = _manager_with_queues(_editor())
+
+        manager.on_text_submit_event('a ball')
+
+        request = _queued_requests(manager)[0]
+        randomness.reset_streams(seed=21)
+        assert request.seed == draw_request_seed()
+        request_state = manager.pending_ai_requests[request.request_id]
+        assert request_state.first_seed == request.seed
+        assert request_state.current_seed == request.seed
+        assert request_state.current_messages == request.messages
+
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response validation failed: Missing [colors] section',
+    )
+    @pytest.mark.usefixtures('live_run_with_the_ai_on')
+    def test_each_retry_sends_its_own_seed_derived_from_the_first(self):
+        """A retry's seed is derived from the first seed and its attempt number."""
+        manager = _manager_with_queues(_editor())
+        manager.on_text_submit_event('a ball')
+        first_request = _queued_requests(manager)[0]
+        bad_reply = AIResponse(content='[sprite]\nname = "x"\npixels = """\n#\n"""\n')
+
+        manager._process_ai_response(first_request.request_id, bad_reply)
+
+        retry_request = _queued_requests(manager)[1]
+        first_seed = required(first_request.seed, what='the first request seed')
+        assert retry_request.seed == retry_seed(first_seed=first_seed, attempt=1)
+        assert retry_request.seed != first_request.seed
+        request_state = manager.pending_ai_requests[first_request.request_id]
+        assert request_state.current_seed == retry_request.seed
+        assert request_state.first_seed == first_request.seed
+        assert request_state.current_messages == retry_request.messages
+
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response validation failed: Missing [colors] section',
+    )
+    @pytest.mark.usefixtures('live_run_with_the_ai_on')
+    def test_a_failed_attempt_logs_the_request_the_whole_reply_and_the_seed(self, caplog):
+        """The default-visible warning holds what was sent, all that came back and the seed."""
+        manager = _manager_with_queues(_editor())
+        manager.on_text_submit_event('a marker_prompt_text ball')
+        first_request = _queued_requests(manager)[0]
+        reply = '[sprite]\nname = "x"\npixels = """\n#\n"""\n# last_line_of_the_reply\n'
+
+        manager._process_ai_response(first_request.request_id, AIResponse(content=reply))
+
+        (record,) = [
+            logged
+            for logged in caplog.records
+            if logged.getMessage().startswith('AI response validation failed')
+        ]
+        assert record.levelno == logging.WARNING
+        text = record.getMessage()
+        assert f'seed: {first_request.seed}' in text
+        assert 'attempt: 1 of 3' in text
+        assert 'marker_prompt_text' in text
+        assert text.endswith(f'reply:\n{reply}')
+
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response validation failed: Missing [colors] section',
+    )
+    @pytest.mark.usefixtures('live_run_with_the_ai_on')
+    def test_a_request_made_without_a_seed_gets_its_chain_seeded_at_the_first_retry(self):
+        """A pending request that was not submitted here still retries with seeds."""
+        manager = _manager_with_queues(_editor())
+        manager.pending_ai_requests['request-1'] = AIRequestState(original_prompt='a ball')
+
+        manager._process_ai_response(
+            'request-1', AIResponse(content='[sprite]\nname = "x"\npixels = """\n#\n"""\n')
+        )
+
+        request_state = manager.pending_ai_requests['request-1']
+        assert request_state.first_seed is not None
+        assert _queued_requests(manager)[0].seed == retry_seed(
+            first_seed=request_state.first_seed, attempt=1
+        )
+
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response validation failed: AI returned error message instead of',
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'message instead of sprite code'
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'Request gone not found in pending requests',
+    )
+    def test_an_unknown_request_logs_the_failure_without_a_request_or_seed(self, caplog):
+        """A failed reply of a request no longer pending says the request is not recorded."""
+        manager = _manager_with_queues(_editor())
+
+        manager._process_ai_response('gone', AIResponse(content="I'm sorry, no."))
+
+        text = next(
+            record.getMessage()
+            for record in caplog.records
+            if record.getMessage().startswith('AI response validation failed')
+        )
+        assert 'seed: None' in text
+        assert '(not recorded)' in text
+        assert "reply:\nI'm sorry, no." in text
+
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.tools.bitmappy.ai_integration',
+        'Max retries (2) reached, the sprite was not loaded: AI returned error',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response validation failed: AI returned error message instead of',
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'message instead of sprite code'
+    )
+    def test_the_last_attempt_logs_its_own_seed_and_exhaustion_names_the_first(self, caplog):
+        """Out of retries, the failed last attempt logs its seed; the give-up names the first."""
+        manager = _manager_with_queues(_editor())
+        manager.pending_ai_requests['request-1'] = AIRequestState(
+            original_prompt='a red ball',
+            retry_count=AI_VALIDATION_MAX_RETRIES,
+            first_seed=500,
+            current_seed=retry_seed(first_seed=500, attempt=AI_VALIDATION_MAX_RETRIES),
+            current_messages=[{'role': 'user', 'content': 'the last request'}],
+        )
+
+        manager._process_ai_response('request-1', AIResponse(content="I'm sorry, no."))
+
+        texts = [record.getMessage() for record in caplog.records]
+        (attempt_text,) = [text for text in texts if text.startswith('AI response validation')]
+        assert f'seed: {retry_seed(first_seed=500, attempt=2)}' in attempt_text
+        assert 'attempt: 3 of 3' in attempt_text
+        assert 'the last request' in attempt_text
+        assert attempt_text.endswith("reply:\nI'm sorry, no.")
+        assert any('first seed 500' in text for text in texts)
 
     @pytest.mark.expected_log(
         'ERROR',

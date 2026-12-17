@@ -178,7 +178,12 @@ class LocalAIClient:
         self.completions = self
 
     def create(
-        self, *, model: str, messages: list[dict[str, Any]], max_tokens: int | None = None
+        self,
+        *,
+        model: str,
+        messages: list[dict[str, Any]],
+        max_tokens: int | None = None,
+        seed: int | None = None,
     ) -> ChatCompletion:
         """Request a chat completion.
 
@@ -186,6 +191,9 @@ class LocalAIClient:
             model: The model: a role (``REASONING_MODEL``), or an exact size's alias.
             messages: The conversation.
             max_tokens: The output limit, or None for the service's.
+            seed: The seed the model samples with, or None for the model server's own: one seed
+                and one request give one answer only when the model server honors it (see
+                glitchygames.ai.request_log).
 
         Returns:
             The completion.
@@ -198,6 +206,8 @@ class LocalAIClient:
         body: dict[str, Any] = {'model': model, 'messages': messages}
         if max_tokens is not None:
             body['max_tokens'] = max_tokens
+        if seed is not None:
+            body['seed'] = seed
         try:
             response = httpx2.post(
                 f'{self.base_url}/v1/chat/completions',

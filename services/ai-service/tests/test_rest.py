@@ -553,3 +553,18 @@ def test_main_serves_what_the_settings_say(tmp_path, settings, monkeypatch, mock
     assert run.call_args.kwargs['host'] == '127.0.0.1'
     assert run.call_args.kwargs['port'] == settings.port
     assert run.call_args.kwargs['ws_max_size'] == settings.maximum_message_bytes
+
+
+def test_a_seed_reaches_the_model_server_and_none_is_sent_unasked(client, worker):
+    chat(client)
+
+    assert 'seed' not in worker.requests[-1]
+
+    chat(client, seed=1234)
+
+    assert worker.requests[-1]['seed'] == 1234
+
+
+@pytest.mark.parametrize('seed', [-1, 2**32, 1.5])
+def test_a_seed_outside_an_unsigned_32_bit_integer_is_refused(client, seed):
+    assert chat(client, seed=seed).status_code == 422

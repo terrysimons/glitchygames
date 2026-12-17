@@ -211,7 +211,7 @@ def worker_chat_body(*, request: ChatRequest, alias: str) -> dict[str, Any]:
         'messages': merged_messages(request=request),
         'stream': request.stream,
     }
-    for name in ('max_tokens', 'temperature', 'top_p', 'response_format'):
+    for name in ('max_tokens', 'temperature', 'top_p', 'seed', 'response_format'):
         value = getattr(request, name)
         if value is not None:
             body[name] = value
