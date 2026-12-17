@@ -113,7 +113,6 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
     canvas_operation_tracker: CanvasOperationTracker
     film_strip_operation_tracker: FilmStripOperationTracker
     controller_position_operation_tracker: ControllerPositionOperationTracker
-    _is_drag_operation: bool
     pixel_change_timer: float | None
     applying_undo_redo: bool
     # See selection_not_recorded
@@ -810,9 +809,6 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         if event.button == MOUSE_BUTTON_LEFT:
             # Submit collected pixel changes for undo/redo tracking
             self._frame_operations.submit_pixel_changes_if_ready()
-
-            # Reset drag operation flag
-            self._is_drag_operation = False
 
             # Release every slider at the left release, wherever it is, so none sticks
             for slider in (

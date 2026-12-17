@@ -164,7 +164,6 @@ def _setup_editor_state(editor, mocker):
     editor.film_strip_operation_tracker = mocker.Mock()
     editor.controller_position_operation_tracker = mocker.Mock()
     editor.current_pixel_changes_dict = {}
-    editor._is_drag_operation = False
     editor.applying_undo_redo = False
     editor.selection_recording_paused = False
     editor.pixel_change_timer = None
@@ -1795,7 +1794,7 @@ class TestOnMouseButtonUpEvent:
     def test_debug_text_handles_event(self, mock_editor, mocker):
         """Delegates to debug text when click is in its area."""
         mock_editor.debug_text.rect = pygame.Rect(400, 400, 300, 186)
-        event = _make_event(pos=(450, 450))
+        event = _make_event(pos=(450, 450), button=1)
         mock_editor.on_mouse_button_up_event(event)
         mock_editor.debug_text.on_mouse_up_event.assert_called_once()
 
@@ -1807,7 +1806,6 @@ class TestOnMouseButtonUpEvent:
         mock_editor.all_sprites = []
         event = _make_event(pos=(0, 0), button=1)
         mock_editor.on_mouse_button_up_event(event)
-        assert mock_editor._is_drag_operation is False
 
 
 # ===========================================================================
