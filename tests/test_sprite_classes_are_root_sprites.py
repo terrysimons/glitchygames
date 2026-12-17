@@ -4,9 +4,10 @@ The engine's dispatchers call mouse and keyboard handlers on the sprites in a sc
 manager's focus and motion, the scene's clicks). A RootSprite has every one (silent by default);
 a class built straight on pygame's sprites has none, and the pointer over one ended the game
 (2026-11-15: ``AnimatedSprite``, so every game's animated sprite; BUGS.md #225 met the same
-error in a test). The dispatchers now skip a handler a sprite lacks, but a sprite without them
-also misses every event meant for it, so new sprite classes start from RootSprite. Scans every
-workspace member's source (tests/workspace_sources.py), so this is a test of the repository.
+error in a test). The mouse's hit test now leaves out a sprite with no mouse handlers
+(``sprites_under_pointer``), but such a sprite misses every event meant for it, so new sprite
+classes start from RootSprite. Scans every workspace member's source
+(tests/workspace_sources.py), so this is a test of the repository.
 """
 
 from __future__ import annotations
@@ -33,7 +34,7 @@ ALLOWED_PYGAME_SPRITE_CLASSES: Final = MappingProxyType({
     ('sprites/root_sprite.py', 'RootSprite'): 'the root every other sprite stands on',
     ('replay/ghosts.py', 'GhostSprite'): (
         'a translucent replay of a recorded run, drawn only: it takes no input, and the '
-        'dispatchers skip the handlers it lacks'
+        "mouse's hit test leaves it out"
     ),
 })
 

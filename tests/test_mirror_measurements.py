@@ -22,6 +22,7 @@ from scripts.mirror_measurements.common import Recording, ReplayCutShortError, r
 from glitchygames.exit_codes import ExitCode
 from glitchygames.process import OutputCapture, run_command, start_command, stop_command
 from glitchygames.replay.tools import children
+from tests.connected_child import PLAIN_PYTHON, connected_child, running_program
 from tests.replay.replay_helpers import tamper_first_sprite_rect
 from tests.stand_in_games import record_stand_in_game, use_stand_in_game, write_stand_in_game
 from tests.wait_for_work import wait_until
@@ -201,3 +202,46 @@ def test_a_clone_still_running_is_load_and_is_not_a_failure():
             )
         finally:
             stop_command(process=clone)
+
+
+# The tool with a stand-in clone, waiting in its live session
+TOOL_WITH_A_CLONE = """\
+import sys, time
+from pathlib import Path
+from scripts import record_scripted_session
+from scripts.mirror_measurements import live_stream_cost
+live_stream_cost.clone_command = lambda *, clone_load: [{python!r}, '-c', {program!r}]
+record_scripted_session.record_golden_session = lambda **_arguments: time.sleep(60)
+live_stream_cost.run_live(game='paddleslap', output=Path(sys.argv[1]), clone_load='stand-in')
+"""
+
+
+def test_a_killed_measurement_leaves_no_clone(tmp_path):
+    """A clone replays for ever at full speed.
+
+    bugs/2026-12-16-hand-run-tools-leave-their-children-running.md.
+    """
+    with connected_child() as clone:
+        source = TOOL_WITH_A_CLONE.format(python=PLAIN_PYTHON, program=clone.program())
+        with running_program(command=[sys.executable, '-c', source, str(tmp_path)]) as tool:
+            clone.wait_for_its_start()
+            tool.kill()
+
+            clone.wait_for_its_end()
+
+
+def test_an_end_as_the_clone_starts_stops_it(tmp_path, mocker):
+    """The wait for it to start was outside the block that stops it, so Ctrl-C then left it."""
+    mocker.patch.object(
+        live_stream_cost,
+        'clone_command',
+        return_value=[sys.executable, '-c', 'import time; time.sleep(60)'],
+    )
+    # A wait that raises, as Ctrl-C makes it
+    mocker.patch.object(live_stream_cost, 'CLONE_START_SECONDS', -1.0)
+    started = mocker.spy(live_stream_cost, 'start_clone')
+
+    with pytest.raises(ValueError, match='sleep length'):
+        live_stream_cost.run_live(game='paddleslap', output=tmp_path, clone_load='stand-in')
+
+    assert started.spy_return.returncode is not None

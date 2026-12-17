@@ -270,19 +270,26 @@ local branches are deleted. The decisions made on the way, for the record:
   every widget and sprite class to taking a press, its release and the wheel.
 - ~~A wheel notch in Bitmappy acts as a mouse release~~ Fixed 2026-12-16
   (`Scene.WHEEL_NOTCHES_ARE_CLICKS`): bugs/2026-12-16-a-wheel-notch-counts-as-a-click-in-bitmappy.md.
-- **The wheel never scrolls a `MultiLineTextBox`** (found 2026-12-16): the box has
-  `on_mouse_wheel_event`, but no scene hands a sprite the wheel, so Bitmappy's prompt box scrolls
-  only with its scrollbar. Decide whether the editor should hand it on, instead of ignoring the wheel.
+- ~~**The wheel never scrolls a `MultiLineTextBox`**~~ Fixed 2026-12-16: the mouse manager gives the
+  turn to the box under the pointer in every scene (`TAKES_MOUSE_WHEEL`), and its notch's press and
+  release reach no scene: bugs/2026-12-16-multi-line-text-box-ignores-the-wheel-and-a-new-width.md.
 - **A widget pressed and let go elsewhere stays dragging or pressed** (found 2026-12-16 in review;
   older than that day's release change): a scene hands a release only to the sprites under it, so the
   pressed widget never learns of it. A `SliderSprite` goes on dragging (a later move over it changed
   its value from 13 to 196), and so does a `MultiLineTextBox`'s scrollbar; a button and a text box stay
-  drawn pressed. Decide whether a scene should also tell the sprites that got the press.
-- **A mouse release or drag over a replay's ghost raises `AttributeError`** (found 2026-12-16, with
-  `--no-unhandled-events` or not): `GhostSprite` is a plain pygame sprite with no event handlers, and
-  `Scene`'s handlers for the left and middle buttons' releases and for drags call them unguarded (the
-  right button's release and the drops are written the same way; not run). Only
-  `Scene.on_mouse_button_up_event` skips such a sprite.
+  drawn pressed. Decide whether a scene should also tell the sprites that got the press. The
+  `MultiLineTextBox`'s scrollbar now ends its drag at the next motion with the left button up
+  (bugs/2026-12-16-multi-line-text-box-ignores-the-wheel-and-a-new-width.md); the rest is open.
+- ~~**A mouse release or drag over a replay's ghost raises `AttributeError`**~~ Fixed 2026-12-16: the
+  same as "A mouse release, drag or drop over a replay's ghost crashes the game" below
+  (bugs/2026-12-16-a-mouse-release-over-a-replays-ghost-crashes.md).
+- **A press only a takeover had, let go after the hand-back, reaches the game as a lone release**
+  (found 2026-12-16 in the review of
+  bugs/2026-12-16-multi-line-text-box-ignores-the-wheel-and-a-new-width.md; on main too, with no
+  box). Seen with button 5 in a dialog that takes notches as clicks, pressed there
+  and let go once the game is back: `HeldPresses` notes the press as the takeover's, and once the
+  takeover is gone nothing keeps the release from the game. It is the other half of the rule that
+  keeps such a release for nobody (`Scene.keep_input_for_scene_behind`): drop it in the game too.
 - **A press in one scene let go in the next** (found 2026-12-15): the mouse manager's button state
   also outlives a switch, so a scene switched to with a button held gets the drag, the release and
   the drop of a press it never saw. Decide whether a new scene should get only the release, as a
@@ -301,6 +308,15 @@ local branches are deleted. The decisions made on the way, for the record:
 - ~~**A key held since before a demo's scene, which repeats in a ride or on a pause screen, ends the demo
   early**~~ Fixed 2026-12-16: the playback counts what the recording's polled input says was down as a
   scene's (the bug record above). A recording from before key codes were recorded plays as it did.
+- ~~**A mouse release, drag or drop over a replay's ghost crashes the game**~~ Fixed 2026-12-16: the hit
+  test leaves out a sprite with no mouse handlers
+  (bugs/2026-12-16-a-mouse-release-over-a-replays-ghost-crashes.md).
+- ~~**A ghost takes the mouse focus from the widget below it**~~ Fixed 2026-12-16 (the owner): the mouse
+  manager uses the same hit test (the bug record above).
+- **Bitmappy's editor calls every sprite's mouse handlers unguarded** (found 2026-12-16, by reading): its
+  `on_mouse_button_up_event`, `on_mouse_drag_event` and `on_mouse_motion_event`
+  (`src/apps/bitmappy/src/bitmappy/editor.py`) loop over all visible sprites without
+  `sprites_under_pointer`, so a sprite with no handlers, such as a ghost, would raise. The editor adds none.
 - **A key held since a pause screen ends a demo early** (found 2026-12-16, reproduced, a strict xfail:
   `test_one_pressed_on_a_pause_screen_left_for_the_scene_is_let_go_unseen` in
   `tests/replay/test_instant_replay.py`): pressed on a pause screen that is left for a new scene, and let go on a
@@ -1198,7 +1214,12 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
   all in `src/glitchygames/ui/text_widgets.py`, `MultiLineTextBox`):
   - A typed line loses its indent once it wraps: `'    indented text that wraps'` is drawn as
     `indented text` and `that wraps`, while a line that fits keeps it.
-  - Changing the box's width or font does not wrap its text again until the text changes.
+  - ~~Changing the box's width or font does not wrap its text again until the text changes.~~ Fixed
+    2026-12-16, with the mouse wheel, which did nothing over the box
+    (bugs/2026-12-16-multi-line-text-box-ignores-the-wheel-and-a-new-width.md).
+  - The scrollbar covers the ends of long lines (found 2026-12-16): the text wraps to the box's whole
+    width, so in a box that scrolls up to 8 pixels of a full line are under the scrollbar, and a
+    click on them is the scrollbar's.
   - `tests/ui/test_widgets.py`'s `test_map_cursor_pos_stops_at_the_end_of_a_shorter_wrapped_text`
     sets `_text` by hand to a state no wrap makes, and is the only reason for the `min(...)` in
     `_map_cursor_pos_to_wrapped_text`: the record is always as long as the drawn text. Retire the
@@ -1304,15 +1325,10 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
   model sleep), and what it returns while a model sleeps (a 503 would read as "gone" to the
   watcher, which cancels a pending wait; the next poll arms it again).
 
-- **Four hand-run tools leave their child running when they are killed** (found 2026-12-16, the sweep
-  of bugs/2026-12-15-a-killed-bitmappy-leaves-its-ai-worker-running.md; read, not run). Each stops it in
-  a `finally`, which SIGKILL skips, and so does SIGTERM, which none of them handles. Most impactful
-  first: the clone of `scripts/mirror_measurements/live_stream_cost.py` (replays for ever at full
-  speed), the llama-server of `scripts/ai_model_comparison.py` (keeps a model loaded; `ai_behaviour`
-  uses it too), Chrome in `scripts/measure_browser_frames.py`, and the model server of
-  `ansible/roles/ai_service/files/smoke_test.py`. `process.end_with_the_parent` serves only a
-  `multiprocessing` child: these start other programs, so each needs SIGTERM turned into an exit, and
-  the clone, which is ours, could watch its parent as well.
+- **Ctrl-C is slow to end a browser measurement whose Chrome never starts listening** (found
+  2026-12-16): `scripts/measure_browser_frames.py` reads Chrome's standard error in a thread, and
+  `asyncio.run` waits for that thread before the `finally` that stops Chrome runs. `--timeout` waits
+  the same way. Stop Chrome first, which ends the read.
 
 - **Keep the game, the mirror and the AI apart on macOS too** (the owner, 2026-11-18), as
   plans/lucid-circuit-linux.md 6.2 does on Linux (game on the fastest core, mirror on the next, the
@@ -2366,6 +2382,15 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
   upgrade, raise the cap and run
   `tests/test_workspace_config.py::test_coverage_never_counts_a_branch_no_call_took` with the
   default core (no `COVERAGE_CORE` set): if it passes there, the cap can go. The owner, 2026-12-09: do not report it upstream.
+- **Close the drawing-test seed guard's blind spots** (2026-12-16,
+  bugs/2026-12-16-driver-comparison-compared-two-different-games.md). The guard that rejects a
+  drawing test drawing its own seed (`tests/test_unseeded_randomness_guard.py`) misses, none of
+  them in the tree today: a seed drawn in a support module a drawing test imports (it reads test
+  modules and conftests only); a seed from the clock (`time.time_ns()`) or from
+  `hash(object())`; an instance reseeded from the system (`random.Random(7).seed()`); a mark
+  spelled `getattr(pytest.mark, 'draws_frames')`; and Hypothesis in a drawing test (`nox -s
+  compare-drivers` pins `--hypothesis-seed=0`, the local comparison does not). Also left by
+  that fix: Bitmappy's walk seeds stay a JSON list, apart from `SeedFixtures`' map of vectors.
 
 ## Upstream issues to file
 

@@ -25,8 +25,10 @@
   say False. The release goes where the press went: a notch that opened a dialog is let go in the game
   behind it, and one withheld is let go nowhere (`HeldPresses`). Every other scene is as before, and so is every recording in the repository: none holds a
   press of button 4 or 5.
-- **What scrolls**: nothing in the repository scrolls from buttons 4 and 5. `MultiLineTextBox` has a
-  wheel handler that no scene calls (plans/future-work.md).
+- **What scrolls**: nothing in the repository scrolls from buttons 4 and 5. ~~`MultiLineTextBox` has a
+  wheel handler that no scene calls (plans/future-work.md).~~ Fixed later the same day: the box under
+  the pointer gets the turn in every scene, and its notch's press and release reach no scene
+  (bugs/2026-12-16-multi-line-text-box-ignores-the-wheel-and-a-new-width.md).
 - **Tests**: `TestANotchOfTheWheelIsNotAClick` in
   `src/apps/bitmappy/tests/test_bitmappy_editor_scene.py` runs each activity (a stroke, a slider drag,
   typing in each kind of box, every dialog) with a notch over five places after every step, and

@@ -50,6 +50,7 @@ from glitchygames.live_sources import LiveSources
 from glitchygames.scenes import Scene, SceneManager
 from glitchygames.sources import install_sources
 from glitchygames.state.sandbox import MemorySaveManager
+from glitchygames.testing import regressed_seeds
 from glitchygames.timing import DEFAULT_TARGET_FPS
 from tests.fonts.font_hosts import FontHosts
 
@@ -557,16 +558,18 @@ class TestTickPacer:
 
         assert collections.Counter(waited) == {2: len(waited)}
 
-    @pytest.mark.parametrize('seed_case', ['random', *SAVED_JITTER_SEEDS])
+    @pytest.mark.parametrize('seed_case', regressed_seeds.seed_cases(saved=SAVED_JITTER_SEEDS))
     def test_jittered_drifting_one_hundred_twenty_hertz_runs_a_frame_every_second_tick(
-        self, seed_case: str | int
+        self, seed_case: str | int, request
     ):
         """A minute of 119.5-120.5 Hz ticks, each up to 0.8 ms off, at 60.01 FPS: two ticks each.
 
         What a browser's animation frames look like (the recording above: 8.3 ms with 7.6-9.4 ms
         intervals). A fresh seed every run, then every seed that once failed (SAVED_JITTER_SEEDS).
         """
-        seed = random.SystemRandom().randrange(2**31) if seed_case == 'random' else int(seed_case)
+        seed = regressed_seeds.resolve_seed(
+            seed_case, node=request.node, saved_in='in SAVED_JITTER_SEEDS (test_host.py)'
+        )
         stream = random.Random(seed)
         tick_seconds = 1 / stream.uniform(119.5, 120.5)
         tick_times = [

@@ -9,6 +9,7 @@ from __future__ import annotations
 import importlib
 import json
 import random
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pygame
@@ -25,6 +26,7 @@ from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.randomness import capture_stream_states, reset_streams
 from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
 from glitchygames.sprites import AnimatedSprite
+from glitchygames.testing import regressed_seeds
 from glitchygames.tracing import StableSpriteIds
 from tests.input.stand_in_devices import STAND_IN_PAD
 from zombies_aint_my_neighbors import groans as groans_module
@@ -95,12 +97,13 @@ if TYPE_CHECKING:
     from zombies_aint_my_neighbors.sprite_kit import SpriteKit
 
 support = importlib.import_module('src.games.zombies-aint-my-neighbors.tests.screen_support')
-regressed_seeds = importlib.import_module(
-    'src.games.zombies-aint-my-neighbors.tests.regressed_seeds'
+# The seeds that once failed a test (glitchygames/testing/regressed_seeds.py)
+SEED_FIXTURES = regressed_seeds.SeedFixtures(
+    directory=Path(__file__).resolve().parent / 'fixtures' / 'regressed_seeds'
 )
-seed_cases = regressed_seeds.seed_cases
-resolve_seed = regressed_seeds.resolve_seed
-failure_note = regressed_seeds.failure_note
+seed_cases = SEED_FIXTURES.cases
+resolve_seed = SEED_FIXTURES.resolve
+failure_note = SEED_FIXTURES.failure_note
 KEYBOARD = support.KEYBOARD
 gamepad = support.gamepad
 OPTIONS = {'input_mode': 'auto', 'no_unhandled_events': True}

@@ -20,10 +20,12 @@ PNG files and a difference image (glitchygames/testing/frame_comparison.py's) pe
 
 It writes ``OUTPUT/matrix.md`` (runs, a summary per pair, the patterns, a table per test file and
 an expandable table per test with a column per pair, linking the difference images) and
-``OUTPUT/matrix.json`` (the ``DriverMatrix``), and prints the pair summary and the patterns. It
-reports, it does not judge: it exits ``SUCCESS`` whatever differs (``MISSING_INPUT`` for a run
-directory that does not exist, ``UNUSABLE_INPUT`` for an unreadable record, ``CANNOT_WRITE_OUTPUT``
-for an output that cannot be written).
+``OUTPUT/matrix.json`` (the ``DriverMatrix``), and prints the pair summary and the patterns
+(given ``--fresh-seed-key``, then the key the runs drew seeded tests' fresh seeds from and the
+command replaying each differing test with it). It reports, it does not judge: it exits
+``SUCCESS`` whatever differs (``MISSING_INPUT`` for a run directory that does not exist,
+``UNUSABLE_INPUT`` for an unreadable record, ``CANNOT_WRITE_OUTPUT`` for an output that cannot
+be written).
 
 A run that recorded no test (pytest ran none: ``-- --help`` or ``--collect-only`` handed to
 every run exits 0 without a test) leaves nothing to compare, and a report of it would claim
@@ -33,7 +35,7 @@ request), names each such run on stderr and exits ``UNUSABLE_INPUT``.
 Usage:
     uv run python -m scripts.driver_frame_matrix dummy=RUN1 dummy=RUN2 cocoa=RUN3 \\
         x11-macos=RUN4 --output DIR [--image-request FILE] [--run-seconds FILE] \\
-        [--rerun dummy=RERUN1 --rerun cocoa=RERUN3 ...]
+        [--fresh-seed-key KEY] [--rerun dummy=RERUN1 --rerun cocoa=RERUN3 ...]
 """
 
 from __future__ import annotations
@@ -61,6 +63,7 @@ from glitchygames.testing.frame_comparison import (
     image_request_for_differences,
 )
 from glitchygames.testing.frame_fingerprints import RecordedFrames, read_recorded_frames
+from glitchygames.testing.regressed_seeds import replay_lines
 from scripts.compare_driver_frames import parse_labelled_run
 
 if TYPE_CHECKING:
@@ -572,11 +575,15 @@ def pattern_table(*, matrix: DriverMatrix) -> list[str]:
     return lines
 
 
-def summary_text(*, matrix: DriverMatrix) -> str:
+def summary_text(*, matrix: DriverMatrix, fresh_seed_key: str | None) -> str:
     """Write the session's closing summary: the pair table, then the patterns.
+
+    Then, given the comparison's fresh seed key, the key and the command replaying each
+    differing test with it (glitchygames/testing/regressed_seeds.py).
 
     Args:
         matrix: The matrix.
+        fresh_seed_key: The key the runs drew seeded tests' fresh seeds from, or None.
 
     Returns:
         The summary.
@@ -593,6 +600,13 @@ def summary_text(*, matrix: DriverMatrix) -> str:
     if nondeterministic:
         lines.extend(('', f'Nondeterministic (not compared): {len(nondeterministic)}'))
         lines.extend(f'  {nodeid}' for nodeid in nondeterministic)
+    if fresh_seed_key is not None:
+        lines.extend((
+            '',
+            *replay_lines(
+                key=fresh_seed_key, differing_nodeids=[test.nodeid for test in matrix.tests]
+            ),
+        ))
     return '\n'.join(lines) + '\n'
 
 
@@ -727,6 +741,14 @@ def argument_parser() -> argparse.ArgumentParser:
         default=None,
         help="a JSON file of each run's seconds by its directory's name",
     )
+    parser.add_argument(
+        '--fresh-seed-key',
+        default=None,
+        help=(
+            "the key the runs drew seeded tests' fresh seeds from: named in the summary, with "
+            'the command replaying each differing test'
+        ),
+    )
     return parser
 
 
@@ -737,8 +759,8 @@ def write_report(
     image_request_path: Path | None,
     reruns: Sequence[LabelledRun],
     run_seconds_path: Path | None,
-) -> str:
-    """Build the matrix, write its files, and return the summary.
+) -> DriverMatrix:
+    """Build the matrix, write its files, and return it.
 
     Args:
         runs: The labelled runs, the baseline's first.
@@ -748,7 +770,7 @@ def write_report(
         run_seconds_path: The runs' durations file, or None.
 
     Returns:
-        The summary.
+        The matrix written.
 
     Raises:
         NoTestsRecordedError: If a run recorded no test (nothing is written then).
@@ -773,7 +795,7 @@ def write_report(
     (output / MATRIX_MARKDOWN_NAME).write_text(
         matrix_markdown(matrix=matrix, output=output), encoding='utf-8'
     )
-    return summary_text(matrix=matrix) + f'Report: {output / MATRIX_MARKDOWN_NAME}\n'
+    return matrix
 
 
 def run(*, arguments: Sequence[str]) -> ExitCode:
@@ -788,7 +810,7 @@ def run(*, arguments: Sequence[str]) -> ExitCode:
     """
     options = argument_parser().parse_args(arguments)
     try:
-        summary = write_report(
+        matrix = write_report(
             runs=options.runs,
             output=options.output,
             image_request_path=options.image_request,
@@ -807,7 +829,10 @@ def run(*, arguments: Sequence[str]) -> ExitCode:
     except OSError as error:
         sys.stderr.write(f'cannot write the output: {error}\n')
         return ExitCode.CANNOT_WRITE_OUTPUT
-    sys.stdout.write(summary)
+    sys.stdout.write(
+        summary_text(matrix=matrix, fresh_seed_key=options.fresh_seed_key)
+        + f'Report: {options.output / MATRIX_MARKDOWN_NAME}\n'
+    )
     return ExitCode.SUCCESS
 
 

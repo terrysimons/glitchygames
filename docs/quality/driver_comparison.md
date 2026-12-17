@@ -68,6 +68,40 @@ time), watched replays of a live session (the overlay shows the live window's mo
 `dummy` always reports and a background window does not have) and a test that switches the
 display back to the run's driver part way through.
 
+## Seeded tests play the same game in every run
+
+A seeded test runs a fresh seed every run, then every seed that once failed it (the owner's rule).
+It takes them from one helper, `src/glitchygames/testing/regressed_seeds.py` (its docstring is
+the contract), never from `random.SystemRandom`, `secrets` or `os.urandom` itself: each run of a
+comparison is a process of its own, so a seed a test draws itself is another one in each run, and
+the runs play different games. That failed comparisons with every test passing (417 frames
+against 402, `bugs/2026-12-16-driver-comparison-compared-two-different-games.md`).
+
+A comparison draws one key and gives it to all its runs, and each fresh seed is derived from the
+key and the test's node id: the same seed in every run of that comparison (the native run, xdist's
+workers in any order, the re-runs that save images, the Linux container), and new games in the
+next comparison, which draws a new key. A plain run draws from the system. The key travels as:
+
+- `GLITCHYGAMES_FRESH_SEED_KEY`: a local run's comparison sets it in its environment, which its
+  workers and child runs inherit. Only that: a local run's comparison takes the key from
+  `--fresh-seed-key`, else draws a new one, never from the variable (one exported in a shell
+  would fix every comparison's games);
+- `--fresh-seed-key KEY`: `nox -s compare-drivers` passes it to every run (an environment
+  variable would not reach the container). It wins over the variable.
+
+Both summaries (the local run's and `nox -s compare-drivers`') name the key, and for each test
+that differed the command that plays its game again, `pytest --no-cov --fresh-seed-key=KEY
+'NODE ID'`: a fresh case that differs passed, so no failure named its seed. Run locally, the
+command is a comparison again, and every run of it (both drivers, the image re-runs) and its
+summary keep that key, so it shows the differences of the game it compared. `--no-cov` makes its
+exit status the test's (one test never reaches the coverage floor). A failing seeded test names its
+seed and where to save it, in the console and in its JUnit failure (CI's test results), by an
+exception, an assertion or `pytest.fail`.
+
+A saved seed is used as it is: a key changes only the fresh case. A drawing test's module that
+draws a seed itself fails `test_no_drawing_test_draws_its_own_seed`
+(`tests/test_unseeded_randomness_guard.py`).
+
 ## The `draws_frames` marker
 
 A test **draws** when, from the start of its setup to the end of its body, it presents a frame

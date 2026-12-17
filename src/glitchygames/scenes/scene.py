@@ -32,7 +32,8 @@ from glitchygames.events.mouse import (
     MOUSE_BUTTON_RIGHT,
     MOUSE_BUTTON_WHEEL,
     MOUSE_WHEEL_BUTTONS,
-    MousePointer,
+    sprite_taking_the_wheel,
+    sprites_under_pointer,
 )
 from glitchygames.exit_codes import BUG_REPORT_HINT
 from glitchygames.game_frames import game_frame_clock, restart_game_frame_clock
@@ -299,7 +300,8 @@ class HeldPresses:
 
     - A transition drops presses, so it drops their releases too, however late they come: a scene
       never gets a release with no press. So it is with a wheel notch pressed in a scene that takes
-      none as a click (``Scene.WHEEL_NOTCHES_ARE_CLICKS``).
+      none as a click (``Scene.WHEEL_NOTCHES_ARE_CLICKS``), or over a sprite that takes the wheel
+      (``SceneManager._wheel_press_is_nobodys``).
     - A release on a takeover is kept for the scene behind it, unless only a takeover was given the
       press (``Scene.keep_input_for_scene_behind``).
     - The release of a press a scene was given always arrives, or the control would stay held
@@ -807,21 +809,46 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         """
         return self.active_scene is None or self.active_scene.WHEEL_NOTCHES_ARE_CLICKS
 
+    def _wheel_press_is_nobodys(self: Self) -> bool:
+        """Decide who owns a wheel notch, at its press: the one place it is decided.
+
+        No scene owns it when the active scene takes no notch as a click
+        (``Scene.WHEEL_NOTCHES_ARE_CLICKS``), or when a sprite that takes the wheel
+        (``TAKES_MOUSE_WHEEL``, ``sprite_taking_the_wheel``) is under the frame's pointer: the
+        notch is then that sprite's turn. Else the active scene owns it. ``HeldPresses`` notes the
+        answer with the press (``_drops_outside_transition``), and the release goes the same way
+        wherever it lands, in whatever frame: a scene gets both halves of a notch or neither.
+
+        Returns:
+            bool: True when no scene owns the notch being pressed.
+
+        """
+        if not self.takes_wheel_notches_as_clicks():
+            return True
+        return sprite_taking_the_wheel(self, position=current_input().mouse_position) is not None
+
     def withholds_wheel_notch(self: Self, *, event: events.MouseButtonEvent) -> bool:
         """Say whether the active scene must not get this press or release of button 4 or 5.
 
-        The mouse manager asks it, as its events go to the active scene. A release withheld from a
-        takeover is kept for the scene behind it first, if that scene was given the press: a notch
-        that opened a dialog is let go in the game (``Scene.keep_input_for_scene_behind``).
+        The mouse manager asks it, as its events go to the active scene. A press is withheld when
+        no scene owns its notch (``_wheel_press_is_nobodys``); its release is then dropped before
+        it comes here (``HeldPresses``). A release that does come here is of a press a scene had: a
+        scene that takes no notch as a click still does not get it, but it is kept for the scene
+        behind a takeover first: a notch that opened a dialog is let go in the game
+        (``Scene.keep_input_for_scene_behind``).
 
         Args:
             event: The press or release.
 
         Returns:
-            bool: True when the active scene takes no notch as a click.
+            bool: True when the active scene must not get it.
 
         """
-        if self.active_scene is None or self.takes_wheel_notches_as_clicks():
+        if self.active_scene is None:
+            return False
+        if event.type == pygame.MOUSEBUTTONDOWN:
+            return self._wheel_press_is_nobodys()
+        if self.takes_wheel_notches_as_clicks():
             return False
         self.active_scene.keep_input_for_scene_behind(event=event)
         return True
@@ -3575,9 +3602,10 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         if (
             event.type == pygame.MOUSEBUTTONDOWN
             and event.dict.get('button') in MOUSE_WHEEL_BUTTONS
-            and not self.takes_wheel_notches_as_clicks()
+            and self._wheel_press_is_nobodys()
         ):
-            # The mouse manager withholds the press, which still comes to it (withholds_wheel_notch)
+            # The mouse manager withholds the press, which still comes to it
+            # (withholds_wheel_notch), and its release is dropped here, wherever it lands
             press_goes_to = PressGivenTo.NOBODY
         return self._held_presses.drops_release(event=event, press_goes_to=press_goes_to)
 
@@ -4590,31 +4618,36 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
     def withholds_wheel_notch(self: Self, *, event: events.MouseButtonEvent) -> bool:
         """Answer the mouse manager as ``SceneManager.withholds_wheel_notch`` does, for this scene.
 
-        For a mouse manager given a scene, not a scene manager. Nothing waits behind it then.
+        For a mouse manager given a scene, not a scene manager. Nothing waits behind it then, and
+        no press is noted: each half of a notch is judged by the frame's pointer when it comes (a
+        game's scene manager decides at the press, for both halves).
 
         Args:
             event: The press or release.
 
         Returns:
-            bool: True unless WHEEL_NOTCHES_ARE_CLICKS.
+            bool: True unless WHEEL_NOTCHES_ARE_CLICKS, or over a sprite that takes the wheel.
 
         """
         self.log.debug('%s: Wheel Notch: %s', type(self), event)
-        return not self.WHEEL_NOTCHES_ARE_CLICKS
+        if not self.WHEEL_NOTCHES_ARE_CLICKS:
+            return True
+        return sprite_taking_the_wheel(self, position=current_input().mouse_position) is not None
 
     def sprites_at_position(self: Self, pos: tuple[int, int]) -> list[Any]:
-        """Return the sprites at a given position.
+        """Return the sprites the mouse touches at a given position.
+
+        A sprite with no mouse handlers at all (a replay's ghost) is never one of them
+        (``sprites_under_pointer``, glitchygames/events/mouse.py).
 
         Args:
             pos (tuple[int, int]): The position to check.
 
         Returns:
-            list[Any]: The sprites at the given position.
+            list[Any]: The sprites there that take mouse events, the lowest first.
 
         """
-        mouse = MousePointer(pos=pos)
-
-        return pygame.sprite.spritecollide(sprite=mouse, group=self.all_sprites, dokill=False)
+        return sprites_under_pointer(group=self.all_sprites, pos=pos)
 
     def _get_collided_sprites(self, position: tuple[int, int]) -> list[Any]:
         """Get sprites at the given position.
