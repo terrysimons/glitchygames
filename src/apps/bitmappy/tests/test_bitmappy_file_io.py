@@ -447,6 +447,24 @@ class _WatchedCanvas:
         ]
 
 
+class TestALoadFailureWithNoCanvas:
+    """A dropped file's failure, with no canvas yet (an editor still being built), is not shown.
+
+    The running editor always has its canvas, so the drop tests above never reach this; the
+    failure has been logged by the caller, and there is nowhere to show it.
+    """
+
+    def test_the_failure_is_reported_to_no_one(self):
+        """With no canvas, reporting a failed load does nothing, and raises nothing."""
+        editor = StandInEditor()
+
+        FileIOManager(editor)._report_load_failure(
+            file_name='gone.toml', error=FileNotFoundError('gone.toml')
+        )
+
+        assert editor.canvas is None
+
+
 class TestConvertPngToBitmappy:
     """Test the PNG-to-TOML conversion pipeline."""
 
