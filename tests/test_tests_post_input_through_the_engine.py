@@ -205,7 +205,7 @@ def direct_post_lines(*, source: str) -> list[int]:
     lines: list[int] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Name | ast.Attribute) and not isinstance(node.ctx, ast.Store):
-            poster = qualified_name(node=node, bindings=bindings, watched_modules=WATCHED_MODULES)
+            poster = _resolved_name(node=node, bindings=bindings)
             if poster in DIRECT_POSTS or (poster == GAME_POST and id(node) not in called):
                 lines.append(node.lineno)
         elif isinstance(node, ast.Call) and (
@@ -216,21 +216,55 @@ def direct_post_lines(*, source: str) -> list[int]:
     return sorted(lines)
 
 
+def _is_getattr_by_name(node: ast.expr) -> bool:
+    """Say whether a node is ``getattr(owner, 'name')``, the name a string constant.
+
+    Returns:
+        True for such a call.
+
+    """
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == 'getattr'
+        and len(node.args) > 1
+        and isinstance(node.args[1], ast.Constant)
+        and isinstance(node.args[1].value, str)
+    )
+
+
+def _resolved_name(*, node: ast.expr, bindings: dict[str, str]) -> str | None:
+    """Resolve a name or attribute chain as ``qualified_name`` does, through ``getattr`` too.
+
+    ``getattr(pygame, 'event').post`` resolves to ``pygame.event.post``, and
+    ``getattr(pygame.event, 'post')`` to ``pygame.event.post``.
+
+    Returns:
+        The fully qualified name, or None if it is not from a watched module.
+
+    """
+    if isinstance(node, ast.Call) and _is_getattr_by_name(node):
+        owner = _resolved_name(node=node.args[0], bindings=bindings)
+        name = node.args[1]
+        if owner is None or not isinstance(name, ast.Constant):
+            return None
+        return f'{owner}.{name.value}'
+    if isinstance(node, ast.Attribute):
+        owner = _resolved_name(node=node.value, bindings=bindings)
+        return None if owner is None else f'{owner}.{node.attr}'
+    return qualified_name(node=node, bindings=bindings, watched_modules=WATCHED_MODULES)
+
+
 def _fetches_a_poster(*, call: ast.Call, bindings: dict[str, str]) -> bool:
     """Say whether a call is ``getattr`` fetching a reported poster by its name.
 
     Returns:
-        True for ``getattr(pygame.event, 'post')`` and the like.
+        True for ``getattr(pygame.event, 'post')``, ``getattr(getattr(pygame, 'event'), 'post')``
+        and the like.
 
     """
-    if not (isinstance(call.func, ast.Name) and call.func.id == 'getattr' and len(call.args) > 1):
-        return False
-    owner = qualified_name(node=call.args[0], bindings=bindings, watched_modules=WATCHED_MODULES)
-    name = call.args[1]
-    return (
-        owner is not None
-        and isinstance(name, ast.Constant)
-        and f'{owner}.{name.value}' in DIRECT_POSTS | {GAME_POST}
+    return _is_getattr_by_name(call) and _resolved_name(node=call, bindings=bindings) in (
+        DIRECT_POSTS | {GAME_POST}
     )
 
 
@@ -241,7 +275,10 @@ def _posts_input_as_the_game(*, call: ast.Call, bindings: dict[str, str]) -> boo
         True unless the event is built in place with a type that is not a player's input.
 
     """
-    poster = qualified_name(node=call.func, bindings=bindings, watched_modules=WATCHED_MODULES)
+    # A poster fetched by getattr is reported as fetched (``_fetches_a_poster``), once
+    if _is_getattr_by_name(call.func):
+        return False
+    poster = _resolved_name(node=call.func, bindings=bindings)
     if poster != GAME_POST:
         return False
     event = (
@@ -368,6 +405,16 @@ def test_no_bitmappy_test_is_allowed_to_post_straight_to_pygame():
             [],
         ),
         ('import pygame\ngetattr(pygame.event, "get")()\n', []),
+        ('import pygame\ngetattr(pygame, "event").post(event)\n', [2]),
+        ('import pygame\ngetattr(getattr(pygame, "event"), "post")(event)\n', [2]),
+        (
+            (
+                'import pygame\nimport glitchygames\n'
+                'getattr(glitchygames, "recording").post_event(key_press)\n'
+            ),
+            [3],
+        ),
+        ('import pygame\ngetattr(pygame, "event").get()\n', []),
     ],
     ids=[
         'attribute',
@@ -393,6 +440,10 @@ def test_no_bitmappy_test_is_allowed_to_post_straight_to_pygame():
         'getattr-post-event',
         'post-event-with-the-games-own-event',
         'getattr-of-another-function',
+        'post-on-a-getattr-module',
+        'getattr-of-a-getattr-module',
+        'post-event-on-a-getattr-module',
+        'get-on-a-getattr-module',
     ],
 )
 def test_the_scan_finds_every_direct_post(source, expected):
@@ -510,6 +561,10 @@ ALLOWED_HANDLER_CALLS: dict[tuple[str, str], tuple[int, str]] = {
 }
 
 
+# Attributes of a handler that call it, or reach the function to call
+HANDLER_CALLING_ATTRIBUTES = frozenset({'__call__', '__func__', '__get__'})
+
+
 def handler_calls(*, source: str) -> list[tuple[str, int]]:
     """Return each use of an input handler in source, with the function or class it is in.
 
@@ -557,12 +612,16 @@ def _only_looks_at_the_handler(*, parent: ast.AST) -> bool:
 
     A mock's record of its calls (``sprite.on_key_down_event.assert_called_once()``) reads an
     attribute of the handler, and ``callable(sprite.on_key_down_event)`` asks whether it is one.
+    The attributes that call it or reach its function (``__call__``, ``__func__``, ``__get__``)
+    hand input on, so they count as uses.
 
     Returns:
-        True for those two.
+        True for a mock's record and ``callable``.
 
     """
-    return isinstance(parent, ast.Attribute) or (
+    return (
+        isinstance(parent, ast.Attribute) and parent.attr not in HANDLER_CALLING_ATTRIBUTES
+    ) or (
         isinstance(parent, ast.Call)
         and isinstance(parent.func, ast.Name)
         and parent.func.id == 'callable'
@@ -645,6 +704,12 @@ def test_the_allowed_handler_calls_only_shrink():
         ('def test_a(sprite):\n    sprite.on_key_down_event.assert_called_once()\n', []),
         ('def test_a(sprite):\n    assert callable(sprite.on_key_down_event)\n', []),
         ('def setup(scene, handler):\n    scene.on_key_down_event = handler\n', []),
+        ('def test_a(scene, e):\n    scene.on_key_down_event.__call__(e)\n', [('test_a', 2)]),
+        (
+            'def test_a(scene, e):\n    type(scene).on_key_up_event.__func__(scene, e)\n',
+            [('test_a', 2)],
+        ),
+        ('def test_a(sprite):\n    assert sprite.on_key_down_event.call_count == 1\n', []),
     ],
     ids=[
         'a-call',
@@ -659,6 +724,9 @@ def test_the_allowed_handler_calls_only_shrink():
         'a-mocks-record',
         'callable',
         'an-assignment-to-it',
+        'dunder-call',
+        'dunder-func',
+        'a-mocks-call-count',
     ],
 )
 def test_the_handler_scan_finds_every_use(source, expected):
