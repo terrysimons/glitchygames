@@ -104,9 +104,9 @@ meant to test.
   Arrange state the player cannot reach directly on the running editor's own objects, then post
   the input; observe with `mocker.spy` (its `spy_return` for a handler's answer) or on the screen.
 - `tests/test_tests_post_input_through_the_engine.py` fails any use of `pygame.event.post` under
-  a `tests/` folder (a call, a variable or callable bound to it, `getattr`), and any
-  `recording.post_event` of a player's input, outside its `ALLOWED_DIRECT_POSTS`, which may only
-  shrink. A test of the engine's event path that needs an event in pygame's own queue is listed
+  a `tests/` folder (a call, a variable or callable bound to it, `getattr`, chains of `getattr`
+  included), and any `recording.post_event` of a player's input, outside its
+  `ALLOWED_DIRECT_POSTS`, which may only shrink. A test of the engine's event path that needs an event in pygame's own queue is listed
   there with its reason.
 - A test of a handler's own contract in a state the engine never delivers (a press outside a
   sprite's bounds) may still call it, and says why in its docstring. In Bitmappy the same guard
@@ -115,3 +115,11 @@ meant to test.
   shrinks.
 - A drop carries no position: `drop_file_at` posts a motion to the position and the drop in one
   frame, then a motion back, so it needs an editor whose snapshots follow the posted input.
+- `RunningEditor.run_frame` fails a frame that posted input the engine neither delivered nor
+  discarded by its own rules (`UndeliveredInputError`). It watches the engine's
+  `deliver_pygame_event` and `process_events`' discards and calls straight through. So a test
+  whose input never arrives fails, even if it only asserts that nothing happened. Such a test
+  also checks first that its input had its effect: a positive precondition.
+- `RunningEditor.mouse_position` is where the frame shows the pointer. Only a motion moves it,
+  as only a motion moves SDL's polled position; a button's `pos` does not. `run_frame` fails if
+  it and the posted input disagree.

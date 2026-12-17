@@ -245,7 +245,9 @@ local branches are deleted. The decisions made on the way, for the record:
   run on the real editor, but for 14. `tests/test_tests_post_input_through_the_engine.py` fails
   any use of `pygame.event.post` (and `recording.post_event` of a player's input) under a
   `tests/` folder outside its `ALLOWED_DIRECT_POSTS`, and any Bitmappy test calling an input
-  handler outside its `ALLOWED_HANDLER_CALLS`; both lists only shrink. Left:
+  handler outside its `ALLOWED_HANDLER_CALLS`; both lists only shrink. `RunningEditor.run_frame`
+  fails any frame whose posted input was neither delivered nor discarded by the engine's rules.
+  Left:
   - Outside Bitmappy, the 34 listed files (152 posts): the games' and the UI widgets' tests to
     move (`NOT_YET_MOVED`), and the engine's event-path tests (`ENGINE_EVENT_PATH`, the recording
     tests' `post_event` posts among them), whose reason was assigned from a look at each file,
