@@ -236,19 +236,30 @@ local branches are deleted. The decisions made on the way, for the record:
   manager keeps one `mouse_dragging` flag and ends it, with a drop, at any button's release, so the
   left release after it drops nothing unless the mouse moved in between. No Bitmappy code uses a
   drop. Belongs with the mouse manager's release work (who gets a release).
-- **Bitmappy's input tests skip the engine's input path** (the owner, 2026-12-17): most of them call
-  the editor's handlers directly, on stand-in editors: 154 test functions in 15 files call an
-  `on_*_event` handler of the mouse, keyboard, controller or joystick themselves (an AST count,
-  2026-12-17). Those never reach `GameEngine.process_events` or `HeldPresses`. The one file that
-  posts events, `src/apps/bitmappy/tests/running_editor_support.py` (`RunningEditor.run_frame`),
-  posts straight to pygame (`pygame.event.post`): its events do reach `process_events` and
-  `HeldPresses`, but not `recording.post_input_event`, so a recording does not mark them as input
-  and an inner game's private queue never sees them. The fix: move the mouse, keyboard, controller
-  and joystick tests onto `post_input_event` and the real editor, delivered by the engine's own
-  frame; then add a guard that fails any test posting straight to pygame (`pygame.event.post`)
-  outside the engine's own recording and replay tools. The first example of the pattern:
-  `TestOnMouseButtonUpEvent.test_another_buttons_release_leaves_the_stroke_and_the_sliders_to_the_left_one`
-  in `src/apps/bitmappy/tests/test_bitmappy_editor_scene.py`.
+- **Tests post input straight to pygame** (the owner's rule, 2026-12-17: a test's input goes
+  through the engine's proxy, `recording.post_input_event`, delivered by the engine's own frame).
+  Bitmappy's tests moved first: `RunningEditor`
+  posts every event, drop included, with `post_input_event`, and 140 of the 154 test functions
+  that called an `on_*_event` handler of the mouse, keyboard, controller or joystick themselves
+  now run on the real editor. `tests/test_tests_post_input_through_the_engine.py` fails any
+  `pygame.event.post` under a `tests/` folder outside its `ALLOWED_DIRECT_POSTS`, which may only
+  shrink. Left:
+  - The 33 listed files (141 posts) outside Bitmappy: the games' and the UI widgets' tests to
+    move (`NOT_YET_MOVED`), and the engine's event-path tests (`ENGINE_EVENT_PATH`), whose
+    reason was assigned from a look at each file, not an audit: review which truly need an
+    event in pygame's own queue.
+  - 14 Bitmappy tests still call a handler. 11 test a handler's own contract in a state the
+    running editor never reaches: 5 presses outside a sprite's bounds that the engine never
+    hands it, 3 `BitmapPixelSprite` clicks (the editor places none), 2 controller presses from an
+    instance that is no device (the engine delivers none), and an unassigned slot with no
+    selection (the frame's drawing sets one up again). 3 expect what the running editor does not
+    do: 2 film strip clicks expect the frame shown once (it is shown three times: the strip sprite
+    shows it and tells the scene again after the coordinator has, film_strip_sprite.py), and a slider click expects a film strip drag (no place
+    is both).
+  - Helpers that still call handlers themselves: `_paint_pixel` (test_bitmappy_editor_scene.py),
+    `click_frame` (test_bitmappy_film_strip_selection.py), `DeviceDrivenEditor.unplug` and
+    `plug_in` (device events, through the engine's `process_*_event`).
+  - The `on_text_submit_event` tests (16) are a scene callback, not input, and were not in scope.
 - **A wheel notch is still a click in every scene but Bitmappy's and the dialogs** (found 2026-12-16):
   one off a text box being edited ends the edit, and the text input demo's box opens on it. Setting
   `Scene.WHEEL_NOTCHES_ARE_CLICKS` to False by default would end that for all. It changes what a game

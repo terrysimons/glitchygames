@@ -28,7 +28,12 @@ numpy, pydantic, pygame-ce and tenacity (`src/apps/bitmappy/pyproject.toml`).
 - **Its other resources** (the window icon and `bitmappy.cfg`) are beside them, in
   `src/apps/bitmappy/src/bitmappy/resources/`.
 - **Its tests** are in `src/apps/bitmappy/tests/`, with no `__init__.py`. Every test module is
-  named `test_bitmappy*.py`; `conftest.py` and the helper `film_strip_support.py` sit beside them.
+  named `test_bitmappy*.py`; `conftest.py` and the helpers (`film_strip_support.py`,
+  `running_editor_support.py`) sit beside them. Input tests run the real editor in the engine's
+  frame harness (`running_editor_support.py`), each event posted with
+  `recording.post_input_event` and delivered by the engine's own frame, never posted straight to
+  pygame or handed to a handler (`.claude/rules/testing.md`, "Input goes through the engine's
+  proxy").
 - **Its AI** follows Lucid Circuit's feature flag (`--no-lucid-circuit`, off in a browser), and
   stays off with `--headless`, in a replay (a tile's, and in-game playback, included) and with no
   engine to ask: `ai_off_reason` (`src/apps/bitmappy/src/bitmappy/ai_manager.py`), through the

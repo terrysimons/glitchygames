@@ -228,7 +228,9 @@ the same time are listed by name, so `list_slots()` gives the same order everywh
   replay that does not run it diverges. While a demo or instant replay plays, its input posts
   of SDL types (keys, buttons, device and window events) are the player's input: a press ends
   a demo that exits on input, a release is held for the live game, exactly as a replay of the session without the
-  supervisor serves them.
+  supervisor serves them. Tests post their input this way too:
+  `tests/test_tests_post_input_through_the_engine.py` fails a test's `pygame.event.post` outside
+  the files it lists.
 - A supervisor may post any event this way, game events (`GAMEEVENT`, `MENUEVENT`, any
   `pygame.event.custom_type()`) included. The rule: input of an SDL type posted during a demo
   or instant replay counts as the player's; everything else reaches the game (after the
