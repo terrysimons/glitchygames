@@ -1,8 +1,10 @@
 """A client that goes away while a model works: its model request ends and its claim is given back.
 
 Over real sockets, on one event loop: the real service under uvicorn, a fake model server that holds
-its answers and sees its connections close, and a client that closes its own. Nothing here waits for
-a time, only for events; the timeout only turns a hang into a failure.
+its answers and sees its connections close, and a client that closes its own. The tests wait for
+events, never for a time. Two timeouts remain: HANG_SECONDS turns a hang into a failure, and the
+service's health check, which every request passes first, is given longer than that
+(``patient_health_checks``), as at its own 1 s a starved machine gets a 503 instead.
 """
 
 import asyncio
@@ -24,6 +26,8 @@ from glitchygames_ai_service.app import (
 )
 from glitchygames_ai_service.settings import ModelRole
 from tests.conftest import AUTHORIZED
+
+pytestmark = pytest.mark.usefixtures('patient_health_checks')
 
 HANG_SECONDS = 10
 CHAT = '/v1/chat/completions'
@@ -391,6 +395,67 @@ def test_a_request_cancelled_by_the_server_cancels_its_model_request():
         handling.cancel()
         with pytest.raises(asyncio.CancelledError):
             await handling
+
+        assert ended.is_set()
+
+    run_and_expect_nothing_left(scenario)
+
+
+def test_a_request_cancelled_just_as_its_stream_opens_closes_the_stream(mocker):
+    streaming = streamed_answer(mocker=mocker)
+
+    async def scenario():
+        watch_is_ending = asyncio.Event()
+
+        async def receive():
+            try:
+                await asyncio.Event().wait()
+            finally:
+                # The stream is open and the watch told to end: hold it there for the server's
+                # cancel, which ends this wait too
+                watch_is_ending.set()
+                await asyncio.Event().wait()
+
+        async def answer():
+            return streaming
+
+        handling = asyncio.create_task(
+            answer_unless_the_client_leaves(
+                request=Request({'type': 'http'}, receive=receive), answer=answer()
+            )
+        )
+        await watch_is_ending.wait()
+        handling.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await handling
+
+        streaming.upstream.aclose.assert_awaited_once()
+        streaming.claim.release.assert_called_once()
+
+    run_and_expect_nothing_left(scenario)
+
+
+def test_a_server_whose_receive_fails_is_not_taken_for_a_client_leaving():
+    async def scenario():
+        asked = asyncio.Event()
+        ended = asyncio.Event()
+
+        async def receive():
+            await asked.wait()
+            message = 'receive failed'
+            raise RuntimeError(message)
+
+        async def answer():
+            asked.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                ended.set()
+
+        with pytest.raises(RuntimeError, match='receive failed'):
+            await answer_unless_the_client_leaves(
+                request=Request({'type': 'http'}, receive=receive), answer=answer()
+            )
 
         assert ended.is_set()
 

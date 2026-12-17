@@ -14,6 +14,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.testclient import TestClient
 
+from glitchygames_ai_service import workers
 from glitchygames_ai_service.app import create_app
 from glitchygames_ai_service.settings import ModelEntry, ModelRole, Settings
 
@@ -24,6 +25,8 @@ SERVICE_KEY = 'service-token'
 WORKER_KEY = 'worker-token'
 AUTHORIZED = {'Authorization': f'Bearer {SERVICE_KEY}'}
 DIMENSIONS = 8
+# Longer than any test waits, so a health check never ends by its timeout
+PATIENT_HEALTH_SECONDS = 60.0
 
 
 class FakeWorker:
@@ -115,6 +118,12 @@ def worker(running_worker):
     fake.stream_started.clear()
     fake.stream_released.set()
     return fake
+
+
+@pytest.fixture
+def patient_health_checks(mocker):
+    """Give a late health answer time: at the service's own 1 s, a starved machine gets a 503."""
+    mocker.patch.object(workers, 'HEALTH_TIMEOUT_SECONDS', PATIENT_HEALTH_SECONDS)
 
 
 @pytest.fixture
