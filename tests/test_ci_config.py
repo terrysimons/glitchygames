@@ -3195,13 +3195,29 @@ def test_the_ai_services_lint_session_fails_without_files(tmp_path, mocker, empt
     assert session.commands == []
 
 
+def locked_type_checker_versions(*, lock: Path) -> dict[str, str]:
+    """Return the versions of basedpyright and ty a uv.lock holds."""
+    packages = tomllib.loads(lock.read_text(encoding='utf-8'))['package']
+    return {
+        package['name']: package['version']
+        for package in packages
+        if package['name'] in {'basedpyright', 'ty'}
+    }
+
+
 def test_the_ai_service_is_type_checked_by_the_repositorys_rules():
-    """Its checkers' settings are the repository's, but for the folders they name.
+    """Its checkers' versions and settings are the repository's, but for the folders they name.
 
     In its own pyrightconfig.json: basedpyright takes a parent folder's before this project's
     pyproject.toml, and would check the engine.
     """
     project = PROJECT_ROOT / 'services/ai-service'
+    versions = locked_type_checker_versions(lock=PROJECT_ROOT / 'uv.lock')
+    assert set(versions) == {'basedpyright', 'ty'}
+    assert locked_type_checker_versions(lock=project / 'uv.lock') == versions, (
+        "Update the other uv.lock to the same versions too: in the repository's folder or in "
+        'services/ai-service, uv lock --upgrade-package NAME==VERSION'
+    )
     repository, service = (
         parse_jsonc(text=(folder / 'pyrightconfig.json').read_text(encoding='utf-8'))
         for folder in (PROJECT_ROOT, project)

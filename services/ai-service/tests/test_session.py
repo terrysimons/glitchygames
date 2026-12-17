@@ -920,7 +920,10 @@ def test_the_service_arms_the_window_when_its_models_answer(settings, worker, co
         'SessionTracker',
         functools.partial(SessionTracker, sleep=timers.sleep, monotonic=timers.clock),
     )
-    poll_seconds = settings.readiness_poll_seconds
+    # Not the default, which the tracker would use if the service didn't pass it the setting
+    window_seconds = UNCLAIMED_MODELS_SECONDS + 25.0
+    configured = settings.model_copy(update={'unclaimed_models_seconds': window_seconds})
+    poll_seconds = configured.readiness_poll_seconds
 
     def wait_for_checks(*, count):
         """Wait until the watcher has asked the models this often, as it sleeps after each."""
@@ -929,7 +932,7 @@ def test_the_service_arms_the_window_when_its_models_answer(settings, worker, co
             assert time.monotonic() < deadline, f'the models were not checked {count} times'
             time.sleep(0.01)
 
-    with TestClient(create_app(settings=settings)) as client:
+    with TestClient(create_app(settings=configured)) as client:
 
         def pass_time(*, seconds):
             portal_of(client).call(functools.partial(timers.pass_time, seconds=seconds))
@@ -943,10 +946,10 @@ def test_the_service_arms_the_window_when_its_models_answer(settings, worker, co
         portal_of(client).call(timers.settle)
         # One window ever started, which the second check left alone; nothing stopped before its end
         windows = [seconds for seconds, _ in timers.waits if seconds != poll_seconds]
-        assert windows == [UNCLAIMED_MODELS_SECONDS]
+        assert windows == [window_seconds]
         assert not control_log.exists()
 
-        pass_time(seconds=UNCLAIMED_MODELS_SECONDS)
+        pass_time(seconds=window_seconds)
         portal_of(client).call(unloaded)
 
     assert control_log.read_text(encoding='utf-8').splitlines() == ['stop']
