@@ -1340,6 +1340,51 @@ class TestAStrokeStaysOnTheFrameItPainted:
             assert editor.state() == before
 
 
+class TestAStrokeWhoseFrameMovedUnseenIsRecordedOnItsFrame:
+    """A frame writer that does not end a held stroke first still costs the player nothing.
+
+    Second review of bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md:
+    the stroke holds its frame, and a stroke whose frame is no longer shown at its end is
+    recorded on that frame, wherever it is now, with a warning. No input does this today; a
+    frame inserted straight into the sprite stands in for a future writer that would.
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', '[1], which the canvas no longer shows'
+    )
+    @pytest.mark.parametrize('moves', [0, 2], ids=['click', 'drag'])
+    def test_undo_takes_back_the_stroke_on_the_frame_it_painted(self, moves):
+        with _framed_editor() as editor:
+            editor.add_frame()
+            editor.show_first_frame()
+            canvas = editor.scene.canvas
+            frames = canvas.animated_sprite.animation_data[canvas.current_animation]
+            painted_frame = frames[0]
+            pixels_before = list(painted_frame.get_pixel_data())
+            undo_steps_before = editor.undo_steps()
+            editor.choose_color((10, 200, 30))
+            point = editor.press_at(x=2, y=3)
+            for x in range(3, 3 + moves):
+                point = editor.move_to(x=x, y=3, start=point)
+            inserted_frame = SpriteFrame(
+                pygame.Surface((canvas.pixels_across, canvas.pixels_tall), pygame.SRCALPHA)
+            )
+            inserted_frame.set_pixel_data(list(frames[1].get_pixel_data()))
+            canvas.animated_sprite.add_frame(canvas.current_animation, inserted_frame, 0)
+
+            editor.release_at(point)
+            editor.settle()
+
+            assert frames[1] is painted_frame
+            for x in range(2, 3 + moves):
+                assert editor.frame_pixel(frame=1, x=x, y=3) == (10, 200, 30)
+                assert editor.frame_pixel(frame=0, x=x, y=3) != (10, 200, 30)
+            assert editor.undo_steps() == undo_steps_before + 1
+            editor.undo_all_since(undo_steps_before)
+            assert painted_frame.get_pixel_data() == pixels_before
+
+
 class TestUndoAndRedoDuringAStrokeEndItFirst:
     """Ctrl+Z or Ctrl+Y pressed with the button held ends the stroke first, as its own step.
 
