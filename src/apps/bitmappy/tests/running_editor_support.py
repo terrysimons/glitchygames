@@ -23,6 +23,7 @@ from glitchygames.checks import required
 from glitchygames.input.devices import ReplayController, ReplayJoystick
 from glitchygames.input.input_devices import ConnectedInputDevice, InputMode
 from glitchygames.input.state import InputSnapshot, set_current_input
+from glitchygames.recording import post_input_event
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Sequence
@@ -59,9 +60,14 @@ class RunningEditor:
         )
 
     def run_frame(self, *frame_events: pygame.event.Event) -> None:
-        """Post the events, then run one frame of the editor."""
+        """Post the events as a player's input, then run one frame of the editor.
+
+        Each event goes through ``recording.post_input_event``, as any code driving a game from
+        outside its logic posts, and the engine's own frame delivers it (``process_events``,
+        through ``HeldPresses``): never ``pygame.event.post``, and never a handler called by hand.
+        """
         for event in frame_events:
-            pygame.event.post(event)
+            post_input_event(event)
         self.manager.run_frame()
 
     def key_down(self, key: int) -> None:
