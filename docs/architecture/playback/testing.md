@@ -372,18 +372,26 @@ drivers, the owner's Mac). Every ordinary run keeps the files' order (`-p no:ran
   from `sys.modules` first; `tests/test_suite_collection.py` fails on any direct
   `runpy.run_module` in a test.
 
-## The local AI service's tests
+## The local AI service's checks
 
 **Intent:** the service (`services/ai-service/`) is a project of its own, outside the suite, so
-nothing ran its tests but a person (the owner, 2026-12-16).
+nothing ran its tests, linter or type checkers but a person (the owner, 2026-12-16).
 
 - `nox -s test-ai-service` runs them with the service's own `uv.lock`, environment and pytest
   settings, on the Python every other session uses. Its 100% coverage rule is in its
   `pyproject.toml`. The session fails when no test is collected.
 - It runs in the service's folder, so its coverage data never mixes with the suite's. Its report is
   `test-results/junit-ai-service.xml`.
-- The pre-push hook `test-ai-service` and CircleCI's `checks-linux` job both run it. A Markdown-only
-  change skips it, as it does the suite.
+- `nox -s lint-ai-service` runs ruff (lint and format), ty and basedpyright on its source and tests,
+  in the versions its `uv.lock` pins. ruff keeps the service's own settings; the type checkers'
+  are the repository's (`services/ai-service/pyrightconfig.json` and `pyproject.toml`, kept equal by
+  `tests/test_ci_config.py`).
+- All three tools exit 0 when they find no file. So the session names every file to them, fails when
+  `src` or `tests` has none, and fails unless basedpyright says it checked them all.
+- Both sessions unset the uv variables that would have them check another copy of the code, or other
+  packages, and fail when `uv.lock` doesn't match `pyproject.toml`.
+- The pre-push hooks and CircleCI's `checks-linux` job run both sessions. A Markdown-only change
+  skips them, as it does the suite.
 
 ## Docs-only pull requests
 

@@ -94,9 +94,9 @@ with a tool option. Reference: docs/architecture/gameplay_replay.md.
 
 ### Local AI service
 
-Installed by Ansible (`ansible/ai_service.yml`; plans/lucid-circuit.md, which links the Linux plan),
-its own project in `services/ai-service/` (own lock; `nox -s test-ai-service`) sharing no code with
-the engine. Games reach it only over 127.0.0.1:23231 through `src/glitchygames/ai_link.py` (its
+Installed by Ansible (`ansible/ai_service.yml`; plans/lucid-circuit.md links the Linux plan), its
+own project in `services/ai-service/` (own lock; `nox -s {lint,test}-ai-service`) sharing no code
+with the engine. Games reach it only over 127.0.0.1:23231 through `src/glitchygames/ai_link.py` (its
 docstring: where the service is, `service_locations()`, and Linux's core pinning) and `ai_host.py`:
 on by default; off with `--no-lucid-circuit` (`feature_flags.py`: never a constant, never read at
 import), `--headless`, in a replay or browser; the harness points it at nowhere

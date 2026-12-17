@@ -1885,6 +1885,78 @@ _AI_SERVICE_ENVIRONMENT = {
     'UV_NO_SYNC': None,
     'UV_PROJECT_ENVIRONMENT': None,
 }
+# What basedpyright --stats says of the files it checked, as opposed to read for their types
+_BASEDPYRIGHT_FILES_CHECKED = re.compile(r'^Total files checked: (\d+)$', flags=re.MULTILINE)
+
+
+def _in_the_ai_service(*command: str) -> tuple[str, ...]:
+    """Return the command that runs a program in the AI service's folder and locked environment.
+
+    Run it with ``env=_AI_SERVICE_ENVIRONMENT``. ``--exact``: nothing the service's uv.lock doesn't
+    name is there; ``--locked``: a lock that no longer matches pyproject.toml fails, unchanged.
+    The Python is the one every other session runs on.
+
+    Returns:
+        The command.
+
+    """
+    return (
+        *('uv', 'run', '--directory', _AI_SERVICE_PROJECT, '--locked', '--exact'),
+        *('--python', *PINNED_PYTHONS, *command),
+    )
+
+
+def _ai_service_files(session: nox.Session) -> list[str]:
+    """List the AI service's Python files, source and tests, relative to its folder.
+
+    A folder without any fails the session: the checkers would all pass on nothing.
+
+    Returns:
+        Their paths, sorted within each folder.
+
+    """
+    project = _REPOSITORY / _AI_SERVICE_PROJECT
+    files: list[str] = []
+    for folder in ('src', 'tests'):
+        found = sorted((project / folder).rglob('*.py'))
+        if not found:
+            session.error(f'No Python file in {_AI_SERVICE_PROJECT}/{folder}: nothing to check')
+        files.extend(path.relative_to(project).as_posix() for path in found)
+    return files
+
+
+@nox.session(venv_backend='none', name='lint-ai-service', default=False)
+def lint_ai_service(session: nox.Session) -> None:
+    """Check the local AI service (services/ai-service): ruff, its format, basedpyright and ty.
+
+    The pre-push hook and CircleCI's checks-linux job both run this. The tools are the ones the
+    service's uv.lock pins, under its own settings (pyproject.toml, pyrightconfig.json), on its
+    source and tests. Each tool exits 0 when it finds no file, so ruff and ty are given every file
+    by name (``--no-force-exclude``: whatever the settings leave out), and basedpyright, whose
+    settings can leave out a named file, must say that it checked them all.
+
+    Usage:
+        nox -s lint-ai-service
+    """
+    files = _ai_service_files(session)
+    for checker in (('ruff', 'check'), ('ruff', 'format', '--check'), ('ty', 'check')):
+        session.run(
+            *_in_the_ai_service(*checker, '--no-force-exclude', *files),
+            external=True,
+            env=_AI_SERVICE_ENVIRONMENT,
+        )
+    # silent: returned, to be read; nox prints it itself when the command fails
+    output = str(
+        session.run(
+            *_in_the_ai_service('basedpyright', '--stats', *files),
+            external=True,
+            silent=True,
+            env=_AI_SERVICE_ENVIRONMENT,
+        )
+    )
+    session.log(output)
+    if _BASEDPYRIGHT_FILES_CHECKED.findall(output) != [str(len(files))]:
+        session.error(f'basedpyright did not check all {len(files)} files of the AI service')
 
 
 @nox.session(venv_backend='none', name='test-ai-service', default=False)
@@ -1893,27 +1965,18 @@ def test_ai_service(session: nox.Session) -> None:
 
     The pre-push hook and CircleCI's checks-linux job both run this. The service's pyproject.toml
     holds the pytest settings and the coverage rule, and its uv.lock the environment
-    (``--exact``: nothing the lock doesn't name; ``--locked``: a lock that no longer matches
-    pyproject.toml fails the session, unchanged), on the Python every other session runs on.
-    Run from the service's folder, so its coverage data stays there, apart from the suite's; only
-    the JUnit report goes beside the suite's. No test collected fails the session: the coverage
-    rule's failure, or pytest's exit status 5 without it.
+    (``_in_the_ai_service``). Run from the service's folder, so its coverage data stays there,
+    apart from the suite's; only the JUnit report goes beside the suite's. No test collected fails
+    the session: the coverage rule's failure, or pytest's exit status 5 without it.
 
     Usage:
         nox -s test-ai-service
     """
     _run_awake(
         session,
-        'uv',
-        'run',
-        '--directory',
-        _AI_SERVICE_PROJECT,
-        '--locked',
-        '--exact',
-        '--python',
-        *PINNED_PYTHONS,
-        'pytest',
-        f'--junitxml={_REPOSITORY / "test-results" / "junit-ai-service.xml"}',
+        *_in_the_ai_service(
+            'pytest', f'--junitxml={_REPOSITORY / "test-results" / "junit-ai-service.xml"}'
+        ),
         external=True,
         env=_AI_SERVICE_ENVIRONMENT,
     )

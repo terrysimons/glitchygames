@@ -348,6 +348,16 @@ commands:
             export PATH="$HOME/.local/bin:$PATH"
             nox -s static-analysis
 
+  # The local AI service's lint, format and types (services/ai-service: its own lock, tools and
+  # settings)
+  nox-lint-ai-service:
+    steps:
+      - run:
+          name: "The AI service's lint and types (ruff, basedpyright, ty)"
+          command: |
+            export PATH="$HOME/.local/bin:$PATH"
+            nox -s lint-ai-service
+
   # The local AI service's own tests (services/ai-service: its own lock, environment and 100%
   # coverage rule, which its run applies itself). Run even when an earlier step failed, as the
   # suite's are
@@ -895,6 +905,7 @@ jobs:
           path: test-results/basedpyright-output.txt
           destination: basedpyright-output.txt
           when: always
+      - nox-lint-ai-service
       - nox-test-ai-service
       - install-supply-chain-tools-linux
       - nox-security-scan

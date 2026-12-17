@@ -69,7 +69,8 @@ three above, the throttle (Stage 5), and moving `glitchygames.api`.
 ## Evidence (2026-11-06)
 
 - 67 tests at 100% coverage, against a real local fake model server (`cd services/ai-service && uv run
-  pytest`; since 2026-12-16 `nox -s test-ai-service`, in the pre-push hook and CI's `checks-linux`).
+  pytest`; since 2026-12-16 `nox -s test-ai-service`, in the pre-push hook and CI's `checks-linux`,
+  beside `nox -s lint-ai-service`: ruff, basedpyright and ty).
 - `ai_sidecar` builds a 91 MB sidecar, and checks that it uses nothing outside itself. The `.pkg` is 34 MB.
 - From the `.pkg`, as a plain user, with real models: nothing runs after install; chat, streaming and
   embeddings answer correctly; a session is welcomed and a website refused; and everything stopped by

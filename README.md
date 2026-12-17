@@ -386,7 +386,8 @@ nox -s format
 # Run tests with coverage reports (HTML, XML, JSON, LCOV), on Python 3.15
 nox -s test
 
-# The local AI service's own tests (services/ai-service), on its own lock file
+# The local AI service's own lint, types and tests (services/ai-service), on its own lock file
+nox -s lint-ai-service
 nox -s test-ai-service
 
 # Type checkers (basedpyright + ty). basedpyright runs with a fixed Node heap

@@ -87,6 +87,16 @@ repos:
       pass_filenames: false
       stages: [pre-push]
 
+    # The local AI service's lint, format and types (services/ai-service), with the tools its own
+    # lock pins and its own settings
+    - id: lint-ai-service
+      name: lint-ai-service (the local AI service's ruff, basedpyright, ty)
+      exclude: *markdown
+      language: system
+      entry: uv run --all-extras --all-groups --all-packages nox -s lint-ai-service
+      pass_filenames: false
+      stages: [pre-push]
+
     # The local AI service's own tests (services/ai-service), in its own locked environment and
     # held to its own 100% coverage; they read no font
     - id: test-ai-service

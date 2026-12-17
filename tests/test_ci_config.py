@@ -32,6 +32,7 @@ from tests.repository_sprite_files import (
     REPOSITORY_ACTUAL_SPRITE_FILES,
     repository_sprite_file_id,
 )
+from tests.test_workspace_config import parse_jsonc
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -3066,6 +3067,16 @@ def test_the_pre_push_hooks_run_the_shuffled_suite():
     assert 'entry: uv run --all-extras --all-groups --all-packages nox -s test-random' in hooks
 
 
+# Unset: what the caller set must not make uv test an older build, skip the sync or use another
+# environment
+AI_SERVICE_ENVIRONMENT = dict.fromkeys((
+    'VIRTUAL_ENV',
+    'UV_NO_EDITABLE',
+    'UV_NO_SYNC',
+    'UV_PROJECT_ENVIRONMENT',
+))
+
+
 def test_the_ai_service_session_runs_its_own_project_and_coverage_rule(mocker):
     """The service's tests run on its own lock, in its own folder, and fail when none is found.
 
@@ -3085,13 +3096,7 @@ def test_the_ai_service_session_runs_its_own_project_and_coverage_rule(mocker):
         *('uv', 'run', '--directory', 'services/ai-service', '--locked', '--exact'),
         *('--python', *noxfile.PINNED_PYTHONS, 'pytest', f'--junitxml={report}'),
     )
-    # Nothing the caller set makes uv test an older build, skip the sync or use another environment
-    assert session.environments[command] == dict.fromkeys((
-        'VIRTUAL_ENV',
-        'UV_NO_EDITABLE',
-        'UV_NO_SYNC',
-        'UV_PROJECT_ENVIRONMENT',
-    ))
+    assert session.environments[command] == AI_SERVICE_ENVIRONMENT
     # No exit status but 0 passes: pytest's 5 is "no tests collected"
     assert session.options[command]['success_codes'] is None
     settings = tomllib.loads(
@@ -3117,6 +3122,128 @@ def test_the_pre_push_hooks_and_the_linux_checks_run_the_ai_services_tests():
     assert results == {'store_test_results': {'path': report, 'when': 'always'}}
     assert artifacts['store_artifacts']['path'] == report
     assert artifacts['store_artifacts']['when'] == 'always'
+
+
+def ai_service_files() -> list[str]:
+    """Return the AI service's Python files, as its lint session must name them."""
+    project = PROJECT_ROOT / 'services/ai-service'
+    files = [
+        path.relative_to(project).as_posix()
+        for folder in ('src', 'tests')
+        for path in sorted((project / folder).rglob('*.py'))
+    ]
+    assert 'src/glitchygames_ai_service/app.py' in files
+    assert 'tests/test_session.py' in files
+    return files
+
+
+def test_the_ai_services_lint_session_gives_every_checker_every_file():
+    """On the service's own lock, in its own folder, with nothing of the caller's uv settings."""
+    import noxfile
+
+    files = ai_service_files()
+    session = RecordingSession(
+        posargs=[], outputs={'uv': f'0 errors\nTotal files checked: {len(files)}\n'}
+    )
+
+    noxfile.lint_ai_service(session)
+
+    in_the_service = (
+        *('uv', 'run', '--directory', 'services/ai-service', '--locked', '--exact'),
+        *('--python', *noxfile.PINNED_PYTHONS),
+    )
+    assert session.commands == [
+        (*in_the_service, 'ruff', 'check', '--no-force-exclude', *files),
+        (*in_the_service, 'ruff', 'format', '--check', '--no-force-exclude', *files),
+        (*in_the_service, 'ty', 'check', '--no-force-exclude', *files),
+        (*in_the_service, 'basedpyright', '--stats', *files),
+    ]
+    for command in session.commands:
+        assert session.environments[command] == AI_SERVICE_ENVIRONMENT
+        assert session.options[command].get('success_codes') is None
+
+
+@pytest.mark.parametrize('output', ['0 errors\n', 'Total files checked: 0\n'])
+def test_the_ai_services_lint_session_fails_when_basedpyright_checked_too_little(output):
+    """Its settings can leave out a file named on the command line, and it then exits 0."""
+    import noxfile
+
+    session = RecordingSession(posargs=[], outputs={'uv': output})
+
+    with pytest.raises(RuntimeError, match='did not check all'):
+        noxfile.lint_ai_service(session)
+
+
+@pytest.mark.parametrize('empty', ['src', 'tests'])
+def test_the_ai_services_lint_session_fails_without_files(tmp_path, mocker, empty):
+    """ruff, ty and basedpyright all exit 0 when there is nothing to check."""
+    import noxfile
+
+    for folder in ('src', 'tests'):
+        (tmp_path / 'services/ai-service' / folder).mkdir(parents=True)
+        if folder != empty:
+            (tmp_path / 'services/ai-service' / folder / 'module.py').touch()
+    mocker.patch.object(noxfile, '_REPOSITORY', tmp_path)
+    session = RecordingSession(posargs=[])
+
+    with pytest.raises(RuntimeError, match=f'services/ai-service/{empty}'):
+        noxfile.lint_ai_service(session)
+
+    assert session.commands == []
+
+
+def test_the_ai_service_is_type_checked_by_the_repositorys_rules():
+    """Its checkers' settings are the repository's, but for the folders they name.
+
+    In its own pyrightconfig.json: basedpyright takes a parent folder's before this project's
+    pyproject.toml, and would check the engine.
+    """
+    project = PROJECT_ROOT / 'services/ai-service'
+    repository, service = (
+        parse_jsonc(text=(folder / 'pyrightconfig.json').read_text(encoding='utf-8'))
+        for folder in (PROJECT_ROOT, project)
+    )
+    repository_ty, service_ty = (
+        tomllib.loads((folder / 'pyproject.toml').read_text(encoding='utf-8'))['tool']['ty']
+        for folder in (PROJECT_ROOT, project)
+    )
+    (tests_rules,) = (
+        environment
+        for environment in repository['executionEnvironments']
+        if environment['root'] == 'tests'
+    )
+    # The engine's folders, its stubs, and the constant its own code reads
+    for name in ('include', 'exclude', 'stubPath', 'defineConstant', 'executionEnvironments'):
+        del repository[name]
+
+    assert service == {
+        **repository,
+        'include': ['src', 'tests'],
+        'executionEnvironments': [
+            {'root': 'src'},
+            {**tests_rules, 'extraPaths': ['.', 'src']},
+        ],
+    }
+    assert service_ty == {
+        'environment': {
+            'python-version': repository_ty['environment']['python-version'],
+            'root': ['src', '.'],
+        },
+        'src': {'include': ['src', 'tests']},
+        'rules': repository_ty['rules'],
+        'terminal': repository_ty['terminal'],
+    }
+
+
+def test_the_pre_push_hooks_and_the_linux_checks_lint_the_ai_service():
+    """One session for both, as its tests have."""
+    hooks = (PROJECT_ROOT / '.pre-commit-config.yaml').read_text(encoding='utf-8')
+    configuration = yaml.safe_load(CIRCLECI_CONFIG_PATH.read_text(encoding='utf-8'))
+    (run,) = configuration['commands']['nox-lint-ai-service']['steps']
+
+    assert 'entry: uv run --all-extras --all-groups --all-packages nox -s lint-ai-service' in hooks
+    assert 'nox-lint-ai-service' in configuration['jobs'][CHECKS_JOB]['steps']
+    assert run['run']['command'].splitlines()[-1] == 'nox -s lint-ai-service'
 
 
 def executable_stand_in(*, directory: Path, name: str) -> str:
@@ -4341,7 +4468,7 @@ def test_the_macos_job_runs_only_what_is_there_for_a_mac():
 
 
 def test_the_checks_run_on_a_large_linux_container_beside_the_tests():
-    """Format, lint (with the docs build), types, the AI service's tests, the security scan: Linux.
+    """Format, lint (with the docs build), types, the AI service's checks, the security scan: Linux.
 
     large (4 CPUs, 8 GB): the strict docs build was killed for memory at 4 GB (deploy-docs).
     Beside the tests: it waits for no job, and runs only where the tests do (test-scope all).
@@ -4354,6 +4481,7 @@ def test_the_checks_run_on_a_large_linux_container_beside_the_tests():
         'nox-format',
         'nox-lint',
         'nox-static-analysis',
+        'nox-lint-ai-service',
         'nox-test-ai-service',
         'nox-security-scan',
     ]
@@ -5842,6 +5970,7 @@ PRE_PUSH_SESSIONS_READING_NO_FONTS = {
     'static-analysis': 'runs the type checkers',
     'security-scan': 'scans for vulnerabilities and licenses',
     'code-complexity': 'measures code complexity',
+    'lint-ai-service': "runs the local AI service's linter and type checkers",
     'test-ai-service': 'tests the local AI service, which has no engine and no font',
 }
 PRE_PUSH_FONT_CACHE_FILLING_SESSIONS = {
