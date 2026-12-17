@@ -4759,8 +4759,9 @@ it once as it is handed back, before its next frame
   in their place among the input, through the scene's usual handlers (<code>on_key_up_event</code>,
   <code>on_joy_button_up_event</code>, ...). A mouse release reaches the button's own handler
   (<code>on_left_mouse_button_up_event</code>, ...), then <code>on_mouse_button_up_event</code>, as the mouse manager
-  gives it, but the base scene does not hit-test it against its sprites: the pointer's position
-  belonged to the takeover's screen. No drop event is made: a drag the scene began and the
+  gives it, but the base scene does not hit-test it against its sprites, nor hand it to the
+  sprites its press went to: the pointer's position belonged to the takeover's screen. No drop
+  event is made: a drag the scene began and the
   player ended over the takeover ends as the button's release only. The ruling covers the base
   scene's handlers: a game that overrides a mouse-up handler and hit-tests by itself still does
   so for a kept release.</li>
@@ -5419,10 +5420,43 @@ hat events stay strict: a game that ignores those may have a real gap, so it say
 no-op handler (Drawing Fire reads the mouse and the pad's axes from the input snapshot, and
 ignores their events that way, and Bitmappy's editor ignores the wheel). Every sprite has a silent
 handler for the whole mouse (<code>RootSprite</code>), so a widget never raises. <code>Scene</code> passes the presses,
-the releases, the drags and the drops on to the sprites under them, and reports a release over
-nothing. A release is hit-tested once for both its calls (the button's own handler, then
-<code>on_mouse_button_up_event</code>), so a widget a click opens does not get that click's release. A game
-with widgets still declares the motion and the wheel itself.
+the drags and the drops on to the sprites under them. A release goes where its press went, as a
+desktop toolkit's pointer capture does (bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md):</p>
+<ul>
+<li><strong>The sprites under a press get its release, wherever the pointer is then, once.</strong> A slider let
+  go of beside itself stops dragging, a text box's scrollbar stops following the pointer, and a
+  button is drawn up again. Each of the button's own handler (<code>on_left_mouse_button_up_event</code>, ...)
+  and <code>on_mouse_button_up_event</code> goes to the sprites its press handler was given, so a widget a
+  click opens does not get that click's release.</li>
+<li><strong>A sprite under the release that did not get the press gets nothing from it.</strong> A click is a
+  press and its release over the same sprite: a sprite with a click callback and a checkbox ask
+  <code>RootSprite.is_release_over_sprite</code>, and only end the press when it is let go of elsewhere.</li>
+<li><strong>A sprite removed before the release gets none; a hidden one still does</strong>, so it can end what
+  the press began. A release whose press reached the scene but went to no sprite goes to the
+  stub, which reports it.</li>
+<li><strong>A menu chooses the item let go of over.</strong> A <code>MenuItem</code> is chosen by a press and its release
+  over it; pressed on one item (or on the bar) and let go of over another, the <code>MenuBar</code> hands
+  that one the release, so it is chosen, as a desktop menu does. No item stays held, and each
+  choice is made once in whatever order the bar and its items were made.</li>
+<li><strong>A scene that hands out presses itself</strong> calls <code>Scene.hand_press_to_sprites</code> and
+  <code>hand_release_to_pressed_sprites</code>, as Bitmappy's editor does for the left button. The scene
+  manager notes each press the active scene gets (<code>Scene.record_mouse_press</code>, as
+  <code>record_key_press</code> does for keys) and forgets it after the release. A release with no sprites
+  noted for its handler goes, in this order: where the other half of the same release went (the
+  button's own handler, then the generic one); to the sprites under it, when its press reached
+  the scene but an override handed it out without <code>hand_press_to_sprites</code>; and, when its press
+  never reached the scene (pressed before it began, on a scene left since, or on a takeover gone
+  since), nowhere, quietly: to no sprite, and not to the stub, so it raises nothing under
+  <code>--no-unhandled-events</code>, as a key release whose press never reached the scene
+  (<code>Scene.release_is_lone</code>).
+  A release kept while a takeover was up goes to no sprite (below), and its capture ends unused.</li>
+<li><strong>A scene left for good forgets its presses</strong> (<code>Scene.forget_mouse_presses</code>, at its cleanup):
+  the release goes to the next scene, and no widget stays held by the scene that is gone. One
+  waiting behind a takeover keeps them: a button held through a pause screen is still its.</li>
+<li><strong>Not captured:</strong> motion and drags still go to the sprites under the pointer, and a drop to the
+  sprites under the release.</li>
+</ul>
+<p>A game with widgets still declares the motion and the wheel itself.
 A game learns of devices from <code>on_input_device_added</code> and
 <code>on_input_device_removed</code> (<code>Scene.input_devices</code>); one that overrides a raw handler still
 receives the event.</p>
@@ -7564,7 +7598,7 @@ the type and returns whether it handled it.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 17, 2026 11:24:15 UTC">December 17, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 17, 2026 18:33:29 UTC">December 17, 2026</span>
   </span>
 
     
