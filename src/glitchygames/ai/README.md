@@ -35,7 +35,8 @@ messages = build_sprite_generation_messages(
 # Send to the local AI service (client = glitchygames.ai.local_service.create_chat_client())
 response = client.chat.completions.create(
     model="reasoning",
-    messages=messages
+    messages=messages,
+    seed=draw_request_seed(),  # from glitchygames.ai.request_log
 )
 
 # Extract and clean content
@@ -49,6 +50,20 @@ if is_valid:
 else:
     print(f"Invalid: {error}")
 ```
+
+`create()` also takes `seed` (a non-negative integer below 2**32 - 1): the service forwards it to the
+model server, which seeds its sampling with it. Draw one from `glitchygames.ai.request_log`
+(`draw_request_seed()`, the named stream `ai.sprite_request`, so `--random-seed` repeats it) and log a
+failed attempt with `log_failed_attempt`, which records the request, the whole reply and the seed.
+The OpenAI Chat Completions reference documents `seed` as a best effort only: "our system will make a
+best effort to sample deterministically ... Determinism is not guaranteed"
+(<https://developers.openai.com/api/reference/resources/chat>); llama.cpp's server, which answers
+`/v1/chat/completions` in that format, defines `seed` for `/completion` as "Set the random number
+generator (RNG) seed. Default: -1, which is a random seed", and says its `/completion` options are
+also supported on the chat endpoint
+(<https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md>). So a seed makes a
+reply likely to repeat, not certain to.
+
 
 ## API Reference
 

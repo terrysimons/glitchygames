@@ -215,6 +215,40 @@ class TestMakeAiApiCall:
 
         assert completions.calls[0]['seed'] == 4242
 
+    def test_the_call_parameters_are_one_set_for_sending_and_logging(self):
+        """ai_call_parameters is what the call sends beside the messages, seed only if given."""
+        assert ai_worker.ai_call_parameters(seed=None) == {
+            'model': AI_MODEL,
+            'max_tokens': ai_worker.AI_MAX_OUTPUT_TOKENS,
+        }
+        request = _request()
+        request.seed = 9
+        assert ai_worker._build_ai_api_arguments(request=request, log=LOG) == {
+            'messages': request.messages,
+            **ai_worker.ai_call_parameters(seed=9),
+        }
+
+    @pytest.mark.expected_log('ERROR', 'test.ai_worker', 'API call failed after 0.25 seconds')
+    @pytest.mark.expected_log('WARNING', 'test.ai_worker', 'AI API call failed: TimeoutError: slow')
+    def test_a_failed_call_logs_the_request_and_the_seed(self, caplog):
+        """A call that raises logs what was sent and the seed (no reply came)."""
+        completions = FakeCompletions(error=TimeoutError('slow'))
+        request = _request()
+        request.seed = 31337
+
+        with pytest.raises(TimeoutError):
+            ai_worker._make_ai_api_call(request, _client_with(completions), LOG)
+
+        text = next(
+            record.getMessage()
+            for record in caplog.records
+            if record.getMessage().startswith('AI API call failed')
+        )
+        assert 'seed: 31337' in text
+        assert 'attempt: unknown' in text
+        assert 'a red ball' in text
+        assert text.endswith('reply:\n(none)')
+
     def test_the_api_call_arguments_are_logged_at_debug_level(self, mocker, caplog):
         """The request's arguments (the whole prompt) are diagnostics, not a critical event."""
         completions = FakeCompletions(response=_response_with_content('[sprite]'))
@@ -228,6 +262,9 @@ class TestMakeAiApiCall:
         assert [record.levelno for record in argument_records] == [logging.DEBUG]
 
     @pytest.mark.expected_log('ERROR', 'test.ai_worker', 'API call failed after 0.25 seconds')
+    @pytest.mark.expected_log(
+        'WARNING', 'test.ai_worker', 'AI API call failed: ConnectionError: down'
+    )
     def test_failed_call_is_reraised(self):
         """An error from the API propagates to the retry logic."""
         completions = FakeCompletions(error=ConnectionError('down'))
@@ -248,6 +285,7 @@ class TestMakeAiApiCall:
         assert error_records[0].exc_info is not None
 
     @pytest.mark.expected_log('ERROR', 'test.ai_worker', 'API call failed after 0.25 seconds')
+    @pytest.mark.expected_log('WARNING', 'test.ai_worker', 'AI API call failed: AttributeError')
     def test_completions_without_create_fails(self):
         """A client with no create() cannot make the call."""
         with pytest.raises(AttributeError):
@@ -347,6 +385,9 @@ class TestProcessAiRequest:
         'ERROR', 'test.ai_worker', 'AI request failed permanently (not retryable): bad request'
     )
     @pytest.mark.expected_log('ERROR', 'test.ai_worker', 'API call failed after 0.25 seconds')
+    @pytest.mark.expected_log(
+        'WARNING', 'test.ai_worker', 'AI API call failed: ValueError: bad request'
+    )
     def test_api_error_becomes_an_error_response(self):
         """An error from the API is reported back as an error response, not raised."""
         completions = FakeCompletions(error=ValueError('bad request'))

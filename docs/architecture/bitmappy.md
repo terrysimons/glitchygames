@@ -143,17 +143,24 @@ Every AI sprite request has a seed, and every failed attempt logs what it asked 
   own seed, `retry_seed(first_seed=..., attempt=...)`, a hash of the first seed and the attempt
   number, never a new draw: one first seed fixes the whole chain. Every attempt sends its seed as
   `seed` in the chat request (`AIRequest.seed`, `LocalAIClient.create(seed=...)`); the AI service
-  accepts `seed` (0 up to 2**32 - 1) and forwards it to the model server with `max_tokens`,
+  accepts `seed` (0 up to 2**32 - 2: 0xFFFFFFFF is llama.cpp's `LLAMA_DEFAULT_SEED`, "use a random seed") and forwards it to the model server with `max_tokens`,
   `temperature`, `top_p` and `response_format`.
 - **Failure logs.** A reply that fails validation, an error or apology reply, and a reply whose
   pixel rows need repair each log one warning, which a player sees at the default level, through
   `log_failed_attempt`. Its first line is the failure (`AI response validation failed: <reason>`),
   then `attempt: N of M`, `seed:`, `parameters:` (the model and output limit), `request:` (every
   message sent, whole) and `reply:` (the whole reply). When the retries run out, the error line
-  `Max retries (2) reached, ...` adds the request's first seed. A reply for a request no longer
-  pending logs `(not recorded)` for the request and `seed: None`.
+  `Max retries (2) reached, ...` adds the request's first seed. An answer with no content (the
+  worker's error, an empty reply, a failed call) logs the same record with `reply:` `(none)`, from
+  the manager and, per failed call, from the worker (`AI API call failed: ...`, whose attempt is
+  `unknown`). A reply for a request no longer pending logs `(not recorded)` for the request,
+  `seed: None` and `attempt: unknown`. The parameters logged are the ones the worker sends
+  (`ai_worker.ai_call_parameters`). The sprite generation service (the API and console path) logs
+  its failures the same way, one attempt of one.
 - **Does the model repeat an answer for one seed?** Not verified: no real model could be run
-  here. The llama.cpp server documents `seed` as "Set the random number generator (RNG) seed.
+  here. The chat endpoint is OpenAI-compatible; OpenAI documents `seed` as "a best effort to sample
+  deterministically" with determinism "not guaranteed"
+  (<https://developers.openai.com/api/reference/resources/chat>). The llama.cpp server documents `seed` as "Set the random number generator (RNG) seed.
   Default: -1, which is a random seed" for `/completion`
   (<https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md>), and says that with
   `cache_prompt` "the logits are not guaranteed to be bit-for-bit identical for different batch

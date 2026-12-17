@@ -565,6 +565,13 @@ def test_a_seed_reaches_the_model_server_and_none_is_sent_unasked(client, worker
     assert worker.requests[-1]['seed'] == 1234
 
 
-@pytest.mark.parametrize('seed', [-1, 2**32, 1.5])
-def test_a_seed_outside_an_unsigned_32_bit_integer_is_refused(client, seed):
+# 0xFFFFFFFF is llama.cpp's LLAMA_DEFAULT_SEED: as a seed it means "random", so it is refused
+@pytest.mark.parametrize('seed', [-1, 0xFFFFFFFF, 2**32, 1.5])
+def test_a_seed_that_is_not_a_usable_seed_is_refused(client, seed):
     assert chat(client, seed=seed).status_code == 422
+
+
+def test_the_largest_usable_seed_is_forwarded(client, worker):
+    chat(client, seed=0xFFFFFFFE)
+
+    assert worker.requests[-1]['seed'] == 0xFFFFFFFE

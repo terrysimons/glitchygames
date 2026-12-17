@@ -90,8 +90,8 @@ class FailedAttempt(BaseModel):
     Attributes:
         headline: The first line of the log record: what failed and why (for example 'AI response
             validation failed: Missing [colors] section').
-        attempt: The attempt number, starting at 1.
-        attempts_allowed: How many attempts the request may make in all.
+        attempt: The attempt number, starting at 1, or None when the logger cannot know it.
+        attempts_allowed: How many attempts the request may make in all, or None when unknown.
         messages: The messages sent for this attempt, when known.
         reply: The reply received, whole, or None when none came.
         seed: The seed this attempt sent, when it sent one.
@@ -102,8 +102,8 @@ class FailedAttempt(BaseModel):
     model_config = ConfigDict(frozen=True, extra='forbid')
 
     headline: str
-    attempt: int
-    attempts_allowed: int
+    attempt: int | None = None
+    attempts_allowed: int | None = None
     messages: list[dict[str, Any]] | None = None
     reply: str | None = None
     seed: int | None = None
@@ -118,11 +118,15 @@ def log_failed_attempt(*, log: logging.Logger, failure: FailedAttempt) -> None:
         failure: The attempt that failed.
 
     """
+    attempt_text = (
+        f'{failure.attempt} of {failure.attempts_allowed}'
+        if failure.attempt is not None and failure.attempts_allowed is not None
+        else 'unknown'
+    )
     log.warning(
-        '%s\nattempt: %s of %s\nseed: %s\nparameters: %s\nrequest:\n%s\nreply:\n%s',
+        '%s\nattempt: %s\nseed: %s\nparameters: %s\nrequest:\n%s\nreply:\n%s',
         failure.headline,
-        failure.attempt,
-        failure.attempts_allowed,
+        attempt_text,
         failure.seed,
         failure.parameters,
         describe_messages(failure.messages) if failure.messages is not None else '(not recorded)',

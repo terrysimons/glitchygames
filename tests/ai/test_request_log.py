@@ -89,12 +89,10 @@ def test_a_failed_attempt_logs_request_reply_and_seed_as_a_warning(caplog):
 @pytest.mark.expected_log('WARNING', 'test.request_log', 'failed')
 def test_a_failed_attempt_says_what_it_does_not_know(caplog):
     """No recorded request and no reply are said so, not left blank."""
-    log_failed_attempt(
-        log=LOG,
-        failure=FailedAttempt(headline='failed', attempt=1, attempts_allowed=1),
-    )
+    log_failed_attempt(log=LOG, failure=FailedAttempt(headline='failed'))
 
     text = caplog.records[0].getMessage()
     assert 'seed: None' in text
+    assert 'attempt: unknown' in text
     assert '(not recorded)' in text
     assert text.endswith('reply:\n(none)')

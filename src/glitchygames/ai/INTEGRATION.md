@@ -23,7 +23,8 @@ messages = build_sprite_generation_messages(
 response = client.chat.completions.create(
     model=AI_MODEL,
     messages=messages,
-    max_tokens=AI_MAX_OUTPUT_TOKENS
+    max_tokens=AI_MAX_OUTPUT_TOKENS,
+    seed=request.seed,  # the attempt's seed (glitchygames.ai.request_log)
 )
 
 # Extract content
@@ -161,9 +162,26 @@ process) and `src/apps/bitmappy/src/bitmappy/ai_worker.py` (the worker process t
 | Validate the response | `AIManager._validate_ai_content()` (used by `_is_ai_error_message()`) calls `validate_ai_response` on the raw answer, then on the cleaned one |
 | Training examples | `AIManager._load_temp_toml_as_example()` / `_training_example_from_toml()` build the example dicts; an animated example carries the file as `raw_content`, which `format_training_example` sends as is |
 | Size hint | `ai_worker.py` uses `get_sprite_size_hint` |
+| Seeds | `AIManager._submit_ai_request()` draws the first seed with `request_log.draw_request_seed()` (stream `ai.sprite_request`); `_retry_ai_request()` derives each retry's with `request_log.retry_seed()`; `ai_worker.ai_call_parameters()` sends it as `seed` |
+| Failed attempts | `AIManager._log_failed_attempt()` (and `ai_worker._make_ai_api_call()`, `SpriteGenerationService`) call `request_log.log_failed_attempt()`: one warning with the headline, `attempt: N of M` (or `unknown`), `seed:`, `parameters:`, the whole `request:` and the whole `reply:` (`(none)` when no reply came) |
 
 `SpriteGenerationService` (`glitchygames/services/sprite_generation_service.py`, used by the API
-server) builds, cleans and validates through the same functions.
+server) builds, cleans and validates through the same functions, sends a seed drawn from the same
+stream and logs a failed request (an invalid or empty reply, a failed call) the same way.
+
+`create()` also takes `seed` (a non-negative integer below 2**32 - 1): the service forwards it to the
+model server, which seeds its sampling with it. Draw one from `glitchygames.ai.request_log`
+(`draw_request_seed()`, the named stream `ai.sprite_request`, so `--random-seed` repeats it) and log a
+failed attempt with `log_failed_attempt`, which records the request, the whole reply and the seed.
+The OpenAI Chat Completions reference documents `seed` as a best effort only: "our system will make a
+best effort to sample deterministically ... Determinism is not guaranteed"
+(<https://developers.openai.com/api/reference/resources/chat>); llama.cpp's server, which answers
+`/v1/chat/completions` in that format, defines `seed` for `/completion` as "Set the random number
+generator (RNG) seed. Default: -1, which is a random seed", and says its `/completion` options are
+also supported on the chat endpoint
+(<https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md>). So a seed makes a
+reply likely to repeat, not certain to.
+
 
 ## Testing
 

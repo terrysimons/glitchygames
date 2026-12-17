@@ -59,14 +59,13 @@ from glitchygames.sprites.sprite_toml import (
 from glitchygames.sprites.tags import TAGS_KEY, normalize_sprite_tags
 
 from .ai_worker import (
+    ai_call_parameters,
     build_retry_prompt,
     run_ai_worker_process,
     select_relevant_training_examples,
 )
 from .animated_canvas import pixel_row_repair_notice
 from .constants import (
-    AI_MAX_OUTPUT_TOKENS,
-    AI_MODEL,
     AI_TRAINING_SINGLE_FRAME_EXAMPLE_COUNT,
     AI_VALIDATION_MAX_RETRIES,
     DEBUG_LOG_FIRST_N_PIXELS,
@@ -558,6 +557,12 @@ class AIManager:
         self.log.error('AI response content is None, cannot save sprite')
         if error:
             self.log.error('AI worker reported error: %s', error)
+        # The request and its seed too, as for every failed attempt (no reply came)
+        self._log_failed_attempt(
+            headline=f'AI request failed: {error}' if error else 'AI response was empty',
+            request_state=self.pending_ai_requests.get(request_id),
+            reply=None,
+        )
         self._show_ai_text(f'AI request failed: {error}' if error else 'AI response was empty')
         # Clean up
         if request_id in self.pending_ai_requests:
@@ -1268,7 +1273,7 @@ class AIManager:
         return False, error_message
 
     def _log_failed_attempt(
-        self, *, headline: str, request_state: AIRequestState | None, reply: str
+        self, *, headline: str, request_state: AIRequestState | None, reply: str | None
     ) -> None:
         """Log a failed attempt with its request, the whole reply and its seed (one code path).
 
@@ -1276,24 +1281,27 @@ class AIManager:
             headline: What failed and why.
             request_state: The request's state, or None when it is not (or no longer) pending:
                 then the request and the seed are not known.
-            reply: The reply received, whole.
+            reply: The reply received, whole, or None when none came.
 
         """
-        retry_count = request_state.retry_count if request_state is not None else 0
+        seed = request_state.current_seed if request_state is not None else None
         log_failed_attempt(
             log=self.log,
             failure=FailedAttempt(
                 headline=headline,
-                attempt=retry_count + 1,
-                attempts_allowed=AI_VALIDATION_MAX_RETRIES + 1,
+                # The attempt number is known only from the request's state
+                attempt=request_state.retry_count + 1 if request_state is not None else None,
+                attempts_allowed=AI_VALIDATION_MAX_RETRIES + 1
+                if request_state is not None
+                else None,
                 messages=request_state.current_messages if request_state is not None else None,
                 reply=reply,
-                seed=request_state.current_seed if request_state is not None else None,
-                parameters={'model': AI_MODEL, 'max_tokens': AI_MAX_OUTPUT_TOKENS},
+                seed=seed,
+                parameters=ai_call_parameters(seed=seed),
             ),
         )
 
-    def _is_ai_error_message(self, content: str, request_id: str | None = None) -> bool:
+    def _is_ai_error_message(self, content: str) -> bool:
         """Check if an AI response is not valid sprite code.
 
         Any validation failure counts (see _validate_ai_content: the raw answer and its cleaned
@@ -1302,8 +1310,6 @@ class AIManager:
 
         Args:
             content: The AI response content to check
-            request_id: The request the content answers, when it is known: the failure is then
-                logged with that request's messages and seed.
 
         Returns:
             True if the content fails validation, False if it is valid sprite code
@@ -1315,7 +1321,7 @@ class AIManager:
         if not is_valid:
             self._log_failed_attempt(
                 headline=f'AI response validation failed: {error_msg}',
-                request_state=self.pending_ai_requests.get(request_id) if request_id else None,
+                request_state=None,
                 reply=content,
             )
             return True
@@ -1355,7 +1361,7 @@ class AIManager:
             content: The AI response content.
 
         """
-        self.log.warning('AI returned error/apology message instead of sprite code')
+        self.log.debug('AI returned error/apology message instead of sprite code')
         self.log.debug('Detected error message, content preview: %s...', content[:100])
 
         original_prompt = self._get_original_prompt_for_request(request_id)
@@ -1530,7 +1536,7 @@ class AIManager:
             return
 
         # Check if this looks like an error/apology message
-        if self._is_ai_error_message(content, request_id):
+        if self._is_ai_error_message(content):
             self._handle_ai_error_message(request_id, content)
             return
 

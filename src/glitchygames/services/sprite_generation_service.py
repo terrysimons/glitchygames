@@ -72,6 +72,32 @@ def _log_ai_failure(*, error: Exception) -> None:
     LOG.error('AI API call failed', exc_info=error)
 
 
+def _log_failed_request(
+    *,
+    headline: str,
+    messages: list[dict[str, Any]],
+    reply: str | None,
+    model: str,
+    seed: int,
+) -> None:
+    """Log a failed request with what was asked, the reply (None if none came) and the seed.
+
+    The service makes one attempt per request, so the attempt number is 1 of 1.
+    """
+    log_failed_attempt(
+        log=LOG,
+        failure=FailedAttempt(
+            headline=headline,
+            attempt=1,
+            attempts_allowed=1,
+            messages=messages,
+            reply=reply,
+            seed=seed,
+            parameters={'model': model},
+        ),
+    )
+
+
 class SpriteGenerationService:
     """Service for generating sprites.
 
@@ -183,6 +209,13 @@ class SpriteGenerationService:
 
         """
         if raw_content is None:
+            _log_failed_request(
+                headline='AI returned empty response',
+                messages=messages,
+                reply=None,
+                model=model,
+                seed=seed,
+            )
             return GenerationResult(
                 success=False,
                 error='AI returned empty response',
@@ -195,17 +228,12 @@ class SpriteGenerationService:
         is_valid, error_message = validate_ai_response(cleaned_content)
 
         if not is_valid:
-            log_failed_attempt(
-                log=LOG,
-                failure=FailedAttempt(
-                    headline=f'AI response validation failed: {error_message}',
-                    attempt=1,
-                    attempts_allowed=1,
-                    messages=messages,
-                    reply=raw_content,
-                    seed=seed,
-                    parameters={'model': model},
-                ),
+            _log_failed_request(
+                headline=f'AI response validation failed: {error_message}',
+                messages=messages,
+                reply=raw_content,
+                model=model,
+                seed=seed,
             )
             return GenerationResult(
                 success=False,
@@ -301,6 +329,13 @@ class SpriteGenerationService:
 
         except Exception as e:
             _log_ai_failure(error=e)
+            _log_failed_request(
+                headline=f'AI generation failed: {e}',
+                messages=messages,
+                reply=None,
+                model=model_string,
+                seed=seed,
+            )
             message = f'AI generation failed: {e}'
             raise AIProviderError(
                 message,
@@ -356,6 +391,13 @@ class SpriteGenerationService:
 
         except Exception as e:
             _log_ai_failure(error=e)
+            _log_failed_request(
+                headline=f'AI refinement failed: {e}',
+                messages=messages,
+                reply=None,
+                model=self.config.ai_model,
+                seed=seed,
+            )
             message = f'AI refinement failed: {e}'
             raise AIProviderError(
                 message,

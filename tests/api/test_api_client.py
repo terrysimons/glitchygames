@@ -1587,6 +1587,11 @@ class TestWithoutAServer:
         assert not _tracebacks_shown(caplog)  # an expected failure is one line
 
     @pytest.mark.expected_log(
+        'WARNING',
+        'glitchygames.services.sprite_generation',
+        'AI generation failed: unknown model bonsai-99',
+    )
+    @pytest.mark.expected_log(
         'ERROR',
         'glitchygames.api.client',
         'is unavailable: AI generation failed',

@@ -7,6 +7,10 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
+# llama.cpp's LLAMA_DEFAULT_SEED (https://github.com/ggml-org/llama.cpp/blob/master/include/llama.h:
+# ``#define LLAMA_DEFAULT_SEED 0xFFFFFFFF``): as a seed it means a random one
+LLAMA_DEFAULT_SEED = 0xFFFFFFFF
+
 
 class ReasoningEffort(StrEnum):
     """The efforts Bonsai 2's chat template accepts.
@@ -44,8 +48,10 @@ class ChatRequest(BaseModel):
     top_p: float | None = Field(default=None, gt=0.0, le=1.0)
     # The model server's sampling seed: the same seed with the same request repeats an answer
     # on a model server that honors it (llama.cpp's llama-server takes ``seed`` per request).
+    # 0xFFFFFFFF is llama.cpp's LLAMA_DEFAULT_SEED, which means "use a random seed"
+    # (include/llama.h: "seed == LLAMA_DEFAULT_SEED to use a random seed"): it is not accepted
     # None leaves it to the model server
-    seed: int | None = Field(default=None, ge=0, lt=2**32)
+    seed: int | None = Field(default=None, ge=0, lt=LLAMA_DEFAULT_SEED)
     stream: bool = False
     response_format: dict[str, Any] | None = None
     reasoning_effort: ReasoningEffort | None = None

@@ -380,6 +380,9 @@ class TestGenerateSprite:
         assert result.is_animated is True
         assert result.frame_count == 3
 
+    @pytest.mark.expected_log(
+        'WARNING', 'glitchygames.services.sprite_generation', 'AI returned empty response'
+    )
     def test_empty_reply(self):
         """A None reply gives 'AI returned empty response'."""
         service, _ = _service_answering(None)
@@ -445,6 +448,48 @@ class TestGenerateSprite:
         assert first == randomness.random_stream(AI_SEED_STREAM_NAME).getrandbits(AI_SEED_BITS)
 
     @pytest.mark.expected_log(
+        'WARNING', 'glitchygames.services.sprite_generation', 'AI returned empty response'
+    )
+    def test_no_reply_logs_the_request_and_the_seed(self, caplog):
+        """A reply with no content is a failed attempt: the record has the request and seed."""
+        service, client = _service_answering(None)
+
+        service.generate_sprite('a heart with a marker_prompt_text')
+
+        (request,) = client.requests
+        text = next(
+            record.getMessage()
+            for record in caplog.records
+            if record.getMessage().startswith('AI returned empty response')
+        )
+        assert f'seed: {request["seed"]}' in text
+        assert 'marker_prompt_text' in text
+        assert text.endswith('reply:\n(none)')
+
+    @pytest.mark.expected_log(
+        'ERROR', 'glitchygames.services.sprite_generation', 'AI API call failed'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'glitchygames.services.sprite_generation', 'AI refinement failed: timed out'
+    )
+    def test_a_failed_refinement_call_logs_the_request_and_the_seed(self, caplog):
+        """A raised call is logged with what was asked and the seed it sent, on both paths."""
+        service, client = _service_answering(ConnectionError('timed out'))
+
+        with pytest.raises(AIProviderError):
+            service.refine_sprite('bigger marker_prompt_text', VALID_STATIC_TOML)
+
+        (request,) = client.requests
+        text = next(
+            record.getMessage()
+            for record in caplog.records
+            if record.getMessage().startswith('AI refinement failed')
+        )
+        assert f'seed: {request["seed"]}' in text
+        assert 'marker_prompt_text' in text
+        assert text.endswith('reply:\n(none)')
+
+    @pytest.mark.expected_log(
         'WARNING',
         'glitchygames.services.sprite_generation',
         'AI response validation failed: Empty response',
@@ -460,6 +505,9 @@ class TestGenerateSprite:
 
     @pytest.mark.expected_log(
         'ERROR', 'glitchygames.services.sprite_generation', 'AI API call failed'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'glitchygames.services.sprite_generation', 'AI generation failed: timed out'
     )
     def test_api_failure_raises_provider_error(self):
         """An exception from the API becomes an AIProviderError naming the provider."""
@@ -500,6 +548,9 @@ class TestRefineSprite:
     @pytest.mark.expected_log(
         'ERROR', 'glitchygames.services.sprite_generation', 'AI API call failed'
     )
+    @pytest.mark.expected_log(
+        'WARNING', 'glitchygames.services.sprite_generation', 'AI refinement failed: overloaded'
+    )
     def test_api_failure_raises_provider_error(self):
         """An exception from the API becomes an AIProviderError."""
         failure = RuntimeError('overloaded')
@@ -510,6 +561,9 @@ class TestRefineSprite:
 
         assert raised.value.original_error is failure
 
+    @pytest.mark.expected_log(
+        'WARNING', 'glitchygames.services.sprite_generation', 'AI returned empty response'
+    )
     def test_empty_reply(self):
         """A None reply gives an unsuccessful result."""
         service, _ = _service_answering(None)
@@ -555,3 +609,14 @@ namespace = "empty"
         service = SpriteGenerationService(ServiceConfig())
 
         assert service._extract_sprite_metadata('animation = "yes"') == ('unnamed', True, 1)
+
+
+def test_the_stand_in_client_takes_only_the_contracts_keywords():
+    """A misspelled keyword is an error, as with the real client (ChatCompletions.create)."""
+    client = FakeAIClient(reply=VALID_STATIC_TOML)
+
+    with pytest.raises(TypeError):
+        client.chat.completions.create(model='m', messages=[], sed=1)
+
+    client.chat.completions.create(model='m', messages=[], max_tokens=5, seed=1)
+    assert client.requests == [{'model': 'm', 'messages': [], 'max_tokens': 5, 'seed': 1}]
