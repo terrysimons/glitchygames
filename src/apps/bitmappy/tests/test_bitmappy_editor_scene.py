@@ -1798,14 +1798,59 @@ class TestOnMouseButtonUpEvent:
         mock_editor.on_mouse_button_up_event(event)
         mock_editor.debug_text.on_mouse_up_event.assert_called_once()
 
-    def test_mouse_up_resets_drag_state(self, mock_editor, mocker):
-        """The left button's release resets the drag operation flag."""
-        mock_editor._is_drag_operation = True
-        mock_editor.current_pixel_changes_dict = {}
-        # all_sprites is iterated in on_mouse_button_up_event, make it iterable
-        mock_editor.all_sprites = []
-        event = _make_event(pos=(0, 0), button=1)
-        mock_editor.on_mouse_button_up_event(event)
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('button', [2, 3, 6, 8])
+    def test_another_buttons_release_leaves_the_stroke_and_the_sliders_to_the_left_one(
+        self, button, mocker
+    ):
+        """Inside a left stroke, another button's click submits nothing and lets go of nothing.
+
+        The real editor, every event posted as a player's input (``post_input_event``) and
+        delivered by the engine's own frame (``process_events``, through ``HeldPresses``). With a
+        pixel pending and every slider dragging, the button's press and release leave the pixel
+        pending and every slider dragging, and the sprite under the pointer still gets the
+        release. The left release then ends the stroke as one undo step, and lets the sliders go.
+        """
+        from glitchygames.recording import post_input_event
+
+        def deliver(editor: UndoingEditor, event_type: int, *, position, pressed_button) -> None:
+            post_input_event(pygame.event.Event(event_type, pos=position, button=pressed_button))
+            editor.manager.run_frame()
+
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            scene = editor.scene
+            sliders = (scene.red_slider, scene.green_slider, scene.blue_slider, scene.alpha_slider)
+            before, undo_steps_before = editor.state(), editor.undo_steps()
+            editor.choose_color((10, 200, 30))
+            stroke_start = editor.canvas_point(x=2, y=3)
+            deliver(editor, pygame.MOUSEBUTTONDOWN, position=stroke_start, pressed_button=1)
+            pending = dict(scene.current_pixel_changes_dict)
+            assert len(pending) == 1
+            # Every slider dragging, as the release handler's "every slider" is about
+            for slider in sliders:
+                slider.dragging = True
+            other_place = editor.canvas_point(x=6, y=6)
+            releases_to_the_canvas = mocker.spy(scene.canvas, 'on_mouse_button_up_event')
+
+            deliver(editor, pygame.MOUSEBUTTONDOWN, position=other_place, pressed_button=button)
+            deliver(editor, pygame.MOUSEBUTTONUP, position=other_place, pressed_button=button)
+
+            assert scene.current_pixel_changes_dict == pending
+            assert editor.undo_steps() == undo_steps_before
+            assert all(slider.dragging for slider in sliders)
+            assert [call.args[0].button for call in releases_to_the_canvas.call_args_list] == [
+                button
+            ]
+
+            deliver(editor, pygame.MOUSEBUTTONUP, position=stroke_start, pressed_button=1)
+            editor.settle()
+
+            assert scene.current_pixel_changes_dict == {}
+            assert editor.undo_steps() == undo_steps_before + 1
+            assert editor.state() != before
+            assert not any(slider.dragging for slider in sliders)
 
 
 # ===========================================================================

@@ -236,6 +236,19 @@ local branches are deleted. The decisions made on the way, for the record:
   manager keeps one `mouse_dragging` flag and ends it, with a drop, at any button's release, so the
   left release after it drops nothing unless the mouse moved in between. No Bitmappy code uses a
   drop. Belongs with the mouse manager's release work (who gets a release).
+- **Bitmappy's input tests skip the engine's input path** (the owner, 2026-12-17): most of them call
+  the editor's handlers directly, on stand-in editors: 154 test functions in 15 files call an
+  `on_*_event` handler of the mouse, keyboard, controller or joystick themselves (an AST count,
+  2026-12-17). Those never reach `GameEngine.process_events` or `HeldPresses`. The one file that
+  posts events, `src/apps/bitmappy/tests/running_editor_support.py` (`RunningEditor.run_frame`),
+  posts straight to pygame (`pygame.event.post`): its events do reach `process_events` and
+  `HeldPresses`, but not `recording.post_input_event`, so a recording does not mark them as input
+  and an inner game's private queue never sees them. The fix: move the mouse, keyboard, controller
+  and joystick tests onto `post_input_event` and the real editor, delivered by the engine's own
+  frame; then add a guard that fails any test posting straight to pygame (`pygame.event.post`)
+  outside the engine's own recording and replay tools. The first example of the pattern:
+  `TestOnMouseButtonUpEvent.test_another_buttons_release_leaves_the_stroke_and_the_sliders_to_the_left_one`
+  in `src/apps/bitmappy/tests/test_bitmappy_editor_scene.py`.
 - **A wheel notch is still a click in every scene but Bitmappy's and the dialogs** (found 2026-12-16):
   one off a text box being edited ends the edit, and the text input demo's box opens on it. Setting
   `Scene.WHEEL_NOTCHES_ARE_CLICKS` to False by default would end that for all. It changes what a game
