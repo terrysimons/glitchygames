@@ -87,6 +87,11 @@ next comparison, which draws a new key. A plain run draws from the system. The k
 - `--fresh-seed-key KEY`: `nox -s compare-drivers` passes it to every run (an environment
   variable would not reach the container). It wins over the variable.
 
+Both summaries (the local run's and `nox -s compare-drivers`') name the key, and for each test
+that differed the command that plays its game again, `pytest --fresh-seed-key=KEY 'NODE ID'`: a
+fresh case that differs passed, so no failure named its seed. A failing seeded test names its
+seed and where to save it, in the console and in its JUnit failure (CI's test results).
+
 A saved seed is used as it is: a key changes only the fresh case. A drawing test's module that
 draws a seed itself fails `test_no_drawing_test_draws_its_own_seed`
 (`tests/test_unseeded_randomness_guard.py`).

@@ -433,7 +433,90 @@ class TestEndToEnd:
             '*driver comparison: dummy vs dummy-2*',
             '*: 1 tests in both*',
             '*Driver differences: 0*',
+            '*Fresh seed key: * (every run of this comparison)*',
         ])
+        # Nothing differs: no test to replay
+        assert 'Replay a differing test' not in result.stdout.str()
+
+    def test_a_differing_fresh_case_names_the_command_that_replays_its_game(
+        self, inner_project, monkeypatch
+    ):
+        """The summary names the key, and the command that plays a differing test's game again.
+
+        A fresh case that differs between the drivers reports no seed (it passed): the key is the
+        only handle on its game. The command, run, draws the very seed both runs drew.
+        """
+        seeds_path = inner_project.path / 'seeds.txt'
+        monkeypatch.setenv('INNER_SEEDS_PATH', str(seeds_path))
+        inner_project.makepyfile(
+            test_fresh_seed=textwrap.dedent(
+                f"""
+                import os
+                from pathlib import Path
+
+                import pygame
+                import pytest
+
+                from glitchygames.testing import regressed_seeds
+
+
+                @pytest.mark.draws_frames
+                @pytest.mark.parametrize('seed_case', regressed_seeds.seed_cases())
+                def test_paints_its_seed(seed_case, request):
+                    seed = regressed_seeds.resolve_seed(
+                        seed_case, node=request.node, saved_in='nowhere', bits=24
+                    )
+                    with Path(os.environ['INNER_SEEDS_PATH']).open('a', encoding='utf-8') as file:
+                        file.write(f'{{seed}}\\n')
+                    # The second run paints the seed's complement: a driver difference
+                    directory = request.config.getoption({FINGERPRINTS_OPTION!r}) or (
+                        os.environ.get({FINGERPRINTS_VARIABLE!r}, 'dummy')
+                    )
+                    if Path(directory).name not in {{'dummy', 'dummy-images'}}:
+                        seed ^= 0xFFFFFF
+                    pygame.init()
+                    display = pygame.display.set_mode({INNER_WINDOW_SIZE})
+                    display.fill(((seed >> 16) & 255, (seed >> 8) & 255, seed & 255))
+                    pygame.display.flip()
+                """
+            )
+        )
+        fresh_test = 'test_fresh_seed.py::test_paints_its_seed[random]'
+
+        result = inner_project.runpytest_subprocess(
+            'test_fresh_seed.py', timeout=SUBPROCESS_TIMEOUT_SECONDS
+        )
+
+        assert result.ret == pytest.ExitCode.TESTS_FAILED
+        output = result.stdout.str()
+        key_line = re.search(r'Fresh seed key: (?P<key>[0-9a-f]+) ', output)
+        assert key_line is not None, output
+        key = key_line['key']
+        command = f"pytest --fresh-seed-key={key} '{fresh_test}'"
+        # As regular expressions: fnmatch would read the node id's brackets as a set
+        result.stdout.re_match_lines([
+            rf'.*{re.escape(fresh_test)}: present 0 differs \(pixels\)',
+            r'Replay a differing test with this comparison',
+            rf'\s*{re.escape(command)}$',
+        ])
+        compared_seeds = set(seeds_path.read_text(encoding='utf-8').split())
+        # The dummy run, the second run and both image re-runs: one game
+        assert len(compared_seeds) == 1
+        seeds_path.unlink()
+
+        # The repository's root conftest loads the seeds plugin (so its --fresh-seed-key); this
+        # inner project's does not
+        replay = inner_project.runpytest_subprocess(
+            '-p',
+            'glitchygames.testing.regressed_seeds',
+            DUMMY_ONLY_OPTION,
+            f'--fresh-seed-key={key}',
+            fresh_test,
+            timeout=SUBPROCESS_TIMEOUT_SECONDS,
+        )
+
+        replay.assert_outcomes(passed=1)
+        assert set(seeds_path.read_text(encoding='utf-8').split()) == compared_seeds
 
     def test_a_failure_in_the_second_run_fails_this_run(self, inner_project):
         """A test failing only in the comparison's second run is listed, and fails the run."""
@@ -555,6 +638,7 @@ class TestStoppingTheNativeRun:
             native=NativeDrivers(video='dummy', audio='dummy'),
             native_workers=2,
             output=tmp_path / 'comparison',
+            fresh_seed_key='a-key',
         )
         comparison.native_log = (tmp_path / 'native.log').open('w', encoding='utf-8')
         with sigint_as_launched(ignored=launcher_ignores_sigint):
@@ -605,6 +689,7 @@ class TestStoppingTheNativeRun:
             native=NativeDrivers(video='dummy', audio='dummy'),
             native_workers=2,
             output=tmp_path / 'comparison',
+            fresh_seed_key='a-key',
         )
         native_temporary = tmp_path / 'native-temporary'
         comparison.native_temporary = native_temporary

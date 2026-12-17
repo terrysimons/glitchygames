@@ -3732,13 +3732,15 @@ def test_each_comparison_run_has_the_workers_asked_for(workers):
 @pytest.mark.parametrize('in_the_container', [False, True], ids=['on the machine', 'in Docker'])
 def test_each_comparison_run_has_the_comparisons_fresh_seed_key(in_the_container, mocker):
     """The key reaches each run's pytest, on the machine and in the Linux container alike."""
+    import nox
     import noxfile
 
     container = mocker.patch.object(noxfile, '_run_in_linux_x11_container')
-    session = RecordingSession(posargs=[])
+    # nox's own Session, specified: typed as the helper declares it, so no suppression
+    session = mocker.create_autospec(nox.Session, instance=True)
 
     noxfile._run_fingerprinted_tests(
-        session,  # ty: ignore[invalid-argument-type]
+        session,
         configuration={
             'name': 'x11-linux' if in_the_container else 'dummy',
             'environment': {'SDL_VIDEODRIVER': 'x11' if in_the_container else 'dummy'},
@@ -3749,7 +3751,9 @@ def test_each_comparison_run_has_the_comparisons_fresh_seed_key(in_the_container
         settings=noxfile._RunSettings(workers='4', fresh_seed_key='0123abcd'),
     )
 
-    command = container.call_args.kwargs['command'] if in_the_container else session.commands[0]
+    command = (
+        container.call_args.kwargs['command'] if in_the_container else session.run.call_args.args
+    )
     assert '--fresh-seed-key=0123abcd' in command
     # Before the caller's selection, which ends the command
     assert command.index('--fresh-seed-key=0123abcd') < command.index('tests/scenes')
@@ -3763,6 +3767,7 @@ def test_every_run_of_one_comparison_shares_a_key_and_the_next_comparison_draws_
     So a seeded test's fresh case plays one game in every run of a comparison, and a new game in
     the next (bugs/2026-12-16-driver-comparison-compared-two-different-games.md).
     """
+    import nox
     import noxfile
 
     keys_by_comparison: list[list[str]] = []
@@ -3788,17 +3793,22 @@ def test_every_run_of_one_comparison_shares_a_key_and_the_next_comparison_draws_
     mocker.patch.object(
         noxfile, '_split_audio_failures', return_value=noxfile._DifferingTests(frames=[], audio=[])
     )
-    session = RecordingSession(posargs=[])
-    mocker.patch.object(
-        session,
-        'run',
-        side_effect=lambda *_arguments, **_options: (
-            (tmp_path / 'image-request.json').write_text(
-                '{"positions_by_test": {"t.py::a": [0]}}', encoding='utf-8'
-            )
-            and ''
-        ),
-    )
+
+    def matrix(*arguments, **_options):
+        # The matrix command names the key in its summary; it writes the image request
+        keys_by_comparison[-1].extend(
+            argument.removeprefix('--fresh-seed-key=')
+            for argument in arguments
+            if argument.startswith('--fresh-seed-key=')
+        )
+        (tmp_path / 'image-request.json').write_text(
+            '{"positions_by_test": {"t.py::a": [0]}}', encoding='utf-8'
+        )
+        return ''
+
+    # nox's own Session, specified: typed as the helper declares it, so no suppression
+    session = mocker.create_autospec(nox.Session, instance=True)
+    session.run.side_effect = matrix
     options = noxfile._CompareDriversOptions(
         drivers=None,
         sound=False,
@@ -3811,14 +3821,14 @@ def test_every_run_of_one_comparison_shares_a_key_and_the_next_comparison_draws_
     for _comparison in range(2):
         keys_by_comparison.append([])
         noxfile._compare_driver_configurations(
-            session,  # ty: ignore[invalid-argument-type]
+            session,
             output=tmp_path,
             options=options,
         )
 
     first, second = keys_by_comparison
-    # Three timed runs, then a re-run per configuration
-    assert len(first) == len(second) == 5
+    # Three timed runs, the matrix, a re-run per configuration, the matrix again
+    assert len(first) == len(second) == 7
     assert len(set(first)) == len(set(second)) == 1
     assert first[0] != second[0]
 

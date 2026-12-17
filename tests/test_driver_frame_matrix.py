@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import sys
 from typing import TYPE_CHECKING
 
@@ -411,7 +412,7 @@ class TestSummary:
     """The session's closing summary."""
 
     def test_the_pairs_patterns_and_nondeterministic_tests(self, runs):
-        summary = summary_text(matrix=build_matrix(runs=runs))
+        summary = summary_text(matrix=build_matrix(runs=runs), fresh_seed_key=None)
 
         assert summary.startswith(
             'Driver matrix: dummy, cocoa, x11-macos, x11-linux (baseline dummy)\n'
@@ -434,8 +435,36 @@ class TestSummary:
         )
 
         assert matrix.tests == ()
-        assert 'Every configuration agrees on every compared test.' in summary_text(matrix=matrix)
+        assert 'Every configuration agrees on every compared test.' in summary_text(
+            matrix=matrix, fresh_seed_key=None
+        )
         assert '## Tests' not in matrix_markdown(matrix=matrix, output=tmp_path)
+
+    def test_a_comparisons_key_and_each_differing_tests_replay_command(self, runs):
+        """A differing fresh case passed, so reported no seed: the key replays its game."""
+        matrix = build_matrix(runs=runs)
+
+        summary = summary_text(matrix=matrix, fresh_seed_key='0123abcd')
+
+        assert summary.endswith(
+            '\n'.join([
+                '',
+                'Fresh seed key: 0123abcd (every run of this comparison)',
+                "Replay a differing test with this comparison's fresh seeds:",
+                *(
+                    f'  pytest --fresh-seed-key=0123abcd {shlex.quote(test.nodeid)}'
+                    for test in matrix.tests
+                ),
+                '',
+            ])
+        )
+        assert {test.nodeid for test in matrix.tests} == {NODE_A, NODE_B, NODE_F, NODE_G}
+
+    def test_no_key_names_none(self, runs):
+        """A matrix of runs given no key (none drew fresh seeds from one)."""
+        assert 'Fresh seed key' not in summary_text(
+            matrix=build_matrix(runs=runs), fresh_seed_key=None
+        )
 
 
 class TestCommandLine:
@@ -457,6 +486,7 @@ class TestCommandLine:
                 f'--output={output}',
                 f'--image-request={request}',
                 f'--run-seconds={seconds}',
+                '--fresh-seed-key=0123abcd',
             ]
         )
 
@@ -475,6 +505,8 @@ class TestCommandLine:
         )
         printed = capsys.readouterr().out
         assert printed.endswith(f'Report: {output / MATRIX_MARKDOWN_NAME}\n')
+        assert 'Fresh seed key: 0123abcd (every run of this comparison)\n' in printed
+        assert f"  pytest --fresh-seed-key=0123abcd '{NODE_B}'\n" in printed
 
     def test_the_second_pass_compares_the_reruns(self, runs, reruns, tmp_path):
         output = tmp_path / 'report'

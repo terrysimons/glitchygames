@@ -85,4 +85,5 @@ loads its report hook). Never draw a seed by hand (`random.SystemRandom`, `secre
 an unseeded `Random()`): in a driver comparison each run would play another game, and a drawing
 test's module that does fails `tests/test_unseeded_randomness_guard.py`
 (bugs/2026-12-16-driver-comparison-compared-two-different-games.md). Save a failing seed where
-the report says; a saved seed keeps its game.
+the report says (the console and the JUnit failure); a saved seed keeps its game. A comparison's
+summary names its fresh seed key and the command replaying each differing test's game.

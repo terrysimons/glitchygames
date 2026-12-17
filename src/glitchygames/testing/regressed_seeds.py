@@ -16,9 +16,10 @@ replaced the copies each suite kept, and the seeds tests drew by hand)::
         )
 
 ``seed_cases`` gives the cases: ``random``, then each saved seed. ``resolve_seed`` turns a case
-into the seed and records it on the running test, and this plugin (the root conftest loads it)
-adds the seed and where to save it (``saved_in``) to the test's report when the test fails, by
-an assertion or any exception. A suite that keeps its saved seeds in files
+into the seed and keeps it in the running test's stash, and this plugin (the root conftest loads
+it) adds the seed and where to save it (``saved_in``) to the test's failure, by an assertion or
+any exception: as a note on the exception, so it is in the JUnit failure CI shows, and as a
+section of the console report. A suite that keeps its saved seeds in files
 (``<directory>/<test>.json``: ``{"<vector>": [seed, ...]}``) uses
 ``SeedFixtures(directory=...)``, which names the file as the place to save.
 
@@ -32,7 +33,9 @@ its dummy side's xdist workers, its native run and the re-runs that save images 
 a key, a test's fresh seed is derived from the key and the test's node id alone
 (``frame_fingerprints.SeededDraws``), so it is the same in every run of that comparison, whatever
 the worker, the test order or the machine, and a new comparison draws a new key, so new games. The
-option wins over the variable. A saved seed is used as it is: its game never changes.
+option wins over the variable. A saved seed is used as it is: its game never changes. Each
+comparison's summary names its key, and the command replaying each differing test's game with it
+(``replay_lines``).
 """
 
 from __future__ import annotations
@@ -40,6 +43,7 @@ from __future__ import annotations
 import json
 import os
 import random
+import shlex
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
@@ -49,7 +53,7 @@ from pydantic import BaseModel, ConfigDict
 from glitchygames.testing.frame_fingerprints import SeededDraws
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Iterable
+    from collections.abc import Generator, Iterable, Sequence
 
 
 # The case drawn fresh at every run (a stable id, so parallel workers and a split CI job's
@@ -62,8 +66,6 @@ DEFAULT_VECTOR: Final = 'default'
 # What makes a run's fresh seeds repeatable: the option, or the variable a run's children inherit
 FRESH_SEED_KEY_OPTION: Final = '--fresh-seed-key'
 FRESH_SEED_KEY_VARIABLE: Final = 'GLITCHYGAMES_FRESH_SEED_KEY'
-# Where resolve_seed keeps a running test's seed on its node
-SEED_ATTRIBUTE: Final = 'regressed_seed'
 # The failed report's section
 REPORT_SECTION: Final = 'regressed seed'
 
@@ -75,6 +77,11 @@ class ResolvedSeed(BaseModel):
 
     seed: int
     saved_in: str
+
+
+# Where resolve_seed keeps a running test's seed: the test's stash, pytest's typed place for a
+# plugin's per-test data
+RESOLVED_SEED_KEY: Final = pytest.StashKey[ResolvedSeed]()
 
 
 def seed_cases(*, saved: Iterable[int] = ()) -> list[str | int]:
@@ -162,7 +169,7 @@ def resolve_seed(
 
     Args:
         case: ``random`` or a saved seed.
-        node: The running test (``request.node``): the seed is kept on it for the report.
+        node: The running test (``request.node``): the seed is kept in its stash for the report.
         saved_in: Where a failing seed is saved (``fixture_location``, or a constant's name).
         bits: How many bits a fresh seed has.
 
@@ -171,7 +178,7 @@ def resolve_seed(
 
     """
     seed = fresh_seed(node=node, bits=bits) if case == FRESH_CASE else int(case)
-    setattr(node, SEED_ATTRIBUTE, ResolvedSeed(seed=seed, saved_in=saved_in))
+    node.stash[RESOLVED_SEED_KEY] = ResolvedSeed(seed=seed, saved_in=saved_in)
     return seed
 
 
@@ -182,8 +189,35 @@ def recorded_seed(node: pytest.Item) -> int | None:
         The seed, or None.
 
     """
-    resolved: ResolvedSeed | None = getattr(node, SEED_ATTRIBUTE, None)
+    resolved = node.stash.get(RESOLVED_SEED_KEY, None)
     return None if resolved is None else resolved.seed
+
+
+def replay_lines(*, key: str, differing_nodeids: Sequence[str]) -> list[str]:
+    """Return a comparison summary's key line, and the command replaying each differing test.
+
+    A fresh case that differs between drivers passed, so it reported no seed: the key is the
+    only handle on its game. Its command plays it again (``--fresh-seed-key`` draws the same
+    fresh seed from the key and the node id); a differing test without a fresh case replays
+    the same way, the key changing nothing for it, since a node id does not say which tests
+    drew a fresh seed.
+
+    Args:
+        key: The comparison's fresh seed key.
+        differing_nodeids: The tests that differed between the drivers.
+
+    Returns:
+        The lines: the key, then (when a test differed) a heading and one command per test.
+
+    """
+    lines = [f'Fresh seed key: {key} (every run of this comparison)']
+    if differing_nodeids:
+        lines.append("Replay a differing test with this comparison's fresh seeds:")
+        lines.extend(
+            f'  pytest {FRESH_SEED_KEY_OPTION}={key} {shlex.quote(nodeid)}'
+            for nodeid in sorted(set(differing_nodeids))
+        )
+    return lines
 
 
 def failure_note(*, seed: int, saved_in: str) -> str:
@@ -203,7 +237,7 @@ def seed_report(node: pytest.Item) -> str | None:
         The note, or None for a test that took no seed.
 
     """
-    resolved: ResolvedSeed | None = getattr(node, SEED_ATTRIBUTE, None)
+    resolved = node.stash.get(RESOLVED_SEED_KEY, None)
     if resolved is None:
         return None
     return failure_note(seed=resolved.seed, saved_in=resolved.saved_in)
@@ -300,6 +334,10 @@ def pytest_runtest_makereport(
 ) -> Generator[None, pytest.TestReport, pytest.TestReport]:
     """Add a failed seeded test's seed, and where to save it, to its report.
 
+    Twice: as a note on the exception, before the report is made, so it is in the traceback and
+    so in the JUnit failure CI shows (pytest's JUnit writer copies the traceback, not a report's
+    own sections); and as the report's ``regressed seed`` section, which the console prints apart.
+
     Returns:
         The report.
 
@@ -307,9 +345,17 @@ def pytest_runtest_makereport(
         To the report's making.
 
     """
-    report = yield
     note = seed_report(item)
+    raised = None if call.excinfo is None else call.excinfo.value
+    # An Exception, not pytest's outcomes (a skip, an xfail); once, should it be raised again
+    # (an exception has __notes__ only once a note was added)
+    if (
+        note is not None
+        and isinstance(raised, Exception)
+        and not (hasattr(raised, '__notes__') and note in raised.__notes__)
+    ):
+        raised.add_note(note)
+    report = yield
     if report.failed and note is not None:
         report.sections.append((REPORT_SECTION, note))
-    del call
     return report

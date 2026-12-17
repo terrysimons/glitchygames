@@ -3545,6 +3545,8 @@ def _compare_driver_configurations(
         ),
         f'--output={output}',
         f'--run-seconds={run_seconds_path}',
+        # Named in the summary, with the command replaying each differing test's game
+        f'{_FRESH_SEED_KEY_OPTION}={settings.fresh_seed_key}',
     ]
     request = output / 'image-request.json'
     summary = session.run(*matrix_command, f'--image-request={request}', external=True, silent=True)

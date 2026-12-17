@@ -23,6 +23,7 @@ from glitchygames.testing.regressed_seeds import (
     FRESH_SEED_KEY_OPTION,
     FRESH_SEED_KEY_VARIABLE,
     REPORT_SECTION,
+    RESOLVED_SEED_KEY,
     SeedFixtures,
 )
 
@@ -182,6 +183,25 @@ class TestReport:
             'seed 12: save it under "x" in y.json, and keep it once the fix is in'
         )
 
+    def test_the_seed_is_kept_in_the_tests_stash(self, request):
+        """The stash, pytest's typed place for a plugin's per-test data, not an attribute."""
+        regressed_seeds.resolve_seed(12, node=request.node, saved_in='here')
+
+        assert request.node.stash[RESOLVED_SEED_KEY].seed == 12
+        assert not hasattr(request.node, 'regressed_seed')
+
+    def test_a_fresh_cases_seed_is_recorded_too(self, request, monkeypatch):
+        """The fresh case's seed (here from a key, so known) is the one the report names."""
+        monkeypatch.setenv(FRESH_SEED_KEY_VARIABLE, 'a-key')
+
+        seed = regressed_seeds.resolve_seed(FRESH_CASE, node=request.node, saved_in='here')
+
+        assert seed == derived_seed(key='a-key', nodeid=request.node.nodeid)
+        assert regressed_seeds.recorded_seed(request.node) == seed
+        assert regressed_seeds.seed_report(request.node) == (
+            f'seed {seed}: save it here, and keep it once the fix is in'
+        )
+
     def test_a_test_without_a_seed_reports_none(self, request):
         assert regressed_seeds.seed_report(request.node) is None
         assert regressed_seeds.recorded_seed(request.node) is None
@@ -236,3 +256,77 @@ class TestReport:
         )
         assert REPORT_SECTION not in sections['test_report.py::test_seeded[False]']
         assert REPORT_SECTION not in sections['test_report.py::test_unseeded_failure']
+
+    def test_the_seed_reaches_the_junit_failure(self, pytester, tmp_path):
+        """CI's test results show the junit failure, not the console's sections: the seed is in it.
+
+        By an exception and by an assertion; a passing seeded test carries no note.
+        """
+        pytester.makepyfile(
+            test_junit=textwrap.dedent(
+                """
+                import pytest
+
+                from glitchygames.testing import regressed_seeds
+
+
+                @pytest.mark.parametrize('how', ['raises', 'asserts', 'noted', 'passes'])
+                def test_seeded(how, request):
+                    regressed_seeds.resolve_seed(5, node=request.node, saved_in='SAVED in here')
+                    if how == 'raises':
+                        raise RuntimeError('broke')
+                    if how == 'noted':
+                        # Carrying the note already (raised again from an earlier phase)
+                        error = RuntimeError('broke again')
+                        error.add_note(regressed_seeds.seed_report(request.node))
+                        raise error
+                    assert how != 'asserts'
+                """
+            )
+        )
+        junit_path = tmp_path / 'junit.xml'
+
+        result = pytester.runpytest_inprocess('-p', PLUGIN_MODULE, f'--junitxml={junit_path}')
+
+        result.assert_outcomes(passed=1, failed=3)
+        note = 'seed 5: save it SAVED in here, and keep it once the fix is in'
+        # Read as text, one chunk per test case: no XML parser for one file this test wrote
+        cases = {
+            chunk.split(' name="', 1)[1].split('"', 1)[0]: chunk
+            for chunk in junit_path.read_text(encoding='utf-8').split('<testcase ')[1:]
+        }
+        for name in ('test_seeded[raises]', 'test_seeded[asserts]', 'test_seeded[noted]'):
+            assert '<failure' in cases[name], name
+            # The failure's traceback holds it once, however the report is made (its message
+            # attribute, the exception's text, holds it too)
+            traceback_text = cases[name].split('<failure', 1)[1].split('>', 1)[1]
+            assert traceback_text.count(note) == 1, name
+        assert '<failure' not in cases['test_seeded[passes]']
+        assert note not in cases['test_seeded[passes]']
+
+
+class TestReplayLines:
+    """A comparison summary names its key, and the command replaying each differing test."""
+
+    def test_nothing_differs_names_the_key_only(self):
+        assert regressed_seeds.replay_lines(key='0123abcd', differing_nodeids=[]) == [
+            'Fresh seed key: 0123abcd (every run of this comparison)'
+        ]
+
+    def test_each_differing_test_gets_its_command_quoted_for_a_shell_once(self):
+        """Node ids hold brackets and spaces, which a shell would glob or split."""
+        lines = regressed_seeds.replay_lines(
+            key='0123abcd',
+            differing_nodeids=[
+                'tests/test_b.py::test_walk[random 1]',
+                'tests/test_a.py::test_plain',
+                'tests/test_b.py::test_walk[random 1]',
+            ],
+        )
+
+        assert lines == [
+            'Fresh seed key: 0123abcd (every run of this comparison)',
+            "Replay a differing test with this comparison's fresh seeds:",
+            '  pytest --fresh-seed-key=0123abcd tests/test_a.py::test_plain',
+            "  pytest --fresh-seed-key=0123abcd 'tests/test_b.py::test_walk[random 1]'",
+        ]

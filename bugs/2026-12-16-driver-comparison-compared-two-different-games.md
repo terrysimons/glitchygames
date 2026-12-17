@@ -30,9 +30,11 @@
 - **Fix** (the owner: both drivers' runs get the same fresh seed through one shared helper, so
   every run still tries a new game; not chosen: marking the random cases `frames_vary`):
   - `src/glitchygames/testing/regressed_seeds.py`, loaded by the root conftest for every suite:
-    the cases (`seed_cases`: `random`, then the saved seeds), `resolve_seed` (records the seed on
-    the test) and the failed report naming the seed and where to save it; `SeedFixtures` for
-    suites that keep their seeds in JSON files. The two copies are removed.
+    the cases (`seed_cases`: `random`, then the saved seeds, the order of every seeded test,
+    Bitmappy's walks included), `resolve_seed` (keeps the seed in the test's stash) and the
+    failed report naming the seed and where to save it (a note on the exception, so in the JUnit
+    failure CI shows, and a report section); `SeedFixtures` for suites that keep their seeds in
+    JSON files. The two copies are removed.
   - A fresh seed is the system's in a plain run. With a comparison's key (`--fresh-seed-key KEY`,
     or `GLITCHYGAMES_FRESH_SEED_KEY`) it is derived from the key and the test's node id
     (`frame_fingerprints.SeededDraws`): the same in every run of one comparison, whatever the
@@ -41,7 +43,9 @@
   - The local comparison (`tests/driver_comparison.py`) draws the key at configure and puts it in
     the environment its xdist workers, native run and image re-runs inherit. `nox -s
     compare-drivers` draws one per comparison and passes it as an option to every run, the
-    re-runs and the Linux container's included (the container gets no host environment).
+    re-runs and the Linux container's included (the container gets no host environment). Both
+    summaries name the key and, for each differing test, the command replaying its game
+    (`pytest --fresh-seed-key=KEY 'NODE ID'`).
   - Moved to the helper: the pause screen, `tests/test_host.py`'s jitter test, the multi-line text
     box invariant, Bitmappy's random walks, the mascot demo's firefly and flight tests,
     `tests/lighting/test_distance.py` and `test_shape.py`, and Zombies' six seeded tests.
@@ -54,7 +58,10 @@
   replaced: now seeded, no change in what it does).
 - **Tests**: `TestEndToEnd::test_a_drawing_test_with_a_fresh_seed_plays_the_same_game_in_both_runs`
   in `tests/test_driver_comparison.py` (failed before the fix with `Driver differences: 1`);
-  `tests/testing/test_regressed_seeds.py`; the key in every nox run in `tests/test_ci_config.py`.
+  `TestEndToEnd::test_a_differing_fresh_case_names_the_command_that_replays_its_game` (the
+  printed command, run, draws the seed both runs drew); `tests/testing/test_regressed_seeds.py`
+  (the seed in the JUnit failure included); the key in every nox run and the matrix summary in
+  `tests/test_ci_config.py` and `tests/test_driver_frame_matrix.py`.
 - **Test gap**: the comparison's own tests drew no seed, and the seeded tests were never run
   through a comparison of two processes; the nox matrix's dummy-against-dummy runs file a test
   that differs between them as nondeterministic, which hid it.

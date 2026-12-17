@@ -877,19 +877,20 @@ def _walk_with_seed(
             saved=files_directory / 'saved.toml',
         )
         # A failure, by an assertion or an exception, reports its seed and where to save it
-        # (_resolve_walk_seed recorded it on the test)
+        # (_resolve_walk_seed kept it in the test's stash)
         if from_a_renamed_still:
             walk.start_from_a_renamed_still()
         walk.run(moves=WALK_MOVES)
 
 
-# The saved seeds, then FRESH_WALKS fresh ones (each its own id, so its own fresh seed)
+# FRESH_WALKS fresh cases (each its own id, so its own fresh seed), then the saved seeds: the
+# order regressed_seeds.seed_cases gives every seeded test
 WALK_SEED_CASES = [
-    *_saved_walk_seeds(),
     *[
         pytest.param(regressed_seeds.FRESH_CASE, id=f'{regressed_seeds.FRESH_CASE} {number}')
         for number in range(1, FRESH_WALKS + 1)
     ],
+    *_saved_walk_seeds(),
 ]
 
 

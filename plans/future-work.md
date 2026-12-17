@@ -2366,14 +2366,15 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
   upgrade, raise the cap and run
   `tests/test_workspace_config.py::test_coverage_never_counts_a_branch_no_call_took` with the
   default core (no `COVERAGE_CORE` set): if it passes there, the cap can go. The owner, 2026-12-09: do not report it upstream.
-- **Name a comparison's fresh seed key in its summary** (2026-12-16,
-  bugs/2026-12-16-driver-comparison-compared-two-different-games.md). Every run of a driver
-  comparison derives a seeded test's fresh seed from one key, but neither summary prints it, so a
-  frame difference in a fresh case can be played again only through the seed a failure reports.
-  Print it, and how to pass it (`--fresh-seed-key`). Also left by that fix: the drawing-test seed
-  guard reads test modules and conftests only, so a seed drawn in a support module a drawing test
-  imports is not caught; and Bitmappy's walk seeds stay a JSON list, apart from `SeedFixtures`'
-  map of vectors.
+- **Close the drawing-test seed guard's blind spots** (2026-12-16,
+  bugs/2026-12-16-driver-comparison-compared-two-different-games.md). The guard that rejects a
+  drawing test drawing its own seed (`tests/test_unseeded_randomness_guard.py`) misses, none of
+  them in the tree today: a seed drawn in a support module a drawing test imports (it reads test
+  modules and conftests only); a seed from the clock (`time.time_ns()`) or from
+  `hash(object())`; an instance reseeded from the system (`random.Random(7).seed()`); a mark
+  spelled `getattr(pytest.mark, 'draws_frames')`; and Hypothesis in a drawing test (`nox -s
+  compare-drivers` pins `--hypothesis-seed=0`, the local comparison does not). Also left by
+  that fix: Bitmappy's walk seeds stay a JSON list, apart from `SeedFixtures`' map of vectors.
 
 ## Upstream issues to file
 
