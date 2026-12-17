@@ -390,7 +390,7 @@ class TestLoadDialogScene:
 
     def test_load_dialog_cancellation(self, previous_scene):
         """Releasing Escape deactivates the input box without loading anything."""
-        scene = LoadDialogScene(previous_scene=previous_scene)
+        scene = _load_dialog(previous_scene)
 
         scene.on_key_up_event(_key_up(pygame.K_ESCAPE))
 
@@ -1127,7 +1127,7 @@ class TestSaveDialogConfirm:
     ):
         """Nothing is created in the working directory for a refused name."""
         monkeypatch.chdir(tmp_path)
-        dialog = SaveDialogScene(previous_scene=previous_scene, groups=pygame.sprite.LayeredDirty())
+        dialog = _save_dialog(previous_scene, groups=pygame.sprite.LayeredDirty())
         dialog.dialog.input_box.text = 'examples:star.toml'
 
         dialog.on_confirm_event(_mouse_up((0, 0)), dialog.dialog.confirm_button)
@@ -1138,7 +1138,7 @@ class TestSaveDialogConfirm:
         self, previous_scene, macos_rules
     ):
         """A scene with no debug text box still keeps the dialog open without saving."""
-        dialog = SaveDialogScene(previous_scene=previous_scene, groups=pygame.sprite.LayeredDirty())
+        dialog = _save_dialog(previous_scene, groups=pygame.sprite.LayeredDirty())
         dialog.dialog.input_box.text = 'examples:star.toml'
 
         dialog.on_confirm_event(_mouse_up((0, 0)), dialog.dialog.confirm_button)
@@ -1200,7 +1200,10 @@ class TestSaveDialogConfirm:
         user_files = _RecordingUserFiles()
         install_user_files(user_files=user_files)
         previous_scene.canvas.save_error = save_error
-        dialog = SaveDialogScene(previous_scene=previous_scene, groups=pygame.sprite.LayeredDirty())
+        messages = []
+        dialog = _save_dialog(
+            previous_scene, groups=pygame.sprite.LayeredDirty(), on_error=messages.append
+        )
         dialog.dialog.input_box.text = 'output.toml'
 
         dialog.on_confirm_event(_mouse_up((0, 0)), dialog.dialog.confirm_button)
@@ -2416,7 +2419,7 @@ class TestInputDialogInputBoxCancelEvent:
 
     def test_input_box_cancel_calls_cancel_event(self, previous_scene):
         """A cancel from the input box cancels: nothing is loaded, the dialog is dismissed."""
-        scene = LoadDialogScene(previous_scene=previous_scene, groups=pygame.sprite.LayeredDirty())
+        scene = _load_dialog(previous_scene, groups=pygame.sprite.LayeredDirty())
         input_box = scene.dialog.input_box
         input_box.name = 'test_input'
         input_box.text = 'hello world'
@@ -2746,6 +2749,45 @@ class TestConfirmingOverAPlainScene:
             assert confirmed_values == [text]
             assert manager.active_scene is game
 
+    @pytest.mark.parametrize('kind', VALUE_DIALOGS)
+    def test_the_callback_runs_before_the_dialog_closes(self, kind):
+        """As it runs, the dialog still holds its sprites and has not asked to go back."""
+        make_dialog, text = VALUE_DIALOGS[kind]
+        game = _CountingScene()
+        open_when_called = []
+
+        def look_at_the_dialog(_value):
+            open_when_called.append((dialog.next_scene, dialog.dialog in dialog.all_sprites))
+
+        dialog = make_dialog(game, look_at_the_dialog)
+        dialog.dialog.input_box.text = text
+
+        dialog.on_confirm_event(_mouse_up((0, 0)), dialog.dialog.confirm_button)
+
+        assert open_when_called == [(None, True)]
+        assert dialog.next_scene is game
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('kind', VALUE_DIALOGS)
+    def test_a_callback_can_go_to_another_scene_through_the_previous_one(self, kind):
+        """The previous scene's ``next_scene`` is followed, the dialog's own is not."""
+        from glitchygames.replay.tools.golden_traces import golden_game
+
+        make_dialog, text = VALUE_DIALOGS[kind]
+        with golden_game(scene_class=_CountingScene, random_seed=1) as manager:
+            game = manager.active_scene
+            assert isinstance(game, _CountingScene)
+            next_level = _CountingScene(options=game.options)
+
+            def go_to_the_next_level(_value):
+                game.next_scene = next_level
+
+            dialog = make_dialog(game, go_to_the_next_level)
+
+            self._click_confirm(manager=manager, dialog=dialog, text=text)
+
+            assert manager.active_scene is next_level
+
 
 class TestSaveDialogCallbacks:
     """What the Save dialog tells its owner, over a scene that adds nothing."""
@@ -2804,9 +2846,24 @@ class TestSaveDialogCallbacks:
         assert len(messages) == 1
         assert dialog.next_scene is game
 
-    @pytest.mark.parametrize('has_on_error', [True, False], ids=['on_error', 'no on_error'])
+    @pytest.mark.parametrize(
+        'has_on_error',
+        [
+            pytest.param(True, id='on_error'),
+            pytest.param(
+                False,
+                marks=pytest.mark.expected_log(
+                    'ERROR', 'game.ui.dialogs', 'Error saving face.toml: no room for face.toml'
+                ),
+                id='no on_error',
+            ),
+        ],
+    )
     def test_a_failed_save_is_told_to_on_error(self, has_on_error):
-        """The save raised: on_error gets the message, and without one the dialog still closes."""
+        """The save raised: on_error gets the message; without one it is logged as an error.
+
+        The dialog closes either way.
+        """
 
         def refuse_to_save(path):
             message = f'no room for {path}'

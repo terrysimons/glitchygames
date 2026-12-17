@@ -50,6 +50,7 @@ from glitchygames.ui.checkerboard import (
     CHECKERBOARD_LIGHT,
     TRANSPARENCY_MAGENTA,
 )
+from glitchygames.ui.dialogs import NewCanvasDialogScene
 
 
 def _make_event(**kwargs):
@@ -4533,6 +4534,30 @@ class TestTheNewDialogSaysWhyASizeIsRefused:
             assert 'too large' in message
             assert 'e.g. 32x32' in message
             assert _debug_box_screen_digest(editor) != before
+
+
+class TestTheNewDialogMakesTheCanvas:
+    """File > New, opened and confirmed as the user does it, reaches the canvas."""
+
+    @pytest.mark.draws_frames
+    def test_a_confirmed_size_is_the_canvass_size(self):
+        """A size typed in the dialog and its Create clicked: the canvas has that size."""
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            size_before = (editor.scene.canvas.pixels_across, editor.scene.canvas.pixels_tall)
+            editor.scene.on_new_canvas_dialog_event(pygame.event.Event(pygame.USEREVENT))
+            editor.settle()
+            new_canvas_dialog = editor.manager.active_scene
+            assert isinstance(new_canvas_dialog, NewCanvasDialogScene)
+            new_canvas_dialog.dialog.input_box.text = '8x12'
+
+            editor.click(new_canvas_dialog.dialog.confirm_button.rect.center)
+            editor.settle()
+
+            assert size_before != (8, 12)
+            assert editor.manager.active_scene is editor.scene
+            canvas = editor.scene.canvas
+            assert (canvas.pixels_across, canvas.pixels_tall) == (8, 12)
 
 
 def _wheel_turn_events(*, position: tuple[int, int], button: int) -> list[pygame.event.Event]:

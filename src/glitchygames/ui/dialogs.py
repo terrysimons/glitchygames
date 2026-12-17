@@ -186,7 +186,12 @@ def _get_load_path(filename: str) -> Path:
 
 
 class InputConfirmationDialogScene(BuiltInScene):
-    """Input Confirmation Dialog Scene."""
+    """Input Confirmation Dialog Scene.
+
+    A dialog's callbacks run before it closes, and closing goes back to the previous scene. So a
+    callback that wants another scene next sets the previous scene's ``next_scene``, or calls
+    ``SceneManager.switch_to_scene``: the dialog's own ``next_scene`` is set as it closes.
+    """
 
     log = LOG
     NAME = 'InputConfirmationDialog'
@@ -511,7 +516,9 @@ class SaveDialogScene(InputConfirmationDialogScene):
                 a refused hand-over. None for nothing. Bitmappy notes its drawing as saved here
                 (its quit prompt then quits).
             on_error: Called with the message for the player when the name is refused, the save
-                failed or the hand-over was refused. None to only log it.
+                failed or the hand-over was refused. None for nothing: a failed save or hand-over,
+                which the player is then not told of, is logged as an error; a refused name is
+                not, as the dialog stays open and says so.
 
 
         """
@@ -543,7 +550,9 @@ class SaveDialogScene(InputConfirmationDialogScene):
             # (BUGS.md #231). The prompt is one short line, so it gets the short reason; the
             # full message, with its hint, goes to on_error
             self.dialog.dialog_text_sprite.text_box.text = REFUSED_FILE_NAME_PROMPT
-            self._report_save_error(message=problem)
+            self.log.info('Not saved: %s', problem)
+            if self.on_error is not None:
+                self.on_error(problem)
             return
 
         # The name is used as given, apart from surrounding whitespace
@@ -566,22 +575,25 @@ class SaveDialogScene(InputConfirmationDialogScene):
             if user_files is not None:
                 user_files.save_file(path=save_path)
         except (OSError, ValueError, KeyError) as error:
-            self._report_save_error(message=f'Error saving {save_path}: {error}')
+            self._report_failed_save(message=f'Error saving {save_path}: {error}')
         else:
             if self.on_saved is not None:
                 self.on_saved()
         self.dismiss()
 
-    def _report_save_error(self: Self, *, message: str) -> None:
-        """Log why nothing was saved, and tell the owner, who shows it to the player.
+    def _report_failed_save(self: Self, *, message: str) -> None:
+        """Tell the owner why the save failed, to show the player; with no owner, log an error.
 
         Args:
             message: The message.
 
         """
+        if self.on_error is None:
+            # The dialog closes as after a save that worked, so the log is the only sign
+            self.log.error('Not saved, and no on_error to tell the player: %s', message)
+            return
         self.log.info('Not saved: %s', message)
-        if self.on_error is not None:
-            self.on_error(message)
+        self.on_error(message)
 
 
 class DeleteAnimationDialogScene(BuiltInScene):

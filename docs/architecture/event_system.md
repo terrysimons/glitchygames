@@ -944,7 +944,9 @@ no-op handler (Drawing Fire reads the mouse and the pad's axes from the input sn
 ignores their events that way, and Bitmappy's editor ignores the wheel). Every sprite has a silent
 handler for the whole mouse (`RootSprite`), so a widget never raises. `Scene` passes the presses,
 the releases, the drags and the drops on to the sprites under them, and reports a release over
-nothing; a game with widgets still declares the motion and the wheel itself.
+nothing. A release is hit-tested once for both its calls (the button's own handler, then
+`on_mouse_button_up_event`), so a widget a click opens does not get that click's release. A game
+with widgets still declares the motion and the wheel itself.
 A game learns of devices from `on_input_device_added` and
 `on_input_device_removed` (`Scene.input_devices`); one that overrides a raw handler still
 receives the event.

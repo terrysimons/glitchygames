@@ -247,6 +247,16 @@ local branches are deleted. The decisions made on the way, for the record:
 - **The wheel never scrolls a `MultiLineTextBox`** (found 2026-12-16): the box has
   `on_mouse_wheel_event`, but no scene hands a sprite the wheel, so Bitmappy's prompt box scrolls
   only with its scrollbar. Decide whether the editor should hand it on, instead of ignoring the wheel.
+- **A widget pressed and let go elsewhere stays dragging or pressed** (found 2026-12-16 in review;
+  older than that day's release change): a scene hands a release only to the sprites under it, so the
+  pressed widget never learns of it. A `SliderSprite` goes on dragging (a later move over it changed
+  its value from 13 to 196), and so does a `MultiLineTextBox`'s scrollbar; a button and a text box stay
+  drawn pressed. Decide whether a scene should also tell the sprites that got the press.
+- **A mouse release or drag over a replay's ghost raises `AttributeError`** (found 2026-12-16, with
+  `--no-unhandled-events` or not): `GhostSprite` is a plain pygame sprite with no event handlers, and
+  `Scene`'s handlers for the left and middle buttons' releases and for drags call them unguarded (the
+  right button's release and the drops are written the same way; not run). Only
+  `Scene.on_mouse_button_up_event` skips such a sprite.
 - **A press in one scene let go in the next** (found 2026-12-15): the mouse manager's button state
   also outlives a switch, so a scene switched to with a button held gets the drag, the release and
   the drop of a press it never saw. Decide whether a new scene should get only the release, as a
