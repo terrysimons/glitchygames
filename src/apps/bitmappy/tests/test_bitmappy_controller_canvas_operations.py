@@ -11,7 +11,12 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
-from src.apps.bitmappy.tests.running_editor_support import editor_sees_stand_in_pads
+from src.apps.bitmappy.tests.running_editor_support import (
+    DeviceDrivenEditor,
+    controller_button,
+    running_editor_with_devices,
+    stand_in_pad,
+)
 
 from bitmappy.animated_canvas import AnimatedCanvasSprite
 from bitmappy.controllers.manager import MultiControllerManager
@@ -25,7 +30,7 @@ from bitmappy.history.operations import (
 from glitchygames.sources import advance_frame_clock
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Generator
 
     from bitmappy.controllers.event_handler import ControllerEventHandler
 
@@ -737,31 +742,31 @@ class TestControllerPaintColorInTheRealEditor:
         assert len(drag_info['pixels_drawn']) == 1
 
 
-# A stand-in controller's instance id (no real device: the manager is told about it)
+# The stand-in pad's instance id: a mapped stand-in pad plugged in from the editor's start
 DRAG_INSTANCE = 12
 
 
-def _press_on_the_real_editor(editor, button: int, *, down: bool = True) -> None:
-    """Press or release a controller button through the real editor's handler."""
-    import pygame
-
-    from glitchygames.events import ControllerButtonEvent
-
-    handler = editor.controller_handler
-    if down:
-        handler.on_controller_button_down_event(
-            ControllerButtonEvent(
-                pygame.CONTROLLERBUTTONDOWN, instance_id=DRAG_INSTANCE, button=button
-            )
-        )
-    else:
-        handler.on_controller_button_up_event(
-            ControllerButtonEvent(
-                pygame.CONTROLLERBUTTONUP, instance_id=DRAG_INSTANCE, button=button
-            )
-        )
+def _press_on_the_real_editor(
+    editor: DeviceDrivenEditor, button: int, *, down: bool = True
+) -> None:
+    """Press or release a button of the stand-in pad, posted as the player's input, in a frame."""
+    editor.run_frame(controller_button(instance_id=DRAG_INSTANCE, button=button, pressed=down))
 
 
+@pytest.fixture
+def pad_drag_editor() -> Generator[DeviceDrivenEditor]:
+    """Run the real editor with a stand-in pad plugged in, settled.
+
+    Yields:
+        The running editor; the pad's presses are posted and delivered by the engine's frame.
+
+    """
+    with running_editor_with_devices(descriptors=[stand_in_pad(DRAG_INSTANCE)]) as editor:
+        editor.settle()
+        yield editor
+
+
+@pytest.mark.draws_frames
 class TestAControllerDragIsOneUndoStep:
     """A controller's A-button drag on the canvas is one undo step, and leaves nothing pending.
 
@@ -772,34 +777,34 @@ class TestAControllerDragIsOneUndoStep:
     """
 
     @staticmethod
-    def _drag_three_pixels(editor, mocker) -> list:
+    def _drag_three_pixels(editor: DeviceDrivenEditor) -> list:
         import pygame
 
-        # A pad is plugged in: the scan its first press makes gives it slot 0
-        editor_sees_stand_in_pads(mocker, instance_ids=[DRAG_INSTANCE])
+        scene = editor.scene
+        # The pad was found as the editor started; a press and release of B, as before
         _press_on_the_real_editor(editor, pygame.CONTROLLER_BUTTON_B)
         _press_on_the_real_editor(editor, pygame.CONTROLLER_BUTTON_B, down=False)
-        editor.mode_switcher.register_controller(0, ControllerMode.CANVAS)
-        editor.mode_switcher.save_controller_position(0, (0, 0))
-        editor.apply_color(red=255, green=0, blue=0, alpha=255)
-        before = [tuple(pixel) for pixel in editor.canvas.pixels[:3]]
+        scene.mode_switcher.unregister_controller(0)
+        scene.mode_switcher.register_controller(0, ControllerMode.CANVAS)
+        scene.mode_switcher.save_controller_position(0, (0, 0))
+        scene.apply_color(red=255, green=0, blue=0, alpha=255)
+        before = [tuple(pixel) for pixel in scene.canvas.pixels[:3]]
 
         _press_on_the_real_editor(editor, pygame.CONTROLLER_BUTTON_A)
         for _ in range(2):
-            editor.controller_handler.canvas._canvas_move_cursor(0, 1, 0)
+            scene.controller_handler.canvas._canvas_move_cursor(0, 1, 0)
         _press_on_the_real_editor(editor, pygame.CONTROLLER_BUTTON_A, down=False)
-        assert [tuple(pixel)[:3] for pixel in editor.canvas.pixels[:3]] == [(255, 0, 0)] * 3
+        assert [tuple(pixel)[:3] for pixel in scene.canvas.pixels[:3]] == [(255, 0, 0)] * 3
         return before
 
-    def test_nothing_is_left_pending_after_the_drag(self, bitmap_editor, mocker):
-        self._drag_three_pixels(bitmap_editor, mocker)
+    def test_nothing_is_left_pending_after_the_drag(self, pad_drag_editor):
+        self._drag_three_pixels(pad_drag_editor)
 
-        assert bitmap_editor.current_pixel_changes_dict == {}
+        assert pad_drag_editor.scene.current_pixel_changes_dict == {}
 
-    def test_one_undo_takes_the_drag_back_and_no_duplicate_step_follows(
-        self, bitmap_editor, mocker
-    ):
-        before = self._drag_three_pixels(bitmap_editor, mocker)
+    def test_one_undo_takes_the_drag_back_and_no_duplicate_step_follows(self, pad_drag_editor):
+        before = self._drag_three_pixels(pad_drag_editor)
+        bitmap_editor = pad_drag_editor.scene
         # What the next mouse stroke's release does: submit whatever is pending
         bitmap_editor.submit_pixel_changes_if_ready()
         frame = bitmap_editor.canvas.animated_sprite.animation_data[
