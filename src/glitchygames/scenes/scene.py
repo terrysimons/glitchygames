@@ -4001,6 +4001,8 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         self._keys_pressed_in_scene: set[int] = set()
         # The mouse press whose focus change is done (_settle_focus_once)
         self._press_with_settled_focus: events.MouseButtonEvent | None = None
+        # The release last handed to the sprites under it by its button's own handler
+        self._release_taken_by_sprites: events.MouseButtonEvent | None = None
         self._world_shake_warning_logged: bool = False
         # Logic seconds since this scene started (game_time); the scene manager adds each
         # frame's scene dt before dt_tick
@@ -4433,10 +4435,14 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
             The sprites at the release's position, or none.
 
         """
-        if event is self._kept_event_being_delivered:
+        # A scene without sprites has nothing to find, so the event's position is not read
+        if event is self._kept_event_being_delivered or not self.all_sprites:
             return []
         event_pos: tuple[int, int] = getattr(event, 'pos', (0, 0))
-        return self.sprites_at_position(pos=event_pos)
+        sprites = self.sprites_at_position(pos=event_pos)
+        if sprites:
+            self._release_taken_by_sprites = event
+        return sprites
 
     def sprites_at_position(self: Self, pos: tuple[int, int]) -> list[Any]:
         """Return the sprites at a given position.
@@ -5010,6 +5016,32 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
 
         for sprite in collided_sprites:
             sprite.on_right_mouse_drop_event(event, trigger)
+
+    @override
+    def on_mouse_button_up_event(self: Self, event: events.MouseButtonEvent) -> None:
+        """Hand any button's release to the sprites under it, as a press is.
+
+        The mouse manager calls it after the button's own handler
+        (``on_left_mouse_button_up_event``, ...), and each sprite under the release gets each of
+        the two once. A release over nothing
+        goes on to the stub, which reports it: the mouse stays strict, so a game that means to
+        ignore it says so. One a sprite took in the button's own handler is not reported, even when
+        the sprite left the scene as it took it.
+
+        A scene that overrides this and calls it must not also hand the release to its sprites
+        itself, or they get it twice.
+
+        Args:
+            event (MouseButtonEvent): The event to handle.
+
+        """
+        # MOUSEBUTTONUP    pos, button
+        self.log.debug('%s: Mouse Button Up Event: %s', type(self), event)
+        for sprite in self._sprites_under_release(event=event):
+            if hasattr(sprite, 'on_mouse_button_up_event'):
+                sprite.on_mouse_button_up_event(event)
+        if event is not self._release_taken_by_sprites:
+            super().on_mouse_button_up_event(event)
 
     @override
     def on_left_mouse_button_up_event(self: Self, event: events.MouseButtonEvent) -> None:

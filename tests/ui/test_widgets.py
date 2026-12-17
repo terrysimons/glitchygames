@@ -5061,20 +5061,11 @@ class TestTextLineAsksTheShapingHelperFirst:
         assert surface_pixels(surface=line.image) == surface_pixels(surface=expected)
 
 
-class _SceneHandingOverTheMouse(Scene):
-    """A game scene that takes every mouse event, and hands each to the sprites under it.
+class _SceneHandingOverTheWheel(Scene):
+    """A game scene that hands the wheel to the sprites: ``Scene`` hands over the rest itself."""
 
-    ``Scene`` hands the presses and each button's own release over itself; the generic release and
-    the wheel are a game's to hand on.
-    """
-
-    NAME = 'HandingOverTheMouse'
+    NAME = 'HandingOverTheWheel'
     VERSION = '1.0'
-
-    @override
-    def on_mouse_button_up_event(self, event: MouseButtonEvent) -> None:
-        for sprite in self.sprites_at_position(pos=event.pos):
-            sprite.on_mouse_button_up_event(event)
 
     @override
     def on_mouse_scroll_up_event(self, event: MouseButtonEvent) -> None:
@@ -5152,9 +5143,9 @@ class TestEveryWidgetTakesTheWholeMouse:
         """Real events through the real frame loop: the widget under the pointer gets each."""
         from glitchygames.replay.tools.golden_traces import FRAME_SECONDS, golden_game
 
-        with golden_game(scene_class=_SceneHandingOverTheMouse, random_seed=1) as manager:
+        with golden_game(scene_class=_SceneHandingOverTheWheel, random_seed=1) as manager:
             scene = manager.active_scene
-            assert isinstance(scene, _SceneHandingOverTheMouse)
+            assert isinstance(scene, _SceneHandingOverTheWheel)
             assert scene.options['no_unhandled_events'] is True
             widget = WIDGET_BUILDERS[widget_name]()
             scene.all_sprites.add(widget)

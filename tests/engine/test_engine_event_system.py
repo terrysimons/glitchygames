@@ -9,7 +9,7 @@ receives. Only the joystick hardware is stood in for (no test machine has one at
 import contextlib
 import os
 import sys
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, override
 
 import pygame
 import pytest
@@ -18,7 +18,7 @@ from glitchygames import events
 from glitchygames.checks import required
 from glitchygames.engine import GameEngine
 from glitchygames.engine_context import EngineContext
-from glitchygames.events import HashableEvent, KeyEvent
+from glitchygames.events import HashableEvent, KeyEvent, MouseButtonEvent
 from glitchygames.input.devices import (
     JOYSTICK_KIND,
     MIDI_READ_BATCH,
@@ -31,6 +31,7 @@ from glitchygames.render_target import set_render_target
 from glitchygames.replay.tools.golden_traces import GoldenTraceEngine
 from glitchygames.scenes import Scene, SceneManager
 from glitchygames.sources import active_sources
+from glitchygames.sprites import Sprite
 from tests.input.stand_in_devices import STAND_IN_PAD, STAND_IN_STICK, install_stand_in_devices
 
 if TYPE_CHECKING:
@@ -909,6 +910,152 @@ class TestAPlainSceneWithUnhandledEventsRaising:
                 ('up', pygame.K_z, [pygame.K_LCTRL]),
                 ('up', pygame.K_LCTRL, []),
             ]
+
+
+class ReleaseCountingSprite(Sprite):
+    """A widget that counts the releases it gets: any button's, and the left button's own."""
+
+    def __init__(self, *, x: int, groups) -> None:
+        """Stand at the top of the scene, with no release counted."""
+        super().__init__(x=x, y=0, width=20, height=20, groups=groups)
+        self.releases: list[HashableEvent] = []
+        self.left_releases: list[HashableEvent] = []
+        self.leaves_on_its_left_release = False
+
+    @override
+    def on_mouse_button_up_event(self, event: MouseButtonEvent) -> None:
+        self.releases.append(event)
+
+    @override
+    def on_left_mouse_button_up_event(self, event: MouseButtonEvent) -> None:
+        self.left_releases.append(event)
+        if self.leaves_on_its_left_release:
+            self.kill()
+
+
+class TwoWidgetScene(Scene):
+    """A plain scene, with two widgets side by side at its top and no event handler."""
+
+    NAME = 'TwoWidgetScene'
+    VERSION = '1.0'
+
+    @override
+    def setup(self) -> None:
+        super().setup()
+        self.first = ReleaseCountingSprite(x=0, groups=self.all_sprites)
+        self.second = ReleaseCountingSprite(x=100, groups=self.all_sprites)
+
+
+class ReleaseOverridingScene(TwoWidgetScene):
+    """The same scene, noting each release itself and then calling Scene's handler."""
+
+    NAME = 'ReleaseOverridingScene'
+
+    @override
+    def setup(self) -> None:
+        super().setup()
+        self.releases_noted = 0
+
+    @override
+    def on_mouse_button_up_event(self, event: MouseButtonEvent) -> None:
+        self.releases_noted += 1
+        super().on_mouse_button_up_event(event)
+
+
+FIRST_WIDGET = (5, 5)
+SECOND_WIDGET = (105, 5)
+NO_WIDGET = (60, 60)
+
+
+def _left_button(event_type: int, *, pos: tuple[int, int]) -> pygame.event.Event:
+    return pygame.event.Event(event_type, pos=pos, button=1)
+
+
+class TestAPlainSceneHandsOverAMouseRelease:
+    """Scene hands a release to the sprites under it, once, and reports one over nothing.
+
+    bugs/2026-12-16-a-plain-scene-raises-on-a-release-its-widget-took.md.
+    """
+
+    @staticmethod
+    def _open(engine, scene_class):
+        """Make the scene the running game, with the flag on.
+
+        Returns:
+            The scene.
+
+        """
+        engine.install_game(scene_class=scene_class)
+        pygame.event.clear()
+        scene = engine.scene_manager.active_scene
+        assert isinstance(scene, scene_class)
+        assert engine.options['no_unhandled_events'] is True
+        return scene
+
+    @pytest.mark.parametrize('scene_class', [TwoWidgetScene, ReleaseOverridingScene])
+    def test_a_clicked_widget_gets_its_release_exactly_once(self, quiet_engine, scene_class):
+        """Also when the scene overrides the handler and calls Scene's: no second delivery."""
+        scene = self._open(quiet_engine, scene_class)
+
+        process_posted(
+            quiet_engine,
+            [
+                _left_button(pygame.MOUSEBUTTONDOWN, pos=FIRST_WIDGET),
+                _left_button(pygame.MOUSEBUTTONUP, pos=FIRST_WIDGET),
+            ],
+        )
+
+        assert (len(scene.first.releases), len(scene.first.left_releases)) == (1, 1)
+        assert (len(scene.second.releases), len(scene.second.left_releases)) == (0, 0)
+        if isinstance(scene, ReleaseOverridingScene):
+            assert scene.releases_noted == 1
+
+    def test_a_release_over_another_widget_goes_to_that_one_only(self, quiet_engine):
+        """Pressed on the first, let go on the second: the second gets it once, the first not."""
+        scene = self._open(quiet_engine, TwoWidgetScene)
+
+        process_posted(
+            quiet_engine,
+            [
+                _left_button(pygame.MOUSEBUTTONDOWN, pos=FIRST_WIDGET),
+                _left_button(pygame.MOUSEBUTTONUP, pos=SECOND_WIDGET),
+            ],
+        )
+
+        assert (len(scene.first.releases), len(scene.first.left_releases)) == (0, 0)
+        assert (len(scene.second.releases), len(scene.second.left_releases)) == (1, 1)
+
+    def test_a_widget_that_leaves_on_its_release_has_still_taken_it(self, quiet_engine):
+        """A button that removes itself as it is let go: nothing is under the release by then."""
+        scene = self._open(quiet_engine, TwoWidgetScene)
+        scene.first.leaves_on_its_left_release = True
+
+        process_posted(
+            quiet_engine,
+            [
+                _left_button(pygame.MOUSEBUTTONDOWN, pos=FIRST_WIDGET),
+                _left_button(pygame.MOUSEBUTTONUP, pos=FIRST_WIDGET),
+            ],
+        )
+
+        assert scene.first not in scene.all_sprites
+        assert len(scene.first.left_releases) == 1
+
+    @pytest.mark.parametrize('scene_class', [TwoWidgetScene, ReleaseOverridingScene])
+    def test_a_release_over_nothing_still_raises(self, quiet_engine, scene_class, mocker):
+        """Pressed on a widget or not, a release no sprite is under is reported."""
+        self._open(quiet_engine, scene_class)
+        # Silence the expected error log
+        mocker.patch('glitchygames.events.base.LOG.error')
+
+        with pytest.raises(events.UnhandledEventError, match='MouseButtonUp'):
+            process_posted(
+                quiet_engine,
+                [
+                    _left_button(pygame.MOUSEBUTTONDOWN, pos=FIRST_WIDGET),
+                    _left_button(pygame.MOUSEBUTTONUP, pos=NO_WIDGET),
+                ],
+            )
 
 
 KEYBOARD_PORT = MidiPortInfo(interface='CoreMIDI', name='Keys', is_input=True, is_output=False)
