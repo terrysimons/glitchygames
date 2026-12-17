@@ -6,6 +6,8 @@ real sprite group, so the collisions are pygame's own: a menu item "collides" be
 event's position is inside its rect.
 """
 
+import random
+
 import pygame
 import pytest
 
@@ -13,6 +15,15 @@ from glitchygames import events
 from glitchygames.replay.tools.golden_traces import golden_game
 from glitchygames.scenes import Scene
 from glitchygames.ui import MenuBar, MenuItem
+from tests.ui.mouse_capture_support import (
+    EMPTY_PLACE,
+    MOUSE_BUTTONS,
+    MenusGame,
+    MenusMadeBarBetweenItemsGame,
+    MenusMadeItemsFirstGame,
+    press,
+    release,
+)
 
 # Test constants
 TEST_MENUBAR_WIDTH = 800
@@ -256,10 +267,13 @@ class TestMenuBarLeftMouseButtonUpEvent:
             _mouse_event(FILE_MENU_POSITION, pygame.MOUSEBUTTONUP)
         )
 
-        # MenuBar calls on_left_mouse_button_down_event on the sprite (yes, down on up), so
-        # releasing the button over a menu leaves it pressed (open)
-        assert file_menu.is_active is True
-        assert file_menu.image is file_menu.menu_down_image
+        # MenuBar calls on_left_mouse_button_down_event on the sprite (yes, down on up; BUGS.md
+        # #165), then, as the item did not hold the press, hands it the release: it is chosen,
+        # and up again, as it already ended up in real frames, where its own release came after
+        # the bar's (bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md)
+        assert file_menu.is_active is False
+        assert file_menu.image is file_menu.menu_up_image
+        assert [event.menu for event in _menu_events_posted()] == [file_menu]
 
     def test_button_up_releases_the_sub_items(self):
         """Test left mouse button up sends the button up to the menu's sub items."""
@@ -383,17 +397,24 @@ class TestMenuItemLeftMouseButtonUpEvent:
         assert menu_item.dirty == 2
 
     def test_button_up_invokes_callback(self, mocker):
-        """Test button up invokes the collided item's on_menu_item_event callback."""
+        """A release over another item chooses nothing: a choice is a press and release over it.
+
+        bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md (the menu bar
+        chooses the item let go of over).
+        """
         groups = pygame.sprite.LayeredDirty()
         menu_item = _create_menu_item(groups)
         collided_item = _create_menu_item(groups, name='NewFile', position=(0, 200))
         callback = mocker.Mock()
         collided_item.callbacks = {'on_menu_item_event': callback}
+        menu_item.on_left_mouse_button_down_event(
+            _mouse_event(menu_item.rect.center, pygame.MOUSEBUTTONDOWN)
+        )
         event = _mouse_event(collided_item.rect.center, pygame.MOUSEBUTTONUP)
 
         menu_item.on_left_mouse_button_up_event(event)
 
-        callback.assert_called_once_with(menu_item, event)
+        callback.assert_not_called()
 
     def test_a_press_and_release_over_the_item_run_its_callback(self, mocker):
         """A choice: the item's own press and its release over it run its callback once."""
@@ -411,19 +432,22 @@ class TestMenuItemLeftMouseButtonUpEvent:
         callback.assert_called_once_with(menu_item, event)
 
     def test_button_up_posts_menu_event(self):
-        """Test button up posts a MENUEVENT naming the clicked item to the event queue."""
+        """A press and its release over the item post a MENUEVENT naming it, once."""
         groups = pygame.sprite.LayeredDirty()
         menu_item = _create_menu_item(groups)
-        collided_item = _create_menu_item(groups, name='NewFile', position=(0, 200))
+        _create_menu_item(groups, name='NewFile', position=(0, 200))
+        menu_item.on_left_mouse_button_down_event(
+            _mouse_event(menu_item.rect.center, pygame.MOUSEBUTTONDOWN)
+        )
 
         menu_item.on_left_mouse_button_up_event(
-            _mouse_event(collided_item.rect.center, pygame.MOUSEBUTTONUP)
+            _mouse_event(menu_item.rect.center, pygame.MOUSEBUTTONUP)
         )
 
         posted_events = _menu_events_posted()
         assert len(posted_events) == 1
         assert posted_events[0].menu is menu_item
-        assert posted_events[0].menu_item is collided_item
+        assert posted_events[0].menu_item is menu_item
 
 
 class TestMenuItemLeftMouseButtonDownEvent:
@@ -613,3 +637,84 @@ def test_escape_pressed_while_a_menu_item_is_held_does_not_quit():
         _post(manager, pygame.KEYUP, **escape)
 
         assert manager.quit_requested is True
+
+
+def _run_the_menu_invariant(*, scene_class, seed):
+    """Press and let go of buttons 1 to 3 at random over the menu, in real frames.
+
+    A choice is made exactly for a left press on the bar let go of over an item, once, and it is
+    that item, whatever order the bar and its items were made in; once every button is up, no item
+    is held (bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md).
+    """
+    generator = random.Random(seed)
+    with golden_game(scene_class=scene_class, random_seed=1) as manager:
+        scene = manager.active_scene
+        assert isinstance(scene, MenusGame)
+        manager.run_frame()
+        places = [
+            *(item.rect.center for item in scene.items),
+            (scene.menu_bar.rect.right - 5, scene.menu_bar.rect.centery),
+            EMPTY_PLACE,
+        ]
+        expected: list[str | None] = []
+        held: dict[int, tuple[float, float]] = {}
+        for _ in range(MENU_INVARIANT_STEPS):
+            place = generator.choice(places)
+            button = generator.choice(list(MOUSE_BUTTONS))
+            if button in held:
+                pressed_at = held.pop(button)
+                if button == pygame.BUTTON_LEFT and scene.menu_bar.rect.collidepoint(pressed_at):
+                    expected.extend(
+                        item.name for item in scene.items if item.rect.collidepoint(place)
+                    )
+                release(manager, place, button=button)
+            else:
+                held[button] = place
+                press(manager, place, button=button)
+        for button in sorted(held):
+            release(manager, EMPTY_PLACE, button=button)
+        manager.run_frame()
+
+        assert scene.chosen == expected
+        assert [item.name for item in scene.items if item.is_active] == []
+
+
+MENU_GAMES = [
+    pytest.param(MenusGame, id='bar-first'),
+    pytest.param(MenusMadeItemsFirstGame, id='items-first'),
+    pytest.param(MenusMadeBarBetweenItemsGame, id='bar-between-items'),
+]
+# Presses and releases in each run of the menu invariant
+MENU_INVARIANT_STEPS = 40
+
+
+@pytest.mark.draws_frames
+class TestEveryMenuChoiceIsMadeOnce:
+    """Over seeded random clicks, a menu chooses as a desktop menu does, in any group order."""
+
+    @pytest.mark.parametrize('scene_class', MENU_GAMES)
+    @pytest.mark.parametrize('seed', range(8))
+    def test_after_every_run(self, scene_class, seed):
+        _run_the_menu_invariant(scene_class=scene_class, seed=seed)
+
+    @pytest.mark.parametrize('scene_class', MENU_GAMES)
+    @pytest.mark.parametrize(
+        ('pressed', 'let_go_over', 'chosen'),
+        [('A', 'A', ['A']), ('A', 'B', ['B']), ('A', 'the bar', []), ('the bar', 'C', ['C'])],
+    )
+    def test_one_click(self, scene_class, pressed, let_go_over, chosen):
+        """Each gesture once: the item let go of over, exactly once, and none on the bar alone."""
+        with golden_game(scene_class=scene_class, random_seed=1) as manager:
+            scene = manager.active_scene
+            assert isinstance(scene, MenusGame)
+            manager.run_frame()
+            items = {item.name: item for item in scene.items}
+            bar_end = (scene.menu_bar.rect.right - 5, scene.menu_bar.rect.centery)
+            press(manager, bar_end if pressed == 'the bar' else items[pressed].rect.center)
+            release(
+                manager, bar_end if let_go_over == 'the bar' else items[let_go_over].rect.center
+            )
+            manager.run_frame()
+
+            assert scene.chosen == chosen
+            assert [name for name, item in items.items() if item.is_active] == []

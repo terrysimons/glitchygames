@@ -279,13 +279,6 @@ local branches are deleted. The decisions made on the way, for the record:
   owner:
   - A release kept while a takeover was up reaches no sprite (the owner's ruling of 2026-12-13), so a
     slider pressed, paused while held and let go of on the pause screen still drags after the resume.
-  - A lone release (its press never reached the scene: pressed before it began) is still hit-tested,
-    so a checkbox ticks on it. The strict form is one line (`Scene._sprites_under_lone_release`
-    returns none) and changes seven existing tests' expectations, listed in the bug record; a release
-    whose press reached the scene but was handed out by an override stays hit-tested either way.
-  - Held for the owner's yes: the expectation changes of seven existing tests (three in
-    `TestAPlainSceneHandsOverAMouseRelease`, four menu item and menu bar tests), listed in the bug
-    record; until then they fail on the branch.
   - A scene switched away from with a widget held forgets the press at its cleanup, but the widget
     stays drawn pressed.
   - Three hit tests that should agree: `RootSprite.is_release_over_sprite`, `Scene.sprites_at_position`

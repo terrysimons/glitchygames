@@ -3085,6 +3085,32 @@ class TestTheHandBackDelivery:
         assert game.touchable.releases == []
 
     @pytest.mark.draws_frames
+    def test_a_press_only_the_takeover_had_reaches_no_sprite_once_it_is_gone(
+        self, isolated_scene_manager
+    ):
+        """Pressed on the pause screen, let go of over the game's sprite after the resume.
+
+        The game never got the press, so its sprite gets no release: a lone release reaches no
+        sprite (the owner, 2026-12-17;
+        bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md). The game's own
+        handlers still hear of it.
+        """
+        game = _start_held_input_game(isolated_scene_manager, game_class=CapturingClickableGame)
+        assert isinstance(game, CapturingClickableGame)
+        _open_the_pause_screen(isolated_scene_manager, game)
+        step(isolated_scene_manager, _mouse_button(pygame.MOUSEBUTTONDOWN))
+        _resume_from_the_pause_screen(isolated_scene_manager, isolated_scene_manager.active_scene)
+        step(isolated_scene_manager)
+        if isolated_scene_manager.active_scene is not game:
+            pytest.fail(f'The game was not resumed: {isolated_scene_manager.active_scene}')
+
+        step(isolated_scene_manager, _mouse_button(pygame.MOUSEBUTTONUP))
+        _draw_the_active_scene(isolated_scene_manager)
+
+        assert game.mouse_releases_by_handler[-2:] == [('left', 1), ('generic', 1)]
+        assert game.touchable.releases == []
+
+    @pytest.mark.draws_frames
     @pytest.mark.unhandled_events_allowed(
         reason='with the flag a kept release raises, as no sprite gets it; this is who gets it'
     )

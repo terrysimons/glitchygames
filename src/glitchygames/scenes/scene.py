@@ -4693,8 +4693,9 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         - Its press reached this scene (``record_mouse_press``), but the scene's own press
           handler handed it out without ``hand_press_to_sprites``: the sprites under the release,
           as every release went before pointer capture.
-        - Its press never reached this scene (pressed before the scene began, or on a scene left
-          since): ``_sprites_under_lone_release``.
+        - Its press never reached this scene, a lone release (pressed before the scene began, on
+          a scene left since, or on a takeover gone since): none, as no sprite got its press (the
+          owner, 2026-12-17). It goes on to the stub, which reports it.
 
         Returns:
             The sprites.
@@ -4704,21 +4705,7 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         if handed_out is not None and handed_out[0] is event:
             return handed_out[1]
         if event.button not in self._mouse_buttons_pressed_in_scene:
-            return self._sprites_under_lone_release(event=event)
-        event_pos: tuple[int, int] = getattr(event, 'pos', (0, 0))
-        return self.sprites_at_position(pos=event_pos)
-
-    def _sprites_under_lone_release(self: Self, *, event: events.MouseButtonEvent) -> list[Any]:
-        """Return the sprites a release whose press never reached this scene goes to.
-
-        Held for the owner (bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md,
-        "Owner calls"): the sprites under it, as before pointer capture. The ruling's strict form,
-        none (no sprite got its press), is ``return []`` here.
-
-        Returns:
-            The sprites at the release's position.
-
-        """
+            return []
         event_pos: tuple[int, int] = getattr(event, 'pos', (0, 0))
         return self.sprites_at_position(pos=event_pos)
 
@@ -4756,8 +4743,8 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         SceneManager calls this when the scene is left for good (cleaned up: by a switch or a
         transition, the press's release then goes to the next scene, ``HeldPresses``), not when
         it waits behind a takeover: a button held through a pause screen is still this scene's. A
-        release it gets later, if it is shown again, is a lone one
-        (``_sprites_under_lone_release``), and no sprite stays held by a scene that is gone.
+        release it gets later, if it is shown again, is a lone one and reaches no sprite
+        (``_sprites_for_unnoted_release``), and no sprite stays held by a scene that is gone.
         Games never call it; it is public only because the scene manager calls it.
         """
         # Set anew, not cleared: a test double built without __init__ is left too

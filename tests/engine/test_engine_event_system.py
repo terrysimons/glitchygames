@@ -1054,8 +1054,11 @@ class TestAPlainSceneHandsOverAMouseRelease:
         if isinstance(scene, ReleaseOverridingScene):
             assert scene.releases_noted == 1
 
-    def test_a_release_over_another_widget_goes_to_that_one_only(self, quiet_engine):
-        """Pressed on the first, let go on the second: the second gets it once, the first not."""
+    def test_a_release_over_another_widget_goes_to_the_pressed_one_only(self, quiet_engine):
+        """Pressed on the first, let go on the second: the first gets it once (pointer capture).
+
+        bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md.
+        """
         scene = self._open(quiet_engine, TwoWidgetScene)
 
         process_posted(
@@ -1066,8 +1069,8 @@ class TestAPlainSceneHandsOverAMouseRelease:
             ],
         )
 
-        assert (len(scene.first.releases), len(scene.first.own_releases)) == (0, 0)
-        assert (len(scene.second.releases), len(scene.second.own_releases)) == (1, 1)
+        assert (len(scene.first.releases), len(scene.first.own_releases)) == (1, 1)
+        assert (len(scene.second.releases), len(scene.second.own_releases)) == (0, 0)
 
     def test_a_widget_that_leaves_on_its_release_has_still_taken_it(self, quiet_engine):
         """A button that removes itself as it is let go: nothing is under the release by then."""
@@ -1209,6 +1212,10 @@ class TestAPlainSceneHandsOverAMouseRelease:
     ):
         """Scene's left handler saw a release its generic one never got: the next is its own."""
         scene = self._open(quiet_engine, TwoWidgetScene)
+        # Both presses reached the scene, as the scene manager notes them: a lone release reaches
+        # no sprite (bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md)
+        scene.record_mouse_press(button=1)
+        scene.record_mouse_press(button=6)
 
         scene.on_left_mouse_button_up_event(
             MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=FIRST_WIDGET, button=1)
@@ -1247,6 +1254,9 @@ class TestAPlainSceneHandsOverAMouseRelease:
         plain_sprite.image = pygame.Surface((20, 20))
         plain_sprite.rect = pygame.Rect(0, 0, 20, 20)
         scene.all_sprites.add(plain_sprite)
+        # Its press reached the scene, as the scene manager notes it: a lone release reaches no
+        # sprite (bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md)
+        scene.record_mouse_press(button=2)
 
         scene.on_mouse_button_up_event(
             MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=FIRST_WIDGET, button=2)
@@ -1256,7 +1266,11 @@ class TestAPlainSceneHandsOverAMouseRelease:
 
     @pytest.mark.parametrize('scene_class', [TwoWidgetScene, ReleaseOverridingScene])
     def test_a_release_over_nothing_still_raises(self, quiet_engine, scene_class, mocker):
-        """Pressed on a widget or not, a release no sprite is under is reported."""
+        """A release whose press went to no sprite, and that no sprite is under, is reported.
+
+        One pressed on a widget goes to it (pointer capture,
+        bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md).
+        """
         self._open(quiet_engine, scene_class)
         # Silence the expected error log
         mocker.patch('glitchygames.events.base.LOG.error')
@@ -1265,7 +1279,7 @@ class TestAPlainSceneHandsOverAMouseRelease:
             process_posted(
                 quiet_engine,
                 [
-                    _mouse_button(pygame.MOUSEBUTTONDOWN, pos=FIRST_WIDGET),
+                    _mouse_button(pygame.MOUSEBUTTONDOWN, pos=NO_WIDGET),
                     _mouse_button(pygame.MOUSEBUTTONUP, pos=NO_WIDGET),
                 ],
             )
@@ -1305,13 +1319,11 @@ class TestAMousePressTheSceneWasGiven:
     def _post_a_lone_release(engine, mocker, *, pos):
         """Let go of the left button with no press of it in the scene (one pressed before it).
 
-        Where it goes is held for the owner (``Scene._sprites_under_lone_release``): to the sprites
-        under it, or, in the ruling's strict form, to none, and then it is reported. Either way it
-        is not the held widget's, which is what these tests check.
+        It reaches no sprite, even over one, and so is reported (the owner, 2026-12-17).
         """
-        # Silence the error log of the strict form's report
+        # Silence the expected error log
         mocker.patch('glitchygames.events.base.LOG.error')
-        with contextlib.suppress(events.UnhandledEventError):
+        with pytest.raises(events.UnhandledEventError, match='MouseButtonUp'):
             process_posted(engine, [_mouse_button(pygame.MOUSEBUTTONUP, pos=pos)])
 
     def test_a_widget_gets_one_release_however_many_come(self, quiet_engine, mocker):
@@ -1328,13 +1340,14 @@ class TestAMousePressTheSceneWasGiven:
         self._post_a_lone_release(quiet_engine, mocker, pos=SECOND_WIDGET)
 
         assert (len(scene.first.releases), len(scene.first.own_releases)) == (1, 1)
+        assert (len(scene.second.releases), len(scene.second.own_releases)) == (0, 0)
 
     def test_a_scene_left_while_a_widget_was_held_does_not_keep_it(self, quiet_engine, mocker):
         """Pressed, left for a scene that gets the release, shown again: a release is not its."""
         scene = TestAPlainSceneHandsOverAMouseRelease._open(quiet_engine, TwoWidgetScene)
         held_widget = scene.first
         process_posted(quiet_engine, [_mouse_button(pygame.MOUSEBUTTONDOWN, pos=FIRST_WIDGET)])
-        quiet_engine.scene_manager.switch_to_scene(TwoWidgetScene())
+        quiet_engine.scene_manager.switch_to_scene(TwoWidgetScene(options=scene.options))
         self._post_a_lone_release(quiet_engine, mocker, pos=SECOND_WIDGET)
         quiet_engine.scene_manager.switch_to_scene(scene)
 

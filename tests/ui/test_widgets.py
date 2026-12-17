@@ -1202,10 +1202,11 @@ class TestMenuItemEventHandlers:
         assert [(event.menu, event.menu_item) for event in menu_events] == [(item, item)]
 
     def test_menuitem_left_button_up_runs_the_menu_item_callback(self, mocker):
-        """A release on a MenuItem runs its on_menu_item_event callback with the event."""
+        """A press and release on a MenuItem run its on_menu_item_event callback with the event."""
         item = _menu_item()
         menu_item_callback = mocker.Mock()
         item.callbacks = {'on_menu_item_event': menu_item_callback}
+        item.on_left_mouse_button_down_event(_mouse_event(pygame.MOUSEBUTTONDOWN, (50, 10)))
         event = _mouse_event(pygame.MOUSEBUTTONUP, (50, 10))
 
         item.on_left_mouse_button_up_event(event)

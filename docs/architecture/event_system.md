@@ -967,7 +967,8 @@ desktop toolkit's pointer capture does (bugs/2026-12-16-a-widget-pressed-and-let
   the press began. A release whose press went to no sprite goes to the stub, which reports it.
 - **A menu chooses the item let go of over.** A `MenuItem` is chosen by a press and its release
   over it; pressed on one item (or on the bar) and let go of over another, the `MenuBar` hands
-  that one the release, so it is chosen, as a desktop menu does. No item stays held.
+  that one the release, so it is chosen, as a desktop menu does. No item stays held, and each
+  choice is made once in whatever order the bar and its items were made.
 - **A scene that hands out presses itself** calls `Scene.hand_press_to_sprites` and
   `hand_release_to_pressed_sprites`, as Bitmappy's editor does for the left button. The scene
   manager notes each press the active scene gets (`Scene.record_mouse_press`, as
@@ -975,8 +976,8 @@ desktop toolkit's pointer capture does (bugs/2026-12-16-a-widget-pressed-and-let
   noted for its handler goes, in this order: where the other half of the same release went (the
   button's own handler, then the generic one); to the sprites under it, when its press reached
   the scene but an override handed it out without `hand_press_to_sprites`; and, when its press
-  never reached the scene (pressed before it began), to the sprites under it too, which is held
-  for the owner: the ruling's strict form gives it to none (`Scene._sprites_under_lone_release`).
+  never reached the scene (pressed before it began, on a scene left since, or on a takeover gone
+  since), to none: no sprite got its press (`Scene._sprites_for_unnoted_release`).
   A release kept while a takeover was up goes to no sprite (below), and its capture ends unused.
 - **A scene left for good forgets its presses** (`Scene.forget_mouse_presses`, at its cleanup):
   the release goes to the next scene, and no widget stays held by the scene that is gone. One

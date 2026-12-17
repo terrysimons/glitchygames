@@ -481,6 +481,9 @@ class TestOnLeftMouseButtonUpEvent:
         scene.all_sprites.add(first_sprite, second_sprite, elsewhere_sprite)
         event = _mouse_event((100, 100))
 
+        # Its press reached the scene, as the scene manager notes it: a lone release reaches no
+        # sprite (bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md)
+        scene.record_mouse_press(button=event.button)
         scene.on_left_mouse_button_up_event(event)
 
         assert first_sprite.received == [('on_left_mouse_button_up_event', (event,))]
@@ -510,6 +513,9 @@ class TestOnMiddleMouseButtonUpEvent:
         scene.all_sprites.add(first_sprite, second_sprite, elsewhere_sprite)
         event = _mouse_event((200, 200))
 
+        # Its press reached the scene, as the scene manager notes it: a lone release reaches no
+        # sprite (bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md)
+        scene.record_mouse_press(button=event.button)
         scene.on_middle_mouse_button_up_event(event)
 
         assert first_sprite.received == [('on_middle_mouse_button_up_event', (event,))]
@@ -539,6 +545,9 @@ class TestOnRightMouseButtonUpEvent:
         scene.all_sprites.add(first_sprite, second_sprite, elsewhere_sprite)
         event = _mouse_event((300, 300))
 
+        # Its press reached the scene, as the scene manager notes it: a lone release reaches no
+        # sprite (bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md)
+        scene.record_mouse_press(button=event.button)
         scene.on_right_mouse_button_up_event(event)
 
         assert first_sprite.received == [('on_right_mouse_button_up_event', (event,))]

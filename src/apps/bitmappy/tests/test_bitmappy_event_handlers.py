@@ -519,9 +519,11 @@ class TestOnLeftMouseButtonUpEvent:
         """Mouse up event is forwarded to sprites at position."""
         sprite_mock = mocker.Mock()
         mocker.patch.object(mock_editor, 'sprites_at_position', return_value=[sprite_mock])
-        # A release with no press noted goes to the scene's sprites under it
+        # Its press reached the scene (the scene manager notes it) and was handed out by no press
+        # handler, so the release goes to the scene's sprites under it
         mock_editor.all_sprites = [sprite_mock]
         event = _make_event(pos=(100, 100), button=1)
+        mock_editor.record_mouse_press(button=1)
         mock_editor.on_left_mouse_button_up_event(event)
         sprite_mock.on_left_mouse_button_up_event.assert_called_once_with(event)
 

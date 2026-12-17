@@ -46,7 +46,11 @@
     over another, the `MenuBar`, which got the press too, hands that item the release, so it is
     chosen, as a desktop menu chooses the item under the release (the coordinator's ruling, for the
     owner to confirm; the alternative, choosing nothing, as buttons do, is dropping that hand-over).
-    No item stays held either way.
+    No item stays held either way. Whether an item already took the release is asked of the release
+    (`MenuItem.ended_its_press_with`), not of `is_active`: the scene hands the release to the bar and
+    its items in their group's order, and with an item ahead of the bar, a plain click on it chose it
+    twice (found in the review's second round; `TestEveryMenuChoiceIsMadeOnce` in
+    `tests/ui/test_menubar_events.py` runs the bar first, the items first and the bar between them).
   - Bitmappy's editor hands out its left presses and releases through the same two methods.
   - Kept as they were: a release kept while a takeover was up reaches no sprite (the owner, 2026-12-13),
     and its capture ends unused; transitions and `HeldPresses` decide, as before, whether the scene gets
@@ -56,9 +60,9 @@
     release with no sprites noted for its handler goes where the other half of the same release went
     (#407's protection: a widget the first half's callback opened under the pointer gets nothing); else,
     if its press reached the scene (an override handed it out without `hand_press_to_sprites`), to the
-    sprites under it; else (a lone release: pressed before the scene began) to the sprites under it,
-    held for the owner (`Scene._sprites_under_lone_release`; the strict form, none, is `return []`
-    there).
+    sprites under it; else (a lone release: pressed before the scene began, on a scene left since, or
+    on a takeover gone since) to no sprite, as no sprite got its press (the owner's strict form,
+    2026-12-17).
   - A scene left for good forgets its presses and their sprites (`forget_mouse_presses`, at its
     cleanup), so a widget is not held by a scene shown again later; one waiting behind a takeover keeps
     them.
@@ -89,25 +93,31 @@
   (`forget_mouse_presses`, and no kept release), and six of their tests' events gained `button=1` (every
   mouse button event has one); the two `test_delegates_to_sprites` put their stand-in sprite in
   `all_sprites`, as the hit test would find it.
-- **Existing tests whose expectations change, held for the owner's yes** (they fail on the branch until
-  then; the changes are written out in the coordinator's report):
+- **Existing tests whose expectations changed, with the owner's yes (2026-12-17)**:
   - `tests/engine/test_engine_event_system.py`, `TestAPlainSceneHandsOverAMouseRelease`:
-    `test_a_release_over_another_widget_goes_to_that_one_only` (pressed on the first, let go on the
-    second: the first gets it, not the second) and `test_a_release_over_nothing_still_raises` for both
+    `test_a_release_over_another_widget_goes_to_that_one_only`, renamed
+    `test_a_release_over_another_widget_goes_to_the_pressed_one_only` (pressed on the first, let go on
+    the second: the first gets it, not the second) and `test_a_release_over_nothing_still_raises` for both
     scenes (a release over nothing raises when its press, too, was over nothing; one pressed on a
     widget goes to it).
   - `tests/ui/test_menubar_events.py`: `test_button_up_with_menu_item_collision` (the bar's release
     over an item that did not hold the press chooses it, and the item is up again, not left open),
     `test_button_up_invokes_callback` and `test_button_up_posts_menu_event` (an item let go of over
-    another chooses nothing; a choice needs the item's own press and release).
+    another chooses nothing; a choice needs the item's own press and release). BUGS.md #165 says its
+    pinned check changed on purpose.
   - `tests/ui/test_widgets.py`: `test_menuitem_left_button_up_runs_the_menu_item_callback` (the item
     is pressed before its release).
-  - The strict form for lone releases (none, instead of the sprites under them) would change seven
-    more: `test_delegates_to_collided_sprites` for buttons 1 to 3 in
+  - The strict form for lone releases (none, instead of the sprites under them) changed seven more,
+    which handed a scene a release with no press: each now notes the press first
+    (`Scene.record_mouse_press`, as the scene manager does), every assertion kept.
+    `test_delegates_to_collided_sprites` for buttons 1 to 3 in
     `tests/scenes/test_scene_mouse_events.py`, `test_a_release_kept_from_the_generic_handler_does_not_steer_the_next_one`
     and `test_a_release_over_a_sprite_with_no_handlers_skips_it` in
-    `tests/engine/test_engine_event_system.py`, and the two Bitmappy `test_delegates_to_sprites`: each
-    hands a scene a release with no press.
+    `tests/engine/test_engine_event_system.py`, and the two Bitmappy `test_delegates_to_sprites`.
+  - The strict form also settles plans/future-work.md's "a press only a takeover had, let go after the
+    hand-back": the game never got the press, so no sprite of it gets the release
+    (`test_a_press_only_the_takeover_had_reaches_no_sprite_once_it_is_gone` in
+    `tests/scenes/builtin_scenes/test_pause_screen.py`; its handlers still hear of it).
 - **Test gap**: every release test handed a release to a widget, or posted it over the widget that got
   the press; none let go of a press anywhere else. The widget tests called the handlers directly.
 - **Defect class**: state a press starts that only a release delivered by hit test ends, and a release
@@ -117,8 +127,7 @@
   - Covered in the review's round: `MenuItem` and `MenuBar` (the sweep had missed them).
   - Open, to-dos in plans/future-work.md: a release kept while a takeover was up leaves a captured
     widget pressed (the owner's ruling); a scene switched away from with a button held leaves its
-    widget pressed (its presses are forgotten at its cleanup, but the widget is not told); a lone
-    release (pressed before the scene) is still hit-tested, so a checkbox ticks on it (held);
+    widget pressed (its presses are forgotten at its cleanup, but the widget is not told);
     `ConfirmationDialogScene` chooses the button under any left release; Bitmappy's right release
     samples or toggles onion skin on the film strip under it, whatever got the press; three hit tests
     that should agree (`is_release_over_sprite`, `sprites_at_position`, and the replay-ghost fix's

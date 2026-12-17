@@ -352,8 +352,13 @@ class MenuBar(FocusableSingletonBitmappySprite):
                     self.name,
                     mouse,
                 )
+                if sprite.ended_its_press_with(event=event):
+                    # It came before the bar in the group, and this release ended its press and
+                    # made its choice: nothing is left for the bar to do with it
+                    continue
                 # Whether the item got this press: if not, the scene hands it no release (pointer
-                # capture), so the bar does, below
+                # capture), so the bar does, below. Asked of the item's press, not of the release:
+                # an item after the bar in the group has not had the release yet
                 held_the_press = sprite.is_active
                 # The item takes the release as a press on purpose: its dropdown stays open for a
                 # choice after the click that opened it. Its sub-items take the release, which is
@@ -483,6 +488,8 @@ class MenuItem(BitmappySprite):
         self.menu_up_image: pygame.Surface = pygame.Surface((0, 0))
         self.menu_up_rect: pygame.FRect | pygame.Rect = pygame.Rect(0, 0, 0, 0)
         self.is_active: bool = False
+        # The release that ended this item's last press (ended_its_press_with)
+        self._release_ending_press: MouseButtonEvent | None = None
         self.name = name
         self.parent = parent
 
@@ -821,6 +828,8 @@ class MenuItem(BitmappySprite):
         self.log.debug('%s Mouse Up %s', type(self), self.name)
         # Pressed: the release ends it, wherever it is
         held_the_press = self.is_active
+        if held_the_press:
+            self._release_ending_press = event
         self.image = self.menu_up_image
         self.rect = self.menu_up_rect
         self.is_active = False
@@ -874,6 +883,21 @@ class MenuItem(BitmappySprite):
                 post_event(
                     pygame.event.Event(events.MENUEVENT, {'menu': self, 'menu_item': sprite}),
                 )
+
+    def ended_its_press_with(self: Self, *, event: MouseButtonEvent) -> bool:
+        """Say whether this release already ended the item's press (and so made its choice).
+
+        The menu bar asks it: the scene hands a release to the bar and the item in their group's
+        order, so the item may have taken it before the bar sees it.
+
+        Args:
+            event: The release.
+
+        Returns:
+            True if the item held a press and this release ended it.
+
+        """
+        return self._release_ending_press is event
 
     @override
     def on_left_mouse_button_down_event(self: Self, event: MouseButtonEvent) -> None:
