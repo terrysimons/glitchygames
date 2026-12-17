@@ -770,9 +770,14 @@ class TestEndWithTheParent:
 
 
 # Starts a child that ends with it, says so, then ends as ENDING says or waits to be ended
+# A tool a test starts its child from. It ends by SIGHUP as a tool whose terminal closes does,
+# whatever this run inherited: start_command passes on an ignored SIGHUP (nohup), and a run on a
+# CI machine may start with it ignored, as the bug record of 2026-12-16 on hand-run tools tells
 STARTER = """\
-import os, sys
+import os, signal, sys
 from glitchygames import process
+if hasattr(signal, 'SIGHUP'):
+    signal.signal(signal.SIGHUP, signal.SIG_DFL)
 process.STOP_GRACE_SECONDS = {grace}
 with open(os.devnull, 'w', encoding='utf-8') as output:
     child = process.start_command(
@@ -811,6 +816,25 @@ def starter_command(*, program: str, ending: str, grace: float = 10.0) -> list[s
     """
     source = STARTER.format(python=PLAIN_PYTHON, program=program, ending=ending, grace=grace)
     return [sys.executable, '-c', source]
+
+
+def ended_by(*, starter: subprocess.Popen[str], how: str) -> bool:
+    """Tell whether a process ended by the signal sent it, within ``STOP_LIMIT_SECONDS``.
+
+    On Windows, where ``Popen.kill`` is ``TerminateProcess`` with exit code 1, that code.
+
+    Args:
+        starter: The process, just sent the signal.
+        how: The signal's name (SIGKILL: ``Popen.kill``).
+
+    Returns:
+        True when it ended so.
+
+    """
+    expected = 1 if sys.platform == 'win32' else -getattr(signal, how)
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        return starter.wait(timeout=STOP_LIMIT_SECONDS) == expected
+    return False
 
 
 def start_watched(*, program: str, output: IO[str], **options: Any) -> process.WatchedChild:
@@ -867,6 +891,9 @@ class TestAChildThatEndsWithThisProcess:
                     starter.kill()
                 else:
                     starter.send_signal(getattr(signal, how))
+                # First the starter's own end: one that ignored the signal would leave its child
+                # running, and the wait below would time out without saying why
+                assert ended_by(starter=starter, how=how), f'the starter did not end by {how}'
 
                 child.wait_for_its_end()
                 grandchild.wait_for_its_end()

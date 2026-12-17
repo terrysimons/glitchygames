@@ -206,6 +206,10 @@ bugs/2026-11-29-process-stop-tests-failed-once-under-heavy-load.md).
   worker is spawned), when the run started with SIGINT or SIGTERM ignored, naming the signal, the
   usual launch and the one to use: run the suite, a gate or a nox session in the foreground or with
   the tool's own background mode (Claude Code's `run_in_background`), never with `&` or `& disown`.
+- SIGHUP is only noted: the session's start writes, once, whether the run started with it ignored
+  (as under `nohup`), at its default or handled. Every child keeps an ignored SIGHUP, so a test
+  that ends a child with SIGHUP puts it at the default in that child itself (`tests/test_process.py`'s
+  starter; bugs/2026-12-16-hand-run-tools-leave-their-children-running.md).
 - The three tests that stop a child with SIGINT (`test_command_crash_boundary.py`,
   `test_driver_comparison.py`'s `TestStoppingTheNativeRun`, and
   `test_reproduce_orphaned_test_processes.py`'s `TestTrials`) also run with SIGINT ignored where

@@ -157,7 +157,10 @@ from tests.garbage_collection import (
 from tests.git_environment import clear_git_repository_variables
 from tests.held_modules import keep_held_modules_in_patch_dict, keep_held_modules_in_pytester
 from tests.hidden_test_windows import hide_test_windows
-from tests.inherited_signals_guard import stop_if_stop_signals_are_ignored
+from tests.inherited_signals_guard import (
+    note_how_sighup_was_inherited,
+    stop_if_stop_signals_are_ignored,
+)
 from tests.leaked_state_guard import (
     leak_message,
     watch_process_state,
@@ -450,12 +453,13 @@ def pytest_configure(config):
         config.option.frame_markers_report_only = True
 
 
-def pytest_sessionstart() -> None:
+def pytest_sessionstart(session: pytest.Session) -> None:
     """Stop the run before any test when it started with a stop signal ignored, or loaded twice.
 
     A run launched with ``cmd &`` starts with SIGINT ignored, so every SIGINT stop its tests make
     does nothing (tests/inherited_signals_guard.py; under xdist the controller stops the run
-    before any worker is spawned, so it is said once).
+    before any worker is spawned, so it is said once). How it inherited SIGHUP is noted first,
+    for the log, never a stop.
 
     Two copies of a module keep two copies of its state, so this harness's resets miss the
     state the code under test reads (a dotted --cov does it; tests/module_copies_guard.py).
@@ -466,6 +470,7 @@ def pytest_sessionstart() -> None:
     set up here, on the real platform, before any test can fake it
     (tests/platform_patched_imports_guard.py's ``set_up_platform_lazy_state``).
     """
+    note_how_sighup_was_inherited(config=session.config)
     stop_if_stop_signals_are_ignored()
     stop_if_modules_are_loaded_twice(roots=PROJECT_MODULE_ROOTS)
     set_up_platform_lazy_state()

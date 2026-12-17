@@ -69,9 +69,30 @@
   (`replay/tools/compare.py`), the paired workers (`scripts/ai_behaviour/paired.py`) and the pytest runs
   and shell groups of three `scripts/reproduce_*.py`. Read, not run. Not settled: ssh in
   `scripts/measure_on_raspberry_pi.py`.
+- **A test of the fix that depended on its launcher** (2026-12-17, PR #408's first macOS run, CircleCI
+  job 8425): `test_it_ends_when_its_starter_is_stopped[SIGHUP]` timed out after 60 s, waiting for the
+  child's end. Linux passed it.
+  - Cause: `start_command` passes an ignored SIGHUP on to its child on purpose (`nohup`; a test locks that
+    in), so a run that inherits SIGHUP ignored starts a starter that ignores the test's SIGHUP. The
+    starter never ends, so neither does its watcher's pipe or its child. The product is right: a tool run
+    under `nohup` is meant to survive a hangup, and its child with it.
+  - Evidence: launched with SIGHUP ignored, the test failed in 60.35 s at the same line. Instrumented, the
+    starter was still running 15 s after the signal, the watcher still waiting, and the child and
+    grandchild in its group. With SIGHUP at its default it was clean 100 of 100 runs alone and 150 of 150
+    beside a two-worker run. Not shown: that the CI machine's run started with SIGHUP ignored. Its next log
+    says, through the note below.
+  - Test gap: the test assumed its starter's SIGHUP was at its default, and never checked how the starter
+    ended, so a starter that lived on showed as a child's 60 s timeout.
+  - Fix: the starter puts SIGHUP at its default itself, and the test asserts the starter ended by the
+    signal sent (its return code) before it waits for the child. Launched with SIGHUP ignored, the test
+    failed in 20.8 s with "the starter did not end by SIGHUP" before, and passed after. The run notes at its
+    start how it inherited SIGHUP, as information only (`tests/inherited_signals_guard.py`).
+  - Sweep: no other test ends a child with a signal that `start_command` does not reset (SIGINT, SIGTERM) or
+    that cannot be ignored (SIGKILL).
 - **Related**: [a killed Bitmappy leaves its AI worker
   running](2026-12-15-a-killed-bitmappy-leaves-its-ai-worker-running.md), whose sweep found these.
 - **Reporter**: that sweep
 - **Date Reported**: 2026-12-16
 - **Files**: `src/glitchygames/process.py`, `src/glitchygames/child_watcher.py`,
-  `src/glitchygames/windows_job.py`, and the four tools
+  `src/glitchygames/windows_job.py`, and the four tools; for the test that depended on its launcher,
+  `tests/test_process.py`, `tests/inherited_signals_guard.py` and `tests/harness.py`
