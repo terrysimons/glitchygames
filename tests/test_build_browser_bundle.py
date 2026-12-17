@@ -1498,6 +1498,10 @@ BROWSER_UNREACHED_STARTS: Final[dict[str, UnreachedStart]] = {
     'glitchygames.process:_run_owned_child': UnreachedStart(
         calls=('subprocess.Popen',), gate='the launcher itself: its callers are listed here'
     ),
+    'glitchygames.process:end_with_the_parent': UnreachedStart(
+        calls=('threading.Thread',),
+        gate='raises NotAChildProcessError first: a page has no multiprocessing parent',
+    ),
     'glitchygames.process:start_command': UnreachedStart(
         calls=('subprocess.Popen',), gate='the launcher itself: its callers are listed here'
     ),
