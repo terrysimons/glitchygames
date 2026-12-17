@@ -858,15 +858,85 @@ def _drop_on_the_film_strip(editor: UndoingEditor, path: Path) -> None:
     editor.drop_file_at(path, position=editor.strip_position_off_the_frames('strip_1'))
 
 
+def _click_the_menu_item(editor: UndoingEditor, name: str) -> None:
+    """Click a File menu item (New, Load, Save) where it shows, as the player does."""
+    from glitchygames.ui.menus import MenuItem
+
+    item = next(
+        sprite
+        for sprite in editor.scene.all_sprites
+        if isinstance(sprite, MenuItem) and sprite.name == name
+    )
+    editor.click(item.rect.center)
+
+
 def _open_with_the_load_dialog(editor: UndoingEditor, path: Path) -> None:
-    """Open the file as the Load dialog does."""
-    editor.scene.load_named_file(str(path))
+    """File > Load: click the menu item, type the file's name, click its confirm button.
+
+    Each key and click is posted as the player's input and delivered by the engine's frame.
+    """
+    from glitchygames.ui.dialogs import LoadDialogScene
+
+    _click_the_menu_item(editor, 'Load')
+    dialog_scene = editor.manager.active_scene
+    assert isinstance(dialog_scene, LoadDialogScene)
+    # The dialog may open holding text: clear it first, as the player does
+    for _ in dialog_scene.dialog.input_box.text:
+        editor.press_key(pygame.K_BACKSPACE)
+    for character in str(path):
+        for event_type in (pygame.KEYDOWN, pygame.KEYUP):
+            editor.run_frame(
+                pygame.event.Event(
+                    event_type, key=ord(character), mod=0, unicode=character, scancode=0
+                )
+            )
+    assert dialog_scene.dialog.input_box.text == str(path)
+    editor.click(dialog_scene.dialog.confirm_button.rect.center)
+    assert editor.manager.active_scene is editor.scene
     editor.settle()
 
 
+class _BrowserFilePicker:
+    """Stands in for a browser's user files (glitchygames/user_files.py's UserFiles contract).
+
+    Load asks it for a file; the player's pick comes back later, between frames, through the
+    ``on_opened`` callback Load handed over, as the browser's picker answers.
+    """
+
+    def __init__(self) -> None:
+        """Start with no request."""
+        self.open_requests: list[tuple[tuple[str, ...], object, object]] = []
+
+    def open_file(self, *, accepted_extensions, on_opened, on_failed) -> None:
+        """Note Load's request; the pick is answered later."""
+        self.open_requests.append((tuple(accepted_extensions), on_opened, on_failed))
+
+    def save_file(self, *, path: Path) -> None:
+        """Refuse: these tests save nothing through the browser.
+
+        Raises:
+            AssertionError: Always.
+
+        """
+        raise AssertionError(path)
+
+
 def _open_from_the_browser(editor: UndoingEditor, path: Path) -> None:
-    """Open the file as a browser's file picker hands it over."""
-    editor.scene.load_opened_file(path)
+    """File > Load in a browser: click the menu item, then the picker hands the file over.
+
+    The click is posted as the player's input; the picker's answer is its own callback, called
+    between frames as the browser calls it.
+    """
+    from glitchygames.user_files import install_user_files
+
+    picker = _BrowserFilePicker()
+    install_user_files(user_files=picker)
+    try:
+        _click_the_menu_item(editor, 'Load')
+        ((_extensions, on_opened, _on_failed),) = picker.open_requests
+        on_opened(path)
+    finally:
+        install_user_files(user_files=None)
     editor.settle()
 
 
