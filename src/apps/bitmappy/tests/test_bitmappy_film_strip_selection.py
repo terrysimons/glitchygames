@@ -17,6 +17,7 @@ from src.apps.bitmappy.tests.film_strip_support import (
     PIXELS_TALL,
     make_real_animated_sprite,
 )
+from src.apps.bitmappy.tests.running_editor_support import UndoingEditor, running_editor
 
 from bitmappy.editor import BitmapEditorScene
 from bitmappy.film_strip import FilmTabWidget
@@ -234,25 +235,30 @@ class TestFilmStripSelection:
         assert result == ('walk', TEST_FRAME_COUNT_2)
         assert film_strip_widget.selected_frame == TEST_FRAME_COUNT_2
 
-    def test_clicking_a_strips_empty_area_on_screen_selects_that_strip(
-        self,
-        editor,
-        film_strip_widget,
-    ):
-        """Test that a real mouse click on the empty area of the 'walk' strip selects 'walk'."""
-        editor.film_strip_coordinator.switch_to_film_strip('run', 1)
-        film_strip_sprite = editor.film_strip_sprites['walk']
-        local_x, local_y = find_empty_strip_position(film_strip_widget)
+    @pytest.mark.draws_frames
+    def test_clicking_a_strips_empty_area_on_screen_selects_that_strip(self):
+        """A real mouse click on the empty area of one strip selects that strip's animation.
 
-        film_strip_sprite.on_left_mouse_button_down_event(
-            events.MouseButtonEvent(
-                pygame.MOUSEBUTTONDOWN,
-                pos=(film_strip_sprite.rect.x + local_x, film_strip_sprite.rect.y + local_y),
-                button=1,
-            ),
-        )
+        The real running editor with two animations, the other one's frame 1 selected; the
+        click is posted as a player's input (``post_input_event``) and delivered by the
+        engine's own frame (``process_events``).
+        """
+        with running_editor(UndoingEditor) as editor:
+            editor.settle()
+            first = editor.scene.selected_animation
+            editor.click_tab(animation=first, tab_class_name='FilmStripTab')
+            other = next(
+                name for name in editor.scene.canvas.animated_sprite.animation_data if name != first
+            )
+            editor.click_tab(animation=other, tab_class_name='FilmTabWidget')
+            editor.click_frame(animation=other, frame=1)
+            assert (editor.scene.selected_animation, editor.scene.selected_frame) == (other, 1)
+            film_strip_sprite = editor.strip_sprite(first)
+            local_x, local_y = find_empty_strip_position(film_strip_sprite.film_strip_widget)
 
-        assert editor.selected_animation == 'walk'
+            editor.click((film_strip_sprite.rect.x + local_x, film_strip_sprite.rect.y + local_y))
+
+            assert editor.scene.selected_animation == first
 
     def test_parent_strip_click_at_the_origin_selects_the_strip(self, editor, film_strip_widget):
         """Test the parent strip path where it works: a strip whose screen rect is at (0, 0).

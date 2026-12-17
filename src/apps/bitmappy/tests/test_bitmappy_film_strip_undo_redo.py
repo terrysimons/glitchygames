@@ -18,20 +18,22 @@ import pygame
 import pytest
 from src.apps.bitmappy.tests.running_editor_support import (
     UndoingEditor,
-    editor_sees_stand_in_pads,
+    controller_button,
+    running_editor,
     running_editor_manager,
+    stand_in_pad,
 )
 
 from bitmappy.onion_skinning import get_onion_skinning_manager
 from glitchygames.checks import required
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
-from glitchygames.events import ControllerButtonEvent
+from glitchygames.input.input_devices import InputMode
 
 if TYPE_CHECKING:
     from bitmappy.controllers.selection import ControllerSelection
     from glitchygames.sprites.animated import SpriteFrame
 
-# A stand-in controller's instance id (no real device: the manager is told about it)
+# A stand-in pad's instance id (plugged in from the run's start)
 CONTROLLER_INSTANCE = 12
 
 
@@ -259,8 +261,10 @@ def middle_frame_painted(tmp_path):
         tuple: The editor, the painted frame and the frame after it.
 
     """
-    with running_editor_manager() as manager:
-        editor = _PaintingEditor(manager)
+    # A stand-in pad is plugged in from the start, for the tests a controller selects in
+    with running_editor(
+        _PaintingEditor, descriptors=[stand_in_pad(CONTROLLER_INSTANCE)], input_mode=InputMode.AUTO
+    ) as editor:
         editor.files_directory = tmp_path
         editor.settle()
         editor.scene.load_opened_file(FLAME)
@@ -327,21 +331,21 @@ class TestAControllersSelectionFollowsItsFrame:
     """
 
     @staticmethod
-    def _controller_on_frame_one(editor: _PaintingEditor, mocker) -> ControllerSelection:
-        """Plug a pad in and press B through the editor's handler, then select frame 1.
+    def _controller_on_frame_one(editor: _PaintingEditor) -> ControllerSelection:
+        """Press and let go of the plugged-in pad's B, posted as a player's, then select frame 1.
 
         Returns:
             ControllerSelection: The selection the editor made for it.
 
         """
         # The press's scan finds the pad and gives it slot 0
-        editor_sees_stand_in_pads(mocker, instance_ids=[CONTROLLER_INSTANCE])
-        editor.scene.controller_handler.on_controller_button_down_event(
-            ControllerButtonEvent(
-                pygame.CONTROLLERBUTTONDOWN,
-                instance_id=CONTROLLER_INSTANCE,
-                button=pygame.CONTROLLER_BUTTON_B,
-            )
+        editor.run_frame(
+            controller_button(
+                instance_id=CONTROLLER_INSTANCE, button=pygame.CONTROLLER_BUTTON_B, pressed=True
+            ),
+            controller_button(
+                instance_id=CONTROLLER_INSTANCE, button=pygame.CONTROLLER_BUTTON_B, pressed=False
+            ),
         )
         selection = editor.scene.controller_selections[0]
         selection.set_selection(editor.animation, 1)
@@ -349,10 +353,10 @@ class TestAControllersSelectionFollowsItsFrame:
 
     @pytest.mark.draws_frames
     def test_an_insert_before_the_controllers_frame_keeps_it_on_that_frame(
-        self, middle_frame_painted, mocker
+        self, middle_frame_painted
     ):
         editor, painted, _after = middle_frame_painted
-        selection = self._controller_on_frame_one(editor, mocker)
+        selection = self._controller_on_frame_one(editor)
 
         editor.insert_frame_before_the_first()
 
@@ -360,10 +364,10 @@ class TestAControllersSelectionFollowsItsFrame:
 
     @pytest.mark.draws_frames
     def test_a_delete_before_the_controllers_frame_keeps_it_on_that_frame(
-        self, middle_frame_painted, mocker
+        self, middle_frame_painted
     ):
         editor, _painted, after = middle_frame_painted
-        selection = self._controller_on_frame_one(editor, mocker)
+        selection = self._controller_on_frame_one(editor)
         selection.set_selection(editor.animation, 2)
 
         editor.strip_sprite(editor.animation).film_strip_widget._remove_frame(editor.animation, 0)
@@ -702,21 +706,28 @@ class TestARenameMovesWhatIsKeptUnderTheName:
             pytest.param([pygame.K_z, pygame.K_y], 'renamed', id='after its redo'),
         ],
     )
-    def test_a_controllers_selection_and_its_a_press_follow_the_animation(
-        self, mocker, presses, name
-    ):
-        with running_editor_manager() as manager:
-            editor = _UndoingEditor(manager)
+    def test_a_controllers_selection_and_its_a_press_follow_the_animation(self, presses, name):
+        """A pad's selection follows a renamed animation through undo and redo; so does its A.
+
+        The real editor on a stand-in pad, every press posted as a player's input
+        (``post_input_event``) and delivered by the engine's own frame (``process_events``).
+        """
+        with running_editor(
+            _UndoingEditor,
+            descriptors=[stand_in_pad(CONTROLLER_INSTANCE)],
+            input_mode=InputMode.AUTO,
+        ) as editor:
             editor.settle()
-            editor_sees_stand_in_pads(mocker, instance_ids=[CONTROLLER_INSTANCE])
-            handler = editor.scene.controller_handler
             # The first press finds the pad and gives it slot 0 (B undoes: nothing is done yet)
-            handler.on_controller_button_down_event(
-                ControllerButtonEvent(
-                    pygame.CONTROLLERBUTTONDOWN,
+            editor.run_frame(
+                controller_button(
+                    instance_id=CONTROLLER_INSTANCE, button=pygame.CONTROLLER_BUTTON_B, pressed=True
+                ),
+                controller_button(
                     instance_id=CONTROLLER_INSTANCE,
                     button=pygame.CONTROLLER_BUTTON_B,
-                )
+                    pressed=False,
+                ),
             )
             editor.click_tab(animation='strip_1', tab_class_name='FilmTabWidget')
             selection = editor.scene.controller_selections[0]
@@ -731,12 +742,15 @@ class TestARenameMovesWhatIsKeptUnderTheName:
             with editor.scene.selection_not_recorded():
                 editor.click_frame(animation=name, frame=0)
             assert (editor.scene.selected_animation, editor.scene.selected_frame) == (name, 0)
-            handler.on_controller_button_down_event(
-                ControllerButtonEvent(
-                    pygame.CONTROLLERBUTTONDOWN,
+            editor.run_frame(
+                controller_button(
+                    instance_id=CONTROLLER_INSTANCE, button=pygame.CONTROLLER_BUTTON_A, pressed=True
+                ),
+                controller_button(
                     instance_id=CONTROLLER_INSTANCE,
                     button=pygame.CONTROLLER_BUTTON_A,
-                )
+                    pressed=False,
+                ),
             )
             editor.settle()
             assert (editor.scene.selected_animation, editor.scene.selected_frame) == (name, 1)
