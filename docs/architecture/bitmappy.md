@@ -57,7 +57,12 @@ numpy, pydantic, pygame-ce and tenacity (`src/apps/bitmappy/pyproject.toml`).
   either platform, the browser's picker, a dropped file) is shown by one reporter, the canvas's
   `report_load_failure` ("Error loading sprite: why (NAME)"; a missing file: "Error: File not
   found - NAME", the player's name for it, never a path inside the page); whoever caught the
-  failure logs it (the desktop on `game.tools.bitmappy` and `game.tools.bitmappy.file_io`). In a
+  failure logs it (the desktop on `game.tools.bitmappy` and `game.tools.bitmappy.file_io`). A load
+  the canvas refuses changes nothing (the sprite, what Save writes, undo, the canvas's pixel list,
+  the picture), whichever way the file came: `AnimatedCanvasSprite.on_load_file_event` answers
+  whether it finished, and a drop or an AI answer goes no further when it did not; a picture a
+  film strip can't read is shown by the same reporter
+  (bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md). In a
   browser a Save whose download the page cannot start is shown like a failed save ("Error saving
   NAME: why") and does not count as saved.
 
@@ -573,7 +578,12 @@ A click on an animation's name on its film strip opens its rename box. Enter ren
 and so does a press anywhere else, which then does its own work (paints, selects, opens a menu) as a
 step of its own; Escape cancels. An empty, unchanged or used name closes the box and renames nothing.
 A click on the name being typed, or in a slider's box being edited, keeps what was typed. A turn of
-the wheel is no click, in the editor or its dialogs (`Scene.WHEEL_NOTCHES_ARE_CLICKS`). The strip's
+the wheel is no click, in the editor or its dialogs (`Scene.WHEEL_NOTCHES_ARE_CLICKS`). A stroke and a
+slider drag are the left button's, and only its release ends them, wherever it lands (the AI box
+too): a click of the middle, right or a side button inside either leaves it going, and the stroke
+stays one undo step. The release of any
+button in a dialog with a text box (New, Save, Load, Delete Animation, Delete Frame) gives the box
+back the keys its press took. The strip's
 sprite has the keyboard focus while the box is open (docs/architecture/event_system.md, "A press takes
 the keyboard focus").
 

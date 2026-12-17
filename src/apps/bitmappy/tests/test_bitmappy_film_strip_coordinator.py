@@ -898,10 +898,10 @@ class TestTheSelectedAnimationIsAlwaysShown:
     ):
         """The canvas's animation and the selection agree, its strip is on screen, no slot empty.
 
-        A slot may be empty only when there are fewer strips than slots: on_sprite_loaded clamps
-        the scroll a rebuild keeps (bugs/2026-12-08-the-ai-panel-was-placed-over-scrolled-film-
-        strips.md), so undoing an append of the last strip, scrolled to the bottom, still shows
-        two strips, not one.
+        A slot may be empty only when there are fewer strips than slots: on_sprite_loaded clamps the
+        scroll a rebuild keeps
+        (bugs/2026-12-08-the-ai-panel-was-placed-over-scrolled-film-strips.md), so undoing an append
+        of the last strip, scrolled to the bottom, still shows two strips, not one.
         """
         with running_editor_manager() as manager:
             running_editor = RunningEditor(manager)

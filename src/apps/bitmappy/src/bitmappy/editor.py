@@ -21,6 +21,7 @@ from glitchygames.color import (
 from glitchygames.dirty_marks import mark_dirty_for_redraw
 from glitchygames.engine import ExitCode, GameEngine
 from glitchygames.engine.game_engine import exit_on_signal
+from glitchygames.events.mouse import MOUSE_BUTTON_LEFT
 from glitchygames.input.state import current_input
 from glitchygames.scenes import Scene
 from glitchygames.ui.checkerboard import show_transparency_as_magenta
@@ -112,7 +113,6 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
     canvas_operation_tracker: CanvasOperationTracker
     film_strip_operation_tracker: FilmStripOperationTracker
     controller_position_operation_tracker: ControllerPositionOperationTracker
-    _is_drag_operation: bool
     pixel_change_timer: float | None
     applying_undo_redo: bool
     # See selection_not_recorded
@@ -690,9 +690,13 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         if clicked_slider is not None:
             clicked_slider.on_left_mouse_button_down_event(event)
 
-        # Handle other sprite clicks
-        for sprite in sprites:
-            sprite.on_left_mouse_button_down_event(event)
+        # Handle other sprite clicks: their release follows them (pointer capture)
+        self.hand_press_to_sprites(
+            event=event,
+            sprites=sprites,
+            press_handler='on_left_mouse_button_down_event',
+            release_handler='on_left_mouse_button_up_event',
+        )
 
         # Check if click is in film strip area for drag scrolling (only if no sprite handled it)
         if self.film_strip_coordinator.is_mouse_in_film_strip_area(event.pos):
@@ -747,10 +751,12 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
             self.film_strip_drag_start_offset = None
             self.log.debug('Stopped film strip drag scrolling')
 
-        sprites = self.sprites_at_position(pos=event.pos)
-
-        for sprite in sprites:
-            sprite.on_left_mouse_button_up_event(event)
+        # The sprites the press was handed to get its release, wherever it is let go of: the prompt
+        # box's scrollbar stops dragging, a menu item lets go of the keyboard
+        # (bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md)
+        sprites = self.hand_release_to_pressed_sprites(
+            event=event, release_handler='on_left_mouse_button_up_event'
+        )
 
         # A canvas drag released outside the canvas must still finish: flush the stroke, submit
         # it to undo and clear _drag_active (BUGS.md #120). The canvas ignores a release when no
@@ -798,26 +804,37 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
 
     @override
     def on_mouse_button_up_event(self: Self, event: events.MouseButtonEvent) -> None:
-        """Handle mouse button up events."""
-        # Check if debug text box should handle the event
+        """Handle any button's release: the left one's also ends the stroke and the slider drags.
+
+        A release ends only what its own button started. Strokes and slider drags are the left
+        button's, so the middle, right or a side button's release, inside either, ends neither
+        (bugs/2026-12-16-another-mouse-button-ends-a-stroke-in-bitmappy.md: it made a stroke two
+        undo steps and let go of the slider being dragged). The left release ends them wherever it
+        lands, the AI box included.
+        """
+        if event.button == MOUSE_BUTTON_LEFT:
+            # Submit collected pixel changes for undo/redo tracking
+            self._frame_operations.submit_pixel_changes_if_ready()
+
+            # Release every slider at the left release, wherever it is, so none sticks
+            for slider in (
+                self.red_slider,
+                self.green_slider,
+                self.blue_slider,
+                self.alpha_slider,
+            ):
+                if slider.dragging:
+                    slider.dragging = False
+                    slider.on_left_mouse_button_up_event(event)
+
+        # The AI box takes a release over it, and nothing under it does. After the left button's
+        # ending above: a slider let go over the box went on dragging
         if (
             self.debug_text.rect is not None  # pyright: ignore[reportUnnecessaryComparison]
             and self.debug_text.rect.collidepoint(event.pos)
         ):
             self.debug_text.on_mouse_up_event(event)
             return
-
-        # Submit collected pixel changes for undo/redo tracking
-        self._frame_operations.submit_pixel_changes_if_ready()
-
-        # Reset drag operation flag
-        self._is_drag_operation = False
-
-        # Always release all sliders on mouse up to prevent stickiness
-        for slider in (self.red_slider, self.green_slider, self.blue_slider, self.alpha_slider):
-            if slider.dragging:
-                slider.dragging = False
-                slider.on_left_mouse_button_up_event(event)
 
         # Pass to other visible sprites (every sprite has the handler: RootSprite's, silent)
         for sprite in self.all_sprites:

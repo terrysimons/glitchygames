@@ -13,7 +13,9 @@ Covers uncovered regions including:
 import argparse
 import functools
 import hashlib
+import json
 import logging
+import random
 import re
 import time
 import tomllib
@@ -47,6 +49,8 @@ from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.engine_context import EngineContext
 from glitchygames.render_target import set_render_target
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
+from glitchygames.testing import regressed_seeds
+from glitchygames.ui import MenuItem
 from glitchygames.ui.checkerboard import (
     CHECKERBOARD_DARK,
     CHECKERBOARD_LIGHT,
@@ -161,7 +165,6 @@ def _setup_editor_state(editor, mocker):
     editor.film_strip_operation_tracker = mocker.Mock()
     editor.controller_position_operation_tracker = mocker.Mock()
     editor.current_pixel_changes_dict = {}
-    editor._is_drag_operation = False
     editor.applying_undo_redo = False
     editor.selection_recording_paused = False
     editor.pixel_change_timer = None
@@ -199,6 +202,9 @@ def _setup_editor_state(editor, mocker):
     editor.game_engine.scene_manager = mocker.Mock()
     editor.next_scene = None
     editor.sprites_at_position = mocker.Mock(return_value=[])
+    # Scene's pointer capture, as Scene.__init__ starts it: no press noted, no kept release
+    editor.forget_mouse_presses()
+    editor._kept_event_being_delivered = None
 
     editor._last_debug_controller_animation = ''
     editor._last_debug_controller_frame = -1
@@ -1767,7 +1773,7 @@ class TestOnLeftMouseButtonUpEvent:
     def test_stops_film_strip_dragging(self, mock_editor, mocker):
         """Stops film strip drag scrolling."""
         mock_editor.is_dragging_film_strips = True
-        event = _make_event(pos=(100, 100))
+        event = _make_event(pos=(100, 100), button=1)
         mock_editor.on_left_mouse_button_up_event(event)
         assert mock_editor.is_dragging_film_strips is False
         assert mock_editor.film_strip_drag_start_y is None
@@ -1776,7 +1782,11 @@ class TestOnLeftMouseButtonUpEvent:
         """Delegates event to sprites at position."""
         mock_sprite = mocker.Mock()
         mock_editor.sprites_at_position.return_value = [mock_sprite]
-        event = _make_event(pos=(100, 100))
+        # Its press reached the scene (the scene manager notes it) and was handed out by no press
+        # handler, so the release goes to the scene's sprites under it
+        mock_editor.all_sprites = [mock_sprite]
+        event = _make_event(pos=(100, 100), button=1)
+        mock_editor.record_mouse_press(button=1)
         mock_editor.on_left_mouse_button_up_event(event)
         mock_sprite.on_left_mouse_button_up_event.assert_called_once_with(event)
 
@@ -1792,19 +1802,63 @@ class TestOnMouseButtonUpEvent:
     def test_debug_text_handles_event(self, mock_editor, mocker):
         """Delegates to debug text when click is in its area."""
         mock_editor.debug_text.rect = pygame.Rect(400, 400, 300, 186)
-        event = _make_event(pos=(450, 450))
+        event = _make_event(pos=(450, 450), button=1)
         mock_editor.on_mouse_button_up_event(event)
         mock_editor.debug_text.on_mouse_up_event.assert_called_once()
 
-    def test_mouse_up_resets_drag_state(self, mock_editor, mocker):
-        """Mouse button up always resets the drag operation flag."""
-        mock_editor._is_drag_operation = True
-        mock_editor.current_pixel_changes_dict = {}
-        # all_sprites is iterated in on_mouse_button_up_event, make it iterable
-        mock_editor.all_sprites = []
-        event = _make_event(pos=(0, 0))
-        mock_editor.on_mouse_button_up_event(event)
-        assert mock_editor._is_drag_operation is False
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('button', [2, 3, 6, 8])
+    def test_another_buttons_release_leaves_the_stroke_and_the_sliders_to_the_left_one(
+        self, button, mocker
+    ):
+        """Inside a left stroke, another button's click submits nothing and lets go of nothing.
+
+        The real editor, every event posted as a player's input (``post_input_event``) and
+        delivered by the engine's own frame (``process_events``, through ``HeldPresses``). With a
+        pixel pending and every slider dragging, the button's press and release leave the pixel
+        pending and every slider dragging, and the sprite under the pointer still gets the
+        release. The left release then ends the stroke as one undo step, and lets the sliders go.
+        """
+        from glitchygames.recording import post_input_event
+
+        def deliver(editor: UndoingEditor, event_type: int, *, position, pressed_button) -> None:
+            post_input_event(pygame.event.Event(event_type, pos=position, button=pressed_button))
+            editor.manager.run_frame()
+
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            scene = editor.scene
+            sliders = (scene.red_slider, scene.green_slider, scene.blue_slider, scene.alpha_slider)
+            before, undo_steps_before = editor.state(), editor.undo_steps()
+            editor.choose_color((10, 200, 30))
+            stroke_start = editor.canvas_point(x=2, y=3)
+            deliver(editor, pygame.MOUSEBUTTONDOWN, position=stroke_start, pressed_button=1)
+            pending = dict(scene.current_pixel_changes_dict)
+            assert len(pending) == 1
+            # Every slider dragging, as the release handler's "every slider" is about
+            for slider in sliders:
+                slider.dragging = True
+            other_place = editor.canvas_point(x=6, y=6)
+            releases_to_the_canvas = mocker.spy(scene.canvas, 'on_mouse_button_up_event')
+
+            deliver(editor, pygame.MOUSEBUTTONDOWN, position=other_place, pressed_button=button)
+            deliver(editor, pygame.MOUSEBUTTONUP, position=other_place, pressed_button=button)
+
+            assert scene.current_pixel_changes_dict == pending
+            assert editor.undo_steps() == undo_steps_before
+            assert all(slider.dragging for slider in sliders)
+            assert [call.args[0].button for call in releases_to_the_canvas.call_args_list] == [
+                button
+            ]
+
+            deliver(editor, pygame.MOUSEBUTTONUP, position=stroke_start, pressed_button=1)
+            editor.settle()
+
+            assert scene.current_pixel_changes_dict == {}
+            assert editor.undo_steps() == undo_steps_before + 1
+            assert editor.state() != before
+            assert not any(slider.dragging for slider in sliders)
 
 
 # ===========================================================================
@@ -2814,7 +2868,7 @@ class TestOnLeftMouseButtonDownEvent:
         other_sprite = mocker.Mock(spec=['on_left_mouse_button_down_event'])
         mock_editor.sprites_at_position = mocker.Mock(return_value=[other_sprite])
         mock_editor.film_strip_scroll_offset = 3
-        event = _make_event(pos=(15, 562))
+        event = _make_event(pos=(15, 562), button=1)
 
         mock_editor.on_left_mouse_button_down_event(event)
 
@@ -2875,12 +2929,12 @@ class TestMouseRouting:
         mock_editor.canvas.on_left_mouse_drag_event.assert_called_once()
 
     def test_mouse_up_releases_dragging_sliders(self, mock_editor, mocker):
-        """Every slider that is being dragged is released on mouse up."""
+        """Every slider that is being dragged is released at the left button's release."""
         for slider_name in ('red_slider', 'green_slider', 'blue_slider', 'alpha_slider'):
             getattr(mock_editor, slider_name).dragging = True
         mock_editor.all_sprites = []
 
-        mock_editor.on_mouse_button_up_event(_make_event(pos=(0, 0)))
+        mock_editor.on_mouse_button_up_event(_make_event(pos=(0, 0), button=1))
 
         for slider_name in ('red_slider', 'green_slider', 'blue_slider', 'alpha_slider'):
             assert getattr(mock_editor, slider_name).dragging is False
@@ -2893,7 +2947,7 @@ class TestMouseRouting:
         hidden = mocker.Mock(visible=False, rect=pygame.Rect(0, 0, 10, 10))
         distant = mocker.Mock(visible=True, rect=pygame.Rect(100, 100, 10, 10))
         mock_editor.all_sprites = [under_cursor, hidden, distant]
-        event = _make_event(pos=(5, 5))
+        event = _make_event(pos=(5, 5), button=1)
 
         mock_editor.on_mouse_button_up_event(event)
 
@@ -4886,6 +4940,434 @@ class TestTheEditorIgnoresTheWheel:
             assert editor.undo_steps() == undo_steps_before
 
 
+# The buttons that are not the left one: the middle (2), the right (3), the wheel's (4 and 5, which
+# Bitmappy never hears as buttons) and the side buttons (6 and 7, pygame's X1 and X2; 8 on some
+# mice). bugs/2026-12-16-another-mouse-button-ends-a-stroke-in-bitmappy.md
+OTHER_BUTTONS = (
+    pygame.BUTTON_MIDDLE,
+    pygame.BUTTON_RIGHT,
+    pygame.BUTTON_WHEELUP,
+    pygame.BUTTON_WHEELDOWN,
+    pygame.BUTTON_X1,
+    pygame.BUTTON_X2,
+    8,
+)
+# The buttons a press and release of beside a dialog's text box is tried with: all but the
+# wheel's, which the dialogs never hear as buttons
+CLICKING_BUTTONS = (pygame.BUTTON_LEFT, 2, 3, 6, 7, 8)
+OTHER_BUTTONS_SAVED_SEEDS_FILE = (
+    Path(__file__).parent / 'fixtures' / 'regressed_seeds' / 'other_buttons_during_drags.json'
+)
+OTHER_BUTTONS_FRESH_RUNS = 3
+# Drags (strokes and slider drags) in one random run, and the most steps inside each
+OTHER_BUTTONS_DRAGS = 6
+OTHER_BUTTONS_STEPS_PER_DRAG = 8
+
+
+def _saved_other_buttons_seeds() -> list[int]:
+    if not OTHER_BUTTONS_SAVED_SEEDS_FILE.exists():
+        return []
+    return list(json.loads(OTHER_BUTTONS_SAVED_SEEDS_FILE.read_text(encoding='utf-8')))
+
+
+def _mouse_event(event_type: int, *, position: tuple[int, int], button: int) -> pygame.event.Event:
+    """A press or release of a mouse button at a screen position.
+
+    Returns:
+        pygame.event.Event: The event.
+
+    """
+    return pygame.event.Event(event_type, pos=position, button=button)
+
+
+def _left_held_motion(position: tuple[int, int]) -> pygame.event.Event:
+    """A move of the mouse with the left button held.
+
+    Returns:
+        pygame.event.Event: The event.
+
+    """
+    return pygame.event.Event(pygame.MOUSEMOTION, pos=position, rel=(1, 0), buttons=(1, 0, 0))
+
+
+def _other_button_places(editor: UndoingEditor) -> dict[str, tuple[int, int]]:
+    """Where another button is pressed: on the canvas, on a slider, and over nothing.
+
+    Returns:
+        dict[str, tuple[int, int]]: Each place, by name.
+
+    """
+    return {
+        'canvas': editor.canvas_point(x=1, y=1),
+        'slider': editor.scene.green_slider.rect.center,
+        'nothing': editor.empty_place(),
+    }
+
+
+@pytest.mark.draws_frames
+class TestOnlyTheLeftButtonEndsWhatItStarted:
+    """Another button's press and release inside a left-button stroke or slider drag ends neither.
+
+    bugs/2026-12-16-another-mouse-button-ends-a-stroke-in-bitmappy.md: the editor's release handler
+    did not look at the button, so a middle, right or side button's release submitted the stroke
+    so far as an undo step, and let go of the slider being dragged.
+    """
+
+    @pytest.mark.parametrize('place', ['canvas', 'slider', 'nothing'])
+    @pytest.mark.parametrize('button', OTHER_BUTTONS)
+    def test_a_stroke_with_another_buttons_click_in_it_is_one_undo_step(self, button, place):
+        """The stroke is one undo step, and the one undo takes the whole stroke back."""
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            before, undo_steps_before = editor.state(), editor.undo_steps()
+            other_place = _other_button_places(editor)[place]
+
+            editor.choose_color((10, 200, 30))
+            editor.run_frame(
+                _mouse_event(
+                    pygame.MOUSEBUTTONDOWN, position=editor.canvas_point(x=2, y=3), button=1
+                )
+            )
+            editor.run_frame(_left_held_motion(editor.canvas_point(x=3, y=3)))
+            editor.run_frame(
+                _mouse_event(pygame.MOUSEBUTTONDOWN, position=other_place, button=button)
+            )
+            editor.run_frame(
+                _mouse_event(pygame.MOUSEBUTTONUP, position=other_place, button=button)
+            )
+            assert editor.undo_steps() == undo_steps_before
+            editor.run_frame(_left_held_motion(editor.canvas_point(x=4, y=3)))
+            editor.run_frame(
+                _mouse_event(pygame.MOUSEBUTTONUP, position=editor.canvas_point(x=4, y=3), button=1)
+            )
+            editor.settle()
+
+            assert editor.state() != before
+            assert editor.undo_steps() == undo_steps_before + 1
+            editor.press_with_control(pygame.K_z)
+            assert editor.state() == before
+
+    @pytest.mark.parametrize('place', ['canvas', 'slider', 'nothing'])
+    @pytest.mark.parametrize('button', OTHER_BUTTONS)
+    def test_a_slider_drag_goes_on_through_another_buttons_click(self, button, place):
+        """The slider follows the pointer after the click, and lets go at the left release."""
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            slider = editor.scene.red_slider
+            bar = slider.rect
+            other_place = _other_button_places(editor)[place]
+
+            editor.run_frame(
+                _mouse_event(pygame.MOUSEBUTTONDOWN, position=(bar.x + 40, bar.centery), button=1)
+            )
+            editor.run_frame(_left_held_motion((bar.x + 90, bar.centery)))
+            editor.run_frame(
+                _mouse_event(pygame.MOUSEBUTTONDOWN, position=other_place, button=button)
+            )
+            editor.run_frame(
+                _mouse_event(pygame.MOUSEBUTTONUP, position=other_place, button=button)
+            )
+            assert slider.dragging
+            editor.run_frame(_left_held_motion((bar.x + 120, bar.centery)))
+            dragged_to = slider.value
+            editor.run_frame(
+                _mouse_event(pygame.MOUSEBUTTONUP, position=(bar.x + 120, bar.centery), button=1)
+            )
+            editor.settle()
+
+            assert not slider.dragging
+            # Where the pointer let go: the value a plain press there sets
+            editor.run_frame(
+                _mouse_event(pygame.MOUSEBUTTONDOWN, position=(bar.x + 120, bar.centery), button=1)
+            )
+            editor.run_frame(
+                _mouse_event(pygame.MOUSEBUTTONUP, position=(bar.x + 120, bar.centery), button=1)
+            )
+            assert slider.value == dragged_to
+
+    def test_a_left_release_off_the_slider_lets_it_go(self):
+        """Dragged off the slider and let go over nothing: the slider stops following."""
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            slider = editor.scene.red_slider
+            bar = slider.rect
+            elsewhere = editor.empty_place()
+
+            editor.run_frame(
+                _mouse_event(pygame.MOUSEBUTTONDOWN, position=(bar.x + 40, bar.centery), button=1)
+            )
+            editor.run_frame(_left_held_motion(elsewhere))
+            assert slider.dragging
+            editor.run_frame(_mouse_event(pygame.MOUSEBUTTONUP, position=elsewhere, button=1))
+
+            assert not slider.dragging
+
+    @pytest.mark.parametrize('release_over', ['the AI box', 'nothing'])
+    def test_a_left_release_anywhere_ends_a_stroke_and_a_slider_drag(self, release_over):
+        """Let go over the AI box too: the slider lets go, and the stroke is one undo step.
+
+        The AI box's release went first and returned before the left button's ending: a slider
+        released over it went on dragging.
+        """
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            place = {
+                'the AI box': editor.scene.debug_text.rect.center,
+                'nothing': editor.empty_place(),
+            }[release_over]
+            slider = editor.scene.red_slider
+            bar = slider.rect
+
+            try:
+                editor.run_frame(
+                    _mouse_event(
+                        pygame.MOUSEBUTTONDOWN, position=(bar.x + 40, bar.centery), button=1
+                    )
+                )
+                editor.run_frame(_left_held_motion(place))
+                editor.run_frame(_mouse_event(pygame.MOUSEBUTTONUP, position=place, button=1))
+                editor.settle()
+                assert not slider.dragging
+
+                before, undo_steps_before = editor.state(), editor.undo_steps()
+                editor.choose_color((10, 200, 30))
+                editor.run_frame(
+                    _mouse_event(
+                        pygame.MOUSEBUTTONDOWN, position=editor.canvas_point(x=2, y=3), button=1
+                    )
+                )
+                editor.run_frame(_left_held_motion(editor.canvas_point(x=3, y=3)))
+                editor.run_frame(_left_held_motion(place))
+                editor.run_frame(_mouse_event(pygame.MOUSEBUTTONUP, position=place, button=1))
+                editor.settle()
+
+                assert editor.state() != before
+                assert editor.undo_steps() == undo_steps_before + 1
+                assert editor.scene.current_pixel_changes_dict == {}
+                # The release over the AI box gave it the keys: Ctrl+Z would type in it
+                editor.scene.debug_text.deactivate()
+                editor.press_with_control(pygame.K_z)
+                assert editor.state() == before
+            finally:
+                # A release over the AI box gives it the keys; give them up before the end
+                editor.scene.debug_text.deactivate()
+
+
+class _RandomButtonsRun:
+    """Drags with the left button, with buttons 2 to 8 pressed and released at random inside them.
+
+    After every frame it holds the editor to the rule: a release ends only what its own button
+    started. A stroke is one undo step at its left release, and none before; a slider dragged with
+    the left button drags until the left button is let go.
+    """
+
+    def __init__(self, editor: UndoingEditor, *, chooser: random.Random) -> None:
+        self.editor = editor
+        self.chooser = chooser
+        self.held: set[int] = set()
+
+    def random_place(self) -> tuple[int, int]:
+        """A canvas pixel, a place on a slider, or a place with nothing under it.
+
+        Returns:
+            tuple[int, int]: The place.
+
+        """
+        editor = self.editor
+        return self.chooser.choice([
+            editor.canvas_point(x=self.chooser.randrange(1, 12), y=self.chooser.randrange(1, 12)),
+            editor.scene.green_slider.rect.center,
+            editor.scene.red_slider.rect.midleft,
+            editor.empty_place(),
+        ])
+
+    def another_button_step(self) -> pygame.event.Event:
+        """Press a button not held, or let go of one held, at a random place.
+
+        Returns:
+            pygame.event.Event: The event.
+
+        """
+        not_held = [button for button in OTHER_BUTTONS if button not in self.held]
+        if self.held and (not not_held or self.chooser.random() < 0.5):
+            button = self.chooser.choice(sorted(self.held))
+            self.held.discard(button)
+            return _mouse_event(pygame.MOUSEBUTTONUP, position=self.random_place(), button=button)
+        button = self.chooser.choice(not_held)
+        self.held.add(button)
+        return _mouse_event(pygame.MOUSEBUTTONDOWN, position=self.random_place(), button=button)
+
+    def let_go_of_the_others(self) -> None:
+        """Let go of every other button still held."""
+        for button in sorted(self.held):
+            self.editor.run_frame(
+                _mouse_event(pygame.MOUSEBUTTONUP, position=self.random_place(), button=button)
+            )
+        self.held.clear()
+
+    def stroke(self) -> None:
+        """A stroke: one undo step at its left release when it changed the drawing, none before."""
+        editor = self.editor
+        editor.choose_color((
+            self.chooser.randrange(256),
+            self.chooser.randrange(256),
+            self.chooser.randrange(256),
+        ))
+        before, undo_steps_before = editor.state(), editor.undo_steps()
+        start = editor.canvas_point(
+            x=self.chooser.randrange(2, 12), y=self.chooser.randrange(2, 12)
+        )
+        editor.run_frame(_mouse_event(pygame.MOUSEBUTTONDOWN, position=start, button=1))
+        for _ in range(self.chooser.randrange(OTHER_BUTTONS_STEPS_PER_DRAG)):
+            if self.chooser.random() < 0.5:
+                point = editor.canvas_point(
+                    x=self.chooser.randrange(2, 12), y=self.chooser.randrange(2, 12)
+                )
+                editor.run_frame(_left_held_motion(point))
+            else:
+                editor.run_frame(self.another_button_step())
+            assert editor.undo_steps() == undo_steps_before, 'an undo step inside the stroke'
+        editor.run_frame(_mouse_event(pygame.MOUSEBUTTONUP, position=start, button=1))
+        changed = editor.state() != before
+        assert editor.undo_steps() == undo_steps_before + changed, 'the stroke is not one step'
+        self.let_go_of_the_others()
+        assert editor.undo_steps() == undo_steps_before + changed, 'a step after the stroke'
+
+    def slider_drag(self) -> None:
+        """A slider drag: dragging from the left press until the left release, never less."""
+        editor = self.editor
+        slider = editor.scene.red_slider
+        bar = slider.rect
+        editor.run_frame(
+            _mouse_event(pygame.MOUSEBUTTONDOWN, position=(bar.x + 40, bar.centery), button=1)
+        )
+        for _ in range(self.chooser.randrange(OTHER_BUTTONS_STEPS_PER_DRAG)):
+            if self.chooser.random() < 0.5:
+                editor.run_frame(
+                    _left_held_motion((bar.x + self.chooser.randrange(bar.width), bar.centery))
+                )
+            else:
+                editor.run_frame(self.another_button_step())
+            assert slider.dragging, 'the slider let go with the left button held'
+        editor.run_frame(
+            _mouse_event(pygame.MOUSEBUTTONUP, position=(bar.x + 40, bar.centery), button=1)
+        )
+        assert not slider.dragging, 'the slider still drags after the left release'
+        self.let_go_of_the_others()
+
+    def run(self) -> None:
+        """Strokes and slider drags, chosen at random."""
+        for _ in range(OTHER_BUTTONS_DRAGS):
+            self.chooser.choice([self.stroke, self.slider_drag])()
+            self.editor.settle()
+
+
+class TestRandomButtonsDuringDrags:
+    """Buttons 2 to 8 pressed and released at random inside left-button strokes and slider drags.
+
+    A fresh seed each run, and every seed saved in fixtures/regressed_seeds/
+    other_buttons_during_drags.json (a missing file means none). A failure names its seed and
+    where to save it (glitchygames/testing/regressed_seeds.py, which gives every run of a driver
+    comparison the same fresh seed).
+    """
+
+    @staticmethod
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        'seed',
+        [
+            *[
+                pytest.param(
+                    regressed_seeds.FRESH_CASE, id=f'{regressed_seeds.FRESH_CASE} {number}'
+                )
+                for number in range(1, OTHER_BUTTONS_FRESH_RUNS + 1)
+            ],
+            *_saved_other_buttons_seeds(),
+        ],
+    )
+    def test_a_release_ends_only_what_its_own_button_started(seed, request):
+        """One undo step per stroke, at its left release; a slider drags until the left release."""
+        run_seed = regressed_seeds.resolve_seed(
+            seed,
+            node=request.node,
+            saved_in=f'in {OTHER_BUTTONS_SAVED_SEEDS_FILE.name} (a JSON list)',
+            bits=32,
+        )
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            _RandomButtonsRun(editor, chooser=random.Random(run_seed)).run()
+
+
+def _a_place_beside_the_text_box(dialog_scene) -> tuple[int, int]:
+    """A place on the dialog, off its text box and its buttons.
+
+    Returns:
+        tuple[int, int]: The place.
+
+    """
+    panel = dialog_scene.dialog.rect
+    return (panel.x + 5, panel.y + 5)
+
+
+def _open_each_text_dialog(editor: UndoingEditor, which: str) -> None:
+    """Open one of the five dialogs with a text box, and let it settle."""
+    scene = editor.scene
+    if which == 'Delete Animation':
+        scene.film_strip_coordinator.delete_animation('strip_1')
+    elif which == 'Delete Frame':
+        scene.film_strip_coordinator.show_delete_frame_confirmation('strip_1', 0)
+    else:
+        {
+            'New': scene.on_new_canvas_dialog_event,
+            'Save': scene.on_save_dialog_event,
+            'Load': scene.on_load_dialog_event,
+        }[which](pygame.event.Event(pygame.USEREVENT))
+    editor.settle()
+
+
+TEXT_DIALOGS = ('New', 'Save', 'Load', 'Delete Animation', 'Delete Frame')
+
+
+@pytest.mark.draws_frames
+class TestAClickBesideADialogsTextBoxGivesItBack:
+    """A press and release of any button beside a dialog's text box leave the keys with the box.
+
+    New, Save and Load gave the box the focus back at the release; Delete Animation and Delete
+    Frame did not, so typing went nowhere and Escape did not close Delete Frame.
+    bugs/2026-12-16-another-mouse-button-ends-a-stroke-in-bitmappy.md
+    """
+
+    @pytest.mark.parametrize('button', CLICKING_BUTTONS)
+    @pytest.mark.parametrize('which', TEXT_DIALOGS)
+    def test_typing_after_the_click_goes_in_the_box(self, which, button):
+        """The keys typed after the click are in the box."""
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            if which == 'Delete Animation':
+                editor.click_tab(animation='strip_1', tab_class_name='FilmStripTab')
+            _open_each_text_dialog(editor, which)
+            dialog_scene = editor.manager.active_scene
+            assert dialog_scene is not editor.scene
+            dialog_scene.dialog.input_box.text = ''
+            place = _a_place_beside_the_text_box(dialog_scene)
+
+            editor.run_frame(_mouse_event(pygame.MOUSEBUTTONDOWN, position=place, button=button))
+            editor.run_frame(_mouse_event(pygame.MOUSEBUTTONUP, position=place, button=button))
+            for character in 'abc':
+                editor.press_key(ord(character))
+
+            assert dialog_scene.dialog.input_box.text == 'abc'
+            editor.press_and_settle(pygame.K_ESCAPE)
+
+            assert editor.manager.active_scene is editor.scene
+
+
 # The Bitmappy modules not yet free of getattr (the probe with a default, which hid a misspelled
 # attribute in the hasattr sweep's batch 1). Their getattr calls read no Bitmappy state: debug
 # logs of engine sprites' animation state (film_strip, film_strip_animation) and a third-party
@@ -5283,3 +5765,157 @@ class TestAClickInAScrolledPromptBox:
         editor.click_text(line=5, x_offset=editor.box.width - 14)
 
         assert editor.box.cursor_pos == len('one\ntwo')
+
+
+# Presses and releases in each run of the menu invariant
+MENU_INVARIANT_STEPS = 30
+
+
+def _mouse(event_type: int, position: tuple[int, int], *, button: int = 1) -> pygame.event.Event:
+    """Return a real mouse press, release or motion (no button held) at a position.
+
+    Returns:
+        pygame.event.Event: The event.
+
+    """
+    if event_type == pygame.MOUSEMOTION:
+        return pygame.event.Event(event_type, pos=position, rel=(0, 0), buttons=(0, 0, 0))
+    return pygame.event.Event(event_type, pos=position, button=button)
+
+
+@pytest.mark.draws_frames
+class TestAWidgetPressedInTheEditorAndLetGoOfElsewhere:
+    """The widget that got a press gets its release wherever it is let go of (pointer capture).
+
+    bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md.
+    """
+
+    def test_the_prompt_boxs_scrollbar_stops_dragging(self, prompt_editor):
+        """Let go of over the color well, the thumb no longer follows a move over the box."""
+        editor = prompt_editor
+        box = editor.box
+        box.text = '\n'.join(f'line {number}' for number in range(40))
+        editor.settle()
+        thumb = box.scrollbar.get_thumb_rect()
+        thumb_center = (box.rect.x + thumb.centerx, box.rect.y + thumb.centery)
+        editor.run_frame(_mouse(pygame.MOUSEBUTTONDOWN, thumb_center))
+        assert box.scrollbar.is_dragging
+        offset = box.scroll_offset
+
+        editor.run_frame(_mouse(pygame.MOUSEBUTTONUP, editor.scene.color_well.rect.center))
+        editor.run_frame(_mouse(pygame.MOUSEMOTION, (thumb_center[0], box.rect.top + 2)))
+
+        assert (box.scrollbar.is_dragging, box.scroll_offset) == (False, offset)
+
+    def test_a_menu_item_lets_go_of_the_keyboard(self):
+        """Pressed and let go of over the color well: the item is up, and nothing has the focus."""
+        with running_editor_manager() as manager:
+            editor = RunningEditor(manager)
+            editor.settle()
+            new_item = next(
+                sprite
+                for sprite in editor.scene.all_sprites
+                if isinstance(sprite, MenuItem) and sprite.name == 'New'
+            )
+            editor.run_frame(_mouse(pygame.MOUSEBUTTONDOWN, new_item.rect.center))
+            assert new_item.is_active
+
+            editor.run_frame(_mouse(pygame.MOUSEBUTTONUP, editor.scene.color_well.rect.center))
+            editor.settle()
+
+            assert new_item.is_active is False
+            assert editor.scene.has_keyboard_focus() is False
+            assert editor.scene.next_scene is None
+
+    @pytest.mark.draws_frames
+    @pytest.mark.usefixtures('widgets_let_go_of_the_focus')
+    @pytest.mark.parametrize(
+        ('pressed', 'let_go_over', 'scene_opened'),
+        [
+            ('Load', 'New', 'NewCanvasDialogScene'),
+            ('Save', 'Load', 'LoadDialogScene'),
+            ('New', None, 'BitmapEditorScene'),
+            (None, 'Load', 'LoadDialogScene'),
+            ('New', 'New', 'NewCanvasDialogScene'),
+            ('Save', 'the canvas', 'BitmapEditorScene'),
+        ],
+    )
+    def test_the_menu_chooses_the_item_let_go_of_over(self, pressed, let_go_over, scene_opened):
+        """As a desktop menu does: the item under the release, none off the menu, none left held.
+
+        ``None`` is the raspberry icon (its item has no name), whose choice opens nothing.
+        """
+        with running_editor_manager() as manager:
+            editor = RunningEditor(manager)
+            editor.settle()
+            items = {
+                sprite.name: sprite
+                for sprite in editor.scene.all_sprites
+                if isinstance(sprite, MenuItem)
+            }
+            release_place = (
+                editor.scene.canvas.rect.center
+                if let_go_over == 'the canvas'
+                else items[let_go_over].rect.center
+            )
+            editor.run_frame(_mouse(pygame.MOUSEBUTTONDOWN, items[pressed].rect.center))
+            editor.run_frame(_mouse(pygame.MOUSEBUTTONUP, release_place))
+            editor.settle(3)
+
+            assert type(editor.manager.active_scene).__name__ == scene_opened
+            assert [name for name, item in items.items() if item.is_active] == []
+
+    @pytest.mark.parametrize('seed', range(8))
+    def test_clicks_over_the_menus_choose_as_a_menu_does(self, seed, mocker):
+        """Random presses and releases of buttons 1 to 3 over the menu, color well and canvas.
+
+        The invariant: a choice is made exactly for a left press on the menu bar let go of over an
+        item, and it is that item; once every button is up, no item is held and nothing has the
+        keyboard. What a choice opens is left out (its dialog would take the later input): the
+        editor's dialog openers are replaced, so the editor stays.
+        """
+        generator = random.Random(seed)
+        with running_editor_manager() as manager:
+            editor = RunningEditor(manager)
+            editor.settle()
+            scene = editor.scene
+            for opener in (
+                'on_new_canvas_dialog_event',
+                'on_save_dialog_event',
+                'on_load_dialog_event',
+            ):
+                mocker.patch.object(scene, opener)
+            chosen = mocker.spy(scene, 'on_menu_item_event')
+            items = [sprite for sprite in scene.all_sprites if isinstance(sprite, MenuItem)]
+            places = [
+                *(item.rect.center for item in items),
+                scene.menu_bar.rect.midright,
+                scene.color_well.rect.center,
+                scene.canvas.rect.center,
+            ]
+            expected_choices = []
+            held: dict[int, tuple[int, int]] = {}
+            for _ in range(MENU_INVARIANT_STEPS):
+                place = generator.choice(places)
+                button = generator.choice([1, 2, 3])
+                if button in held:
+                    pressed_at = held.pop(button)
+                    if button == 1 and scene.menu_bar.rect.collidepoint(pressed_at):
+                        expected_choices.extend(
+                            item.name for item in items if item.rect.collidepoint(place)
+                        )
+                    editor.run_frame(_mouse(pygame.MOUSEBUTTONUP, place, button=button))
+                else:
+                    held[button] = place
+                    editor.run_frame(_mouse(pygame.MOUSEBUTTONDOWN, place, button=button))
+            for button in sorted(held):
+                editor.run_frame(
+                    _mouse(pygame.MOUSEBUTTONUP, scene.canvas.rect.center, button=button)
+                )
+            editor.settle(3)
+
+            assert [
+                call.kwargs['event'].menu.name for call in chosen.call_args_list
+            ] == expected_choices
+            assert [item.name for item in items if item.is_active] == []
+            assert scene.has_keyboard_focus() is False

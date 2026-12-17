@@ -2122,6 +2122,24 @@ class TestSceneManagerOnFpsEvent:
         manager.on_fps_event(event)
 
 
+class TestSceneManagerMouseButtonsWithNoScene:
+    """With no active scene, a press and its release go to the game engine, and nothing is noted."""
+
+    @pytest.mark.parametrize(
+        'handler_name', ['on_mouse_button_down_event', 'on_mouse_button_up_event']
+    )
+    def test_the_game_engine_gets_the_event(self, mocker, handler_name):
+        manager = SceneManager()
+        manager.active_scene = None
+        mock_engine = mocker.Mock()
+        manager._game_engine = mock_engine
+        event = mocker.Mock(button=1)
+
+        getattr(manager, handler_name)(event)
+
+        getattr(mock_engine, handler_name).assert_called_once_with(event)
+
+
 class TestSceneManagerOnGameEvent:
     """Test SceneManager.on_game_event() method."""
 

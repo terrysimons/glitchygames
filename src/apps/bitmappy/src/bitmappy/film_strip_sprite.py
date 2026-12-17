@@ -647,11 +647,17 @@ class FilmStripSprite(BitmappySprite):
             SpriteFrame object or None if conversion failed.
 
         """
-        # A dropped file may be any image: a failed conversion is logged, never raised
+        # A dropped file may be any image: a failed conversion is logged and shown, never raised. It
+        # used to be logged only: the drop then went on to the canvas, which the mouse is not over,
+        # so the user saw nothing happen, as
+        # bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md records
         try:
             frame = self._load_image_as_sprite_frame(file_path)
-        except pygame.error, OSError, ValueError, AttributeError:
+        except (pygame.error, OSError, ValueError, AttributeError) as error:
             LOG.exception(f'FilmStripSprite: Failed to convert image {file_path}')
+            if self.parent_scene is not None:
+                # The canvas's one reporter of a failed load, so the message reads as a canvas's
+                self.parent_scene.canvas.report_load_failure(file_name=file_path, error=error)
             return None
 
         LOG.debug('FilmStripSprite: Successfully converted image to sprite frame')

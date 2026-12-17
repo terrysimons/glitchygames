@@ -304,10 +304,11 @@ class AICanvas(Protocol):
 
     def on_load_file_event(
         self, event: HashableEvent | str, *, counts_as_saved: bool = True
-    ) -> None:
+    ) -> bool:
         """Load a sprite file (an event whose text is the file, or the file) into the canvas.
 
         ``counts_as_saved`` is False for a sprite that is no file of the user's (an AI answer).
+        True when it loaded; False when it failed, and the canvas has shown why.
         """
         ...
 
@@ -494,8 +495,11 @@ class LoadingCanvas(Protocol):
         """The canvas's mini view, when it has one."""
         ...
 
-    def on_load_file_event(self, event: HashableEvent | str) -> None:
-        """Load a sprite file (an event whose text is the file, or the file) into the canvas."""
+    def on_load_file_event(self, event: HashableEvent | str) -> bool:
+        """Load a sprite file (an event whose text is the file, or the file) into the canvas.
+
+        True when it loaded; False when it failed, and the canvas has shown why.
+        """
         ...
 
     def report_load_failure(self, *, file_name: str, error: Exception) -> None:

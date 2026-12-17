@@ -13,6 +13,7 @@ from glitchygames.replay.tools.golden_traces import golden_game
 from glitchygames.scenes import Scene
 from glitchygames.ui import ColorChannel, ColorWellSprite, MultiLineTextBox, SliderSprite
 from glitchygames.ui.checkerboard import CHECKERBOARD_DARK, CHECKERBOARD_LIGHT
+from tests.ui.mouse_capture_support import EMPTY_PLACE, WidgetsGame, move, press, release
 
 # Test constants to avoid magic values
 TEST_X_POS = 10
@@ -1185,3 +1186,32 @@ class TestATypedValueInAnyScene:
             manager.run_frame()
 
             assert manager.quit_requested is True
+
+
+@pytest.mark.draws_frames
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
+class TestASliderLetGoOfBesideItself:
+    """A slider pressed and let go of anywhere stops dragging: it gets its release (capture).
+
+    bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md: a later move over it
+    changed its value from 13 to 196.
+    """
+
+    @pytest.mark.parametrize('let_go_over', ['an empty place', 'the button', 'the notes box'])
+    def test_a_later_move_over_it_changes_nothing(self, let_go_over):
+        with golden_game(scene_class=WidgetsGame, random_seed=1) as manager:
+            scene = manager.active_scene
+            assert isinstance(scene, WidgetsGame)
+            slider = scene.slider
+            places = {
+                'an empty place': EMPTY_PLACE,
+                'the button': scene.button.rect.center,
+                'the notes box': scene.notes.rect.center,
+            }
+            press(manager, (slider.rect.x + 13, slider.rect.centery))
+            assert (slider.dragging, slider.value) == (True, 13)
+
+            release(manager, places[let_go_over])
+            move(manager, (slider.rect.x + 196, slider.rect.centery))
+
+            assert (slider.dragging, slider.value) == (False, 13)

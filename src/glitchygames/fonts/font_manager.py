@@ -624,14 +624,14 @@ def font_cache_key(*, prefix: str, settings: FontSettings, font_path: Path | Non
     return key if font_path is None else f'{key}@{font_path}'
 
 
-# The text helpers the engine, its games and its tools share (plans/2026-11-20-game-code-into-the-
-# engine.md, sub-plan 1; were copies in Mr. Muncher's scenery.py and Zombies' text.py). The text
-# sites that draw a line of text with an engine font (screens, HUDs, the debug overlay, the demos)
-# ask bundled_font, so --font-name, --font-dpi and --font-system reach them, and --font-size
-# reaches those whose size is relative (Zombies and Mr. Muncher keep absolute sizes); the widgets
-# (TextSprite and the rest) ask FontManager.get_font() and the channel 3 digit loads pygame.font
-# itself, hard-edged on purpose. bundled_font's fonts are FontManager's cached ones (one per
-# configuration).
+# The text helpers the engine, its games and its tools share
+# (plans/2026-11-20-game-code-into-the-engine.md, sub-plan 1; were copies in Mr. Muncher's
+# scenery.py and Zombies' text.py). The text sites that draw a line of text with an engine font
+# (screens, HUDs, the debug overlay, the demos) ask bundled_font, so --font-name, --font-dpi and
+# --font-system reach them, and --font-size reaches those whose size is relative (Zombies and Mr.
+# Muncher keep absolute sizes); the widgets (TextSprite and the rest) ask FontManager.get_font() and
+# the channel 3 digit loads pygame.font itself, hard-edged on purpose. bundled_font's fonts are
+# FontManager's cached ones (one per configuration).
 
 
 class TextFont:

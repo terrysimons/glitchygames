@@ -269,8 +269,9 @@ def _following(frames: _Frames, *, animation: str, frame: int) -> ControllerSele
 class TestTheSelectionFollowsItsFrame:
     """A controller's selected frame is a frame, not a place: it stays on it when frames move.
 
-    The same rule as onion marks and a frame's own undo history (bugs/2026-11-27-a-frames-undo-
-    history-stayed-at-its-position.md, the sweep's uncovered controller selections).
+    The same rule as onion marks and a frame's own undo history
+    (bugs/2026-11-27-a-frames-undo-history-stayed-at-its-position.md, the sweep's uncovered
+    controller selections).
     """
 
     def test_a_frame_inserted_before_moves_the_selection_with_its_frame(self):

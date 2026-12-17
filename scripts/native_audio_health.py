@@ -1,13 +1,13 @@
 r"""Is this machine's native audio working, and which failed tests say it was not?
 
-``nox -s compare-drivers`` runs the suite on the native driver (cocoa on macOS). On 2026-11-20
-macOS CoreAudio broke under that run twice: once ``pygame.mixer.init`` hung (SDL's audio thread
-crashed in AudioQueueNewOutput and pygame-ce's parachute handler spun forever on it, bugs/
-2026-11-20-a-crash-on-the-audio-thread-hung-the-process.md, #252; the run hung until it was
-killed by hand), once every mixer start failed with ``CoreAudio error
-(AudioQueueStart): -66681`` (the run took 7202 s instead of 341 s, and the session blamed 235
-tests for "different frames" that really had no audio). Both are this machine's audio, not the
-change being pushed. Two commands here keep them from looking like a frame difference:
+``nox -s compare-drivers`` runs the suite on the native driver (cocoa on macOS). On 2026-11-20 macOS
+CoreAudio broke under that run twice: once ``pygame.mixer.init`` hung (SDL's audio thread crashed in
+AudioQueueNewOutput and pygame-ce's parachute handler spun forever on it,
+bugs/2026-11-20-a-crash-on-the-audio-thread-hung-the-process.md, #252; the run hung until it was
+killed by hand), once every mixer start failed with ``CoreAudio error (AudioQueueStart): -66681``
+(the run took 7202 s instead of 341 s, and the session blamed 235 tests for "different frames" that
+really had no audio). Both are this machine's audio, not the change being pushed. Two commands here
+keep them from looking like a frame difference:
 
 ``probe``
     Reads the plan (``scripts/driver_configurations.py plan``'s plan.json) and, for each

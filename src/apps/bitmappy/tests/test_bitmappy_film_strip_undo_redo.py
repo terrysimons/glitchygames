@@ -36,10 +36,10 @@ CONTROLLER_INSTANCE = 12
 
 
 # One film strip action is one undo step: one Ctrl+Z takes the editor back to where it was before
-# the action, and one redo brings the action back (bugs/2026-11-26-adding-an-animation-took-two-
-# undos.md). Each action runs in the real editor through what the user does: a click on a film
-# strip's tab or frame, a file dropped on a film strip, or the call a confirmation dialog makes
-# when the user confirms.
+# the action, and one redo brings the action back, as
+# bugs/2026-11-26-adding-an-animation-took-two-undos.md records. Each action runs in the real editor
+# through what the user does: a click on a film strip's tab or frame, a file dropped on a film
+# strip, or the call a confirmation dialog makes when the user confirms.
 
 # The color of the picture dropped on a film strip: no frame of a new canvas has it
 DROPPED_PICTURE_COLOR = (200, 40, 90)
