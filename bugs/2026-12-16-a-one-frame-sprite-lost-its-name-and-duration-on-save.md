@@ -48,10 +48,10 @@
   Now one check follows the load: when the canvas still holds the sprite it held before, the error,
   the prompt and the answer are shown, and nothing else happens. `TestAnAnswerTheCanvasRefuses`
   (`test_bitmappy_ai_manager.py`) holds the invariant: the open sprite saves byte for byte as
-  before. Not fixed: a refused dropped file goes on the same way (`file_io.py`,
-  `_load_toml_into_canvas`) and copies the first frame into the canvas's own pixel list, also when
-  another frame is shown. The sprite, its saved file, the picture and undo were right in a probe,
-  but an AI request reads that list for the current frame.
+  before. A refused dropped file went on the same way (`file_io.py`, `_load_toml_into_canvas`) and
+  copied the first frame into the canvas's own pixel list, also when another frame was shown:
+  fixed with bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md, where the check that
+  follows the load became the canvas's own answer, so a load that fails late counts as refused too.
 - **Known limits**:
   - The start canvas and a New canvas differ: with its one animation renamed, the start canvas saves
     `loop = true` (the editor loops it from the start) and a New canvas `loop = false`. With more

@@ -1392,8 +1392,16 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         _trigger: object = None,
         *,
         counts_as_saved: bool = True,
-    ) -> None:
+    ) -> bool:
         """Handle load file event for animated sprites (its ``text`` is the file, or the file).
+
+        A load that fails is shown to the user here, and answers False: the caller must do
+        nothing more with it (bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md). A file
+        the canvas refuses (unreadable, of an unknown format version, with nothing to draw, a
+        picture that can't be converted) fails before the canvas takes its sprite, so the canvas
+        keeps everything it held. A step that fails after that (none should) leaves the canvas
+        with the file's sprite, part set up, and answers False too: the caller must not take it
+        as loaded either, whatever sprite the canvas holds now.
 
         Args:
             event: The load event (its ``text`` is the filename), or the filename itself.
@@ -1401,6 +1409,10 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             counts_as_saved: Whether the loaded sprite is what a file of the user's holds (a
                 file opened, dropped or named with --file), so quitting needs no prompt. An AI
                 answer passes False: its temp file is deleted, so the sprite is unsaved.
+
+        Returns:
+            bool: True once the file's sprite is the canvas's, wholly set up; False when the load
+            failed and the user was shown why.
 
         """
         self.log.debug('=== Starting on_load_file_event for animated sprite ===')
@@ -1416,6 +1428,9 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             # One record: log.exception already carries the type and traceback (BUGS.md #178 item 5)
             self.log.exception('Error in on_load_file_event for animated sprite')
             self.report_load_failure(file_name=_named_file(event), error=e)
+        else:
+            return True
+        return False
 
     def report_load_failure(self, *, file_name: str, error: Exception) -> None:
         """Tell the player a sprite file could not be loaded; the canvas keeps its sprite.

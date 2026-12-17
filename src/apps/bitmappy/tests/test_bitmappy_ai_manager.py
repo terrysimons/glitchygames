@@ -48,6 +48,7 @@ from bitmappy.ai_manager import (
     shut_down_running_ai_workers,
 )
 from bitmappy.ai_worker import run_ai_worker_process
+from bitmappy.animated_canvas import AnimatedCanvasSprite
 from bitmappy.constants import (
     AI_VALIDATION_MAX_RETRIES,
     TRANSPARENT_GLYPH,
@@ -320,13 +321,19 @@ class FakeCanvas:
 
     def on_load_file_event(
         self, event: HashableEvent | str, *, counts_as_saved: bool = True
-    ) -> None:
-        """Load the file (or the event's ``text``, the file) as the canvas sprite."""
+    ) -> bool:
+        """Load the file (or the event's ``text``, the file) as the canvas sprite.
+
+        Returns:
+            True: the load finished.
+
+        """
         path = event if isinstance(event, str) else str(event.text)
         self.loaded_paths.append(path)
         self.loads_counted_as_saved.append(counts_as_saved)
         self.loaded_contents.append(Path(path).read_text(encoding='utf-8'))
         self.animated_sprite = SpriteFactory.load_sprite(filename=path)
+        return True
 
     def request_redraw(self) -> None:
         """Count repaint requests and mark the canvas, as the real canvas's request does."""
@@ -1647,7 +1654,7 @@ class TestLoadAiSprite:
         class FailingCanvas(FakeCanvas):
             def on_load_file_event(
                 self, event: HashableEvent | str, *, counts_as_saved: bool = True
-            ) -> None:
+            ) -> bool:
                 msg = 'bad sprite'
                 raise ValueError(msg)
 
@@ -1674,7 +1681,7 @@ class TestLoadAiSprite:
         class FailingCanvas(FakeCanvas):
             def on_load_file_event(
                 self, event: HashableEvent | str, *, counts_as_saved: bool = True
-            ) -> None:
+            ) -> bool:
                 msg = 'bad sprite'
                 raise ValueError(msg)
 
@@ -1710,7 +1717,7 @@ class TestLoadAiSprite:
         class FailingCanvas(FakeCanvas):
             def on_load_file_event(
                 self, event: HashableEvent | str, *, counts_as_saved: bool = True
-            ) -> None:
+            ) -> bool:
                 msg = 'bad sprite'
                 raise ValueError(msg)
 
@@ -1741,9 +1748,17 @@ class TestAnAnswerTheCanvasRefuses:
     SENT = BLANK_FRAME.replace('pixels = ""', 'pixels = "#"')
 
     def _answer_while_another_sprite_is_open(
-        self, *, answer: str, directory: Path, mocker
+        self,
+        *,
+        answer: str,
+        directory: Path,
+        mocker,
+        before_the_answer: Callable[[], object] | None = None,
     ) -> tuple[list[object], list[object], AIManager, str]:
         """Open two frames that say loop = false, paint, and get the answer to another sprite.
+
+        ``before_the_answer`` runs once the editor holds the painted sprite, just before the
+        answer arrives (a test plants a failure there).
 
         Returns:
             tuple[list[object], list[object], AIManager, str]: What the editor held before and
@@ -1784,6 +1799,8 @@ class TestAnAnswerTheCanvasRefuses:
             answers = directory / 'answers'
             answers.mkdir()
             mocker.patch.object(tempfile, 'tempdir', str(answers))
+            if before_the_answer is not None:
+                before_the_answer()
             manager._load_ai_sprite('request-1', answer)
             editor.settle()
             return before, what_the_editor_holds(), manager, editor.scene.debug_text.text
@@ -1828,14 +1845,40 @@ class TestAnAnswerTheCanvasRefuses:
         assert shown.startswith('Error loading AI sprite: ')
         assert manager.last_conversation_history is None
 
+    @pytest.mark.draws_frames
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'Error in on_load_file_event for animated sprite'
+    )
+    def test_an_answer_whose_load_fails_late_is_not_taken_as_loaded(self, tmp_path, mocker):
+        """The canvas takes the answer, then a later step fails: the error stays, nothing follows.
+
+        The check was whether the canvas still held its sprite, so a load that failed after the
+        canvas had taken the answer counted as loaded, and the prompt replaced the error
+        (bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md).
+        """
+        _, _, manager, shown = self._answer_while_another_sprite_is_open(
+            answer=self.SENT,
+            directory=tmp_path,
+            mocker=mocker,
+            before_the_answer=lambda: mocker.patch.object(
+                AnimatedCanvasSprite, '_update_ui_components', side_effect=ValueError('planted')
+            ),
+        )
+
+        (kept_file,) = (tmp_path / 'answers').iterdir()
+        assert shown.startswith(f'Error loading sprite: planted ({kept_file})')
+        assert manager.last_conversation_history is None
+        assert manager.last_successful_sprite_content is None
+
     def test_an_editor_without_a_text_box_only_logs_it(self, caplog):
         """With nowhere to show the refusal, the answer is still not counted as loaded."""
 
         class RefusingCanvas(FakeCanvas):
             def on_load_file_event(
                 self, event: HashableEvent | str, *, counts_as_saved: bool = True
-            ) -> None:
+            ) -> bool:
                 """Keep the sprite, as the real canvas does after its own load error."""
+                return False
 
         editor = _editor(canvas=RefusingCanvas(), with_debug_text=False)
         manager = _manager_with_queues(editor)
@@ -2156,8 +2199,9 @@ class TestTemporaryFilesAndStaticLoad:
         class NoSpriteCanvas(FakeCanvas):
             def on_load_file_event(
                 self, event: HashableEvent | str, *, counts_as_saved: bool = True
-            ) -> None:
+            ) -> bool:
                 self.loaded_paths.append(event if isinstance(event, str) else str(event.text))
+                return True
 
         canvas = NoSpriteCanvas()
         editor = _editor(canvas=canvas)
@@ -2676,7 +2720,7 @@ class TestRemainingBranches:
         class FailingCanvas(FakeCanvas):
             def on_load_file_event(
                 self, event: HashableEvent | str, *, counts_as_saved: bool = True
-            ) -> None:
+            ) -> bool:
                 msg = 'cannot read'
                 raise OSError(msg)
 

@@ -9,12 +9,17 @@ from __future__ import annotations
 
 import logging
 import tomllib
+from itertools import starmap
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 import pygame
 import pytest
-from src.apps.bitmappy.tests.running_editor_support import RunningEditor, running_editor_manager
+from src.apps.bitmappy.tests.running_editor_support import (
+    RunningEditor,
+    UndoingEditor,
+    running_editor_manager,
+)
 
 from bitmappy.file_io import FileIOManager
 from bitmappy.onion_skinning import get_onion_skinning_manager
@@ -192,10 +197,16 @@ class StandInCanvas:
         self.border_updates = 0
         self.reported_failures: list[tuple[str, Exception]] = []
 
-    def on_load_file_event(self, event: events.HashableEvent | str) -> None:
-        """Load the configured sprite, remembering the requested file."""
+    def on_load_file_event(self, event: events.HashableEvent | str) -> bool:
+        """Load the configured sprite, remembering the requested file.
+
+        Returns:
+            True: the load finished.
+
+        """
         self.loaded_paths.append(str(event))
         self.animated_sprite = self._sprite_to_load
+        return True
 
     def _update_border_thickness(self) -> None:
         """Count border updates."""
@@ -665,6 +676,37 @@ class TestLoadConvertedSprite:
         assert canvas_sprite.pixels == [(1, 2, 3, 255)]
         assert canvas_sprite.redraw_count == 2
 
+    def test_a_load_the_canvas_refuses_goes_no_further(self, restore_onion_skinning):
+        """The canvas has shown why: the pixels, the border, the mini view and redraws stay.
+
+        bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md: the first frame of the
+        sprite the canvas kept was copied into its pixel list, also when another was shown.
+        """
+
+        class RefusingCanvas(StandInCanvas):
+            def on_load_file_event(self, event: events.HashableEvent | str) -> bool:
+                self.loaded_paths.append(str(event))
+                return False
+
+        mini_view = FakeMiniView()
+        canvas_sprite = RefusingCanvas(
+            animated_sprite=FakeAnimatedSprite({'idle': [_two_by_one_frame()]}),
+            mini_view=mini_view,
+        )
+        canvas_sprite.animated_sprite = FakeAnimatedSprite({'idle': [_two_by_one_frame()]})
+        canvas_sprite.pixels = [(1, 2, 3, 255), (4, 5, 6, 255)]
+
+        FileIOManager(StandInEditor(canvas=canvas_sprite))._load_converted_sprite(
+            'refused.toml', dropped_file='refused.toml'
+        )
+
+        assert canvas_sprite.loaded_paths == ['refused.toml']
+        assert canvas_sprite.pixels == [(1, 2, 3, 255), (4, 5, 6, 255)]
+        assert (canvas_sprite.border_updates, canvas_sprite.redraw_count) == (0, 0)
+        assert (mini_view.pixels, mini_view.redraw_count) == ([], 0)
+        # The canvas reported it itself: the drop does not report it again
+        assert canvas_sprite.reported_failures == []
+
     @pytest.mark.expected_log(
         'ERROR', 'game.tools.bitmappy.file_io', 'Error loading converted sprite into editor'
     )
@@ -672,7 +714,7 @@ class TestLoadConvertedSprite:
         """An error inside the canvas load is caught and logged."""
 
         class BrokenCanvas(StandInCanvas):
-            def on_load_file_event(self, event: events.HashableEvent | str) -> None:
+            def on_load_file_event(self, event: events.HashableEvent | str) -> bool:
                 msg = 'cannot read'
                 raise OSError(msg)
 
@@ -744,3 +786,239 @@ class TestAFailedDropIsShownInTheRealEditor:
                 f'Error loading sprite: Failed to convert PNG to bitmappy format ({broken_png})'
             )
             assert editor.scene.canvas.animated_sprite is sprite_before
+
+
+# A sprite file the loader reads: one 1x1 frame
+_READABLE_SPRITE_TEXT = (
+    '[sprite]\nname = "x"\npixels = """\n#\n"""\n\n[colors."#"]\nred = 9\ngreen = 9\nblue = 9\n'
+)
+# Sprite files the canvas refuses, by why
+REFUSED_SPRITE_FILES = {
+    'unreadable toml': b'[sprite\nname = ',
+    'not text': b'\xff\xfe\x00\x81',
+    'unknown format version': (
+        '[glitchygames]\nkind = "sprite"\nversion = 99\n\n' + _READABLE_SPRITE_TEXT
+    ).encode(),
+    'no pixels': (
+        b'[sprite]\nname = "x"\npixels = ""\n\n[colors."#"]\nred = 9\ngreen = 9\nblue = 9\n'
+    ),
+    'blank frame': (
+        b'[sprite]\nname = "x"\n\n[[animation]]\nnamespace = "a"\nframe_interval = 0.5\n'
+        b'loop = false\n\n[[animation.frame]]\nnamespace = "a"\nframe_index = 0\npixels = ""\n\n'
+        b'[colors."#"]\nred = 9\ngreen = 9\nblue = 9\n'
+    ),
+}
+# Pictures nothing can read, by why
+REFUSED_PICTURES = {
+    'png that is not an image': b'not a png',
+    'empty png': b'',
+    'png cut off in its header': b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00',
+}
+
+# What each way logs for a refused sprite file and for a refused picture
+_CANVAS_REFUSES = (
+    'ERROR',
+    'game.tools.bitmappy',
+    'Error in on_load_file_event for animated sprite',
+)
+_CONVERSION_FAILS = (
+    'ERROR',
+    'game.tools.bitmappy.file_io',
+    'Error converting PNG to bitmappy format',
+)
+_DROP_CONVERSION_FAILS = (
+    'ERROR',
+    'game.tools.bitmappy.file_io',
+    'Failed to convert PNG to bitmappy format',
+)
+_STRIP_CONVERSION_FAILS = (
+    'ERROR',
+    'game.tools.bitmappy',
+    'FilmStripSprite: Failed to convert image',
+)
+
+
+def _drop_on_the_canvas(editor: UndoingEditor, path: Path) -> None:
+    """Drop the file on the canvas."""
+    editor.drop_file_at(path, position=editor.scene.canvas.rect.center)
+
+
+def _drop_on_a_frame(editor: UndoingEditor, path: Path) -> None:
+    """Drop the file on the first frame's thumbnail (a picture replaces that frame)."""
+    editor.drop_file_at(path, position=editor.frame_position(animation='strip_1', frame=0))
+
+
+def _drop_on_the_film_strip(editor: UndoingEditor, path: Path) -> None:
+    """Drop the file on the film strip off its frames (a picture becomes a new frame)."""
+    editor.drop_file_at(path, position=editor.strip_position_off_the_frames('strip_1'))
+
+
+def _open_with_the_load_dialog(editor: UndoingEditor, path: Path) -> None:
+    """Open the file as the Load dialog does."""
+    editor.scene.load_named_file(str(path))
+    editor.settle()
+
+
+def _open_from_the_browser(editor: UndoingEditor, path: Path) -> None:
+    """Open the file as a browser's file picker hands it over."""
+    editor.scene.load_opened_file(path)
+    editor.settle()
+
+
+def _refused_file_cases():
+    """Every way a file reaches the canvas, with every kind of file it refuses there.
+
+    A film strip takes only pictures: a sprite file dropped on it goes nowhere.
+
+    Yields:
+        pytest.param: (way in, file name, content), with the records that way logs.
+
+    """
+    sprite_file_ways = {
+        'canvas drop': (_drop_on_the_canvas, [_CANVAS_REFUSES]),
+        'load dialog': (_open_with_the_load_dialog, [_CANVAS_REFUSES]),
+        'browser open': (_open_from_the_browser, [_CANVAS_REFUSES]),
+    }
+    picture_ways = {
+        'canvas drop': (_drop_on_the_canvas, [_CONVERSION_FAILS, _DROP_CONVERSION_FAILS]),
+        'load dialog': (_open_with_the_load_dialog, [_CONVERSION_FAILS, _CANVAS_REFUSES]),
+        'frame drop': (_drop_on_a_frame, [_STRIP_CONVERSION_FAILS]),
+        'film strip drop': (_drop_on_the_film_strip, [_STRIP_CONVERSION_FAILS]),
+    }
+    for files, ways, file_name in (
+        (REFUSED_SPRITE_FILES, sprite_file_ways, 'refused.toml'),
+        (REFUSED_PICTURES, picture_ways, 'refused.png'),
+    ):
+        for way_name, (way, records) in ways.items():
+            for kind, content in files.items():
+                yield pytest.param(
+                    way,
+                    file_name,
+                    content,
+                    id=f'{way_name}-{kind}',
+                    marks=list(starmap(pytest.mark.expected_log, records)),
+                )
+
+
+def _shown_frame_pixels(editor: RunningEditor) -> list[tuple[int, ...]]:
+    """The pixels of the frame the editor shows on its canvas, as the canvas holds them (RGBA).
+
+    Returns:
+        list[tuple[int, ...]]: The frame's pixels, row by row (a frame read from an opaque file
+        holds RGB: its alpha is 255).
+
+    """
+    canvas = editor.scene.canvas
+    frame = canvas.animated_sprite.animations[canvas.current_animation][canvas.current_frame]
+    return [(*pixel, 255) if len(pixel) == 3 else tuple(pixel) for pixel in frame.get_pixel_data()]
+
+
+def _what_the_editor_holds(editor: UndoingEditor, *, saved: Path) -> dict[str, object]:
+    """Everything a refused file must leave as it was.
+
+    Returns:
+        dict[str, object]: Each by name: the sprite, what Save writes, the undo steps, the
+        canvas's own pixel list (an AI request reads it), the picture on the screen, the frame
+        shown, whether a quit would ask, the AI conversation and the text box.
+
+    """
+    scene = editor.scene
+    canvas = scene.canvas
+    unsaved_changes = scene.has_unsaved_changes()
+    canvas.on_save_file_event(str(saved))
+    return {
+        'sprite': canvas.animated_sprite,
+        'saved file': saved.read_bytes(),
+        'undo steps': editor.undo_steps(),
+        'pixel list': list(canvas.pixels),
+        'picture': editor.canvas_screen_digest(),
+        'frame shown': (scene.selected_animation, scene.selected_frame),
+        'unsaved changes': unsaved_changes,
+        'ai conversation': scene._ai_integration.last_conversation_history,
+    }
+
+
+class TestARefusedFileChangesNothing:
+    """A file the editor refuses, whichever way it comes in, changes nothing, and says why.
+
+    A refused file dropped on the canvas went on as if it had loaded: the first frame of the
+    canvas's sprite was copied into the canvas's pixel list, which an AI request reads for the
+    frame shown (bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md).
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(('way', 'file_name', 'content'), list(_refused_file_cases()))
+    def test_the_editor_holds_what_it_held_and_the_user_is_told(
+        self, way, file_name, content, tmp_path
+    ):
+        """A painted second frame is shown; the refused file leaves all of it, and is named."""
+        refused = tmp_path / file_name
+        refused.write_bytes(content)
+        saved = tmp_path / 'saved.toml'
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            editor.click_tab(animation='strip_1', tab_class_name='FilmTabWidget')
+            editor.scene.canvas.on_save_file_event(str(saved))
+            editor.scene.load_opened_file(saved)
+            editor.settle()
+            editor.click_frame(animation='strip_1', frame=1)
+            editor.paint(x=3, y=3, color=(200, 0, 0))
+            editor.scene._ai_integration.last_conversation_history = [
+                {'role': 'user', 'content': 'a red ball'}
+            ]
+            before = _what_the_editor_holds(editor, saved=saved)
+
+            way(editor, refused)
+
+            after = _what_the_editor_holds(editor, saved=saved)
+            shown = ' '.join(editor.scene.debug_text.text.split())
+            assert after == before
+            # The pixel list is the frame shown, as every edit and AI request takes it to be
+            assert after['pixel list'] == _shown_frame_pixels(editor)
+        assert shown.startswith('Error loading sprite: ')
+        assert shown.endswith(f'({refused})')
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        'content',
+        [
+            pytest.param(content, id=kind, marks=pytest.mark.expected_log(*_CANVAS_REFUSES))
+            for kind, content in REFUSED_SPRITE_FILES.items()
+        ],
+    )
+    def test_a_refused_file_at_start_leaves_the_start_canvas(self, content, tmp_path):
+        """--file naming a refused file: the editor starts as it does with no file, and says why."""
+        refused = tmp_path / 'refused.toml'
+        refused.write_bytes(content)
+        saved = tmp_path / 'saved.toml'
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            without_a_file = _what_the_editor_holds(editor, saved=saved)
+        with running_editor_manager(extra_arguments=['--file', str(refused)]) as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            with_the_refused_file = _what_the_editor_holds(editor, saved=saved)
+            shown = ' '.join(editor.scene.debug_text.text.split())
+
+        # Each run has its own sprite: every other thing is the same
+        del without_a_file['sprite'], with_the_refused_file['sprite']
+        assert with_the_refused_file == without_a_file
+        assert shown.startswith('Error loading sprite: ')
+        assert shown.endswith(f'({refused})')
+
+    @pytest.mark.draws_frames
+    def test_a_dropped_file_that_loads_shows_its_frame_in_the_pixel_list(self, tmp_path):
+        """The other side: a file that loads is the canvas's sprite, its pixel list its frame."""
+        dropped = tmp_path / 'dropped.toml'
+        dropped.write_text(_READABLE_SPRITE_TEXT, encoding='utf-8')
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+
+            _drop_on_the_canvas(editor, dropped)
+
+            canvas = editor.scene.canvas
+            assert canvas.animated_sprite.name == 'x'
+            assert list(canvas.pixels) == _shown_frame_pixels(editor) == [(9, 9, 9, 255)]

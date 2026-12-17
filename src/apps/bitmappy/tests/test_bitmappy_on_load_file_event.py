@@ -310,6 +310,61 @@ class TestOnLoadFileEvent:
         )
         assert self.canvas.animated_sprite is sprite_before
 
+    def test_a_load_that_finishes_says_so(self, tmp_path):
+        """The load answers True once the file's sprite is the canvas's, wholly set up."""
+        sprite_file = self._write_sprite_file(
+            directory=tmp_path,
+            file_name='loads.toml',
+            content=sprite_file_content(
+                sprite_name='loads', animations={'idle': [BORDERED_FRAME_ROWS]}
+            ),
+        )
+
+        assert self.canvas.on_load_file_event(sprite_file) is True
+
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'Error in on_load_file_event for animated sprite'
+    )
+    def test_a_refused_load_says_so(self, tmp_path):
+        """A file the canvas refuses: False, and the canvas keeps its sprite."""
+        refused = self._write_sprite_file(
+            directory=tmp_path, file_name='refused.toml', content='[sprite\n'
+        )
+        sprite_before = self.canvas.animated_sprite
+
+        assert self.canvas.on_load_file_event(refused) is False
+        assert self.canvas.animated_sprite is sprite_before
+
+    @pytest.mark.expected_log('ERROR', 'game.tools.bitmappy', 'File not found')
+    def test_a_missing_file_says_so(self, tmp_path):
+        """A file that is not there: False."""
+        assert self.canvas.on_load_file_event(str(tmp_path / 'missing.toml')) is False
+
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'Error in on_load_file_event for animated sprite'
+    )
+    def test_a_load_that_fails_late_says_it_did_not_finish(self, tmp_path, mocker):
+        """A step after the canvas took the sprite fails: False, and the error is shown.
+
+        Such a load used to count as done wherever a caller checked whether the canvas still held
+        its sprite (bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md).
+        """
+        sprite_file = self._write_sprite_file(
+            directory=tmp_path,
+            file_name='late.toml',
+            content=sprite_file_content(
+                sprite_name='late', animations={'idle': [BORDERED_FRAME_ROWS]}
+            ),
+        )
+        mocker.patch.object(
+            type(self.canvas), '_update_ui_components', side_effect=ValueError('planted')
+        )
+
+        assert self.canvas.on_load_file_event(sprite_file) is False
+        assert ' '.join(self.scene.debug_text.text.split()) == (
+            f'Error loading sprite: planted ({sprite_file})'
+        )
+
     def test_canvas_resize_on_different_dimensions(self, tmp_path):
         """A 10x10 sprite resizes the 32x32 canvas to 10x10 and fills it with the frame."""
         sprite_file = self._write_sprite_file(

@@ -860,26 +860,39 @@ class AIManager:
             self.log.info('Saved AI response to temp file: %s', tmp_path)
             return tmp_path
 
-    def _load_animated_ai_sprite(self, tmp_path: str) -> None:
-        """Load animated AI sprite into canvas."""
+    def _load_animated_ai_sprite(self, tmp_path: str) -> bool:
+        """Load animated AI sprite into canvas.
+
+        Returns:
+            bool: Whether the canvas loaded it (when not, it has shown why).
+
+        """
         self.log.info('Loading animated sprite into existing animated canvas...')
 
         # Not a file of the user's (its temp file is deleted): the sprite stays unsaved
-        required(self.editor.canvas, what='the canvas').on_load_file_event(
+        if not required(self.editor.canvas, what='the canvas').on_load_file_event(
             tmp_path, counts_as_saved=False
-        )
+        ):
+            return False
 
         # Animation will be started by on_load_file_event, no need to start here
         self.log.info('AI animated sprite loaded successfully')
+        return True
 
-    def _load_static_ai_sprite(self, tmp_path: str) -> None:
-        """Load static AI sprite into canvas."""
+    def _load_static_ai_sprite(self, tmp_path: str) -> bool:
+        """Load static AI sprite into canvas.
+
+        Returns:
+            bool: Whether the canvas loaded it (when not, it has shown why).
+
+        """
         self.log.info('Loading static sprite into animated canvas...')
 
         # Load the static sprite into the current animated canvas
         canvas = required(self.editor.canvas, what='the canvas')
         # Not a file of the user's (its temp file is deleted): the sprite stays unsaved
-        canvas.on_load_file_event(tmp_path, counts_as_saved=False)
+        if not canvas.on_load_file_event(tmp_path, counts_as_saved=False):
+            return False
 
         # Animation will be started by on_load_file_event, no need to start here
         # Just verify the state after loading
@@ -902,6 +915,7 @@ class AIManager:
             sprite.dirty = 1
 
         self.log.info('AI static sprite loaded successfully into animated canvas')
+        return True
 
     def _update_ui_after_ai_load(self, request_id: str) -> None:
         """Update UI components after AI sprite load."""
@@ -1294,11 +1308,14 @@ class AIManager:
 
         self._cleanup_ai_request(request_id)
 
-    def _detect_and_load_ai_sprite(self, tmp_path: str) -> None:
+    def _detect_and_load_ai_sprite(self, tmp_path: str) -> bool:
         """Detect sprite type from a temp file and load it into the canvas.
 
         Args:
             tmp_path: Path to the temporary TOML file.
+
+        Returns:
+            bool: Whether the canvas loaded it (when not, it has shown why).
 
         """
         self.log.info('Detecting AI sprite type...')
@@ -1313,9 +1330,8 @@ class AIManager:
         self.log.debug('AI sprite is_playing: %s', sprite.is_playing)
 
         if is_animated:
-            self._load_animated_ai_sprite(tmp_path)
-        else:
-            self._load_static_ai_sprite(tmp_path)
+            return self._load_animated_ai_sprite(tmp_path)
+        return self._load_static_ai_sprite(tmp_path)
 
     def _update_sprite_description(self, original_prompt: str) -> None:
         """Update the loaded sprite's description with the original AI prompt.
@@ -1459,9 +1475,8 @@ class AIManager:
         tmp_path = self._create_temp_file_from_content(cleaned_content)
 
         # Detect sprite type and load appropriately
-        open_sprite = self._canvas_sprite()
         try:
-            self._detect_and_load_ai_sprite(tmp_path)
+            loaded = self._detect_and_load_ai_sprite(tmp_path)
         except (
             OSError,
             ValueError,
@@ -1475,9 +1490,12 @@ class AIManager:
             self._handle_ai_sprite_load_error(sprite_error, request_id, content)
             return
 
-        if self._canvas_sprite() is open_sprite:
-            # The canvas catches and logs its own load errors, and keeps its sprite. That one
-            # is not the answer: nothing below may touch it, or count the answer as loaded
+        if not loaded:
+            # The canvas catches, logs and shows its own load errors. A refused answer leaves it
+            # its sprite, which is not the answer: nothing below may touch it, or count the
+            # answer as loaded. Its own answer, not whether it still holds the sprite it held: a
+            # load failing after the canvas took the answer counted as loaded, and the prompt
+            # hid the error (bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md)
             self.log.info('Kept the AI response the canvas refused: %s', tmp_path)
             self._show_why_the_canvas_refused(request_id, content)
             return
