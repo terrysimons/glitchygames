@@ -151,7 +151,7 @@ class FileIOManager:
             # The canvas opens it as Load does: a picture is converted there, in a temporary
             # file, and opens unsaved (one path for every way a picture arrives)
             self.log.info('Sprite file or picture dropped - loading it')
-            self._load_converted_sprite(file_path, dropped_file=file_path)
+            self._load_dropped_file(file_path)
         else:
             self.log.info('Unsupported file type dropped on canvas: %s', file_path)
 
@@ -349,17 +349,17 @@ class FileIOManager:
     # Sprite loading into canvas
     # ──────────────────────────────────────────────────────────────────────
 
-    def _load_converted_sprite(self, toml_path: str, *, dropped_file: str) -> None:
+    def _load_dropped_file(self, file_path: str) -> None:
         """Load a dropped sprite file or picture into the editor (the canvas converts a picture).
 
         Args:
-            toml_path: The file to load: a sprite file, or a picture.
-            dropped_file: The file the player dropped, named when the load fails.
+            file_path: The file the player dropped: a sprite file, or a picture. It is named when
+                the load fails.
 
         """
         # A dropped file is a load boundary: a failed load is logged and shown, never raised
         try:
-            self._load_toml_into_canvas(toml_path)
+            self._load_into_canvas(file_path)
         except (
             OSError,
             ValueError,
@@ -368,8 +368,8 @@ class FileIOManager:
             KeyError,
             pygame.error,
         ) as error:
-            self.log.exception('Error loading converted sprite into editor')
-            self._report_load_failure(file_name=dropped_file, error=error)
+            self.log.exception('Error loading dropped file into editor')
+            self._report_load_failure(file_name=file_path, error=error)
 
     def _report_load_failure(self, *, file_name: str, error: Exception) -> None:
         """Show the player a dropped file that could not be loaded (the caller has logged it).
@@ -386,40 +386,40 @@ class FileIOManager:
         if canvas is not None:
             canvas.report_load_failure(file_name=file_name, error=error)
 
-    def _load_toml_into_canvas(self, toml_path: str) -> None:
-        """Load a TOML sprite into the editor's canvas sprite, if there is one.
+    def _load_into_canvas(self, file_path: str) -> None:
+        """Load a sprite file or picture into the editor's canvas sprite, if there is one.
 
         Args:
-            toml_path: Path to the TOML file.
+            file_path: The sprite file or picture.
 
         """
-        self.log.info('=== STARTING _load_converted_sprite ===')
+        self.log.info('=== STARTING _load_dropped_file ===')
         # The editor's canvas is the sprite that loads files (it was found by scanning the
         # scene's sprites for an on_load_file_event; the canvas is the only one that has it)
         canvas_sprite = self._canvas()
 
         if canvas_sprite is None:
-            self.log.warning('Could not find canvas sprite to load converted file')
+            self.log.warning('Could not find canvas sprite to load the dropped file')
             return
 
-        self._load_sprite_into_canvas(canvas_sprite, toml_path)
+        self._load_sprite_into_canvas(canvas_sprite, file_path)
         self._transfer_loaded_sprite_pixels(canvas_sprite)
         self._finalize_sprite_load(canvas_sprite)
 
-    def _load_sprite_into_canvas(self, canvas_sprite: LoadingCanvas, toml_path: str) -> None:
-        """Load a TOML sprite file into the canvas sprite.
+    def _load_sprite_into_canvas(self, canvas_sprite: LoadingCanvas, file_path: str) -> None:
+        """Load a sprite file or picture into the canvas sprite (the canvas converts a picture).
 
         Args:
             canvas_sprite: The canvas sprite to load into.
-            toml_path: Path to the TOML file.
+            file_path: The sprite file or picture.
 
         """
-        self.log.info('Loading converted sprite: %s', toml_path)
+        self.log.info('Loading dropped file: %s', file_path)
         self.log.info('Found canvas sprite: %s', type(canvas_sprite))
 
         # The canvas's load handler takes the file itself, as it takes an event naming it
         self.log.info('Calling on_load_file_event...')
-        canvas_sprite.on_load_file_event(toml_path)
+        canvas_sprite.on_load_file_event(file_path)
         self.log.info('on_load_file_event completed')
 
         # Update border thickness after loading (in case canvas was resized)
@@ -514,4 +514,4 @@ class FileIOManager:
             mini_view.dirty = 1
             mini_view.force_redraw()
 
-        self.log.info('Converted sprite loaded successfully into editor')
+        self.log.info('Dropped file loaded into editor')

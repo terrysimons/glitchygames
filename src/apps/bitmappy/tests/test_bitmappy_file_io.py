@@ -605,8 +605,8 @@ class TestValidateTomlContent:
             FileIOManager(StandInEditor())._validate_toml_content(toml_path)
 
 
-class TestLoadConvertedSprite:
-    """Test loading a converted sprite into the canvas."""
+class TestLoadDroppedFile:
+    """Test loading a dropped sprite file or picture into the canvas."""
 
     def test_first_frame_pixels_reach_the_canvas_and_mini_view(self, restore_onion_skinning):
         """The first frame's pixels are copied, transparent magenta made opaque."""
@@ -617,7 +617,7 @@ class TestLoadConvertedSprite:
         )
         editor = StandInEditor(canvas=canvas_sprite)
 
-        FileIOManager(editor)._load_converted_sprite('sprite.toml', dropped_file='sprite.toml')
+        FileIOManager(editor)._load_dropped_file('sprite.toml')
 
         # The transparent pixel stays the key, magenta at alpha 0, on the canvas
         expected_pixels = [TRANSPARENCY_KEY_COLOR, (255, 0, 0, 255)]
@@ -633,13 +633,13 @@ class TestLoadConvertedSprite:
     @pytest.mark.expected_log(
         'WARNING',
         'game.tools.bitmappy.file_io',
-        'Could not find canvas sprite to load converted file',
+        'Could not find canvas sprite to load the dropped file',
     )
     def test_no_canvas_sprite_loads_nothing(self):
         """An editor still being built, with no canvas, loads nothing."""
         editor = StandInEditor()
 
-        FileIOManager(editor)._load_converted_sprite('sprite.toml', dropped_file='sprite.toml')
+        FileIOManager(editor)._load_dropped_file('sprite.toml')
 
     def test_sprite_without_animations_leaves_canvas_pixels_alone(self):
         """A loaded sprite with no animations transfers no pixels."""
@@ -647,7 +647,7 @@ class TestLoadConvertedSprite:
         canvas_sprite.pixels = [(1, 2, 3, 255)]
         editor = StandInEditor(canvas=canvas_sprite)
 
-        FileIOManager(editor)._load_converted_sprite('sprite.toml', dropped_file='sprite.toml')
+        FileIOManager(editor)._load_dropped_file('sprite.toml')
 
         assert canvas_sprite.pixels == [(1, 2, 3, 255)]
         assert canvas_sprite.redraw_count == 2
@@ -658,7 +658,7 @@ class TestLoadConvertedSprite:
         canvas_sprite.pixels = [(1, 2, 3, 255)]
         editor = StandInEditor(canvas=canvas_sprite)
 
-        FileIOManager(editor)._load_converted_sprite('sprite.toml', dropped_file='sprite.toml')
+        FileIOManager(editor)._load_dropped_file('sprite.toml')
 
         assert canvas_sprite.pixels == [(1, 2, 3, 255)]
 
@@ -668,13 +668,13 @@ class TestLoadConvertedSprite:
         canvas_sprite.pixels = [(1, 2, 3, 255)]
         editor = StandInEditor(canvas=canvas_sprite)
 
-        FileIOManager(editor)._load_converted_sprite('sprite.toml', dropped_file='sprite.toml')
+        FileIOManager(editor)._load_dropped_file('sprite.toml')
 
         assert canvas_sprite.pixels == [(1, 2, 3, 255)]
         assert canvas_sprite.redraw_count == 2
 
     @pytest.mark.expected_log(
-        'ERROR', 'game.tools.bitmappy.file_io', 'Error loading converted sprite into editor'
+        'ERROR', 'game.tools.bitmappy.file_io', 'Error loading dropped file into editor'
     )
     def test_load_error_is_logged_not_raised(self, caplog):
         """An error inside the canvas load is caught and logged."""
@@ -688,11 +688,9 @@ class TestLoadConvertedSprite:
         editor = StandInEditor(canvas=canvas_sprite)
 
         with caplog.at_level(logging.ERROR, logger='game.tools.bitmappy.file_io'):
-            FileIOManager(editor)._load_converted_sprite(
-                'converted.toml', dropped_file='picture.png'
-            )
+            FileIOManager(editor)._load_dropped_file('picture.png')
 
-        assert any('Error loading converted sprite' in message for message in caplog.messages)
+        assert any('Error loading dropped file' in message for message in caplog.messages)
         # Shown to the player too, under the file they dropped (review sibling sweep of
         # bugs/2026-12-13-browser-failed-file-open-is-silent.md)
         ((file_name, error),) = canvas_sprite.reported_failures
@@ -923,6 +921,16 @@ WAYS_IN = {
 }
 
 
+def _named(*, way: str, picture: Path) -> str:
+    """The picture as the player named it that way: the Load dialog is given the name alone.
+
+    Returns:
+        str: The name or path.
+
+    """
+    return picture.name if way == 'the Load dialog' else str(picture)
+
+
 @contextlib.contextmanager
 def _editor_with_the_picture_opened(*, way: str, picture: Path) -> Generator[PlayerDrivenEditor]:
     """Run the real editor and open the picture the given way.
@@ -1017,6 +1025,12 @@ class TestAPictureOpensWithNoFileNameAndWritesNothingBesideIt:
             # A fresh start, as after New: quitting loses nothing (the picture is still where
             # it was), and no file name is kept (Save asks for one: the test below)
             assert not editor.scene.has_unsaved_changes()
+            # The sprite names the picture, never the removed temporary file: it was loaded from
+            # the converted text, so it has no file of its own
+            assert canvas.animated_sprite.source_path is None
+            assert canvas.animated_sprite.source_name == _named(
+                way=way, picture=picture_beside_a_sprite
+            )
             _assert_nothing_written_for(
                 picture=picture_beside_a_sprite, temporary_folder=temporary_folder
             )
@@ -1036,12 +1050,7 @@ class TestAPictureOpensWithNoFileNameAndWritesNothingBesideIt:
             FileIOManager, '_validate_toml_content', side_effect=ValueError('refused (injected)')
         )
 
-        # The file as the player named it: the Load dialog was given the name alone
-        named = (
-            picture_beside_a_sprite.name
-            if way == 'the Load dialog'
-            else str(picture_beside_a_sprite)
-        )
+        named = _named(way=way, picture=picture_beside_a_sprite)
 
         with _editor_with_the_picture_opened(way=way, picture=picture_beside_a_sprite) as editor:
             assert ' '.join(editor.scene.debug_text.text.split()) == (
@@ -1086,6 +1095,26 @@ class TestAPictureOpensWithNoFileNameAndWritesNothingBesideIt:
             frame = editor.scene.canvas.animated_sprite.animation_data[animation][0]
             assert {pixel[:3] for pixel in frame.get_pixel_data()} == {PICTURE_COLOR}
             assert editor.scene.has_unsaved_changes()
+            _assert_nothing_written_for(
+                picture=picture_beside_a_sprite, temporary_folder=temporary_folder
+            )
+
+    def test_a_picture_dropped_on_a_film_strip_off_the_frames_is_a_new_frame(
+        self, picture_beside_a_sprite, temporary_folder
+    ):
+        """Dropped on a strip but on none of its frames, the picture is added as the last frame."""
+        with player_driven_editor() as editor:
+            animation = next(iter(editor.scene.film_strip_sprites))
+            frames = editor.scene.canvas.animated_sprite.animation_data[animation]
+            frame_count = len(frames)
+
+            editor.drop(
+                picture_beside_a_sprite, position=editor.strip_position_off_the_frames(animation)
+            )
+
+            frames = editor.scene.canvas.animated_sprite.animation_data[animation]
+            assert len(frames) == frame_count + 1
+            assert {pixel[:3] for pixel in frames[-1].get_pixel_data()} == {PICTURE_COLOR}
             _assert_nothing_written_for(
                 picture=picture_beside_a_sprite, temporary_folder=temporary_folder
             )

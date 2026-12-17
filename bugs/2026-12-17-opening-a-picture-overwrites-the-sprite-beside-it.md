@@ -25,13 +25,16 @@
     message and no `source_path` names the removed file.
   - The sprite opens with no file name, as after File > New: quitting without a change asks nothing,
     as before, since the picture is still where it was; Save asks for a name, its box empty.
-  - A picture dropped on a film strip frame was already read straight into the frame; it writes
-    nothing, and a test now says so.
+  - A picture dropped on a film strip, on a frame or off the frames (a new frame), was already
+    read straight into the sprite; it writes nothing, and tests now say so.
+  - The drop's own loader is renamed for what it takes: `_load_dropped_file` and
+    `_load_into_canvas` (were `_load_converted_sprite` and `_load_toml_into_canvas`).
 - **Tests**: `TestAPictureOpensWithNoFileNameAndWritesNothingBesideIt` in
   `src/apps/bitmappy/tests/test_bitmappy_file_io.py`: for each way in, the sprite beside the picture
   stays byte-identical, nothing new appears in its folder, the canvas shows the picture, and nothing
   is left in the temporary folder, also after a conversion refused after writing and after a `.png`
-  that is no picture; the film strip frame drop; Save's box after a picture.
+  that is no picture; the loaded sprite has no `source_path` and is named by the picture, never the
+  removed file; the film strip drops, on a frame and off the frames; Save's box after a picture.
 - **Test gap**: the conversion tests asserted the beside-the-picture file as the intended result
   (`assert output_path == str(tmp_path / 'two.toml')`), each in an empty folder, so none had a sprite
   of the same name to lose, and none looked at the folder afterwards.
@@ -44,5 +47,7 @@
   `x.bookmarked.jsonl.gz` beside the recording (rule 16 in `replay/driver.py`). Whether those should
   refuse an existing file is left to the owner. Save in Bitmappy has no overwrite check of its own:
   a name already taken is replaced.
+- **Related**: bugs/2026-11-24-replayed-png-drop-writes-and-reads-real-files.md (open): its write
+  beside the PNG in a replay is gone with this fix; its unrecorded read is not.
 - **Reporter**: The builder of fix/refused-dropped-sprite-file-carries-on ("PNG overwrite" to-do row)
 - **Date Reported**: 2026-12-17
