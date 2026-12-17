@@ -348,6 +348,35 @@ commands:
             export PATH="$HOME/.local/bin:$PATH"
             nox -s static-analysis
 
+  # The local AI service's lint, format and types (services/ai-service: its own lock, tools and
+  # settings)
+  nox-lint-ai-service:
+    steps:
+      - run:
+          name: "The AI service's lint and types (ruff, basedpyright, ty)"
+          command: |
+            export PATH="$HOME/.local/bin:$PATH"
+            nox -s lint-ai-service
+
+  # The local AI service's own tests (services/ai-service: its own lock, environment and 100%
+  # coverage rule, which its run applies itself). Run even when an earlier step failed, as the
+  # suite's are
+  nox-test-ai-service:
+    steps:
+      - run:
+          name: "The AI service's tests (pytest + coverage)"
+          when: always
+          command: |
+            export PATH="$HOME/.local/bin:$PATH"
+            nox -s test-ai-service
+      - store_test_results:
+          path: test-results/junit-ai-service.xml
+          when: always
+      - store_artifacts:
+          path: test-results/junit-ai-service.xml
+          destination: junit-ai-service.xml
+          when: always
+
   nox-timer-report:
     parameters:
       no_output_timeout:
@@ -836,7 +865,9 @@ jobs:
   # Every check that gives the same answer on every OS, once, on Linux beside the test jobs (the
   # owner, 2026-11-22): format, lint (ruff, the one strict docs build of a pipeline, YAML, TOML,
   # deptry, vulture), the type checkers, and the security scan (bandit, the syft SBOM and its
-  # drift check, grype, licenses; the SBOM is the same on every platform). They ran on the macOS
+  # drift check, grype, licenses; the SBOM is the same on every platform), and the local AI
+  # service's own tests, seconds on this one machine (the Linux test job's setup would put them on
+  # each of its six). The checks ran on the macOS
   # job, where the docs were built twice (job 5021: 553 s inside lint, 124 s in lint-docs) at 200
   # credits a minute, and macOS jobs run one at a time
   checks-linux:
@@ -874,6 +905,8 @@ jobs:
           path: test-results/basedpyright-output.txt
           destination: basedpyright-output.txt
           when: always
+      - nox-lint-ai-service
+      - nox-test-ai-service
       - install-supply-chain-tools-linux
       - nox-security-scan
       - save-uv-cache-posix
@@ -1249,7 +1282,8 @@ workflows:
           filters: pipeline.parameters.test-scope == "all"
       - test-python-3-15-windows:
           filters: pipeline.parameters.test-scope == "all"
-      # Format, lint, the docs build, type checks and the security scan, beside the tests. A
+      # Format, lint, the docs build, type checks, the AI service's tests and the security scan,
+      # beside the tests. A
       # docs-only change leaves it out too: of its checks only the strict docs build reads
       # Markdown, and markdown-checks runs that build
       - checks-linux:

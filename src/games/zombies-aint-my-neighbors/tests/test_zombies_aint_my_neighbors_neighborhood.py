@@ -990,18 +990,39 @@ def test_everything_the_scene_tracks_is_in_its_sprites_through_a_busy_game():
     assert all(sprite.alive() for sprite in (*scene.zombies, *scene.zaps))
 
 
-def test_no_sprite_file_loads_during_play(mocker):
-    """Zombies and zaps come from pools built before play: twenty busy seconds load nothing."""
+BUSY_SECONDS = 20.0
+# Over 400 seeds the first zombie went back to its pool between 17 and 20.5 s; twice that is a bug
+FIRST_ZOMBIE_BACK_BY_SECONDS = 40.0
+POOLS_TEST = 'test_no_sprite_file_loads_during_play'
+
+
+@pytest.mark.parametrize('seed_case', seed_cases(test=POOLS_TEST))
+def test_no_sprite_file_loads_during_play(seed_case, request, mocker):
+    """Zombies and zaps come from pools built before play: a busy game loads nothing.
+
+    It plays at least 20 s, then on until the first zombie goes back to its pool, as the seed
+    decides when that is: seed 9508410638881637979 gives none back in 20 s
+    (bugs/2026-11-24-zombies-pool-test-failed-once-in-a-gate.md).
+    """
+    seed = resolve_seed(seed_case, node=request.node, test=POOLS_TEST)
+    reset_streams(seed=seed)
+    note = failure_note(test=POOLS_TEST, vector='default', seed=seed)
     scene = busy_yard()
     loads = mocker.spy(AnimatedSprite, '__init__')
     hold_fire(scancodes=(pygame.KSCAN_J,), pads_firing=(1, 2, 3))
+    started = scene.game_time
 
-    run(scene, seconds=20.0)
+    run(scene, seconds=BUSY_SECONDS)
+    while (
+        scene.zombie_pool.given_back == 0
+        and scene.game_time - started < FIRST_ZOMBIE_BACK_BY_SECONDS
+    ):
+        run(scene, seconds=FRAME_SECONDS)
 
-    assert loads.call_count == 0
+    assert loads.call_count == 0, note
     # The run did reuse: zombies and zaps were taken from their pools and given back
-    assert scene.zombie_pool.given_back > 0
-    assert scene.zap_pool.given_back > scene.zap_pool.size
+    assert scene.zombie_pool.given_back > 0, note
+    assert scene.zap_pool.given_back > scene.zap_pool.size, note
 
 
 # Neighbors, lives and the stage's end (feature plan 7)

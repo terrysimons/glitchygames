@@ -144,7 +144,7 @@ class Workers:
                 silently replaced with another size.
 
         """
-        role_names = {role.value} | ({'vision'} if role is ModelRole.REASONING else set())
+        role_names = {role.value} | ({'vision'} if role is ModelRole.REASONING else set[str]())
         candidates = [
             model
             for model in self.settings.models
