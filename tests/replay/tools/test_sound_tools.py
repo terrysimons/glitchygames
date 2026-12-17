@@ -565,6 +565,49 @@ def test_migrate_never_overwrites_its_input(tmp_path, capsys):
     assert recipes.read_text(encoding='utf-8') == MIGRATABLE_RECIPES
 
 
+@pytest.mark.parametrize(
+    'named_output', [False, True], ids=['default-beside-input', 'migrated-output']
+)
+def test_migrate_refuses_to_replace_a_file_that_is_already_there(tmp_path, capsys, named_output):
+    """An existing output, default or named, is refused: CANNOT_WRITE_OUTPUT, left as it was.
+
+    Spec: sound-migrate never replaces a file that exists (the exit code is the one for an
+    output that cannot be created, EX_CANTCREAT). The refusal names the file and no partial
+    file is left behind.
+    """
+    recipes = write_recipes(tmp_path, MIGRATABLE_RECIPES)
+    existing = tmp_path / ('chosen.toml' if named_output else f'recipes{MIGRATED_SUFFIX}')
+    existing.write_text('hand edited\n', encoding='utf-8')
+    arguments = ['sound-migrate', str(recipes)]
+    if named_output:
+        arguments += ['--migrated-output', str(existing)]
+
+    status = command.main(arguments)
+
+    captured = capsys.readouterr()
+    assert status == ExitCode.CANNOT_WRITE_OUTPUT
+    assert f'{existing}: already exists; not replacing it' in captured.err
+    assert not captured.out
+    assert existing.read_text(encoding='utf-8') == 'hand edited\n'
+    assert sorted(path.name for path in tmp_path.iterdir()) == sorted([recipes.name, existing.name])
+
+
+def test_migrate_twice_writes_once_and_refuses_the_second_run(tmp_path, capsys):
+    """Running the same migration again is refused and leaves the first result untouched."""
+    recipes = write_recipes(tmp_path, MIGRATABLE_RECIPES)
+    migrated = tmp_path / f'recipes{MIGRATED_SUFFIX}'
+
+    first_status = command.main(['sound-migrate', str(recipes)])
+    first_text = migrated.read_text(encoding='utf-8')
+    capsys.readouterr()
+    second_status = command.main(['sound-migrate', str(recipes)])
+
+    assert first_status == ExitCode.SUCCESS
+    assert second_status == ExitCode.CANNOT_WRITE_OUTPUT
+    assert 'already exists' in capsys.readouterr().err
+    assert migrated.read_text(encoding='utf-8') == first_text
+
+
 def test_migrate_of_a_missing_file_is_missing_input(tmp_path, capsys):
     """A file that does not exist is MISSING_INPUT."""
     status = command.main(['sound-migrate', str(tmp_path / 'absent.toml')])

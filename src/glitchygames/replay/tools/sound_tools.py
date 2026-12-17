@@ -11,8 +11,10 @@ Both run no game (registry.py's ``TOOLS``):
 - **sound-migrate** (``mygame --sound-migrate FILE [--migrated-output PATH]``, or
   ``glitchygames sound-migrate ...``): rewrites a version 0 recipe file (``[recipes.<name>]``) as
   a version 1 sound file (feature spec 9.1; impl spec 10.4), written with ``tomlkit`` beside it as
-  ``<stem>.v1.toml`` (or at PATH; never over FILE). Each recipe becomes an instrument and a sound
-  of the same name: each tone a source (``tone_1``...: its wave or white noise, its start pitch,
+  ``<stem>.v1.toml`` (or at PATH; never over FILE, and never over a file already there: that is
+  refused with ``CANNOT_WRITE_OUTPUT``, the output that cannot be created, and nothing is
+  written). Each recipe becomes an instrument and a sound of the same name: each tone a source
+  (``tone_1``...: its wave or white noise, its start pitch,
   its pitch curve, its filter and its volume as the source's level), the tones' shared envelope
   the instrument's (linear, as version 0's), the recipe's ``peak`` the instrument's normalization
   (version 1 normalizes to -1 dBFS, so the sound's volume is the recipe's ``volume`` x ``peak`` /
@@ -35,7 +37,7 @@ Both run no game (registry.py's ``TOOLS``):
 Exit codes (``ExitCode``): ``SUCCESS``; ``MISSING_INPUT`` when the sound or recipe file does not
 exist; ``UNUSABLE_INPUT`` when it cannot be read, is not what the tool takes or cannot be
 migrated; ``OPTIONS_REFUSED`` when the migrated file would overwrite its input;
-``CANNOT_WRITE_OUTPUT`` when the output cannot be written.
+``CANNOT_WRITE_OUTPUT`` when the output already exists or cannot be written.
 """
 
 from __future__ import annotations
@@ -191,6 +193,23 @@ def migrated_path(*, path: Path) -> Path:
     return path.with_name(f'{path.stem}{MIGRATED_SUFFIX}')
 
 
+def _destination_refusal(*, destination: Path) -> str | None:
+    """Say why the migrated file cannot be written: it exists, or ``output_refusal``'s reason.
+
+    A file already there is never replaced: it may have been edited by hand since an earlier
+    migration. A directory is left to ``output_refusal``, which names it as one.
+
+    Args:
+        destination: Where the version 1 file would go.
+
+    Returns:
+        The reason (one line, naming the path), or None when the file can be written.
+    """
+    if destination.exists() and not destination.is_dir():
+        return f'{destination}: already exists; not replacing it'
+    return output_refusal(path=destination)
+
+
 def sound_migrate(*, path: Path, output: Path | None) -> ExitCode:  # ruff: ignore[too-many-return-statements] - one exit per refusal, in the order the docstring lists them
     """Rewrite a version 0 recipe file as a version 1 sound file.
 
@@ -223,7 +242,7 @@ def sound_migrate(*, path: Path, output: Path | None) -> ExitCode:  # ruff: igno
         sys.stderr.write(f'{path} cannot be migrated to version {CURRENT_SCHEMA_VERSION} yet:\n')
         sys.stderr.writelines(f'  {problem}\n' for problem in problems)
         return ExitCode.UNUSABLE_INPUT
-    refusal = output_refusal(path=destination)
+    refusal = _destination_refusal(destination=destination)
     if refusal is not None:
         sys.stderr.write(f'{refusal}\n')
         return ExitCode.CANNOT_WRITE_OUTPUT
