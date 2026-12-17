@@ -69,12 +69,14 @@ class MouseEventManager(ResourceManager):
         def _is_notch_the_scene_ignores(self: Self, *, event: MouseButtonEvent) -> bool:
             """Whether a press or release is a wheel notch the scene must not get.
 
-            The one place ``Scene.WHEEL_NOTCHES_ARE_CLICKS`` is asked: such a scene gets no press,
-            release, drag or drop of buttons 4 and 5, and a drag it has going on stays one. Nor
-            does any scene get the notch over a sprite that takes the wheel (``TAKES_MOUSE_WHEEL``):
-            the notch is that sprite's, so it moves no focus and scrolls nothing of the scene's.
-            Both halves of a notch go by the frame's pointer, as its turn has no position of its
-            own: one notch never reaches both a sprite and the scene, nor neither.
+            What decides a notch's owner: its press, once
+            (``SceneManager._wheel_press_is_nobodys``).
+            No scene owns it when the active scene takes no notch as a click
+            (``Scene.WHEEL_NOTCHES_ARE_CLICKS``) or a sprite that takes the wheel
+            (``TAKES_MOUSE_WHEEL``) is under the frame's pointer, as the notch's turn has no
+            position of its own; then no scene gets its press, release, drag or drop, so it moves
+            no focus, and a drag going on stays one. The release goes as the press went, wherever
+            and whenever it lands (``HeldPresses``): a scene gets both halves or neither.
 
             Args:
                 event: The press or release.
@@ -83,13 +85,9 @@ class MouseEventManager(ResourceManager):
                 bool: True when the active scene must not get it.
 
             """
-            if event.button not in MOUSE_WHEEL_BUTTONS:
-                return False
-            # Asked first: a release it withholds from a takeover is kept for the scene behind
-            if self.game.withholds_wheel_notch(event=event):
-                return True
-            position = current_input().mouse_position
-            return sprite_taking_the_wheel(self.game, position=position) is not None
+            return event.button in MOUSE_WHEEL_BUTTONS and self.game.withholds_wheel_notch(
+                event=event
+            )
 
         @override
         def on_mouse_motion_event(self: Self, event: MouseMotionEvent) -> None:

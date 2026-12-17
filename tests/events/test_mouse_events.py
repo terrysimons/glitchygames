@@ -1706,6 +1706,16 @@ class TestASceneThatTakesNoNotchAsAClick:
             ('release', MOUSE_BUTTON_LEFT),
         ]
 
+    @pytest.mark.parametrize('event_type', [pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP])
+    def test_without_a_scene_the_scene_manager_withholds_no_notch(self, mocker, event_type):
+        """Neither half: there is no scene to keep one from, nor a sprite to give it to."""
+        manager = SceneManager()
+        mocker.patch.object(manager, 'active_scene', new=None)
+
+        notch = _button_event(event_type, button=MOUSE_WHEEL_SCROLL_UP)
+
+        assert manager.withholds_wheel_notch(event=notch) is False
+
     def test_the_scene_manager_answers_for_its_active_scene(self, mocker):
         """The mouse manager's game is the scene manager: without a scene a notch is a click."""
         manager = SceneManager()

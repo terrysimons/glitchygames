@@ -1145,9 +1145,11 @@ gets every other turn. So a scene writes nothing for its text boxes to scroll, m
 them itself, and its own use of the wheel (a zoom) stops over a box, at the ends of the box's text too.
 Sprites that do not scroll are looked through, so a game's own pointer sprite, or a panel drawn over a
 box, does not stop the box from scrolling. A panel or popup that must stop it sets `TAKES_MOUSE_WHEEL = True`
-and ignores the turn: its `on_mouse_wheel_event` does nothing. Both halves of a notch go by the frame's
-polled pointer (`current_input().mouse_position`; a `MOUSEWHEEL` has no position), not the button press's
-own `pos`, so one notch never reaches both a sprite and the scene, nor neither.
+and ignores the turn: its `on_mouse_wheel_event` does nothing. A notch's owner is decided once, at its
+press (`SceneManager._wheel_press_is_nobodys`), by the frame's polled pointer
+(`current_input().mouse_position`; a `MOUSEWHEEL` has no position), not the press's own `pos`.
+`HeldPresses` notes the answer, and the release goes the same way wherever and in whatever frame it
+lands: a scene gets both halves of a notch or neither, and is never left holding button 4 or 5.
 
 ```mermaid
 sequenceDiagram

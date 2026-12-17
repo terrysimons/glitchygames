@@ -57,6 +57,13 @@
   `WHEEL_NOTCHES_ARE_CLICKS`. Before, in a scene that takes notches as clicks (the default), the press
   reached `Scene.on_mouse_button_down_event`, so scrolling a chat log ended editing in the entry box
   below it and its selection. The scroll handlers' own checks went, as no such press reaches them.
+- **Re-review**: judging the press and the release each on its own gave a scene half a click: a
+  game's press of 4 that opened a dialog with a box under the pointer left the game holding 4, and
+  halves in different frames gave a lone release or a held button. The owner is now decided once,
+  at the press (`SceneManager._wheel_press_is_nobodys`), and `HeldPresses` (#406) carries it: a press
+  no scene owns is noted as given to nobody, so its release is dropped wherever it lands. One
+  record of who got a press, as for transitions and takeovers. Tests:
+  `TestANotchIsWhollyTheBoxsOrWhollyTheScenes` in `tests/scenes/builtin_scenes/test_pause_screen.py`.
 - **Left open** (plans/future-work.md): the scrollbar covers the ends of long lines, as the text wraps
   to the box's whole width.
 - **Reporter**: The review of

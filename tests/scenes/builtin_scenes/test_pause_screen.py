@@ -41,6 +41,7 @@ from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
 from glitchygames.sprites import Sprite
 from glitchygames.testing.keys import qwerty_scancode
 from glitchygames.transitions import FadeTransition
+from glitchygames.ui import MultiLineTextBox
 from glitchygames.ui.buttons import CheckboxSprite
 from glitchygames.ui.dialogs import (
     ConfirmationChoice,
@@ -2703,6 +2704,116 @@ class TestANotchIsLetGoWhereItWasPressed:
 
         assert isolated_scene_manager.active_scene is game
         assert game.drops == []
+
+
+class NotchTakingDialog(ConfirmationDialogScene):
+    """A confirmation dialog that takes notches as clicks, as a game's own dialog may."""
+
+    WHEEL_NOTCHES_ARE_CLICKS = True
+
+
+# A box that scrolls, at the top left of the screen, and where the pointer is over it and off it
+LINES_THAT_SCROLL = '\n'.join(f'line {number}' for number in range(40))
+OVER_THE_BOX = (5, 5)
+OFF_THE_BOX = (300, 300)
+
+
+def _box_that_scrolls(*, scene: Scene) -> MultiLineTextBox:
+    return MultiLineTextBox(
+        x=0,
+        y=0,
+        width=60,
+        height=60,
+        text=LINES_THAT_SCROLL,
+        parent=scene,
+        groups=scene.all_sprites,
+    )
+
+
+def _notch_half(event_type: int, *, button: int, position: tuple[int, int]) -> pygame.event.Event:
+    return pygame.event.Event(event_type, pos=position, button=button)
+
+
+@pytest.mark.draws_frames
+@pytest.mark.parametrize('button', [pygame.BUTTON_WHEELUP, pygame.BUTTON_WHEELDOWN])
+class TestANotchIsWhollyTheBoxsOrWhollyTheScenes:
+    """A scene gets both halves of a notch or neither, and is left holding nothing.
+
+    Who gets a notch is decided at its press, by the box under the pointer then; its release goes
+    the same way.
+
+    bugs/2026-12-16-multi-line-text-box-ignores-the-wheel-and-a-new-width.md
+    """
+
+    @pytest.mark.parametrize('dialog_takes_notches', [True, False])
+    def test_a_notch_that_opens_a_dialog_with_a_box_is_let_go_in_the_game(
+        self, isolated_scene_manager, mocker, button, dialog_takes_notches
+    ):
+        """The game had the press; the release lands over a box in the dialog it opened."""
+        mocker.patch('pygame.mouse.get_pos', return_value=OVER_THE_BOX)
+        dialog_class = NotchTakingDialog if dialog_takes_notches else ConfirmationDialogScene
+        boxes: list[MultiLineTextBox] = []
+
+        def open_dialog(game: WheelGame) -> None:
+            dialog = dialog_class(
+                game,
+                title='Leave?',
+                message='',
+                choices=[ConfirmationChoice(label='Go on', on_choose=_leave_dialog)],
+                cancel_choice=0,
+                options=game.options,
+            )
+            boxes.append(_box_that_scrolls(scene=dialog))
+            isolated_scene_manager.switch_to_scene(dialog)
+
+        game = _start_held_input_game(isolated_scene_manager, game_class=WheelGame)
+        assert isinstance(game, WheelGame)
+        game.open_dialog = open_dialog
+        game.arrivals.clear()
+        step(
+            isolated_scene_manager,
+            _notch_half(pygame.MOUSEBUTTONDOWN, button=button, position=OVER_THE_BOX),
+            _notch_half(pygame.MOUSEBUTTONUP, button=button, position=OVER_THE_BOX),
+        )
+        dialog = required(isolated_scene_manager.active_scene, what='the dialog')
+        assert isinstance(dialog, ConfirmationDialogScene)
+        boxes[0].deactivate()
+        dialog.all_sprites.remove(boxes[0])
+        _choose_the_only_choice(isolated_scene_manager, dialog)
+
+        assert isolated_scene_manager.active_scene is game
+        assert game.arrivals == [('MouseButtonDown', button), ('MouseButtonUp', button)]
+        assert game.mouse_buttons_held == set()
+
+    @pytest.mark.parametrize(
+        'pressed_over_the_box', [True, False], ids=['pressed over the box', 'let go over the box']
+    )
+    def test_a_notch_split_across_frames_is_whole(
+        self, isolated_scene_manager, mocker, button, pressed_over_the_box
+    ):
+        """Posted halves may come in different frames, the pointer crossing the box's edge."""
+        pressed_at, released_at = (
+            (OVER_THE_BOX, OFF_THE_BOX) if pressed_over_the_box else (OFF_THE_BOX, OVER_THE_BOX)
+        )
+        pointer = mocker.patch('pygame.mouse.get_pos', return_value=pressed_at)
+        game = _start_held_input_game(isolated_scene_manager, game_class=WheelGame)
+        box = _box_that_scrolls(scene=game)
+        game.arrivals.clear()
+
+        step(
+            isolated_scene_manager,
+            _notch_half(pygame.MOUSEBUTTONDOWN, button=button, position=pressed_at),
+        )
+        pointer.return_value = released_at
+        step(
+            isolated_scene_manager,
+            _notch_half(pygame.MOUSEBUTTONUP, button=button, position=released_at),
+        )
+
+        both_halves = [('MouseButtonDown', button), ('MouseButtonUp', button)]
+        assert game.arrivals == ([] if pressed_over_the_box else both_halves)
+        assert game.mouse_buttons_held == set()
+        box.deactivate()
 
 
 class PausesOnRightRelease(HeldInputGame):
