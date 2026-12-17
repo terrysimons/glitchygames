@@ -338,6 +338,8 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         fresh_frame.set_pixel_data([TRANSPARENCY_KEY_COLOR] * (width * height))
 
         fresh_sprite.animation_data['default'] = [fresh_frame]
+        # Nobody chose it: until a rename, one frame of it is saved as a still picture
+        fresh_sprite.unchosen_animation_name = 'default'
         fresh_sprite.frame_manager.current_animation = 'default'
         fresh_sprite.frame_manager.current_frame = 0
 

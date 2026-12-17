@@ -628,16 +628,16 @@ flowchart TD
 
     subgraph Save["Save Path"]
         subgraph APP_SAVE["Bitmappy"]
-            CANVAS_SAVE["AnimatedCanvasSprite.on_save_file_event()"] --> DECIDE{"One frame?"}
-            DECIDE -->|No| SER["AnimatedSpriteSerializer\n-> AnimatedSprite.save()"]
-            DECIDE -->|Yes| CANVAS_STATIC["AnimatedCanvasSprite._save_as_static_sprite()\nbuilds an AnimatedSprite, calls its save()"]
+            CANVAS_SAVE["AnimatedCanvasSprite.on_save_file_event()"] --> SER["AnimatedSpriteSerializer\n-> AnimatedSprite.save()"]
         end
         subgraph ENGINE_SAVE["Engine"]
-            STATIC["AnimatedSprite.save()\nwrites to_text() (sprite_to_text)"]
-            WRITE_TOML["Write TOML\ncolors (per-pixel alpha detected) + frames + animations"]
+            DECIDE{"AnimatedSprite.to_text():\nwould the still form give\nthis sprite back?"}
+            STATIC["Still picture\npixels in [sprite]"]
+            WRITE_TOML["[[animation]] tables\ncolors (per-pixel alpha detected) + frames + animations"]
+            DECIDE -->|Yes| STATIC
+            DECIDE -->|No| WRITE_TOML
         end
-        CANVAS_STATIC --> STATIC
-        SER --> WRITE_TOML
+        SER --> DECIDE
         FILE_OUT["output.toml"]
         STATIC --> FILE_OUT
         WRITE_TOML --> FILE_OUT

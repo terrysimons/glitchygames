@@ -66,6 +66,13 @@ ONE_FRAME_ANIMATED_SPRITE = (
     f'{COLORS_SECTION}'
 )
 
+FRAME_HITBOX_SECTION = (
+    '[animation.frame.hitbox]\noffset_x = 1\noffset_y = 0\nwidth = 1\nheight = 2\n\n'
+)
+ONE_FRAME_ANIMATED_SPRITE_WITH_HITBOX = ONE_FRAME_ANIMATED_SPRITE.replace(
+    COLORS_SECTION, f'{FRAME_HITBOX_SECTION}{COLORS_SECTION}'
+)
+
 UNEVEN_ROWS_SPRITE = f'[sprite]\nname = "ragged"\npixels = """\n#.\n###\n"""\n\n{COLORS_SECTION}'
 
 UNEVEN_FRAME_ROWS_SPRITE = (
@@ -356,6 +363,25 @@ class TestAnimationTimings:
                 sprite_file=sprite_file, directory=tmp_path
             )
 
+    def test_a_lost_interval_of_a_one_frame_animation_fails(self, tmp_path, mocker):
+        """A one-frame animation keeps its [[animation]] table, so its timing is checked too."""
+        sprite_file = write_sprite(
+            directory=tmp_path, name='blinker.toml', text=ONE_FRAME_ANIMATED_SPRITE
+        )
+        saved_directory = tmp_path / 'saved'
+        saved_directory.mkdir()
+        try:
+            sprite_files.check_animation_timings_survive_a_save_round_trip(
+                sprite_file=sprite_file, directory=saved_directory
+            )
+        except pytest.skip.Exception as skipped:
+            pytest.fail(f'the check skipped it: {skipped}')
+        save_altered(mocker=mocker, find='frame_interval = 0.1', replace='frame_interval = 0.5')
+        with pytest.raises(AssertionError, match=r'blinker\.toml'):
+            sprite_files.check_animation_timings_survive_a_save_round_trip(
+                sprite_file=sprite_file, directory=saved_directory
+            )
+
     def test_a_lost_frame_interval_fails(self, tmp_path, mocker):
         """A writer that hard-codes frame_interval = 0.5 fails the comparison."""
         sprite_file = write_sprite(directory=tmp_path, name='walker.toml', text=ANIMATED_SPRITE)
@@ -418,15 +444,42 @@ class TestHitboxes:
             sprite_file=sprite_file, directory=saved_directory
         )
 
-    def test_a_one_frame_animation_is_skipped(self, tmp_path):
-        """A one-frame animation is saved in the static format: skipped."""
+    def test_a_one_frame_animation_is_checked_and_passes(self, tmp_path):
+        """A one-frame animation keeps its [[animation]] table and its frame's hitbox."""
         sprite_file = write_sprite(
-            directory=tmp_path, name='blinker.toml', text=ONE_FRAME_ANIMATED_SPRITE
+            directory=tmp_path, name='blinker.toml', text=ONE_FRAME_ANIMATED_SPRITE_WITH_HITBOX
         )
-        with pytest.raises(pytest.skip.Exception, match='static format'):
+        saved_directory = tmp_path / 'saved'
+        saved_directory.mkdir()
+        try:
             sprite_files.check_hitboxes_survive_a_save_round_trip_unchanged(
-                sprite_file=sprite_file, directory=tmp_path
+                sprite_file=sprite_file, directory=saved_directory
             )
+        except pytest.skip.Exception as skipped:
+            pytest.fail(f'the check skipped it: {skipped}')
+
+    @pytest.mark.parametrize(
+        ('find', 'replace'),
+        [(FRAME_HITBOX_SECTION, ''), ('width = 1\n', 'width = 2\n')],
+        ids=['lost', 'changed'],
+    )
+    def test_a_one_frame_animation_whose_hitbox_is_lost_or_changed_fails(
+        self, tmp_path, mocker, find, replace
+    ):
+        """A writer that drops or alters the one frame's hitbox fails the comparison."""
+        sprite_file = write_sprite(
+            directory=tmp_path, name='blinker.toml', text=ONE_FRAME_ANIMATED_SPRITE_WITH_HITBOX
+        )
+        save_altered(mocker=mocker, find=find, replace=replace)
+        saved_directory = tmp_path / 'saved'
+        saved_directory.mkdir()
+        try:
+            with pytest.raises(AssertionError, match=r'blinker\.toml: saved hitboxes'):
+                sprite_files.check_hitboxes_survive_a_save_round_trip_unchanged(
+                    sprite_file=sprite_file, directory=saved_directory
+                )
+        except pytest.skip.Exception as skipped:
+            pytest.fail(f'the check skipped it: {skipped}')
 
     def test_a_synthesised_hitbox_fails(self, tmp_path, mocker):
         """A writer that adds a hitbox the file never defined fails."""
