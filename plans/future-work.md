@@ -224,11 +224,14 @@ local branches are deleted. The decisions made on the way, for the record:
   - ~~In the Delete Animation and Delete Frame dialogs a click beside the text box takes its keys for
     good~~ Fixed 2026-12-16: the five dialogs with a text box give it back at any release, one path.
 - **A press held still before a drag makes the stroke two undo steps in Bitmappy** (found
-  2026-12-16, reproduced with the frame clock advancing 1/60 s a frame): press on the canvas, wait
-  more than 0.1 s, then drag: the press's pixel is one undo step and the drag another. The single
-  click timer (`FrameOperationManager.check_single_click_timer`, `PIXEL_CHANGE_DEBOUNCE_SECONDS`)
-  submits a lone pixel while the button is still down. The test harness's frame clock does not
-  advance, so no test sees it.
+  2026-12-16, on main too): press on the canvas, hold still more than 0.1 s, then drag: the press's
+  pixel is one undo step and the drag another. The single click timer
+  (`FrameOperationManager.check_single_click_timer`, `PIXEL_CHANGE_DEBOUNCE_SECONDS`) submits a
+  lone pixel while the button is still down. Reproduction on real frames (running editor, dummy
+  driver): left press on canvas pixel (2, 3); N still frames, each after
+  `glitchygames.sources.advance_frame_clock(seconds=1 / 60)`; moves to (3, 3) and (4, 3), each
+  after the same advance; left release. N = 0 or 3 gives 1 undo step; N = 6, 7 or 10 gives 2. The
+  harness's frame clock stands still unless a test advances it, so no test shows it yet.
 - **A left drag with another button's click in it gets no drop** (found 2026-12-16): the mouse
   manager keeps one `mouse_dragging` flag and ends it, with a drop, at any button's release, so the
   left release after it drops nothing unless the mouse moved in between. No Bitmappy code uses a

@@ -574,8 +574,9 @@ and so does a press anywhere else, which then does its own work (paints, selects
 step of its own; Escape cancels. An empty, unchanged or used name closes the box and renames nothing.
 A click on the name being typed, or in a slider's box being edited, keeps what was typed. A turn of
 the wheel is no click, in the editor or its dialogs (`Scene.WHEEL_NOTCHES_ARE_CLICKS`). A stroke and a
-slider drag are the left button's, and only its release ends them: a click of the middle, right or a
-side button inside either leaves it going, and the stroke stays one undo step. The release of any
+slider drag are the left button's, and only its release ends them, wherever it lands (the AI box
+too): a click of the middle, right or a side button inside either leaves it going, and the stroke
+stays one undo step. The release of any
 button in a dialog with a text box (New, Save, Load, Delete Animation, Delete Frame) gives the box
 back the keys its press took. The strip's
 sprite has the keyboard focus while the box is open (docs/architecture/event_system.md, "A press takes

@@ -6,6 +6,9 @@
     slider, nothing);
   - during a slider drag: the drag ended with the left button still held, so the slider no longer
     followed the pointer.
+  The other way round, in the same handler (on main before this too): a slider dragged with the
+  left button and let go over the AI box went on dragging, because the box's release returned
+  before the left button's ending.
   And in the Delete Animation and Delete Frame dialogs, a click of any button (the left one too)
   beside the text box took the box's keys and no release gave them back: the next keys went nowhere,
   and Escape did not close either dialog. New, Save and Load gave the keys back at the release.
@@ -26,7 +29,9 @@
   any release, but Delete Animation and Delete Frame had their own handlers without that, and their
   release went to `InputDialog.on_mouse_button_up_event`, which deactivates the box off it.
 - **Fix**: the editor's release handler ends the stroke and the slider drags at the left button's
-  release only; any other button's release still goes to the prompt box and the sprites under it.
+  release only, and at every left release, wherever it lands: the ending runs before the AI box
+  takes a release over it. Any other button's release still goes to the AI box and the sprites
+  under it.
   The five dialogs with a text box share one path for the release, `_give_the_box_back_the_keys` in
   `src/glitchygames/ui/dialogs.py`. That a press of any button commits typed text is by design and
   kept. So is what the right button does of its own: its release samples the color under it (the
@@ -34,18 +39,24 @@
 - **Tests**: in `src/apps/bitmappy/tests/test_bitmappy_editor_scene.py`:
   `TestOnlyTheLeftButtonEndsWhatItStarted` (each of buttons 2 to 8, over the canvas, a slider and
   nothing: a stroke is one undo step and one undo takes it back; a slider drags on after the click
-  and lets go at the left release); `TestRandomButtonsDuringDrags` (the invariant: random strokes and
+  and lets go at the left release; a left release off the slider, or over the AI box, ends the
+  slider drag and the stroke); `TestRandomButtonsDuringDrags` (the invariant: random strokes and
   slider drags with buttons 2 to 8 pressed and released at random, interleaved and held across the
   drag: no undo step inside a stroke, one at its left release when it changed the drawing, and a
-  slider drags from the left press to the left release; a fresh seed each run and the saved seeds in
-  `fixtures/regressed_seeds/other_buttons_during_drags.json`); and
+  slider drags from the left press to the left release; 3 fresh seeds each run and the saved seeds
+  in `fixtures/regressed_seeds/other_buttons_during_drags.json`: 0, 1, 2 and 5, each failing
+  without the fix); and
   `TestAClickBesideADialogsTextBoxGivesItBack` (every button but the wheel's, in each of the five
   dialogs: typing goes in the box, and Escape closes it).
 - **Test gap**: the editor's tests posted only the left button inside a drag, and its unit tests of
   the release handler built events with no button at all; the dialogs' tests clicked only on their
   boxes and buttons.
-- **Defect class**: code that acts on a press or release without looking at the button. Swept in
-  Bitmappy and the engine's dialogs: the editor's release handler (fixed); the dialogs' releases
+- **Defect class**: a release that ends what another button started, or fails to end what its own
+  button started. Swept in Bitmappy and the engine's dialogs: the editor's release handler (fixed,
+  both ways: it had one early return, for the AI box, which skipped the left button's ending; the
+  ending now runs first, and the handler has no other early return); the editor's left-release
+  handler (no early return: it ends the film strip drag and hands the release to the canvas
+  wherever it lands); the dialogs' releases
   (any button gives the keys back: by design, now one path); a press of any button commits typed
   text (`Scene`, `FilmStripSprite.on_mouse_button_down_event`: by design); the prompt box takes the
   keys at any button's release over it (the dialogs' rule); generic drags and drops reach Bitmappy's

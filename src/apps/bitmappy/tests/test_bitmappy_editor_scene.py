@@ -1800,12 +1800,12 @@ class TestOnMouseButtonUpEvent:
         mock_editor.debug_text.on_mouse_up_event.assert_called_once()
 
     def test_mouse_up_resets_drag_state(self, mock_editor, mocker):
-        """Mouse button up always resets the drag operation flag."""
+        """The left button's release resets the drag operation flag."""
         mock_editor._is_drag_operation = True
         mock_editor.current_pixel_changes_dict = {}
         # all_sprites is iterated in on_mouse_button_up_event, make it iterable
         mock_editor.all_sprites = []
-        event = _make_event(pos=(0, 0))
+        event = _make_event(pos=(0, 0), button=1)
         mock_editor.on_mouse_button_up_event(event)
         assert mock_editor._is_drag_operation is False
 
@@ -2878,12 +2878,12 @@ class TestMouseRouting:
         mock_editor.canvas.on_left_mouse_drag_event.assert_called_once()
 
     def test_mouse_up_releases_dragging_sliders(self, mock_editor, mocker):
-        """Every slider that is being dragged is released on mouse up."""
+        """Every slider that is being dragged is released at the left button's release."""
         for slider_name in ('red_slider', 'green_slider', 'blue_slider', 'alpha_slider'):
             getattr(mock_editor, slider_name).dragging = True
         mock_editor.all_sprites = []
 
-        mock_editor.on_mouse_button_up_event(_make_event(pos=(0, 0)))
+        mock_editor.on_mouse_button_up_event(_make_event(pos=(0, 0), button=1))
 
         for slider_name in ('red_slider', 'green_slider', 'blue_slider', 'alpha_slider'):
             assert getattr(mock_editor, slider_name).dragging is False
@@ -2896,7 +2896,7 @@ class TestMouseRouting:
         hidden = mocker.Mock(visible=False, rect=pygame.Rect(0, 0, 10, 10))
         distant = mocker.Mock(visible=True, rect=pygame.Rect(100, 100, 10, 10))
         mock_editor.all_sprites = [under_cursor, hidden, distant]
-        event = _make_event(pos=(5, 5))
+        event = _make_event(pos=(5, 5), button=1)
 
         mock_editor.on_mouse_button_up_event(event)
 
@@ -5054,6 +5054,57 @@ class TestOnlyTheLeftButtonEndsWhatItStarted:
             editor.run_frame(_mouse_event(pygame.MOUSEBUTTONUP, position=elsewhere, button=1))
 
             assert not slider.dragging
+
+    @pytest.mark.parametrize('release_over', ['the AI box', 'nothing'])
+    def test_a_left_release_anywhere_ends_a_stroke_and_a_slider_drag(self, release_over):
+        """Let go over the AI box too: the slider lets go, and the stroke is one undo step.
+
+        The AI box's release went first and returned before the left button's ending: a slider
+        released over it went on dragging.
+        """
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            place = {
+                'the AI box': editor.scene.debug_text.rect.center,
+                'nothing': editor.empty_place(),
+            }[release_over]
+            slider = editor.scene.red_slider
+            bar = slider.rect
+
+            try:
+                editor.run_frame(
+                    _mouse_event(
+                        pygame.MOUSEBUTTONDOWN, position=(bar.x + 40, bar.centery), button=1
+                    )
+                )
+                editor.run_frame(_left_held_motion(place))
+                editor.run_frame(_mouse_event(pygame.MOUSEBUTTONUP, position=place, button=1))
+                editor.settle()
+                assert not slider.dragging
+
+                before, undo_steps_before = editor.state(), editor.undo_steps()
+                editor.choose_color((10, 200, 30))
+                editor.run_frame(
+                    _mouse_event(
+                        pygame.MOUSEBUTTONDOWN, position=editor.canvas_point(x=2, y=3), button=1
+                    )
+                )
+                editor.run_frame(_left_held_motion(editor.canvas_point(x=3, y=3)))
+                editor.run_frame(_left_held_motion(place))
+                editor.run_frame(_mouse_event(pygame.MOUSEBUTTONUP, position=place, button=1))
+                editor.settle()
+
+                assert editor.state() != before
+                assert editor.undo_steps() == undo_steps_before + 1
+                assert editor.scene.current_pixel_changes_dict == {}
+                # The release over the AI box gave it the keys: Ctrl+Z would type in it
+                editor.scene.debug_text.deactivate()
+                editor.press_with_control(pygame.K_z)
+                assert editor.state() == before
+            finally:
+                # A release over the AI box gives it the keys; give them up before the end
+                editor.scene.debug_text.deactivate()
 
 
 class _RandomButtonsRun:

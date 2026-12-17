@@ -804,16 +804,9 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         A release ends only what its own button started. Strokes and slider drags are the left
         button's, so the middle, right or a side button's release, inside either, ends neither
         (bugs/2026-12-16-another-mouse-button-ends-a-stroke-in-bitmappy.md: it made a stroke two
-        undo steps and let go of the slider being dragged).
+        undo steps and let go of the slider being dragged). The left release ends them wherever it
+        lands, the AI box included.
         """
-        # Check if debug text box should handle the event
-        if (
-            self.debug_text.rect is not None  # pyright: ignore[reportUnnecessaryComparison]
-            and self.debug_text.rect.collidepoint(event.pos)
-        ):
-            self.debug_text.on_mouse_up_event(event)
-            return
-
         if event.button == MOUSE_BUTTON_LEFT:
             # Submit collected pixel changes for undo/redo tracking
             self._frame_operations.submit_pixel_changes_if_ready()
@@ -831,6 +824,15 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
                 if slider.dragging:
                     slider.dragging = False
                     slider.on_left_mouse_button_up_event(event)
+
+        # The AI box takes a release over it, and nothing under it does. After the left button's
+        # ending above: a slider let go over the box went on dragging
+        if (
+            self.debug_text.rect is not None  # pyright: ignore[reportUnnecessaryComparison]
+            and self.debug_text.rect.collidepoint(event.pos)
+        ):
+            self.debug_text.on_mouse_up_event(event)
+            return
 
         # Pass to other visible sprites (every sprite has the handler: RootSprite's, silent)
         for sprite in self.all_sprites:
