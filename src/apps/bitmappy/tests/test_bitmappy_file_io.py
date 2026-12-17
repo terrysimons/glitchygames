@@ -31,7 +31,7 @@ from glitchygames.sprites.frame import SpriteFrame
 from tests.interrupted_writes import cut_writes_short
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
     from bitmappy.protocols import DropTarget
 
@@ -905,9 +905,17 @@ class _BrowserFilePicker:
 
     def __init__(self) -> None:
         """Start with no request."""
-        self.open_requests: list[tuple[tuple[str, ...], object, object]] = []
+        self.open_requests: list[
+            tuple[tuple[str, ...], Callable[[Path], None], Callable[[str, Exception], None]]
+        ] = []
 
-    def open_file(self, *, accepted_extensions, on_opened, on_failed) -> None:
+    def open_file(
+        self,
+        *,
+        accepted_extensions: Sequence[str],
+        on_opened: Callable[[Path], None],
+        on_failed: Callable[[str, Exception], None],
+    ) -> None:
         """Note Load's request; the pick is answered later."""
         self.open_requests.append((tuple(accepted_extensions), on_opened, on_failed))
 
