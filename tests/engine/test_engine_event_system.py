@@ -1041,6 +1041,24 @@ class TestAPlainSceneHandsOverAMouseRelease:
         assert scene.first not in scene.all_sprites
         assert len(scene.first.left_releases) == 1
 
+    def test_a_release_over_a_sprite_with_no_handlers_skips_it(self, quiet_engine):
+        """A plain pygame sprite, as a replay's ghost is, lies over the widget: only it is skipped.
+
+        The middle button: ``Scene``'s handler for any button is the one under test, and the left
+        button's own would call the plain sprite first.
+        """
+        scene = self._open(quiet_engine, TwoWidgetScene)
+        plain_sprite = pygame.sprite.DirtySprite()
+        plain_sprite.image = pygame.Surface((20, 20))
+        plain_sprite.rect = pygame.Rect(0, 0, 20, 20)
+        scene.all_sprites.add(plain_sprite)
+
+        scene.on_mouse_button_up_event(
+            MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=FIRST_WIDGET, button=2)
+        )
+
+        assert len(scene.first.releases) == 1
+
     @pytest.mark.parametrize('scene_class', [TwoWidgetScene, ReleaseOverridingScene])
     def test_a_release_over_nothing_still_raises(self, quiet_engine, scene_class, mocker):
         """Pressed on a widget or not, a release no sprite is under is reported."""
