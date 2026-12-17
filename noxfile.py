@@ -221,8 +221,9 @@ def _run_awake(
     """Run a command that runs the suite, keeping a Mac awake until it ends (``session.run``).
 
     The one path by which every suite-running session (test, test-random, compare-drivers,
-    performance-test, test-markdown, and the Docker runs of test-linux-x11 and test-linux-ci)
-    runs its ``pytest``; tests/test_ci_config.py holds every ``pytest`` run in this file to it
+    performance-test, test-markdown, and the Docker runs of test-linux-x11 and test-linux-ci) and
+    test-ai-service, the local AI service's own tests, run their ``pytest``;
+    tests/test_ci_config.py holds every ``pytest`` run in this file to it
     (infra-test's own project excepted). Elsewhere than macOS, or without caffeinate, the
     command is run as given. On macOS with caffeinate it runs through ``_STAY_AWAKE_SCRIPT``:
     nox's Ctrl-C, SIGTERM and SIGKILL reach the command itself, and caffeinate ends with it.
@@ -1873,6 +1874,17 @@ def test_random(session: nox.Session) -> None:
 
 # The local AI service: its own uv project with its own lock (not a workspace member), as infra/
 _AI_SERVICE_PROJECT = 'services/ai-service'
+# What the caller's environment must not choose for its tests (nox drops a variable set to None).
+# VIRTUAL_ENV: the hook's own environment is the repository's, and uv would warn. The rest are uv's
+# (https://docs.astral.sh/uv/reference/environment/) and made the session pass on the wrong code:
+# UV_NO_EDITABLE tests a copy built earlier, UV_NO_SYNC leaves packages the lock doesn't name, and
+# UV_PROJECT_ENVIRONMENT empties another project's environment to hold the service
+_AI_SERVICE_ENVIRONMENT = {
+    'VIRTUAL_ENV': None,
+    'UV_NO_EDITABLE': None,
+    'UV_NO_SYNC': None,
+    'UV_PROJECT_ENVIRONMENT': None,
+}
 
 
 @nox.session(venv_backend='none', name='test-ai-service', default=False)
@@ -1881,7 +1893,8 @@ def test_ai_service(session: nox.Session) -> None:
 
     The pre-push hook and CircleCI's checks-linux job both run this. The service's pyproject.toml
     holds the pytest settings and the coverage rule, and its uv.lock the environment
-    (``--exact``: nothing the lock doesn't name), on the Python every other session runs on.
+    (``--exact``: nothing the lock doesn't name; ``--locked``: a lock that no longer matches
+    pyproject.toml fails the session, unchanged), on the Python every other session runs on.
     Run from the service's folder, so its coverage data stays there, apart from the suite's; only
     the JUnit report goes beside the suite's. No test collected fails the session: the coverage
     rule's failure, or pytest's exit status 5 without it.
@@ -1895,15 +1908,14 @@ def test_ai_service(session: nox.Session) -> None:
         'run',
         '--directory',
         _AI_SERVICE_PROJECT,
-        '--frozen',
+        '--locked',
         '--exact',
         '--python',
         *PINNED_PYTHONS,
         'pytest',
         f'--junitxml={_REPOSITORY / "test-results" / "junit-ai-service.xml"}',
         external=True,
-        # Unset (nox drops None): the hook's own environment is the repository's, and uv would warn
-        env={'VIRTUAL_ENV': None},
+        env=_AI_SERVICE_ENVIRONMENT,
     )
 
 

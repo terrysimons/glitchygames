@@ -324,6 +324,25 @@ def test_a_stream_that_opens_as_its_client_leaves_is_closed(mocker):
     run_and_expect_nothing_left(scenario)
 
 
+def test_an_answer_that_is_ready_as_its_client_leaves_is_dropped():
+    async def scenario():
+        connection = Connection()
+
+        async def answer():
+            # Both are there when the wait ends
+            connection.leave()
+            return Response(content=b'42')
+
+        response = await answer_unless_the_client_leaves(
+            request=connection.request, answer=answer()
+        )
+
+        assert response.status_code == CLIENT_CLOSED_REQUEST
+        assert response.body == b''
+
+    run_and_expect_nothing_left(scenario)
+
+
 @pytest.mark.parametrize('fails_while_cancelled', [False, True])
 def test_a_model_that_fails_as_its_client_leaves_leaves_no_exception_behind(fails_while_cancelled):
     async def scenario():

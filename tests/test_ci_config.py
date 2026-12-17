@@ -3082,9 +3082,16 @@ def test_the_ai_service_session_runs_its_own_project_and_coverage_rule(mocker):
     (command,) = session.commands
     report = PROJECT_ROOT / 'test-results' / 'junit-ai-service.xml'
     assert command == (
-        *('uv', 'run', '--directory', 'services/ai-service', '--frozen', '--exact'),
+        *('uv', 'run', '--directory', 'services/ai-service', '--locked', '--exact'),
         *('--python', *noxfile.PINNED_PYTHONS, 'pytest', f'--junitxml={report}'),
     )
+    # Nothing the caller set makes uv test an older build, skip the sync or use another environment
+    assert session.environments[command] == dict.fromkeys((
+        'VIRTUAL_ENV',
+        'UV_NO_EDITABLE',
+        'UV_NO_SYNC',
+        'UV_PROJECT_ENVIRONMENT',
+    ))
     # No exit status but 0 passes: pytest's 5 is "no tests collected"
     assert session.options[command]['success_codes'] is None
     settings = tomllib.loads(
