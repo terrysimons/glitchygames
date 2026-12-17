@@ -5,8 +5,14 @@ color/slider operations, canvas dimension helpers, controller helpers,
 deprecated/disabled methods, pixel/canvas operations, and event handler stubs.
 """
 
+import dataclasses
+
 import pygame
 import pytest
+from src.apps.bitmappy.tests.running_editor_support import (
+    RunningEditor,
+    running_editor_with_posted_input,
+)
 
 from bitmappy.constants import (
     JOYSTICK_HAT_DOWN,
@@ -21,6 +27,8 @@ from bitmappy.slider_manager import SliderManager
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.display_mode import set_display_mode
 from glitchygames.events import ControllerAxisEvent
+from glitchygames.input.input_devices import InputMode
+from tests.input.stand_in_devices import STAND_IN_STICK
 
 # ---------------------------------------------------------------------------
 # Fixtures
@@ -897,89 +905,163 @@ class TestCanvasJumpVertical:
 # ===========================================================================
 
 
+# A stand-in joystick (no mapping, so its events are joystick-layer ones) with buttons enough
+# for the raw numbers the tests press (the shoulder, 9, and an unknown one, 99) and six axes
+STICK = dataclasses.replace(STAND_IN_STICK, axis_count=6, button_count=100)
+# The editor says, once, that it does nothing with a stick that has no game-controller mapping
+UNMAPPED_STICK_WARNS = pytest.mark.expected_log(
+    'WARNING', 'game.tools.multi_controller_manager', 'has no game-controller mapping'
+)
+
+
+def _joystick_event(event_type: int, **fields) -> pygame.event.Event:
+    """Return a joystick-layer event of the stand-in stick, as SDL reports one.
+
+    Returns:
+        pygame.event.Event: The event.
+
+    """
+    return pygame.event.Event(event_type, instance_id=STICK.instance_id, **fields)
+
+
+@pytest.fixture
+def stick_editor():
+    """The running editor with the stand-in stick plugged in, in joystick input mode.
+
+    Each event its tests send is posted as a player's input (``post_input_event``) and
+    delivered by the engine's own frame (``process_events``).
+
+    Yields:
+        RunningEditor: The editor.
+
+    """
+    with running_editor_with_posted_input(
+        RunningEditor, descriptors=[STICK], input_mode=InputMode.JOYSTICK
+    ) as editor:
+        editor.settle()
+        yield editor
+
+
 class TestJoystickEventHandlers:
     """Tests for joystick event handler methods."""
 
-    def test_on_joy_button_up_event(self, mock_editor, mocker):
+    @pytest.mark.draws_frames
+    @UNMAPPED_STICK_WARNS
+    def test_on_joy_button_up_event(self, stick_editor, mocker):
         """Test on_joy_button_up_event is a no-op."""
-        event = mocker.Mock()
-        event.button = 0
-        mock_editor.on_joy_button_up_event(event)
+        delivered = mocker.spy(stick_editor.scene.controller_handler, 'on_joy_button_up_event')
 
-    def test_on_joy_axis_motion_event_non_trigger(self, mock_editor, mocker):
+        stick_editor.run_frame(_joystick_event(pygame.JOYBUTTONUP, button=0))
+
+        delivered.assert_called_once()
+
+    @pytest.mark.draws_frames
+    @UNMAPPED_STICK_WARNS
+    def test_on_joy_axis_motion_event_non_trigger(self, stick_editor, mocker):
         """Test on_joy_axis_motion_event ignores non-trigger axes."""
-        event = mocker.Mock()
-        event.axis = 0
-        event.value = 0.5
-        mock_editor.on_joy_axis_motion_event(event)
+        delivered = mocker.spy(stick_editor.scene.controller_handler, 'on_joy_axis_motion_event')
 
-    def test_on_joy_axis_motion_event_axis_4_is_not_a_trigger(self, mock_editor, mocker):
+        stick_editor.run_frame(_joystick_event(pygame.JOYAXISMOTION, axis=0, value=0.5))
+
+        delivered.assert_called_once()
+
+    @pytest.mark.draws_frames
+    @UNMAPPED_STICK_WARNS
+    def test_on_joy_axis_motion_event_axis_4_is_not_a_trigger(self, stick_editor, mocker):
         """Joystick axis 4 is not taken for the left trigger (it was: SDL promises no order)."""
-        event = mocker.Mock()
-        event.axis = 4
-        event.value = 0.8
-        trigger_motion = mocker.spy(mock_editor.controller_handler, '_handle_trigger_axis_motion')
-        mock_editor.on_joy_axis_motion_event(event)
+        delivered = mocker.spy(stick_editor.scene.controller_handler, 'on_joy_axis_motion_event')
+        trigger_motion = mocker.spy(
+            stick_editor.scene.controller_handler, '_handle_trigger_axis_motion'
+        )
+        stick_editor.run_frame(_joystick_event(pygame.JOYAXISMOTION, axis=4, value=0.8))
+
+        delivered.assert_called_once()
         trigger_motion.assert_not_called()
 
-    def test_on_joy_ball_motion_event(self, mock_editor, mocker):
+    @pytest.mark.draws_frames
+    @UNMAPPED_STICK_WARNS
+    def test_on_joy_ball_motion_event(self, stick_editor, mocker):
         """Test on_joy_ball_motion_event is a no-op (disabled)."""
-        event = mocker.Mock()
-        event.ball = 0
-        event.rel = (1, 0)
-        mock_editor.on_joy_ball_motion_event(event)
+        delivered = mocker.spy(stick_editor.scene.controller_handler, 'on_joy_ball_motion_event')
 
-    def test_on_joy_hat_motion_event_below_threshold_tuple(self, mock_editor, mocker):
+        stick_editor.run_frame(_joystick_event(pygame.JOYBALLMOTION, ball=0, rel=(1, 0)))
+
+        delivered.assert_called_once()
+
+    @pytest.mark.draws_frames
+    @UNMAPPED_STICK_WARNS
+    def test_on_joy_hat_motion_event_below_threshold_tuple(self, stick_editor, mocker):
         """Test hat motion below threshold for tuple value."""
-        event = mocker.Mock()
-        event.hat = 0
-        event.value = (0, 0)  # No movement
-        mock_editor.on_joy_hat_motion_event(event)
+        delivered = mocker.spy(stick_editor.scene.controller_handler, 'on_joy_hat_motion_event')
 
-    def test_on_joy_hat_motion_event_tuple_direction(self, mock_editor, mocker):
+        stick_editor.run_frame(_joystick_event(pygame.JOYHATMOTION, hat=0, value=(0, 0)))
+
+        delivered.assert_called_once()
+
+    @pytest.mark.draws_frames
+    @UNMAPPED_STICK_WARNS
+    def test_on_joy_hat_motion_event_tuple_direction(self, stick_editor, mocker):
         """Test hat motion with tuple direction above threshold."""
-        event = mocker.Mock()
-        event.hat = 0
-        event.value = (1, 0)  # Right direction tuple
-        mock_editor.on_joy_hat_motion_event(event)
+        delivered = mocker.spy(stick_editor.scene.controller_handler, 'on_joy_hat_motion_event')
 
-    def test_on_joy_hat_motion_event_up(self, mock_editor, mocker):
+        stick_editor.run_frame(_joystick_event(pygame.JOYHATMOTION, hat=0, value=(1, 0)))
+
+        delivered.assert_called_once()
+
+    @pytest.mark.draws_frames
+    @UNMAPPED_STICK_WARNS
+    def test_on_joy_hat_motion_event_up(self, stick_editor, mocker):
         """Test hat motion for the up direction (pygame's (x, y) tuple)."""
-        event = mocker.Mock()
-        event.hat = 0
-        event.value = JOYSTICK_HAT_UP
-        mock_editor.on_joy_hat_motion_event(event)
+        delivered = mocker.spy(stick_editor.scene.controller_handler, 'on_joy_hat_motion_event')
 
-    def test_on_joy_button_down_event_raw_a_selects_nothing(self, mock_editor, mocker):
+        stick_editor.run_frame(_joystick_event(pygame.JOYHATMOTION, hat=0, value=JOYSTICK_HAT_UP))
+
+        delivered.assert_called_once()
+
+    @pytest.mark.draws_frames
+    @UNMAPPED_STICK_WARNS
+    def test_on_joy_button_down_event_raw_a_selects_nothing(self, stick_editor, mocker):
         """Raw joystick button 0 selects no frame (it handed its instance id over as a slot)."""
-        event = mocker.Mock()
-        event.button = 0
-        event.instance_id = 0
+        delivered = mocker.spy(stick_editor.scene.controller_handler, 'on_joy_button_down_event')
         select = mocker.spy(
-            mock_editor.controller_handler.film_strip, 'multi_controller_select_current_frame'
+            stick_editor.scene.controller_handler.film_strip,
+            'multi_controller_select_current_frame',
         )
-        mock_editor.on_joy_button_down_event(event)
+        stick_editor.run_frame(_joystick_event(pygame.JOYBUTTONDOWN, button=0))
+
+        delivered.assert_called_once()
         select.assert_not_called()
 
-    def test_on_joy_button_down_event_raw_b_cancels_nothing(self, mock_editor, mocker):
+    @pytest.mark.draws_frames
+    @UNMAPPED_STICK_WARNS
+    def test_on_joy_button_down_event_raw_b_cancels_nothing(self, stick_editor, mocker):
         """Raw joystick button 1 is no film strip cancel: joystick-layer buttons do nothing."""
-        event = mocker.Mock()
-        event.button = 1
-        cancel = mocker.spy(mock_editor.controller_handler.film_strip, 'controller_cancel')
-        mock_editor.on_joy_button_down_event(event)
+        delivered = mocker.spy(stick_editor.scene.controller_handler, 'on_joy_button_down_event')
+        cancel = mocker.spy(stick_editor.scene.controller_handler.film_strip, 'controller_cancel')
+        stick_editor.run_frame(_joystick_event(pygame.JOYBUTTONDOWN, button=1))
+
+        delivered.assert_called_once()
         cancel.assert_not_called()
 
-    def test_on_joy_button_down_event_shoulder(self, mock_editor, mocker):
+    @pytest.mark.draws_frames
+    @UNMAPPED_STICK_WARNS
+    def test_on_joy_button_down_event_shoulder(self, stick_editor, mocker):
         """Test joystick shoulder button (raw 9) is a no-op."""
-        event = mocker.Mock()
-        event.button = 9
-        mock_editor.on_joy_button_down_event(event)
+        delivered = mocker.spy(stick_editor.scene.controller_handler, 'on_joy_button_down_event')
 
-    def test_on_joy_button_down_event_unknown(self, mock_editor, mocker):
+        stick_editor.run_frame(_joystick_event(pygame.JOYBUTTONDOWN, button=9))
+
+        delivered.assert_called_once()
+
+    @pytest.mark.draws_frames
+    @UNMAPPED_STICK_WARNS
+    def test_on_joy_button_down_event_unknown(self, stick_editor, mocker):
         """Test unknown joystick button is handled (pass/no-op)."""
-        event = mocker.Mock()
-        event.button = 99  # Unknown button
-        mock_editor.on_joy_button_down_event(event)
+        delivered = mocker.spy(stick_editor.scene.controller_handler, 'on_joy_button_down_event')
+
+        stick_editor.run_frame(_joystick_event(pygame.JOYBUTTONDOWN, button=99))
+
+        delivered.assert_called_once()
 
 
 # ===========================================================================
@@ -1197,23 +1279,34 @@ class TestHandleSliderModeNavigation:
 class TestJoyHatMotionDirections:
     """Tests for on_joy_hat_motion_event direction handling."""
 
-    def test_hat_right_direction(self, mock_editor, mocker):
+    @pytest.mark.draws_frames
+    @UNMAPPED_STICK_WARNS
+    def test_hat_right_direction(self, stick_editor, mocker):
         """Test hat right direction ((1, 0))."""
-        event = mocker.Mock()
-        event.hat = 0
-        event.value = JOYSTICK_HAT_RIGHT
-        mock_editor.on_joy_hat_motion_event(event)
+        delivered = mocker.spy(stick_editor.scene.controller_handler, 'on_joy_hat_motion_event')
 
-    def test_hat_down_direction(self, mock_editor, mocker):
+        stick_editor.run_frame(
+            _joystick_event(pygame.JOYHATMOTION, hat=0, value=JOYSTICK_HAT_RIGHT)
+        )
+
+        delivered.assert_called_once()
+
+    @pytest.mark.draws_frames
+    @UNMAPPED_STICK_WARNS
+    def test_hat_down_direction(self, stick_editor, mocker):
         """Test hat down direction ((0, -1))."""
-        event = mocker.Mock()
-        event.hat = 0
-        event.value = JOYSTICK_HAT_DOWN
-        mock_editor.on_joy_hat_motion_event(event)
+        delivered = mocker.spy(stick_editor.scene.controller_handler, 'on_joy_hat_motion_event')
 
-    def test_hat_left_direction(self, mock_editor, mocker):
+        stick_editor.run_frame(_joystick_event(pygame.JOYHATMOTION, hat=0, value=JOYSTICK_HAT_DOWN))
+
+        delivered.assert_called_once()
+
+    @pytest.mark.draws_frames
+    @UNMAPPED_STICK_WARNS
+    def test_hat_left_direction(self, stick_editor, mocker):
         """Test hat left direction ((-1, 0))."""
-        event = mocker.Mock()
-        event.hat = 0
-        event.value = JOYSTICK_HAT_LEFT
-        mock_editor.on_joy_hat_motion_event(event)
+        delivered = mocker.spy(stick_editor.scene.controller_handler, 'on_joy_hat_motion_event')
+
+        stick_editor.run_frame(_joystick_event(pygame.JOYHATMOTION, hat=0, value=JOYSTICK_HAT_LEFT))
+
+        delivered.assert_called_once()
