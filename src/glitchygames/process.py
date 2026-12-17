@@ -20,6 +20,10 @@ The engine's child commands are its own command line with options changed, and t
 are the one way they are changed (``without_option``, ``with_options_appended``): options are
 added after the command's options and before any bare ``--``, after which nothing is an option.
 
+A child started through ``multiprocessing`` (Bitmappy's AI worker) is not started here, but ends
+itself through here: it calls ``end_with_the_parent`` first, so a parent that was killed, and
+cleaned nothing up, does not leave it running.
+
 This module is a leaf: it imports only the standard library (no engine, no pygame), so the pytest
 plugin can import it at configuration time.
 """
@@ -28,6 +32,7 @@ from __future__ import annotations
 
 import contextlib
 import logging
+import multiprocessing
 import os
 import signal
 import subprocess  # ruff: ignore[suspicious-subprocess-import] — runs the engine's own game commands (argument list, no shell)
@@ -62,6 +67,8 @@ DEFERRED_SIGNAL_NAMES = ('SIGINT', 'SIGTERM', 'SIGHUP', 'SIGBREAK')
 STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM)
 # How long stop_command lets a child end on its own before killing it
 STOP_GRACE_SECONDS = 10.0
+# What a child end_with_the_parent ends exits with. Nobody is left to read it
+PARENT_ENDED_EXIT_STATUS = 1
 # How often stop_command looks again whether a stopped child's process group is gone
 GROUP_LOOK_SECONDS = 0.01
 # ps, by its full path (macOS and Linux keep it in /bin), to name a group's members in an error
@@ -95,6 +102,18 @@ class GroupMember(NamedTuple):
     pid: int
     state: str
     command: str
+
+
+class ParentProcess(Protocol):
+    """What ``end_with_the_parent`` needs of the parent (``multiprocessing.parent_process()``)."""
+
+    def join(self) -> None:
+        """Wait, with no limit, until the process has ended."""
+        ...
+
+
+class NotAChildProcessError(RuntimeError):
+    """``end_with_the_parent`` was called in a process ``multiprocessing`` did not start."""
 
 
 class ProcessGroupSurvivedError(RuntimeError):
@@ -581,6 +600,66 @@ def stop_and_reap(*, process: subprocess.Popen[str]) -> None:
         process.kill()
         process.wait()
         raise
+
+
+def end_with_the_parent(
+    *,
+    parent: ParentProcess | None = None,
+    end_this_process: Callable[[int], object] = os._exit,
+) -> threading.Thread:
+    """End this process as soon as its parent has ended, however the parent ended.
+
+    For a child ``multiprocessing`` started, which calls it before anything else. A parent that
+    is killed, or crashes outside Python, runs no cleanup, and ``daemon=True`` does not help: it
+    is the parent that stops its daemon children, as it exits. Such a child ran on for good
+    (bugs/2026-12-15-a-killed-bitmappy-leaves-its-ai-worker-running.md).
+
+    A daemon thread waits for the parent, as the main thread may be waiting for something else
+    (an answer that takes minutes). It ends the process at once (``os._exit``): an ordinary exit
+    waits until everything put on a queue is read, and the reader is gone. Nothing is cleaned up,
+    so it is only for a child whose work is worth nothing without its parent. The thread logs
+    nothing: a log nobody reads can block, and the process would then stay.
+
+    Two limits:
+
+    - The child's own children are not ended: one still running goes on without a parent.
+    - With the ``fork`` start method, a sibling forked after this child holds a copy of the pipe
+      that shows the parent's end, so this child stays until that sibling has ended too. ``spawn``
+      and ``forkserver`` give a sibling no copy.
+
+    A parent that is only suspended has not ended. A normal quit is unchanged: the child ends
+    before its parent does.
+
+    Never in a game, an editor or a browser page: each is a process of its own, with no
+    ``multiprocessing`` parent, and is refused.
+
+    Args:
+        parent: The parent. None is ``multiprocessing.parent_process()``.
+        end_this_process: Ends this process with a status, and does not return.
+
+    Returns:
+        The waiting thread.
+
+    Raises:
+        NotAChildProcessError: If this process has no ``multiprocessing`` parent (no thread is
+            started).
+
+    """
+    watched = multiprocessing.parent_process() if parent is None else parent
+    if watched is None:
+        message = (
+            'end_with_the_parent is for a child that multiprocessing started, and this process '
+            'is not one: it would have no parent to wait for'
+        )
+        raise NotAChildProcessError(message)
+
+    def wait_then_end() -> None:
+        watched.join()
+        end_this_process(PARENT_ENDED_EXIT_STATUS)
+
+    thread = threading.Thread(target=wait_then_end, name='end-with-the-parent', daemon=True)
+    thread.start()
+    return thread
 
 
 def start_command(

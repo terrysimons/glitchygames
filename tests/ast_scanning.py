@@ -500,7 +500,8 @@ def untranslated_text_calls(*, source: str) -> list[tuple[str, int]]:
 STARTERS_BY_RECEIVER: Final[dict[str, frozenset[str]]] = {
     'threading': frozenset({'Thread', 'Timer'}),
     '_thread': frozenset({'start_new_thread', 'start_new', 'start_joinable_thread'}),
-    'multiprocessing': frozenset({'Process', 'Pool'}),
+    # get_context starts nothing itself: its result has the other three, on any receiver
+    'multiprocessing': frozenset({'Process', 'Pool', 'Manager', 'get_context'}),
     'futures': frozenset({'ThreadPoolExecutor', 'ProcessPoolExecutor'}),
     'subprocess': frozenset({
         'Popen',
