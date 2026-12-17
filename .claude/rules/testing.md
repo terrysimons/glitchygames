@@ -106,8 +106,9 @@ meant to test.
 - `tests/test_tests_post_input_through_the_engine.py` fails any use of `pygame.event.post` under
   a `tests/` folder (a call, a variable or callable bound to it, `getattr`, chains of `getattr`
   included), and any `recording.post_event` of a player's input, outside its
-  `ALLOWED_DIRECT_POSTS`, which may only shrink. A test of the engine's event path that needs an event in pygame's own queue is listed
-  there with its reason.
+  `ALLOWED_DIRECT_POSTS`, which may only shrink. A test of the engine's event path that needs an
+  event in pygame's own queue is listed there with its reason. The scan is static: a poster
+  reached only at run time (`vars(...)`, `__dict__`, `import_module`, a computed name) escapes it.
 - A test of a handler's own contract in a state the engine never delivers (a press outside a
   sprite's bounds) may still call it, and says why in its docstring. In Bitmappy the same guard
   fails any other test that calls a mouse, keyboard, controller, joystick or drop handler: the
@@ -115,11 +116,13 @@ meant to test.
   shrinks.
 - A drop carries no position: `drop_file_at` posts a motion to the position and the drop in one
   frame, then a motion back, so it needs an editor whose snapshots follow the posted input.
-- `RunningEditor.run_frame` fails a frame that posted input the engine neither delivered nor
-  discarded by its own rules (`UndeliveredInputError`). It watches the engine's
-  `deliver_pygame_event` and `process_events`' discards and calls straight through. So a test
-  whose input never arrives fails, even if it only asserts that nothing happened. Such a test
-  also checks first that its input had its effect: a positive precondition.
+- `RunningEditor.run_frame` fails a frame whose posted input the engine did not deliver
+  (`UndeliveredInputError`). It watches the engine's `deliver_pygame_event` and `process_events`'
+  discards for the frame only and calls straight through. A discard fails too, but for the
+  release of a wheel notch whose press the same editor posted, and the ones a call declares
+  with its reason (`expected_discards=ExpectedDiscards(events=..., reason=...)`). So a test whose
+  input never arrives fails, even if it only asserts that nothing happened. Such a test also
+  checks first that its input had its effect: a positive precondition.
 - `RunningEditor.mouse_position` is where the frame shows the pointer. Only a motion moves it,
   as only a motion moves SDL's polled position; a button's `pos` does not. `run_frame` fails if
   it and the posted input disagree.

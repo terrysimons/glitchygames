@@ -53,7 +53,11 @@ class FileIOManager:
         self.log = FILE_IO_LOG
 
     def _canvas(self) -> FileIOCanvas | None:
-        """Return the editor's canvas, or None while the editor is being built.
+        """Return the editor's canvas: None only where the protocol allows it (a stand-in).
+
+        The editor makes its canvas in its ``__init__``, before any event can reach it, and never
+        takes it away, so a running editor never answers None (the pragma in
+        ``_report_load_failure`` says so too). ``FileIOEditorContext`` allows None.
 
         Returns:
             The canvas, or None.

@@ -38,6 +38,12 @@ Where the rule stops:
   each file's subject and a look at its posts, not a full audit: tests of the engine's event path
   itself (what the engine does with an event in pygame's own queue that did not come through
   ``post_input_event``), and tests that drive a game or a widget and are still to move.
+- Both scans read the source, so they find a poster or handler that is named in it, through
+  imports, aliases and ``getattr`` chains with a constant name. They cannot find one reached
+  only at run time: ``vars(pygame.event)['post']``, ``pygame.event.__dict__['post']``,
+  ``importlib.import_module('pygame.event').post``, or ``getattr(scene, name)`` with a computed
+  name. That is a limit of a static scan, accepted (2026-12-17): the scan is a guard against
+  the usual forms, not a boundary.
 """
 
 from __future__ import annotations
