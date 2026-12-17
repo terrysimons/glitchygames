@@ -35,7 +35,27 @@
   Swept: the other writers (`BitmappySprite`, `sprite_text_from_frames`, the AI's strip) go through
   `to_text`. `sprite_text_from_frames` still writes one picture as a still and does not use its
   interval, as its docstring says.
+- **An AI answer the canvas refuses** (one with no pixels, say) changed the sprite that was open,
+  whatever sprite that was, found in review of this fix. `on_load_file_event` catches its own errors
+  and keeps its sprite, and `AIManager._load_ai_sprite` went on as if the answer had loaded:
+  - already before this fix, the open sprite's description became the AI prompt, and the next save
+    wrote it; the error in the text box was replaced by the prompt, so the user was not told; the
+    answer joined the conversation sent with the next request; its temp file was deleted, though a
+    refused answer's is kept for inspection;
+  - with this fix, the open sprite was also marked `was_one_frame`, so a `loop = false` file could be
+    saved as looping.
+
+  Now one check follows the load: when the canvas still holds the sprite it held before, the error,
+  the prompt and the answer are shown, and nothing else happens. `TestAnAnswerTheCanvasRefuses`
+  (`test_bitmappy_ai_manager.py`) holds the invariant: the open sprite saves byte for byte as
+  before. Not fixed: a refused dropped file goes on the same way (`file_io.py`,
+  `_load_toml_into_canvas`) and copies the first frame into the canvas's own pixel list, also when
+  another frame is shown. The sprite, its saved file, the picture and undo were right in a probe,
+  but an AI request reads that list for the current frame.
 - **Known limits**:
+  - The start canvas and a New canvas differ: with its one animation renamed, the start canvas saves
+    `loop = true` (the editor loops it from the start) and a New canvas `loop = false`. With more
+    frames, both loop.
   - On the start canvas, an animation renamed and then given the canvas's own name again by typing
     it (`strip_1`; `default` on a New canvas) is saved as a still picture, and loads named after
     the sprite. The save takes the name for the one nobody chose, as after an undo.

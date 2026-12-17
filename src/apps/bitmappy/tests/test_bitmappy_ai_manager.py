@@ -23,6 +23,7 @@ from typing import TYPE_CHECKING, override
 import pygame
 import pytest
 from src.apps.bitmappy.tests.ai_run_support import WINDOWED_ARGUMENTS, make_engine
+from src.apps.bitmappy.tests.running_editor_support import UndoingEditor, running_editor_manager
 from src.apps.bitmappy.tests.training_library_support import use_training_library
 
 import bitmappy
@@ -1709,6 +1710,110 @@ class TestLoadAiSprite:
         silent_editor = _editor(canvas=FailingCanvas(), with_debug_text=False)
         _manager_with_queues(silent_editor)._load_ai_sprite('gone', ANIMATED_SPRITE_TOML)
         assert silent_editor.debug_text is None
+
+
+class TestAnAnswerTheCanvasRefuses:
+    """The running editor is sent an answer it can't open, while another sprite is open.
+
+    bugs/2026-12-16-a-one-frame-sprite-lost-its-name-and-duration-on-save.md
+    """
+
+    BLANK_PIXELS = '[sprite]\nname = "x"\npixels = ""\n\n[colors."#"]\nred = 9\ngreen = 9\nblue = 9'
+    BLANK_FRAME = (
+        '[sprite]\nname = "x"\n\n[[animation]]\nnamespace = "a"\nframe_interval = 0.5\n'
+        'loop = false\n\n[[animation.frame]]\nnamespace = "a"\nframe_index = 0\npixels = ""\n\n'
+        '[colors."#"]\nred = 9\ngreen = 9\nblue = 9'
+    )
+    # The sprite sent: one frame that does not loop, so an answer would be noted as grown from it
+    SENT = BLANK_FRAME.replace('pixels = ""', 'pixels = "#"')
+
+    def _answer_while_another_sprite_is_open(
+        self, *, answer: str, directory: Path, mocker
+    ) -> tuple[list[object], list[object], AIManager, str]:
+        """Open two frames that say loop = false, paint, and get the answer to another sprite.
+
+        Returns:
+            tuple[list[object], list[object], AIManager, str]: What the editor held before and
+            after (the sprite, its saved file, the undo steps, whether a quit would ask), the
+            manager, and the text box's text.
+
+        """
+        saved = directory / 'saved.toml'
+        with running_editor_manager() as engine_manager:
+            editor = UndoingEditor(engine_manager)
+            editor.settle()
+            editor.click_tab(animation='strip_1', tab_class_name='FilmTabWidget')
+            canvas = editor.scene.canvas
+            canvas.on_save_file_event(str(saved))
+            saved.write_text(
+                saved.read_text(encoding='utf-8').replace('loop = true', 'loop = false'),
+                encoding='utf-8',
+            )
+            editor.scene.load_opened_file(saved)
+            editor.settle()
+            editor.paint(x=3, y=3, color=(200, 0, 0))
+
+            def what_the_editor_holds() -> list[object]:
+                canvas.on_save_file_event(str(saved))
+                return [
+                    canvas.animated_sprite,
+                    saved.read_bytes(),
+                    editor.undo_steps(),
+                    editor.canvas_screen_digest(),
+                ]
+
+            before = what_the_editor_holds()
+            manager = editor.scene._ai_integration
+            manager.pending_ai_requests['request-1'] = AIRequestState(
+                original_prompt='a red ball', last_sprite_content=self.SENT
+            )
+            # The answer's temp file lands here
+            answers = directory / 'answers'
+            answers.mkdir()
+            mocker.patch.object(tempfile, 'tempdir', str(answers))
+            manager._load_ai_sprite('request-1', answer)
+            editor.settle()
+            return before, what_the_editor_holds(), manager, editor.scene.debug_text.text
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('answer', [BLANK_PIXELS, BLANK_FRAME], ids=['no pixels', 'no frame'])
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'Error in on_load_file_event for animated sprite'
+    )
+    def test_the_open_sprite_saves_as_before_and_the_user_is_told(self, answer, tmp_path, mocker):
+        """Nothing of the answer is taken over: not a field, not into the next request."""
+        before, after, manager, shown = self._answer_while_another_sprite_is_open(
+            answer=answer, directory=tmp_path, mocker=mocker
+        )
+
+        assert after == before
+        assert 'loop = false' in str(after[1])
+        (kept_file,) = (tmp_path / 'answers').iterdir()
+        assert f'{kept_file} has no pixels to draw' in shown
+        assert shown.endswith(
+            f'\n\n--- Original Prompt ---\na red ball\n\n--- AI Response ---\n{answer}'
+        )
+        assert manager.last_conversation_history is None
+        assert manager.last_successful_sprite_content is None
+
+    @pytest.mark.draws_frames
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Failed to load AI sprite'
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'Failed to add description to TOML content',
+    )
+    def test_an_unreadable_answer_changes_nothing_either(self, tmp_path, mocker):
+        """An answer the sprite loader can't read fails before it reaches the canvas."""
+        before, after, manager, shown = self._answer_while_another_sprite_is_open(
+            answer=self.SENT.replace('red = 9', 'red = "nine"'), directory=tmp_path, mocker=mocker
+        )
+
+        assert after == before
+        assert shown.startswith('Error loading AI sprite: ')
+        assert manager.last_conversation_history is None
 
 
 class TestPrepareAiContent:

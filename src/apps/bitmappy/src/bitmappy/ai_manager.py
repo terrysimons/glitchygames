@@ -1380,14 +1380,37 @@ class AIManager:
 
         """
         self.log.error('Failed to load AI sprite', exc_info=sprite_error)
+        self._show_ai_sprite_load_error(
+            f'Error loading AI sprite: {sprite_error}', request_id, content
+        )
 
+    def _show_why_the_canvas_refused(self, request_id: str, content: str) -> None:
+        """Show the refused answer below the error the canvas has just put in the text box.
+
+        Args:
+            request_id: The AI request identifier.
+            content: The original AI response content.
+
+        """
+        text_box = self.editor.debug_text
+        if text_box is not None:
+            self._show_ai_sprite_load_error(text_box.text, request_id, content)
+
+    def _show_ai_sprite_load_error(self, error_text: str, request_id: str, content: str) -> None:
+        """Show why an answer was not loaded, then the original prompt and the answer.
+
+        Args:
+            error_text: Why it was not loaded.
+            request_id: The AI request identifier.
+            content: The original AI response content.
+
+        """
         original_prompt = self._get_original_prompt_for_request(request_id)
 
         if self.editor.debug_text is None:
             return
 
         # Show error with original prompt at the bottom
-        error_text = f'Error loading AI sprite: {sprite_error}'
         if original_prompt:
             error_text = error_text + '\n\n--- Original Prompt ---\n' + original_prompt
 
@@ -1436,12 +1459,9 @@ class AIManager:
         tmp_path = self._create_temp_file_from_content(cleaned_content)
 
         # Detect sprite type and load appropriately
+        open_sprite = self._canvas_sprite()
         try:
             self._detect_and_load_ai_sprite(tmp_path)
-            if self._ai_was_sent_one_frame_that_stops(request_id):
-                # An answer of several frames that repeats its loop = false would play once
-                required(self._canvas_sprite(), what="the canvas's sprite").was_one_frame = True
-            self._update_sprite_description(original_prompt)
         except (
             OSError,
             ValueError,
@@ -1454,6 +1474,18 @@ class AIManager:
             self.log.info('Kept the AI response that failed to load: %s', tmp_path)
             self._handle_ai_sprite_load_error(sprite_error, request_id, content)
             return
+
+        if self._canvas_sprite() is open_sprite:
+            # The canvas catches and logs its own load errors, and keeps its sprite. That one
+            # is not the answer: nothing below may touch it, or count the answer as loaded
+            self.log.info('Kept the AI response the canvas refused: %s', tmp_path)
+            self._show_why_the_canvas_refused(request_id, content)
+            return
+
+        if self._ai_was_sent_one_frame_that_stops(request_id):
+            # An answer of several frames that repeats its loop = false would play once
+            required(self._canvas_sprite(), what="the canvas's sprite").was_one_frame = True
+        self._update_sprite_description(original_prompt)
 
         # Loaded: the canvas has the sprite, and the content is kept below, so the file goes
         # (each response used to leave one in the temp directory: BUGS.md #178 item 9)
