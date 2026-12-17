@@ -6,7 +6,6 @@ engine's tests import no game; it runs on the real harness engine (GoldenTraceEn
 GameEngine.start() installs a game, so PauseScene reads the engine's own options and running game.
 """
 
-import contextlib
 import logging
 import random
 import re
@@ -39,6 +38,7 @@ from glitchygames.scenes import Scene, SceneManager
 from glitchygames.scenes.builtin_scenes.game_over_scene import GameOverScene
 from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
 from glitchygames.sprites import Sprite
+from glitchygames.testing import regressed_seeds
 from glitchygames.testing.keys import qwerty_scancode
 from glitchygames.transitions import FadeTransition
 from glitchygames.ui.buttons import CheckboxSprite
@@ -54,7 +54,7 @@ from tests.world.test_frame_integration import step
 from tests.world.test_transition_input import step_until_transition_ends
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Sequence
+    from collections.abc import Callable, Sequence
 
     from glitchygames.events.base import (
         ControllerAxisEvent,
@@ -1935,16 +1935,6 @@ class TestAPressMadeAndLetGoDuringARide:
         assert receiving.arrivals == []
 
 
-@contextlib.contextmanager
-def _naming_the_seed(seed: int) -> Generator[None]:
-    """Name the seed on whatever the block raises, so a failure can be run again."""
-    try:
-        yield
-    except Exception as error:
-        error.add_note(f'seed {seed} (add it to SAVED_RIDE_INPUT_SEEDS)')
-        raise
-
-
 def _finish_rides(scene_manager: GoldenTraceSceneManager) -> None:
     """Run frames until no ride plays and none is asked for."""
     frames_left = 4 * round(RIDE_SECONDS / FRAME_SECONDS)
@@ -2343,9 +2333,9 @@ class TestAReleaseGoesWhereItsPressWent:
 
     @pytest.mark.draws_frames
     @pytest.mark.parametrize('ride_to', ['another-game', 'the-pause-screen'])
-    @pytest.mark.parametrize('seed_case', ['random', *SAVED_RIDE_INPUT_SEEDS])
+    @pytest.mark.parametrize('seed_case', regressed_seeds.seed_cases(saved=SAVED_RIDE_INPUT_SEEDS))
     def test_random_input_around_rides_never_splits_a_press_from_its_release(
-        self, isolated_scene_manager, seed_case, ride_to
+        self, isolated_scene_manager, seed_case, ride_to, request
     ):
         """The class invariant: each press and release arrives exactly where it should.
 
@@ -2353,9 +2343,13 @@ class TestAReleaseGoesWhereItsPressWent:
         games get a press unless a ride (or the pause screen) took it, and a release just when
         its press was delivered, also one let go on the pause screen.
         """
-        seed = random.SystemRandom().randrange(2**31) if seed_case == 'random' else int(seed_case)
-        with _naming_the_seed(seed):
-            self._play_random_input(isolated_scene_manager, seed=seed, ride_to=ride_to)
+        # A failure reports the seed (glitchygames/testing/regressed_seeds.py)
+        seed = regressed_seeds.resolve_seed(
+            seed_case,
+            node=request.node,
+            saved_in='in SAVED_RIDE_INPUT_SEEDS (test_pause_screen.py)',
+        )
+        self._play_random_input(isolated_scene_manager, seed=seed, ride_to=ride_to)
 
     @staticmethod
     def _play_random_input(

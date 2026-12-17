@@ -75,3 +75,14 @@ however the game was started.
 - A wider fixture's child game is the fixture's: only a marker on its module or class excuses it
   (`pytestmark`), never the test that asks for it first. A package or session fixture can't be
   excused.
+
+## Seeded tests take their seeds from the helper
+
+A test that draws from a seed runs a fresh one every run, then every seed that once failed it, and
+a failure names its seed and where to save it: `src/glitchygames/testing/regressed_seeds.py`
+(`seed_cases`, `resolve_seed`, `SeedFixtures` for seeds kept in JSON files; the root conftest
+loads its report hook). Never draw a seed by hand (`random.SystemRandom`, `secrets`, `os.urandom`,
+an unseeded `Random()`): in a driver comparison each run would play another game, and a drawing
+test's module that does fails `tests/test_unseeded_randomness_guard.py`
+(bugs/2026-12-16-driver-comparison-compared-two-different-games.md). Save a failing seed where
+the report says; a saved seed keeps its game.

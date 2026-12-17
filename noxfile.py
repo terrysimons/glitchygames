@@ -2869,6 +2869,8 @@ _COMPARE_DRIVERS_WORKERS = '4'
 _WORKERS_OPTION = '--workers'
 _EVERY_CORE = 'auto'
 _COMPARE_DRIVERS_SEED = 20261023
+# Seeded tests derive their fresh seeds from it (glitchygames/testing/regressed_seeds.py)
+_FRESH_SEED_KEY_OPTION = '--fresh-seed-key'
 _FRAME_FINGERPRINTS_PLUGIN = 'glitchygames.testing.frame_fingerprints'
 # The plugin's option that runs only the tests marked draws_frames: the others present nothing
 # and leave the canvas, so they have no frame to compare (the plugin fails a test whose marker
@@ -3118,12 +3120,16 @@ class _RunSettings:
 
     Attributes:
         workers: Each run's xdist workers (``--workers``: a whole number, or ``auto``).
+        fresh_seed_key: The comparison's key for seeded tests' fresh seeds
+            (``--fresh-seed-key``): every run, and every re-run, of a test plays the same game
+            (glitchygames/testing/regressed_seeds.py), and each comparison draws a new one.
         container_audio_driver: The Linux container's audio driver (``dummy`` or
             ``pulseaudio``).
 
     """
 
     workers: str
+    fresh_seed_key: str
     container_audio_driver: str = 'dummy'
 
 
@@ -3162,6 +3168,7 @@ def _run_fingerprinted_tests(
         _FRAME_FINGERPRINTS_PLUGIN,
         f'--frame-fingerprints={directory}',
         f'--frame-fingerprints-seed={_COMPARE_DRIVERS_SEED}',
+        f'{_FRESH_SEED_KEY_OPTION}={settings.fresh_seed_key}',
         _DRAWS_FRAMES_ONLY_OPTION,
         *(
             _NATIVE_RUN_TIMEOUT_ARGUMENTS
@@ -3506,6 +3513,9 @@ def _compare_driver_configurations(
     )
     settings = _RunSettings(
         workers=options.workers,
+        # Drawn once: the dummy runs, the native ones and the re-runs all play each fresh-seeded
+        # test's same game (bugs/2026-12-16-driver-comparison-compared-two-different-games.md)
+        fresh_seed_key=secrets.token_hex(8),
         container_audio_driver=_prepare_driver_configurations(
             session, configurations=configurations, sound=options.sound
         ),

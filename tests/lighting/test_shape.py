@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-import secrets
 
 import numpy as np
 import pydantic
@@ -24,6 +23,7 @@ from glitchygames.lighting.shape import (
     compute_shape,
     region_edge_distance,
 )
+from glitchygames.testing import regressed_seeds
 
 # Linear colors by index; -1 in a grid is a transparent pixel.
 PALETTE = (
@@ -73,7 +73,7 @@ def solid(height: int, width: int, *, index: int = 0, border: int = 0) -> np.nda
     return grid
 
 
-# Seeds kept as regression vectors; the 'fresh' entry draws a new seed on every run.
+# Seeds kept as regression vectors; the 'random' case draws a new seed on every run
 SAVED_SEEDS = (0, 1, 2, 3)
 
 
@@ -254,10 +254,12 @@ def test_region_edge_distance_is_exact_when_a_region_wraps_around_another():
     assert distances[4, 1] == 2.0
 
 
-@pytest.mark.parametrize('seed', [*SAVED_SEEDS, 'fresh'])
-def test_region_edge_distance_matches_a_brute_force_reference(seed: int | str):
+@pytest.mark.parametrize('seed', regressed_seeds.seed_cases(saved=SAVED_SEEDS))
+def test_region_edge_distance_matches_a_brute_force_reference(seed: int | str, request):
     """Random blocky sprites match the brute-force distance to another region exactly."""
-    actual_seed = seed if isinstance(seed, int) else secrets.randbits(32)
+    actual_seed = regressed_seeds.resolve_seed(
+        seed, node=request.node, saved_in='in SAVED_SEEDS (test_shape.py)', bits=32
+    )
     generator = np.random.default_rng(actual_seed)
     for _ in range(4):
         blocks = generator.integers(-1, len(PALETTE), size=(5, 6))

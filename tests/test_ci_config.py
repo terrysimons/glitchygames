@@ -691,7 +691,7 @@ def test_every_compare_drivers_run_runs_only_the_drawing_tests(configuration_nam
         },
         directory=tmp_path / 'run',
         arguments=['tests/scenes', '-m', 'slow'],
-        settings=noxfile._RunSettings(workers='4'),
+        settings=noxfile._RunSettings(workers='4', fresh_seed_key='a-key'),
     )
 
     (command,) = session.commands
@@ -3503,7 +3503,7 @@ def test_every_suite_session_stays_awake_on_a_mac(
         configuration={'name': 'dummy', 'environment': {}, 'runs_in_linux_container': False},
         directory=Path('runs/dummy-1'),
         arguments=[],
-        settings=noxfile._RunSettings(workers='4'),
+        settings=noxfile._RunSettings(workers='4', fresh_seed_key='a-key'),
     )
     sessions['compare-drivers'] = comparison
 
@@ -3722,11 +3722,105 @@ def test_each_comparison_run_has_the_workers_asked_for(workers):
         configuration={'name': 'dummy', 'environment': {}, 'runs_in_linux_container': False},
         directory=Path('runs/dummy-1'),
         arguments=[],
-        settings=noxfile._RunSettings(workers=workers),
+        settings=noxfile._RunSettings(workers=workers, fresh_seed_key='a-key'),
     )
 
     (command,) = session.commands
     assert command[command.index('-n') + 1] == workers
+
+
+@pytest.mark.parametrize('in_the_container', [False, True], ids=['on the machine', 'in Docker'])
+def test_each_comparison_run_has_the_comparisons_fresh_seed_key(in_the_container, mocker):
+    """The key reaches each run's pytest, on the machine and in the Linux container alike."""
+    import noxfile
+
+    container = mocker.patch.object(noxfile, '_run_in_linux_x11_container')
+    session = RecordingSession(posargs=[])
+
+    noxfile._run_fingerprinted_tests(
+        session,  # ty: ignore[invalid-argument-type]
+        configuration={
+            'name': 'x11-linux' if in_the_container else 'dummy',
+            'environment': {'SDL_VIDEODRIVER': 'x11' if in_the_container else 'dummy'},
+            'runs_in_linux_container': in_the_container,
+        },
+        directory=Path('runs/one'),
+        arguments=['tests/scenes'],
+        settings=noxfile._RunSettings(workers='4', fresh_seed_key='0123abcd'),
+    )
+
+    command = container.call_args.kwargs['command'] if in_the_container else session.commands[0]
+    assert '--fresh-seed-key=0123abcd' in command
+    # Before the caller's selection, which ends the command
+    assert command.index('--fresh-seed-key=0123abcd') < command.index('tests/scenes')
+
+
+def test_every_run_of_one_comparison_shares_a_key_and_the_next_comparison_draws_another(
+    mocker, tmp_path
+):
+    """The dummy runs, the native run and the re-runs get one key; a new comparison a new one.
+
+    So a seeded test's fresh case plays one game in every run of a comparison, and a new game in
+    the next (bugs/2026-12-16-driver-comparison-compared-two-different-games.md).
+    """
+    import noxfile
+
+    keys_by_comparison: list[list[str]] = []
+    mocker.patch.object(
+        noxfile,
+        '_plan_driver_configurations',
+        return_value=[
+            {'name': 'dummy', 'runs_in_linux_container': False, 'environment': {}},
+            {'name': 'cocoa', 'runs_in_linux_container': False, 'environment': {}},
+        ],
+    )
+    mocker.patch.object(noxfile, '_prepare_driver_configurations', return_value='dummy')
+
+    def timed_runs(*_arguments, settings, **_options):
+        keys_by_comparison[-1].extend([settings.fresh_seed_key] * 3)
+        return tmp_path / 'run-seconds.json'
+
+    def rerun(*_arguments, settings, **_options):
+        keys_by_comparison[-1].append(settings.fresh_seed_key)
+
+    mocker.patch.object(noxfile, '_run_timed_configurations', side_effect=timed_runs)
+    mocker.patch.object(noxfile, '_run_fingerprinted_tests', side_effect=rerun)
+    mocker.patch.object(
+        noxfile, '_split_audio_failures', return_value=noxfile._DifferingTests(frames=[], audio=[])
+    )
+    session = RecordingSession(posargs=[])
+    mocker.patch.object(
+        session,
+        'run',
+        side_effect=lambda *_arguments, **_options: (
+            (tmp_path / 'image-request.json').write_text(
+                '{"positions_by_test": {"t.py::a": [0]}}', encoding='utf-8'
+            )
+            and ''
+        ),
+    )
+    options = noxfile._CompareDriversOptions(
+        drivers=None,
+        sound=False,
+        fail_on_difference=False,
+        workers='1',
+        skip_when_frames_cannot_change=False,
+        selection=(),
+    )
+
+    for _comparison in range(2):
+        keys_by_comparison.append([])
+        noxfile._compare_driver_configurations(
+            session,  # ty: ignore[invalid-argument-type]
+            output=tmp_path,
+            options=options,
+        )
+
+    first, second = keys_by_comparison
+    # Three timed runs, then a re-run per configuration
+    assert len(first) == len(second) == 5
+    assert len(set(first)) == len(set(second)) == 1
+    assert first[0] != second[0]
 
 
 def test_the_pre_push_comparison_runs_on_every_core():

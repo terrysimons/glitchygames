@@ -700,7 +700,7 @@ class TestNativeRunTimeLimit:
             configuration=configuration,
             directory=tmp_path / 'run',
             arguments=['tests/test_x.py'],
-            settings=noxfile._RunSettings(workers='1'),
+            settings=noxfile._RunSettings(workers='1', fresh_seed_key='a-key'),
         )
 
         return list(session.run.call_args.args)

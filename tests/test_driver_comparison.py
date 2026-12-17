@@ -25,6 +25,7 @@ from glitchygames.testing.frame_fingerprints import (
     OWNER_VARIABLE,
     SEED_VARIABLE,
 )
+from glitchygames.testing.regressed_seeds import FRESH_SEED_KEY_VARIABLE
 from tests.atomic_publish import PUBLISH_FILE_SOURCE
 from tests.child_process_guard import kill_if_running
 from tests.driver_comparison import (
@@ -41,6 +42,7 @@ from tests.driver_comparison import (
     driver_environment,
     failure_summary_lines,
     native_drivers,
+    new_fresh_seed_key,
     split_workers,
 )
 from tests.sdl_defaults import SDL_DRIVER_VARIABLES
@@ -286,6 +288,22 @@ class TestWorkersAndCommands:
             MAC_BACKGROUND_APP_VARIABLE: '1',
         }
 
+    def test_the_child_keeps_the_comparisons_fresh_seed_key(self):
+        """The native run and the re-runs derive their fresh seeds from this run's key."""
+        environment = driver_environment(
+            environment={'HOME': '/home/tester', FRESH_SEED_KEY_VARIABLE: 'abc123'},
+            drivers=NativeDrivers(video='cocoa', audio='coreaudio'),
+        )
+
+        assert environment[FRESH_SEED_KEY_VARIABLE] == 'abc123'
+
+    def test_each_comparison_draws_a_new_fresh_seed_key(self):
+        """A key from the system: two comparisons play different games."""
+        keys = {new_fresh_seed_key() for _ in range(3)}
+
+        assert len(keys) == 3
+        assert all(len(key) == 16 for key in keys)
+
     def test_failure_lines_come_from_the_short_summary(self):
         """FAILED and ERROR lines, in order."""
         log_text = 'tests/a.py::t PASSED\nFAILED tests/a.py::t - x\nnoise\nERROR tests/b.py::u\n'
@@ -313,6 +331,7 @@ def inner_project(pytester: pytest.Pytester, monkeypatch: pytest.MonkeyPatch) ->
         FINGERPRINTS_VARIABLE,
         SEED_VARIABLE,
         OWNER_VARIABLE,
+        FRESH_SEED_KEY_VARIABLE,
         *SDL_DRIVER_VARIABLES,
     ):
         monkeypatch.delenv(name, raising=False)
@@ -372,6 +391,49 @@ class TestEndToEnd:
 
         result.assert_outcomes(passed=3)
         result.stdout.fnmatch_lines(['*Recorded on dummy only: 0*'])
+
+    def test_a_drawing_test_with_a_fresh_seed_plays_the_same_game_in_both_runs(self, inner_project):
+        """Both runs (and the re-runs) of a fresh-seeded test get one seed: they compare equal.
+
+        The inner test draws its fresh seed through the shared helper and paints a color made of
+        it. Each run drew its own seed from the system before, so the two runs painted different
+        colors and the comparison failed with every test passing
+        (bugs/2026-12-16-driver-comparison-compared-two-different-games.md).
+        """
+        inner_project.makepyfile(
+            test_fresh_seed=textwrap.dedent(
+                f"""
+                import pygame
+                import pytest
+
+                from glitchygames.testing import regressed_seeds
+
+
+                @pytest.mark.draws_frames
+                @pytest.mark.parametrize('seed_case', regressed_seeds.seed_cases())
+                def test_paints_its_seed(seed_case, request):
+                    seed = regressed_seeds.resolve_seed(
+                        seed_case, node=request.node, saved_in='nowhere', bits=24
+                    )
+                    pygame.init()
+                    display = pygame.display.set_mode({INNER_WINDOW_SIZE})
+                    display.fill(((seed >> 16) & 255, (seed >> 8) & 255, seed & 255))
+                    pygame.display.flip()
+                """
+            )
+        )
+
+        result = inner_project.runpytest_subprocess(
+            'test_fresh_seed.py', timeout=SUBPROCESS_TIMEOUT_SECONDS
+        )
+
+        assert result.ret == pytest.ExitCode.OK
+        result.assert_outcomes(passed=1)
+        result.stdout.fnmatch_lines([
+            '*driver comparison: dummy vs dummy-2*',
+            '*: 1 tests in both*',
+            '*Driver differences: 0*',
+        ])
 
     def test_a_failure_in_the_second_run_fails_this_run(self, inner_project):
         """A test failing only in the comparison's second run is listed, and fails the run."""
