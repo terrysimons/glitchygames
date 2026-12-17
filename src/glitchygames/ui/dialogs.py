@@ -9,6 +9,10 @@ controller or the mouse (Bitmappy's quit prompt is its first user).
 Every dialog scene here is shown over another scene (its ``previous_scene``) and passes a quit
 request on to it (``agrees_to_quit``), so a window close while a dialog is open is answered by the
 scene the dialog belongs to.
+
+A dialog hands its confirmed value to the callback it is given (``on_new_canvas``, ``on_load``,
+``on_save``) and asks nothing else of the scene below, so it can be shown over any ``Scene``.
+Without the callback a confirm only closes the dialog.
 """
 
 from __future__ import annotations
@@ -218,7 +222,7 @@ class InputConfirmationDialogScene(BuiltInScene):
         super().__init__(options=options, groups=groups)
         # Black behind the dialog (named: a scene that sets no background shows the test pattern)
         self.background_color = BLACK
-        self.previous_scene: Any = previous_scene
+        self.previous_scene: Scene = previous_scene
 
         # Create dialog with its own sprite group
         dialog_width = self.screen_width // 2
@@ -301,7 +305,7 @@ class InputConfirmationDialogScene(BuiltInScene):
         """Handle confirm events."""
         self.log.info('Confirm: event: %s, trigger: %s', event, trigger)
         # Dismiss to restore the previous scene. The save, load and new-canvas dialogs
-        # override this to hand the input box's text to the canvas.
+        # override this to hand the input box's text to their callback.
         self.dismiss()
 
     def on_input_box_submit_event(self: Self, control: object) -> None:
@@ -376,6 +380,8 @@ class NewCanvasDialogScene(InputConfirmationDialogScene):
         previous_scene: Scene,
         options: dict[str, Any] | None = None,
         groups: pygame.sprite.LayeredDirty[Any] | None = None,
+        *,
+        on_new_canvas: Callable[[str], None] | None = None,
     ) -> None:
         """Initialize the New Canvas Dialog Scene.
 
@@ -384,12 +390,15 @@ class NewCanvasDialogScene(InputConfirmationDialogScene):
             options (dict, optional): Options for the scene. Defaults to None.
             groups (pygame.sprite.LayeredDirty, optional): Sprite groups.
                    Defaults to pygame.sprite.LayeredDirty().
+            on_new_canvas: Called with the size as typed (WxH, not checked here) when it is
+                confirmed, before the dialog closes. None for nothing.
 
 
         """
         if groups is None:
             groups = pygame.sprite.LayeredDirty()
         super().__init__(previous_scene, options=options, groups=groups)
+        self.on_new_canvas = on_new_canvas
 
     @override
     def on_confirm_event(self: Self, event: HashableEvent, trigger: object) -> None:
@@ -405,9 +414,8 @@ class NewCanvasDialogScene(InputConfirmationDialogScene):
         # Extract the text from the input box
         dimensions = self.dialog.input_box.text
         self.log.info('New Canvas dimensions: %s', dimensions)
-        self.log.info('Calling scene.on_new_file_event with dimensions: %s', dimensions)
-        self.previous_scene.on_new_file_event(dimensions)
-        self.log.info('Scene.on_new_file_event completed')
+        if self.on_new_canvas is not None:
+            self.on_new_canvas(dimensions)
         self.dismiss()
 
 
@@ -426,6 +434,8 @@ class LoadDialogScene(InputConfirmationDialogScene):
         previous_scene: Scene,
         options: dict[str, Any] | None = None,
         groups: pygame.sprite.LayeredDirty[Any] | None = None,
+        *,
+        on_load: Callable[[str], None] | None = None,
     ) -> None:
         """Initialize the Load Dialog Scene.
 
@@ -434,6 +444,8 @@ class LoadDialogScene(InputConfirmationDialogScene):
             options (dict, optional): Options for the scene. Defaults to None.
             groups (pygame.sprite.LayeredDirty, optional): Sprite groups.
                    Defaults to pygame.sprite.LayeredDirty().
+            on_load: Called with the file's path when it is confirmed, before the dialog closes.
+                None for nothing.
 
 
         """
@@ -441,6 +453,7 @@ class LoadDialogScene(InputConfirmationDialogScene):
             groups = pygame.sprite.LayeredDirty()
 
         super().__init__(previous_scene, options=options, groups=groups)
+        self.on_load = on_load
 
     @override
     def on_confirm_event(self: Self, event: HashableEvent, trigger: object) -> None:
@@ -458,8 +471,8 @@ class LoadDialogScene(InputConfirmationDialogScene):
         # The name is used as given, apart from surrounding whitespace
         load_path = _get_load_path(filename)
         LOG.info('Processed load path: %s', load_path)
-        # Pass the path as string to maintain compatibility
-        self.previous_scene.canvas.on_load_file_event(str(load_path))
+        if self.on_load is not None:
+            self.on_load(str(load_path))
         self.dismiss()
 
 
@@ -479,7 +492,9 @@ class SaveDialogScene(InputConfirmationDialogScene):
         options: dict[str, Any] | None = None,
         groups: pygame.sprite.LayeredDirty[Any] | None = None,
         *,
+        on_save: Callable[[str], None] | None = None,
         on_saved: Callable[[], None] | None = None,
+        on_error: Callable[[str], None] | None = None,
     ) -> None:
         """Initialize the Save Dialog Scene.
 
@@ -488,10 +503,15 @@ class SaveDialogScene(InputConfirmationDialogScene):
             options (dict, optional): Options for the scene. Defaults to None.
             groups (pygame.sprite.LayeredDirty, optional): Sprite groups.
                    Defaults to pygame.sprite.LayeredDirty().
+            on_save: Called with the file's path when it is confirmed, to write the file. It
+                raises OSError, ValueError or KeyError for a save that failed. None for nothing:
+                a confirm then only closes the dialog, with nothing saved or handed over.
             on_saved: Called once after a save that worked, written and (where the game's files
                 are not the player's) handed over; never after a refused name, a failed save or
                 a refused hand-over. None for nothing. Bitmappy notes its drawing as saved here
                 (its quit prompt then quits).
+            on_error: Called with the message for the player when the name is refused, the save
+                failed or the hand-over was refused. None to only log it.
 
 
         """
@@ -499,7 +519,9 @@ class SaveDialogScene(InputConfirmationDialogScene):
             groups = pygame.sprite.LayeredDirty()
 
         super().__init__(previous_scene, options=options, groups=groups)
+        self.on_save = on_save
         self.on_saved = on_saved
+        self.on_error = on_error
 
     @override
     def on_confirm_event(self: Self, event: HashableEvent, trigger: object) -> None:
@@ -519,19 +541,22 @@ class SaveDialogScene(InputConfirmationDialogScene):
         if problem is not None:
             # The dialog stays open with the name kept, so it can be corrected in place
             # (BUGS.md #231). The prompt is one short line, so it gets the short reason; the
-            # full message, with its hint, goes to the editor's status text
+            # full message, with its hint, goes to on_error
             self.dialog.dialog_text_sprite.text_box.text = REFUSED_FILE_NAME_PROMPT
-            self._show_save_error(message=problem)
+            self._report_save_error(message=problem)
             return
 
         # The name is used as given, apart from surrounding whitespace
         save_path = _get_save_path(filename)
         LOG.info('Processed save path: %s', save_path)
-        # Pass the path as string to maintain compatibility. The canvas logs a failed save and
-        # raises it for its caller to report: shown in the editor, which keeps the drawing and
-        # goes on (it used to reach the engine's crash boundary and end the editor, BUGS.md #217)
+        if self.on_save is None:
+            self.dismiss()
+            return
+        # on_save raises a failed save for this dialog to report through on_error: Bitmappy shows
+        # it, keeps the drawing and goes on (it used to reach the engine's crash boundary and end
+        # the editor, BUGS.md #217)
         try:
-            self.previous_scene.canvas.on_save_file_event(str(save_path))
+            self.on_save(str(save_path))
             # Where the game's files are not the player's (a browser), the saved file is handed
             # to the player (a download). A hand-over that fails raises OSError and is shown like
             # a failed save, not left to the engine's crash boundary (review M-1 of
@@ -541,22 +566,22 @@ class SaveDialogScene(InputConfirmationDialogScene):
             if user_files is not None:
                 user_files.save_file(path=save_path)
         except (OSError, ValueError, KeyError) as error:
-            self._show_save_error(message=f'Error saving {save_path}: {error}')
+            self._report_save_error(message=f'Error saving {save_path}: {error}')
         else:
             if self.on_saved is not None:
                 self.on_saved()
         self.dismiss()
 
-    def _show_save_error(self: Self, *, message: str) -> None:
-        """Show ``message`` in the editor's debug text box, where a load error shows too.
+    def _report_save_error(self: Self, *, message: str) -> None:
+        """Log why nothing was saved, and tell the owner, who shows it to the player.
 
         Args:
             message: The message.
 
         """
-        debug_text = getattr(self.previous_scene, 'debug_text', None)
-        if debug_text is not None:
-            debug_text.text = message
+        self.log.info('Not saved: %s', message)
+        if self.on_error is not None:
+            self.on_error(message)
 
 
 class DeleteAnimationDialogScene(BuiltInScene):
@@ -596,7 +621,7 @@ class DeleteAnimationDialogScene(BuiltInScene):
         super().__init__(options=options, groups=groups)
         # Black behind the dialog (named: a scene that sets no background shows the test pattern)
         self.background_color = BLACK
-        self.previous_scene: Any = previous_scene
+        self.previous_scene: Scene = previous_scene
         self.animation_name = animation_name
         self.on_confirm_callback = on_confirm_callback
         self.on_cancel_callback = on_cancel_callback
@@ -741,7 +766,7 @@ class DeleteFrameDialogScene(BuiltInScene):
         super().__init__(options=options, groups=groups)
         # Black behind the dialog (named: a scene that sets no background shows the test pattern)
         self.background_color = BLACK
-        self.previous_scene: Any = previous_scene
+        self.previous_scene: Scene = previous_scene
         self.animation_name = animation_name
         self.frame_index = frame_index
         self.on_confirm_callback = on_confirm_callback

@@ -15,7 +15,12 @@ def test_a_save_into_a_missing_folder_shows_the_error_and_keeps_the_drawing(
 ):
     """The canvas's OSError reaches the Save dialog, which shows it in the editor's text box."""
     sprite_before = bitmap_editor.canvas.animated_sprite
-    dialog = SaveDialogScene(previous_scene=bitmap_editor, groups=pygame.sprite.LayeredDirty())
+    dialog = SaveDialogScene(
+        previous_scene=bitmap_editor,
+        groups=pygame.sprite.LayeredDirty(),
+        on_save=bitmap_editor.save_to_named_file,
+        on_error=bitmap_editor.show_save_error,
+    )
     dialog.dialog.input_box.text = str(tmp_path / 'missing folder' / 'sprite.toml')
     confirm = MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(0, 0), button=1)
 
