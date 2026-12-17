@@ -155,15 +155,17 @@ Every AI sprite request has a seed, and every failed attempt logs what it asked 
   worker's error, an empty reply, a failed call) logs the same record with `reply:` `(none)`, from
   the manager and, per failed call, from the worker (`AI API call failed: ...`: its headline, seed
   and parameters only, its attempt `unknown`, as the editor's record carries the whole request;
-  the worker's logger writes to the worker's own stderr, not into the game's logging). A reply for a request no longer pending logs `(not recorded)` for the request,
-  `seed: None` and `attempt: unknown`. The parameters logged are the ones the worker sends
+  the worker's logger writes to the worker's own stderr, not into the game's logging). A reply for
+  a request no longer pending logs `(not recorded)` for the request, `seed: None` and
+  `attempt: unknown`. The parameters logged are the ones the worker sends
   (`ai_worker.ai_call_parameters`). The sprite generation service (the API and console path) logs
   its failures the same way, one attempt of one.
 - **Does the model repeat an answer for one seed?** Not verified: no real model could be run
   here. The chat endpoint is OpenAI-compatible; OpenAI documents `seed` as "a best effort to sample
   deterministically" with determinism "not guaranteed"
-  (<https://developers.openai.com/api/reference/resources/chat>). The llama.cpp server documents `seed` as "Set the random number generator (RNG) seed.
-  Default: -1, which is a random seed" for `/completion`
+  (<https://developers.openai.com/api/reference/resources/chat>). The llama.cpp server documents
+  `seed` as "Set the random number generator (RNG) seed. Default: -1, which is a random seed" for
+  `/completion`
   (<https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md>), and says that with
   `cache_prompt` "the logits are not guaranteed to be bit-for-bit identical for different batch
   sizes", which "can cause nondeterministic results". So a seed makes sampling repeatable, but

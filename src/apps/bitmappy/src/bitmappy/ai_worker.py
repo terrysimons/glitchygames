@@ -227,7 +227,7 @@ def _make_ai_api_call(
             log=log,
             failure=FailedAttempt(
                 headline=f'AI API call failed: {type(error).__name__}: {error}',
-                messages_note="(left out here: the editor's record of this attempt has it)",
+                messages_note="(left out here: the editor's record has it if the attempt fails)",
                 seed=request.seed,
                 parameters=ai_call_parameters(seed=request.seed),
             ),

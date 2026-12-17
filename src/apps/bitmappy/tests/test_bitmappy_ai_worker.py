@@ -248,7 +248,7 @@ class TestMakeAiApiCall:
         assert 'attempt: unknown' in text
         # Not the whole request on every transport try: the editor's record has it
         assert 'a red ball' not in text
-        assert 'left out here' in text
+        assert "left out here: the editor's record has it if the attempt fails" in text
         assert f'parameters: {ai_worker.ai_call_parameters(seed=31337)}' in text
         assert text.endswith('reply:\n(none)')
 
