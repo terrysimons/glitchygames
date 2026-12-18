@@ -604,39 +604,38 @@ class TestInputBoxHandsBackTheGamesInputSettings:
         assert game_input.current_scenario() == game_input.scenario
 
 
-# bugs/2026-12-18-a-bare-input-box-takes-no-click-and-no-key-release.md
-BARE_INPUT_BOX_TAKES_NO_CLICK = (
-    'a bug: the box takes the focus only in on_mouse_up_event, which nothing in the engine calls '
-    '(its owners activate it themselves), so a bare box in a plain scene ignores the click'
-)
-BARE_INPUT_BOX_HEARS_NO_KEY_RELEASE = (
-    'a bug: the box lets go of the focus on a Tab or Escape release, and a plain Scene hands a '
-    'focused sprite its key presses but never its releases, so a bare box keeps the focus'
-)
+def _stage_input_box(stage):
+    """Place an InputBox straight on the running stage, with no owner.
+
+    Returns:
+        InputBox: The box.
+    """
+    return stage.place(
+        InputBox(
+            x=TEST_INPUT_X_POS,
+            y=TEST_INPUT_Y_POS,
+            width=TEST_INPUT_WIDTH,
+            height=TEST_INPUT_HEIGHT,
+            name='Bare box',
+            groups=stage.groups,
+        )
+    )
 
 
 class TestABareInputBoxOnAPlainScene:
     """An InputBox placed straight on a plain Scene, with no owner forwarding input to it.
 
-    Every other text widget (MultiLineTextBox) works bare: the scene hands it the press and the
-    keys. These drive the box as a player does, through the engine's own dispatch.
+    It takes the focus from its own click (the scene's pointer capture hands it the release) and
+    lets go of it on a Tab or Escape release (the scene's key capture hands it the release of a
+    key it took); bugs/2026-12-18-a-bare-input-box-takes-no-click-and-no-key-release.md. These
+    drive the box as a player does, through the engine's own dispatch.
     """
 
     @pytest.mark.draws_frames
-    @pytest.mark.xfail(strict=True, raises=AssertionError, reason=BARE_INPUT_BOX_TAKES_NO_CLICK)
     def test_a_click_on_the_box_lets_the_player_type_into_it(self):
         """The player clicks the box and types: the text appears in it."""
         with running_widgets() as stage:
-            box = stage.place(
-                InputBox(
-                    x=TEST_INPUT_X_POS,
-                    y=TEST_INPUT_Y_POS,
-                    width=TEST_INPUT_WIDTH,
-                    height=TEST_INPUT_HEIGHT,
-                    name='Bare box',
-                    groups=stage.groups,
-                )
-            )
+            box = _stage_input_box(stage)
             # The click lands on the box, and nothing else holds the focus
             assert box in stage.scene.sprites_at_position(pos=box.rect.center)
             assert box.is_active is False
@@ -648,23 +647,25 @@ class TestABareInputBoxOnAPlainScene:
             assert box.text == 'hi'
 
     @pytest.mark.draws_frames
-    @pytest.mark.xfail(
-        strict=True, raises=AssertionError, reason=BARE_INPUT_BOX_HEARS_NO_KEY_RELEASE
-    )
+    def test_a_press_on_the_box_let_go_of_elsewhere_gives_it_no_focus(self, mocker):
+        """Pressed on the box and let go of beside it: not a click, so the box stays unfocused."""
+        with running_widgets() as stage:
+            box = _stage_input_box(stage)
+            released = mocker.spy(box, 'on_left_mouse_button_up_event')
+
+            stage.mouse_down(box.rect.center)
+            stage.mouse_up((700, 400))
+
+            # The box got the release of its own press (pointer capture), away from it
+            assert released.call_count == 1
+            assert box.is_active is False
+
+    @pytest.mark.draws_frames
     @pytest.mark.parametrize('key', [pygame.K_TAB, pygame.K_ESCAPE], ids=['tab', 'escape'])
     def test_tab_or_escape_takes_the_focus_from_the_box(self, key):
         """The box has the focus; the player presses and lets go of Tab or Escape: it lets go."""
         with running_widgets() as stage:
-            box = stage.place(
-                InputBox(
-                    x=TEST_INPUT_X_POS,
-                    y=TEST_INPUT_Y_POS,
-                    width=TEST_INPUT_WIDTH,
-                    height=TEST_INPUT_HEIGHT,
-                    name='Bare box',
-                    groups=stage.groups,
-                )
-            )
+            box = _stage_input_box(stage)
             # Given the focus as a game gives it (activate is no input handler): the scene then
             # hands the box the keys, as a typed letter shows
             box.activate()

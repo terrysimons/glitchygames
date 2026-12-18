@@ -9,15 +9,15 @@
   Every shipped use works, because each owner forwards the input itself: `InputDialog` and the
   text-input demo activate the box on a release, and the dialog scenes and the demo hand it key
   releases. A game that builds the box as it builds a button or a `MultiLineTextBox` gets neither.
-- **Status**: Open. Shown by strict xfails; the fix waits for the owner's choice.
+- **Status**: Fixed (2026-12-18, `fix/undispatched-input-handlers`), to the owner's choice (A, B
+  and D of the triage; the dead handlers stay, listed).
 - **Priority**: Low. No shipped game, demo or app places a bare box; the widget is public API.
 - **Reproduction** (2026-12-18, macOS, dummy driver, input posted with `recording.post_input_event`
   on the running widget stage, one frame per event): `tests/ui/test_ui_input.py`,
   `TestABareInputBoxOnAPlainScene`. A click on the box then typing "hi": `is_active` False, text
   empty. A box given the focus with `activate()`, a typed "a" arrives (the scene hands a focused
-  sprite its key presses), then Tab or Escape pressed and let go: `is_active` still True. All three
-  fail with `--runxfail`; all three pass with both root causes planted fixed (the plants were
-  reverted).
+  sprite its key presses), then Tab or Escape pressed and let go: `is_active` still True. The three
+  were strict xfails first; they pass now.
 - **Root Cause**: two handlers the engine never calls.
   - `InputBox.on_mouse_up_event` (`src/glitchygames/ui/inputs.py`) is the box's only way to take
     the focus from the mouse. `on_mouse_up_event` is no mouse event the engine has: the mouse
@@ -42,10 +42,29 @@
   handlers are log-only stubs, interface stubs, or forwarded by their only owner. A related class,
   on handlers that are reached but not for every case (the mouse manager hands a motion only to the
   topmost sprite under the pointer), is the round-1 MultiLineTextBox hover and slider-drag xfails.
-- **Fix options** (owner's choice): see the triage report. In short: the box takes the focus on its
-  own left-button release over itself (`on_left_mouse_button_up_event` with
-  `is_release_over_sprite`), and the scene hands a key release to the sprite that took its press
-  (key capture, as the mouse's pointer capture does).
+- **Fix** (the owner's choice, 2026-12-18):
+  - Key capture: `Scene._handle_focused_sprite_events` notes the sprite each key's press went to,
+    and `Scene.on_key_up_event` hands the release to it (`hand_key_release_to_pressed_sprite`),
+    even when the press ended its focus (Escape in a `MultiLineTextBox`) or another sprite has the
+    focus now. A sprite removed before the release gets none; a release whose press no sprite took
+    goes to none. The captures go when the scene is left for good (`forget_key_captures`, beside
+    `forget_mouse_presses`), and survive a takeover, so a release kept while a pause screen was up
+    reaches the sprite. A scene that hands keys out itself (the dialog scenes, the text-input demo)
+    notes none, so nothing gets a release twice.
+  - `InputBox.on_left_mouse_button_up_event` activates the box when the release is over it, as a
+    button's click does (`is_release_over_sprite`). `on_mouse_up_event` stays for an owner that
+    forwards a release itself.
+  - The class guard: `tests/test_sprite_input_handlers_are_reachable.py` drives a probe sprite on
+    the running stage and fails on any engine sprite handler that is neither reached nor listed in
+    `UNREACHED_HANDLERS` with its reason, and on a listed one that is reached now or gone. The 25
+    dead handlers are listed as "dead: to decide".
+- **Tests**: `TestABareInputBoxOnAPlainScene` (`tests/ui/test_ui_input.py`: the click, a press let
+  go of elsewhere, Tab and Escape); `TestKeyCapture` (`tests/scenes/test_scene_focus.py`: the
+  release once to the taker, after a press that ended its focus, not to the sprite focused now, none
+  to a removed sprite, none when no sprite took the press);
+  `test_a_kept_key_release_goes_to_the_sprite_that_took_its_press`
+  (`tests/scenes/builtin_scenes/test_pause_screen.py`). Six failed before the fix; the removed-sprite
+  and kept-release tests each failed with their own check planted away.
 - **Reporter**: Found 2026-12-18 by the round-1 move of the UI tests onto the running stage
 - **Date Reported**: 2026-12-18
 - **Files**: `src/glitchygames/ui/inputs.py`, `src/glitchygames/scenes/scene.py`

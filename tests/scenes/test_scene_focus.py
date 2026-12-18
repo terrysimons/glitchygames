@@ -9,7 +9,9 @@ import pytest
 
 from glitchygames import events
 from glitchygames.scenes import Scene
+from glitchygames.sprites import Sprite
 from glitchygames.testing.keys import qwerty_scancode
+from tests.ui.running_widgets_support import running_widgets
 
 
 class FocusSprite(pygame.sprite.DirtySprite):
@@ -371,3 +373,103 @@ class TestHandleSceneKeyEvents:
         scene._handle_scene_key_events(_key_down(key))
 
         assert _take_quit_events() == []
+
+
+class KeyTakingSprite(Sprite):
+    """A real sprite that takes the focus and notes the key presses and releases it is handed.
+
+    With ``drops_focus_on_press``, a press ends its focus, as Escape does in a text box.
+    """
+
+    def __init__(self, *, name: str, groups, x: int = 0, drops_focus_on_press: bool = False):
+        """Make a 20x20 sprite on the stage, focused."""
+        super().__init__(x, 0, 20, 20, name=name, groups=groups)
+        self.is_active = True
+        self.drops_focus_on_press = drops_focus_on_press
+        self.keys_pressed: list[int] = []
+        self.keys_released: list[int] = []
+
+    def on_key_down_event(self, event):
+        """Note the press; drop the focus if it is that kind of sprite."""
+        self.keys_pressed.append(event.key)
+        if self.drops_focus_on_press:
+            self.is_active = False
+
+    def on_key_up_event(self, event):
+        """Note the release."""
+        self.keys_released.append(event.key)
+
+
+class TestKeyCapture:
+    """A key's release goes to the focused sprite its press was handed to (key capture).
+
+    Driven on the running stage through the engine's own dispatch
+    (bugs/2026-12-18-a-bare-input-box-takes-no-click-and-no-key-release.md).
+    """
+
+    @pytest.mark.draws_frames
+    def test_the_sprite_that_took_the_press_gets_the_release_once(self):
+        with running_widgets() as stage:
+            sprite = stage.place(KeyTakingSprite(name='Taker', groups=stage.groups))
+
+            stage.type_key(pygame.K_TAB)
+
+            assert sprite.keys_pressed == [pygame.K_TAB]
+            assert sprite.keys_released == [pygame.K_TAB]
+
+    @pytest.mark.draws_frames
+    def test_a_press_that_ended_the_focus_still_hands_its_release_to_the_sprite(self, mocker):
+        """Escape in a text box ends its focus at the press: the release is still the box's."""
+        with running_widgets() as stage:
+            sprite = stage.place(
+                KeyTakingSprite(name='Taker', groups=stage.groups, drops_focus_on_press=True)
+            )
+            quit_asked = mocker.spy(stage.scene, '_handle_quit_key_press')
+
+            stage.key_down(pygame.K_ESCAPE)
+            assert sprite.is_active is False
+            stage.key_up(pygame.K_ESCAPE)
+
+            assert sprite.keys_released == [pygame.K_ESCAPE]
+            # The press was the sprite's, so its release does not quit the game
+            assert quit_asked.call_count == 0
+
+    @pytest.mark.draws_frames
+    def test_the_release_goes_to_the_presss_sprite_not_the_one_focused_now(self):
+        with running_widgets() as stage:
+            first = stage.place(KeyTakingSprite(name='First', groups=stage.groups))
+            second = stage.place(KeyTakingSprite(name='Second', x=40, groups=stage.groups))
+            second.is_active = False
+
+            stage.key_down(pygame.K_a)
+            first.is_active = False
+            second.is_active = True
+            stage.key_up(pygame.K_a)
+
+            assert first.keys_released == [pygame.K_a]
+            assert second.keys_released == []
+
+    @pytest.mark.draws_frames
+    def test_a_sprite_removed_before_the_release_gets_none(self):
+        with running_widgets() as stage:
+            sprite = stage.place(KeyTakingSprite(name='Taker', groups=stage.groups))
+
+            stage.key_down(pygame.K_a)
+            sprite.kill()
+            stage.key_up(pygame.K_a)
+
+            assert sprite.keys_pressed == [pygame.K_a]
+            assert sprite.keys_released == []
+
+    @pytest.mark.draws_frames
+    def test_a_release_whose_press_no_sprite_took_goes_to_none(self):
+        with running_widgets() as stage:
+            sprite = stage.place(KeyTakingSprite(name='Taker', groups=stage.groups))
+            sprite.is_active = False
+
+            stage.key_down(pygame.K_a)
+            sprite.is_active = True
+            stage.key_up(pygame.K_a)
+
+            assert sprite.keys_pressed == []
+            assert sprite.keys_released == []

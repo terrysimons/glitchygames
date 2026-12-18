@@ -2862,6 +2862,48 @@ class CapturingClickableGame(ClickableGame):
         Scene.on_left_mouse_button_down_event(self, event)
 
 
+class KeyNotingSprite(Sprite):
+    """A focused sprite that notes the key presses and releases the scene hands it."""
+
+    def __init__(self: Self, **kwargs: Any) -> None:
+        """Make the sprite, focused, with no key handed to it."""
+        super().__init__(**kwargs)
+        self.is_active = True
+        self.keys_pressed: list[int] = []
+        self.keys_released: list[int] = []
+
+    @override
+    def on_key_down_event(self: Self, event: KeyEvent) -> None:
+        """Note the press."""
+        self.keys_pressed.append(event.key)
+
+    @override
+    def on_key_up_event(self: Self, event: KeyEvent) -> None:
+        """Note the release."""
+        self.keys_released.append(event.key)
+
+
+class FocusedSpriteGame(HeldInputGame):
+    """A game with a focused sprite, handed every key press but SPACE (the pause key).
+
+    The press goes to the sprite through the base scene's own focus dispatch
+    (``_handle_focused_sprite_events``, which notes the key capture), from the game's own
+    bookkeeping of each press; its release goes through ``Scene.on_key_up_event`` as in any game.
+    """
+
+    def __init__(self: Self, options: dict[str, Any] | None = None) -> None:
+        """Put a focused sprite in the game."""
+        super().__init__(options=options)
+        self.focused = KeyNotingSprite(x=0, y=0, width=8, height=8, groups=self.all_sprites)
+
+    @override
+    def _take(self: Self, event: Any) -> None:
+        """Note the event; a key press but SPACE also goes to the focused sprite."""
+        super()._take(event)
+        if event.type == pygame.KEYDOWN and event.key != pygame.K_SPACE:
+            self._handle_focused_sprite_events(event)
+
+
 class EveryReleaseTouchableSprite(Sprite):
     """A sprite that lists each release handed to it, by the handler it came through."""
 
@@ -3305,6 +3347,31 @@ class TestTheHandBackDelivery:
 
         assert game.mouse_releases_by_handler[-2:] == [('left', 1), ('generic', 1)]
         assert game.touchable.releases == []
+
+    @pytest.mark.draws_frames
+    def test_a_kept_key_release_goes_to_the_sprite_that_took_its_press(
+        self, isolated_scene_manager
+    ):
+        """Tab pressed in a text box, let go of on the pause screen: the box gets the release.
+
+        Key capture survives a takeover (``Scene.forget_key_captures`` runs only when the scene
+        is left for good), so the kept release reaches the sprite its press went to. Unlike a
+        kept mouse release, a key has no position the takeover's screen owned.
+        """
+        game = _start_held_input_game(isolated_scene_manager, game_class=FocusedSpriteGame)
+        assert isinstance(game, FocusedSpriteGame)
+        step(isolated_scene_manager, _posted_key(event_type=pygame.KEYDOWN, key=pygame.K_TAB))
+        assert game.focused.keys_pressed == [pygame.K_TAB]
+        _open_the_pause_screen(isolated_scene_manager, game)
+        takeover = isolated_scene_manager.active_scene
+        assert takeover is not game
+        step(isolated_scene_manager, _posted_key(event_type=pygame.KEYUP, key=pygame.K_TAB))
+        assert game.focused.keys_released == []
+        _resume_from_the_pause_screen(isolated_scene_manager, takeover)
+        step(isolated_scene_manager)
+        _draw_the_active_scene(isolated_scene_manager)
+
+        assert game.focused.keys_released == [pygame.K_TAB]
 
     @pytest.mark.draws_frames
     @pytest.mark.parametrize('hold_into_a_scene', HELD_INTO_A_SCENE)

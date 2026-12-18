@@ -79,6 +79,11 @@ class InputBox(Sprite):
     - ``on_submit(input_box)``: the owner submitted the box (``on_input_box_submit_event``). No
       key submits by itself.
 
+    A click on the box (its left button pressed and let go over it) gives it the focus, so a box
+    placed straight on a plain ``Scene`` works with no owner forwarding input: the scene hands it
+    the release of its own press (pointer capture), and, once it has the focus, its keys and their
+    releases (key capture). Tab or Escape let go of while it has the focus take the focus away.
+
     Without its callback, Return and Escape going down change nothing, and a submit is only
     logged. The box does nothing after a callback returns, so a callback may remove the box or
     replace it.
@@ -271,13 +276,34 @@ class InputBox(Sprite):
         )
 
     def on_mouse_up_event(self: Self, _event: HashableEvent) -> None:
-        """Handle mouse up events.
+        """Take the focus: for an owner that forwards a release to the box itself.
+
+        The engine never calls it (no mouse event has this name): a click reaches the box as
+        ``on_left_mouse_button_up_event``.
 
         Args:
             _event (pygame.event.Event): The event to handle.
 
         """
         self.activate()
+
+    @override
+    def on_left_mouse_button_up_event(self: Self, event: MouseButtonEvent) -> None:
+        """Take the focus when the left button is let go of over the box: a click on it.
+
+        The scene hands the box the release of its own press wherever the pointer is
+        (pointer capture), so one let go of elsewhere only ends the press, as a button's does
+        (``is_release_over_sprite``). Owners that activate the box themselves on a release
+        (``InputDialog``'s scenes, the text-input demo) are unchanged: activating twice is one
+        focus (``gain_input_focus``).
+
+        Args:
+            event (MouseButtonEvent): The release.
+
+        """
+        super().on_left_mouse_button_up_event(event)
+        if self.is_release_over_sprite(event=event):
+            self.activate()
 
     @override
     def on_key_up_event(self: Self, event: KeyEvent) -> None:

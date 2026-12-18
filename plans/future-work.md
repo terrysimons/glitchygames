@@ -124,6 +124,15 @@ local branches are deleted. The decisions made on the way, for the record:
 
 ## Input
 
+- **Decide the 25 sprite input handlers no dispatch reaches** (2026-12-18, the owner's call
+  pending): listed as "dead: to decide" in `UNREACHED_HANDLERS`
+  (`tests/test_sprite_input_handlers_are_reachable.py`): `Sprite`'s enter/exit, mouse chords,
+  joystick and system-event handlers, `BitmappySprite`'s mouse chords and wheel, the menus'
+  enter/exit chain (its `has_focus` outline draws nothing new) and wheel, and `InputDialog`'s
+  `on_input_box_cancel_event` and `on_input_box_submit_event`. Delete each (and its
+  does-not-raise test) or wire it; the list then shrinks. Also a removal candidate:
+  `InputDialog.on_mouse_button_up_event`, reachable but superseded in every dialog scene by
+  `_give_the_box_back_the_keys`.
 - ~~**Move the example games' positional keys to scancode bindings**~~ **Done** 2026-10-21:
   every control of PaddleSlap (paddles W/S and Up/Down, pause Space), Clockwork Keep and both
   Brave Adventurer editions (movement, jump, interact, run, pause Esc, quit Q) binds a physical
