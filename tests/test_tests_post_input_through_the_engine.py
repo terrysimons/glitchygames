@@ -539,8 +539,8 @@ NEVER_HANDED_TO_A_MENU_ITEM = 'a menu input the engine never hands an item (or a
 # A motion outside the widget, the pygame 1.9 wheel (a button press) or a wheel turned away: the
 # mouse manager hands motion and the wheel only to the widget under the pointer
 POINTER_ELSEWHERE = 'a motion or wheel turn away from the widget, or the pygame 1.9 wheel'
-# The dirty mark a handler leaves: a running frame's draw clears a mark of 1 at once
-THE_HANDLERS_DIRTY_MARK = 'the dirty mark the handler leaves, which a running frame clears'
+# Whether a handler marks a sprite that marks itself every frame (its update): no frame shows it
+MARKED_EVERY_FRAME = 'whether the handler marks a sprite that marks itself every frame'
 # A game scene handing the wheel to its sprites: game code, not a test standing in for a press
 A_SCENES_OWN_DISPATCH = "a game scene's own dispatch, handing the wheel to its sprites"
 
@@ -728,8 +728,14 @@ ALLOWED_HANDLER_CALLS: dict[tuple[str, str], tuple[int, str]] = {
         'tests/ui/test_widgets.py',
         'TestSliderSpriteOnTheRealDisplay.test_click_off_the_slider_changes_nothing',
     ): (1, PRESS_AWAY_FROM_THE_WIDGET),
-    ('tests/ui/test_widgets.py', '_press'): (1, THE_HANDLERS_DIRTY_MARK),
-    ('tests/ui/test_widgets.py', '_release'): (1, THE_HANDLERS_DIRTY_MARK),
+    (
+        'tests/ui/test_widgets.py',
+        'TestMultiLineTextBoxMouseEvents.test_mouse_down_outside_deactivates',
+    ): (1, PRESS_AWAY_FROM_THE_WIDGET),
+    (
+        'tests/ui/test_widgets.py',
+        'TestTextSpritePropertyAccessors.test_text_sprite_on_mouse_motion_event_does_not_mark_it',
+    ): (1, MARKED_EVERY_FRAME),
     ('tests/ui/test_widgets.py', '_SceneHandingOverTheWheel.on_mouse_scroll_up_event'): (
         1,
         A_SCENES_OWN_DISPATCH,

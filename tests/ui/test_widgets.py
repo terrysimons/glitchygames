@@ -13,6 +13,7 @@ display's pixel format (per-pixel alpha or not) depends on the video driver.
 """
 
 import contextlib
+import functools
 import importlib
 import pkgutil
 import random
@@ -25,6 +26,7 @@ import pytest
 
 import glitchygames.ui
 from glitchygames import clock, events
+from glitchygames.checks import required
 from glitchygames.clipboard import ClipboardUnavailableError, install_clipboard
 from glitchygames.color import WHITE
 from glitchygames.events import KeyEvent, MouseButtonEvent, MouseMotionEvent, MouseWheelEvent
@@ -940,10 +942,10 @@ def _menubar_state(menubar):
 
 
 def _drag_over_the_menubar(mocker, *, handler, button):
-    """Drag over a menu bar on the running stage; its handler gets it and does nothing.
+    """Drag over a menu bar on the running stage; its handler gets it once and does nothing.
 
-    The press and the release are the bar's own (they do nothing to it either), so the state is
-    compared from before the press to after the release.
+    The press comes first, on its own; then the drag and the release, each in its own frame. The
+    bar's state is compared across the frame its handler is called in.
     """
     with running_widgets() as stage:
         menubar = stage.place(
@@ -957,15 +959,22 @@ def _drag_over_the_menubar(mocker, *, handler, button):
             )
         )
         stage.move_mouse((10, 10))
+        stage.mouse_down((10, 10), button=button)
         stage.settle()
-        state_before = _menubar_state(menubar)
         handled = mocker.spy(menubar, handler)
+        held = (int(button == 1), int(button == 2), int(button == 3))
 
-        stage.drag((10, 10), (20, 10), button=button)
-        stage.settle()
+        for step in (
+            functools.partial(stage.move_mouse, (20, 10), buttons=held),
+            functools.partial(stage.mouse_up, (20, 10), button=button),
+        ):
+            calls_before = handled.call_count
+            state_before = _menubar_state(menubar)
+            step()
+            if handled.call_count != calls_before:
+                assert _menubar_state(menubar) == state_before
 
-        assert handled.call_count >= 1
-        assert _menubar_state(menubar) == state_before
+        assert handled.call_count == 1
 
 
 class TestMenuBarEventHandlers:
@@ -1605,8 +1614,20 @@ class TestTextSpritePropertyAccessors:
             stage.move_mouse((15, 25))
 
             assert moved.call_count == 1
-            assert text_sprite.dirty == 0
             assert _rgb_bytes(text_sprite.image) == drawn_pixels
+
+    def test_text_sprite_on_mouse_motion_event_does_not_mark_it(self):
+        """A motion over a TextSprite does not mark it to redraw.
+
+        Called by hand: a TextSprite marks itself every frame (its update), so on a running scene
+        whether the motion marked it can't be seen. The handler's own contract.
+        """
+        text_sprite = _text_sprite()
+        text_sprite.dirty = 0
+
+        text_sprite.on_mouse_motion_event(_mouse_event(pygame.MOUSEMOTION, (15, 25)))
+
+        assert text_sprite.dirty == 0
 
     def test_text_sprite_text_box_self_reference(self):
         """Test TextSprite text_box is self-referential for compatibility."""
@@ -1750,12 +1771,15 @@ class TestCheckboxSpriteCoverage:
             initial_checked = checkbox.checked
             pressed = mocker.spy(checkbox, 'on_left_mouse_button_down_event')
 
+            # A checkbox marked to redraw is drawn over this fill: unmarked, the screen keeps it
+            _fill_the_screen_under(checkbox)
+
             stage.mouse_down((20, 30))
 
             assert pressed.call_count == 1
             assert checkbox.checked == initial_checked
             assert checkbox.background_color == checkbox.inactive_color
-            assert checkbox.dirty == 0
+            assert stage.screen_rgb(_inside(checkbox)) == PLACEHOLDER_FILL
             stage.mouse_up((20, 30))
 
 
@@ -4777,9 +4801,23 @@ class TestMultiLineTextBoxMouseEvents:
             assert textbox.is_active is False
             stage.mouse_up(track_bottom)
 
-    @pytest.mark.draws_frames
     def test_mouse_down_outside_deactivates(self):
-        """Test clicking outside textbox deactivates it: the scene takes the focus from it."""
+        """Test clicking outside textbox deactivates it (the box's own outside-press branch).
+
+        Called by hand: the engine never hands a press to a sprite it is not over, and a press
+        elsewhere reaches the box only as the scene taking its focus
+        (``test_a_press_away_from_the_box_takes_its_focus``). The handler's own bounds check.
+        """
+        textbox = self._make_textbox()
+        textbox.is_active = True
+        far_away = (textbox.rect.right + 500, textbox.rect.bottom + 500)
+        textbox.on_left_mouse_button_down_event(_mouse_event(pygame.MOUSEBUTTONDOWN, far_away))
+        assert textbox.is_active is False
+        assert pygame.key.get_repeat() == (0, 0)
+
+    @pytest.mark.draws_frames
+    def test_a_press_away_from_the_box_takes_its_focus(self):
+        """A click away from an active box ends its editing: the scene takes the focus from it."""
         with running_widgets() as stage:
             textbox = stage.place(_stage_small_text_box(stage, text='Hello World'))
             textbox.activate()
@@ -5256,8 +5294,36 @@ class TestSliderSpriteOnTheRealDisplay:
         assert slider.value == 9
 
     @pytest.mark.draws_frames
+    @pytest.mark.xfail(
+        strict=True,
+        raises=AssertionError,
+        reason=(
+            'a bug: a slider dragged past its end gets no motion once the pointer leaves it (the '
+            'mouse manager hands a motion only to the sprite under the pointer), so its value '
+            'stops short of 0 or 255'
+        ),
+    )
     def test_click_and_drag_set_the_value_and_call_on_change(self):
-        """A click at the right end gives 255, a drag to the left end gives 0."""
+        """A click at the right end gives 255, a drag past the left end gives 0."""
+        owner = _SliderOwner()
+        with running_widgets() as stage:
+            slider = stage.place(self._slider(owner=owner, groups=stage.groups))
+            right_end = (slider.rect.right - 1, 24)
+
+            stage.move_mouse(right_end)
+            stage.mouse_down(right_end)
+            # Left of the slider, which starts at x=10: the drag holds it at 0
+            stage.move_mouse((0, 24), buttons=(1, 0, 0))
+            stage.mouse_up((0, 24))
+            stage.move_mouse((200, 24))
+
+            assert owner.changes == [('R', 255), ('R', 0)]
+            assert slider.value == 0
+            assert slider.slider_knob.rect.x == slider.min_x
+
+    @pytest.mark.draws_frames
+    def test_click_and_drag_to_the_left_end_set_the_value_and_call_on_change(self):
+        """A click at the right end gives 255, a drag to the slider's left end gives 0."""
         owner = _SliderOwner()
         with running_widgets() as stage:
             slider = stage.place(self._slider(owner=owner, groups=stage.groups))
@@ -5395,17 +5461,6 @@ def _move_down(widget):
     widget.y = 50
 
 
-# _press and _release call the handlers by hand: the dirty mark a handler leaves is what the test
-# reads, and a running frame's draw clears a mark of 1 the moment it is set. The handlers' own
-# contract (bugs/2026-11-24-pinned-sprites-stop-redrawing-after-a-frame-change.md).
-def _press(widget):
-    widget.on_left_mouse_button_down_event(_mouse_event(pygame.MOUSEBUTTONDOWN, (15, 25)))
-
-
-def _release(widget):
-    widget.on_left_mouse_button_up_event(_mouse_event(pygame.MOUSEBUTTONUP, (15, 25)))
-
-
 def _recolor(widget):
     widget.active_color = (10, 200, 30)
 
@@ -5415,23 +5470,9 @@ def _recolor(widget):
     [
         (_button, _move_right),
         (_button, _move_down),
-        (_button, _press),
-        (_button, _release),
-        (_checkbox, _release),
         (_color_well, _recolor),
-        (_text_box_sprite, _press),
-        (_text_box_sprite, _release),
     ],
-    ids=[
-        'button x',
-        'button y',
-        'button press',
-        'button release',
-        'checkbox toggle',
-        'color well color',
-        'text box press',
-        'text box release',
-    ],
+    ids=['button x', 'button y', 'color well color'],
 )
 def test_a_pinned_widget_stays_pinned(make_widget, change):
     """A widget a game pins at dirty 2 is still at 2 after the change; a clean one is marked 1.
@@ -5448,6 +5489,64 @@ def test_a_pinned_widget_stays_pinned(make_widget, change):
 
     assert pinned.dirty == 2
     assert clean.dirty == 1
+
+
+def _stage_checkbox(stage):
+    """Make the 20 by 20 checkbox at (10, 20) on a running stage.
+
+    Returns:
+        CheckboxSprite: The checkbox.
+    """
+    return CheckboxSprite(x=10, y=20, width=20, height=20, name='TestCheckbox', groups=stage.groups)
+
+
+@pytest.mark.draws_frames
+@pytest.mark.parametrize('pinned', [True, False], ids=['pinned', 'clean'])
+@pytest.mark.parametrize(
+    ('make_widget', 'released'),
+    [
+        (_stage_button, False),
+        (_stage_button, True),
+        (_stage_checkbox, True),
+        (_stage_text_box_sprite, False),
+        (_stage_text_box_sprite, True),
+    ],
+    ids=['button press', 'button release', 'checkbox toggle', 'text box press', 'text box release'],
+)
+def test_a_pinned_widget_pressed_on_the_stage_stays_pinned(make_widget, released, pinned):
+    """A press or release keeps a widget a game pins at dirty 2 at 2; a clean one is redrawn.
+
+    bugs/2026-11-24-pinned-sprites-stop-redrawing-after-a-frame-change.md
+    """
+    with running_widgets() as stage:
+        widget = stage.place(make_widget(stage))
+        point = _inside(widget)
+        if released:
+            stage.mouse_down(point)
+        stage.settle()
+        if pinned:
+            widget.dirty = 2
+        # Drawn over by a widget marked to redraw; kept by one left unmarked
+        _fill_the_screen_under(widget)
+
+        if released:
+            stage.mouse_up(point)
+        else:
+            stage.mouse_down(point)
+
+        if pinned:
+            assert widget.dirty == 2
+        else:
+            assert widget.dirty == 0
+            assert stage.screen_rgb(point) != PLACEHOLDER_FILL
+        if not released:
+            stage.mouse_up(point)
+
+
+def _fill_the_screen_under(widget):
+    """Paint the screen under a widget with the placeholder fill, so a redraw of it shows."""
+    screen = required(pygame.display.get_surface(), what='the display surface')
+    screen.fill(PLACEHOLDER_FILL, widget.rect)
 
 
 @pytest.mark.usefixtures('widgets_let_go_of_the_focus')
@@ -5947,12 +6046,3 @@ class TestEveryPressGetsItsReleaseOnce:
     @pytest.mark.parametrize('seed', range(10))
     def test_after_every_run_for_fixed_seeds(self, seed, mocker):
         _run_the_pointer_capture_invariant(seed=seed, mocker=mocker)
-
-
-def _stage_checkbox(stage):
-    """Make the 20 by 20 checkbox at (10, 20) on a running stage.
-
-    Returns:
-        CheckboxSprite: The checkbox.
-    """
-    return CheckboxSprite(x=10, y=20, width=20, height=20, name='TestCheckbox', groups=stage.groups)
