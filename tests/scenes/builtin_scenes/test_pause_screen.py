@@ -2886,9 +2886,9 @@ class KeyNotingSprite(Sprite):
 class FocusedSpriteGame(HeldInputGame):
     """A game with a focused sprite, handed every key press but SPACE (the pause key).
 
-    The press goes to the sprite through the base scene's own focus dispatch
-    (``_handle_focused_sprite_events``, which notes the key capture), from the game's own
-    bookkeeping of each press; its release goes through ``Scene.on_key_up_event`` as in any game.
+    The game feeds each press to its own maps, then hands every one but SPACE to the base scene,
+    as a game with widgets does: the base scene's focus dispatch gives it to the sprite and notes
+    the key capture. Its release goes through ``Scene.on_key_up_event`` as in any game.
     """
 
     def __init__(self: Self, options: dict[str, Any] | None = None) -> None:
@@ -2897,11 +2897,13 @@ class FocusedSpriteGame(HeldInputGame):
         self.focused = KeyNotingSprite(x=0, y=0, width=8, height=8, groups=self.all_sprites)
 
     @override
-    def _take(self: Self, event: Any) -> None:
-        """Note the event; a key press but SPACE also goes to the focused sprite."""
-        super()._take(event)
-        if event.type == pygame.KEYDOWN and event.key != pygame.K_SPACE:
-            self._handle_focused_sprite_events(event)
+    def on_key_down_event(self: Self, event: KeyEvent) -> None:
+        """Feed the press to the game's maps; hand any key but SPACE to the base scene."""
+        super().on_key_down_event(event)
+        # Game feeds only its pause map (as PaddleSlap does), so the base scene is called by
+        # name, as a game that skips a parent's handler does
+        if event.key != pygame.K_SPACE:
+            Scene.on_key_down_event(self, event)
 
 
 class EveryReleaseTouchableSprite(Sprite):

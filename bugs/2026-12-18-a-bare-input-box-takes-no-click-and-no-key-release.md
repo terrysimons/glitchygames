@@ -58,13 +58,41 @@
     the running stage and fails on any engine sprite handler that is neither reached nor listed in
     `UNREACHED_HANDLERS` with its reason, and on a listed one that is reached now or gone. The 25
     dead handlers are listed as "dead: to decide".
+- **Review fix round** (2026-12-18, review of the fix):
+  - Holding Escape after a text box took its press still quit, with the game's key repeat on: the
+    box gives the repeat back as Escape ends its typing, SDL repeats the held key to a scene with
+    nothing focused, `record_key_press` noted the repeat as the scene's own press, and the release
+    (handed to the box by the capture) then quit. Root cause: a repeat was treated as a new press.
+    Fix: `HeldPresses` tells a repeat (the control already down) and `SceneManager.is_key_repeat`
+    reports it; `SceneManager.on_key_down_event` records no repeat, and
+    `Scene._handle_focused_sprite_events` hands a captured key's repeats to its sprite, focused or
+    not, so they never reach the scene's own key actions. Test gap: the capture tests pressed each
+    key once, with key repeat off.
+  - A capture whose release a scene's own `on_key_up_event` took without the base's went stale and
+    was handed out at a later release: a new (non-repeat) press of the key now ends it.
+  - The capture holds its sprite weakly, so a killed sprite is not kept alive by a held key.
+  - Sweep of the other scene-level key actions for a captured or focused key's repeat or release
+    reaching them: the scene's own key hook (`_handle_scene_key_events`) was reached by the
+    repeat, fixed with the above. Not reached or latent: F3 and F4 (the debug overlay) are gated by
+    a focused sprite, not a capture, so a repeat of F3 or F4 after a sprite ended its focus on it
+    would toggle the overlay (no engine sprite ends its focus on them); Bitmappy hands its debug
+    box keys itself (no capture), and sets no key repeat, so a held Escape gives no repeat after
+    the box lets go; its quit is covered by the repeat not being recorded. The text-input demo's
+    `InputBox` lets go of the focus on the release, not the press. The pause and game-over
+    screens, the AI console (which filters raw events) and the games have no focused sprites.
 - **Tests**: `TestABareInputBoxOnAPlainScene` (`tests/ui/test_ui_input.py`: the click, a press let
   go of elsewhere, Tab and Escape); `TestKeyCapture` (`tests/scenes/test_scene_focus.py`: the
   release once to the taker, after a press that ended its focus, not to the sprite focused now, none
   to a removed sprite, none when no sprite took the press);
   `test_a_kept_key_release_goes_to_the_sprite_that_took_its_press`
   (`tests/scenes/builtin_scenes/test_pause_screen.py`). Six failed before the fix; the removed-sprite
-  and kept-release tests each failed with their own check planted away.
+  and kept-release tests each failed with their own check planted away. The review round adds, in
+  `TestKeyCapture`: Escape held in a `MultiLineTextBox` with key repeat on never quits; a captured
+  key's repeats go to its sprite, not the scene's key hook; a new press ends a capture whose
+  release the scene took itself; a scene left for good forgets its captures; a held key keeps no
+  killed sprite alive. Each failed with its part of the fix planted away (the repeat recorded, the
+  repeat not handed to the sprite, the stale capture kept, `forget_key_captures` not called, a
+  plain dict).
 - **Reporter**: Found 2026-12-18 by the round-1 move of the UI tests onto the running stage
 - **Date Reported**: 2026-12-18
 - **Files**: `src/glitchygames/ui/inputs.py`, `src/glitchygames/scenes/scene.py`

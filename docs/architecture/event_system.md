@@ -994,6 +994,10 @@ Every `on_*_event` an engine sprite or widget defines is reached by this dispatc
 input, or is listed with its reason (an interface stub, a handler only an owner calls, a callback,
 or dead and awaiting a decision): `tests/test_sprite_input_handlers_are_reachable.py` drives a
 probe sprite on a running scene and fails on any other, and on a listed one that is reached now.
+It checks handler names, not classes, and only the engine package (`src/glitchygames`): a handler
+whose name some sprite's dispatch reaches counts as reached for every class (a `MenuBar` key
+handler, though a menu bar is never focused), and Bitmappy's and the games' sprites are not
+scanned (plans/future-work.md, "The unreached-handler guard checks names").
 
 A game learns of devices from `on_input_device_added` and
 `on_input_device_removed` (`Scene.input_devices`); one that overrides a raw handler still
@@ -1299,12 +1303,18 @@ the release to that sprite (`Scene.hand_key_release_to_pressed_sprite`), as the 
 capture does, whether or not it still has the focus
 (bugs/2026-12-18-a-bare-input-box-takes-no-click-and-no-key-release.md):
 
+- The key's repeats go to that sprite too, focused or not: SDL's repeat is no new press
+  (`SceneManager.is_key_repeat`, from `HeldPresses`), so a held Esc that ended a text box's typing
+  never reaches the scene's own key actions (`_handle_scene_key_events`), and the scene never
+  records it as its own press, so its release never quits. A new press of the key ends any capture
+  left over (one whose release a scene's own `on_key_up_event` took without the base's).
 - A press that ends the focus (Esc in a `MultiLineTextBox`) still hands its release to the box,
   and an `InputBox` lets go of the focus on a Tab or Esc release, so either works straight on a
   plain scene with no owner forwarding keys.
 - A sprite that has the focus at the release but did not take the press gets nothing from it.
 - A sprite removed before the release gets none; a release whose press no focused sprite took
-  goes to no sprite. Each release goes once.
+  goes to no sprite. Each release goes once. The capture holds its sprite weakly, so a killed sprite
+  is not kept alive by a held key.
 - A scene left for good forgets its captures (`Scene.forget_key_captures`, at its cleanup). One
   waiting behind a takeover keeps them, so a release kept while a pause screen was up reaches the
   sprite that took its press (unlike a kept mouse release: a key has no position that belonged to
@@ -1314,7 +1324,9 @@ capture does, whether or not it still has the focus
 
 **A key pressed while a sprite has the focus never quits.** Esc and Q quit on their release, and
 only if `Scene.record_key_press` noted the press. It does not while `Scene.has_keyboard_focus()` is
-True, so the Esc that ends the typing is the box's alone, and the next one quits. The same goes for
+True, nor for a repeat of a key already down, so the Esc that ends the typing is the box's alone
+(also when the game's key repeat repeats it after the box let go of the focus), and the next press
+quits. The same goes for
 a menu item while the mouse button is held on it. A scene that takes keys in something that is no
 sprite with `is_active` overrides `has_keyboard_focus`.
 

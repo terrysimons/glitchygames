@@ -6,6 +6,7 @@ import functools
 import logging
 import math
 import operator
+import weakref
 from enum import IntEnum
 from typing import TYPE_CHECKING, Any, ClassVar, Self, cast, override
 
@@ -335,6 +336,8 @@ class HeldPresses:
         }
         # The control let go last, and who had its press: the release being delivered
         self._let_go_last: tuple[PressedControl, PressGivenTo] | None = None
+        # The control pressed last, and whether it was already down: the press being delivered
+        self._pressed_last: tuple[PressedControl, bool] | None = None
 
     @property
     def dropped(self: Self) -> tuple[PressedControl, ...]:
@@ -367,6 +370,7 @@ class HeldPresses:
         """
         if event.type in TAKEOVER_PRESS_EVENT_TYPES:
             control = _pressed_control(event=event)
+            self._pressed_last = (control, control in self._given_to)
             self._given_to[control] = max(
                 press_goes_to, self._given_to.get(control, PressGivenTo.NOBODY)
             )
@@ -390,6 +394,18 @@ class HeldPresses:
 
         """
         return self._let_go_last == (_pressed_control(event=event), PressGivenTo.TAKEOVER)
+
+    def is_repeat_of_held_press(self: Self, *, event: TakeoverInputEvent) -> bool:
+        """Report whether the press being delivered is key repeat: its control was already down.
+
+        Args:
+            event: The press.
+
+        Returns:
+            True if it is.
+
+        """
+        return self._pressed_last == (_pressed_control(event=event), True)
 
 
 def _keeping_input_for_scene_behind(
@@ -1962,8 +1978,11 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             self.debug_overlay.handle_key(key=event.key)
             return
         if self.active_scene is not None:
-            # Recorded before dispatch, so a quit-key release knows this scene saw the press
-            self.active_scene.record_key_press(key=event.key)
+            # Recorded before dispatch, so a quit-key release knows this scene saw the press. A
+            # repeat is not recorded: the key is still whoever's its first press made it, so a key
+            # a text box took (and ended its typing with) never becomes the scene's quit key
+            if not self.is_key_repeat(event=event):
+                self.active_scene.record_key_press(key=event.key)
             self.active_scene.on_key_down_event(event)
         elif self.game_engine is not None and hasattr(self.game_engine, 'on_key_down_event'):
             self.game_engine.on_key_down_event(event)
@@ -3654,6 +3673,22 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             press_goes_to = PressGivenTo.NOBODY
         return self._held_presses.drops_release(event=event, press_goes_to=press_goes_to)
 
+    def is_key_repeat(self: Self, *, event: events.KeyEvent) -> bool:
+        """Report whether the key press being delivered is SDL's repeat of a key already down.
+
+        A repeat is no new press: the key stays whoever's its first press made it
+        (``HeldPresses``). ``on_key_down_event`` and ``Scene._handle_focused_sprite_events`` ask
+        it. Games never call it.
+
+        Args:
+            event: The key press.
+
+        Returns:
+            True if it is a repeat (``HeldPresses.is_repeat_of_held_press``).
+
+        """
+        return self._held_presses.is_repeat_of_held_press(event=event)
+
     def is_release_of_takeover_press(self: Self, *, event: TakeoverInputEvent) -> bool:
         """Report whether the release being delivered is of a press only a takeover was given.
 
@@ -4210,9 +4245,13 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         self._screenshot: pygame.Surface | None = None
         # Keys whose key-down reached this scene and are not yet released (record_key_press)
         self._keys_pressed_in_scene: set[int] = set()
-        # Key capture: the focused sprite each key's press was handed to, by the key; the release
-        # goes to it (_handle_focused_sprite_events, hand_key_release_to_pressed_sprite)
-        self._sprite_given_key_press: dict[int, Any] = {}
+        # Key capture: the focused sprite each key's press was handed to, by the key; its repeats
+        # and its release go to it (_handle_focused_sprite_events,
+        # hand_key_release_to_pressed_sprite). Weak: a sprite killed while the key is held is not
+        # kept alive by it
+        self._sprite_given_key_press: weakref.WeakValueDictionary[int, Any] = (
+            weakref.WeakValueDictionary()
+        )
         # The mouse press whose focus change is done (_settle_focus_once)
         self._press_with_settled_focus: events.MouseButtonEvent | None = None
         # Pointer capture: the sprites under each mouse button's press, by the button and the
@@ -5949,6 +5988,12 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
     def _handle_focused_sprite_events(self, event: events.KeyEvent) -> bool:
         """Handle events for focused sprites.
 
+        A repeat of a key whose press a sprite took (key capture) goes to that sprite, focused or
+        not, as its release will: SDL's repeat of a held Escape after it ended a text box's typing
+        is the box's, never the scene's own key action. A new press of the key ends any capture
+        left from before (one whose release a scene's own handler took without calling
+        ``on_key_up_event``'s base).
+
         Args:
             event: The event to handle
 
@@ -5956,6 +6001,15 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
             True if a focused sprite handled the event, False otherwise
 
         """
+        # `is True`: a test's Mock scene manager reports a truthy Mock for any call
+        if self.scene_manager.is_key_repeat(event=event) is True:
+            capturing_sprite = self._sprite_given_key_press.get(event.key)
+            if capturing_sprite is not None and capturing_sprite in self.all_sprites:
+                capturing_sprite.on_key_down_event(event)
+                return True
+        else:
+            self._sprite_given_key_press.pop(event.key, None)
+
         # Find the currently focused sprite
         focused_sprites = [
             sprite
@@ -6009,7 +6063,7 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         its press. Games never call it; it is public only because the scene manager calls it.
         """
         # Set anew, not cleared: a test double built without __init__ is left too
-        self._sprite_given_key_press = {}
+        self._sprite_given_key_press = weakref.WeakValueDictionary()
 
     def _handle_scene_key_events(self, event: events.KeyEvent) -> None:
         """Handle a key press no focused sprite took: a hook for scenes; the base does nothing.

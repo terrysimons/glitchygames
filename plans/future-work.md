@@ -133,6 +133,13 @@ local branches are deleted. The decisions made on the way, for the record:
   does-not-raise test) or wire it; the list then shrinks. Also a removal candidate:
   `InputDialog.on_mouse_button_up_event`, reachable but superseded in every dialog scene by
   `_give_the_box_back_the_keys`.
+- **The unreached-handler guard checks names** (2026-12-18, a limitation for the owner to decide):
+  `tests/test_sprite_input_handlers_are_reachable.py` counts a handler name as reached for every
+  class once any sprite's dispatch reaches it, so a `MenuBar.on_key_down_event` (a menu bar is never
+  focused) passes, and `InputDialog`'s key handlers and `MenuItem`'s motion and left drag are
+  hidden behind other classes' names. It scans only the engine package (`src/glitchygames`):
+  Bitmappy's and the games' sprites are not checked. Per-class probing (each widget on the stage,
+  driven as a player would) would close the first; adding member packages, the second.
 - ~~**Move the example games' positional keys to scancode bindings**~~ **Done** 2026-10-21:
   every control of PaddleSlap (paddles W/S and Up/Down, pause Space), Clockwork Keep and both
   Brave Adventurer editions (movement, jump, interact, run, pause Esc, quit Q) binds a physical
