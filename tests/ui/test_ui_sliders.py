@@ -1132,7 +1132,7 @@ class TestASliderLetGoOfBesideItself:
     """
 
     @pytest.mark.parametrize('let_go_over', ['an empty place', 'the button', 'the notes box'])
-    def test_a_later_move_over_it_changes_nothing(self, let_go_over):
+    def test_a_later_move_over_it_changes_nothing(self, let_go_over, mocker):
         with running_widgets(scene_class=WidgetsGame) as stage:
             scene = stage.scene
             assert isinstance(scene, WidgetsGame)
@@ -1146,6 +1146,9 @@ class TestASliderLetGoOfBesideItself:
             assert (slider.dragging, slider.value) == (True, 13)
 
             stage.mouse_up(places[let_go_over])
+            moved = mocker.spy(slider, 'on_mouse_motion_event')
             stage.move_mouse((slider.rect.x + 196, slider.rect.centery))
+
+            assert moved.call_count == 1
 
             assert (slider.dragging, slider.value) == (False, 13)

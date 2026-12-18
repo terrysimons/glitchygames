@@ -269,10 +269,14 @@ class TestMenuBarLeftMouseButtonDownEvent:
             file_menu = _create_menu_item(stage.groups)
             stage.run_frame()
             pressed = mocker.spy(menubar, 'on_left_mouse_button_down_event')
+            item_pressed = mocker.spy(file_menu, 'on_left_mouse_button_down_event')
 
             stage.mouse_down(FILE_MENU_POSITION)
 
             assert pressed.call_count == 1
+            # The item under the press gets it twice: from the scene, and from the bar, which
+            # presses the menu under the mouse (without the bar's, once)
+            assert item_pressed.call_count == 2
             assert file_menu.is_active is True
             assert file_menu.image is file_menu.menu_down_image
             stage.mouse_up(FILE_MENU_POSITION)
@@ -392,8 +396,10 @@ class TestMenuItemMouseMotionEvent:
     def test_motion_event_with_no_collisions(self):
         """Test mouse motion event with no collisions clears focus.
 
-        Called by hand: the motion is away from the item, and the mouse manager hands a motion
-        only to the sprite under the pointer. The handler's own contract.
+        Called by hand: the engine never hands an item a motion. The mouse manager hands a
+        motion only to the sprite on top under the pointer, and over the item that is always its
+        label, which covers it (a probe on the running stage: the label got the motion, the item
+        none, at its center and at its corner). The handler's own contract.
         """
         menu_item = _create_menu_item(pygame.sprite.LayeredDirty())
         menu_item.has_focus = True
@@ -489,25 +495,24 @@ class TestMenuItemMouseExitEvent:
 class TestMenuItemLeftMouseButtonUpEvent:
     """Test MenuItem.on_left_mouse_button_up_event()."""
 
-    def test_button_up_restores_up_image(self):
-        """Test button up restores menu_up_image and deactivates.
+    @pytest.mark.draws_frames
+    def test_button_up_restores_up_image(self, mocker):
+        """Test button up restores menu_up_image and deactivates."""
+        with running_widgets() as stage:
+            menu_item = _create_menu_item(stage.groups)
+            stage.run_frame()
+            original_up_image = menu_item.menu_up_image
+            stage.mouse_down(menu_item.rect.center)
+            assert menu_item.is_active is True
+            released = mocker.spy(menu_item, 'on_left_mouse_button_up_event')
 
-        Called by hand: the press is away from the item, and the engine never hands a press to a
-        sprite it is not over (the scene finds the sprites under it). The handlers' own contract.
-        """
-        menu_item = _create_menu_item(pygame.sprite.LayeredDirty())
-        original_up_image = menu_item.menu_up_image
-        menu_item.on_left_mouse_button_down_event(
-            _mouse_event(EMPTY_POSITION, pygame.MOUSEBUTTONDOWN)
-        )
-        assert menu_item.is_active is True
+            stage.mouse_up(menu_item.rect.center)
 
-        menu_item.on_left_mouse_button_up_event(_mouse_event(EMPTY_POSITION, pygame.MOUSEBUTTONUP))
-
-        assert menu_item.image is original_up_image
-        assert menu_item.rect is menu_item.menu_up_rect
-        assert menu_item.is_active is False
-        assert menu_item.dirty == 2
+            assert released.call_count == 1
+            assert menu_item.image is original_up_image
+            assert menu_item.rect is menu_item.menu_up_rect
+            assert menu_item.is_active is False
+            assert menu_item.dirty == 2
 
     @pytest.mark.draws_frames
     def test_button_up_invokes_callback(self, mocker):
@@ -572,22 +577,22 @@ class TestMenuItemLeftMouseButtonUpEvent:
 class TestMenuItemLeftMouseButtonDownEvent:
     """Test MenuItem.on_left_mouse_button_down_event()."""
 
-    def test_button_down_sets_down_image_and_activates(self):
-        """Test button down switches to menu_down_image and activates.
+    @pytest.mark.draws_frames
+    def test_button_down_sets_down_image_and_activates(self, mocker):
+        """Test button down switches to menu_down_image and activates."""
+        with running_widgets() as stage:
+            menu_item = _create_menu_item(stage.groups)
+            stage.run_frame()
+            pressed = mocker.spy(menu_item, 'on_left_mouse_button_down_event')
 
-        Called by hand: the press is away from the item, and the engine never hands a press to a
-        sprite it is not over (the scene finds the sprites under it). The handler's own contract.
-        """
-        menu_item = _create_menu_item(pygame.sprite.LayeredDirty())
+            stage.mouse_down(menu_item.rect.center)
 
-        menu_item.on_left_mouse_button_down_event(
-            _mouse_event(EMPTY_POSITION, pygame.MOUSEBUTTONDOWN)
-        )
-
-        assert menu_item.image is menu_item.menu_down_image
-        assert menu_item.rect is menu_item.menu_down_rect
-        assert menu_item.is_active is True
-        assert menu_item.dirty == 2
+            assert pressed.call_count == 1
+            assert menu_item.image is menu_item.menu_down_image
+            assert menu_item.rect is menu_item.menu_down_rect
+            assert menu_item.is_active is True
+            assert menu_item.dirty == 2
+            stage.mouse_up(menu_item.rect.center)
 
     def test_button_down_propagates_to_collided_sub_items(self):
         """Test button down presses the registered sub item under the mouse.

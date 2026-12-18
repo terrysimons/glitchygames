@@ -184,10 +184,14 @@ class TestMenuBarFunctionality:
             position = file_menu.rect.center
             pressed = mocker.spy(menubar, 'on_left_mouse_button_down_event')
             released = mocker.spy(menubar, 'on_left_mouse_button_up_event')
+            menu_pressed = mocker.spy(file_menu, 'on_left_mouse_button_down_event')
             stage.move_mouse(position)
 
             stage.mouse_down(position)
             assert pressed.call_count == 1
+            # The menu gets the press twice: from the scene, and from the bar, which presses the
+            # menu under the mouse (without the bar's, once)
+            assert menu_pressed.call_count == 2
             assert file_menu.is_active is True
 
             stage.mouse_up(position)

@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import contextlib
 import math
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Final
 
 import pygame
 
@@ -35,11 +35,11 @@ from glitchygames.ui.inputs import InputBox
 from tests.running_game_support import RunningGame, key_event
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Callable, Generator
 
     from pytest_mock import MockType
 
-    from glitchygames.events import HashableEvent, MouseMotionEvent
+    from glitchygames.events import HashableEvent, KeyEvent, MouseMotionEvent
     from glitchygames.sprites.root_sprite import RootSprite
 
 # A position on the screen: a widget's rect may be a pygame.FRect, so its points may be floats
@@ -230,7 +230,12 @@ def running_widgets(*, scene_class: type[WidgetStage] = WidgetStage) -> Generato
 
 @contextlib.contextmanager
 def focused_input_box(
-    *, text: str = '', **options: Any
+    *,
+    text: str = '',
+    name: str | None = None,
+    on_submit: Callable[[InputBox], None] | None = None,
+    on_confirm: Callable[[KeyEvent, InputBox], None] | None = None,
+    on_cancel: Callable[[KeyEvent, InputBox], None] | None = None,
 ) -> Generator[tuple[RunningWidgets, InputBox]]:
     """Run an InputBox at (10, 20), 200 by 30, on the stage, with the focus.
 
@@ -240,14 +245,28 @@ def focused_input_box(
 
     Args:
         text: The box's text.
-        options: Its other options (``on_confirm``, ``on_cancel``, ``on_submit``, ``name``).
+        name: The box's name.
+        on_submit: Called when its owner submits the box.
+        on_confirm: Called on Return while the box has the focus.
+        on_cancel: Called on Escape while the box has the focus.
 
     Yields:
         The running stage and the box.
     """
     with running_widgets() as stage:
         input_box = stage.place(
-            InputBox(x=10, y=20, width=200, height=30, text=text, groups=stage.groups, **options)
+            InputBox(
+                x=10,
+                y=20,
+                width=200,
+                height=30,
+                text=text,
+                name=name,
+                groups=stage.groups,
+                on_submit=on_submit,
+                on_confirm=on_confirm,
+                on_cancel=on_cancel,
+            )
         )
         input_box.activate()
         yield stage, input_box

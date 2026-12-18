@@ -3994,7 +3994,7 @@ class TestAScrollbarLetGoOfOutsideTheBox:
     """
 
     @pytest.mark.parametrize('let_go_over', ['an empty place', 'the slider'])
-    def test_a_later_move_over_the_box_scrolls_nothing(self, let_go_over):
+    def test_a_later_move_over_the_box_scrolls_nothing(self, let_go_over, mocker):
         with running_widgets(scene_class=WidgetsGame) as stage:
             scene = stage.scene
             assert isinstance(scene, WidgetsGame)
@@ -4009,7 +4009,10 @@ class TestAScrollbarLetGoOfOutsideTheBox:
             stage.mouse_up(
                 EMPTY_PLACE if let_go_over == 'an empty place' else scene.slider.rect.center
             )
+            moved = mocker.spy(notes, 'on_mouse_motion_event')
             stage.move_mouse((thumb[0], notes.rect.top + 2))
+
+            assert moved.call_count == 1
 
             assert notes.scrollbar.is_dragging is False
             assert notes.scroll_offset == offset > 0

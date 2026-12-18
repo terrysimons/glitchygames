@@ -874,7 +874,7 @@ ALLOWED_HANDLER_CALLS: dict[tuple[str, str], tuple[int, str]] = {
     (
         'tests/ui/test_menubar_events.py',
         'TestMenuItemMouseMotionEvent.test_motion_event_with_no_collisions',
-    ): (1, POINTER_ELSEWHERE),
+    ): (1, NEVER_HANDED_TO_A_MENU_ITEM),
     (
         'tests/ui/test_menubar_events.py',
         'TestMenuItemMouseMotionEvent.test_motion_event_with_collided_sub_item',
@@ -895,14 +895,6 @@ ALLOWED_HANDLER_CALLS: dict[tuple[str, str], tuple[int, str]] = {
         'tests/ui/test_menubar_events.py',
         'TestMenuItemMouseExitEvent.test_exit_calls_exit_on_collided_sub_item',
     ): (1, NEVER_HANDED_TO_A_MENU_ITEM),
-    (
-        'tests/ui/test_menubar_events.py',
-        'TestMenuItemLeftMouseButtonUpEvent.test_button_up_restores_up_image',
-    ): (2, PRESS_AWAY_FROM_THE_WIDGET),
-    (
-        'tests/ui/test_menubar_events.py',
-        'TestMenuItemLeftMouseButtonDownEvent.test_button_down_sets_down_image_and_activates',
-    ): (1, PRESS_AWAY_FROM_THE_WIDGET),
     (
         'tests/ui/test_menubar_events.py',
         'TestMenuItemLeftMouseButtonDownEvent.test_button_down_propagates_to_collided_sub_items',
