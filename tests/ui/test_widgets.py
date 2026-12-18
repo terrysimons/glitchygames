@@ -12,6 +12,8 @@ Every widget here is built on the real display, with real surfaces and the real 
 display's pixel format (per-pixel alpha or not) depends on the video driver.
 """
 
+import contextlib
+import functools
 import importlib
 import pkgutil
 import random
@@ -24,6 +26,7 @@ import pytest
 
 import glitchygames.ui
 from glitchygames import clock, events
+from glitchygames.checks import required
 from glitchygames.clipboard import ClipboardUnavailableError, install_clipboard
 from glitchygames.color import WHITE
 from glitchygames.events import KeyEvent, MouseButtonEvent, MouseMotionEvent, MouseWheelEvent
@@ -79,6 +82,7 @@ from tests.fonts.font_fixtures import (
     patch_shaping_capabilities,
     surface_pixels,
 )
+from tests.running_game_support import key_event
 from tests.ui.mouse_capture_support import (
     EMPTY_PLACE,
     WidgetsGame,
@@ -87,6 +91,7 @@ from tests.ui.mouse_capture_support import (
     release,
     scrollbar_thumb_center,
 )
+from tests.ui.running_widgets_support import hold_modifiers, running_widgets
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -246,83 +251,96 @@ def _rgb_bytes(surface):
 class TestButtonSpriteFunctionality:
     """Test ButtonSprite functionality."""
 
+    @pytest.mark.draws_frames
     def test_button_mouse_down_up_changes_background(self):
-        """Test that button background changes on mouse down/up events."""
-        button = ButtonSprite(x=10, y=20, width=100, height=40, name='ClickMe')
-        assert button.background_color == button.inactive_color
+        """A press draws the button in its active colour; the release, inactive again."""
+        with running_widgets() as stage:
+            button = stage.place(
+                ButtonSprite(x=10, y=20, width=100, height=40, name='ClickMe', groups=stage.groups)
+            )
+            assert stage.screen_rgb(_inside(button)) == button.inactive_color
 
-        # Act: simulate mouse down
-        button.on_left_mouse_button_down_event(_mouse_event(pygame.MOUSEBUTTONDOWN, (60, 40)))
+            stage.mouse_down((60, 40))
 
-        # Assert
-        assert button.background_color == button.active_color
-        assert button.dirty == 1
+            assert button.background_color == button.active_color
+            assert stage.screen_rgb(_inside(button)) == button.active_color
 
-        # Act: simulate mouse up
-        button.on_left_mouse_button_up_event(_mouse_event(pygame.MOUSEBUTTONUP, (60, 40)))
+            stage.mouse_up((60, 40))
 
-        # Assert
-        assert button.background_color == button.inactive_color
-        assert button.dirty == 1
+            assert button.background_color == button.inactive_color
+            assert stage.screen_rgb(_inside(button)) == button.inactive_color
 
+    @pytest.mark.draws_frames
     def test_pressed_button_is_drawn_in_its_active_color(self):
         """A pressed button shows its active colour on screen."""
-        groups = pygame.sprite.LayeredDirty()
-        button = ButtonSprite(x=10, y=20, width=100, height=40, name='ClickMe', groups=groups)
-        screen = pygame.Surface((200, 100))
-        # Inside the button, clear of its border and of its centred label
-        inside_point = (button.rect.x + 5, button.rect.y + 5)
+        with running_widgets() as stage:
+            button = stage.place(
+                ButtonSprite(x=10, y=20, width=100, height=40, name='ClickMe', groups=stage.groups)
+            )
+            # Inside the button, clear of its border and of its centred label
+            inside_point = (button.rect.x + 5, button.rect.y + 5)
 
-        button.on_left_mouse_button_down_event(
-            _mouse_event(pygame.MOUSEBUTTONDOWN, button.rect.center)
-        )
-        groups.update()
-        groups.draw(screen)
+            stage.mouse_down(button.rect.center)
 
-        assert _rgb_at(screen, inside_point) == button.active_color
+            assert stage.screen_rgb(inside_point) == button.active_color
+            stage.mouse_up(button.rect.center)
 
-    def test_button_hover_state_changes(self):
-        """Test that hovering does not change the button's colour (only a click does)."""
-        button = ButtonSprite(x=10, y=20, width=100, height=40, name='HoverButton')
-        initial_color = button.background_color
+    @pytest.mark.draws_frames
+    def test_button_hover_state_changes(self, mocker):
+        """Hovering does not change the button's colour (only a click does).
 
-        # Act: simulate mouse enter
-        button.on_mouse_enter_event(_mouse_event(pygame.MOUSEMOTION, (60, 40)))
+        The engine tells a sprite the pointer came and went with its mouse focus and unfocus
+        events (the mouse manager's), never ``on_mouse_enter_event``: only a menu hands those on.
+        They go to the topmost sprite under the pointer: the label, which covers the button.
+        """
+        with running_widgets() as stage:
+            button = stage.place(
+                ButtonSprite(
+                    x=10, y=20, width=100, height=40, name='HoverButton', groups=stage.groups
+                )
+            )
+            entered = mocker.spy(button.text, 'on_mouse_focus_event')
+            exited = mocker.spy(button.text, 'on_mouse_unfocus_event')
 
-        # Assert: ButtonSprite doesn't change color on hover, only on click
-        assert button.background_color == button.inactive_color
+            stage.move_mouse(_inside(button))
 
-        # Act: simulate mouse exit (ButtonSprite doesn't have on_mouse_leave_event)
-        button.on_mouse_exit_event(_mouse_event(pygame.MOUSEMOTION, (500, 500)))
+            assert entered.call_count == 1
+            assert button.background_color == button.inactive_color
 
-        # Assert: should return to initial color
-        assert button.background_color == initial_color
+            stage.move_mouse((500, 500))
 
+            assert exited.call_count == 1
+            assert stage.screen_rgb(_inside(button)) == button.inactive_color
+
+    @pytest.mark.draws_frames
     def test_button_click_behavior(self, mocker):
         """A click changes the colour and runs the button's down and up callbacks."""
-        button = ButtonSprite(x=10, y=20, width=100, height=40, name='ClickButton')
-        down_callback = mocker.Mock()
-        up_callback = mocker.Mock()
-        button.callbacks = {
-            'on_left_mouse_button_down_event': down_callback,
-            'on_left_mouse_button_up_event': up_callback,
-        }
-        assert button.background_color == button.inactive_color
+        with running_widgets() as stage:
+            button = stage.place(
+                ButtonSprite(
+                    x=10, y=20, width=100, height=40, name='ClickButton', groups=stage.groups
+                )
+            )
+            down_callback = mocker.Mock()
+            up_callback = mocker.Mock()
+            button.callbacks = {
+                'on_left_mouse_button_down_event': down_callback,
+                'on_left_mouse_button_up_event': up_callback,
+            }
 
-        # Act: simulate click
-        down_event = _mouse_event(pygame.MOUSEBUTTONDOWN, (60, 40))
-        button.on_left_mouse_button_down_event(down_event)
+            stage.mouse_down((60, 40))
 
-        # Assert: should change to active color
-        assert button.background_color == button.active_color
-        down_callback.assert_called_once_with(event=down_event, trigger=button)
+            assert button.background_color == button.active_color
+            down_callback.assert_called_once()
+            assert down_callback.call_args.kwargs['trigger'] is button
+            assert down_callback.call_args.kwargs['event'].pos == (60, 40)
 
-        up_event = _mouse_event(pygame.MOUSEBUTTONUP, (60, 40))
-        button.on_left_mouse_button_up_event(up_event)
+            stage.mouse_up((60, 40))
 
-        # Assert: should return to inactive color
-        assert button.background_color == button.inactive_color
-        up_callback.assert_called_once_with(event=up_event, trigger=button)
+            assert button.background_color == button.inactive_color
+            up_callback.assert_called_once()
+            assert up_callback.call_args.kwargs['trigger'] is button
+            assert up_callback.call_args.kwargs['event'].type == pygame.MOUSEBUTTONUP
 
     def test_button_initialization(self):
         """Test ButtonSprite initialization draws a one-pixel border in its border colour."""
@@ -356,27 +374,25 @@ class TestButtonSpriteFunctionality:
         # The label's white text is drawn on its image
         assert _lit_pixel_count(button.text.image) > 0
 
+    @pytest.mark.draws_frames
     def test_button_disabled_state(self):
         """Test the button changes colour on a press and back on the release."""
-        button = ButtonSprite(x=10, y=20, width=100, height=40, name='DisabledButton')
+        with running_widgets() as stage:
+            button = stage.place(
+                ButtonSprite(
+                    x=10, y=20, width=100, height=40, name='DisabledButton', groups=stage.groups
+                )
+            )
+            assert button.name == 'DisabledButton'
+            initial_color = button.background_color
 
-        # Test that button can be created and has expected properties
-        assert button.name == 'DisabledButton'
+            stage.mouse_down((60, 40))
 
-        # Test that button responds to mouse events
-        initial_color = button.background_color
+            assert button.background_color != initial_color
 
-        # Act: simulate mouse down
-        button.on_left_mouse_button_down_event(_mouse_event(pygame.MOUSEBUTTONDOWN, (60, 40)))
+            stage.mouse_up((60, 40))
 
-        # Assert: background color should change
-        assert button.background_color != initial_color
-
-        # Act: simulate mouse up
-        button.on_left_mouse_button_up_event(_mouse_event(pygame.MOUSEBUTTONUP, (60, 40)))
-
-        # Assert: background color should return to inactive
-        assert button.background_color == button.inactive_color
+            assert button.background_color == button.inactive_color
 
 
 # ============================================================================
@@ -414,30 +430,42 @@ class TestSliderSpriteFunctionality:
         assert slider.slider_knob.rect.x == slider.max_x
         assert slider.text_sprite.text == '255'
 
+    @pytest.mark.draws_frames
     def test_slider_mouse_drag(self):
         """Test a press then a drag moves the value to the mouse position."""
-        slider = SliderSprite(x=10, y=20, width=200, height=20, name='TestSlider')
+        with running_widgets() as stage:
+            slider = stage.place(
+                SliderSprite(
+                    x=10, y=20, width=200, height=20, name='TestSlider', groups=stage.groups
+                )
+            )
 
-        # Act: press at the left end, then drag to the middle
-        slider.on_left_mouse_button_down_event(_mouse_event(pygame.MOUSEBUTTONDOWN, (10, 30)))
-        assert slider.dragging is True
-        assert slider.value == 0
-        slider.on_mouse_motion_event(_mouse_event(pygame.MOUSEMOTION, (110, 30)))
+            # Act: press at the left end, then drag to the middle
+            stage.move_mouse((10, 30))
+            stage.mouse_down((10, 30))
+            assert slider.dragging is True
+            assert slider.value == 0
+            stage.move_mouse((110, 30), buttons=(1, 0, 0))
 
-        # Assert: the value follows the mouse
-        expected_value = (110 - slider.min_x) * 255 // (slider.max_x - slider.min_x)
-        assert slider.value == expected_value
+            # Assert: the value follows the mouse
+            expected_value = (110 - slider.min_x) * 255 // (slider.max_x - slider.min_x)
+            assert slider.value == expected_value
+            stage.mouse_up((110, 30))
 
+    @pytest.mark.draws_frames
     def test_slider_callback(self):
         """Test a slider without a parent takes a click without notifying anyone."""
-        slider = SliderSprite(x=10, y=20, width=200, height=20, name='TestSlider')
+        with running_widgets() as stage:
+            slider = stage.place(
+                SliderSprite(
+                    x=10, y=20, width=200, height=20, name='TestSlider', groups=stage.groups
+                )
+            )
 
-        slider.on_left_mouse_button_down_event(
-            _mouse_event(pygame.MOUSEBUTTONDOWN, (slider.max_x, 30))
-        )
+            stage.click((slider.max_x, 30))
 
-        assert slider.parent is None
-        assert slider.value == 255
+            assert slider.parent is None
+            assert slider.value == 255
 
 
 class TestCheckboxSpriteFunctionality:
@@ -456,82 +484,75 @@ class TestCheckboxSpriteFunctionality:
         assert checkbox.name == 'TestCheckbox'
         assert not checkbox.checked
 
+    @pytest.mark.draws_frames
     def test_checkbox_toggle(self):
         """Test CheckboxSprite toggle functionality."""
-        checkbox = CheckboxSprite(x=10, y=20, width=20, height=20, name='TestCheckbox')
+        with running_widgets() as stage:
+            checkbox = stage.place(_stage_checkbox(stage))
+            assert not checkbox.checked
 
-        # Test initial state
-        assert not checkbox.checked
+            stage.click((20, 30))
 
-        # Act: simulate click to toggle
-        event = _mouse_event(pygame.MOUSEBUTTONUP, (20, 30))
-        checkbox.on_left_mouse_button_up_event(event)
+            assert checkbox.checked
 
-        # Assert: should be checked after click
-        assert checkbox.checked
+            stage.click((20, 30))
 
-        # Act: click again
-        checkbox.on_left_mouse_button_up_event(event)
+            assert not checkbox.checked
 
-        # Assert: should be unchecked after second click
-        assert not checkbox.checked
-
+    @pytest.mark.draws_frames
     def test_checkbox_click_toggle(self):
         """Test a click checks the box, and the next draw shows the X."""
-        checkbox = CheckboxSprite(x=10, y=20, width=20, height=20, name='TestCheckbox')
+        with running_widgets() as stage:
+            checkbox = stage.place(_stage_checkbox(stage))
+            assert not checkbox.checked
 
-        # Test initial state
-        assert not checkbox.checked
+            stage.click((20, 30))
 
-        # Act: simulate click
-        checkbox.on_left_mouse_button_up_event(_mouse_event(pygame.MOUSEBUTTONUP, (20, 30)))
-        checkbox.update()
+            # The frame drew the X's diagonals
+            assert checkbox.checked
+            assert _rgb_at(checkbox.image, (10, 10)) == checkbox.color
+            assert _rgb_at(checkbox.image, (10, 9)) == checkbox.color
 
-        # Assert: should be checked after click, with the X's diagonals drawn
-        assert checkbox.checked
-        assert _rgb_at(checkbox.image, (10, 10)) == checkbox.color
-        assert _rgb_at(checkbox.image, (10, 9)) == checkbox.color
-
+    @pytest.mark.draws_frames
     def test_checkbox_callback(self):
-        """Test a click toggles the box and marks it dirty, so the next draw shows the change."""
-        checkbox = CheckboxSprite(x=10, y=20, width=20, height=20, name='TestCheckbox')
-        checkbox.dirty = 0
+        """Test a click toggles the box and the frame draws the change."""
+        with running_widgets() as stage:
+            checkbox = stage.place(_stage_checkbox(stage))
+            assert _rgb_at(checkbox.image, (10, 10)) != checkbox.color
 
-        checkbox.on_left_mouse_button_up_event(_mouse_event(pygame.MOUSEBUTTONUP, (20, 30)))
+            stage.click((20, 30))
 
-        assert checkbox.checked is True
-        assert checkbox.dirty == 1
+            assert checkbox.checked is True
+            assert _rgb_at(checkbox.image, (10, 10)) == checkbox.color
 
+    @pytest.mark.draws_frames
     def test_checkbox_click_runs_its_callback(self, mocker):
         """A checkbox click runs its on_left_mouse_button_up_event callback, as a button's does."""
-        checkbox = CheckboxSprite(x=10, y=20, width=20, height=20, name='TestCheckbox')
-        up_callback = mocker.Mock()
-        checkbox.callbacks = {'on_left_mouse_button_up_event': up_callback}
-        event = _mouse_event(pygame.MOUSEBUTTONUP, (20, 30))
+        with running_widgets() as stage:
+            checkbox = stage.place(_stage_checkbox(stage))
+            up_callback = mocker.Mock()
+            checkbox.callbacks = {'on_left_mouse_button_up_event': up_callback}
 
-        checkbox.on_left_mouse_button_up_event(event)
+            stage.click((20, 30))
 
-        up_callback.assert_called_once_with(event=event, trigger=checkbox)
+            up_callback.assert_called_once()
+            assert up_callback.call_args.kwargs['trigger'] is checkbox
+            assert up_callback.call_args.kwargs['event'].pos == (20, 30)
 
+    @pytest.mark.draws_frames
     def test_checkbox_set_checked(self):
         """Test CheckboxSprite set checked state."""
-        checkbox = CheckboxSprite(x=10, y=20, width=20, height=20, name='TestCheckbox')
+        with running_widgets() as stage:
+            checkbox = stage.place(_stage_checkbox(stage))
+            assert not checkbox.checked
 
-        # Test initial state
-        assert not checkbox.checked
+            stage.click((20, 30))
 
-        # Act: simulate click to check
-        event = _mouse_event(pygame.MOUSEBUTTONUP, (20, 30))
-        checkbox.on_left_mouse_button_up_event(event)
+            assert checkbox.checked
 
-        # Assert: should be checked
-        assert checkbox.checked
+            stage.click((20, 30))
 
-        # Act: simulate click to uncheck
-        checkbox.on_left_mouse_button_up_event(event)
-
-        # Assert: should be unchecked
-        assert not checkbox.checked
+            assert not checkbox.checked
 
 
 class TestColorWellSpriteFunctionality:
@@ -563,21 +584,30 @@ class TestColorWellSpriteFunctionality:
         assert colorwell.dirty == 1
         assert _rgb_at(colorwell.image, (25, 15)) == (10, 200, 30)
 
-    def test_colorwell_hover_effect(self):
-        """Test hovering over the well changes nothing it draws."""
-        colorwell = ColorWellSprite(x=10, y=20, width=50, height=30, name='TestColorWell')
-        colorwell.active_color = (10, 200, 30)
-        colorwell.update()
-        drawn_pixels = _rgb_bytes(colorwell.image)
+    @pytest.mark.draws_frames
+    def test_colorwell_hover_effect(self, mocker):
+        """Test hovering over the well changes nothing it draws.
 
-        # Act: simulate mouse enter, then exit
-        colorwell.on_mouse_enter_event(_mouse_event(pygame.MOUSEMOTION, (35, 35)))
-        colorwell.on_mouse_exit_event(_mouse_event(pygame.MOUSEMOTION, (500, 500)))
-        colorwell.update()
+        The pointer's coming and going reach the well as its mouse focus and unfocus events.
+        """
+        with running_widgets() as stage:
+            colorwell = stage.place(
+                ColorWellSprite(
+                    x=10, y=20, width=50, height=30, name='TestColorWell', groups=stage.groups
+                )
+            )
+            colorwell.active_color = (10, 200, 30)
+            stage.run_frame()
+            drawn_pixels = _rgb_bytes(colorwell.image)
+            entered = mocker.spy(colorwell, 'on_mouse_focus_event')
+            left = mocker.spy(colorwell, 'on_mouse_unfocus_event')
 
-        # Assert: the well looks the same
-        assert colorwell.active_color == (10, 200, 30, 255)
-        assert _rgb_bytes(colorwell.image) == drawn_pixels
+            stage.move_mouse((35, 35))
+            stage.move_mouse((500, 500))
+
+            assert (entered.call_count, left.call_count) == (1, 1)
+            assert colorwell.active_color == (10, 200, 30, 255)
+            assert _rgb_bytes(colorwell.image) == drawn_pixels
 
     def test_colorwell_color_validation(self):
         """Test the well's colour channels start at opaque black."""
@@ -776,28 +806,30 @@ class TestTextBoxSpriteFunctionality:
         assert textbox.text_box.text == 'Hell'
         assert 0 < _lit_pixel_count(textbox.text_box.image) < longer_text_pixels
 
+    @pytest.mark.draws_frames
     def test_textbox_focus_handling(self):
         """Test a press greys the text box's background and the release restores it."""
-        textbox = TextBoxSprite(
-            x=TEST_X_POS,
-            y=TEST_Y_POS,
-            width=TEST_WIDTH,
-            height=TEST_HEIGHT,
-            name='TestTextBox',
-        )
+        with running_widgets() as stage:
+            textbox = stage.place(
+                TextBoxSprite(
+                    x=TEST_X_POS,
+                    y=TEST_Y_POS,
+                    width=TEST_WIDTH,
+                    height=TEST_HEIGHT,
+                    name='TestTextBox',
+                    groups=stage.groups,
+                )
+            )
 
-        # Act: press on the textbox
-        textbox.on_left_mouse_button_down_event(_mouse_event(pygame.MOUSEBUTTONDOWN, (15, 25)))
+            stage.mouse_down((15, 25))
 
-        # Assert - the background changes on the press
-        assert textbox.background_color == (128, 128, 128)
-        assert textbox.dirty == 1
+            # The background changes on the press, and the frame draws it
+            assert textbox.background_color == (128, 128, 128)
+            assert stage.screen_rgb((textbox.rect.right - 3, textbox.rect.y + 3)) == (128, 128, 128)
 
-        # Act: the mouse button comes back up
-        textbox.on_left_mouse_button_up_event(_mouse_event(pygame.MOUSEBUTTONUP, (15, 25)))
+            stage.mouse_up((15, 25))
 
-        # Assert - and back to black on the release
-        assert textbox.background_color == (0, 0, 0)
+            assert textbox.background_color == (0, 0, 0)
 
 
 class TestMultiLineTextBoxFunctionality:
@@ -909,99 +941,101 @@ def _menubar_state(menubar):
     return (dict(menubar.menu_items), menubar.has_focus, menubar.dirty, _rgb_bytes(menubar.image))
 
 
+def _drag_over_the_menubar(mocker, *, handler, button):
+    """Drag over a menu bar on the running stage; its handler gets it once and does nothing.
+
+    The press comes first, on its own; then the drag and the release, each in its own frame. The
+    bar's state is compared across the frame its handler is called in.
+    """
+    with running_widgets() as stage:
+        menubar = stage.place(
+            MenuBar(
+                x=0,
+                y=0,
+                width=TEST_MENUBAR_WIDTH,
+                height=TEST_MENUBAR_HEIGHT,
+                name='test_menubar',
+                groups=stage.groups,
+            )
+        )
+        stage.move_mouse((10, 10))
+        stage.mouse_down((10, 10), button=button)
+        stage.settle()
+        handled = mocker.spy(menubar, handler)
+        held = (int(button == 1), int(button == 2), int(button == 3))
+
+        for step in (
+            functools.partial(stage.move_mouse, (20, 10), buttons=held),
+            functools.partial(stage.mouse_up, (20, 10), button=button),
+        ):
+            calls_before = handled.call_count
+            state_before = _menubar_state(menubar)
+            step()
+            if handled.call_count != calls_before:
+                assert _menubar_state(menubar) == state_before
+
+        assert handled.call_count == 1
+
+
 class TestMenuBarEventHandlers:
     """Test the MenuBar event handlers.
 
     The drag, drop, motion and wheel handlers only log: each test checks the event leaves the
-    menu bar as it was.
+    menu bar as it was. A drag over the bar on the running stage reaches each of them.
     """
 
-    def test_menubar_left_mouse_drag_event(self):
+    @pytest.mark.draws_frames
+    def test_menubar_left_mouse_drag_event(self, mocker):
         """Test MenuBar on_left_mouse_drag_event changes nothing."""
-        menubar = _menubar()
-        state_before = _menubar_state(menubar)
-        event = _mouse_event(pygame.MOUSEMOTION, (10, 10))
+        _drag_over_the_menubar(mocker, handler='on_left_mouse_drag_event', button=1)
 
-        menubar.on_left_mouse_drag_event(event, event)
-
-        assert _menubar_state(menubar) == state_before
-
-    def test_menubar_left_mouse_drop_event(self):
+    @pytest.mark.draws_frames
+    def test_menubar_left_mouse_drop_event(self, mocker):
         """Test MenuBar on_left_mouse_drop_event changes nothing."""
-        menubar = _menubar()
-        state_before = _menubar_state(menubar)
+        _drag_over_the_menubar(mocker, handler='on_left_mouse_drop_event', button=1)
 
-        menubar.on_left_mouse_drop_event(_mouse_event(pygame.MOUSEBUTTONUP, (10, 10)))
-
-        assert _menubar_state(menubar) == state_before
-
-    def test_menubar_middle_mouse_drag_event(self):
+    @pytest.mark.draws_frames
+    def test_menubar_middle_mouse_drag_event(self, mocker):
         """Test MenuBar on_middle_mouse_drag_event changes nothing."""
-        menubar = _menubar()
-        state_before = _menubar_state(menubar)
+        _drag_over_the_menubar(mocker, handler='on_middle_mouse_drag_event', button=2)
 
-        menubar.on_middle_mouse_drag_event(_mouse_event(pygame.MOUSEMOTION, (10, 10)))
-
-        assert _menubar_state(menubar) == state_before
-
-    def test_menubar_middle_mouse_drop_event(self):
+    @pytest.mark.draws_frames
+    def test_menubar_middle_mouse_drop_event(self, mocker):
         """Test MenuBar on_middle_mouse_drop_event changes nothing."""
-        menubar = _menubar()
-        state_before = _menubar_state(menubar)
+        _drag_over_the_menubar(mocker, handler='on_middle_mouse_drop_event', button=2)
 
-        menubar.on_middle_mouse_drop_event(_mouse_event(pygame.MOUSEBUTTONUP, (10, 10), button=2))
-
-        assert _menubar_state(menubar) == state_before
-
-    def test_menubar_mouse_drag_event(self):
+    @pytest.mark.draws_frames
+    def test_menubar_mouse_drag_event(self, mocker):
         """Test MenuBar on_mouse_drag_event changes nothing."""
-        menubar = _menubar()
-        state_before = _menubar_state(menubar)
-        event = _mouse_event(pygame.MOUSEMOTION, (10, 10))
+        _drag_over_the_menubar(mocker, handler='on_mouse_drag_event', button=1)
 
-        menubar.on_mouse_drag_event(event, event)
-
-        assert _menubar_state(menubar) == state_before
-
-    def test_menubar_mouse_drop_event(self):
+    @pytest.mark.draws_frames
+    def test_menubar_mouse_drop_event(self, mocker):
         """Test MenuBar on_mouse_drop_event changes nothing."""
-        menubar = _menubar()
-        state_before = _menubar_state(menubar)
-        event = _mouse_event(pygame.MOUSEBUTTONUP, (10, 10))
+        _drag_over_the_menubar(mocker, handler='on_mouse_drop_event', button=1)
 
-        menubar.on_mouse_drop_event(event, event)
-
-        assert _menubar_state(menubar) == state_before
-
-    def test_menubar_mouse_motion_event(self):
+    @pytest.mark.draws_frames
+    def test_menubar_mouse_motion_event(self, mocker):
         """Test MenuBar on_mouse_motion_event changes nothing."""
-        menubar = _menubar()
-        state_before = _menubar_state(menubar)
+        _drag_over_the_menubar(mocker, handler='on_mouse_motion_event', button=1)
 
-        menubar.on_mouse_motion_event(_mouse_event(pygame.MOUSEMOTION, (10, 10)))
-
-        assert _menubar_state(menubar) == state_before
-
-    def test_menubar_right_mouse_drag_event(self):
+    @pytest.mark.draws_frames
+    def test_menubar_right_mouse_drag_event(self, mocker):
         """Test MenuBar on_right_mouse_drag_event changes nothing."""
-        menubar = _menubar()
-        state_before = _menubar_state(menubar)
+        _drag_over_the_menubar(mocker, handler='on_right_mouse_drag_event', button=3)
 
-        menubar.on_right_mouse_drag_event(_mouse_event(pygame.MOUSEMOTION, (10, 10)))
-
-        assert _menubar_state(menubar) == state_before
-
-    def test_menubar_right_mouse_drop_event(self):
+    @pytest.mark.draws_frames
+    def test_menubar_right_mouse_drop_event(self, mocker):
         """Test MenuBar on_right_mouse_drop_event changes nothing."""
-        menubar = _menubar()
-        state_before = _menubar_state(menubar)
-
-        menubar.on_right_mouse_drop_event(_mouse_event(pygame.MOUSEBUTTONUP, (10, 10), button=3))
-
-        assert _menubar_state(menubar) == state_before
+        _drag_over_the_menubar(mocker, handler='on_right_mouse_drop_event', button=3)
 
     def test_menubar_mouse_wheel_event(self):
-        """Test MenuBar on_mouse_wheel_event changes nothing."""
+        """Test MenuBar on_mouse_wheel_event changes nothing.
+
+        Called by hand: the engine never gives a menu bar the wheel (it does not take it,
+        ``TAKES_MOUSE_WHEEL``, and a plain scene hands the wheel to no one else). The handler's
+        own contract: should a game hand it on, it changes nothing.
+        """
         menubar = _menubar()
         state_before = _menubar_state(menubar)
 
@@ -1082,11 +1116,33 @@ def _menu_item(*, x=0, y=0, width=100, height=20, name='TestItem'):
     )
 
 
+def _stage_menu_item(stage):
+    """Make a menu bar on a running stage with one item, ``TestItem``, at (0, 0) to (100, 20).
+
+    The item is reached through its bar, as in a game: it puts only its label in the scene's
+    group.
+
+    Returns:
+        MenuItem: The item.
+    """
+    bar = MenuBar(x=0, y=0, width=TEST_MENUBAR_WIDTH, height=20, name='Bar', groups=stage.groups)
+    item = MenuItem(x=0, y=0, width=100, height=20, name='TestItem', groups=stage.groups)
+    bar.add_menu(item)
+    stage.place(bar)
+    return item
+
+
 class TestMenuItemEventHandlers:
     """Test MenuItem event handlers."""
 
     def test_menuitem_drag_events(self):
-        """Test the MenuItem drag, drop and wheel handlers (they only log) change nothing."""
+        """Test the MenuItem drag, drop and wheel handlers (they only log) change nothing.
+
+        Called by hand: the engine never delivers these to a menu item. An item puts only its
+        label in the scene's group (``MenuItem.add``), so the scene never finds it under the
+        pointer, and its menu bar hands it only presses, releases and motion. The handlers' own
+        contract: should a game hand them on, they change nothing.
+        """
         item = _menu_item()
         state_before = (item.is_active, item.dirty, item.rect.copy(), _rgb_bytes(item.image))
         event = _mouse_event(pygame.MOUSEMOTION, (10, 10))
@@ -1179,7 +1235,12 @@ class TestMenuItemEventHandlers:
         assert item.menu_items == {}
 
     def test_menuitem_mouse_exit_sets_dirty(self):
-        """Test MenuItem on_mouse_exit_event clears focus and sets the dirty flag."""
+        """Test MenuItem on_mouse_exit_event clears focus and sets the dirty flag.
+
+        Called by hand: the engine never calls a menu's enter or exit handlers (the mouse manager
+        sends sprites focus and unfocus events), so only a menu bar's own exit handler, itself
+        never called, would hand this on. The handler's own contract.
+        """
         item = _menu_item()
         item.has_focus = True
         item.dirty = 0
@@ -1189,42 +1250,56 @@ class TestMenuItemEventHandlers:
         assert item.has_focus is False
         assert item.dirty == 1
 
+    @pytest.mark.draws_frames
     def test_menuitem_left_button_up_resets_state(self):
         """A release on a MenuItem shows its menu-up image and posts a MENUEVENT for it."""
-        item = _menu_item()
-        item.on_left_mouse_button_down_event(_mouse_event(pygame.MOUSEBUTTONDOWN, (50, 10)))
+        with running_widgets() as stage:
+            item = _stage_menu_item(stage)
+            stage.mouse_down((50, 10))
+            assert item.is_active == 1
 
-        item.on_left_mouse_button_up_event(_mouse_event(pygame.MOUSEBUTTONUP, (50, 10)))
+            stage.mouse_up((50, 10))
 
-        assert item.is_active == 0
-        assert item.dirty == 2
-        assert item.image is item.menu_up_image
-        assert item.rect is item.menu_up_rect
-        menu_events = pygame.event.get(events.MENUEVENT)
-        assert [(event.menu, event.menu_item) for event in menu_events] == [(item, item)]
+            assert item.is_active == 0
+            assert item.dirty == 2
+            assert item.image is item.menu_up_image
+            assert item.rect is item.menu_up_rect
+            # The MENUEVENT reaches the scene in the next frame
+            stage.run_frame()
+            assert [(event.menu, event.menu_item) for event in stage.scene.menu_choices] == [
+                (item, item)
+            ]
 
+    @pytest.mark.draws_frames
     def test_menuitem_left_button_up_runs_the_menu_item_callback(self, mocker):
         """A press and release on a MenuItem run its on_menu_item_event callback with the event."""
-        item = _menu_item()
-        menu_item_callback = mocker.Mock()
-        item.callbacks = {'on_menu_item_event': menu_item_callback}
-        item.on_left_mouse_button_down_event(_mouse_event(pygame.MOUSEBUTTONDOWN, (50, 10)))
-        event = _mouse_event(pygame.MOUSEBUTTONUP, (50, 10))
+        with running_widgets() as stage:
+            item = _stage_menu_item(stage)
+            menu_item_callback = mocker.Mock()
+            item.callbacks = {'on_menu_item_event': menu_item_callback}
+            stage.mouse_down((50, 10))
+            assert item.is_active == 1
 
-        item.on_left_mouse_button_up_event(event)
+            stage.mouse_up((50, 10))
 
-        menu_item_callback.assert_called_once_with(item, event)
+            menu_item_callback.assert_called_once()
+            chosen, event = menu_item_callback.call_args.args
+            assert chosen is item
+            assert (event.type, event.pos) == (pygame.MOUSEBUTTONUP, (50, 10))
 
+    @pytest.mark.draws_frames
     def test_menuitem_left_button_down_activates(self):
         """Test MenuItem on_left_mouse_button_down_event shows its dropped-down menu."""
-        item = _menu_item()
+        with running_widgets() as stage:
+            item = _stage_menu_item(stage)
 
-        item.on_left_mouse_button_down_event(_mouse_event(pygame.MOUSEBUTTONDOWN, (50, 10)))
+            stage.mouse_down((50, 10))
 
-        assert item.is_active == 1
-        assert item.dirty == 2
-        assert item.image is item.menu_down_image
-        assert item.rect is item.menu_down_rect
+            assert item.is_active == 1
+            assert item.dirty == 2
+            assert item.image is item.menu_down_image
+            assert item.rect is item.menu_down_rect
+            stage.mouse_up((50, 10))
 
 
 class TestMenuItemAddMenu:
@@ -1527,16 +1602,32 @@ class TestTextSpritePropertyAccessors:
         assert text_sprite.image.get_at((0, 0)).a == 0
         assert _lit_pixel_count(text_sprite.image) > 0
 
-    def test_text_sprite_on_mouse_motion_event(self):
+    @pytest.mark.draws_frames
+    def test_text_sprite_on_mouse_motion_event(self, mocker):
         """Test TextSprite on_mouse_motion_event changes nothing (hover disabled)."""
+        with running_widgets() as stage:
+            text_sprite = stage.place(_stage_text_sprite(stage))
+            stage.settle()
+            drawn_pixels = _rgb_bytes(text_sprite.image)
+            moved = mocker.spy(text_sprite, 'on_mouse_motion_event')
+
+            stage.move_mouse((15, 25))
+
+            assert moved.call_count == 1
+            assert _rgb_bytes(text_sprite.image) == drawn_pixels
+
+    def test_text_sprite_on_mouse_motion_event_does_not_mark_it(self):
+        """A motion over a TextSprite does not mark it to redraw.
+
+        Called by hand: a TextSprite marks itself every frame (its update), so on a running scene
+        whether the motion marked it can't be seen. The handler's own contract.
+        """
         text_sprite = _text_sprite()
         text_sprite.dirty = 0
-        drawn_pixels = _rgb_bytes(text_sprite.image)
 
         text_sprite.on_mouse_motion_event(_mouse_event(pygame.MOUSEMOTION, (15, 25)))
 
         assert text_sprite.dirty == 0
-        assert _rgb_bytes(text_sprite.image) == drawn_pixels
 
     def test_text_sprite_text_box_self_reference(self):
         """Test TextSprite text_box is self-referential for compatibility."""
@@ -1581,6 +1672,45 @@ class TestButtonSpriteExtended:
         assert button.callbacks == {}
 
 
+def _stage_text_sprite(stage):
+    """Make a TextSprite at the shared test position and size on a running stage.
+
+    Returns:
+        TextSprite: The text sprite.
+    """
+    return TextSprite(
+        x=TEST_X, y=TEST_Y, width=TEST_WIDTH, height=TEST_HEIGHT, text='Hello', groups=stage.groups
+    )
+
+
+@contextlib.contextmanager
+def _focused_input_box(*, text, on_confirm=None, on_cancel=None, on_submit=None):
+    """Run an InputBox at (10, 20), 200 by 30, on the stage, with the focus.
+
+    The box is given the focus by its owner's call (``activate``), as its owners do: a plain
+    scene never activates a bare box on a click (``test_inputbox_on_mouse_up_activates``).
+
+    Yields:
+        tuple: The running stage and the box.
+    """
+    with running_widgets() as stage:
+        inputbox = stage.place(
+            InputBox(
+                x=10,
+                y=20,
+                width=200,
+                height=30,
+                text=text,
+                on_confirm=on_confirm,
+                on_cancel=on_cancel,
+                on_submit=on_submit,
+                groups=stage.groups,
+            )
+        )
+        inputbox.activate()
+        yield stage, inputbox
+
+
 class TestCheckboxSpriteCoverage:
     """Coverage tests for CheckboxSprite."""
 
@@ -1590,18 +1720,21 @@ class TestCheckboxSpriteCoverage:
         assert checkbox.checked is False
         assert checkbox.color == (128, 128, 128)
 
+    @pytest.mark.draws_frames
     def test_checkbox_toggle_on_click(self):
-        """Test CheckboxSprite toggles checked state on left mouse button up."""
-        checkbox = CheckboxSprite(x=10, y=20, width=20, height=20, name='TestCheck')
-        event = _mouse_event(pygame.MOUSEBUTTONUP, (20, 30))
+        """Test CheckboxSprite toggles checked state on left mouse button up, and is redrawn."""
+        with running_widgets() as stage:
+            checkbox = stage.place(_stage_checkbox(stage))
+            assert checkbox.checked is False
 
-        assert checkbox.checked is False
-        checkbox.on_left_mouse_button_up_event(event)
-        assert checkbox.checked is True
-        assert checkbox.dirty == 1
+            stage.click((20, 30))
 
-        checkbox.on_left_mouse_button_up_event(event)
-        assert checkbox.checked is False
+            assert checkbox.checked is True
+            assert _rgb_at(checkbox.image, (10, 10)) == checkbox.color
+
+            stage.click((20, 30))
+
+            assert checkbox.checked is False
 
     def test_checkbox_update_unchecked(self):
         """Test an unchecked CheckboxSprite draws a grey border around a black inside."""
@@ -1629,17 +1762,25 @@ class TestCheckboxSpriteCoverage:
         # Off the diagonals the inside stays black
         assert _rgb_at(checkbox.image, (10, 3)) == (0, 0, 0)
 
-    def test_checkbox_left_mouse_down_does_nothing(self):
+    @pytest.mark.draws_frames
+    def test_checkbox_left_mouse_down_does_nothing(self, mocker):
         """Test CheckboxSprite on_left_mouse_button_down_event is a no-op."""
-        checkbox = CheckboxSprite(x=10, y=20, width=20, height=20, name='TestCheck')
-        checkbox.dirty = 0
-        initial_checked = checkbox.checked
+        with running_widgets() as stage:
+            checkbox = stage.place(_stage_checkbox(stage))
+            stage.settle()
+            initial_checked = checkbox.checked
+            pressed = mocker.spy(checkbox, 'on_left_mouse_button_down_event')
 
-        checkbox.on_left_mouse_button_down_event(_mouse_event(pygame.MOUSEBUTTONDOWN, (20, 30)))
+            # A checkbox marked to redraw is drawn over this fill: unmarked, the screen keeps it
+            _fill_the_screen_under(checkbox)
 
-        assert checkbox.checked == initial_checked
-        assert checkbox.background_color == checkbox.inactive_color
-        assert checkbox.dirty == 0
+            stage.mouse_down((20, 30))
+
+            assert pressed.call_count == 1
+            assert checkbox.checked == initial_checked
+            assert checkbox.background_color == checkbox.inactive_color
+            assert stage.screen_rgb(_inside(checkbox)) == PLACEHOLDER_FILL
+            stage.mouse_up((20, 30))
 
 
 @pytest.mark.usefixtures('widgets_let_go_of_the_focus')
@@ -1677,13 +1818,24 @@ class TestInputBoxCoverage:
         assert _pixel_count_of(inputbox.text_image, (255, 255, 255)) > 0
 
     def test_inputbox_on_mouse_up_activates(self):
-        """Test InputBox on_mouse_up_event activates the input box."""
+        """Test InputBox on_mouse_up_event activates the input box.
+
+        Called by hand: no dispatcher calls ``on_mouse_up_event`` (the scene hands a sprite
+        ``on_mouse_button_up_event`` and the left-button handlers), so a click on a bare box in
+        a plain scene never activates it; its owner calls this (or ``activate``) itself. The
+        handler's own contract.
+        """
         inputbox = InputBox(x=10, y=20, width=200, height=30)
         inputbox.on_mouse_up_event(_mouse_event(pygame.MOUSEBUTTONUP, (20, 30)))
         assert inputbox.is_active is True
 
     def test_inputbox_key_up_tab_deactivates(self):
-        """Test InputBox on_key_up_event with Tab key deactivates and turns on key repeat."""
+        """Test InputBox on_key_up_event with Tab key deactivates and turns on key repeat.
+
+        Called by hand: a plain scene hands a focused sprite its key presses, never its key
+        releases (``Scene.on_key_up_event``); the box's owner (``InputDialog``, the text input
+        demo) hands them on. The handler's own contract.
+        """
         inputbox = InputBox(x=10, y=20, width=200, height=30)
         inputbox.activate()
         inputbox.on_key_up_event(_key_up(key=pygame.K_TAB))
@@ -1692,48 +1844,53 @@ class TestInputBoxCoverage:
         assert pygame.key.get_repeat() == (0, 0)
 
     def test_inputbox_key_up_escape_deactivates(self):
-        """Test InputBox on_key_up_event with Escape key deactivates."""
+        """Test InputBox on_key_up_event with Escape key deactivates.
+
+        Called by hand: a plain scene never hands a focused sprite its key releases (see
+        ``test_inputbox_key_up_tab_deactivates``). The handler's own contract.
+        """
         inputbox = InputBox(x=10, y=20, width=200, height=30)
         inputbox.activate()
         inputbox.on_key_up_event(_key_up(key=pygame.K_ESCAPE))
         assert inputbox.is_active is False
 
+    @pytest.mark.draws_frames
     def test_inputbox_key_down_backspace(self):
         """Test InputBox on_key_down_event with backspace removes character."""
-        inputbox = InputBox(x=10, y=20, width=200, height=30, text='hello')
-        inputbox.activate()
-        inputbox.on_key_down_event(_key_down(key=pygame.K_BACKSPACE))
-        assert inputbox.text == 'hell'
-        assert inputbox.text_image.get_width() == inputbox.font.size('hell')[0]
+        with _focused_input_box(text='hello') as (stage, inputbox):
+            stage.type_key(pygame.K_BACKSPACE)
 
+            assert inputbox.text == 'hell'
+            assert inputbox.text_image.get_width() == inputbox.font.size('hell')[0]
+
+    @pytest.mark.draws_frames
     def test_inputbox_key_down_unicode_input(self):
         """Test InputBox on_key_down_event with unicode character input."""
-        inputbox = InputBox(x=10, y=20, width=200, height=30, text='')
-        inputbox.activate()
-        inputbox.on_key_down_event(_key_down(key=pygame.K_a, unicode='a'))
-        assert inputbox.text == 'a'
-        assert inputbox.text_image.get_width() == inputbox.font.size('a')[0]
+        with _focused_input_box(text='') as (stage, inputbox):
+            stage.type_key(pygame.K_a, unicode='a')
 
+            assert inputbox.text == 'a'
+            assert inputbox.text_image.get_width() == inputbox.font.size('a')[0]
+
+    @pytest.mark.draws_frames
     def test_inputbox_key_down_return_triggers_confirm(self):
         """Test InputBox on_key_down_event with Return calls on_confirm."""
         owner = _InputBoxOwner()
-        inputbox = InputBox(
-            x=10, y=20, width=200, height=30, text='test', on_confirm=owner.confirmed
-        )
-        inputbox.activate()
-        event = _key_down(key=pygame.K_RETURN, unicode='\r')
-        inputbox.on_key_down_event(event)
-        assert owner.confirms == [(event, inputbox)]
-        assert inputbox.text == 'test'
+        with _focused_input_box(text='test', on_confirm=owner.confirmed) as (stage, inputbox):
+            stage.type_key(pygame.K_RETURN, unicode='\r')
 
+            assert [(event.key, box) for event, box in owner.confirms] == [
+                (pygame.K_RETURN, inputbox)
+            ]
+            assert inputbox.text == 'test'
+
+    @pytest.mark.draws_frames
     def test_inputbox_key_down_colon_via_shift_semicolon(self):
         """Test InputBox on_key_down_event with Shift+semicolon produces colon."""
-        inputbox = InputBox(x=10, y=20, width=200, height=30, text='')
-        inputbox.activate()
-        inputbox.on_key_down_event(
-            _key_down(key=pygame.K_SEMICOLON, unicode='', mod=pygame.KMOD_SHIFT)
-        )
-        assert inputbox.text == ':'
+        with _focused_input_box(text='') as (stage, inputbox):
+            stage.type_key(pygame.K_SEMICOLON, modifiers=pygame.KMOD_SHIFT)
+
+            assert inputbox.text == ':'
 
     def test_inputbox_on_input_box_submit_no_callback(self):
         """Test InputBox submit event with no on_submit changes nothing."""
@@ -2371,24 +2528,36 @@ class TestMultiLineTextBoxDeactivation:
         assert text_box.is_active is False
         assert pygame.key.get_repeat() == (0, 0)
 
-    def test_mouse_down_inside_activates(self, text_box):
+    @pytest.mark.draws_frames
+    def test_mouse_down_inside_activates(self):
         """Clicking inside activates the text box and restarts its blink on the frame clock."""
-        text_box.is_active = False
-        advance_frame_clock(seconds=1.25)
-        # Position inside the text box (rect starts at 100, 100 with 300x200)
-        text_box.on_left_mouse_button_down_event(_mouse_event(pygame.MOUSEBUTTONDOWN, (150, 150)))
-        assert text_box.is_active is True
-        assert text_box.cursor_blink_time == 1250
-        # Held keys repeat after 500 ms, every 50 ms, while editing
-        assert pygame.key.get_repeat() == (500, 50)
+        with running_widgets() as stage:
+            text_box = _stage_text_box(stage, text='Test content')
+            advance_frame_clock(seconds=1.25)
 
-    def test_key_down_escape_deactivates(self, text_box):
+            # Inside the text box (rect starts at 100, 100 with 300x200)
+            stage.mouse_down((150, 150))
+
+            assert text_box.is_active is True
+            # The blink restarts at the press's frame: on the frame clock, past the 1.25 s
+            assert text_box.cursor_blink_time == clock.frame_clock_milliseconds()
+            assert text_box.cursor_blink_time >= 1250
+            # Held keys repeat after 500 ms, every 50 ms, while editing
+            assert pygame.key.get_repeat() == (500, 50)
+            stage.mouse_up((150, 150))
+
+    @pytest.mark.draws_frames
+    def test_key_down_escape_deactivates(self):
         """Test pressing Escape deactivates the text box."""
-        text_box.activate()
-        text_box.on_key_down_event(_key_down(key=pygame.K_ESCAPE, unicode='\x1b'))
-        assert text_box.is_active is False
-        assert text_box.dirty == 2
-        assert pygame.key.get_repeat() == (0, 0)
+        with running_widgets() as stage:
+            text_box = _stage_text_box(stage, text='Test content')
+            text_box.activate()
+
+            stage.type_key(pygame.K_ESCAPE, unicode='\x1b')
+
+            assert text_box.is_active is False
+            assert text_box.dirty == 2
+            assert pygame.key.get_repeat() == (0, 0)
 
     def test_activate_method(self, text_box):
         """Test activate method enables text input with key repeat."""
@@ -2402,6 +2571,31 @@ class TestMultiLineTextBoxDeactivation:
         text_box.is_active = True
         text_box.deactivate()
         assert text_box.is_active is False
+
+
+def _stage_text_box(stage, *, text):
+    """Make a 300x200 MultiLineTextBox at (100, 100) on a running stage, with its text set.
+
+    Returns:
+        MultiLineTextBox: The text box, drawn in a frame.
+    """
+    text_box = MultiLineTextBox(x=100, y=100, width=300, height=200, groups=stage.groups)
+    text_box.text = text
+    return stage.place(text_box)
+
+
+def _stage_scrollable_text_box(stage):
+    """Make the 50-line text box on a running stage, scrolled to the top, its scrollbar shown.
+
+    Returns:
+        MultiLineTextBox: The text box.
+    """
+    text_box = _stage_text_box(stage, text='\n'.join(f'Line {index}' for index in range(50)))
+    text_box.scroll_offset = 0
+    text_box.scrollbar.update(50, text_box.visible_lines, 0)
+    stage.run_frame()
+    assert text_box.scrollbar.is_visible
+    return text_box
 
 
 def _scrollable_text_box():
@@ -2430,33 +2624,37 @@ def _scrollbar_thumb_center_on_screen(text_box):
 class TestMultiLineTextBoxScrollbar:
     """Test MultiLineTextBox scrollbar mouse events."""
 
+    @pytest.mark.draws_frames
     def test_left_mouse_button_up_scrollbar_handled(self):
         """A drag of the scrollbar thumb, then the release, scroll the text box with it."""
-        text_box = _scrollable_text_box()
-        thumb_center = _scrollbar_thumb_center_on_screen(text_box)
-        text_box.on_left_mouse_button_down_event(_mouse_event(pygame.MOUSEBUTTONDOWN, thumb_center))
-        text_box.scrollbar.handle_mouse_motion((
-            thumb_center[0] - text_box.rect.x,
-            thumb_center[1] - text_box.rect.y + 60,
-        ))
+        with running_widgets() as stage:
+            text_box = _stage_scrollable_text_box(stage)
+            thumb_center = _scrollbar_thumb_center_on_screen(text_box)
+            below = (thumb_center[0], thumb_center[1] + 60)
+            stage.move_mouse(thumb_center)
+            stage.mouse_down(thumb_center)
+            assert text_box.scrollbar.is_dragging is True
+            stage.move_mouse(below, buttons=(1, 0, 0))
 
-        text_box.on_left_mouse_button_up_event(
-            _mouse_event(pygame.MOUSEBUTTONUP, (thumb_center[0], thumb_center[1] + 60))
-        )
+            stage.mouse_up(below)
 
-        assert text_box.scrollbar.is_dragging is False
-        assert text_box.scroll_offset > 0
-        assert text_box.scroll_offset == int(text_box.scrollbar.scroll_offset)
-        assert text_box.dirty == 2
+            assert text_box.scrollbar.is_dragging is False
+            assert text_box.scroll_offset > 0
+            assert text_box.scroll_offset == int(text_box.scrollbar.scroll_offset)
+            assert text_box.dirty == 2
 
-    def test_left_mouse_button_up_scrollbar_not_handled(self):
+    @pytest.mark.draws_frames
+    def test_left_mouse_button_up_scrollbar_not_handled(self, mocker):
         """A release with no scrollbar drag leaves the scroll offset alone."""
-        text_box = _scrollable_text_box()
-        original_offset = text_box.scroll_offset
+        with running_widgets() as stage:
+            text_box = _stage_scrollable_text_box(stage)
+            original_offset = text_box.scroll_offset
+            released = mocker.spy(text_box, 'on_left_mouse_button_up_event')
 
-        text_box.on_left_mouse_button_up_event(_mouse_event(pygame.MOUSEBUTTONUP, (150, 150)))
+            stage.click((150, 150))
 
-        assert text_box.scroll_offset == original_offset
+            assert released.call_count == 1
+            assert text_box.scroll_offset == original_offset
 
 
 class TestMultiLineTextBoxMouseMotion:
@@ -2471,34 +2669,34 @@ class TestMultiLineTextBoxMouseMotion:
         """
         return _multiline_text_box(text='Hello')
 
+    @pytest.mark.draws_frames
     def test_mouse_motion_scrollbar_handled(self):
         """Dragging the scrollbar thumb scrolls the text box as the mouse moves."""
-        text_box = _scrollable_text_box()
-        thumb_center = _scrollbar_thumb_center_on_screen(text_box)
-        text_box.on_left_mouse_button_down_event(_mouse_event(pygame.MOUSEBUTTONDOWN, thumb_center))
+        with running_widgets() as stage:
+            text_box = _stage_scrollable_text_box(stage)
+            thumb_center = _scrollbar_thumb_center_on_screen(text_box)
+            below = (thumb_center[0], thumb_center[1] + 60)
+            stage.move_mouse(thumb_center)
+            stage.mouse_down(thumb_center)
+            assert text_box.scroll_offset == 0
 
-        text_box.on_mouse_motion_event(
-            HashableEvent(
-                pygame.MOUSEMOTION,
-                pos=(thumb_center[0], thumb_center[1] + 60),
-                rel=(0, 60),
-                buttons=(1, 0, 0),
-            )
-        )
+            stage.move_mouse(below, buttons=(1, 0, 0))
 
-        assert text_box.scroll_offset > 0
-        assert text_box.scroll_offset == int(text_box.scrollbar.scroll_offset)
+            assert text_box.scroll_offset > 0
+            assert text_box.scroll_offset == int(text_box.scrollbar.scroll_offset)
+            stage.mouse_up(below)
 
-    def test_mouse_motion_hover_inside(self, text_box):
-        """Test mouse motion sets hover state when inside, which the next draw shows."""
-        text_box.is_hovered = False
-        text_box.on_mouse_motion_event(_mouse_event(pygame.MOUSEMOTION, (150, 150)))
-        assert text_box.is_hovered is True
-        assert text_box.dirty == 1
+    @pytest.mark.draws_frames
+    def test_mouse_motion_hover_inside(self):
+        """Test mouse motion sets hover state when inside, which the frame draws."""
+        with running_widgets() as stage:
+            text_box = _stage_text_box(stage, text='Hello')
+            assert text_box.is_hovered is False
 
-        text_box.update()
+            stage.move_mouse((150, 150))
 
-        assert _rgb_at(text_box.image, (0, 0)) == (100, 150, 255)
+            assert text_box.is_hovered is True
+            assert _rgb_at(text_box.image, (0, 0)) == (100, 150, 255)
 
     def test_mouse_motion_hover_clears_on_deactivate(self, text_box):
         """Test hover state can be cleared by setting is_hovered directly."""
@@ -2522,55 +2720,75 @@ class TestMultiLineTextBoxKeyHandling:
         text_box.is_active = True
         return text_box
 
-    @staticmethod
-    def _set_key_mods(modifiers):
-        """Make ``modifiers`` the held modifier keys in this frame's polled input."""
-        _install_frame_input(modifiers=modifiers)
+    @pytest.fixture
+    def editing(self):
+        """The text box on a running stage, with the focus (its owner's ``activate``).
+
+        Yields:
+            tuple: The running stage and the box.
+        """
+        with running_widgets() as stage:
+            text_box = _stage_text_box(stage, text='Hello World')
+            text_box.activate()
+            yield stage, text_box
 
     def test_key_down_inactive_returns(self, text_box):
-        """Test key_down_event changes nothing when not active."""
+        """Test key_down_event changes nothing when not active.
+
+        Called by hand: the engine never delivers a key to a box without the focus (a scene
+        hands keys only to its focused sprites). The handler's own contract.
+        """
         text_box.is_active = False
         text_box.on_key_down_event(_key_down(key=pygame.K_a, unicode='a'))
         assert text_box._original_text == 'Hello World'
 
-    def test_key_down_typed_character_is_inserted_at_the_cursor(self, text_box):
+    @pytest.mark.draws_frames
+    def test_key_down_typed_character_is_inserted_at_the_cursor(self, editing):
         """A typed character goes in at the cursor, and the cursor moves past it."""
+        stage, text_box = editing
         text_box.cursor_pos = 5
-        text_box.on_key_down_event(_key_down(key=pygame.K_COMMA, unicode=','))
+        stage.type_key(pygame.K_COMMA, unicode=',')
         assert text_box._original_text == 'Hello, World'
         assert text_box.cursor_pos == 6
 
-    def test_key_down_ctrl_d_clears_text(self, text_box):
+    @pytest.mark.draws_frames
+    def test_key_down_ctrl_d_clears_text(self, editing, mocker):
         """Test Ctrl+D clears text contents."""
-        self._set_key_mods(pygame.KMOD_CTRL)
-        text_box.on_key_down_event(_key_down(key=pygame.K_d, unicode='d'))
+        stage, text_box = editing
+        hold_modifiers(mocker, modifiers=pygame.KMOD_CTRL)
+        stage.type_key(pygame.K_d, unicode='d', modifiers=pygame.KMOD_CTRL)
         assert not text_box._original_text
         assert text_box.cursor_pos == 0
 
-    def test_key_down_shift_arrow_extends_selection(self, text_box):
+    @pytest.mark.draws_frames
+    def test_key_down_shift_arrow_extends_selection(self, editing, mocker):
         """Test Shift+Arrow extends text selection."""
-        self._set_key_mods(pygame.KMOD_LSHIFT)
+        stage, text_box = editing
+        hold_modifiers(mocker, modifiers=pygame.KMOD_LSHIFT)
         text_box.cursor_pos = 5
-        text_box.on_key_down_event(_key_down(key=pygame.K_RIGHT))
+        stage.type_key(pygame.K_RIGHT, modifiers=pygame.KMOD_LSHIFT)
         assert text_box.selection_start == 5
         assert text_box.selection_end == 6
         assert text_box.cursor_pos == 6
 
-    def test_key_down_shift_left_arrow(self, text_box):
+    @pytest.mark.draws_frames
+    def test_key_down_shift_left_arrow(self, editing, mocker):
         """Test Shift+Left Arrow moves selection left."""
-        self._set_key_mods(pygame.KMOD_LSHIFT)
+        stage, text_box = editing
+        hold_modifiers(mocker, modifiers=pygame.KMOD_LSHIFT)
         text_box.cursor_pos = 5
-        text_box.on_key_down_event(_key_down(key=pygame.K_LEFT))
+        stage.type_key(pygame.K_LEFT, modifiers=pygame.KMOD_LSHIFT)
         assert text_box.cursor_pos == 4
         assert (text_box.selection_start, text_box.selection_end) == (5, 4)
 
-    def test_key_down_arrow_clears_selection(self, text_box):
+    @pytest.mark.draws_frames
+    def test_key_down_arrow_clears_selection(self, editing):
         """Test Arrow key without shift clears selection."""
-        self._set_key_mods(0)
+        stage, text_box = editing
         text_box.selection_start = 0
         text_box.selection_end = 5
         text_box.cursor_pos = 5
-        text_box.on_key_down_event(_key_down(key=pygame.K_RIGHT))
+        stage.type_key(pygame.K_RIGHT)
         assert text_box.selection_start is None
         assert text_box.selection_end is None
         assert text_box.cursor_pos == 6
@@ -2600,12 +2818,14 @@ class TestMultiLineTextBoxKeyHandling:
         assert result is False
         assert text_box._original_text == 'Hello World'
 
-    def test_ctrl_enter_submit(self, text_box):
+    @pytest.mark.draws_frames
+    def test_ctrl_enter_submit(self, editing, mocker):
         """Test Ctrl+Enter calls on_submit with the text and stops editing."""
-        self._set_key_mods(pygame.KMOD_CTRL)
+        stage, text_box = editing
+        hold_modifiers(mocker, modifiers=pygame.KMOD_CTRL)
         submitted: list[str] = []
         text_box.on_submit = submitted.append
-        text_box.on_key_down_event(_key_down(key=pygame.K_RETURN, unicode='\r'))
+        stage.type_key(pygame.K_RETURN, unicode='\r', modifiers=pygame.KMOD_CTRL)
         assert submitted == ['Hello World']
         assert text_box.is_active is False
 
@@ -2624,12 +2844,21 @@ class TestMultiLineTextBoxMouseUpActivation:
         return _multiline_text_box(text='Test')
 
     def test_mouse_up_inside_activates(self, text_box):
-        """Test mouse up inside textbox activates it."""
+        """Test mouse up inside textbox activates it.
+
+        Called by hand: no dispatcher calls ``on_mouse_up_event`` (the scene hands a sprite
+        ``on_mouse_button_up_event`` and the left-button handlers); an owner calls it itself
+        (Bitmappy's editor does, for its debug text box). The handler's own contract.
+        """
         text_box.on_mouse_up_event(_mouse_event(pygame.MOUSEBUTTONUP, (150, 150)))
         assert text_box.is_active is True
 
     def test_mouse_up_outside_deactivates(self, text_box):
-        """Test mouse up outside the textbox deactivates it."""
+        """Test mouse up outside the textbox deactivates it.
+
+        Called by hand: see ``test_mouse_up_inside_activates``; and a release outside the box
+        would reach it only from its owner. The handler's own contract.
+        """
         text_box.is_active = True
         text_box.on_mouse_up_event(_mouse_event(pygame.MOUSEBUTTONUP, (5, 5)))
         assert text_box.is_active is False
@@ -2800,16 +3029,20 @@ class TestTextSpriteProperties:
         # dirty should remain 0 since text didn't change
         assert text_sprite.dirty == 0
 
-    def test_on_mouse_motion_event_does_nothing(self):
+    @pytest.mark.draws_frames
+    def test_on_mouse_motion_event_does_nothing(self, mocker):
         """Test on_mouse_motion_event is a no-op (hover disabled)."""
-        text_sprite = _text_sprite(text='test')
-        text_sprite.dirty = 0
-        image_before = text_sprite.image
+        with running_widgets() as stage:
+            text_sprite = stage.place(_stage_text_sprite(stage))
+            stage.settle()
+            image_before = text_sprite.image
+            moved = mocker.spy(text_sprite, 'on_mouse_motion_event')
 
-        text_sprite.on_mouse_motion_event(MouseMotionEvent(pygame.MOUSEMOTION, pos=(15, 25)))
+            stage.move_mouse((15, 25))
 
-        assert text_sprite.dirty == 0
-        assert text_sprite.image is image_before
+            assert moved.call_count == 1
+            assert text_sprite.dirty == 0
+            assert text_sprite.image is image_before
 
 
 class TestTextSpriteTransparentBackground:
@@ -2851,6 +3084,22 @@ def _button(**keyword_arguments):
     )
 
 
+def _stage_button(stage):
+    """Make a ButtonSprite at the shared test position and size on a running stage.
+
+    Returns:
+        ButtonSprite: The button.
+    """
+    return ButtonSprite(
+        x=TEST_X,
+        y=TEST_Y,
+        width=TEST_WIDTH,
+        height=TEST_HEIGHT,
+        name='TestButton',
+        groups=stage.groups,
+    )
+
+
 class TestButtonSpritePropertySetters:
     """Test ButtonSprite x/y setters and update_nested_sprites."""
 
@@ -2877,22 +3126,24 @@ class TestButtonSpritePropertySetters:
         button.update_nested_sprites()
         assert button.text.dirty == 2
 
+    @pytest.mark.draws_frames
     def test_on_left_mouse_button_down_sets_active_color(self):
         """Test mouse button down changes to active color."""
-        button = _button()
-        button.on_left_mouse_button_down_event(
-            _mouse_event(pygame.MOUSEBUTTONDOWN, (TEST_X + 5, TEST_Y + 5))
-        )
-        assert button.background_color == button.active_color
+        with running_widgets() as stage:
+            button = stage.place(_stage_button(stage))
+            stage.mouse_down((TEST_X + 5, TEST_Y + 5))
+            assert button.background_color == button.active_color
+            stage.mouse_up((TEST_X + 5, TEST_Y + 5))
 
+    @pytest.mark.draws_frames
     def test_on_left_mouse_button_up_sets_inactive_color(self):
         """Test mouse button up changes to inactive color."""
-        button = _button()
-        button.background_color = button.active_color
-        button.on_left_mouse_button_up_event(
-            _mouse_event(pygame.MOUSEBUTTONUP, (TEST_X + 5, TEST_Y + 5))
-        )
-        assert button.background_color == button.inactive_color
+        with running_widgets() as stage:
+            button = stage.place(_stage_button(stage))
+            stage.mouse_down((TEST_X + 5, TEST_Y + 5))
+            assert button.background_color == button.active_color
+            stage.mouse_up((TEST_X + 5, TEST_Y + 5))
+            assert button.background_color == button.inactive_color
 
 
 def _checkbox():
@@ -2914,19 +3165,23 @@ def _checkbox():
 class TestCheckboxSpriteToggle:
     """Test CheckboxSprite toggle and update."""
 
+    @pytest.mark.draws_frames
     def test_checkbox_toggle_on(self):
         """Test checkbox toggles to checked state."""
-        checkbox = _checkbox()
-        assert checkbox.checked is False
-        checkbox.on_left_mouse_button_up_event(_mouse_event(pygame.MOUSEBUTTONUP, (15, 25)))
-        assert checkbox.checked is True
+        with running_widgets() as stage:
+            checkbox = stage.place(_stage_checkbox(stage))
+            assert checkbox.checked is False
+            stage.click((15, 25))
+            assert checkbox.checked is True
 
+    @pytest.mark.draws_frames
     def test_checkbox_toggle_off(self):
         """Test checkbox toggles back to unchecked state."""
-        checkbox = _checkbox()
-        checkbox.checked = True
-        checkbox.on_left_mouse_button_up_event(_mouse_event(pygame.MOUSEBUTTONUP, (15, 25)))
-        assert checkbox.checked is False
+        with running_widgets() as stage:
+            checkbox = stage.place(_stage_checkbox(stage))
+            checkbox.checked = True
+            stage.click((15, 25))
+            assert checkbox.checked is False
 
     def test_checkbox_update_unchecked(self):
         """Test unchecking a checkbox clears its X on the next draw."""
@@ -2948,11 +3203,16 @@ class TestCheckboxSpriteToggle:
         assert _rgb_at(checkbox.image, (3, 3)) == checkbox.color
         assert _rgb_at(checkbox.image, (3, 16)) == checkbox.color
 
-    def test_checkbox_mouse_down_is_noop(self):
+    @pytest.mark.draws_frames
+    def test_checkbox_mouse_down_is_noop(self, mocker):
         """Test checkbox mouse down is a no-op."""
-        checkbox = _checkbox()
-        checkbox.on_left_mouse_button_down_event(_mouse_event(pygame.MOUSEBUTTONDOWN, (15, 25)))
-        assert checkbox.checked is False
+        with running_widgets() as stage:
+            checkbox = stage.place(_stage_checkbox(stage))
+            pressed = mocker.spy(checkbox, 'on_left_mouse_button_down_event')
+            stage.mouse_down((15, 25))
+            assert pressed.call_count == 1
+            assert checkbox.checked is False
+            stage.mouse_up((15, 25))
 
 
 def _input_box(*, text='', parent=None, on_submit=None, on_confirm=None, on_cancel=None):
@@ -2989,7 +3249,12 @@ class TestInputBoxCallbacks:
         )
 
     def test_return_confirms_once_and_calls_nothing_else(self):
-        """Return calls on_confirm once, with the key event and the box."""
+        """Return calls on_confirm once, with the key event and the box.
+
+        Called by hand: a plain scene hands a focused sprite its key presses, never its key
+        releases (``Scene.on_key_up_event``); the box's owner (``InputDialog``, the text input
+        demo) hands them on. The handler's own contract.
+        """
         owner = _InputBoxOwner()
         input_box = self._box_of(owner)
         input_box.activate()
@@ -3005,7 +3270,12 @@ class TestInputBoxCallbacks:
         assert input_box.is_active is True
 
     def test_escape_cancels_once_and_calls_nothing_else(self):
-        """Escape calls on_cancel once, as it goes down; its release only drops the focus."""
+        """Escape calls on_cancel once, as it goes down; its release only drops the focus.
+
+        Called by hand: a plain scene hands a focused sprite its key presses, never its key
+        releases (``Scene.on_key_up_event``); the box's owner (``InputDialog``, the text input
+        demo) hands them on. The handler's own contract.
+        """
         owner = _InputBoxOwner()
         input_box = self._box_of(owner)
         input_box.activate()
@@ -3033,7 +3303,11 @@ class TestInputBoxCallbacks:
 
     @pytest.mark.parametrize('key', [pygame.K_RETURN, pygame.K_ESCAPE])
     def test_a_box_without_the_focus_calls_nothing(self, key):
-        """Return and Escape reach no callback while the box is inactive."""
+        """Return and Escape reach no callback while the box is inactive.
+
+        Called by hand: the engine never delivers a key to a box without the focus (a scene
+        hands keys only to its focused sprites). The handler's own contract.
+        """
         owner = _InputBoxOwner()
         input_box = self._box_of(owner)
 
@@ -3042,129 +3316,169 @@ class TestInputBoxCallbacks:
         assert (owner.submits, owner.confirms, owner.cancels) == ([], [], [])
 
     @pytest.mark.parametrize('key', [pygame.K_RETURN, pygame.K_ESCAPE])
-    def test_without_callbacks_the_parents_handlers_are_never_looked_up(self, key, caplog):
+    @pytest.mark.draws_frames
+    def test_without_callbacks_the_parents_handlers_are_never_looked_up(self, key, caplog, mocker):
         """The keys change nothing and a submit is logged, whatever handlers the parent has."""
         parent = _ParentWithTheOldHandlers()
-        input_box = _input_box(text='typed', parent=parent)
-        input_box.activate()
-        event = _key_down(key=key)
+        with running_widgets() as stage:
+            input_box = stage.place(
+                InputBox(
+                    x=10,
+                    y=20,
+                    width=200,
+                    height=30,
+                    text='typed',
+                    parent=parent,
+                    groups=stage.groups,
+                )
+            )
+            input_box.activate()
+            pressed = mocker.spy(input_box, 'on_key_down_event')
 
-        input_box.on_key_down_event(event)
-        with caplog.at_level('INFO', logger='game'):
-            input_box.on_input_box_submit_event(event)
+            stage.run_frame(key_event(event_type=pygame.KEYDOWN, key=key, unicode=''))
+            with caplog.at_level('INFO', logger='game'):
+                input_box.on_input_box_submit_event(_key_down(key=key))
 
-        assert parent.calls == []
-        assert input_box.text == 'typed'
-        assert input_box.is_active is True
-        assert 'Submitted "typed" but it has no on_submit.' in caplog.text
+            assert pressed.call_count == 1
+            assert parent.calls == []
+            assert input_box.text == 'typed'
+            assert input_box.is_active is True
+            assert 'Submitted "typed" but it has no on_submit.' in caplog.text
 
     @pytest.mark.parametrize('key', [pygame.K_RETURN, pygame.K_ESCAPE], ids=['confirm', 'cancel'])
+    @pytest.mark.draws_frames
     def test_a_callback_may_remove_the_box_and_put_another_in_its_place(self, key):
         """The box does nothing after its callback: the replacement keeps the focus and text."""
-        group: pygame.sprite.LayeredDirty[Any] = pygame.sprite.LayeredDirty()
         replacements: list[InputBox] = []
+        with running_widgets() as stage:
 
-        def replace(event: KeyEvent, input_box: InputBox) -> None:
-            del event
-            input_box.deactivate()
-            input_box.kill()
-            replacement = InputBox(x=0, y=0, width=50, height=20, text='new', groups=group)
-            replacement.activate()
-            replacements.append(replacement)
+            def replace(event: KeyEvent, input_box: InputBox) -> None:
+                del event
+                input_box.deactivate()
+                input_box.kill()
+                replacement = InputBox(
+                    x=0, y=0, width=50, height=20, text='new', groups=stage.groups
+                )
+                replacement.activate()
+                replacements.append(replacement)
 
-        input_box = InputBox(
-            x=0,
-            y=0,
-            width=50,
-            height=20,
-            text='old',
-            groups=group,
-            on_confirm=replace,
-            on_cancel=replace,
-        )
-        input_box.activate()
+            input_box = stage.place(
+                InputBox(
+                    x=0,
+                    y=0,
+                    width=50,
+                    height=20,
+                    text='old',
+                    groups=stage.groups,
+                    on_confirm=replace,
+                    on_cancel=replace,
+                )
+            )
+            input_box.activate()
 
-        input_box.on_key_down_event(_key_down(key=key))
+            stage.run_frame(key_event(event_type=pygame.KEYDOWN, key=key, unicode=''))
 
-        assert group.sprites() == replacements
-        assert replacements[0].text == 'new'
-        assert held_input_focus_widgets() == replacements
-        assert input_box.is_active is False
+            assert stage.scene.widgets() == replacements
+            assert replacements[0].text == 'new'
+            assert held_input_focus_widgets() == replacements
+            assert input_box.is_active is False
 
 
 @pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestInputBoxKeyHandling:
     """Test InputBox key handling methods."""
 
+    @pytest.mark.draws_frames
     def test_on_key_down_return_triggers_confirm(self):
         """Test Return key calls on_confirm."""
         owner = _InputBoxOwner()
-        input_box = _input_box(on_confirm=owner.confirmed)
-        input_box.is_active = True
-        event = _key_down(key=pygame.K_RETURN, unicode='\r')
-        input_box.on_key_down_event(event)
-        assert owner.confirms == [(event, input_box)]
+        with _focused_input_box(text='', on_confirm=owner.confirmed) as (stage, input_box):
+            stage.type_key(pygame.K_RETURN, unicode='\r')
+            assert [(event.key, box) for event, box in owner.confirms] == [
+                (pygame.K_RETURN, input_box)
+            ]
 
-    def test_on_key_down_return_without_on_confirm_changes_nothing(self):
+    @pytest.mark.draws_frames
+    def test_on_key_down_return_without_on_confirm_changes_nothing(self, mocker):
         """Return in a box with no on_confirm leaves the text as it is."""
-        input_box = _input_box(text='keep')
-        input_box.is_active = True
-        input_box.on_key_down_event(_key_down(key=pygame.K_RETURN, unicode='\r'))
-        assert input_box.text == 'keep'
+        with _focused_input_box(text='keep') as (stage, input_box):
+            pressed = mocker.spy(input_box, 'on_key_down_event')
+            stage.type_key(pygame.K_RETURN, unicode='\r')
+            assert pressed.call_count == 1
+            assert input_box.text == 'keep'
 
+    @pytest.mark.draws_frames
     def test_on_key_down_backspace_removes_last_char(self):
         """Test Backspace removes last character."""
-        input_box = _input_box(text='hello')
-        input_box.is_active = True
-        input_box.on_key_down_event(_key_down(key=pygame.K_BACKSPACE))
-        assert input_box.text == 'hell'
+        with _focused_input_box(text='hello') as (stage, input_box):
+            stage.type_key(pygame.K_BACKSPACE)
+            assert input_box.text == 'hell'
 
+    @pytest.mark.draws_frames
     def test_on_key_down_unicode_appends_char(self):
         """Test unicode input appends character."""
-        input_box = _input_box(text='hi')
-        input_box.is_active = True
-        input_box.on_key_down_event(_key_down(key=pygame.K_a, unicode='a'))
-        assert input_box.text == 'hia'
+        with _focused_input_box(text='hi') as (stage, input_box):
+            stage.type_key(pygame.K_a, unicode='a')
+            assert input_box.text == 'hia'
 
-    def test_on_key_down_without_text_adds_nothing(self):
+    @pytest.mark.draws_frames
+    def test_on_key_down_without_text_adds_nothing(self, mocker):
         """A key with no character (a bare Shift) adds nothing to the text."""
-        input_box = _input_box(text='hi')
-        input_box.is_active = True
-        input_box.on_key_down_event(_key_down(key=pygame.K_LSHIFT))
-        assert input_box.text == 'hi'
+        with _focused_input_box(text='hi') as (stage, input_box):
+            pressed = mocker.spy(input_box, 'on_key_down_event')
+            stage.type_key(pygame.K_LSHIFT)
+            assert pressed.call_count == 1
+            assert input_box.text == 'hi'
 
+    @pytest.mark.draws_frames
     def test_on_key_down_shift_semicolon_adds_colon(self):
         """Test Shift+semicolon adds colon character."""
-        input_box = _input_box(text='example')
-        input_box.is_active = True
-        input_box.on_key_down_event(
-            _key_down(key=pygame.K_SEMICOLON, unicode=':', mod=pygame.KMOD_SHIFT)
-        )
-        assert input_box.text == 'example:'
+        with _focused_input_box(text='example') as (stage, input_box):
+            stage.type_key(pygame.K_SEMICOLON, unicode=':', modifiers=pygame.KMOD_SHIFT)
+            assert input_box.text == 'example:'
 
     def test_on_key_down_inactive_does_nothing(self):
-        """Test key down when inactive does nothing."""
+        """Test key down when inactive does nothing.
+
+        Called by hand: the engine never delivers a key to a box without the focus (a scene
+        hands keys only to its focused sprites). The handler's own contract.
+        """
         input_box = _input_box(text='test')
         input_box.is_active = False
         input_box.on_key_down_event(_key_down(key=pygame.K_a, unicode='a'))
         assert input_box.text == 'test'
 
     def test_on_key_up_tab_deactivates(self):
-        """Test Tab key deactivates input box."""
+        """Test Tab key deactivates input box.
+
+        Called by hand: a plain scene hands a focused sprite its key presses, never its key
+        releases (``Scene.on_key_up_event``); the box's owner (``InputDialog``, the text input
+        demo) hands them on. The handler's own contract.
+        """
         input_box = _input_box()
         input_box.is_active = True
         input_box.on_key_up_event(_key_up(key=pygame.K_TAB))
         assert input_box.is_active is False
 
     def test_on_key_up_escape_deactivates(self):
-        """Test Escape key deactivates input box."""
+        """Test Escape key deactivates input box.
+
+        Called by hand: a plain scene hands a focused sprite its key presses, never its key
+        releases (``Scene.on_key_up_event``); the box's owner (``InputDialog``, the text input
+        demo) hands them on. The handler's own contract.
+        """
         input_box = _input_box()
         input_box.is_active = True
         input_box.on_key_up_event(_key_up(key=pygame.K_ESCAPE))
         assert input_box.is_active is False
 
     def test_on_key_up_other_key_keeps_it_active(self):
-        """A key up other than Tab or Escape leaves the input box active."""
+        """A key up other than Tab or Escape leaves the input box active.
+
+        Called by hand: a plain scene hands a focused sprite its key presses, never its key
+        releases (``Scene.on_key_up_event``); the box's owner (``InputDialog``, the text input
+        demo) hands them on. The handler's own contract.
+        """
         input_box = _input_box()
         input_box.is_active = True
         input_box.on_key_up_event(_key_up(key=pygame.K_a))
@@ -3210,7 +3524,11 @@ class TestInputBoxKeyHandling:
         assert _lit_pixel_count(input_box.image, (2, 2, TEST_WIDTH - 4, TEST_HEIGHT - 4)) > 0
 
     def test_on_mouse_up_activates(self):
-        """Test mouse up event activates the input box."""
+        """Test mouse up event activates the input box.
+
+        Called by hand: no dispatcher calls ``on_mouse_up_event`` (see
+        ``test_inputbox_on_mouse_up_activates``). The handler's own contract.
+        """
         input_box = _input_box()
         input_box.on_mouse_up_event(_mouse_event(pygame.MOUSEBUTTONUP, (15, 25)))
         assert input_box.is_active is True
@@ -3229,6 +3547,22 @@ def _text_box_sprite():
         height=TEST_HEIGHT,
         name='TestTextBox',
         groups=pygame.sprite.LayeredDirty(),
+    )
+
+
+def _stage_text_box_sprite(stage):
+    """Make a TextBoxSprite at the shared test position and size on a running stage.
+
+    Returns:
+        TextBoxSprite: The text box.
+    """
+    return TextBoxSprite(
+        x=TEST_X,
+        y=TEST_Y,
+        width=TEST_WIDTH,
+        height=TEST_HEIGHT,
+        name='TestTextBox',
+        groups=stage.groups,
     )
 
 
@@ -3254,20 +3588,26 @@ class TestTextBoxSpriteUpdateAndEvents:
         textbox.update_nested_sprites()
         assert textbox.text_box.dirty == 2
 
+    @pytest.mark.draws_frames
     def test_textbox_mouse_down_sets_background(self):
-        """Test left mouse button down changes background color."""
-        textbox = _text_box_sprite()
-        textbox.on_left_mouse_button_down_event(_mouse_event(pygame.MOUSEBUTTONDOWN, (15, 25)))
-        assert textbox.background_color == (128, 128, 128)
-        assert textbox.dirty == 1
+        """Test left mouse button down changes background color, which the frame draws."""
+        with running_widgets() as stage:
+            textbox = stage.place(_stage_text_box_sprite(stage))
+            stage.mouse_down((15, 25))
+            assert textbox.background_color == (128, 128, 128)
+            assert stage.screen_rgb((TEST_X, TEST_Y)) == (128, 128, 128)
+            stage.mouse_up((15, 25))
 
+    @pytest.mark.draws_frames
     def test_textbox_mouse_up_resets_background(self):
-        """Test left mouse button up resets background color."""
-        textbox = _text_box_sprite()
-        textbox.background_color = (128, 128, 128)
-        textbox.on_left_mouse_button_up_event(_mouse_event(pygame.MOUSEBUTTONUP, (15, 25)))
-        assert textbox.background_color == (0, 0, 0)
-        assert textbox.dirty == 1
+        """Test left mouse button up resets background color, which the frame draws."""
+        with running_widgets() as stage:
+            textbox = stage.place(_stage_text_box_sprite(stage))
+            stage.mouse_down((15, 25))
+            assert textbox.background_color == (128, 128, 128)
+            stage.mouse_up((15, 25))
+            assert textbox.background_color == (0, 0, 0)
+            assert stage.screen_rgb((TEST_X, TEST_Y)) == (0, 0, 0)
 
 
 def _color_well():
@@ -3342,73 +3682,105 @@ def _tab_control(*, parent=None, on_tab_change=None):
     )
 
 
+def _stage_tab_control(stage, *, parent=None, on_tab_change=None):
+    """Make the 100x20 TabControlSprite at the shared test position on a running stage.
+
+    Returns:
+        TabControlSprite: The tab control.
+    """
+    return TabControlSprite(
+        x=TEST_X,
+        y=TEST_Y,
+        width=100,
+        height=20,
+        name='TestTabs',
+        parent=parent,
+        groups=stage.groups,
+        on_tab_change=on_tab_change,
+    )
+
+
 class TestTabControlSpriteEvents:
     """Test TabControlSprite event handling and update."""
 
+    @pytest.mark.draws_frames
     def test_tab_click_switches_active_tab(self):
         """Test clicking on a tab switches the active tab."""
-        tab_control = _tab_control()
-        # Click on the second tab (right half)
-        tab_control.on_left_mouse_button_down_event(
-            _mouse_event(pygame.MOUSEBUTTONDOWN, (TEST_X + 75, TEST_Y + 10))
-        )
-        assert tab_control.active_tab == 1
-        # Redrawn once, not every frame (BUGS.md #155 item 2)
-        assert tab_control.dirty == 1
+        with running_widgets() as stage:
+            tab_control = stage.place(_stage_tab_control(stage))
+            # Click on the second tab (right half)
+            stage.click((TEST_X + 75, TEST_Y + 10))
+            assert tab_control.active_tab == 1
+            # Redrawn once, not every frame (BUGS.md #155 item 2): the frame drew it and it is
+            # no longer marked
+            assert tab_control.dirty == 0
+            assert _rgb_at(tab_control.image, (52, 2)) == tab_control.active_color
 
     def test_tab_click_outside_does_nothing(self):
-        """Test clicking outside the tab control does nothing."""
+        """Test clicking outside the tab control does nothing.
+
+        Called by hand: the engine never hands a press to a sprite it is not over (the scene
+        finds the sprites under it). The handler's own bounds check.
+        """
         tab_control = _tab_control()
         tab_control.on_left_mouse_button_down_event(
             _mouse_event(pygame.MOUSEBUTTONDOWN, (500, 500))
         )
         assert tab_control.active_tab == 0
 
-    def test_tab_click_on_the_last_pixel_of_an_odd_width_hits_no_tab(self):
+    @pytest.mark.draws_frames
+    def test_tab_click_on_the_last_pixel_of_an_odd_width_hits_no_tab(self, mocker):
         """A 101-pixel control has two 50-pixel tabs: its last pixel column is in neither."""
         tab_changes: list[str] = []
-        tab_control = TabControlSprite(
-            x=TEST_X,
-            y=TEST_Y,
-            width=101,
-            height=20,
-            name='TestTabs',
-            groups=pygame.sprite.LayeredDirty(),
-            on_tab_change=tab_changes.append,
-        )
-        tab_control.dirty = 0
+        with running_widgets() as stage:
+            tab_control = stage.place(
+                TabControlSprite(
+                    x=TEST_X,
+                    y=TEST_Y,
+                    width=101,
+                    height=20,
+                    name='TestTabs',
+                    groups=stage.groups,
+                    on_tab_change=tab_changes.append,
+                )
+            )
+            pressed = mocker.spy(tab_control, 'on_left_mouse_button_down_event')
+            stage.settle()
+            # A control marked to redraw paints its image again (update): the fill would go
+            tab_control.image.fill(PLACEHOLDER_FILL)
 
-        tab_control.on_left_mouse_button_down_event(
-            _mouse_event(pygame.MOUSEBUTTONDOWN, (TEST_X + 100, TEST_Y + 10))
-        )
+            stage.click((TEST_X + 100, TEST_Y + 10))
 
-        assert tab_control.active_tab == 0
-        assert tab_control.dirty == 0
-        assert tab_changes == []
+            assert pressed.call_count == 1
+            assert tab_control.active_tab == 0
+            assert _rgb_at(tab_control.image, (2, 2)) == PLACEHOLDER_FILL
+            assert tab_changes == []
 
+    @pytest.mark.draws_frames
     def test_tab_click_calls_on_tab_change(self):
         """Test clicking on a tab calls on_tab_change with its format."""
         tab_changes: list[str] = []
-        tab_control = _tab_control(on_tab_change=tab_changes.append)
-        tab_control.on_left_mouse_button_down_event(
-            _mouse_event(pygame.MOUSEBUTTONDOWN, (TEST_X + 75, TEST_Y + 10))
-        )
-        assert tab_changes == ['%X']
+        with running_widgets() as stage:
+            stage.place(_stage_tab_control(stage, on_tab_change=tab_changes.append))
+            stage.click((TEST_X + 75, TEST_Y + 10))
+            assert tab_changes == ['%X']
 
+    @pytest.mark.draws_frames
     def test_without_on_tab_change_the_parents_handler_is_never_looked_up(self, caplog):
         """The pressed tab becomes the active one and is logged, whatever handler the parent has."""
         parent = _TabChangeParent()
-        tab_control = _tab_control(parent=parent)
+        with running_widgets() as stage:
+            tab_control = stage.place(_stage_tab_control(stage, parent=parent))
 
-        with caplog.at_level('DEBUG', logger='game.ui'):
-            tab_control.on_left_mouse_button_down_event(
-                _mouse_event(pygame.MOUSEBUTTONDOWN, (TEST_X + 75, TEST_Y + 10))
-            )
+            with caplog.at_level('DEBUG', logger='game.ui'):
+                stage.mouse_down((TEST_X + 75, TEST_Y + 10))
 
-        assert f'Tab control {tab_control.name} has no on_tab_change' in caplog.text
-        assert tab_control.active_tab == 1
-        assert parent.calls == []
+            assert f'Tab control {tab_control.name} has no on_tab_change' in caplog.text
+            assert tab_control.active_tab == 1
+            assert parent.calls == []
+            stage.mouse_up((TEST_X + 75, TEST_Y + 10))
 
+    @pytest.mark.draws_frames
     def test_on_tab_change_may_remove_the_control(self):
         """The control touches nothing after its callback: it stays as the callback left it."""
         state_the_callback_left: dict[str, object] = {}
@@ -3420,15 +3792,14 @@ class TestTabControlSpriteEvents:
             tab_control.dirty = 0
             state_the_callback_left.update(vars(tab_control))
 
-        tab_control = _tab_control(on_tab_change=remove)
+        with running_widgets() as stage:
+            tab_control = stage.place(_stage_tab_control(stage, on_tab_change=remove))
 
-        tab_control.on_left_mouse_button_down_event(
-            _mouse_event(pygame.MOUSEBUTTONDOWN, (TEST_X + 75, TEST_Y + 10))
-        )
+            stage.mouse_down((TEST_X + 75, TEST_Y + 10))
 
-        assert state_the_callback_left
-        assert vars(tab_control) == state_the_callback_left
-        assert tab_control.groups() == []
+            assert state_the_callback_left
+            assert vars(tab_control) == state_the_callback_left
+            assert tab_control.groups() == []
 
     def test_tab_update_renders_tabs(self):
         """Test update renders tab backgrounds and labels."""
@@ -3453,6 +3824,24 @@ def _channel_slider(*, name='R', owner=None):
         height=9,
         name=name,
         groups=pygame.sprite.LayeredDirty(),
+        on_change=None if owner is None else owner.changed,
+        get_input_format=None if owner is None else owner.current_input_format,
+    )
+
+
+def _stage_channel_slider(stage, *, name='R', owner=None):
+    """Make the 256-pixel channel slider at the shared test position on a running stage.
+
+    Returns:
+        SliderSprite: The slider.
+    """
+    return SliderSprite(
+        x=TEST_X,
+        y=TEST_Y,
+        width=256,
+        height=9,
+        name=name,
+        groups=stage.groups,
         on_change=None if owner is None else owner.changed,
         get_input_format=None if owner is None else owner.current_input_format,
     )
@@ -3483,18 +3872,25 @@ class TestSliderSpriteDeeper:
         assert _rgb_at(slider.image, (128, 4)) == (0, 127, 0)
         assert _pixel_count_of(slider.image, PLACEHOLDER_FILL) == 0
 
+    @pytest.mark.draws_frames
     def test_slider_on_mouse_up_stops_dragging(self):
         """Test mouse button up stops dragging: later motion moves nothing."""
         owner = _SliderOwner()
-        slider = _channel_slider(name='B', owner=owner)
-        slider.dragging = True
-        slider.on_left_mouse_button_up_event(_mouse_event(pygame.MOUSEBUTTONUP, (50, 24)))
-        assert slider.dragging is False
+        with running_widgets() as stage:
+            slider = stage.place(_stage_channel_slider(stage, name='B', owner=owner))
+            stage.move_mouse((50, 24))
+            stage.mouse_down((50, 24))
+            assert slider.dragging is True
+            value_at_the_press = slider.value
+            changes_at_the_press = list(owner.changes)
 
-        slider.on_mouse_motion_event(_mouse_event(pygame.MOUSEMOTION, (200, 24)))
+            stage.mouse_up((50, 24))
+            assert slider.dragging is False
 
-        assert slider.value == 0
-        assert owner.changes == []
+            stage.move_mouse((200, 24))
+
+            assert slider.value == value_at_the_press
+            assert owner.changes == changes_at_the_press
 
     def test_slider_restore_original_value(self):
         """Test _restore_original_value restores and deactivates text."""
@@ -3645,34 +4041,53 @@ class TestMenuBarGroupsNone:
 class TestMenuItemLeftMouseButtonUpSubitems:
     """Test MenuBar on_left_mouse_button_up_event with subitems."""
 
-    def test_left_mouse_button_up_delegates_to_subitems(self):
+    @pytest.fixture
+    def stage(self):
+        """The running stage.
+
+        Yields:
+            RunningWidgets: The stage.
+        """
+        with running_widgets() as stage:
+            yield stage
+
+    @pytest.mark.draws_frames
+    def test_left_mouse_button_up_delegates_to_subitems(self, stage):
         """A release over a menu bar's item forwards the release to the item's sub-items."""
-        groups = pygame.sprite.LayeredDirty()
+        groups = stage.groups
         menu_bar = MenuBar(x=0, y=0, width=800, height=30, groups=groups)
 
-        # Create a menu item with a sub-menu item, and add it
+        # Create a menu item with a sub-menu item, and add it. The sub-item is not on the stage:
+        # only its menu bar hands it anything
         menu_item = MenuItem(x=0, y=0, width=60, height=20, name='File', groups=groups)
-        sub_item = _RecordingMenuItem(groups=groups)
+        sub_item = _RecordingMenuItem(groups=pygame.sprite.LayeredDirty())
         menu_item.menu_items = {'SubItem': sub_item}
         menu_bar.add_menu_item(menu_item=menu_item)
+        stage.place(menu_bar)
 
-        # The release lands on the menu item, in the menu bar's group
-        event = _mouse_event(pygame.MOUSEBUTTONUP, (5, 5))
-        menu_bar.on_left_mouse_button_up_event(event)
+        # The click lands on the menu item, in the menu bar's group
+        stage.click((5, 5))
 
-        assert sub_item.calls == [('on_left_mouse_button_up_event', (event,), {})]
+        ((name, (event,), _),) = sub_item.calls
+        assert name == 'on_left_mouse_button_up_event'
+        assert isinstance(event, HashableEvent)
+        assert (event.type, event.pos) == (pygame.MOUSEBUTTONUP, (5, 5))
 
-    def test_left_mouse_button_up_away_from_the_items_reaches_none(self):
+    @pytest.mark.draws_frames
+    def test_left_mouse_button_up_away_from_the_items_reaches_none(self, stage, mocker):
         """A release away from every menu item forwards nothing."""
-        groups = pygame.sprite.LayeredDirty()
+        groups = stage.groups
         menu_bar = MenuBar(x=0, y=0, width=800, height=30, groups=groups)
         menu_item = MenuItem(x=0, y=0, width=60, height=20, name='File', groups=groups)
-        sub_item = _RecordingMenuItem(groups=groups)
+        sub_item = _RecordingMenuItem(groups=pygame.sprite.LayeredDirty())
         menu_item.menu_items = {'SubItem': sub_item}
         menu_bar.add_menu_item(menu_item=menu_item)
+        stage.place(menu_bar)
+        released = mocker.spy(menu_bar, 'on_left_mouse_button_up_event')
 
-        menu_bar.on_left_mouse_button_up_event(_mouse_event(pygame.MOUSEBUTTONUP, (500, 25)))
+        stage.click((500, 25))
 
+        assert released.call_count == 1
         assert sub_item.calls == []
 
 
@@ -3716,7 +4131,13 @@ class TestMenuItemMouseEventSubmenus:
         return menu_item, collided_item, submenu_item
 
     def test_on_mouse_motion_event_propagates_to_submenus(self):
-        """Test on_mouse_motion_event propagates to submenu items."""
+        """Test on_mouse_motion_event propagates to submenu items.
+
+        Called by hand: the engine never delivers this to a menu item. An item puts only its
+        label in the scene's group, so the scene never finds it under the pointer; its menu bar
+        hands it presses and releases only, and no dispatcher calls a menu's enter or exit
+        handlers (the mouse manager sends focus and unfocus events). The handler's own contract.
+        """
         menu_item, _collided_item, submenu_item = self._menu_with_a_collided_item()
         event = _mouse_event(pygame.MOUSEMOTION, (5, 5))
 
@@ -3725,7 +4146,13 @@ class TestMenuItemMouseEventSubmenus:
         assert submenu_item.calls == [('on_mouse_motion_event', (event,), {})]
 
     def test_on_mouse_enter_event_propagates_to_submenus(self):
-        """Test on_mouse_enter_event propagates to submenu items."""
+        """Test on_mouse_enter_event propagates to submenu items.
+
+        Called by hand: the engine never delivers this to a menu item. An item puts only its
+        label in the scene's group, so the scene never finds it under the pointer; its menu bar
+        hands it presses and releases only, and no dispatcher calls a menu's enter or exit
+        handlers (the mouse manager sends focus and unfocus events). The handler's own contract.
+        """
         menu_item, collided_item, submenu_item = self._menu_with_a_collided_item()
         event = _mouse_event(pygame.MOUSEMOTION, (5, 5))
 
@@ -3736,7 +4163,13 @@ class TestMenuItemMouseEventSubmenus:
         assert menu_item.has_focus is True
 
     def test_on_mouse_exit_event_propagates_to_submenus(self):
-        """Test on_mouse_exit_event propagates the exit to submenu items."""
+        """Test on_mouse_exit_event propagates the exit to submenu items.
+
+        Called by hand: the engine never delivers this to a menu item. An item puts only its
+        label in the scene's group, so the scene never finds it under the pointer; its menu bar
+        hands it presses and releases only, and no dispatcher calls a menu's enter or exit
+        handlers (the mouse manager sends focus and unfocus events). The handler's own contract.
+        """
         menu_item, collided_item, submenu_item = self._menu_with_a_collided_item()
         event = _mouse_event(pygame.MOUSEMOTION, (5, 5))
 
@@ -3915,7 +4348,11 @@ class TestSliderTextInputInactive:
     """Test slider text input when inactive."""
 
     def test_handle_text_input_when_inactive_returns_early(self):
-        """Test the text box ignores keys (even Enter) while it is not being edited."""
+        """Test the text box ignores keys (even Enter) while it is not being edited.
+
+        Called by hand: the engine never delivers a key to a box without the focus (a scene
+        hands keys only to its focused sprites). The handler's own contract.
+        """
         owner = _SliderOwner()
         slider = _channel_slider(owner=owner)
         slider.text_sprite.is_active = False
@@ -3927,27 +4364,32 @@ class TestSliderTextInputInactive:
         assert slider.text_sprite.text == '7'
         assert owner.changes == []
 
+    @pytest.mark.draws_frames
     def test_escape_while_editing_restores_the_value(self):
         """Escape while editing the text box puts back the value it showed."""
-        slider = _channel_slider(owner=_SliderOwner())
-        slider.value = 12
-        slider.text_sprite.on_left_mouse_button_down_event(
-            _mouse_event(pygame.MOUSEBUTTONDOWN, slider.text_sprite.rect.center)
-        )
-        slider.text_sprite.on_key_down_event(_key_down(key=pygame.K_5, unicode='5'))
+        with running_widgets() as stage:
+            slider = stage.place(_stage_channel_slider(stage, owner=_SliderOwner()))
+            slider.value = 12
+            stage.mouse_down(slider.text_sprite.rect.center)
+            stage.type_key(pygame.K_5, unicode='5')
+            assert slider.text_sprite.text == '5'
 
-        slider.text_sprite.on_key_down_event(_key_down(key=pygame.K_ESCAPE, unicode='\x1b'))
+            stage.type_key(pygame.K_ESCAPE, unicode='\x1b')
 
-        assert slider.text_sprite.text == '12'
-        assert slider.text_sprite.is_active is False
-        assert slider.value == 12
+            assert slider.text_sprite.text == '12'
+            assert slider.text_sprite.is_active is False
+            assert slider.value == 12
 
 
 class TestSliderTextClickOutside:
     """Test slider text click returning False."""
 
     def test_text_click_outside_returns_false(self):
-        """Clicking away from the slider's text box does not start editing it."""
+        """Clicking away from the slider's text box does not start editing it.
+
+        Called by hand: the engine never hands a press to a sprite it is not over (the scene
+        finds the sprites under it). The handler's own bounds check.
+        """
         slider = _channel_slider(owner=_SliderOwner())
         offscreen_event = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(9999, 9999), button=1)
 
@@ -3957,46 +4399,53 @@ class TestSliderTextClickOutside:
         assert slider.text_sprite.is_active is False
         assert slider.text_sprite.text == '0'
 
-    def test_text_click_inside_starts_editing_with_an_empty_box(self):
+    @pytest.mark.draws_frames
+    def test_text_click_inside_starts_editing_with_an_empty_box(self, mocker):
         """Clicking the slider's text box clears it for typing and starts editing."""
-        slider = _channel_slider(owner=_SliderOwner())
-        slider.value = 99
+        with running_widgets() as stage:
+            slider = stage.place(_stage_channel_slider(stage, owner=_SliderOwner()))
+            slider.value = 99
+            pressed = mocker.spy(slider.text_sprite, 'on_left_mouse_button_down_event')
 
-        result = slider.text_sprite.on_left_mouse_button_down_event(
-            _mouse_event(pygame.MOUSEBUTTONDOWN, slider.text_sprite.rect.center)
-        )
+            stage.mouse_down(slider.text_sprite.rect.center)
 
-        assert result is True
-        assert slider.text_sprite.is_active is True
-        assert not slider.text_sprite.text
-        assert slider.original_value == 99
+            assert pressed.spy_return is True
+            assert slider.text_sprite.is_active is True
+            assert not slider.text_sprite.text
+            assert slider.original_value == 99
 
 
 class TestSliderMouseDownWithOnChange:
     """Test SliderSprite on_left_mouse_button_down_event with on_change."""
 
+    @pytest.mark.draws_frames
     def test_mouse_down_calls_on_change(self):
         """Test clicking on slider calls on_change with the slider, its new value set."""
         owner = _SliderOwner()
-        slider = _channel_slider(owner=owner)
-        event = _mouse_event(pygame.MOUSEBUTTONDOWN, (TEST_X + 128, TEST_Y + 4))
+        with running_widgets() as stage:
+            slider = stage.place(_stage_channel_slider(stage, owner=owner))
 
-        slider.on_left_mouse_button_down_event(event)
+            stage.click((TEST_X + 128, TEST_Y + 4))
 
-        expected_value = 128 * 255 // (slider.max_x - slider.min_x)
-        assert owner.changes == [('R', expected_value)]
+            expected_value = 128 * 255 // (slider.max_x - slider.min_x)
+            assert owner.changes == [('R', expected_value)]
 
+    @pytest.mark.draws_frames
     def test_mouse_down_hex_format(self):
         """Test clicking on slider with hex format writes the value as two hex digits."""
         owner = _SliderOwner(input_format=HEX_INPUT_FORMAT)
-        slider = _channel_slider(owner=owner)
-        slider.on_left_mouse_button_down_event(
-            _mouse_event(pygame.MOUSEBUTTONDOWN, (TEST_X + 128, TEST_Y + 4))
-        )
-        assert slider.text_sprite.text == f'{slider.value:02X}'
+        with running_widgets() as stage:
+            slider = stage.place(_stage_channel_slider(stage, owner=owner))
+            stage.click((TEST_X + 128, TEST_Y + 4))
+            assert slider.value > 0
+            assert slider.text_sprite.text == f'{slider.value:02X}'
 
     def test_mouse_down_outside_slider_logs(self):
-        """Test clicking outside slider rect changes nothing and tells no one."""
+        """Test clicking outside slider rect changes nothing and tells no one.
+
+        Called by hand: the engine never hands a press to a sprite it is not over (the scene
+        finds the sprites under it). The handler's own bounds check.
+        """
         owner = _SliderOwner()
         slider = _channel_slider(owner=owner)
         slider.on_left_mouse_button_down_event(_mouse_event(pygame.MOUSEBUTTONDOWN, (9999, 9999)))
@@ -4007,22 +4456,32 @@ class TestSliderMouseDownWithOnChange:
 class TestSliderDragWithOnChange:
     """Test SliderSprite on_mouse_motion_event drag."""
 
+    @pytest.mark.draws_frames
     def test_drag_calls_on_change(self):
         """Test dragging slider calls on_change."""
         owner = _SliderOwner()
-        slider = _channel_slider(owner=owner)
-        slider.dragging = True
-        slider.on_mouse_motion_event(_mouse_event(pygame.MOUSEMOTION, (TEST_X + 100, TEST_Y + 4)))
-        assert len(owner.changes) == 1
-        assert slider.value == 100 * 255 // (slider.max_x - slider.min_x)
+        with running_widgets() as stage:
+            slider = stage.place(_stage_channel_slider(stage, owner=owner))
+            stage.move_mouse((TEST_X, TEST_Y + 4))
+            stage.mouse_down((TEST_X, TEST_Y + 4))
+            assert slider.dragging is True
+            changes_at_the_press = len(owner.changes)
 
+            stage.move_mouse((TEST_X + 100, TEST_Y + 4), buttons=(1, 0, 0))
+
+            assert len(owner.changes) == changes_at_the_press + 1
+            assert slider.value == 100 * 255 // (slider.max_x - slider.min_x)
+            stage.mouse_up((TEST_X + 100, TEST_Y + 4))
+
+    @pytest.mark.draws_frames
     def test_drag_hex_format_updates_text(self):
         """Test dragging slider with hex format writes the value as two hex digits."""
         owner = _SliderOwner(input_format=HEX_INPUT_FORMAT)
-        slider = _channel_slider(owner=owner)
-        slider.dragging = True
-        slider.on_mouse_motion_event(_mouse_event(pygame.MOUSEMOTION, (TEST_X + 100, TEST_Y + 4)))
-        assert slider.text_sprite.text == f'{slider.value:02X}'
+        with running_widgets() as stage:
+            slider = stage.place(_stage_channel_slider(stage, owner=owner))
+            stage.drag((TEST_X, TEST_Y + 4), (TEST_X + 100, TEST_Y + 4))
+            assert slider.value > 0
+            assert slider.text_sprite.text == f'{slider.value:02X}'
 
 
 class TestTabControlFontError:
@@ -4087,6 +4546,19 @@ def _small_multiline_text_box(*, text, height=100):
         height=height,
         name='TestMLTB',
         groups=pygame.sprite.LayeredDirty(),
+    )
+    textbox.text = text
+    return textbox
+
+
+def _stage_small_text_box(stage, *, text, height=100):
+    """Make a MultiLineTextBox at the shared test position and width on a running stage.
+
+    Returns:
+        MultiLineTextBox: The text box, its text set.
+    """
+    textbox = MultiLineTextBox(
+        x=TEST_X, y=TEST_Y, width=TEST_WIDTH, height=height, name='TestMLTB', groups=stage.groups
     )
     textbox.text = text
     return textbox
@@ -4175,17 +4647,17 @@ class TestMultiLineTextBoxCursorNavigation:
 
         assert textbox.visible_lines == (100 - 10) // ink_extent(font=font).height
 
+    @pytest.mark.draws_frames
     def test_click_with_a_pygame_font_picks_the_line_from_its_line_size(self):
         """A click on the second line of a pygame.font text box puts the cursor on that line."""
-        textbox = self._make_textbox()
-        textbox.font = _pygame_font()
-        line_height = ink_extent(font=textbox.font).height
+        with running_widgets() as stage:
+            textbox = stage.place(_stage_small_text_box(stage, text='Line1\nLine2\nLine3'))
+            textbox.font = _pygame_font()
+            line_height = ink_extent(font=textbox.font).height
 
-        textbox.on_left_mouse_button_down_event(
-            _mouse_event(pygame.MOUSEBUTTONDOWN, (TEST_X + 5 + 1, TEST_Y + 5 + line_height + 2))
-        )
+            stage.mouse_down((TEST_X + 5 + 1, TEST_Y + 5 + line_height + 2))
 
-        assert textbox.cursor_pos == len('Line1\n')
+            assert textbox.cursor_pos == len('Line1\n')
 
     def test_get_line_height_refuses_a_font_that_names_none(self):
         """A font of neither kind is refused, never given a guessed 24-pixel line."""
@@ -4283,6 +4755,16 @@ class TestMultiLineTextBoxScrolling:
 class TestMultiLineTextBoxMouseEvents:
     """Test MultiLineTextBox mouse event handlers."""
 
+    @pytest.fixture
+    def stage(self):
+        """The running stage.
+
+        Yields:
+            RunningWidgets: The stage.
+        """
+        with running_widgets() as stage:
+            yield stage
+
     @staticmethod
     def _make_textbox(text='Hello World'):
         """Create a MultiLineTextBox for testing.
@@ -4293,28 +4775,39 @@ class TestMultiLineTextBoxMouseEvents:
         """
         return _small_multiline_text_box(text=text)
 
+    @pytest.mark.draws_frames
     def test_mouse_down_on_scrollbar(self):
         """A click on the scrollbar's track jumps the scroll offset there (no activation)."""
-        textbox = _small_multiline_text_box(
-            text='\n'.join(f'Line {index}' for index in range(30)), height=60
-        )
-        textbox.scroll_offset = 0
-        textbox.scrollbar.update(30, textbox.visible_lines, 0)
-        scrollbar = textbox.scrollbar
-        # The bottom of the track, below the thumb
-        track_bottom = (
-            TEST_X + scrollbar.x + scrollbar.width // 2,
-            TEST_Y + scrollbar.y + scrollbar.height - 1,
-        )
+        with running_widgets() as stage:
+            textbox = stage.place(
+                _stage_small_text_box(
+                    stage, text='\n'.join(f'Line {index}' for index in range(30)), height=60
+                )
+            )
+            textbox.scroll_offset = 0
+            textbox.scrollbar.update(30, textbox.visible_lines, 0)
+            stage.run_frame()
+            scrollbar = textbox.scrollbar
+            # The bottom of the track, below the thumb
+            track_bottom = (
+                TEST_X + scrollbar.x + scrollbar.width // 2,
+                TEST_Y + scrollbar.y + scrollbar.height - 1,
+            )
 
-        textbox.on_left_mouse_button_down_event(_mouse_event(pygame.MOUSEBUTTONDOWN, track_bottom))
+            stage.mouse_down(track_bottom)
 
-        assert textbox.scroll_offset == int(scrollbar.scroll_offset)
-        assert textbox.scroll_offset > 0
-        assert textbox.is_active is False
+            assert textbox.scroll_offset == int(scrollbar.scroll_offset)
+            assert textbox.scroll_offset > 0
+            assert textbox.is_active is False
+            stage.mouse_up(track_bottom)
 
     def test_mouse_down_outside_deactivates(self):
-        """Test clicking outside textbox deactivates it."""
+        """Test clicking outside textbox deactivates it (the box's own outside-press branch).
+
+        Called by hand: the engine never hands a press to a sprite it is not over, and a press
+        elsewhere reaches the box only as the scene taking its focus
+        (``test_a_press_away_from_the_box_takes_its_focus``). The handler's own bounds check.
+        """
         textbox = self._make_textbox()
         textbox.is_active = True
         far_away = (textbox.rect.right + 500, textbox.rect.bottom + 500)
@@ -4322,30 +4815,45 @@ class TestMultiLineTextBoxMouseEvents:
         assert textbox.is_active is False
         assert pygame.key.get_repeat() == (0, 0)
 
+    @pytest.mark.draws_frames
+    def test_a_press_away_from_the_box_takes_its_focus(self):
+        """A click away from an active box ends its editing: the scene takes the focus from it."""
+        with running_widgets() as stage:
+            textbox = stage.place(_stage_small_text_box(stage, text='Hello World'))
+            textbox.activate()
+            assert pygame.key.get_repeat() != (0, 0)
+
+            stage.click((textbox.rect.right + 300, textbox.rect.bottom + 200))
+
+            assert textbox.is_active is False
+            assert pygame.key.get_repeat() == (0, 0)
+
+    @pytest.mark.draws_frames
     def test_mouse_down_on_the_first_character_puts_the_cursor_before_it(self):
         """A click on the left half of the first character puts the cursor at 0."""
-        textbox = self._make_textbox()
+        with running_widgets() as stage:
+            textbox = stage.place(_stage_small_text_box(stage, text='Hello World'))
 
-        textbox.on_left_mouse_button_down_event(
-            _mouse_event(pygame.MOUSEBUTTONDOWN, (TEST_X + 5 + 1, TEST_Y + 8))
-        )
+            stage.mouse_down((TEST_X + 5 + 1, TEST_Y + 8))
 
-        assert textbox.is_active is True
-        assert textbox.cursor_pos == 0
+            assert textbox.is_active is True
+            assert textbox.cursor_pos == 0
 
+    @pytest.mark.draws_frames
     def test_mouse_down_past_the_end_of_a_line_puts_the_cursor_at_its_end(self):
         """A click right of a line's text puts the cursor at the end of that line."""
-        textbox = self._make_textbox()
+        with running_widgets() as stage:
+            textbox = stage.place(_stage_small_text_box(stage, text='Hello World'))
+            textbox.cursor_pos = 0
 
-        textbox.on_left_mouse_button_down_event(
-            _mouse_event(pygame.MOUSEBUTTONDOWN, (TEST_X + TEST_WIDTH - 20, TEST_Y + 8))
-        )
+            stage.mouse_down((TEST_X + TEST_WIDTH - 20, TEST_Y + 8))
 
-        assert textbox.cursor_pos == len('Hello World')
+            assert textbox.cursor_pos == len('Hello World')
 
-    def test_mouse_down_in_the_middle_of_a_character_puts_the_cursor_before_it(self):
+    @pytest.mark.draws_frames
+    def test_mouse_down_in_the_middle_of_a_character_puts_the_cursor_before_it(self, stage):
         """A click on the middle of 'W' (character 6 of 'Hello World') puts the cursor at 6."""
-        textbox = self._make_textbox()
+        textbox = stage.place(_stage_small_text_box(stage, text='Hello World'))
         text = 'Hello World'
         advances = [
             character_metrics[4]
@@ -4357,42 +4865,51 @@ class TestMultiLineTextBoxMouseEvents:
         left_bearing = textbox.font.get_rect(text).x
         w_middle = sum(advances[:6]) + advances[6] / 2 - left_bearing
 
-        textbox.on_left_mouse_button_down_event(
-            _mouse_event(pygame.MOUSEBUTTONDOWN, (TEST_X + 5 + int(w_middle), TEST_Y + 8))
-        )
+        stage.mouse_down((TEST_X + 5 + int(w_middle), TEST_Y + 8))
 
         assert textbox.cursor_pos == 6
 
+    @pytest.mark.draws_frames
     def test_mouse_down_on_the_second_line_at_the_fonts_line_height(self):
         """A click one font line down lands on the second line (the freetype font's height)."""
-        textbox = self._make_textbox(text='first\nsecond')
-        font_line_height = ink_extent(font=textbox.font).height
-        textbox.on_left_mouse_button_down_event(
-            _mouse_event(pygame.MOUSEBUTTONDOWN, (TEST_X + 5, TEST_Y + 5 + font_line_height + 1))
-        )
-        assert textbox.is_active is True
-        assert textbox.cursor_pos == len('first\n')
+        with running_widgets() as stage:
+            textbox = stage.place(_stage_small_text_box(stage, text='first\nsecond'))
+            font_line_height = ink_extent(font=textbox.font).height
+
+            stage.mouse_down((TEST_X + 5, TEST_Y + 5 + font_line_height + 1))
+
+            assert textbox.is_active is True
+            assert textbox.cursor_pos == len('first\n')
 
 
 class TestMultiLineTextBoxDeleteSelection:
     """Test MultiLineTextBox _handle_delete_selection path."""
 
+    @pytest.mark.draws_frames
     def test_delete_key_with_selection(self):
         """Test delete key with active selection removes selected text."""
-        textbox = _small_multiline_text_box(text='Hello World')
-        textbox.is_active = True
-        textbox.selection_start = 5
-        textbox.selection_end = 11
-        textbox.on_key_down_event(_key_down(key=pygame.K_DELETE))
-        assert textbox.text == 'Hello'
-        assert textbox.cursor_pos == 5
+        with running_widgets() as stage:
+            textbox = stage.place(_stage_small_text_box(stage, text='Hello World'))
+            textbox.activate()
+            textbox.selection_start = 5
+            textbox.selection_end = 11
+            stage.type_key(pygame.K_DELETE)
+            assert textbox.text == 'Hello'
+            assert textbox.cursor_pos == 5
 
 
 class TestMultiLineTextBoxHoverExit:
     """Test MultiLineTextBox mouse motion hover exit."""
 
     def test_mouse_exit_clears_hover(self):
-        """Test mouse motion outside textbox clears hover state."""
+        """Test mouse motion outside textbox clears hover state.
+
+        Called by hand: the engine never hands a sprite a motion outside it (the mouse manager
+        sends the motion to the sprite under the pointer), so this branch is reached only from
+        an owner. The handler's own contract; the pointer leaving the box on a running stage is
+        ``test_the_pointer_leaving_the_box_clears_its_hover``, which shows the box stays drawn
+        hovered.
+        """
         textbox = _small_multiline_text_box(text='')
         textbox.is_hovered = True
         textbox.on_mouse_motion_event(_mouse_event(pygame.MOUSEMOTION, (9999, 9999)))
@@ -4402,6 +4919,26 @@ class TestMultiLineTextBoxHoverExit:
 
 class TestMultiLineTextBoxMouseWheel:
     """Test MultiLineTextBox mouse wheel scrolling."""
+
+    @pytest.mark.draws_frames
+    @pytest.mark.xfail(
+        strict=True,
+        reason=(
+            'a bug: the box clears its hover only on a motion outside itself, which the engine '
+            'never hands it, so it stays drawn hovered after the pointer leaves'
+        ),
+    )
+    def test_the_pointer_leaving_the_box_clears_its_hover(self):
+        """The pointer moved over the box and away again: the box is drawn as not hovered."""
+        with running_widgets() as stage:
+            textbox = stage.place(_stage_small_text_box(stage, text='Hello'))
+            stage.move_mouse((TEST_X + 50, TEST_Y + 30))
+            assert textbox.is_hovered is True
+
+            stage.move_mouse((700, 400))
+            stage.settle()
+
+            assert textbox.is_hovered is False
 
     @staticmethod
     def _many_line_textbox():
@@ -4415,7 +4952,12 @@ class TestMultiLineTextBoxMouseWheel:
         )
 
     def test_mouse_wheel_pygame19_scroll_up(self):
-        """Test mouse wheel with button 4 (scroll up) in pygame 1.9 style."""
+        """Test mouse wheel with button 4 (scroll up) in pygame 1.9 style.
+
+        Called by hand: the engine never hands the wheel handler a button press (a turn arrives
+        as MOUSEWHEEL; a notch's press and release reach nobody when a box takes the wheel).
+        The handler's own contract for the older event shape.
+        """
         textbox = self._many_line_textbox()
         textbox.scroll_offset = 10
         _install_frame_input(mouse_position=(TEST_X + 5, TEST_Y + 5))
@@ -4426,7 +4968,10 @@ class TestMultiLineTextBoxMouseWheel:
         assert textbox.scrollbar.scroll_offset == 7
 
     def test_mouse_wheel_pygame19_scroll_down(self):
-        """Test mouse wheel with button 5 (scroll down) in pygame 1.9 style."""
+        """Test mouse wheel with button 5 (scroll down) in pygame 1.9 style.
+
+        Called by hand: see ``test_mouse_wheel_pygame19_scroll_up``.
+        """
         textbox = self._many_line_textbox()
         textbox.scroll_offset = 5
         _install_frame_input(mouse_position=(TEST_X + 5, TEST_Y + 5))
@@ -4434,20 +4979,29 @@ class TestMultiLineTextBoxMouseWheel:
         textbox.on_mouse_wheel_event(event)
         assert textbox.scroll_offset == 8
 
+    @pytest.mark.draws_frames
     def test_mouse_wheel_scrolls_three_lines_per_notch(self):
         """A pygame 2 wheel event scrolls three lines per notch, clamped to the text."""
-        textbox = self._many_line_textbox()
-        textbox.scroll_offset = 5
-        _install_frame_input(mouse_position=(TEST_X + 5, TEST_Y + 5))
+        with running_widgets() as stage:
+            textbox = stage.place(
+                _stage_small_text_box(
+                    stage, text='\n'.join(f'Line {index}' for index in range(30)), height=60
+                )
+            )
+            textbox.scroll_offset = 5
 
-        textbox.on_mouse_wheel_event(MouseWheelEvent(pygame.MOUSEWHEEL, x=0, y=-1))
-        assert textbox.scroll_offset == 8
+            stage.turn_wheel(notches=-1, at=(TEST_X + 5, TEST_Y + 5))
+            assert textbox.scroll_offset == 8
 
-        textbox.on_mouse_wheel_event(MouseWheelEvent(pygame.MOUSEWHEEL, x=0, y=10))
-        assert textbox.scroll_offset == 0
+            stage.turn_wheel(notches=10, at=(TEST_X + 5, TEST_Y + 5))
+            assert textbox.scroll_offset == 0
 
     def test_mouse_wheel_away_from_the_box_does_not_scroll(self):
-        """A wheel turned while the mouse is elsewhere leaves the text box alone."""
+        """A wheel turned while the mouse is elsewhere leaves the text box alone.
+
+        Called by hand: the engine hands the wheel only to a box under the pointer
+        (``TAKES_MOUSE_WHEEL``). The handler's own check of the pointer.
+        """
         textbox = self._many_line_textbox()
         textbox.scroll_offset = 5
         _install_frame_input(mouse_position=(700, 500))
@@ -4597,8 +5151,8 @@ class TestSliderSpriteOnTheRealDisplay:
     """SliderSprite with real surfaces and a real owner (no pygame mocks)."""
 
     @staticmethod
-    def _slider(*, parent=None, owner=None, name='R'):
-        """Build a 256-pixel slider at (10, 20).
+    def _slider(*, parent=None, owner=None, name='R', groups=None):
+        """Build a 256-pixel slider at (10, 20), in the groups given (a running stage's).
 
         Returns:
             SliderSprite: The slider.
@@ -4611,6 +5165,7 @@ class TestSliderSpriteOnTheRealDisplay:
             height=9,
             name=name,
             parent=parent,
+            groups=groups,
             on_change=None if owner is None else owner.changed,
             get_input_format=None if owner is None else owner.current_input_format,
         )
@@ -4621,21 +5176,22 @@ class TestSliderSpriteOnTheRealDisplay:
 
         assert self._slider(parent=parent).parent is parent
 
+    @pytest.mark.draws_frames
     def test_without_callbacks_the_parents_names_are_never_looked_up(self, caplog):
         """A change is logged and shown in decimal, whatever names the parent has."""
         parent = _ParentWithTheOldSliderNames()
-        slider = self._slider(parent=parent)
+        with running_widgets() as stage:
+            slider = stage.place(self._slider(parent=parent, groups=stage.groups))
 
-        with caplog.at_level('INFO', logger='game'):
-            slider.on_left_mouse_button_down_event(
-                MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(slider.rect.right - 1, 24), button=1),
-            )
+            with caplog.at_level('INFO', logger='game'):
+                stage.click((slider.rect.right - 1, 24))
 
-        assert parent.uses == []
-        assert slider.value == 255
-        assert slider.text_sprite.text == '255'
-        assert 'Slider R changed to 255 but has no on_change' in caplog.text
+            assert parent.uses == []
+            assert slider.value == 255
+            assert slider.text_sprite.text == '255'
+            assert 'Slider R changed to 255 but has no on_change' in caplog.text
 
+    @pytest.mark.draws_frames
     @pytest.mark.parametrize('how', ['press', 'drag', 'typed text'])
     def test_on_change_may_remove_the_slider(self, how):
         """The slider touches nothing after its callback: its sprites stay as it left them."""
@@ -4649,24 +5205,31 @@ class TestSliderSpriteOnTheRealDisplay:
                 sprite.dirty = 0
                 states_the_callback_left.append(dict(vars(sprite)))
 
-        slider = self._slider()
-        sprites = (slider, slider.slider_knob, slider.text_sprite)
-        slider.on_change = remove
+        with running_widgets() as stage:
+            slider = stage.place(self._slider(groups=stage.groups))
+            sprites = (slider, slider.slider_knob, slider.text_sprite)
 
-        if how == 'press':
-            slider.on_left_mouse_button_down_event(
-                MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(100, 24), button=1)
-            )
-        elif how == 'drag':
-            slider.dragging = True
-            slider.on_mouse_motion_event(MouseMotionEvent(pygame.MOUSEMOTION, pos=(100, 24)))
-        else:
-            slider.text_sprite.is_active = True
-            slider.text_sprite.text = '42'
-            slider.text_sprite.on_key_down_event(_key_event(key=pygame.K_RETURN, unicode='\r'))
+            if how == 'press':
+                slider.on_change = remove
+                stage.mouse_down((100, 24))
+            elif how == 'drag':
+                stage.move_mouse((20, 24))
+                stage.mouse_down((20, 24))
+                assert slider.dragging is True
+                slider.on_change = remove
+                stage.move_mouse((100, 24), buttons=(1, 0, 0))
+            else:
+                stage.mouse_down(slider.text_sprite.rect.center)
+                stage.mouse_up(slider.text_sprite.rect.center)
+                assert slider.text_sprite.is_active is True
+                stage.type_text('42')
+                slider.on_change = remove
+                stage.run_frame(
+                    key_event(event_type=pygame.KEYDOWN, key=pygame.K_RETURN, unicode='\r')
+                )
 
-        assert [dict(vars(sprite)) for sprite in sprites] == states_the_callback_left
-        assert [sprite.groups() for sprite in sprites] == [[], [], []]
+            assert [dict(vars(sprite)) for sprite in sprites] == states_the_callback_left
+            assert [sprite.groups() for sprite in sprites] == [[], [], []]
 
     def test_value_setter_writes_text_in_the_owners_format(self):
         """Setting the value shows it in hex on the hex tab and ends text editing."""
@@ -4686,22 +5249,23 @@ class TestSliderSpriteOnTheRealDisplay:
 
         assert slider.text_sprite.text == '171'
 
+    @pytest.mark.draws_frames
     def test_enter_commits_the_typed_text_and_calls_on_change(self):
         """Typing digits then Enter sets the value and calls on_change once."""
         owner = _SliderOwner()
-        slider = self._slider(owner=owner)
-        slider.text_sprite.on_left_mouse_button_down_event(
-            MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=slider.text_sprite.rect.center, button=1),
-        )
+        with running_widgets() as stage:
+            slider = stage.place(self._slider(owner=owner, groups=stage.groups))
+            stage.mouse_down(slider.text_sprite.rect.center)
+            stage.mouse_up(slider.text_sprite.rect.center)
+            assert slider.text_sprite.is_active is True
 
-        for character in '42':
-            slider.text_sprite.on_key_down_event(_key_event(key=ord(character), unicode=character))
-        slider.text_sprite.on_key_down_event(_key_event(key=pygame.K_RETURN, unicode='\r'))
+            stage.type_text('42')
+            stage.type_key(pygame.K_RETURN, unicode='\r')
 
-        assert slider.value == 42
-        assert slider.original_value == 42
-        assert slider.text_sprite.is_active is False
-        assert owner.changes == [('R', 42)]
+            assert slider.value == 42
+            assert slider.original_value == 42
+            assert slider.text_sprite.is_active is False
+            assert owner.changes == [('R', 42)]
 
     def test_invalid_text_is_restored_without_calling_on_change(self):
         """Out-of-range text restores the original value and calls nothing."""
@@ -4729,26 +5293,58 @@ class TestSliderSpriteOnTheRealDisplay:
 
         assert slider.value == 9
 
+    @pytest.mark.draws_frames
+    @pytest.mark.xfail(
+        strict=True,
+        raises=AssertionError,
+        reason=(
+            'a bug: a slider dragged past its end gets no motion once the pointer leaves it (the '
+            'mouse manager hands a motion only to the sprite under the pointer), so its value '
+            'stops short of 0 or 255'
+        ),
+    )
     def test_click_and_drag_set_the_value_and_call_on_change(self):
-        """A click at the right end gives 255, a drag to the left end gives 0."""
+        """A click at the right end gives 255, a drag past the left end gives 0."""
         owner = _SliderOwner()
-        slider = self._slider(owner=owner)
+        with running_widgets() as stage:
+            slider = stage.place(self._slider(owner=owner, groups=stage.groups))
+            right_end = (slider.rect.right - 1, 24)
 
-        slider.on_left_mouse_button_down_event(
-            MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(slider.rect.right - 1, 24), button=1),
-        )
-        slider.on_mouse_motion_event(MouseMotionEvent(pygame.MOUSEMOTION, pos=(0, 24)))
-        slider.on_left_mouse_button_up_event(
-            MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(0, 24), button=1),
-        )
-        slider.on_mouse_motion_event(MouseMotionEvent(pygame.MOUSEMOTION, pos=(200, 24)))
+            stage.move_mouse(right_end)
+            stage.mouse_down(right_end)
+            # Left of the slider, which starts at x=10: the drag holds it at 0
+            stage.move_mouse((0, 24), buttons=(1, 0, 0))
+            stage.mouse_up((0, 24))
+            stage.move_mouse((200, 24))
 
-        assert owner.changes == [('R', 255), ('R', 0)]
-        assert slider.value == 0
-        assert slider.slider_knob.rect.x == slider.min_x
+            assert owner.changes == [('R', 255), ('R', 0)]
+            assert slider.value == 0
+            assert slider.slider_knob.rect.x == slider.min_x
+
+    @pytest.mark.draws_frames
+    def test_click_and_drag_to_the_left_end_set_the_value_and_call_on_change(self):
+        """A click at the right end gives 255, a drag to the slider's left end gives 0."""
+        owner = _SliderOwner()
+        with running_widgets() as stage:
+            slider = stage.place(self._slider(owner=owner, groups=stage.groups))
+            right_end = (slider.rect.right - 1, 24)
+
+            stage.move_mouse(right_end)
+            stage.mouse_down(right_end)
+            stage.move_mouse((slider.min_x, 24), buttons=(1, 0, 0))
+            stage.mouse_up((slider.min_x, 24))
+            stage.move_mouse((200, 24))
+
+            assert owner.changes == [('R', 255), ('R', 0)]
+            assert slider.value == 0
+            assert slider.slider_knob.rect.x == slider.min_x
 
     def test_click_off_the_slider_changes_nothing(self):
-        """A click outside the slider's rect leaves its value and sends no event."""
+        """A click outside the slider's rect leaves its value and sends no event.
+
+        Called by hand: the engine never hands a press to a sprite it is not over (the scene
+        finds the sprites under it). The handler's own bounds check.
+        """
         owner = _SliderOwner()
         slider = self._slider(owner=owner)
 
@@ -4781,17 +5377,21 @@ class TestSliderSpriteOnTheRealDisplay:
 class TestColorWellSpriteOnTheRealDisplay:
     """ColorWellSprite with real surfaces (no pygame mocks)."""
 
-    def test_click_changes_nothing(self):
+    @pytest.mark.draws_frames
+    def test_click_changes_nothing(self, mocker):
         """The color well only shows the color; a click leaves it as it was."""
-        color_well = ColorWellSprite(x=10, y=20, width=50, height=30, name='Well')
-        color_well.active_color = (1, 2, 3, 4)
+        with running_widgets() as stage:
+            color_well = stage.place(
+                ColorWellSprite(x=10, y=20, width=50, height=30, name='Well', groups=stage.groups)
+            )
+            color_well.active_color = (1, 2, 3, 4)
+            pressed = mocker.spy(color_well, 'on_left_mouse_button_down_event')
 
-        color_well.on_left_mouse_button_down_event(
-            MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(35, 35), button=1),
-        )
+            stage.click((35, 35))
 
-        assert color_well.active_color == (1, 2, 3, 4)
-        assert color_well.callbacks == {}
+            assert pressed.call_count == 1
+            assert color_well.active_color == (1, 2, 3, 4)
+            assert color_well.callbacks == {}
 
     def test_update_draws_the_color_inside_a_border(self):
         """The well draws its color inside a one-pixel border."""
@@ -4861,14 +5461,6 @@ def _move_down(widget):
     widget.y = 50
 
 
-def _press(widget):
-    widget.on_left_mouse_button_down_event(_mouse_event(pygame.MOUSEBUTTONDOWN, (15, 25)))
-
-
-def _release(widget):
-    widget.on_left_mouse_button_up_event(_mouse_event(pygame.MOUSEBUTTONUP, (15, 25)))
-
-
 def _recolor(widget):
     widget.active_color = (10, 200, 30)
 
@@ -4878,23 +5470,9 @@ def _recolor(widget):
     [
         (_button, _move_right),
         (_button, _move_down),
-        (_button, _press),
-        (_button, _release),
-        (_checkbox, _release),
         (_color_well, _recolor),
-        (_text_box_sprite, _press),
-        (_text_box_sprite, _release),
     ],
-    ids=[
-        'button x',
-        'button y',
-        'button press',
-        'button release',
-        'checkbox toggle',
-        'color well color',
-        'text box press',
-        'text box release',
-    ],
+    ids=['button x', 'button y', 'color well color'],
 )
 def test_a_pinned_widget_stays_pinned(make_widget, change):
     """A widget a game pins at dirty 2 is still at 2 after the change; a clean one is marked 1.
@@ -4911,6 +5489,64 @@ def test_a_pinned_widget_stays_pinned(make_widget, change):
 
     assert pinned.dirty == 2
     assert clean.dirty == 1
+
+
+def _stage_checkbox(stage):
+    """Make the 20 by 20 checkbox at (10, 20) on a running stage.
+
+    Returns:
+        CheckboxSprite: The checkbox.
+    """
+    return CheckboxSprite(x=10, y=20, width=20, height=20, name='TestCheckbox', groups=stage.groups)
+
+
+@pytest.mark.draws_frames
+@pytest.mark.parametrize('pinned', [True, False], ids=['pinned', 'clean'])
+@pytest.mark.parametrize(
+    ('make_widget', 'released'),
+    [
+        (_stage_button, False),
+        (_stage_button, True),
+        (_stage_checkbox, True),
+        (_stage_text_box_sprite, False),
+        (_stage_text_box_sprite, True),
+    ],
+    ids=['button press', 'button release', 'checkbox toggle', 'text box press', 'text box release'],
+)
+def test_a_pinned_widget_pressed_on_the_stage_stays_pinned(make_widget, released, pinned):
+    """A press or release keeps a widget a game pins at dirty 2 at 2; a clean one is redrawn.
+
+    bugs/2026-11-24-pinned-sprites-stop-redrawing-after-a-frame-change.md
+    """
+    with running_widgets() as stage:
+        widget = stage.place(make_widget(stage))
+        point = _inside(widget)
+        if released:
+            stage.mouse_down(point)
+        stage.settle()
+        if pinned:
+            widget.dirty = 2
+        # Drawn over by a widget marked to redraw; kept by one left unmarked
+        _fill_the_screen_under(widget)
+
+        if released:
+            stage.mouse_up(point)
+        else:
+            stage.mouse_down(point)
+
+        if pinned:
+            assert widget.dirty == 2
+        else:
+            assert widget.dirty == 0
+            assert stage.screen_rgb(point) != PLACEHOLDER_FILL
+        if not released:
+            stage.mouse_up(point)
+
+
+def _fill_the_screen_under(widget):
+    """Paint the screen under a widget with the placeholder fill, so a redraw of it shows."""
+    screen = required(pygame.display.get_surface(), what='the display surface')
+    screen.fill(PLACEHOLDER_FILL, widget.rect)
 
 
 @pytest.mark.usefixtures('widgets_let_go_of_the_focus')
@@ -5081,7 +5717,11 @@ class TestTextLineAsksTheShapingHelperFirst:
 
 
 class _SceneHandingOverTheWheel(Scene):
-    """A game scene that hands the wheel to the sprites: ``Scene`` hands over the rest itself."""
+    """A game scene that hands the wheel to the sprites: ``Scene`` hands over the rest itself.
+
+    Its handlers call the sprites' handlers as a game's scene does: the engine delivers the wheel
+    to the scene, and the scene hands it on. Game code, not a test standing in for a press.
+    """
 
     NAME = 'HandingOverTheWheel'
     VERSION = '1.0'

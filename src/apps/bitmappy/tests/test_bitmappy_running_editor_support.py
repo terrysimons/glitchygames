@@ -1,10 +1,10 @@
 """The running editor's own checks: posted input is delivered, and the frame leaves no watcher.
 
-``RunningEditor.run_frame`` (running_editor_support.py) fails a frame whose posted input the
-engine did not deliver, but for the release of a wheel notch the editor pressed and the discards
-a caller declares. These tests hold that check to its contract: the matching of posted events to
-delivered ones (``undelivered_events``), what it accepts and refuses on the real editor, and that
-the watchers it sets on the engine are gone after every frame.
+``RunningEditor.run_frame`` (``RunningGame``'s, tests/running_game_support.py) fails a frame
+whose posted input the engine did not deliver, but for the release of a wheel notch the editor
+pressed and the discards a caller declares. These tests hold that check to its contract: the
+matching of posted events to delivered ones (``undelivered_events``), what it accepts and refuses
+on the real editor, and that the watchers it sets on the engine are gone after every frame.
 """
 
 from __future__ import annotations
@@ -14,10 +14,13 @@ from typing import TYPE_CHECKING
 import pygame
 import pytest
 from src.apps.bitmappy.tests.running_editor_support import (
-    ExpectedDiscards,
     RunningEditor,
-    UndeliveredInputError,
     running_editor_with_posted_input,
+)
+
+from tests.running_game_support import (
+    ExpectedDiscards,
+    UndeliveredInputError,
     undelivered_events,
 )
 
