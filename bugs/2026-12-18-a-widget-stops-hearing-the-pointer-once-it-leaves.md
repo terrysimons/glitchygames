@@ -8,12 +8,14 @@
   - A `MultiLineTextBox`'s scrollbar thumb dragged out of the box stops where the pointer left the
     box.
   - A `MultiLineTextBox` stays drawn hovered after the pointer leaves it.
-- **Status**: Open. Triaged 2026-12-18; no product fix until the owner chooses one.
+- **Status**: Fixed 2026-12-18, the owner's option 1 plus one drag rule for every button (below,
+  **Solution**). Triaged the same day.
 - **Priority**: Medium. Every game outside Bitmappy that uses a slider or a scrolling text box shows
   it. Bitmappy does not: its editor scene hands every motion and drag to every visible sprite
   itself.
 - **Reproduction**: real input through the engine's input path (`post_input_event`, then a running
-  frame). Each test is a strict xfail on the bug, with a passing control beside it where one fits:
+  frame). Each test was a strict xfail on the bug (each failed before the fix with the assertion
+  quoted), with a passing control beside it where one fits; all pass now:
   - Slider: `test_click_and_drag_set_the_value_and_call_on_change` in `tests/ui/test_widgets.py`
     (pressed at the right end and dragged to x=0: the value stays 255, expected 0). The control is
     `test_click_and_drag_to_the_left_end_set_the_value_and_call_on_change`, which drags to the
@@ -23,9 +25,11 @@
     20 pixels above the box, `scroll_offset` stays 38, expected 0. Dragged to the box's top row
     (the control), it reaches 0.
   - Engine level: `TestADragFollowsItsPress` in `tests/scenes/test_scene_mouse_events.py`. The
-    sprite that took a left press gets `[]` for both its left drags and its left drops when the
-    drag and the release are beside it, expected `[(400, 300)]`. Over itself (the control), it gets
-    both.
+    sprite that took a left press got `[]` for both its left drags and its left drops when the
+    drag and the release were beside it, expected `[(400, 300)]`. Over itself (the control), it got
+    both. With the fix it covers buttons 1 to 3 and the generic handlers, and a sprite under the
+    drag that did not get the press: run on the Scene from before the fix, the three "over another
+    sprite" cases failed and the three "over the sprite" ones passed.
 - **Evidence**: the triage traced every sprite handler the mouse manager called
   (`call_sprite_handler`), and every `Scene.on_left_mouse_drag_event` with the sprites under the
   pointer. The probe was temporary and was not kept.
@@ -73,17 +77,20 @@
     motions it will never get.
 - **Sweep**: every `on_mouse_motion_event`, `on_*_drag_event`, `on_*_drop_event` and
   `on_mouse_exit_event` in `src/`, and every drag or hover flag set to True.
-  - Uncovered, broken on a plain Scene:
-    - `SliderSprite.dragging` (`sliders.py:455`, :467): xfail in `test_widgets.py`.
-    - `Scrollbar.is_dragging` (`text_widgets.py:740`, through the box's motion at :2025): xfail in
+  - Broken on a plain Scene, all fixed now:
+    (The line numbers are as triaged, before the fix.)
+    - `SliderSprite.dragging` (`sliders.py:455`, :467): `test_widgets.py`, and the invariant.
+    - `Scrollbar.is_dragging` (`text_widgets.py:740`, through the box's motion at :2025):
       `test_multiline_textbox.py`.
-    - `MultiLineTextBox.is_hovered` (`text_widgets.py:2042`): xfail in `test_widgets.py`.
+    - `MultiLineTextBox.is_hovered` (`text_widgets.py:2042`): `test_widgets.py`, and the
+      invariant.
     - `Scrollbar.is_hovering` (`text_widgets.py:792`) is the thumb's hover color, set by the same
-      motion. It stays lit when the pointer leaves the box from over the thumb. Same cause as
-      the box's hover; not separately tested.
-    - `Scene`'s drops (`scene.py:5272-5390`) go to the sprites under the release. No shipped
-      sprite acts on a drop (`BitmappySprite` and `MenuBar`/`MenuItem` only log), so nothing shows
-      it today: property (a) at the engine level, xfail in `test_scene_mouse_events.py`.
+      motion. It stayed lit when the pointer left the box from over the thumb. It has the same
+      cause as the box's hover, and the invariant now checks it.
+    - `Scene`'s drops (`scene.py:5272-5390`) went to the sprites under the release. No shipped
+      sprite acts on a drop (`BitmappySprite` and `MenuBar`/`MenuItem` only log), so nothing
+      showed it: property (a) at the engine level, in `test_scene_mouse_events.py` and the
+      invariant.
   - Covered by the owner scene:
     - Bitmappy's editor hands every motion and every generic drag to every visible sprite
       (`src/apps/bitmappy/src/bitmappy/editor.py:854`, `:867`). It lets go of its sliders on any
@@ -101,25 +108,71 @@
       item 2).
     - Zombies and Drawing Fire ignore the mouse at scene level; `InputBox` motion is a no-op
       (`text_widgets.py:422`).
-- **Invariant to add with the fix**: extend `TestEveryPressGetsItsReleaseOnce` in
-  `tests/ui/test_widgets.py`. Over seeded random presses, moves (on and off the widgets) and
-  releases, each press's sprites get every drag motion of its button exactly once, wherever it
-  is, and its drop. No widget's value differs from what the last drag position, clamped, gives.
-  Once the pointer is over none of them, no widget is drawn hovered.
-- **Options** (the owner's choice; nothing fixed):
-  1. Recommended: capture drags and drops at the engine, and make the text box's hover follow
-     unfocus.
-     - Engine: while a button is held, its drag and drop go to the sprites its press was handed
-       to (the record `Scene.hand_press_to_sprites` already keeps).
-     - Widgets: the slider and the scrollbar follow `on_left_mouse_drag_event` rather than
-       motion.
-     - `MultiLineTextBox` (and the scrollbar's thumb hover) clears its hover in
-       `on_mouse_unfocus_event`.
-     - Bitmappy's broadcast stays, or is dropped later as a cleanup.
-  2. Also hand the motion itself to the captured sprites. This is what desktop toolkits do: the
-     window holding the capture gets all mouse motion. The widgets would need no change. But
-     Bitmappy's broadcast would then give its sliders each motion twice (two `on_change` calls
-     per motion) unless it skipped captured sprites.
-  3. Do as Bitmappy does: the base Scene hands every motion to every sprite. Every widget must
-     then test bounds itself, which is the very gap the text box's hover fell into. It also costs
-     O(sprites) per motion. Not recommended.
+- **Invariant**: added with the fix (below, **Tests**).
+- **Options** (as triaged): 1, capture drags and drops at the engine and end the text box's
+  hover at its unfocus; 2, also hand the motion itself to the captured sprites (Bitmappy's motion
+  broadcast would then give a dragged slider each motion twice); 3, hand every motion to every
+  sprite, as Bitmappy does (every widget testing its own bounds, at a cost per sprite). The owner
+  chose 1 (2026-12-18), adding that every button's drags follow the same rule.
+- **Why the left drag went to the topmost sprite only**: `git log -S` traces it to
+  "Event/UI/Engine refactor" (2021-12-21, before the package was renamed). It replaced a loop over
+  every sprite under the pointer with `collided_sprites[-1]` for the left drag only, and left the
+  old loop as a comment. The middle, right and generic drags kept the loop. No commit message,
+  comment or test gave a reason. "GG-33: Make event handlers abstract interfaces" (#47,
+  2024-03-16) deleted the commented-out loop. The one test of the rule,
+  `test_delegates_to_top_sprite_only`, pinned the behavior without a reason.
+- **Solution**:
+  - `Scene` (mouse paths only):
+    - `sprites_holding_the_press` hands every drag (the generic one and each button's) to the
+      sprites the press of the drag's button was given (`_sprites_given_press`, the record the
+      release uses), wherever the pointer is. A sprite removed since gets none; a hidden one
+      still does.
+    - The mouse manager drops after the release, and after the press is forgotten. So
+      `hand_release_to_pressed_sprites` now also notes where each release went, with the release
+      itself (`_sprites_given_release`). `sprites_given_the_release` hands that same release's
+      drop there, once.
+    - A drag or a drop with no press or release noted goes to the sprites under the pointer, as
+      before. That case is a scene override that hands out presses itself, a hand call, or a drag
+      of a press that never reached the scene.
+    - The drag and drop handlers now take a `MouseButtonEvent` trigger, as the interface
+      declares (they took `object`).
+  - `SliderSprite` follows `on_mouse_drag_event` of its left press, not motion.
+    `MultiLineTextBox` moves its scrollbar's thumb in `on_mouse_drag_event` (left press only).
+    While the thumb is dragged, its motion handler does nothing more.
+    - Why the generic drag and not `on_left_mouse_drag_event`, as the owner's brief said:
+      Bitmappy's editor overrides `on_left_mouse_drag_event` and hands it only to the sprites
+      under the pointer (`editor.py:768`). It hands every generic drag to every visible sprite
+      (`:854`).
+    - Tried first with the left drag: Bitmappy's sliders dragged past their end stopped short
+      (`test_a_slider_dragged_past_its_left_end_reaches_zero`: `assert 130 == 0`).
+    - With the generic drag, Bitmappy stays unchanged, and each motion reaches a dragged slider
+      once in either kind of scene.
+  - `MultiLineTextBox.on_mouse_unfocus_event` ends the box's hover and the thumb's hover. It
+    redraws through `mark_dirty_for_redraw`, so a box pinned at dirty 2 by a thumb drag stays
+    pinned.
+  - Docs: docs/architecture/event_system.md, the pointer-capture list. plans/future-work.md: the
+    item is struck, and a cleanup candidate is added (Bitmappy's broadcasts could go now).
+- **Tests**:
+  - The four reproductions above now pass.
+  - The invariant, `TestEveryPressGetsItsReleaseOnce` in `tests/ui/test_widgets.py`, now also
+    counts drags and drops, over seeded random presses, moves and releases of buttons 1 to 3:
+    - Each move hands each held button's press sprites one generic drag and one of the button's
+      own, and no other sprite any.
+    - A release after a drag hands its press's sprites one generic drop and one of its own.
+    - After every step, the slider's value is what its left press and the latest left drag
+      give, held to its ends.
+    - Once the pointer is over no widget, neither the box nor its thumb is drawn hovered.
+  - Three planted defects each failed the invariant's ten fixed seeds:
+    - The Scene from before the fix: 10 of 10, on handler counts and slider values.
+    - The slider from before the fix: 2 of 10, `assert 130 == 255` and `assert 0 == 101`.
+    - No hover end at unfocus: 10 of 10, `assert True is False`.
+  - Bitmappy's `test_a_slider_dragged_past_its_left_end_reaches_zero` covers its sliders (above).
+- **Existing tests whose expectations changed** (the owner's rule for every button):
+  - `test_delegates_to_top_sprite_only` in `tests/scenes/test_scene_mouse_events.py` is renamed
+    `test_delegates_to_every_sprite_under_the_pointer`. The sprite below now gets the left drag
+    too.
+  - `test_a_ghost_over_a_sprite_takes_nothing_from_it`: only its docstring changed.
+- **Existing tests moved from motion to drag** (same expectations, same number of hand calls):
+  - `test_slider_mouse_drag_handling` in `tests/ui/test_ui_sliders.py`.
+  - `test_the_scrollbar_leaves_the_view_where_it_was_put[a drag of the thumb]` in
+    `tests/ui/test_multiline_textbox.py`.

@@ -207,7 +207,12 @@ class TestSliderSpriteFunctionality:
         assert slider.value == 0
 
     def test_slider_mouse_drag_handling(self):
-        """Test SliderSprite mouse drag handling."""
+        """A drag of the left press that began on the slider sets its value.
+
+        Through the generic drag handler, which the scene hands the drag to wherever the pointer
+        is (bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md); the slider
+        followed the motion before.
+        """
         # Arrange
 
         slider = SliderSprite(
@@ -224,7 +229,7 @@ class TestSliderSpriteFunctionality:
         event = _mouse_event((TEST_X_POS + 150, TEST_Y_POS + 10))  # Drag to 75% position
 
         # Act
-        slider.on_mouse_motion_event(event)
+        slider.on_mouse_drag_event(event, _mouse_event((TEST_X_POS + 10, TEST_Y_POS + 10)))
 
         # Assert - the knob's 150 px of its 195 px travel is about 75% of the maximum
         assert slider.value == 150 * TEST_MAX_VALUE // (slider.max_x - slider.min_x)

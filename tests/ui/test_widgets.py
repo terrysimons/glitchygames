@@ -4906,9 +4906,9 @@ class TestMultiLineTextBoxHoverExit:
 
         Called by hand: the engine never hands a sprite a motion outside it (the mouse manager
         sends the motion to the sprite under the pointer), so this branch is reached only from
-        an owner. The handler's own contract; the pointer leaving the box on a running stage is
-        ``test_the_pointer_leaving_the_box_clears_its_hover``, which shows the box stays drawn
-        hovered.
+        an owner that hands every motion to every sprite (Bitmappy's editor). The handler's own
+        contract; the pointer leaving the box on a running stage is
+        ``test_the_pointer_leaving_the_box_clears_its_hover``.
         """
         textbox = _small_multiline_text_box(text='')
         textbox.is_hovered = True
@@ -4921,15 +4921,13 @@ class TestMultiLineTextBoxMouseWheel:
     """Test MultiLineTextBox mouse wheel scrolling."""
 
     @pytest.mark.draws_frames
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            'a bug: the box clears its hover only on a motion outside itself, which the engine '
-            'never hands it, so it stays drawn hovered after the pointer leaves'
-        ),
-    )
     def test_the_pointer_leaving_the_box_clears_its_hover(self):
-        """The pointer moved over the box and away again: the box is drawn as not hovered."""
+        """The pointer moved over the box and away again: the box is drawn as not hovered.
+
+        It stayed hovered: it cleared its hover only on a motion outside itself, which the engine
+        never hands it. It now clears it when the mouse manager unfocuses it
+        (bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md).
+        """
         with running_widgets() as stage:
             textbox = stage.place(_stage_small_text_box(stage, text='Hello'))
             stage.move_mouse((TEST_X + 50, TEST_Y + 30))
@@ -5294,17 +5292,14 @@ class TestSliderSpriteOnTheRealDisplay:
         assert slider.value == 9
 
     @pytest.mark.draws_frames
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason=(
-            'a bug: a slider dragged past its end gets no motion once the pointer leaves it (the '
-            'mouse manager hands a motion only to the sprite under the pointer), so its value '
-            'stops short of 0 or 255'
-        ),
-    )
     def test_click_and_drag_set_the_value_and_call_on_change(self):
-        """A click at the right end gives 255, a drag past the left end gives 0."""
+        """A click at the right end gives 255, a drag past the left end gives 0.
+
+        The drag stopped short of 0 once the pointer left the slider: the slider followed the
+        motion, which only the sprite under the pointer gets. It now follows the drag, which the
+        scene hands to it wherever the pointer is
+        (bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md).
+        """
         owner = _SliderOwner()
         with running_widgets() as stage:
             slider = stage.place(self._slider(owner=owner, groups=stage.groups))
@@ -5936,6 +5931,17 @@ RELEASE_HANDLERS = {
     2: 'on_middle_mouse_button_up_event',
     3: 'on_right_mouse_button_up_event',
 }
+# Each mouse button with its own drag and drop handlers' names
+DRAG_HANDLERS = {
+    1: 'on_left_mouse_drag_event',
+    2: 'on_middle_mouse_drag_event',
+    3: 'on_right_mouse_drag_event',
+}
+DROP_HANDLERS = {
+    1: 'on_left_mouse_drop_event',
+    2: 'on_middle_mouse_drop_event',
+    3: 'on_right_mouse_drop_event',
+}
 POINTER_CAPTURE_STEPS = 60
 
 
@@ -5958,6 +5964,14 @@ def _run_the_pointer_capture_invariant(*, seed, mocker):
     handler and the generic one, and no other sprite gets one; once every button is up, no widget
     is dragging or drawn pressed. A click is a left press and its release both over a widget: the
     button reports each, and the checkbox ticks or unticks on each, and on nothing else.
+
+    Drags and drops are captured too
+    (bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md): each move with
+    buttons held hands each held button's press sprites one generic drag and one of the button's
+    own, wherever the pointer is, and no other sprite any; a release after a drag hands its
+    press's sprites one generic drop and one of the button's own. The slider's value is always
+    what its left press and the last left drag since, held to its ends, give. Once the pointer
+    is over no widget, none is drawn hovered.
     """
     generator = random.Random(seed)
     with golden_game(scene_class=WidgetsGame, random_seed=1) as manager:
@@ -5965,7 +5979,14 @@ def _run_the_pointer_capture_invariant(*, seed, mocker):
         assert isinstance(scene, WidgetsGame)
         manager.run_frame()
         places = _places_over_the_widgets(scene)
-        handler_names = [*RELEASE_HANDLERS.values(), 'on_mouse_button_up_event']
+        handler_names = [
+            *RELEASE_HANDLERS.values(),
+            'on_mouse_button_up_event',
+            *DRAG_HANDLERS.values(),
+            'on_mouse_drag_event',
+            *DROP_HANDLERS.values(),
+            'on_mouse_drop_event',
+        ]
         spies = {
             (sprite, name): mocker.spy(sprite, name)
             for sprite in scene.all_sprites.sprites()
@@ -5979,18 +6000,22 @@ def _run_the_pointer_capture_invariant(*, seed, mocker):
             if action == 'press' and len(held) < len(RELEASE_HANDLERS):
                 button = generator.choice([b for b in RELEASE_HANDLERS if b not in held])
                 held[button] = (scene.sprites_at_position(pos=place), place)
+                expected.count_press(button=button, pressed_at=place)
                 press(manager, place, button=button)
             elif action == 'release' and held:
                 button = generator.choice(sorted(held))
                 expected.count_release(button=button, pressed=held.pop(button), let_go_at=place)
                 release(manager, place, button=button)
             else:
+                expected.count_move(held=held, moved_to=place)
                 buttons_held = tuple(int(b in held) for b in RELEASE_HANDLERS)
                 move(manager, place, buttons_held=buttons_held)
+            assert scene.slider.value == expected.slider_value
         for button in sorted(held):
             place = generator.choice(places)
             expected.count_release(button=button, pressed=held.pop(button), let_go_at=place)
             release(manager, place, button=button)
+        move(manager, EMPTY_PLACE)
         manager.run_frame()
 
         received = {key: spy.call_count for key, spy in spies.items()}
@@ -5998,24 +6023,61 @@ def _run_the_pointer_capture_invariant(*, seed, mocker):
         assert scene.widgets_held() == []
         assert len(scene.clicks) == expected.clicks['button']
         assert scene.checkbox.checked is (expected.clicks['checkbox'] % 2 == 1)
+        assert scene.slider.value == expected.slider_value
+        assert scene.notes.is_hovered is False
+        assert scene.notes.scrollbar.is_hovering is False
 
 
 class _ExpectedReleases:
-    """What the invariant's releases should reach: each handler's calls, and the clicks."""
+    """What the invariant's input should reach: each handler's calls, the clicks, the slider."""
 
     def __init__(self, *, scene, handler_calls):
         self.scene = scene
         self.handler_calls = handler_calls
         self.clicks = {'button': 0, 'checkbox': 0}
+        self.slider_value = scene.slider.value
+        self.slider_dragging = False
+        # A drop ends a drag: the mouse manager drops at the next release after any held move
+        self.dragging = False
+
+    def _slider_value_at(self, x):
+        """Return the slider's value for a pointer at x: proportional, held to its ends."""
+        slider = self.scene.slider
+        x = max(slider.min_x, min(x, slider.max_x))
+        return (x - slider.min_x) * 255 // (slider.max_x - slider.min_x)
+
+    def count_press(self, *, button, pressed_at):
+        """Count a press: a left one on the slider sets its value and starts its drag."""
+        if button == pygame.BUTTON_LEFT and self.scene.slider.rect.collidepoint(pressed_at):
+            self.slider_dragging = True
+            self.slider_value = self._slider_value_at(pressed_at[0])
+
+    def count_move(self, *, held, moved_to):
+        """Count a move: each held button's press sprites get a drag of it, wherever it is."""
+        for button, (sprites_pressed, _pressed_at) in held.items():
+            self.dragging = True
+            for sprite in sprites_pressed:
+                self.handler_calls[sprite, DRAG_HANDLERS[button]] += 1
+                self.handler_calls[sprite, 'on_mouse_drag_event'] += 1
+            if button == pygame.BUTTON_LEFT and self.slider_dragging:
+                self.slider_value = self._slider_value_at(moved_to[0])
 
     def count_release(self, *, button, pressed, let_go_at):
-        """Count a release: its press's sprites get it, and it is a click if both are over one."""
+        """Count a release: its press's sprites get it, and it is a click if both are over one.
+
+        After a drag, they get the drop too.
+        """
         sprites_pressed, pressed_at = pressed
         for sprite in sprites_pressed:
             self.handler_calls[sprite, RELEASE_HANDLERS[button]] += 1
             self.handler_calls[sprite, 'on_mouse_button_up_event'] += 1
+            if self.dragging:
+                self.handler_calls[sprite, DROP_HANDLERS[button]] += 1
+                self.handler_calls[sprite, 'on_mouse_drop_event'] += 1
+        self.dragging = False
         if button != pygame.BUTTON_LEFT:
             return
+        self.slider_dragging = False
         for name in self.clicks:
             widget = getattr(self.scene, name)
             if widget.rect.collidepoint(pressed_at) and widget.rect.collidepoint(let_go_at):
@@ -6027,7 +6089,8 @@ class _ExpectedReleases:
 class TestEveryPressGetsItsReleaseOnce:
     """Over seeded random presses, moves and releases of buttons 1 to 3, capture holds.
 
-    bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md.
+    bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md (releases) and
+    bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md (drags, drops, hover).
     """
 
     @pytest.mark.parametrize(

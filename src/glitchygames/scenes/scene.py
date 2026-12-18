@@ -4215,6 +4215,11 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         # release handler paired with the press handler they got; the release goes to them, as
         # hand_press_to_sprites and hand_release_to_pressed_sprites say
         self._sprites_given_press: dict[tuple[int, str], list[Any]] = {}
+        # Where each release went, with the release, by its button and handler: the drop that
+        # ends a drag comes after it and goes there too (sprites_given_the_release)
+        self._sprites_given_release: dict[
+            tuple[int, str], tuple[events.MouseButtonEvent, list[Any]]
+        ] = {}
         # Mouse buttons whose press reached this scene and are not yet released
         # (record_mouse_press), as _keys_pressed_in_scene notes keys
         self._mouse_buttons_pressed_in_scene: set[int] = set()
@@ -4703,15 +4708,72 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         if event is self._kept_event_being_delivered:
             # A release kept while a takeover was up reaches no sprite: where the pointer was
             # belonged to the takeover's screen (the owner, 2026-12-13). Its capture ends unused
+            self._sprites_given_release[event.button, release_handler] = (event, [])
             return []
         if noted is None:
             noted = self._sprites_for_unnoted_release(event=event)
         self._release_handed_out = (event, noted)
+        # The drop that ends a drag comes after the release: it goes where the release went
+        self._sprites_given_release[event.button, release_handler] = (event, noted)
         for sprite in noted:
             # Asked as each is reached: an earlier one's release may have removed it
             if sprite in self.all_sprites and hasattr(sprite, release_handler):
                 getattr(sprite, release_handler)(event)
         return noted
+
+    def sprites_holding_the_press(
+        self: Self, *, button: int, release_handler: str, pos: tuple[int, int]
+    ) -> list[Any]:
+        """Return the sprites a drag of a held button goes to: those its press was handed to.
+
+        Pointer capture for drags, as for releases (``hand_press_to_sprites``;
+        bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md): wherever the
+        pointer is, so a slider dragged past its end, or a scrollbar thumb dragged out of its box,
+        follows it there. Every button and the generic drag follow this one rule.
+
+        A sprite removed since the press gets none; a hidden one still does. A drag of a press
+        noted for no sprites under this handler (a press the scene's own override handed out
+        without ``hand_press_to_sprites``, or one that never reached this scene) goes to the
+        sprites under the pointer, as every drag did before capture.
+
+        Args:
+            button: The held button (the drag's trigger's).
+            release_handler: The release handler of the press's family
+                (``on_left_mouse_button_up_event``, or ``on_mouse_button_up_event`` for the
+                generic press).
+            pos: Where the pointer is.
+
+        Returns:
+            The sprites, in the order the press noted them.
+
+        """
+        noted = self._sprites_given_press.get((button, release_handler))
+        if noted is None:
+            return self.sprites_at_position(pos=pos)
+        return [sprite for sprite in noted if sprite in self.all_sprites]
+
+    def sprites_given_the_release(
+        self: Self, *, event: events.MouseButtonEvent, release_handler: str
+    ) -> list[Any]:
+        """Return the sprites the drop that ends a drag goes to: those its release went to.
+
+        The mouse manager hands out the drop after the release (and after the press is forgotten),
+        so ``hand_release_to_pressed_sprites`` notes where each release went, with the release
+        itself, and the drop of that same release goes there, once. A drop of a release this
+        scene did not hand out goes to the sprites under it, as every drop did before capture.
+
+        Args:
+            event: The drop (the release that ends the drag).
+            release_handler: The release handler of the drop's family.
+
+        Returns:
+            The sprites still in ``all_sprites``.
+
+        """
+        given = self._sprites_given_release.pop((event.button, release_handler), None)
+        if given is None or given[0] is not event:
+            return self.sprites_at_position(pos=event.pos)
+        return [sprite for sprite in given[1] if sprite in self.all_sprites]
 
     def _sprites_for_unnoted_release(self: Self, *, event: events.MouseButtonEvent) -> list[Any]:
         """Return the sprites a release goes to when no press was noted for its handler.
@@ -4797,6 +4859,7 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         # Set anew, not cleared: a test double built without __init__ is left too
         self._mouse_buttons_pressed_in_scene = set()
         self._sprites_given_press = {}
+        self._sprites_given_release = {}
         self._release_handed_out = None
 
     def withholds_wheel_notch(self: Self, *, event: events.MouseButtonEvent) -> bool:
@@ -5239,161 +5302,163 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         )
 
     @override
-    def on_mouse_drag_event(self: Self, event: events.MouseMotionEvent, trigger: object) -> None:
-        """Handle mouse drag events.
+    def on_mouse_drag_event(
+        self: Self, event: events.MouseMotionEvent, trigger: events.MouseButtonEvent
+    ) -> None:
+        """Hand a drag to the sprites the press of its button was handed to.
+
+        Pointer capture (``sprites_holding_the_press``): wherever the pointer is, so a slider
+        dragged past its end follows it there.
 
         Args:
             event (MouseMotionEvent): The event to handle.
-            trigger (object): The event trigger.
+            trigger (MouseButtonEvent): The press the drag is of.
 
         """
         self.log.debug('%s: Mouse Drag Event: %s %s', type(self), event, trigger)
-        event_pos: tuple[int, int] = getattr(event, 'pos', (0, 0))
-        # Optimized: Skip expensive collision detection for drag events
-        # Most drag handling is done by specific sprite drag handlers
-        # (e.g., on_left_mouse_drag_event)
-        # Only do collision detection if specifically needed
-        collided_sprites = self.sprites_at_position(pos=event_pos)
-
-        # Diagnostics: log the top-most collided sprite and its active state during drag
-        if collided_sprites:
-            top_sprite = collided_sprites[-1]
-            self.log.debug(
-                'Top sprite @ DRAG: %s, active=%s, pos=%s',
-                type(top_sprite).__name__,
-                getattr(top_sprite, 'active', None),
-                event_pos,
-            )
-
-        for sprite in collided_sprites:
+        for sprite in self.sprites_holding_the_press(
+            button=trigger.button, release_handler='on_mouse_button_up_event', pos=event.pos
+        ):
             sprite.on_mouse_drag_event(event, trigger)
 
     @override
-    def on_mouse_drop_event(self: Self, event: events.MouseButtonEvent, trigger: object) -> None:
-        """Handle mouse drop events.
+    def on_mouse_drop_event(
+        self: Self, event: events.MouseButtonEvent, trigger: events.MouseButtonEvent
+    ) -> None:
+        """Hand a drop to the sprites its release was handed to.
+
+        Pointer capture (``sprites_given_the_release``): the sprites the drag's press went to,
+        wherever the pointer is.
 
         Args:
             event (MouseButtonEvent): The event to handle.
-            trigger (object): The event trigger.
+            trigger (MouseButtonEvent): The release (the mouse manager passes it as both).
 
         """
         self.log.debug('%s: Mouse Drop Event: %s %s', type(self), event, trigger)
-        event_pos: tuple[int, int] = getattr(event, 'pos', (0, 0))
-        collided_sprites = self.sprites_at_position(pos=event_pos)
-
-        for sprite in collided_sprites:
+        for sprite in self.sprites_given_the_release(
+            event=event, release_handler='on_mouse_button_up_event'
+        ):
             sprite.on_mouse_drop_event(event, trigger)
 
     @override
     def on_left_mouse_drag_event(
-        self: Self, event: events.MouseMotionEvent, trigger: object
+        self: Self, event: events.MouseMotionEvent, trigger: events.MouseButtonEvent
     ) -> None:
-        """Handle left mouse drag events.
+        """Hand a left drag to the sprites the press of its button was handed to.
+
+        Pointer capture (``sprites_holding_the_press``): wherever the pointer is, so a slider
+        dragged past its end follows it there.
 
         Args:
             event (MouseMotionEvent): The event to handle.
-            trigger (object): The event trigger.
+            trigger (MouseButtonEvent): The press the drag is of.
 
         """
         self.log.debug('%s: Left Mouse Drag Event: %s %s', type(self), event, trigger)
-        event_pos: tuple[int, int] = getattr(event, 'pos', (0, 0))
-        collided_sprites: list[Any] | None = self.sprites_at_position(pos=event_pos)
-
-        if collided_sprites:
-            collided_sprites[-1].on_left_mouse_drag_event(event, trigger)
+        for sprite in self.sprites_holding_the_press(
+            button=trigger.button, release_handler='on_left_mouse_button_up_event', pos=event.pos
+        ):
+            sprite.on_left_mouse_drag_event(event, trigger)
 
     @override
     def on_left_mouse_drop_event(
-        self: Self, event: events.MouseButtonEvent, trigger: object
+        self: Self, event: events.MouseButtonEvent, trigger: events.MouseButtonEvent
     ) -> None:
-        """Handle left mouse drop events.
+        """Hand a left drop to the sprites its release was handed to.
+
+        Pointer capture (``sprites_given_the_release``): the sprites the drag's press went to,
+        wherever the pointer is.
 
         Args:
             event (MouseButtonEvent): The event to handle.
-            trigger (object): The event trigger.
+            trigger (MouseButtonEvent): The release (the mouse manager passes it as both).
 
         """
         self.log.debug('%s: Left Mouse Drop Event: %s %s', type(self), event, trigger)
-        event_pos: tuple[int, int] = getattr(event, 'pos', (0, 0))
-        collided_sprites = self.sprites_at_position(pos=event_pos)
-
-        for sprite in collided_sprites:
+        for sprite in self.sprites_given_the_release(
+            event=event, release_handler='on_left_mouse_button_up_event'
+        ):
             sprite.on_left_mouse_drop_event(event, trigger)
 
     @override
     def on_middle_mouse_drag_event(
-        self: Self,
-        event: events.MouseMotionEvent,
-        trigger: object,
+        self: Self, event: events.MouseMotionEvent, trigger: events.MouseButtonEvent
     ) -> None:
-        """Handle middle mouse drag events.
+        """Hand a middle drag to the sprites the press of its button was handed to.
+
+        Pointer capture (``sprites_holding_the_press``): wherever the pointer is, so a slider
+        dragged past its end follows it there.
 
         Args:
             event (MouseMotionEvent): The event to handle.
-            trigger (object): The event trigger.
+            trigger (MouseButtonEvent): The press the drag is of.
 
         """
         self.log.debug('%s: Middle Mouse Drag Event: %s %s', type(self), event, trigger)
-        event_pos: tuple[int, int] = getattr(event, 'pos', (0, 0))
-        collided_sprites = self.sprites_at_position(pos=event_pos)
-
-        for sprite in collided_sprites:
+        for sprite in self.sprites_holding_the_press(
+            button=trigger.button, release_handler='on_middle_mouse_button_up_event', pos=event.pos
+        ):
             sprite.on_middle_mouse_drag_event(event, trigger)
 
     @override
     def on_middle_mouse_drop_event(
-        self: Self,
-        event: events.MouseButtonEvent,
-        trigger: object,
+        self: Self, event: events.MouseButtonEvent, trigger: events.MouseButtonEvent
     ) -> None:
-        """Handle middle mouse drop events.
+        """Hand a middle drop to the sprites its release was handed to.
+
+        Pointer capture (``sprites_given_the_release``): the sprites the drag's press went to,
+        wherever the pointer is.
 
         Args:
             event (MouseButtonEvent): The event to handle.
-            trigger (object): The event trigger.
+            trigger (MouseButtonEvent): The release (the mouse manager passes it as both).
 
         """
         self.log.debug('%s: Middle Mouse Drop Event: %s %s', type(self), event, trigger)
-        event_pos: tuple[int, int] = getattr(event, 'pos', (0, 0))
-        collided_sprites = self.sprites_at_position(pos=event_pos)
-
-        for sprite in collided_sprites:
+        for sprite in self.sprites_given_the_release(
+            event=event, release_handler='on_middle_mouse_button_up_event'
+        ):
             sprite.on_middle_mouse_drop_event(event, trigger)
 
     @override
     def on_right_mouse_drag_event(
-        self: Self, event: events.MouseMotionEvent, trigger: object
+        self: Self, event: events.MouseMotionEvent, trigger: events.MouseButtonEvent
     ) -> None:
-        """Handle right mouse drag events.
+        """Hand a right drag to the sprites the press of its button was handed to.
+
+        Pointer capture (``sprites_holding_the_press``): wherever the pointer is, so a slider
+        dragged past its end follows it there.
 
         Args:
             event (MouseMotionEvent): The event to handle.
-            trigger (object): The event trigger.
+            trigger (MouseButtonEvent): The press the drag is of.
 
         """
         self.log.debug('%s: Right Mouse Drag Event: %s %s', type(self), event, trigger)
-        event_pos: tuple[int, int] = getattr(event, 'pos', (0, 0))
-        collided_sprites = self.sprites_at_position(pos=event_pos)
-
-        for sprite in collided_sprites:
+        for sprite in self.sprites_holding_the_press(
+            button=trigger.button, release_handler='on_right_mouse_button_up_event', pos=event.pos
+        ):
             sprite.on_right_mouse_drag_event(event, trigger)
 
     @override
     def on_right_mouse_drop_event(
-        self: Self, event: events.MouseButtonEvent, trigger: object
+        self: Self, event: events.MouseButtonEvent, trigger: events.MouseButtonEvent
     ) -> None:
-        """Handle right mouse drop events.
+        """Hand a right drop to the sprites its release was handed to.
+
+        Pointer capture (``sprites_given_the_release``): the sprites the drag's press went to,
+        wherever the pointer is.
 
         Args:
             event (MouseButtonEvent): The event to handle.
-            trigger (object): The event trigger.
+            trigger (MouseButtonEvent): The release (the mouse manager passes it as both).
 
         """
         self.log.debug('%s: Right Mouse Drop Event: %s %s', type(self), event, trigger)
-        event_pos: tuple[int, int] = getattr(event, 'pos', (0, 0))
-        collided_sprites = self.sprites_at_position(pos=event_pos)
-
-        for sprite in collided_sprites:
+        for sprite in self.sprites_given_the_release(
+            event=event, release_handler='on_right_mouse_button_up_event'
+        ):
             sprite.on_right_mouse_drop_event(event, trigger)
 
     @override

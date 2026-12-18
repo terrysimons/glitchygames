@@ -951,9 +951,10 @@ manager sends every key press and release a second time as a chord), each with a
 hat events stay strict: a game that ignores those may have a real gap, so it says so with a
 no-op handler (Drawing Fire reads the mouse and the pad's axes from the input snapshot, and
 ignores their events that way, and Bitmappy's editor ignores the wheel). Every sprite has a silent
-handler for the whole mouse (`RootSprite`), so a widget never raises. `Scene` passes the presses,
-the drags and the drops on to the sprites under them. A release goes where its press went, as a
-desktop toolkit's pointer capture does (bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md):
+handler for the whole mouse (`RootSprite`), so a widget never raises. `Scene` passes the presses
+on to the sprites under them. A release, every drag and the drop go where the press went, as a
+desktop toolkit's pointer capture does (bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md,
+bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md):
 
 - **The sprites under a press get its release, wherever the pointer is then, once.** A slider let
   go of beside itself stops dragging, a text box's scrollbar stops following the pointer, and a
@@ -985,8 +986,21 @@ desktop toolkit's pointer capture does (bugs/2026-12-16-a-widget-pressed-and-let
 - **A scene left for good forgets its presses** (`Scene.forget_mouse_presses`, at its cleanup):
   the release goes to the next scene, and no widget stays held by the scene that is gone. One
   waiting behind a takeover keeps them: a button held through a pause screen is still its.
-- **Not captured:** motion and drags still go to the sprites under the pointer, and a drop to the
-  sprites under the release.
+- **The sprites under a press get every drag of its button, and the drop, wherever the pointer
+  is.** `Scene.sprites_holding_the_press` hands each drag (`on_mouse_drag_event` and the button's
+  own, `on_left_mouse_drag_event`, ...) to the sprites that button's press was given, and
+  `Scene.sprites_given_the_release` hands the drop that ends the drag to the sprites its release
+  went to. Every button and the generic handlers follow this one rule: before, the left drag went
+  to the topmost sprite under the pointer and the others to every sprite under it. A slider
+  dragged past its end holds 0 or 255, and a text box's scrollbar thumb dragged out of the box
+  goes on following the pointer: both follow the generic drag of their left press (Bitmappy's
+  editor hands every generic drag to every sprite, but its left drag only to those under the
+  pointer). A drag or a drop with no press noted for its handler goes to the sprites under the
+  pointer.
+- **Not captured: motion.** The mouse manager hands a motion to the topmost sprite under the
+  pointer, and focus follows it: the sprite left gets `on_mouse_unfocus_event`, which is where a
+  widget's hover ends (a `MultiLineTextBox` and its scrollbar's thumb), as it hears no motion
+  once the pointer is off it.
 
 A game with widgets still declares the motion and the wheel itself.
 A game learns of devices from `on_input_device_added` and

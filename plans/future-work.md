@@ -369,8 +369,14 @@ local branches are deleted. The decisions made on the way, for the record:
     Fixed 2026-12-17 (bugs/2026-12-17-a-confirmation-dialog-chooses-the-button-under-any-release.md).
   - Bitmappy's right release samples a color or toggles onion skin on the film strip under it,
     wherever its press was; its editor's own `on_mouse_button_up_event` still hit-tests.
-  - Motion is not captured: a slider dragged off its track stops following until the pointer is back.
-    Triaged 2026-12-18, options for the owner: bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md.
+  - ~~Motion is not captured: a slider dragged off its track stops following until the pointer is
+    back.~~ Fixed 2026-12-18: every button's drags and the drop go where the press went, and a text
+    box's hover ends at its unfocus (bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md).
+    Motion itself still goes only to the sprite under the pointer (the owner's option 1).
+  - Bitmappy's editor hands every motion and every generic drag to every visible sprite
+    (`BitmapEditorScene.on_mouse_motion_event`, `on_mouse_drag_event`) and its left drag to the
+    sprites under the pointer (`on_left_mouse_drag_event`). With drags captured in `Scene`, those
+    broadcasts could go: kept unchanged on purpose (2026-12-18); a cleanup candidate.
 - ~~**A mouse release or drag over a replay's ghost raises `AttributeError`**~~ Fixed 2026-12-16: the
   same as "A mouse release, drag or drop over a replay's ghost crashes the game" below
   (bugs/2026-12-16-a-mouse-release-over-a-replays-ghost-crashes.md).

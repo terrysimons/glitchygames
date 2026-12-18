@@ -2047,9 +2047,12 @@ class TestTheViewStaysWhereThePlayerScrolledIt:
         if way == 'a press on the track':
             textbox.on_left_mouse_button_down_event(_mouse_down((x, int(bar.y))))
         else:
-            textbox.on_left_mouse_button_down_event(_mouse_down((x, int(bar.thumb_y) + 2)))
-            textbox.on_mouse_motion_event(
-                pygame.event.Event(pygame.MOUSEMOTION, pos=(x, 0), rel=(0, -9), buttons=(1, 0, 0))
+            thumb_press = _mouse_down((x, int(bar.thumb_y) + 2))
+            textbox.on_left_mouse_button_down_event(thumb_press)
+            # The thumb follows the drag of its press (the scene hands it over wherever it is)
+            textbox.on_mouse_drag_event(
+                pygame.event.Event(pygame.MOUSEMOTION, pos=(x, 0), rel=(0, -9), buttons=(1, 0, 0)),
+                thumb_press,
             )
             textbox.on_left_mouse_button_up_event(_mouse_up((x, 0)))
 
@@ -3610,29 +3613,17 @@ class TestTheBoxAgreesWithAPlainTextEditor:
 class TestAScrollbarDraggedOutOfTheBox:
     """The thumb dragged to the top, in the box or above it, scrolls to the top of the text.
 
-    bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md: the box gets no motion
-    once the pointer is outside it, so dragged above the box the thumb stops where the pointer
-    left the box. Dragged to the box's top row, the same gesture reaches the top: the drag itself
-    works.
+    bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md: the box got no motion
+    once the pointer was outside it, so dragged above the box the thumb stopped where the pointer
+    left the box. The thumb now follows the drag, which the scene hands to the box wherever the
+    pointer is.
     """
 
     @pytest.mark.parametrize(
         'rows_above_the_box',
         [
             pytest.param(-1, id='the top row of the box'),
-            pytest.param(
-                20,
-                id='above the box',
-                marks=pytest.mark.xfail(
-                    strict=True,
-                    raises=AssertionError,
-                    reason=(
-                        'a bug: the box gets no motion once the pointer leaves it (the mouse '
-                        'manager hands a motion only to the sprite under the pointer), so the '
-                        'thumb stops short of the top'
-                    ),
-                ),
-            ),
+            pytest.param(20, id='above the box'),
         ],
     )
     def test_the_thumb_dragged_to_the_top_scrolls_to_the_top(self, rows_above_the_box):

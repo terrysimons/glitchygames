@@ -464,10 +464,16 @@ class SliderSprite(BitmappySprite):
         self.dragging = False
 
     @override
-    def on_mouse_motion_event(self, event: MouseMotionEvent) -> None:
-        """Handle mouse motion event."""
-        if self.dragging:
-            self.log.info('Dragging slider %s', self.name)
+    def on_mouse_drag_event(self, event: MouseMotionEvent, trigger: MouseButtonEvent) -> None:
+        """Follow a drag of the left press that began on the slider, wherever the pointer is.
+
+        The scene hands the drag to the sprites its press went to (pointer capture,
+        ``Scene.sprites_holding_the_press``), so past either end the value is held at 0 or 255.
+        The generic drag, not the left one: Bitmappy's editor hands every generic drag to every
+        sprite, but its left drag only to the sprites under the pointer
+        (bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md).
+        """
+        if self.dragging and trigger.button == pygame.BUTTON_LEFT:
             self._set_value_from_mouse(event)
 
     @override
