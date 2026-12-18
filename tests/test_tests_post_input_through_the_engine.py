@@ -22,9 +22,10 @@ tests post) and fails naming the file and line of:
   ``getattr``. A call posting a built event of another type (``USEREVENT``, ``QUIT``) is the
   game's own event, as engine code posts it, and is not reported.
 
-The rule's second half, no handler called by hand, is the second scan here: no Bitmappy test
+The rule's second half, no handler called by hand, is the second scan here: no test
 calls a mouse, keyboard, controller, joystick or drop handler (``on_*_event``) itself, unless it
-is listed in ALLOWED_HANDLER_CALLS, which only shrinks too.
+is listed in ALLOWED_HANDLER_CALLS (per test) or ALLOWED_HANDLER_CALLS_BY_FILE (per file, the
+calls still to move), which only shrink too.
 
 Where the rule stops:
 
@@ -492,11 +493,9 @@ def test_a_planted_post_in_a_scanned_file_fails_the_guard(tmp_path):
 
 
 # ──────────────────────────────────────────────────────────────────────────────
-# The rule's second half: no Bitmappy test calls an input handler itself
+# The rule's second half: no test calls an input handler itself
 # ──────────────────────────────────────────────────────────────────────────────
 
-# Bitmappy's tests, all of which are scanned for hand-called input handlers
-BITMAPPY_TESTS = 'src/apps/bitmappy/tests'
 # A mouse, keyboard, controller, joystick, drop, text or touch handler (on_left_mouse_button_down_
 # event, on_key_up_event, on_controller_axis_motion_event, on_drop_file_event, ...). The scene's
 # own callbacks (on_menu_item_event, on_slider_event, on_text_submit_event, on_load_file_event,
@@ -524,74 +523,156 @@ NO_EDITOR_OR_A_STAND_IN_SCENE = (
 
 EXPECTATION_TO_DECIDE = 'the running editor does not meet its expectation: the owner decides'
 
-# (file under BITMAPPY_TESTS, test) -> (its handler calls, why it calls the handler itself)
+# (file from the repository root, test) -> (its handler calls, why it calls the handler itself)
 ALLOWED_HANDLER_CALLS: dict[tuple[str, str], tuple[int, str]] = {
     (
-        'test_bitmappy_animated_canvas_sprite.py',
+        'src/apps/bitmappy/tests/test_bitmappy_animated_canvas_sprite.py',
         'TestAStrokeKeepsItsOwnFrame._stroke',
     ): (2, NO_EDITOR_OR_A_STAND_IN_SCENE),
     (
-        'test_bitmappy_animated_canvas_sprite.py',
+        'src/apps/bitmappy/tests/test_bitmappy_animated_canvas_sprite.py',
         'TestMouseEditing.test_click_outside_the_canvas_paints_nothing',
     ): (1, BOUNDS_CHECK),
     (
-        'test_bitmappy_classes.py',
+        'src/apps/bitmappy/tests/test_bitmappy_classes.py',
         'TestBitmapPixelSpriteOnLeftMouseButtonDownEvent.test_on_left_mouse_button_down_sets_dirty',
     ): (1, NEVER_PLACED),
     (
-        'test_bitmappy_classes.py',
+        'src/apps/bitmappy/tests/test_bitmappy_classes.py',
         (
             'TestBitmapPixelSpriteOnLeftMouseButtonDownEvent.'
             'test_on_left_mouse_button_down_calls_pixel_update'
         ),
     ): (1, NEVER_PLACED),
     (
-        'test_bitmappy_classes.py',
+        'src/apps/bitmappy/tests/test_bitmappy_classes.py',
         (
             'TestBitmapPixelSpriteOnLeftMouseButtonDownEvent.'
             'test_on_left_mouse_button_down_without_callbacks'
         ),
     ): (1, NEVER_PLACED),
     (
-        'test_bitmappy_controller_event_handler.py',
+        'src/apps/bitmappy/tests/test_bitmappy_controller_event_handler.py',
         'TestPressesTheRunningEditorCannotArrange.test_an_unknown_instance_is_ignored',
     ): (1, NOT_A_DEVICE),
     (
-        'test_bitmappy_controller_event_handler.py',
+        'src/apps/bitmappy/tests/test_bitmappy_controller_event_handler.py',
         'TestPressesTheRunningEditorCannotArrange.test_a_known_but_unassigned_controller_is_ignored',
     ): (1, SELECTION_SET_UP_AGAIN),
     (
-        'test_bitmappy_editor_scene.py',
+        'src/apps/bitmappy/tests/test_bitmappy_editor_scene.py',
         'TestOnLeftMouseButtonDownEvent.test_clicked_slider_gets_the_click_and_drag_scroll_starts',
     ): (1, EXPECTATION_TO_DECIDE),
     (
-        'test_bitmappy_event_handlers.py',
+        'src/apps/bitmappy/tests/test_bitmappy_event_handlers.py',
         'TestOnControllerButtonDownEvent.test_no_controller_info_returns',
     ): (1, NOT_A_DEVICE),
     (
-        'test_bitmappy_film_strip_event_handling.py',
+        'src/apps/bitmappy/tests/test_bitmappy_film_strip_event_handling.py',
         'TestTheStripsOwnBoundsCheck.test_right_click_outside_bounds_returns_false',
     ): (1, BOUNDS_CHECK),
     (
-        'test_bitmappy_film_strip_sprite.py',
+        'src/apps/bitmappy/tests/test_bitmappy_film_strip_sprite.py',
         'TestFilmStripSprite.test_film_strip_sprite_mouse_click_outside_bounds',
     ): (1, BOUNDS_CHECK),
     (
-        'test_bitmappy_film_strip_sprite.py',
+        'src/apps/bitmappy/tests/test_bitmappy_film_strip_sprite.py',
         'TestFilmStripSprite.test_film_strip_sprite_click_with_parent_canvas',
     ): (1, EXPECTATION_TO_DECIDE),
     (
-        'test_bitmappy_film_strip_sprite.py',
+        'src/apps/bitmappy/tests/test_bitmappy_film_strip_sprite.py',
         'TestFilmStripSprite.test_film_strip_sprite_coordinate_conversion',
     ): (1, EXPECTATION_TO_DECIDE),
     (
-        'test_bitmappy_shift_right_click_sampling.py',
+        'src/apps/bitmappy/tests/test_bitmappy_shift_right_click_sampling.py',
         'TestShiftRightClickSampling.test_shift_right_click_outside_bounds_not_handled',
     ): (1, BOUNDS_CHECK),
     (
-        'test_bitmappy_shift_right_click_sampling.py',
+        'src/apps/bitmappy/tests/test_bitmappy_shift_right_click_sampling.py',
         'TestShiftRightClickSampling.test_regular_right_click_outside_bounds_not_handled',
     ): (1, BOUNDS_CHECK),
+}
+
+# Every file outside Bitmappy that calls input handlers by hand, with how many it uses today.
+# Each is a call to move onto the engine (post_input_event and the engine's frame); an entry
+# whose test is a handler's own contract moves to a per-test entry with its specific reason.
+TO_MOVE = 'calls an input handler by hand: to move'
+
+# file (from the repository root) -> (its handler uses, why it calls the handler itself)
+ALLOWED_HANDLER_CALLS_BY_FILE: dict[str, tuple[int, str]] = {
+    'src/demos/dt-demo/tests/test_dt_demo.py': (4, TO_MOVE),
+    'src/demos/mascot-demo/tests/test_mascot_demo.py': (23, TO_MOVE),
+    'src/demos/mascot-demo/tests/test_mascot_demo_firefly.py': (4, TO_MOVE),
+    'src/demos/mascot-demo/tests/test_mascot_demo_floor_light.py': (2, TO_MOVE),
+    'src/demos/mascot-demo/tests/test_mascot_demo_forest.py': (1, TO_MOVE),
+    'src/demos/mascot-demo/tests/test_mascot_demo_lamps.py': (4, TO_MOVE),
+    'src/demos/mascot-demo/tests/test_mascot_demo_lighting_modes.py': (14, TO_MOVE),
+    'src/demos/sound-board-demo/tests/test_sound_board_demo.py': (16, TO_MOVE),
+    'src/demos/text-input-demo/tests/test_text_input_demo.py': (12, TO_MOVE),
+    'src/games/brave-adventurer/tests/classic/test_brave_adventurer_classic.py': (8, TO_MOVE),
+    'src/games/brave-adventurer/tests/core/test_brave_adventurer_both_editions.py': (11, TO_MOVE),
+    'src/games/brave-adventurer/tests/test_brave_adventurer_modes.py': (8, TO_MOVE),
+    'src/games/clockwork-keep/tests/test_clockwork_keep.py': (9, TO_MOVE),
+    'src/games/drawing-fire/tests/test_drawing_fire_game.py': (2, TO_MOVE),
+    'src/games/mr-muncher/tests/test_mr_muncher.py': (11, TO_MOVE),
+    'src/games/paddleslap/tests/test_paddleslap.py': (7, TO_MOVE),
+    'src/games/zombies-aint-my-neighbors/tests/screen_support.py': (3, TO_MOVE),
+    'src/games/zombies-aint-my-neighbors/tests/test_zombies_aint_my_neighbors_attract.py': (
+        11,
+        TO_MOVE,
+    ),
+    'src/games/zombies-aint-my-neighbors/tests/test_zombies_aint_my_neighbors_feature_card.py': (
+        2,
+        TO_MOVE,
+    ),
+    'src/games/zombies-aint-my-neighbors/tests/test_zombies_aint_my_neighbors_intro.py': (
+        14,
+        TO_MOVE,
+    ),
+    'src/games/zombies-aint-my-neighbors/tests/test_zombies_aint_my_neighbors_neighborhood.py': (
+        4,
+        TO_MOVE,
+    ),
+    'src/games/zombies-aint-my-neighbors/tests/test_zombies_aint_my_neighbors_title.py': (
+        14,
+        TO_MOVE,
+    ),
+    'tests/debug/test_manager_overlay.py': (9, TO_MOVE),
+    'tests/engine/test_engine_event_system.py': (6, TO_MOVE),
+    'tests/events/test_controller_events.py': (57, TO_MOVE),
+    'tests/events/test_drop_events.py': (18, TO_MOVE),
+    'tests/events/test_event_stubs.py': (52, TO_MOVE),
+    'tests/events/test_joystick_events.py': (58, TO_MOVE),
+    'tests/events/test_keyboard_events.py': (46, TO_MOVE),
+    'tests/events/test_mouse_events.py': (125, TO_MOVE),
+    'tests/events/test_text_events.py': (7, TO_MOVE),
+    'tests/events/test_touch_events.py': (22, TO_MOVE),
+    'tests/game_objects/test_game_over_scene.py': (10, TO_MOVE),
+    'tests/replay/playback_fixtures.py': (1, TO_MOVE),
+    'tests/replay/test_instant_replay.py': (7, TO_MOVE),
+    'tests/replay/test_playback_scope.py': (2, TO_MOVE),
+    'tests/scenes/builtin_scenes/test_pause_screen.py': (30, TO_MOVE),
+    'tests/scenes/test_builtin_scene.py': (4, TO_MOVE),
+    'tests/scenes/test_one_event_one_scene.py': (3, TO_MOVE),
+    'tests/scenes/test_scene.py': (69, TO_MOVE),
+    'tests/scenes/test_scene_events.py': (9, TO_MOVE),
+    'tests/scenes/test_scene_focus.py': (10, TO_MOVE),
+    'tests/scenes/test_scene_mouse_events.py': (62, TO_MOVE),
+    'tests/sprites/test_sprite_core.py': (51, TO_MOVE),
+    'tests/sprites/test_sprite_events.py': (6, TO_MOVE),
+    'tests/stand_in_harness_games.py': (4, TO_MOVE),
+    'tests/test_record_bundled_demos.py': (1, TO_MOVE),
+    'tests/ui/test_dialogs.py': (48, TO_MOVE),
+    'tests/ui/test_menubar_events.py': (32, TO_MOVE),
+    'tests/ui/test_multiline_textbox.py': (71, TO_MOVE),
+    'tests/ui/test_ui_input.py': (16, TO_MOVE),
+    'tests/ui/test_ui_menubar.py': (2, TO_MOVE),
+    'tests/ui/test_ui_multiline_cursor_boundaries.py': (8, TO_MOVE),
+    'tests/ui/test_ui_sliders.py': (13, TO_MOVE),
+    'tests/ui/test_ui_tab_control.py': (9, TO_MOVE),
+    'tests/ui/test_ui_text_cursor_wrapping.py': (4, TO_MOVE),
+    'tests/ui/test_widgets.py': (158, TO_MOVE),
+    'tests/world/test_transition_input.py': (7, TO_MOVE),
 }
 
 
@@ -663,52 +744,157 @@ def _only_looks_at_the_handler(*, parent: ast.AST) -> bool:
 
 
 def _handler_calls_by_test() -> dict[tuple[str, str], list[int]]:
-    """Return every Bitmappy test file's input handler uses, by (file, where).
+    """Return every scanned file's input handler uses, by (file, where).
 
     Returns:
-        (file under BITMAPPY_TESTS, where) -> the lines of its uses.
+        (file from the repository root, where) -> the lines of its uses.
 
     """
     found: dict[tuple[str, str], list[int]] = {}
-    for path in sorted((PROJECT_ROOT / BITMAPPY_TESTS).rglob('*.py')):
-        if SKIPPED_FOLDERS.intersection(path.relative_to(PROJECT_ROOT).parts):
-            continue
-        name = path.relative_to(PROJECT_ROOT / BITMAPPY_TESTS).as_posix()
+    for path in files_under_the_test_trees(project_root=PROJECT_ROOT):
+        name = path.relative_to(PROJECT_ROOT).as_posix()
         for where, line in handler_calls(source=path.read_text(encoding='utf-8')):
             found.setdefault((name, where), []).append(line)
     return found
 
 
-def test_no_bitmappy_test_calls_an_input_handler_itself():
-    """Only the listed handler-contract tests call an input handler, each no more than listed."""
-    found = _handler_calls_by_test()
+def _handler_uses_by_file(*, found: dict[tuple[str, str], list[int]]) -> dict[str, int]:
+    """Total the uses of each file.
 
-    unlisted = {key: lines for key, lines in found.items() if key not in ALLOWED_HANDLER_CALLS}
-    grown = {
-        key: lines
-        for key, lines in found.items()
-        if key in ALLOWED_HANDLER_CALLS and len(lines) > ALLOWED_HANDLER_CALLS[key][0]
+    Returns:
+        File -> how many handler uses it has.
+
+    """
+    totals: dict[str, int] = {}
+    for (name, _where), lines in found.items():
+        totals[name] = totals.get(name, 0) + len(lines)
+    return totals
+
+
+def _unlisted_and_grown_handler_calls(
+    *,
+    found: dict[tuple[str, str], list[int]],
+    allowed_by_test: dict[tuple[str, str], tuple[int, str]],
+    allowed_by_file: dict[str, tuple[int, str]],
+) -> tuple[dict[object, object], dict[object, object]]:
+    """Find the handler uses no entry covers, and those past their entry's count.
+
+    A file with a per-file entry is held to its total; any other file, to its per-test entries.
+
+    Returns:
+        (the uses nothing lists, the uses beyond what an entry allows).
+
+    """
+    totals = _handler_uses_by_file(found=found)
+    unlisted: dict[object, object] = {}
+    grown: dict[object, object] = {}
+    for name, total in totals.items():
+        if name in allowed_by_file and total > allowed_by_file[name][0]:
+            grown[name] = (allowed_by_file[name][0], total)
+    for key, lines in found.items():
+        if key[0] in allowed_by_file:
+            continue
+        if key not in allowed_by_test:
+            unlisted[key] = lines
+        elif len(lines) > allowed_by_test[key][0]:
+            grown[key] = lines
+    return unlisted, grown
+
+
+def _stale_handler_entries(
+    *,
+    found: dict[tuple[str, str], list[int]],
+    allowed_by_test: dict[tuple[str, str], tuple[int, str]],
+    allowed_by_file: dict[str, tuple[int, str]],
+) -> dict[object, object]:
+    """Find the entries naming more uses than their file or test makes.
+
+    Returns:
+        Entry -> (allowed, now).
+
+    """
+    totals = _handler_uses_by_file(found=found)
+    stale: dict[object, object] = {
+        name: (allowed, totals.get(name, 0))
+        for name, (allowed, _reason) in allowed_by_file.items()
+        if totals.get(name, 0) < allowed
     }
+    stale.update({
+        key: (allowed, len(found.get(key, [])))
+        for key, (allowed, _reason) in allowed_by_test.items()
+        if len(found.get(key, [])) < allowed
+    })
+    return stale
+
+
+def test_no_test_calls_an_input_handler_itself():
+    """Only the listed tests and files call an input handler, each no more than listed."""
+    unlisted, grown = _unlisted_and_grown_handler_calls(
+        found=_handler_calls_by_test(),
+        allowed_by_test=ALLOWED_HANDLER_CALLS,
+        allowed_by_file=ALLOWED_HANDLER_CALLS_BY_FILE,
+    )
 
     message = (
-        'post the input to the running editor (running_editor_support.py: '
-        'running_editor_with_posted_input), never call an input handler by hand'
+        'post the input to the running game, scene or widget with '
+        "glitchygames.recording.post_input_event and run the engine's frame (Bitmappy: "
+        'running_editor_support.py), never call an input handler by hand'
     )
     assert unlisted == {}, f'{message}: {unlisted}'
-    assert grown == {}, f'{message} (more calls than the test is allowed): {grown}'
+    assert grown == {}, f'{message} (more calls than the entry allows): {grown}'
 
 
 def test_the_allowed_handler_calls_only_shrink():
-    """An entry naming more calls than its test makes must be lowered, or removed at none."""
-    found = _handler_calls_by_test()
-
-    stale = {
-        key: (allowed, len(found.get(key, [])))
-        for key, (allowed, _reason) in ALLOWED_HANDLER_CALLS.items()
-        if len(found.get(key, [])) < allowed
-    }
+    """An entry naming more calls than its test or file makes is lowered, or removed at none."""
+    stale = _stale_handler_entries(
+        found=_handler_calls_by_test(),
+        allowed_by_test=ALLOWED_HANDLER_CALLS,
+        allowed_by_file=ALLOWED_HANDLER_CALLS_BY_FILE,
+    )
 
     assert stale == {}, f'lower (or remove) these entries, (allowed, now): {stale}'
+
+
+def test_a_planted_handler_call_in_an_unlisted_file_fails_the_guard():
+    """A new hand call in a file with no entry is reported."""
+    found = {('tests/test_new.py', 'test_press'): [3]}
+
+    unlisted, grown = _unlisted_and_grown_handler_calls(
+        found=found, allowed_by_test={}, allowed_by_file={'tests/test_old.py': (1, TO_MOVE)}
+    )
+
+    assert unlisted == {('tests/test_new.py', 'test_press'): [3]}
+    assert grown == {}
+
+
+def test_a_planted_extra_handler_call_in_a_listed_file_fails_the_guard():
+    """A hand call beyond a file's (or test's) allowed count is reported."""
+    found = {('tests/test_old.py', 'test_a'): [3, 9], ('tests/test_old.py', 'test_b'): [20]}
+
+    unlisted, grown = _unlisted_and_grown_handler_calls(
+        found=found, allowed_by_test={}, allowed_by_file={'tests/test_old.py': (2, TO_MOVE)}
+    )
+    assert unlisted == {}
+    assert grown == {'tests/test_old.py': (2, 3)}
+
+    unlisted, grown = _unlisted_and_grown_handler_calls(
+        found={('tests/test_x.py', 'test_a'): [3, 9]},
+        allowed_by_test={('tests/test_x.py', 'test_a'): (1, TO_MOVE)},
+        allowed_by_file={},
+    )
+    assert unlisted == {}
+    assert grown == {('tests/test_x.py', 'test_a'): [3, 9]}
+
+
+def test_a_stale_handler_entry_is_reported():
+    """An entry allowing more than the file or test now makes is reported, one at none too."""
+    stale = _stale_handler_entries(
+        found={('tests/test_old.py', 'test_a'): [3]},
+        allowed_by_test={('tests/test_x.py', 'test_a'): (1, TO_MOVE)},
+        allowed_by_file={'tests/test_old.py': (2, TO_MOVE)},
+    )
+
+    assert stale == {'tests/test_old.py': (2, 1), ('tests/test_x.py', 'test_a'): (1, 0)}
 
 
 @pytest.mark.parametrize(
