@@ -1057,8 +1057,10 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
     def on_window_focus_lost_event(self, event: events.WindowEvent) -> None:
         """End the stroke, and show transparency as the checkerboard again.
 
-        A button or key held as the focus goes never sends its release, so the stroke in progress
-        ends here, as its own undo step, and M's magenta view goes back.
+        The stroke in progress ends here, as its own undo step, whether or not its button's
+        release comes, and M's magenta view goes back. (SDL 2.32, pygame-ce 2.5.8, sends every
+        held key's release before the focus-lost event, so M's release has usually come already;
+        this covers an event stream without it.)
         """
         self.canvas.end_stroke()
         self.show_transparency_as_magenta(magenta=False)

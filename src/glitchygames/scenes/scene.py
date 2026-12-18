@@ -364,12 +364,14 @@ class HeldPresses:
             event: A raw pygame event.
             press_goes_to: Who gets the event, if it is a press.
 
-        A window that loses the focus may get no release for a key held then, so the keys held are
-        forgotten: the key's next press is a new press, not a repeat of the old one, and ends any
-        key capture left from before (``Scene._handle_focused_sprite_events``). A release that
-        does come later is still delivered (a release with no press noted is a scene's). Mouse
-        and gamepad buttons are kept (plans/future-work.md, "Should the engine send releases for
-        presses held through a focus loss").
+        At a window focus loss the keys held are forgotten. SDL 2.32 (pygame-ce 2.5.8) sends every
+        held key's release before the focus-lost event, so on a live run nothing is held by then;
+        the forgetting defends a recorded or other event stream that has the focus loss without
+        those releases: the key's next press is then a new press, not a repeat of the old one, and
+        ends any key capture left from before (``Scene._handle_focused_sprite_events``). A
+        release that does come later is still delivered (a release with no press noted is a
+        scene's). Mouse and gamepad buttons are kept (plans/future-work.md, "Should the engine
+        send releases for presses held through a focus loss").
 
         Returns:
             True for the release of a press no scene was given, False for anything else.
