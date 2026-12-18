@@ -1523,7 +1523,9 @@ def picture_beside_a_sprite(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     folder = tmp_path / 'pictures'
     folder.mkdir()
     monkeypatch.chdir(folder)
-    (folder / 'hero.toml').write_text(HAND_DRAWN_SPRITE, encoding='utf-8')
+    # Exact bytes, not text mode: the checks compare the file byte for byte with these, and
+    # text mode would write CRLF on Windows.
+    (folder / 'hero.toml').write_bytes(HAND_DRAWN_SPRITE.encode('utf-8'))
     return _write_png(path=folder / 'hero.png', size=(32, 32), fill=PICTURE_COLOR)
 
 
