@@ -803,6 +803,42 @@ ALLOWED_HANDLER_CALLS: dict[tuple[str, str], tuple[int, str]] = {
         'tests/ui/test_ui_tab_control.py',
         'TestTabControlSpriteWithRealSurfaces.test_click_outside_the_tabs_changes_nothing',
     ): (1, PRESS_AWAY_FROM_THE_WIDGET),
+    (
+        'tests/ui/test_ui_sliders.py',
+        'TestSliderSpriteFunctionality.test_slider_mouse_click_outside_the_slider_is_ignored',
+    ): (1, PRESS_AWAY_FROM_THE_WIDGET),
+    (
+        'tests/ui/test_ui_input.py',
+        'TestInputBoxFunctionality.test_inputbox_ignores_typing_while_inactive',
+    ): (1, KEY_WITHOUT_THE_FOCUS),
+    (
+        'tests/ui/test_ui_input.py',
+        'TestInputBoxFunctionality.test_inputbox_escape_key_cancellation',
+    ): (1, KEY_RELEASE_FROM_THE_OWNER),
+    (
+        'tests/ui/test_ui_input.py',
+        'TestInputBoxFunctionality.test_inputbox_focus_handling',
+    ): (1, MOUSE_UP_FROM_THE_OWNER),
+    (
+        'tests/ui/test_ui_input.py',
+        'TestInputBoxKeyHandling.test_key_up_while_inactive_changes_nothing',
+    ): (1, KEY_RELEASE_FROM_THE_OWNER),
+    (
+        'tests/ui/test_ui_input.py',
+        'TestInputBoxKeyHandling.test_key_up_of_an_ordinary_key_keeps_the_box_active',
+    ): (1, KEY_RELEASE_FROM_THE_OWNER),
+    (
+        'tests/ui/test_ui_input.py',
+        'TestInputBoxKeyHandling.test_key_up_of_tab_deactivates_the_box',
+    ): (1, KEY_RELEASE_FROM_THE_OWNER),
+    (
+        'tests/ui/test_ui_input.py',
+        'TestInputBoxHandsBackTheGamesInputSettings.test_deactivate_after_a_key_was_let_go',
+    ): (1, KEY_RELEASE_FROM_THE_OWNER),
+    (
+        'tests/ui/test_ui_input.py',
+        'TestInputBoxHandsBackTheGamesInputSettings.test_key_up_that_deactivates_the_box',
+    ): (1, KEY_RELEASE_FROM_THE_OWNER),
     ('tests/ui/test_widgets.py', '_SceneHandingOverTheWheel.on_mouse_scroll_up_event'): (
         1,
         A_SCENES_OWN_DISPATCH,
@@ -888,9 +924,6 @@ ALLOWED_HANDLER_CALLS_BY_FILE: dict[str, tuple[int, str]] = {
     'tests/test_record_bundled_demos.py': (1, TO_MOVE),
     'tests/ui/test_dialogs.py': (48, TO_MOVE),
     'tests/ui/test_menubar_events.py': (32, TO_MOVE),
-    'tests/ui/test_ui_input.py': (16, TO_MOVE),
-    'tests/ui/test_ui_menubar.py': (2, TO_MOVE),
-    'tests/ui/test_ui_sliders.py': (13, TO_MOVE),
     'tests/world/test_transition_input.py': (7, TO_MOVE),
 }
 

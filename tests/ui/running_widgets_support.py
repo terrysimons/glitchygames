@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import contextlib
 import math
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Any, Final
 
 import pygame
 
@@ -31,6 +31,7 @@ from glitchygames.replay.tools.golden_traces import golden_game
 from glitchygames.replay.tools.scripted_sessions import PostedPolledInput, polled_input_follows
 from glitchygames.scenes import Scene
 from glitchygames.sprites import Sprite
+from glitchygames.ui.inputs import InputBox
 from tests.running_game_support import RunningGame, key_event
 
 if TYPE_CHECKING:
@@ -225,6 +226,31 @@ def running_widgets(*, scene_class: type[WidgetStage] = WidgetStage) -> Generato
             # The harness ends the run without the scene's cleanup: a widget left holding the
             # focus (and the key repeat it set) lets go of it here
             stage.scene.let_go_of_the_focus()
+
+
+@contextlib.contextmanager
+def focused_input_box(
+    *, text: str = '', **options: Any
+) -> Generator[tuple[RunningWidgets, InputBox]]:
+    """Run an InputBox at (10, 20), 200 by 30, on the stage, with the focus.
+
+    The box is given the focus by its owner's call (``activate``), as its owners do: a plain
+    scene never activates a bare box on a click (tests/ui/test_widgets.py,
+    ``test_inputbox_on_mouse_up_activates``).
+
+    Args:
+        text: The box's text.
+        options: Its other options (``on_confirm``, ``on_cancel``, ``on_submit``, ``name``).
+
+    Yields:
+        The running stage and the box.
+    """
+    with running_widgets() as stage:
+        input_box = stage.place(
+            InputBox(x=10, y=20, width=200, height=30, text=text, groups=stage.groups, **options)
+        )
+        input_box.activate()
+        yield stage, input_box
 
 
 def hold_modifiers(mocker, *, modifiers: int) -> MockType:

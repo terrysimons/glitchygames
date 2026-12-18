@@ -12,7 +12,6 @@ Every widget here is built on the real display, with real surfaces and the real 
 display's pixel format (per-pixel alpha or not) depends on the video driver.
 """
 
-import contextlib
 import functools
 import importlib
 import pkgutil
@@ -91,7 +90,7 @@ from tests.ui.mouse_capture_support import (
     release,
     scrollbar_thumb_center,
 )
-from tests.ui.running_widgets_support import hold_modifiers, running_widgets
+from tests.ui.running_widgets_support import focused_input_box, hold_modifiers, running_widgets
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -1683,34 +1682,6 @@ def _stage_text_sprite(stage):
     )
 
 
-@contextlib.contextmanager
-def _focused_input_box(*, text, on_confirm=None, on_cancel=None, on_submit=None):
-    """Run an InputBox at (10, 20), 200 by 30, on the stage, with the focus.
-
-    The box is given the focus by its owner's call (``activate``), as its owners do: a plain
-    scene never activates a bare box on a click (``test_inputbox_on_mouse_up_activates``).
-
-    Yields:
-        tuple: The running stage and the box.
-    """
-    with running_widgets() as stage:
-        inputbox = stage.place(
-            InputBox(
-                x=10,
-                y=20,
-                width=200,
-                height=30,
-                text=text,
-                on_confirm=on_confirm,
-                on_cancel=on_cancel,
-                on_submit=on_submit,
-                groups=stage.groups,
-            )
-        )
-        inputbox.activate()
-        yield stage, inputbox
-
-
 class TestCheckboxSpriteCoverage:
     """Coverage tests for CheckboxSprite."""
 
@@ -1857,7 +1828,7 @@ class TestInputBoxCoverage:
     @pytest.mark.draws_frames
     def test_inputbox_key_down_backspace(self):
         """Test InputBox on_key_down_event with backspace removes character."""
-        with _focused_input_box(text='hello') as (stage, inputbox):
+        with focused_input_box(text='hello') as (stage, inputbox):
             stage.type_key(pygame.K_BACKSPACE)
 
             assert inputbox.text == 'hell'
@@ -1866,7 +1837,7 @@ class TestInputBoxCoverage:
     @pytest.mark.draws_frames
     def test_inputbox_key_down_unicode_input(self):
         """Test InputBox on_key_down_event with unicode character input."""
-        with _focused_input_box(text='') as (stage, inputbox):
+        with focused_input_box(text='') as (stage, inputbox):
             stage.type_key(pygame.K_a, unicode='a')
 
             assert inputbox.text == 'a'
@@ -1876,7 +1847,7 @@ class TestInputBoxCoverage:
     def test_inputbox_key_down_return_triggers_confirm(self):
         """Test InputBox on_key_down_event with Return calls on_confirm."""
         owner = _InputBoxOwner()
-        with _focused_input_box(text='test', on_confirm=owner.confirmed) as (stage, inputbox):
+        with focused_input_box(text='test', on_confirm=owner.confirmed) as (stage, inputbox):
             stage.type_key(pygame.K_RETURN, unicode='\r')
 
             assert [(event.key, box) for event, box in owner.confirms] == [
@@ -1887,7 +1858,7 @@ class TestInputBoxCoverage:
     @pytest.mark.draws_frames
     def test_inputbox_key_down_colon_via_shift_semicolon(self):
         """Test InputBox on_key_down_event with Shift+semicolon produces colon."""
-        with _focused_input_box(text='') as (stage, inputbox):
+        with focused_input_box(text='') as (stage, inputbox):
             stage.type_key(pygame.K_SEMICOLON, modifiers=pygame.KMOD_SHIFT)
 
             assert inputbox.text == ':'
@@ -3392,7 +3363,7 @@ class TestInputBoxKeyHandling:
     def test_on_key_down_return_triggers_confirm(self):
         """Test Return key calls on_confirm."""
         owner = _InputBoxOwner()
-        with _focused_input_box(text='', on_confirm=owner.confirmed) as (stage, input_box):
+        with focused_input_box(text='', on_confirm=owner.confirmed) as (stage, input_box):
             stage.type_key(pygame.K_RETURN, unicode='\r')
             assert [(event.key, box) for event, box in owner.confirms] == [
                 (pygame.K_RETURN, input_box)
@@ -3401,7 +3372,7 @@ class TestInputBoxKeyHandling:
     @pytest.mark.draws_frames
     def test_on_key_down_return_without_on_confirm_changes_nothing(self, mocker):
         """Return in a box with no on_confirm leaves the text as it is."""
-        with _focused_input_box(text='keep') as (stage, input_box):
+        with focused_input_box(text='keep') as (stage, input_box):
             pressed = mocker.spy(input_box, 'on_key_down_event')
             stage.type_key(pygame.K_RETURN, unicode='\r')
             assert pressed.call_count == 1
@@ -3410,21 +3381,21 @@ class TestInputBoxKeyHandling:
     @pytest.mark.draws_frames
     def test_on_key_down_backspace_removes_last_char(self):
         """Test Backspace removes last character."""
-        with _focused_input_box(text='hello') as (stage, input_box):
+        with focused_input_box(text='hello') as (stage, input_box):
             stage.type_key(pygame.K_BACKSPACE)
             assert input_box.text == 'hell'
 
     @pytest.mark.draws_frames
     def test_on_key_down_unicode_appends_char(self):
         """Test unicode input appends character."""
-        with _focused_input_box(text='hi') as (stage, input_box):
+        with focused_input_box(text='hi') as (stage, input_box):
             stage.type_key(pygame.K_a, unicode='a')
             assert input_box.text == 'hia'
 
     @pytest.mark.draws_frames
     def test_on_key_down_without_text_adds_nothing(self, mocker):
         """A key with no character (a bare Shift) adds nothing to the text."""
-        with _focused_input_box(text='hi') as (stage, input_box):
+        with focused_input_box(text='hi') as (stage, input_box):
             pressed = mocker.spy(input_box, 'on_key_down_event')
             stage.type_key(pygame.K_LSHIFT)
             assert pressed.call_count == 1
@@ -3433,7 +3404,7 @@ class TestInputBoxKeyHandling:
     @pytest.mark.draws_frames
     def test_on_key_down_shift_semicolon_adds_colon(self):
         """Test Shift+semicolon adds colon character."""
-        with _focused_input_box(text='example') as (stage, input_box):
+        with focused_input_box(text='example') as (stage, input_box):
             stage.type_key(pygame.K_SEMICOLON, unicode=':', modifiers=pygame.KMOD_SHIFT)
             assert input_box.text == 'example:'
 

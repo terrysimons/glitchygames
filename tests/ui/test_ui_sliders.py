@@ -8,13 +8,14 @@ import pygame
 import pytest
 
 from glitchygames.checks import required
-from glitchygames.events import KeyEvent, MouseButtonEvent
+from glitchygames.events import MouseButtonEvent
 from glitchygames.recording import post_input_event
 from glitchygames.replay.tools.golden_traces import golden_game
 from glitchygames.scenes import Scene
 from glitchygames.ui import ColorChannel, ColorWellSprite, MultiLineTextBox, SliderSprite
 from glitchygames.ui.checkerboard import CHECKERBOARD_DARK, CHECKERBOARD_LIGHT
 from tests.ui.mouse_capture_support import EMPTY_PLACE, WidgetsGame, move, press, release
+from tests.ui.running_widgets_support import running_widgets
 
 # Test constants to avoid magic values
 TEST_X_POS = 10
@@ -51,15 +52,6 @@ def _mouse_event(position):
     return MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1)
 
 
-def _key_down(key, *, unicode=''):
-    """Build a real key down event.
-
-    Returns:
-        HashableEvent: The event.
-    """
-    return KeyEvent(pygame.KEYDOWN, key=key, mod=pygame.KMOD_NONE, unicode=unicode)
-
-
 def _is_drawn_over_a_check(rgb, color):
     """Return whether an RGB color is the color blended over either check, at its alpha.
 
@@ -87,6 +79,36 @@ def _rgb_at(surface, position):
         tuple: The (red, green, blue) colour.
     """
     return tuple(surface.get_at(position))[:3]
+
+
+def _stage_slider(stage, **options):
+    """Make the test slider (at the test position and size) on a running stage, and draw it.
+
+    Returns:
+        SliderSprite: The slider.
+    """
+    return stage.place(
+        SliderSprite(
+            x=TEST_X_POS,
+            y=TEST_Y_POS,
+            width=TEST_WIDTH,
+            height=TEST_HEIGHT,
+            groups=stage.groups,
+            **options,
+        )
+    )
+
+
+def _type_into_the_slider_box(stage, slider, text):
+    """Click the slider's text box, which starts editing it with no text, then type the text.
+
+    The box then showing the text shows each typed key reached it.
+    """
+    stage.click(slider.text_sprite.rect.center)
+    assert slider.text_sprite.is_active is True
+    assert not slider.text_sprite.text
+    stage.type_text(text)
+    assert slider.text_sprite.text == text
 
 
 class _ColorWellParent:
@@ -171,34 +193,32 @@ class TestSliderSpriteFunctionality:
         # Assert - should be clamped to maximum
         assert slider.value == TEST_MAX_VALUE
 
-    def test_slider_mouse_click_handling(self):
-        """Test SliderSprite mouse click handling."""
-        # Arrange
+    @pytest.mark.draws_frames
+    def test_slider_mouse_click_handling(self, mocker):
+        """A press on the slider starts a drag and sets the value where it was pressed."""
+        with running_widgets() as stage:
+            slider = _stage_slider(stage, name='TestSlider')
+            pressed = mocker.spy(slider, 'on_left_mouse_button_down_event')
 
-        slider = SliderSprite(
-            x=TEST_X_POS,
-            y=TEST_Y_POS,
-            width=TEST_WIDTH,
-            height=TEST_HEIGHT,
-            name='TestSlider',
-        )
+            stage.mouse_down((TEST_X_POS + 100, TEST_Y_POS + 10))  # The middle of the slider
 
-        event = _mouse_event((TEST_X_POS + 100, TEST_Y_POS + 10))  # Click in middle of slider
-
-        # Act
-        slider.on_left_mouse_button_down_event(event)
-
-        # Assert - the value follows the click, and the knob moves to it
-        assert slider.dragging is True
-        expected_value = 100 * TEST_MAX_VALUE // (slider.max_x - slider.min_x)
-        assert slider.value == expected_value
-        assert slider.slider_knob.rect.x == slider.min_x + (
-            expected_value * (slider.max_x - slider.min_x) // TEST_MAX_VALUE
-        )
-        assert slider.text_sprite.text == str(expected_value)
+            # The value follows the press, and the knob moves to it
+            assert pressed.call_count == 1
+            assert slider.dragging is True
+            expected_value = 100 * TEST_MAX_VALUE // (slider.max_x - slider.min_x)
+            assert slider.value == expected_value
+            assert slider.slider_knob.rect.x == slider.min_x + (
+                expected_value * (slider.max_x - slider.min_x) // TEST_MAX_VALUE
+            )
+            assert slider.text_sprite.text == str(expected_value)
+            stage.mouse_up((TEST_X_POS + 100, TEST_Y_POS + 10))
 
     def test_slider_mouse_click_outside_the_slider_is_ignored(self):
-        """A click outside the slider neither starts a drag nor changes the value."""
+        """A click outside the slider neither starts a drag nor changes the value.
+
+        Called by hand: the engine never hands a press to a sprite it is not over (the scene
+        finds the sprites under it). The handler's own bounds check.
+        """
         slider = SliderSprite(x=TEST_X_POS, y=TEST_Y_POS, width=TEST_WIDTH, height=TEST_HEIGHT)
 
         slider.on_left_mouse_button_down_event(_mouse_event((0, 0)))
@@ -206,214 +226,130 @@ class TestSliderSpriteFunctionality:
         assert slider.dragging is False
         assert slider.value == 0
 
-    def test_slider_mouse_drag_handling(self):
-        """Test SliderSprite mouse drag handling."""
-        # Arrange
+    @pytest.mark.draws_frames
+    def test_slider_mouse_drag_handling(self, mocker):
+        """Dragging the slider with the button held sets the value where the pointer is."""
+        with running_widgets() as stage:
+            slider = _stage_slider(stage, name='TestSlider')
+            start = (TEST_X_POS + 10, TEST_Y_POS + 10)
+            stage.move_mouse(start)
+            stage.mouse_down(start)
+            assert slider.dragging is True
+            moved = mocker.spy(slider, 'on_mouse_motion_event')
 
-        slider = SliderSprite(
-            x=TEST_X_POS,
-            y=TEST_Y_POS,
-            width=TEST_WIDTH,
-            height=TEST_HEIGHT,
-            name='TestSlider',
-        )
+            # Drag to 75% of the way along
+            stage.move_mouse((TEST_X_POS + 150, TEST_Y_POS + 10), buttons=(1, 0, 0))
 
-        # Start dragging
-        slider.dragging = True
+            # The knob's 150 px of its 195 px travel is about 75% of the maximum
+            assert moved.call_count == 1
+            assert slider.value == 150 * TEST_MAX_VALUE // (slider.max_x - slider.min_x)
+            assert TEST_VALUE_180 <= slider.value <= TEST_VALUE_200
+            stage.mouse_up((TEST_X_POS + 150, TEST_Y_POS + 10))
 
-        event = _mouse_event((TEST_X_POS + 150, TEST_Y_POS + 10))  # Drag to 75% position
-
-        # Act
-        slider.on_mouse_motion_event(event)
-
-        # Assert - the knob's 150 px of its 195 px travel is about 75% of the maximum
-        assert slider.value == 150 * TEST_MAX_VALUE // (slider.max_x - slider.min_x)
-        assert TEST_VALUE_180 <= slider.value <= TEST_VALUE_200
-
-    def test_slider_mouse_motion_without_a_drag_changes_nothing(self):
+    @pytest.mark.draws_frames
+    def test_slider_mouse_motion_without_a_drag_changes_nothing(self, mocker):
         """Moving the mouse over the slider without dragging keeps the value."""
-        slider = SliderSprite(x=TEST_X_POS, y=TEST_Y_POS, width=TEST_WIDTH, height=TEST_HEIGHT)
+        with running_widgets() as stage:
+            slider = _stage_slider(stage)
+            moved = mocker.spy(slider, 'on_mouse_motion_event')
 
-        slider.on_mouse_motion_event(_mouse_event((TEST_X_POS + 150, TEST_Y_POS + 10)))
+            stage.move_mouse((TEST_X_POS + 150, TEST_Y_POS + 10))
 
-        assert slider.value == 0
+            assert moved.call_count == 1
+            assert slider.value == 0
 
-    def test_slider_mouse_release_handling(self):
-        """Test SliderSprite mouse release handling."""
-        # Arrange
+    @pytest.mark.draws_frames
+    def test_slider_mouse_release_handling(self, mocker):
+        """Letting go of the slider ends its drag."""
+        with running_widgets() as stage:
+            slider = _stage_slider(stage, name='TestSlider')
+            position = (TEST_X_POS + 100, TEST_Y_POS + 10)
+            stage.move_mouse(position)
+            stage.mouse_down(position)
+            assert slider.dragging is True
+            released = mocker.spy(slider, 'on_left_mouse_button_up_event')
 
-        slider = SliderSprite(
-            x=TEST_X_POS,
-            y=TEST_Y_POS,
-            width=TEST_WIDTH,
-            height=TEST_HEIGHT,
-            name='TestSlider',
-        )
+            stage.mouse_up(position)
 
-        # Start dragging
-        slider.dragging = True
+            assert released.call_count == 1
+            assert slider.dragging is False
 
-        event = _mouse_event((TEST_X_POS + 100, TEST_Y_POS + 10))
+    @pytest.mark.draws_frames
+    def test_slider_text_input_activation(self, mocker):
+        """A press on the slider's text box starts editing it, with the box cleared."""
+        with running_widgets() as stage:
+            slider = _stage_slider(stage, name='TestSlider')
+            pressed = mocker.spy(slider.text_sprite, 'on_left_mouse_button_down_event')
 
-        # Act
-        slider.on_left_mouse_button_up_event(event)
+            stage.mouse_down((TEST_X_POS + TEST_WIDTH + 10, TEST_Y_POS + 10))  # The text box
 
-        # Assert
-        assert slider.dragging is False
+            assert pressed.call_count == 1
+            assert pressed.spy_return is True  # It handled the press
+            assert slider.text_sprite.is_active is True
+            assert not slider.text_sprite.text  # Cleared for editing
+            stage.mouse_up((TEST_X_POS + TEST_WIDTH + 10, TEST_Y_POS + 10))
 
-    def test_slider_text_input_activation(self):
-        """Test SliderSprite text input activation."""
-        # Arrange
-
-        slider = SliderSprite(
-            x=TEST_X_POS,
-            y=TEST_Y_POS,
-            width=TEST_WIDTH,
-            height=TEST_HEIGHT,
-            name='TestSlider',
-        )
-
-        event = _mouse_event((TEST_X_POS + TEST_WIDTH + 10, TEST_Y_POS + 10))  # Click on text box
-
-        # Act
-        result = slider.text_sprite.on_left_mouse_button_down_event(event)
-
-        # Assert
-        assert result is True  # Should handle the event
-        assert slider.text_sprite.is_active is True
-        assert not slider.text_sprite.text  # Should be cleared for editing
-
+    @pytest.mark.draws_frames
     def test_slider_text_input_validation(self):
-        """Test SliderSprite text input validation."""
-        # Arrange
+        """Typed text in range, then Enter, sets the value and ends the edit."""
+        with running_widgets() as stage:
+            slider = _stage_slider(stage, name='TestSlider')
+            _type_into_the_slider_box(stage, slider, '150')
 
-        slider = SliderSprite(
-            x=TEST_X_POS,
-            y=TEST_Y_POS,
-            width=TEST_WIDTH,
-            height=TEST_HEIGHT,
-            name='TestSlider',
-        )
+            stage.type_key(pygame.K_RETURN)
 
-        # Activate text input
-        slider.text_sprite.is_active = True
-        slider.text_sprite.text = '150'
+            assert slider.value == TEST_VALUE_150
+            assert slider.text_sprite.is_active is False
 
-        # Enter key
-        event = _key_down(pygame.K_RETURN, unicode='')
-
-        # Act
-        slider.text_sprite.on_key_down_event(event)
-
-        # Assert
-        assert slider.value == TEST_VALUE_150
-        assert slider.text_sprite.is_active is False
-
+    @pytest.mark.draws_frames
     def test_slider_text_input_invalid_value(self):
-        """Test SliderSprite text input with invalid value."""
-        # Arrange
+        """Typed text above the maximum, then Enter, puts back the value it had."""
+        with running_widgets() as stage:
+            slider = _stage_slider(stage, name='TestSlider')
+            original_value = slider.value
+            _type_into_the_slider_box(stage, slider, '300')  # Invalid: above the maximum
 
-        slider = SliderSprite(
-            x=TEST_X_POS,
-            y=TEST_Y_POS,
-            width=TEST_WIDTH,
-            height=TEST_HEIGHT,
-            name='TestSlider',
-        )
+            stage.type_key(pygame.K_RETURN)
 
-        original_value = slider.value
+            assert slider.value == original_value
+            assert slider.text_sprite.is_active is False
 
-        # Activate text input
-        slider.text_sprite.is_active = True
-        slider.text_sprite.text = '300'  # Invalid - above max
-
-        # Enter key
-        event = _key_down(pygame.K_RETURN, unicode='')
-
-        # Act
-        slider.text_sprite.on_key_down_event(event)
-
-        # Assert - should revert to original value
-        assert slider.value == original_value
-        assert slider.text_sprite.is_active is False
-
+    @pytest.mark.draws_frames
     def test_slider_text_input_escape_key(self):
-        """Test SliderSprite text input escape key handling."""
-        # Arrange
+        """Escape while editing puts back the value it had and ends the edit."""
+        with running_widgets() as stage:
+            slider = _stage_slider(stage, name='TestSlider')
+            original_value = slider.value
+            _type_into_the_slider_box(stage, slider, '200')
 
-        slider = SliderSprite(
-            x=TEST_X_POS,
-            y=TEST_Y_POS,
-            width=TEST_WIDTH,
-            height=TEST_HEIGHT,
-            name='TestSlider',
-        )
+            stage.type_key(pygame.K_ESCAPE)
 
-        original_value = slider.value
+            assert slider.value == original_value
+            assert slider.text_sprite.is_active is False
 
-        # Activate text input
-        slider.text_sprite.is_active = True
-        slider.text_sprite.text = '200'
+    @pytest.mark.draws_frames
+    def test_slider_text_input_character_typing(self, mocker):
+        """A digit typed into the box being edited is added to its text."""
+        with running_widgets() as stage:
+            slider = _stage_slider(stage, name='TestSlider')
+            _type_into_the_slider_box(stage, slider, '')
+            typed = mocker.spy(slider.text_sprite, 'on_key_down_event')
 
-        # Escape key
-        event = _key_down(pygame.K_ESCAPE, unicode='')
+            stage.type_key(pygame.K_1, unicode='1')
 
-        # Act
-        slider.text_sprite.on_key_down_event(event)
+            assert typed.call_count == 1
+            assert slider.text_sprite.text == '1'
 
-        # Assert - should revert to original value
-        assert slider.value == original_value
-        assert slider.text_sprite.is_active is False
-
-    def test_slider_text_input_character_typing(self):
-        """Test SliderSprite text input character typing."""
-        # Arrange
-
-        slider = SliderSprite(
-            x=TEST_X_POS,
-            y=TEST_Y_POS,
-            width=TEST_WIDTH,
-            height=TEST_HEIGHT,
-            name='TestSlider',
-        )
-
-        # Activate text input
-        slider.text_sprite.is_active = True
-        slider.text_sprite.text = ''
-
-        # digit key
-        event = _key_down(pygame.K_1, unicode='1')
-
-        # Act
-        slider.text_sprite.on_key_down_event(event)
-
-        # Assert
-        assert slider.text_sprite.text == '1'
-
+    @pytest.mark.draws_frames
     def test_slider_text_input_backspace(self):
-        """Test SliderSprite text input backspace handling."""
-        # Arrange
+        """Backspace in the box being edited takes off its last character."""
+        with running_widgets() as stage:
+            slider = _stage_slider(stage, name='TestSlider')
+            _type_into_the_slider_box(stage, slider, '12')
 
-        slider = SliderSprite(
-            x=TEST_X_POS,
-            y=TEST_Y_POS,
-            width=TEST_WIDTH,
-            height=TEST_HEIGHT,
-            name='TestSlider',
-        )
+            stage.type_key(pygame.K_BACKSPACE)
 
-        # Activate text input
-        slider.text_sprite.is_active = True
-        slider.text_sprite.text = '12'
-
-        # backspace key
-        event = _key_down(pygame.K_BACKSPACE, unicode='')
-
-        # Act
-        slider.text_sprite.on_key_down_event(event)
-
-        # Assert
-        assert slider.text_sprite.text == '1'
+            assert slider.text_sprite.text == '1'
 
 
 class TestColorWellSpriteFunctionality:
@@ -678,6 +614,7 @@ class TestColorWellSpriteFunctionality:
 class TestSliderColorWellIntegration:
     """Test integration between SliderSprite and ColorWellSprite."""
 
+    @pytest.mark.draws_frames
     def test_slider_color_well_synchronization(self):
         """A slider tells its parent its new value, so the parent's colour well follows it."""
         color_well = ColorWellSprite(
@@ -688,32 +625,24 @@ class TestSliderColorWellIntegration:
             name='TestColorWell',
         )
         parent = _ColorWellParent(color_well=color_well)
-        slider = SliderSprite(
-            x=TEST_X_POS,
-            y=TEST_Y_POS,
-            width=TEST_WIDTH,
-            height=TEST_HEIGHT,
-            name='R',
-            parent=parent,
-            on_change=parent.slider_changed,
-        )
+        with running_widgets() as stage:
+            slider = _stage_slider(stage, name='R', parent=parent, on_change=parent.slider_changed)
 
-        # Act - type a value and press Enter
-        slider.text_sprite.is_active = True
-        slider.text_sprite.text = '200'
-        slider.text_sprite.on_key_down_event(_key_down(pygame.K_RETURN, unicode='\r'))
+            # Type a value and press Enter
+            _type_into_the_slider_box(stage, slider, '200')
+            stage.type_key(pygame.K_RETURN, unicode='\r')
 
-        # Assert - the colour well shows the slider's value
-        assert slider.value == TEST_VALUE_200
-        assert color_well.red == TEST_VALUE_200
-        color_well.update()
-        assert _rgb_at(
-            color_well.image, (TEST_COLOR_WELL_WIDTH // 2, TEST_COLOR_WELL_HEIGHT // 2)
-        ) == (
-            TEST_VALUE_200,
-            0,
-            0,
-        )
+            # The colour well shows the slider's value
+            assert slider.value == TEST_VALUE_200
+            assert color_well.red == TEST_VALUE_200
+            color_well.update()
+            assert _rgb_at(
+                color_well.image, (TEST_COLOR_WELL_WIDTH // 2, TEST_COLOR_WELL_HEIGHT // 2)
+            ) == (
+                TEST_VALUE_200,
+                0,
+                0,
+            )
 
     def test_multiple_sliders_color_well_integration(self):
         """Test integration of multiple sliders with color well."""
@@ -835,14 +764,18 @@ class TestSliderSpriteWithRealSurfaces:
         assert slider.text_sprite.text == '42'
         assert slider.value != 42
 
-    def test_typing_a_key_that_is_not_a_hex_digit_is_ignored(self, slider):
-        slider.text_sprite.is_active = True
-        slider.text_sprite.text = '1'
+    @pytest.mark.draws_frames
+    def test_typing_a_key_that_is_not_a_hex_digit_is_ignored(self, mocker):
+        with running_widgets() as stage:
+            slider = _stage_slider(stage)
+            _type_into_the_slider_box(stage, slider, '1')
+            typed = mocker.spy(slider.text_sprite, 'on_key_down_event')
 
-        slider.text_sprite.on_key_down_event(_key_down(pygame.K_z, unicode='z'))
+            stage.type_key(pygame.K_z, unicode='z')
 
-        assert slider.text_sprite.text == '1'
-        assert slider.text_sprite.is_active is True
+            assert typed.call_count == 1
+            assert slider.text_sprite.text == '1'
+            assert slider.text_sprite.is_active is True
 
     def test_update_redraws_the_track_only_when_dirty(self, slider):
         slider.dirty = 2
