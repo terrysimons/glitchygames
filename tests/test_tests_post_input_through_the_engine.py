@@ -789,6 +789,14 @@ ALLOWED_HANDLER_CALLS: dict[tuple[str, str], tuple[int, str]] = {
         'tests/ui/test_multiline_textbox.py',
         '_plant_a_wheel_that_moves_the_cursor',
     ): (1, A_PLANTED_DEFECT),
+    (
+        'tests/ui/test_ui_tab_control.py',
+        'TestTabControlSpriteFunctionality.test_tab_control_click_outside_bounds',
+    ): (1, PRESS_AWAY_FROM_THE_WIDGET),
+    (
+        'tests/ui/test_ui_tab_control.py',
+        'TestTabControlSpriteWithRealSurfaces.test_click_outside_the_tabs_changes_nothing',
+    ): (1, PRESS_AWAY_FROM_THE_WIDGET),
     ('tests/ui/test_widgets.py', '_SceneHandingOverTheWheel.on_mouse_scroll_up_event'): (
         1,
         A_SCENES_OWN_DISPATCH,
@@ -877,7 +885,6 @@ ALLOWED_HANDLER_CALLS_BY_FILE: dict[str, tuple[int, str]] = {
     'tests/ui/test_ui_input.py': (16, TO_MOVE),
     'tests/ui/test_ui_menubar.py': (2, TO_MOVE),
     'tests/ui/test_ui_sliders.py': (13, TO_MOVE),
-    'tests/ui/test_ui_tab_control.py': (9, TO_MOVE),
     'tests/world/test_transition_input.py': (7, TO_MOVE),
 }
 
