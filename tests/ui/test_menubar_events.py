@@ -25,6 +25,7 @@ from tests.ui.mouse_capture_support import (
     press,
     release,
 )
+from tests.ui.running_widgets_support import running_widgets
 
 # Test constants
 TEST_MENUBAR_WIDTH = 800
@@ -36,6 +37,8 @@ TEST_MENU_ITEM_HEIGHT = 30
 FILE_MENU_POSITION = (50, 15)
 # A position no menu or sub-menu of these tests covers
 EMPTY_POSITION = (700, 500)
+# A position on the bar past every menu of these tests
+BAR_PAST_THE_MENUS = (700, 25)
 
 
 @pytest.fixture(autouse=True)
@@ -94,6 +97,22 @@ def _create_menu_item(
     return MenuItem(x=x, y=y, width=width, height=height, name=name, groups=groups)
 
 
+def _stage_menubar(stage):
+    """Make the test menu bar on a running stage.
+
+    Returns:
+        MenuBar: The menu bar.
+    """
+    return MenuBar(
+        x=0,
+        y=0,
+        width=TEST_MENUBAR_WIDTH,
+        height=TEST_MENUBAR_HEIGHT,
+        name='test_menubar',
+        groups=stage.groups,
+    )
+
+
 def _menu_events_posted():
     """Take the MENUEVENTs posted to the real event queue.
 
@@ -127,7 +146,11 @@ class TestMenuBarMouseEnterEvent:
     """Test MenuBar.on_mouse_enter_event() with collided sprites."""
 
     def test_mouse_enter_sets_focus(self):
-        """Test that on_mouse_enter_event sets has_focus to True."""
+        """Test that on_mouse_enter_event sets has_focus to True.
+
+        Called by hand: the engine never hands a menu an enter or exit (no dispatcher calls a
+        menu's enter or exit handlers). The handler's own contract.
+        """
         menubar = _create_menubar()
 
         menubar.on_mouse_enter_event(_mouse_event((50, 25)))
@@ -135,7 +158,11 @@ class TestMenuBarMouseEnterEvent:
         assert menubar.has_focus is True
 
     def test_mouse_enter_with_collided_menu_item(self):
-        """Test mouse enter gives the registered menu item under the mouse focus."""
+        """Test mouse enter gives the registered menu item under the mouse focus.
+
+        Called by hand: the engine never hands a menu an enter or exit (no dispatcher calls a
+        menu's enter or exit handlers). The handler's own contract.
+        """
         menubar = _create_menubar()
         file_menu = _create_menu_item(menubar.all_sprites)
         menubar.add_menu(file_menu)
@@ -147,7 +174,11 @@ class TestMenuBarMouseEnterEvent:
         assert menubar.has_focus is True
 
     def test_mouse_enter_propagates_to_sub_menu_items(self):
-        """Test mouse enter reaches the sub menu items of the collided menu item."""
+        """Test mouse enter reaches the sub menu items of the collided menu item.
+
+        Called by hand: the engine never hands a menu an enter or exit (no dispatcher calls a
+        menu's enter or exit handlers). The handler's own contract.
+        """
         menubar = _create_menubar()
         file_menu = _create_menu_item(menubar.all_sprites)
         menubar.add_menu(file_menu)
@@ -161,7 +192,11 @@ class TestMenuBarMouseEnterEvent:
         assert new_file.has_focus is True
 
     def test_mouse_enter_ignores_non_registered_sprites(self):
-        """Test mouse enter ignores menu items not in the bar's menu_items dict."""
+        """Test mouse enter ignores menu items not in the bar's menu_items dict.
+
+        Called by hand: the engine never hands a menu an enter or exit (no dispatcher calls a
+        menu's enter or exit handlers). The handler's own contract.
+        """
         menubar = _create_menubar()
         unregistered_item = _create_menu_item(menubar.all_sprites, name='UnknownSprite')
 
@@ -176,7 +211,11 @@ class TestMenuBarMouseExitEvent:
     """Test MenuBar.on_mouse_exit_event()."""
 
     def test_mouse_exit_clears_focus(self):
-        """Test that on_mouse_exit_event clears has_focus."""
+        """Test that on_mouse_exit_event clears has_focus.
+
+        Called by hand: the engine never hands a menu an enter or exit (no dispatcher calls a
+        menu's enter or exit handlers). The handler's own contract.
+        """
         menubar = _create_menubar()
         menubar.has_focus = True
 
@@ -185,7 +224,11 @@ class TestMenuBarMouseExitEvent:
         assert menubar.has_focus is False
 
     def test_mouse_exit_with_collided_menu_item(self):
-        """Test mouse exit takes the focus from the collided menu item."""
+        """Test mouse exit takes the focus from the collided menu item.
+
+        Called by hand: the engine never hands a menu an enter or exit (no dispatcher calls a
+        menu's enter or exit handlers). The handler's own contract.
+        """
         menubar = _create_menubar()
         file_menu = _create_menu_item(menubar.all_sprites)
         menubar.add_menu(file_menu)
@@ -199,7 +242,11 @@ class TestMenuBarMouseExitEvent:
         assert menubar.has_focus is False
 
     def test_mouse_exit_propagates_to_sub_menu_items(self):
-        """Test mouse exit reaches the sub menu items of the collided menu item."""
+        """Test mouse exit reaches the sub menu items of the collided menu item.
+
+        Called by hand: the engine never hands a menu an enter or exit (no dispatcher calls a
+        menu's enter or exit handlers). The handler's own contract.
+        """
         menubar = _create_menubar()
         file_menu = _create_menu_item(menubar.all_sprites)
         menubar.add_menu(file_menu)
@@ -216,36 +263,48 @@ class TestMenuBarMouseExitEvent:
 class TestMenuBarLeftMouseButtonDownEvent:
     """Test MenuBar.on_left_mouse_button_down_event()."""
 
-    def test_button_down_with_menu_item_collision(self):
+    @pytest.mark.draws_frames
+    def test_button_down_with_menu_item_collision(self, mocker):
         """Test left mouse button down presses the MenuItem under the mouse."""
-        menubar = _create_menubar()
-        file_menu = _create_menu_item(menubar.all_sprites)
+        with running_widgets() as stage:
+            menubar = _stage_menubar(stage)
+            file_menu = _create_menu_item(stage.groups)
+            stage.run_frame()
+            pressed = mocker.spy(menubar, 'on_left_mouse_button_down_event')
 
-        menubar.on_left_mouse_button_down_event(
-            _mouse_event(FILE_MENU_POSITION, pygame.MOUSEBUTTONDOWN)
-        )
+            stage.mouse_down(FILE_MENU_POSITION)
 
-        assert file_menu.is_active is True
-        assert file_menu.image is file_menu.menu_down_image
+            assert pressed.call_count == 1
+            assert file_menu.is_active is True
+            assert file_menu.image is file_menu.menu_down_image
+            stage.mouse_up(FILE_MENU_POSITION)
 
-    def test_button_down_propagates_to_sub_items(self):
+    @pytest.mark.draws_frames
+    def test_button_down_propagates_to_sub_items(self, mocker):
         """Test button down reaches the sub menu items of the pressed menu item."""
-        menubar = _create_menubar()
-        file_menu = _create_menu_item(menubar.all_sprites)
-        menubar.add_menu(file_menu)
-        new_file = _create_menu_item(menubar.all_sprites, name='NewFile', height=20)
-        file_menu.add_menu(new_file)
-        assert not new_file.rect.collidepoint(FILE_MENU_POSITION)
+        with running_widgets() as stage:
+            menubar = _stage_menubar(stage)
+            file_menu = _create_menu_item(stage.groups)
+            menubar.add_menu(file_menu)
+            new_file = _create_menu_item(stage.groups, name='NewFile', height=20)
+            file_menu.add_menu(new_file)
+            stage.run_frame()
+            assert not new_file.rect.collidepoint(FILE_MENU_POSITION)
+            pressed = mocker.spy(menubar, 'on_left_mouse_button_down_event')
 
-        menubar.on_left_mouse_button_down_event(
-            _mouse_event(FILE_MENU_POSITION, pygame.MOUSEBUTTONDOWN)
-        )
+            stage.mouse_down(FILE_MENU_POSITION)
 
-        assert file_menu.is_active is True
-        assert new_file.is_active is True
+            assert pressed.call_count == 1
+            assert file_menu.is_active is True
+            assert new_file.is_active is True
+            stage.mouse_up(FILE_MENU_POSITION)
 
     def test_button_down_no_collisions(self):
-        """Test left mouse button down away from every menu item presses nothing."""
+        """Test left mouse button down away from every menu item presses nothing.
+
+        Called by hand: the press is off the bar, and the engine never hands a press to a sprite
+        it is not over (the scene finds the sprites under it). The handler's own bounds check.
+        """
         menubar = _create_menubar()
         file_menu = _create_menu_item(menubar.all_sprites)
 
@@ -259,54 +318,85 @@ class TestMenuBarLeftMouseButtonDownEvent:
 class TestMenuBarLeftMouseButtonUpEvent:
     """Test MenuBar.on_left_mouse_button_up_event()."""
 
-    def test_button_up_with_menu_item_collision(self):
-        """Test left mouse button up routes to the collided MenuItem."""
-        menubar = _create_menubar()
-        file_menu = _create_menu_item(menubar.all_sprites)
+    @pytest.mark.draws_frames
+    def test_button_up_with_menu_item_collision(self, mocker):
+        """Test left mouse button up routes to the collided MenuItem.
 
-        menubar.on_left_mouse_button_up_event(
-            _mouse_event(FILE_MENU_POSITION, pygame.MOUSEBUTTONUP)
-        )
+        The bar is pressed away from the item, so the item does not hold the press, and let go
+        of over the item: the bar has the release (pointer capture) and hands it on.
+        """
+        with running_widgets() as stage:
+            menubar = _stage_menubar(stage)
+            file_menu = _create_menu_item(stage.groups)
+            stage.run_frame()
+            stage.mouse_down(BAR_PAST_THE_MENUS)
+            assert file_menu.is_active is False
+            released = mocker.spy(menubar, 'on_left_mouse_button_up_event')
 
-        # MenuBar calls on_left_mouse_button_down_event on the sprite (yes, down on up; BUGS.md
-        # #165), then, as the item did not hold the press, hands it the release: it is chosen,
-        # and up again, as it already ended up in real frames, where its own release came after
-        # the bar's (bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md)
-        assert file_menu.is_active is False
-        assert file_menu.image is file_menu.menu_up_image
-        assert [event.menu for event in _menu_events_posted()] == [file_menu]
+            stage.mouse_up(FILE_MENU_POSITION)
 
-    def test_button_up_releases_the_sub_items(self):
+            # MenuBar calls on_left_mouse_button_down_event on the sprite (yes, down on up;
+            # BUGS.md #165), then, as the item did not hold the press, hands it the release: it
+            # is chosen, and up again
+            # (bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md)
+            assert released.call_count == 1
+            assert file_menu.is_active is False
+            assert file_menu.image is file_menu.menu_up_image
+            # The choice the release posted reaches the scene in the next frame
+            stage.run_frame()
+            assert [event.menu for event in stage.scene.menu_choices] == [file_menu]
+
+    @pytest.mark.draws_frames
+    def test_button_up_releases_the_sub_items(self, mocker):
         """Test left mouse button up sends the button up to the menu's sub items."""
-        menubar = _create_menubar()
-        file_menu = _create_menu_item(menubar.all_sprites)
-        menubar.add_menu(file_menu)
-        new_file = _create_menu_item(menubar.all_sprites, name='NewFile', height=20)
-        file_menu.add_menu(new_file)
-        new_file.is_active = True
+        with running_widgets() as stage:
+            menubar = _stage_menubar(stage)
+            file_menu = _create_menu_item(stage.groups)
+            menubar.add_menu(file_menu)
+            new_file = _create_menu_item(stage.groups, name='NewFile', height=20)
+            file_menu.add_menu(new_file)
+            stage.run_frame()
+            # The press on the menu presses its sub-items too
+            stage.mouse_down(FILE_MENU_POSITION)
+            assert new_file.is_active is True
+            released = mocker.spy(menubar, 'on_left_mouse_button_up_event')
 
-        menubar.on_left_mouse_button_up_event(
-            _mouse_event(FILE_MENU_POSITION, pygame.MOUSEBUTTONUP)
-        )
+            stage.mouse_up(FILE_MENU_POSITION)
 
-        assert new_file.is_active is False
+            assert released.call_count == 1
+            assert new_file.is_active is False
 
-    def test_button_up_no_collisions(self):
-        """Test left mouse button up away from every menu item changes nothing."""
-        menubar = _create_menubar()
-        file_menu = _create_menu_item(menubar.all_sprites)
+    @pytest.mark.draws_frames
+    def test_button_up_no_collisions(self, mocker):
+        """Test left mouse button up away from every menu item changes nothing.
 
-        menubar.on_left_mouse_button_up_event(_mouse_event(EMPTY_POSITION, pygame.MOUSEBUTTONUP))
+        The bar is pressed away from the item and let go of off the bar: the bar has the release
+        (pointer capture), over no menu item.
+        """
+        with running_widgets() as stage:
+            menubar = _stage_menubar(stage)
+            file_menu = _create_menu_item(stage.groups)
+            stage.run_frame()
+            stage.mouse_down(BAR_PAST_THE_MENUS)
+            released = mocker.spy(menubar, 'on_left_mouse_button_up_event')
 
-        assert file_menu.is_active is False
-        assert _menu_events_posted() == []
+            stage.mouse_up(EMPTY_POSITION)
+
+            assert released.call_count == 1
+            assert file_menu.is_active is False
+            stage.run_frame()
+            assert stage.scene.menu_choices == []
 
 
 class TestMenuItemMouseMotionEvent:
     """Test MenuItem.on_mouse_motion_event()."""
 
     def test_motion_event_with_no_collisions(self):
-        """Test mouse motion event with no collisions clears focus."""
+        """Test mouse motion event with no collisions clears focus.
+
+        Called by hand: the motion is away from the item, and the mouse manager hands a motion
+        only to the sprite under the pointer. The handler's own contract.
+        """
         menu_item = _create_menu_item(pygame.sprite.LayeredDirty())
         menu_item.has_focus = True
 
@@ -315,7 +405,11 @@ class TestMenuItemMouseMotionEvent:
         assert menu_item.has_focus is False
 
     def test_motion_event_with_collided_sub_item(self):
-        """Test mouse motion reaches the registered sub item under the mouse."""
+        """Test mouse motion reaches the registered sub item under the mouse.
+
+        Called by hand: the motion is over the sub-item, away from the item, and the mouse
+        manager hands a motion only to the sprite under the pointer. The handler's own contract.
+        """
         groups = pygame.sprite.LayeredDirty()
         menu_item = _create_menu_item(groups)
         new_file = _create_menu_item(groups, name='NewFile', position=(0, 200), height=20)
@@ -331,7 +425,11 @@ class TestMenuItemMouseEnterEvent:
     """Test MenuItem.on_mouse_enter_event()."""
 
     def test_enter_sets_focus(self):
-        """Test mouse enter sets has_focus on MenuItem."""
+        """Test mouse enter sets has_focus on MenuItem.
+
+        Called by hand: the engine never hands a menu an enter or exit (no dispatcher calls a
+        menu's enter or exit handlers). The handler's own contract.
+        """
         menu_item = _create_menu_item(pygame.sprite.LayeredDirty())
 
         menu_item.on_mouse_enter_event(_mouse_event(FILE_MENU_POSITION))
@@ -339,7 +437,11 @@ class TestMenuItemMouseEnterEvent:
         assert menu_item.has_focus is True
 
     def test_enter_calls_enter_on_collided_sub_item(self):
-        """Test mouse enter gives the registered sub item under the mouse focus."""
+        """Test mouse enter gives the registered sub item under the mouse focus.
+
+        Called by hand: the engine never hands a menu an enter or exit (no dispatcher calls a
+        menu's enter or exit handlers). The handler's own contract.
+        """
         groups = pygame.sprite.LayeredDirty()
         menu_item = _create_menu_item(groups)
         new_file = _create_menu_item(groups, name='NewFile', position=(0, 200), height=20)
@@ -354,7 +456,11 @@ class TestMenuItemMouseExitEvent:
     """Test MenuItem.on_mouse_exit_event()."""
 
     def test_exit_clears_focus(self):
-        """Test mouse exit clears has_focus and sets dirty."""
+        """Test mouse exit clears has_focus and sets dirty.
+
+        Called by hand: the engine never hands a menu an enter or exit (no dispatcher calls a
+        menu's enter or exit handlers). The handler's own contract.
+        """
         menu_item = _create_menu_item(pygame.sprite.LayeredDirty())
         menu_item.has_focus = True
 
@@ -364,7 +470,11 @@ class TestMenuItemMouseExitEvent:
         assert menu_item.dirty == 1
 
     def test_exit_calls_exit_on_collided_sub_item(self):
-        """Test mouse exit takes the focus from the registered sub item under the mouse."""
+        """Test mouse exit takes the focus from the registered sub item under the mouse.
+
+        Called by hand: the engine never hands a menu an enter or exit (no dispatcher calls a
+        menu's enter or exit handlers). The handler's own contract.
+        """
         groups = pygame.sprite.LayeredDirty()
         menu_item = _create_menu_item(groups)
         new_file = _create_menu_item(groups, name='NewFile', position=(0, 200), height=20)
@@ -382,7 +492,11 @@ class TestMenuItemLeftMouseButtonUpEvent:
     """Test MenuItem.on_left_mouse_button_up_event()."""
 
     def test_button_up_restores_up_image(self):
-        """Test button up restores menu_up_image and deactivates."""
+        """Test button up restores menu_up_image and deactivates.
+
+        Called by hand: the press is away from the item, and the engine never hands a press to a
+        sprite it is not over (the scene finds the sprites under it). The handlers' own contract.
+        """
         menu_item = _create_menu_item(pygame.sprite.LayeredDirty())
         original_up_image = menu_item.menu_up_image
         menu_item.on_left_mouse_button_down_event(
@@ -397,65 +511,75 @@ class TestMenuItemLeftMouseButtonUpEvent:
         assert menu_item.is_active is False
         assert menu_item.dirty == 2
 
+    @pytest.mark.draws_frames
     def test_button_up_invokes_callback(self, mocker):
         """A release over another item chooses nothing: a choice is a press and release over it.
 
         bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md (the menu bar
         chooses the item let go of over).
         """
-        groups = pygame.sprite.LayeredDirty()
-        menu_item = _create_menu_item(groups)
-        collided_item = _create_menu_item(groups, name='NewFile', position=(0, 200))
-        callback = mocker.Mock()
-        collided_item.callbacks = {'on_menu_item_event': callback}
-        menu_item.on_left_mouse_button_down_event(
-            _mouse_event(menu_item.rect.center, pygame.MOUSEBUTTONDOWN)
-        )
-        event = _mouse_event(collided_item.rect.center, pygame.MOUSEBUTTONUP)
+        with running_widgets() as stage:
+            menu_item = _create_menu_item(stage.groups)
+            collided_item = _create_menu_item(stage.groups, name='NewFile', position=(0, 200))
+            stage.run_frame()
+            callback = mocker.Mock()
+            collided_item.callbacks = {'on_menu_item_event': callback}
+            stage.mouse_down(menu_item.rect.center)
+            assert menu_item.is_active is True
+            released = mocker.spy(menu_item, 'on_left_mouse_button_up_event')
 
-        menu_item.on_left_mouse_button_up_event(event)
+            stage.mouse_up(collided_item.rect.center)
 
-        callback.assert_not_called()
+            assert released.call_count == 1
+            callback.assert_not_called()
 
+    @pytest.mark.draws_frames
     def test_a_press_and_release_over_the_item_run_its_callback(self, mocker):
         """A choice: the item's own press and its release over it run its callback once."""
-        groups = pygame.sprite.LayeredDirty()
-        menu_item = _create_menu_item(groups)
-        callback = mocker.Mock()
-        menu_item.callbacks = {'on_menu_item_event': callback}
-        menu_item.on_left_mouse_button_down_event(
-            _mouse_event(menu_item.rect.center, pygame.MOUSEBUTTONDOWN)
-        )
-        event = _mouse_event(menu_item.rect.center, pygame.MOUSEBUTTONUP)
+        with running_widgets() as stage:
+            menu_item = _create_menu_item(stage.groups)
+            stage.run_frame()
+            callback = mocker.Mock()
+            menu_item.callbacks = {'on_menu_item_event': callback}
+            stage.mouse_down(menu_item.rect.center)
+            assert menu_item.is_active is True
 
-        menu_item.on_left_mouse_button_up_event(event)
+            stage.mouse_up(menu_item.rect.center)
 
-        callback.assert_called_once_with(menu_item, event)
+            # Once, with the item and the engine's own release
+            callback.assert_called_once()
+            (item, event), _ = callback.call_args
+            assert item is menu_item
+            assert (event.type, event.pos) == (pygame.MOUSEBUTTONUP, menu_item.rect.center)
 
+    @pytest.mark.draws_frames
     def test_button_up_posts_menu_event(self):
         """A press and its release over the item post a MENUEVENT naming it, once."""
-        groups = pygame.sprite.LayeredDirty()
-        menu_item = _create_menu_item(groups)
-        _create_menu_item(groups, name='NewFile', position=(0, 200))
-        menu_item.on_left_mouse_button_down_event(
-            _mouse_event(menu_item.rect.center, pygame.MOUSEBUTTONDOWN)
-        )
+        with running_widgets() as stage:
+            menu_item = _create_menu_item(stage.groups)
+            _create_menu_item(stage.groups, name='NewFile', position=(0, 200))
+            stage.run_frame()
+            stage.mouse_down(menu_item.rect.center)
+            assert menu_item.is_active is True
 
-        menu_item.on_left_mouse_button_up_event(
-            _mouse_event(menu_item.rect.center, pygame.MOUSEBUTTONUP)
-        )
+            stage.mouse_up(menu_item.rect.center)
 
-        posted_events = _menu_events_posted()
-        assert len(posted_events) == 1
-        assert posted_events[0].menu is menu_item
-        assert posted_events[0].menu_item is menu_item
+            # The choice the release posted reaches the scene in the next frame
+            stage.run_frame()
+            assert len(stage.scene.menu_choices) == 1
+            assert stage.scene.menu_choices[0].menu is menu_item
+            assert stage.scene.menu_choices[0].menu_item is menu_item
 
 
 class TestMenuItemLeftMouseButtonDownEvent:
     """Test MenuItem.on_left_mouse_button_down_event()."""
 
     def test_button_down_sets_down_image_and_activates(self):
-        """Test button down switches to menu_down_image and activates."""
+        """Test button down switches to menu_down_image and activates.
+
+        Called by hand: the press is away from the item, and the engine never hands a press to a
+        sprite it is not over (the scene finds the sprites under it). The handler's own contract.
+        """
         menu_item = _create_menu_item(pygame.sprite.LayeredDirty())
 
         menu_item.on_left_mouse_button_down_event(
@@ -468,7 +592,11 @@ class TestMenuItemLeftMouseButtonDownEvent:
         assert menu_item.dirty == 2
 
     def test_button_down_propagates_to_collided_sub_items(self):
-        """Test button down presses the registered sub item under the mouse."""
+        """Test button down presses the registered sub item under the mouse.
+
+        Called by hand: the press is over the sub-item, away from the item, and the engine never
+        hands a press to a sprite it is not over. The handler's own contract.
+        """
         groups = pygame.sprite.LayeredDirty()
         menu_item = _create_menu_item(groups)
         new_file = _create_menu_item(groups, name='NewFile', position=(0, 200), height=20)
@@ -503,7 +631,11 @@ class TestMenuItemNestedSubMenus:
         return menu_item, sub_item, nested_item, sub_item.rect.center
 
     def test_motion_reaches_nested_sub_items(self):
-        """It iterated the dict's keys (names) and called the handler on a string."""
+        """It iterated the dict's keys (names) and called the handler on a string.
+
+        Called by hand: the motion is over the sub-item, away from the item, and the mouse
+        manager hands a motion only to the sprite under the pointer. The handler's own contract.
+        """
         menu_item, sub_item, nested_item, position = self._menu_with_nested_item()
         sub_item.has_focus = True
         nested_item.has_focus = True
@@ -514,6 +646,11 @@ class TestMenuItemNestedSubMenus:
         assert nested_item.has_focus is False
 
     def test_enter_reaches_nested_sub_items(self):
+        """A menu's enter reaches its sub-item's own sub-items.
+
+        Called by hand: the engine never hands a menu an enter or exit (no dispatcher calls a
+        menu's enter or exit handlers). The handler's own contract.
+        """
         menu_item, sub_item, nested_item, position = self._menu_with_nested_item()
 
         menu_item.on_mouse_enter_event(_mouse_event(position))
@@ -522,7 +659,11 @@ class TestMenuItemNestedSubMenus:
         assert nested_item.has_focus is True
 
     def test_exit_sends_exit_to_nested_sub_items(self):
-        """Leaving the menu leaves its nested items too (it sent them an enter event)."""
+        """Leaving the menu leaves its nested items too (it sent them an enter event).
+
+        Called by hand: the engine never hands a menu an enter or exit (no dispatcher calls a
+        menu's enter or exit handlers). The handler's own contract.
+        """
         menu_item, sub_item, nested_item, position = self._menu_with_nested_item()
         sub_item.has_focus = True
         nested_item.has_focus = True

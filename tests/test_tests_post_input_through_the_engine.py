@@ -839,6 +839,86 @@ ALLOWED_HANDLER_CALLS: dict[tuple[str, str], tuple[int, str]] = {
         'tests/ui/test_ui_input.py',
         'TestInputBoxHandsBackTheGamesInputSettings.test_key_up_that_deactivates_the_box',
     ): (1, KEY_RELEASE_FROM_THE_OWNER),
+    (
+        'tests/ui/test_menubar_events.py',
+        'TestMenuBarMouseEnterEvent.test_mouse_enter_sets_focus',
+    ): (1, NEVER_HANDED_TO_A_MENU_ITEM),
+    (
+        'tests/ui/test_menubar_events.py',
+        'TestMenuBarMouseEnterEvent.test_mouse_enter_with_collided_menu_item',
+    ): (1, NEVER_HANDED_TO_A_MENU_ITEM),
+    (
+        'tests/ui/test_menubar_events.py',
+        'TestMenuBarMouseEnterEvent.test_mouse_enter_propagates_to_sub_menu_items',
+    ): (1, NEVER_HANDED_TO_A_MENU_ITEM),
+    (
+        'tests/ui/test_menubar_events.py',
+        'TestMenuBarMouseEnterEvent.test_mouse_enter_ignores_non_registered_sprites',
+    ): (1, NEVER_HANDED_TO_A_MENU_ITEM),
+    (
+        'tests/ui/test_menubar_events.py',
+        'TestMenuBarMouseExitEvent.test_mouse_exit_clears_focus',
+    ): (1, NEVER_HANDED_TO_A_MENU_ITEM),
+    (
+        'tests/ui/test_menubar_events.py',
+        'TestMenuBarMouseExitEvent.test_mouse_exit_with_collided_menu_item',
+    ): (1, NEVER_HANDED_TO_A_MENU_ITEM),
+    (
+        'tests/ui/test_menubar_events.py',
+        'TestMenuBarMouseExitEvent.test_mouse_exit_propagates_to_sub_menu_items',
+    ): (1, NEVER_HANDED_TO_A_MENU_ITEM),
+    (
+        'tests/ui/test_menubar_events.py',
+        'TestMenuBarLeftMouseButtonDownEvent.test_button_down_no_collisions',
+    ): (1, PRESS_AWAY_FROM_THE_WIDGET),
+    (
+        'tests/ui/test_menubar_events.py',
+        'TestMenuItemMouseMotionEvent.test_motion_event_with_no_collisions',
+    ): (1, POINTER_ELSEWHERE),
+    (
+        'tests/ui/test_menubar_events.py',
+        'TestMenuItemMouseMotionEvent.test_motion_event_with_collided_sub_item',
+    ): (1, POINTER_ELSEWHERE),
+    (
+        'tests/ui/test_menubar_events.py',
+        'TestMenuItemMouseEnterEvent.test_enter_sets_focus',
+    ): (1, NEVER_HANDED_TO_A_MENU_ITEM),
+    (
+        'tests/ui/test_menubar_events.py',
+        'TestMenuItemMouseEnterEvent.test_enter_calls_enter_on_collided_sub_item',
+    ): (1, NEVER_HANDED_TO_A_MENU_ITEM),
+    (
+        'tests/ui/test_menubar_events.py',
+        'TestMenuItemMouseExitEvent.test_exit_clears_focus',
+    ): (1, NEVER_HANDED_TO_A_MENU_ITEM),
+    (
+        'tests/ui/test_menubar_events.py',
+        'TestMenuItemMouseExitEvent.test_exit_calls_exit_on_collided_sub_item',
+    ): (1, NEVER_HANDED_TO_A_MENU_ITEM),
+    (
+        'tests/ui/test_menubar_events.py',
+        'TestMenuItemLeftMouseButtonUpEvent.test_button_up_restores_up_image',
+    ): (2, PRESS_AWAY_FROM_THE_WIDGET),
+    (
+        'tests/ui/test_menubar_events.py',
+        'TestMenuItemLeftMouseButtonDownEvent.test_button_down_sets_down_image_and_activates',
+    ): (1, PRESS_AWAY_FROM_THE_WIDGET),
+    (
+        'tests/ui/test_menubar_events.py',
+        'TestMenuItemLeftMouseButtonDownEvent.test_button_down_propagates_to_collided_sub_items',
+    ): (1, PRESS_AWAY_FROM_THE_WIDGET),
+    (
+        'tests/ui/test_menubar_events.py',
+        'TestMenuItemNestedSubMenus.test_motion_reaches_nested_sub_items',
+    ): (1, POINTER_ELSEWHERE),
+    (
+        'tests/ui/test_menubar_events.py',
+        'TestMenuItemNestedSubMenus.test_enter_reaches_nested_sub_items',
+    ): (1, NEVER_HANDED_TO_A_MENU_ITEM),
+    (
+        'tests/ui/test_menubar_events.py',
+        'TestMenuItemNestedSubMenus.test_exit_sends_exit_to_nested_sub_items',
+    ): (1, NEVER_HANDED_TO_A_MENU_ITEM),
     ('tests/ui/test_widgets.py', '_SceneHandingOverTheWheel.on_mouse_scroll_up_event'): (
         1,
         A_SCENES_OWN_DISPATCH,
@@ -923,7 +1003,6 @@ ALLOWED_HANDLER_CALLS_BY_FILE: dict[str, tuple[int, str]] = {
     'tests/stand_in_harness_games.py': (4, TO_MOVE),
     'tests/test_record_bundled_demos.py': (1, TO_MOVE),
     'tests/ui/test_dialogs.py': (48, TO_MOVE),
-    'tests/ui/test_menubar_events.py': (32, TO_MOVE),
     'tests/world/test_transition_input.py': (7, TO_MOVE),
 }
 
