@@ -9,6 +9,7 @@ import pytest
 
 from glitchygames.checks import required
 from glitchygames.events import KeyEvent, MouseButtonEvent
+from glitchygames.recording import post_input_event
 from glitchygames.replay.tools.golden_traces import golden_game
 from glitchygames.scenes import Scene
 from glitchygames.ui import ColorChannel, ColorWellSprite, MultiLineTextBox, SliderSprite
@@ -1044,7 +1045,7 @@ class _SlidersGame(Scene):
 def _post_key(manager, key, *, unicode=''):
     """Post a key's press and its release, each in its own frame."""
     for event_type in (pygame.KEYDOWN, pygame.KEYUP):
-        pygame.event.post(
+        post_input_event(
             pygame.event.Event(event_type, key=key, mod=0, unicode=unicode, scancode=0)
         )
         manager.run_frame()
@@ -1055,7 +1056,7 @@ def _post_press(manager, position):
 
     No release: a plain Scene's text sprite has no handler for one.
     """
-    pygame.event.post(pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=position, button=1))
+    post_input_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=position, button=1))
     manager.run_frame()
 
 
