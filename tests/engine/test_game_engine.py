@@ -1651,6 +1651,9 @@ class TestUnhandledEventTracking:
         mocker.patch('pygame.quit')
         post_input_event(pygame.event.Event(pygame.QUIT))
         post_input_event(pygame.event.Event(pygame.USEREVENT, left='over'))
+        # The events are queued before the shutdown, or an empty queue after it shows nothing
+        assert pygame.event.peek(pygame.QUIT)
+        assert pygame.event.peek(pygame.USEREVENT)
 
         engine._shutdown()
 
