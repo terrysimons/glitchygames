@@ -48,7 +48,7 @@ from glitchygames.input.state import (
     set_current_input,
 )
 from glitchygames.live_sources import LiveSources
-from glitchygames.recording import json_safe_value
+from glitchygames.recording import json_safe_value, post_input_event
 from glitchygames.sources import install_sources
 from glitchygames.tracing import TraceFormatError
 
@@ -662,7 +662,7 @@ def test_doors_whose_devices_read_no_midi_pump_the_event_queue_alone(mocker):
     )
     pygame.event.clear()
     posted = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_a, mod=0, unicode='a', scancode=4)
-    assert pygame.event.post(posted)
+    assert post_input_event(posted)
 
     batch = sources.pump_events()
 

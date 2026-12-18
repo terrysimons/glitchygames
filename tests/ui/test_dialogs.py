@@ -1900,7 +1900,7 @@ class TestConfirmationDialogInTheFrameLoop:
             panel_center = dialog.panel.rect.center
             for frame_keys in ([], [], [pygame.K_ESCAPE], [], []):
                 for key in frame_keys:
-                    pygame.event.post(
+                    post_input_event(
                         pygame.event.Event(pygame.KEYDOWN, key=key, mod=0, unicode='', scancode=0)
                     )
                 manager.dt = FRAME_SECONDS
@@ -2113,7 +2113,7 @@ INPUT_DIALOGS_AND_THEIR_OUTCOMES = {
 
 def _post_key(event_type, *, key, unicode=''):
     """Post a key's press or release, as SDL delivers it."""
-    pygame.event.post(pygame.event.Event(event_type, key=key, mod=0, unicode=unicode, scancode=0))
+    post_input_event(pygame.event.Event(event_type, key=key, mod=0, unicode=unicode, scancode=0))
 
 
 class TestReturnAndEscapeInARunningGame:
@@ -2774,7 +2774,7 @@ class TestConfirmingOverAPlainScene:
         dialog.dialog.input_box.text = text
         position = dialog.dialog.confirm_button.rect.center
         for event_type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP):
-            pygame.event.post(pygame.event.Event(event_type, pos=position, button=1))
+            post_input_event(pygame.event.Event(event_type, pos=position, button=1))
             run_two_frames()
 
     @pytest.mark.draws_frames

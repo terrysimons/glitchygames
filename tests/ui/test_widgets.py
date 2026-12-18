@@ -41,6 +41,7 @@ from glitchygames.input.state import (
     InputSnapshot,
     set_current_input,
 )
+from glitchygames.recording import post_input_event
 from glitchygames.replay.tools.golden_traces import golden_game
 from glitchygames.scenes import Scene
 from glitchygames.sources import advance_frame_clock
@@ -5186,7 +5187,7 @@ class TestEveryWidgetTakesTheWholeMouse:
                 ),
                 pygame.event.Event(pygame.MOUSEWHEEL, x=0, y=1, flipped=False, which=0),
             ):
-                pygame.event.post(event)
+                post_input_event(event)
                 manager.dt = FRAME_SECONDS
                 manager.run_frame()
 

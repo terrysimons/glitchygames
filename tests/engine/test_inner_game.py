@@ -60,6 +60,7 @@ from glitchygames.inner_game import (
     is_refused_short_flag_cluster,
     refused_arguments,
 )
+from glitchygames.recording import post_input_event
 from glitchygames.render_target import render_target
 from glitchygames.replay.input_blocking import REAL_INPUT_EVENT_TYPES
 from glitchygames.replay.pacer import TickBudget
@@ -498,7 +499,7 @@ def sentinel_in_sdl_queue() -> Generator[pygame.event.Event]:
     """
     pygame.event.clear()
     sentinel = pygame.event.Event(SENTINEL_EVENT_TYPE, {'marker': 'outer'})
-    pygame.event.post(sentinel)
+    post_input_event(sentinel)
     try:
         yield sentinel
     finally:

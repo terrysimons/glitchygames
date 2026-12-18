@@ -22,6 +22,7 @@ import pygame
 import pytest
 
 from glitchygames.checks import required
+from glitchygames.recording import post_input_event
 from glitchygames.replay.tools.golden_traces import GoldenTraceSceneManager
 from glitchygames.scenes import Scene
 from glitchygames.scenes.builtin_scene import BuiltInScene
@@ -403,7 +404,7 @@ class TestOneEventStaysWithOneScene:
                 step(scene_manager, *_before(posted[0].type), *posted[:event_number])
                 journal.start_over(leave_at_call=stop_at_call, leave=scene_manager.stop)
                 journal.after_leaving = functools.partial(scene_manager.switch_to_scene, second)
-                pygame.event.post(posted[event_number])
+                post_input_event(posted[event_number])
                 # Only the events, because a frame goes on to draw the scene that is gone: a
                 # to-do in plans/future-work.md
                 _engine_of(scene_manager).process_events()
@@ -708,7 +709,7 @@ class TestAskingForASwitch:
             seen.append(isolated_scene_manager.active_scene)
 
         scene.action = ask_for_none
-        pygame.event.post(_space(pygame.KEYDOWN))
+        post_input_event(_space(pygame.KEYDOWN))
         _engine_of(isolated_scene_manager).process_events()
 
         assert seen == [scene]
@@ -746,7 +747,7 @@ class TestAskingForASwitch:
             raise error
 
         scene.action = ask_then_raise
-        pygame.event.post(_space(pygame.KEYDOWN))
+        post_input_event(_space(pygame.KEYDOWN))
         with pytest.raises(type(error)) as raised:
             _engine_of(isolated_scene_manager).process_events()
 
@@ -767,7 +768,7 @@ class TestAskingForASwitch:
         failure = RuntimeError('the setup failed')
         failing = SetupCountingScene(options=scene.options, failure=failure)
         scene.action = lambda: isolated_scene_manager.switch_to_scene(failing)
-        pygame.event.post(_space(pygame.KEYDOWN))
+        post_input_event(_space(pygame.KEYDOWN))
         with pytest.raises(RuntimeError) as raised:
             _engine_of(isolated_scene_manager).process_events()
         assert raised.value is failure
@@ -789,7 +790,7 @@ class TestAskingForASwitch:
 
         def process_a_release_inside() -> None:
             scene.action = lambda: isolated_scene_manager.switch_to_scene(target)
-            pygame.event.post(_posted_key(event_type=pygame.KEYDOWN, key=pygame.K_RIGHT))
+            post_input_event(_posted_key(event_type=pygame.KEYDOWN, key=pygame.K_RIGHT))
             _engine_of(isolated_scene_manager).process_events()
             seen.append(isolated_scene_manager.active_scene)
 
@@ -907,7 +908,7 @@ class TestUnpausingInAnEvent:
             raise error
 
         pause_screen.action = resume_then_raise
-        pygame.event.post(_space(pygame.KEYDOWN))
+        post_input_event(_space(pygame.KEYDOWN))
         with pytest.raises(RuntimeError) as raised:
             _engine_of(isolated_scene_manager).process_events()
         assert raised.value is error
@@ -1091,7 +1092,7 @@ class TestStoppingInAnEvent:
             order.append('stop() returned')
 
         scene.action = stop
-        pygame.event.post(_space(pygame.KEYDOWN))
+        post_input_event(_space(pygame.KEYDOWN))
         _engine_of(isolated_scene_manager).process_events()
 
         assert order == ['stop() returned', 'cleanup', 'voices released']
@@ -1115,7 +1116,7 @@ class TestStoppingInAnEvent:
                 isolated_scene_manager.stop()
 
         scene.action = stop_and_switch
-        pygame.event.post(_space(pygame.KEYDOWN))
+        post_input_event(_space(pygame.KEYDOWN))
         _engine_of(isolated_scene_manager).process_events()
 
         assert isolated_scene_manager.active_scene is None
@@ -1147,7 +1148,7 @@ class TestStoppingInAnEvent:
         game.next_scene = QuitButtonPauseScreen(options=game.options)
         step(isolated_scene_manager)
         step(isolated_scene_manager, _left_mouse_button(pygame.MOUSEBUTTONDOWN))
-        pygame.event.post(_left_mouse_button(pygame.MOUSEBUTTONUP))
+        post_input_event(_left_mouse_button(pygame.MOUSEBUTTONUP))
         _engine_of(isolated_scene_manager).process_events()
 
         assert isolated_scene_manager.active_scene is None
@@ -1170,7 +1171,7 @@ class TestStoppingInAnEvent:
         if stops_in == 'kept release':
             game.on_key_up_event = lambda event: isolated_scene_manager.stop()
         pause_screen.action = stop_and_unpause
-        pygame.event.post(_space(pygame.KEYDOWN))
+        post_input_event(_space(pygame.KEYDOWN))
         _engine_of(isolated_scene_manager).process_events()
 
         assert isolated_scene_manager.active_scene is None
@@ -1187,7 +1188,7 @@ class TestStoppingInAnEvent:
             raise error
 
         scene.action = stop_then_raise
-        pygame.event.post(_space(pygame.KEYDOWN))
+        post_input_event(_space(pygame.KEYDOWN))
         with pytest.raises(RuntimeError) as raised:
             _engine_of(isolated_scene_manager).process_events()
         assert raised.value is error
@@ -1344,12 +1345,12 @@ class TestAClosingTakeoverHandsBackAsItsEventEnds:
 
         def ask_then_process_a_release() -> None:
             pause_screen.next_scene = game
-            pygame.event.post(_posted_key(event_type=pygame.KEYUP, key=pygame.K_LEFT))
+            post_input_event(_posted_key(event_type=pygame.KEYUP, key=pygame.K_LEFT))
             _engine_of(isolated_scene_manager).process_events()
             seen.append(isolated_scene_manager.active_scene)
 
         pause_screen.action = ask_then_process_a_release
-        pygame.event.post(_space(pygame.KEYDOWN))
+        post_input_event(_space(pygame.KEYDOWN))
         _engine_of(isolated_scene_manager).process_events()
 
         assert seen == [pause_screen]
@@ -1383,7 +1384,7 @@ class TestAClosingTakeoverHandsBackAsItsEventEnds:
         takeover.transition_to(game, FadeTransition(duration=0.25))
         takeover.next_scene = game
 
-        pygame.event.post(_left_mouse_button(pygame.MOUSEMOTION))
+        post_input_event(_left_mouse_button(pygame.MOUSEMOTION))
         _engine_of(isolated_scene_manager).process_events()
         assert isolated_scene_manager.active_scene is takeover
 

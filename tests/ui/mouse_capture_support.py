@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Final, Literal
 
 import pygame
 
+from glitchygames.recording import post_input_event
 from glitchygames.scenes import Scene
 from glitchygames.sprites import Sprite
 from glitchygames.ui import (
@@ -187,7 +188,7 @@ def post_mouse(
         attributes |= {'rel': (0, 0), 'buttons': buttons_held}
     else:
         attributes['button'] = button
-    pygame.event.post(pygame.event.Event(event_type, attributes))
+    post_input_event(pygame.event.Event(event_type, attributes))
     manager.run_frame()
 
 

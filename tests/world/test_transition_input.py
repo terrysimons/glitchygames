@@ -22,6 +22,7 @@ import pytest
 
 from glitchygames.input import ActionMap
 from glitchygames.input.devices import JOYSTICK_KIND, DeviceDescriptor
+from glitchygames.recording import post_input_event
 from glitchygames.replay.tools.golden_traces import (
     FRAME_SECONDS,
     RANDOM_SEED,
@@ -306,7 +307,7 @@ def step(manager: GoldenTraceSceneManager, *events: pygame.event.Event) -> None:
     manager.dt = FRAME_SECONDS
     discard_environment_events()
     for event in events:
-        pygame.event.post(event)
+        post_input_event(event)
     manager.run_frame()
 
 
@@ -501,7 +502,7 @@ def test_controller_disconnect_during_transition_is_processed(mocker):
         # Post after the environment-event filter (which drops device events)
         manager.dt = FRAME_SECONDS
         discard_environment_events()
-        pygame.event.post(removal)
+        post_input_event(removal)
         manager.run_frame()
 
         assert manager._active_transition is not None

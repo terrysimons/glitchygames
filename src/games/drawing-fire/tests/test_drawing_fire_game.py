@@ -58,6 +58,7 @@ from glitchygames.events import GAMEEVENT
 from glitchygames.events.base import GameEvent
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.randomness import reset_streams
+from glitchygames.recording import post_input_event
 from tests.input.stand_in_devices import STAND_IN_PAD, install_stand_in_devices
 from tests.replay.playback_fixtures import step_finishing
 from tests.world.frame_harness import running_scene
@@ -1048,7 +1049,7 @@ def test_a_controllers_axis_events_are_ignored_on_purpose():
         install_stand_in_devices(descriptors=[STAND_IN_PAD])
         engine._initialize_event_managers()
         pygame.event.clear()
-        pygame.event.post(
+        post_input_event(
             pygame.event.Event(
                 pygame.CONTROLLERAXISMOTION,
                 instance_id=STAND_IN_PAD.instance_id,

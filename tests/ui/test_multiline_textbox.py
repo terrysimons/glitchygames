@@ -23,6 +23,7 @@ from glitchygames.fonts import font_manager as font_manager_module
 from glitchygames.fonts.font_manager import ink_extent
 from glitchygames.fonts.shaping import render_shaped_line
 from glitchygames.input.state import InputSnapshot, set_current_input
+from glitchygames.recording import post_input_event
 from glitchygames.replay.tools.golden_traces import golden_game
 from glitchygames.scenes import Scene
 from glitchygames.sprites import Sprite
@@ -1531,14 +1532,14 @@ def test_on_submit_may_switch_scenes(switch, box_keeps_typing):
         chat.box.text = 'hello'
         pygame.key.set_mods(pygame.KMOD_LCTRL)
         try:
-            pygame.event.post(_make_key_event(pygame.K_RETURN))
+            post_input_event(_make_key_event(pygame.K_RETURN))
             manager.run_frame()
         finally:
             pygame.key.set_mods(modifiers_before)
-        pygame.event.post(
+        post_input_event(
             pygame.event.Event(pygame.KEYUP, key=pygame.K_RETURN, unicode='', mod=0, scancode=0)
         )
-        pygame.event.post(_make_key_event(pygame.K_a, unicode_char='a'))
+        post_input_event(_make_key_event(pygame.K_a, unicode_char='a'))
         manager.run_frame()
 
         assert seen_in_the_callback == [('hello', False, [])]
@@ -2206,9 +2207,9 @@ def _turn_the_wheel(*, manager, mocker, position, notches):
     mocker.patch('pygame.mouse.get_pos', return_value=position)
     button = pygame.BUTTON_WHEELUP if notches > 0 else pygame.BUTTON_WHEELDOWN
     for _ in range(abs(notches)):
-        pygame.event.post(_wheel_event(1 if notches > 0 else -1))
+        post_input_event(_wheel_event(1 if notches > 0 else -1))
         for press_or_release in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP):
-            pygame.event.post(pygame.event.Event(press_or_release, pos=position, button=button))
+            post_input_event(pygame.event.Event(press_or_release, pos=position, button=button))
     manager.run_frame()
 
 
@@ -2254,7 +2255,7 @@ class TestTheWheelScrollsTheBoxUnderThePointer:
             assert (box.scroll_offset, box.cursor_pos) == (0, len(box.text))
             assert box.is_active is True
 
-            pygame.event.post(_make_key_event(pygame.K_a, unicode_char='a'))
+            post_input_event(_make_key_event(pygame.K_a, unicode_char='a'))
             manager.run_frame()
 
             assert box.text.endswith('line 29a')

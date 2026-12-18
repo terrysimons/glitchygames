@@ -27,6 +27,7 @@ from glitchygames.events import (
 )
 from glitchygames.events.base import HashableEvent
 from glitchygames.fonts import font_manager
+from glitchygames.recording import post_input_event
 from glitchygames.replay.tools.golden_traces import golden_game, press, release
 from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
 from tests.input.stand_in_devices import STAND_IN_PAD
@@ -330,7 +331,7 @@ def test_raw_device_events_are_handled_under_no_unhandled_events(input_mode):
     'scene_class',
     [TitleScene, IntroScene, FeatureCardScene, NeighborhoodScene, GameOverScene],
 )
-def test_every_screen_ignores_the_mouse(scene_class, mouse_events):
+def test_every_screen_ignores_the_mouse(scene_class, mouse_events, mocker):
     """The game has no mouse control, and every screen says so: nothing raises, nothing changes.
 
     The attract screen, which needs an inner game's channels, is in its own test file.
@@ -340,10 +341,13 @@ def test_every_screen_ignores_the_mouse(scene_class, mouse_events):
     """
     with support.running_game(scene_class=scene_class) as (engine, scene):
         pygame.event.clear()
+        deliveries = mocker.spy(engine, 'deliver_pygame_event')
         for event in mouse_events:
-            pygame.event.post(event)
+            post_input_event(event)
 
         assert engine.process_events() is True
+        # The input arrived (it is ignored, not lost)
+        assert deliveries.call_count == len(mouse_events)
         assert engine.scene_manager.active_scene is scene
 
 
@@ -475,7 +479,7 @@ def test_pausing_and_resuming_keeps_every_connected_player():
 def run_frame_with(manager: GoldenTraceSceneManager, *posted: pygame.event.Event) -> None:
     """Run one whole frame with these events posted."""
     for event in posted:
-        pygame.event.post(event)
+        post_input_event(event)
     manager.dt = FRAME_SECONDS
     manager.run_frame()
 

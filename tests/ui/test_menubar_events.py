@@ -12,6 +12,7 @@ import pygame
 import pytest
 
 from glitchygames import events
+from glitchygames.recording import post_input_event
 from glitchygames.replay.tools.golden_traces import golden_game
 from glitchygames.scenes import Scene
 from glitchygames.ui import MenuBar, MenuItem
@@ -635,7 +636,7 @@ class _MenuGame(Scene):
 
 def _post(manager, event_type, **attributes):
     """Post an event in a frame of its own, then run one more (a quit is asked for there)."""
-    pygame.event.post(pygame.event.Event(event_type, **attributes))
+    post_input_event(pygame.event.Event(event_type, **attributes))
     manager.run_frame()
     manager.run_frame()
 

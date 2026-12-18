@@ -11,6 +11,7 @@ import pygame
 import pytest
 
 from glitchygames.display_mode import set_display_mode
+from glitchygames.recording import post_input_event
 from glitchygames.replay.tools.golden_traces import golden_game, press, release
 from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
 from paddleslap import Game, PaddleSlapGameOverScene
@@ -66,7 +67,7 @@ def test_pausing_as_the_last_ball_dies_saves_the_score_once():
 
     def run_frame_with(*posted: pygame.event.Event) -> None:
         for event in posted:
-            pygame.event.post(event)
+            post_input_event(event)
         manager.dt = FRAME_SECONDS
         manager.run_frame()
 

@@ -32,12 +32,11 @@ Where the rule stops:
   tools/golden_traces.py, for one). They live in the engine's source, not under a ``tests/``
   folder, so the scan does not read them; tests/test_engine_doors.py guards the engine's own
   posts.
-- The files in ALLOWED_DIRECT_POSTS posted straight to pygame when the rule was made. Each keeps
-  the exact number of posts it had: one more fails, and so does one fewer, until its entry is
-  lowered (or removed), so the list only shrinks. Their reasons fall in two groups, assigned from
-  each file's subject and a look at its posts, not a full audit: tests of the engine's event path
-  itself (what the engine does with an event in pygame's own queue that did not come through
-  ``post_input_event``), and tests that drive a game or a widget and are still to move.
+- The files in ALLOWED_DIRECT_POSTS post to pygame (or ``post_event`` a player's input) because
+  the test is about the engine's event path itself: what a recording, a replay's blocked input
+  types or the harness's queue check do with an event in pygame's own queue. Each keeps the exact
+  number of posts it has, with its own reason: one more fails, and so does one fewer, until its
+  entry is lowered (or removed), so the list only shrinks.
 - Both scans read the source, so they find a poster or handler that is named in it, through
   imports, aliases and ``getattr`` chains with a constant name. They cannot find one reached
   only at run time: ``vars(pygame.event)['post']``, ``pygame.event.__dict__['post']``,
@@ -110,60 +109,79 @@ MESSAGE = (
     'frame), never pygame.event.post'
 )
 
-# The test is about the engine's event path itself: what it does with an event that sits in
-# pygame's own queue without the external origin post_input_event gives
-ENGINE_EVENT_PATH = 'tests the engine event path with an event in pygame queue (not reviewed)'
-# The test drives a game or a widget with input posted straight to pygame, and is to move to
-# post_input_event: plans/future-work.md has the row
-NOT_YET_MOVED = 'drives a game or widget with input posted straight to pygame: to move'
-
 # File (from the repository root) -> (its posts when the rule was made, why it may). A post
 # counts each use direct_post_lines reports: those of post_event (with a player's input, or a
 # poster handed on) joined the count on 2026-12-17, so the recording tests' entries grew then
 ALLOWED_DIRECT_POSTS: dict[str, tuple[int, str]] = {
-    'src/games/brave-adventurer/tests/core/test_brave_adventurer_both_editions.py': (
-        3,
-        NOT_YET_MOVED,
-    ),
-    'src/games/clockwork-keep/tests/test_clockwork_keep.py': (3, NOT_YET_MOVED),
-    'src/games/drawing-fire/tests/test_drawing_fire_game.py': (1, NOT_YET_MOVED),
-    'src/games/mr-muncher/tests/test_mr_muncher.py': (11, NOT_YET_MOVED),
-    'src/games/paddleslap/tests/test_paddleslap_game_over.py': (1, NOT_YET_MOVED),
-    'src/games/zombies-aint-my-neighbors/tests/test_zombies_aint_my_neighbors_attract.py': (
+    'tests/replay/playback_fixtures.py': (
         1,
-        NOT_YET_MOVED,
+        (
+            'posts the events a playback-scope test hands it, as SDL gives them while the scope '
+            'blocks the real input types'
+        ),
     ),
-    'src/games/zombies-aint-my-neighbors/tests/test_zombies_aint_my_neighbors_title.py': (
-        2,
-        NOT_YET_MOVED,
+    'tests/replay/test_instant_replay.py': (
+        1,
+        (
+            'runs one test with each poster, post_event and post_input_event, to compare how a '
+            'recording keeps what each posts'
+        ),
     ),
-    'tests/engine/test_engine_event_system.py': (2, ENGINE_EVENT_PATH),
-    'tests/engine/test_game_engine.py': (2, ENGINE_EVENT_PATH),
-    'tests/engine/test_inner_game.py': (1, ENGINE_EVENT_PATH),
-    'tests/fonts/test_font_loader.py': (11, NOT_YET_MOVED),
-    'tests/input/test_input_devices.py': (1, ENGINE_EVENT_PATH),
-    'tests/replay/playback_fixtures.py': (1, ENGINE_EVENT_PATH),
-    'tests/replay/test_instant_replay.py': (1, ENGINE_EVENT_PATH),
-    'tests/replay/test_playback_scope.py': (5, ENGINE_EVENT_PATH),
-    'tests/replay/tools/test_compare_trace.py': (1, ENGINE_EVENT_PATH),
-    'tests/replay/tools/test_golden_trace_harness.py': (3, ENGINE_EVENT_PATH),
-    'tests/scenes/test_one_event_one_scene.py': (14, ENGINE_EVENT_PATH),
-    'tests/scenes/test_scene_manager.py': (2, ENGINE_EVENT_PATH),
-    'tests/stale_event_probe.py': (1, ENGINE_EVENT_PATH),
-    'tests/test_harness_empties_the_event_queue.py': (6, ENGINE_EVENT_PATH),
-    'tests/test_harness_raises_on_unhandled_events.py': (1, ENGINE_EVENT_PATH),
-    'tests/test_recording.py': (20, ENGINE_EVENT_PATH),
-    'tests/test_workspace_config.py': (4, NOT_YET_MOVED),
-    'tests/ui/mouse_capture_support.py': (1, NOT_YET_MOVED),
-    'tests/ui/test_dialogs.py': (3, NOT_YET_MOVED),
-    'tests/ui/test_menubar_events.py': (1, NOT_YET_MOVED),
-    'tests/ui/test_multiline_textbox.py': (6, NOT_YET_MOVED),
-    'tests/ui/test_ui_sliders.py': (2, NOT_YET_MOVED),
-    'tests/ui/test_widgets.py': (1, NOT_YET_MOVED),
-    'tests/world/test_frame_integration.py': (1, ENGINE_EVENT_PATH),
-    'tests/world/test_gameplay_recording.py': (1, ENGINE_EVENT_PATH),
-    'tests/world/test_gameplay_replay.py': (36, ENGINE_EVENT_PATH),
-    'tests/world/test_transition_input.py': (2, ENGINE_EVENT_PATH),
+    'tests/replay/test_playback_scope.py': (
+        5,
+        (
+            'posts with the game poster post_event and, outside it, straight to pygame, to test '
+            'what a playback scope holds, merges and redelivers'
+        ),
+    ),
+    'tests/replay/tools/test_compare_trace.py': (
+        1,
+        (
+            'the viewer keys of a replay, which blocks real input types (post_input_event cannot '
+            'post them), as SDL gives them'
+        ),
+    ),
+    'tests/stale_event_probe.py': (
+        1,
+        (
+            'puts back the custom events it peeked at in pygame queue unchanged, so as not to '
+            'give them an input mark'
+        ),
+    ),
+    'tests/test_harness_empties_the_event_queue.py': (
+        6,
+        'tests what the harness does with events left in pygame queue, so they must be there',
+    ),
+    'tests/test_recording.py': (
+        20,
+        (
+            'tests which origin a recording gives an event, so one SDL posted (not through the '
+            'game poster) is the subject'
+        ),
+    ),
+    'tests/world/test_frame_integration.py': (
+        1,
+        (
+            'its step helper posts the events the playback-scope tests hand it, as SDL gives '
+            'them while the scope blocks the real input types'
+        ),
+    ),
+    'tests/world/test_gameplay_recording.py': (
+        1,
+        (
+            'its scripted events include a custom game event the recording must keep as internal; '
+            'post_input_event would mark it external'
+        ),
+    ),
+    'tests/world/test_gameplay_replay.py': (
+        36,
+        (
+            'the viewer keys of a watched replay, which blocks real input types and takes them '
+            'only as SDL gives them; the window-system events (display, clipboard, locale, '
+            "keymap), which are not player input and keep SDL's origin; the window close and "
+            "the raw queue; and tests of the game's own poster post_event"
+        ),
+    ),
 }
 
 

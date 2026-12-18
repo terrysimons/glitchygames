@@ -27,6 +27,7 @@ from glitchygames.input.devices import (
     MidiPortInfo,
 )
 from glitchygames.input.stand_in_devices import StandInDeviceSources, stand_in_registry
+from glitchygames.recording import post_input_event
 from glitchygames.render_target import set_render_target
 from glitchygames.replay.tools.golden_traces import GoldenTraceEngine
 from glitchygames.scenes import Scene, SceneManager
@@ -216,7 +217,7 @@ class QuietRunScene(QuietScene):
         if self.events_posted == len(KEY_AND_FOCUS_EVENTS):
             self.scene_manager.quit()
             return
-        pygame.event.post(KEY_AND_FOCUS_EVENTS[self.events_posted])
+        post_input_event(KEY_AND_FOCUS_EVENTS[self.events_posted])
         self.events_posted += 1
 
 
@@ -471,7 +472,7 @@ def process_posted(engine, posted_events: list[pygame.event.Event]) -> bool:
 
     """
     for event in posted_events:
-        pygame.event.post(event)
+        post_input_event(event)
     return engine.process_events()
 
 
