@@ -16,6 +16,7 @@ from tests.ui.key_repeat_support import (
     QUIET_GAME,
     watch_game_input,
 )
+from tests.ui.running_widgets_support import running_widgets
 
 # Test constants to avoid magic values
 TEST_INPUT_X_POS = 10
@@ -601,3 +602,76 @@ class TestInputBoxHandsBackTheGamesInputSettings:
         input_box.deactivate()
 
         assert game_input.current_scenario() == game_input.scenario
+
+
+# bugs/2026-12-18-a-bare-input-box-takes-no-click-and-no-key-release.md
+BARE_INPUT_BOX_TAKES_NO_CLICK = (
+    'a bug: the box takes the focus only in on_mouse_up_event, which nothing in the engine calls '
+    '(its owners activate it themselves), so a bare box in a plain scene ignores the click'
+)
+BARE_INPUT_BOX_HEARS_NO_KEY_RELEASE = (
+    'a bug: the box lets go of the focus on a Tab or Escape release, and a plain Scene hands a '
+    'focused sprite its key presses but never its releases, so a bare box keeps the focus'
+)
+
+
+class TestABareInputBoxOnAPlainScene:
+    """An InputBox placed straight on a plain Scene, with no owner forwarding input to it.
+
+    Every other text widget (MultiLineTextBox) works bare: the scene hands it the press and the
+    keys. These drive the box as a player does, through the engine's own dispatch.
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.xfail(strict=True, raises=AssertionError, reason=BARE_INPUT_BOX_TAKES_NO_CLICK)
+    def test_a_click_on_the_box_lets_the_player_type_into_it(self):
+        """The player clicks the box and types: the text appears in it."""
+        with running_widgets() as stage:
+            box = stage.place(
+                InputBox(
+                    x=TEST_INPUT_X_POS,
+                    y=TEST_INPUT_Y_POS,
+                    width=TEST_INPUT_WIDTH,
+                    height=TEST_INPUT_HEIGHT,
+                    name='Bare box',
+                    groups=stage.groups,
+                )
+            )
+            # The click lands on the box, and nothing else holds the focus
+            assert box in stage.scene.sprites_at_position(pos=box.rect.center)
+            assert box.is_active is False
+
+            stage.click(box.rect.center)
+            stage.type_text('hi')
+
+            assert box.is_active is True
+            assert box.text == 'hi'
+
+    @pytest.mark.draws_frames
+    @pytest.mark.xfail(
+        strict=True, raises=AssertionError, reason=BARE_INPUT_BOX_HEARS_NO_KEY_RELEASE
+    )
+    @pytest.mark.parametrize('key', [pygame.K_TAB, pygame.K_ESCAPE], ids=['tab', 'escape'])
+    def test_tab_or_escape_takes_the_focus_from_the_box(self, key):
+        """The box has the focus; the player presses and lets go of Tab or Escape: it lets go."""
+        with running_widgets() as stage:
+            box = stage.place(
+                InputBox(
+                    x=TEST_INPUT_X_POS,
+                    y=TEST_INPUT_Y_POS,
+                    width=TEST_INPUT_WIDTH,
+                    height=TEST_INPUT_HEIGHT,
+                    name='Bare box',
+                    groups=stage.groups,
+                )
+            )
+            # Given the focus as a game gives it (activate is no input handler): the scene then
+            # hands the box the keys, as a typed letter shows
+            box.activate()
+            stage.type_text('a')
+            assert box.text == 'a'
+            assert box.is_active is True
+
+            stage.type_key(key)
+
+            assert box.is_active is False
