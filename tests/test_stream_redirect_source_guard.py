@@ -1,8 +1,8 @@
 """No test file or conftest redirects the standard streams with ``contextlib``.
 
 ``redirect_stdout`` and ``redirect_stderr`` swap ``sys.stdout`` and ``sys.stderr`` for a block.
-The repository runs pytest with live logging (``--log-cli-level=DEBUG``), whose handler suspends
-and resumes global capture on each log line it prints (``_pytest/logging.py`` into
+The repository runs pytest with live logging (``--log-cli-level``, WARNING by default), whose
+handler suspends and resumes global capture on each log line it prints (``_pytest/logging.py`` into
 ``_pytest/capture.py``); resuming puts pytest's own file back on ``sys.stderr``, over the redirect,
 so whatever the code under test printed after its first log line is lost and the test sees an
 empty string. Such a test passes under ``-s`` and fails in CI.

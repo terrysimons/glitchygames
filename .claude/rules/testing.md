@@ -76,6 +76,17 @@ however the game was started.
   (`pytestmark`), never the test that asks for it first. A package or session fixture can't be
   excused.
 
+## The suite logs at WARNING
+
+pyproject.toml's addopts run live logging at `--log-cli-level=WARNING`, locally as in CI and the
+shuffled pre-push run. pytest lowers the root logger to that level, so at DEBUG every engine debug
+call in every test built a record nobody read (about a fifth of a frame-heavy test's time). A
+failing test's captured logs show WARNING and above. For more, ask for it on one run:
+`uv run pytest -n 0 --log-cli-level=DEBUG path::test`, or `PYTEST_LOG_CLI_LEVEL=DEBUG nox -s test`.
+A test about a record below WARNING captures at its own level with
+`caplog.at_level(logging.DEBUG, logger=...)` and checks each record's level, so it holds at any
+run level (`tests/test_ci_config.py` checks the default).
+
 ## Seeded tests take their seeds from the helper
 
 A test that draws from a seed runs a fresh one every run, then every seed that once failed it, and
