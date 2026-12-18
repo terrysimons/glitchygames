@@ -876,10 +876,8 @@ ALLOWED_HANDLER_CALLS_BY_FILE: dict[str, tuple[int, str]] = {
     'tests/ui/test_menubar_events.py': (32, TO_MOVE),
     'tests/ui/test_ui_input.py': (16, TO_MOVE),
     'tests/ui/test_ui_menubar.py': (2, TO_MOVE),
-    'tests/ui/test_ui_multiline_cursor_boundaries.py': (8, TO_MOVE),
     'tests/ui/test_ui_sliders.py': (13, TO_MOVE),
     'tests/ui/test_ui_tab_control.py': (9, TO_MOVE),
-    'tests/ui/test_ui_text_cursor_wrapping.py': (4, TO_MOVE),
     'tests/world/test_transition_input.py': (7, TO_MOVE),
 }
 
