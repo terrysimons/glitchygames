@@ -533,8 +533,8 @@ KEY_WITHOUT_THE_FOCUS = 'a key to a widget without the focus, which the scene ne
 KEY_RELEASE_FROM_THE_OWNER = "a key release, which only the widget's owner hands it"
 # No dispatcher calls on_mouse_up_event: the widget's owner calls it
 MOUSE_UP_FROM_THE_OWNER = "on_mouse_up_event, which only the widget's owner calls"
-# An item puts only its label in the scene; its bar hands it presses and releases only, and no
-# dispatcher calls a menu's enter or exit handlers
+# A named item's label covers it, so motions go to the label; no dispatcher calls a menu's
+# enter or exit handlers; the bar ignores the wheel
 NEVER_HANDED_TO_A_MENU_ITEM = 'a menu input the engine never hands an item (or a bar, the wheel)'
 # A motion outside the widget, the pygame 1.9 wheel (a button press) or a wheel turned away: the
 # mouse manager hands motion and the wheel only to the widget under the pointer
@@ -871,10 +871,6 @@ ALLOWED_HANDLER_CALLS: dict[tuple[str, str], tuple[int, str]] = {
         'tests/ui/test_menubar_events.py',
         'TestMenuBarLeftMouseButtonDownEvent.test_button_down_no_collisions',
     ): (1, PRESS_AWAY_FROM_THE_WIDGET),
-    (
-        'tests/ui/test_menubar_events.py',
-        'TestMenuItemMouseMotionEvent.test_motion_event_with_no_collisions',
-    ): (1, NEVER_HANDED_TO_A_MENU_ITEM),
     (
         'tests/ui/test_menubar_events.py',
         'TestMenuItemMouseMotionEvent.test_motion_event_with_collided_sub_item',

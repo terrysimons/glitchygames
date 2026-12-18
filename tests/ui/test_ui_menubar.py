@@ -190,7 +190,9 @@ class TestMenuBarFunctionality:
             stage.mouse_down(position)
             assert pressed.call_count == 1
             # The menu gets the press twice: from the scene, and from the bar, which presses the
-            # menu under the mouse (without the bar's, once)
+            # menu under the mouse (without the bar's, once). The bar's second press is redundant
+            # and harmless today (a press only sets state); a later fix that drops it, so this
+            # becomes 1, is an intended change, not a regression
             assert menu_pressed.call_count == 2
             assert file_menu.is_active is True
 

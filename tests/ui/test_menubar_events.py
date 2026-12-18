@@ -275,7 +275,9 @@ class TestMenuBarLeftMouseButtonDownEvent:
 
             assert pressed.call_count == 1
             # The item under the press gets it twice: from the scene, and from the bar, which
-            # presses the menu under the mouse (without the bar's, once)
+            # presses the menu under the mouse (without the bar's, once). The bar's second press
+            # is redundant and harmless today (a press only sets state); a later fix that drops
+            # it, so this becomes 1, is an intended change, not a regression
             assert item_pressed.call_count == 2
             assert file_menu.is_active is True
             assert file_menu.image is file_menu.menu_down_image
@@ -393,20 +395,24 @@ class TestMenuBarLeftMouseButtonUpEvent:
 class TestMenuItemMouseMotionEvent:
     """Test MenuItem.on_mouse_motion_event()."""
 
-    def test_motion_event_with_no_collisions(self):
-        """Test mouse motion event with no collisions clears focus.
+    @pytest.mark.draws_frames
+    def test_motion_event_with_no_collisions(self, mocker):
+        """Test mouse motion with no sub-item under the mouse clears focus.
 
-        Called by hand: the engine never hands an item a motion. The mouse manager hands a
-        motion only to the sprite on top under the pointer, and over the item that is always its
-        label, which covers it (a probe on the running stage: the label got the motion, the item
-        none, at its center and at its corner). The handler's own contract.
+        An icon item (no name, so no label): the mouse manager hands a motion only to the sprite
+        on top under the pointer, and a named item's label covers it, so only an icon item gets
+        the motion itself.
         """
-        menu_item = _create_menu_item(pygame.sprite.LayeredDirty())
-        menu_item.has_focus = True
+        with running_widgets() as stage:
+            menu_item = _create_menu_item(stage.groups, name=None)
+            stage.run_frame()
+            menu_item.has_focus = True
+            moved = mocker.spy(menu_item, 'on_mouse_motion_event')
 
-        menu_item.on_mouse_motion_event(_mouse_event(EMPTY_POSITION))
+            stage.move_mouse(menu_item.rect.center)
 
-        assert menu_item.has_focus is False
+            assert moved.call_count == 1
+            assert menu_item.has_focus is False
 
     def test_motion_event_with_collided_sub_item(self):
         """Test mouse motion reaches the registered sub item under the mouse.
