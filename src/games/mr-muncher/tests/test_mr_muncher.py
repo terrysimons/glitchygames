@@ -34,6 +34,7 @@ from glitchygames.events.base import HashableEvent
 from glitchygames.exit_codes import ExitCode
 from glitchygames.fonts import FontManager
 from glitchygames.randomness import reset_streams
+from glitchygames.recording import post_input_event
 from glitchygames.replay.tools.golden_traces import (
     GoldenTraceEngine,
     GoldenTraceSceneManager,
@@ -393,8 +394,8 @@ class TestStartingALevel:
             projector = reel.projector
             assert projector is not None
             for key in (pygame.K_p, pygame.K_SPACE):
-                pygame.event.post(press(key))
-                pygame.event.post(release(key))
+                post_input_event(press(key))
+                post_input_event(release(key))
                 for _ in range(3):
                     manager.dt = FRAME_SECONDS
                     manager.run_frame()
@@ -484,8 +485,8 @@ class TestInput:
     def test_q_quits(self):
         """Q (by its position) ends the run through the engine's frame loop."""
         with golden_game(scene_class=MrMuncherScene, random_seed=TEST_SEED) as manager:
-            pygame.event.post(press(pygame.K_q))
-            pygame.event.post(release(pygame.K_q))
+            post_input_event(press(pygame.K_q))
+            post_input_event(release(pygame.K_q))
             for _ in range(3):
                 manager.dt = FRAME_SECONDS
                 manager.run_frame()
@@ -955,7 +956,7 @@ class TestWholeGames:
             discard_environment_events()
             if steering is not None:
                 for event in steering(manager.active_scene):
-                    pygame.event.post(event)
+                    post_input_event(event)
             manager.run_frame()
 
     @pytest.mark.draws_frames
@@ -995,8 +996,8 @@ class TestWholeGames:
             self._run(manager, frames=60 * 25, steering=steering)
             game_over = manager.active_scene
             assert isinstance(game_over, MrMuncherGameOverScene)
-            pygame.event.post(press(pygame.K_SPACE))
-            pygame.event.post(release(pygame.K_SPACE))
+            post_input_event(press(pygame.K_SPACE))
+            post_input_event(release(pygame.K_SPACE))
             self._run(manager, frames=2)
             assert isinstance(manager.active_scene, MrMuncherScene)
             assert manager.active_scene.lives == STARTING_LIVES
@@ -1149,12 +1150,12 @@ class TestDrawingOnlyWhatChanged:
             scene = manager.active_scene
             assert isinstance(scene, MrMuncherScene)
             TestWholeGames()._run(manager, frames=round((scene.ready_seconds + 0.5) * 60))
-            pygame.event.post(press(pygame.K_p))
-            pygame.event.post(release(pygame.K_p))
+            post_input_event(press(pygame.K_p))
+            post_input_event(release(pygame.K_p))
             TestWholeGames()._run(manager, frames=10)
             assert isinstance(manager.active_scene, PauseScene)
-            pygame.event.post(press(pygame.K_SPACE))
-            pygame.event.post(release(pygame.K_SPACE))
+            post_input_event(press(pygame.K_SPACE))
+            post_input_event(release(pygame.K_SPACE))
             TestWholeGames()._run(manager, frames=10)
             assert manager.active_scene is scene
 

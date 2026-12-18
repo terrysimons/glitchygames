@@ -58,6 +58,7 @@ from glitchygames.exit_codes import ExitCode
 from glitchygames.fonts import FontManager
 from glitchygames.fonts.font_manager import render_line
 from glitchygames.pixel_snap import PixelSnapMode, set_active_default_snap_mode
+from glitchygames.recording import post_input_event
 from glitchygames.replay.tools.golden_traces import (
     GoldenTraceEngine,
     command_line,
@@ -1188,8 +1189,8 @@ class TestQuitKey:
     def test_quit_position_ends_the_run(self, scene_class):
         """Through the engine's frame loop (next_scene = None never ended it)."""
         with golden_game(scene_class=scene_class, random_seed=1) as manager:
-            pygame.event.post(press(pygame.K_q))
-            pygame.event.post(release(pygame.K_q))
+            post_input_event(press(pygame.K_q))
+            post_input_event(release(pygame.K_q))
             for _ in range(3):
                 manager.dt = FRAME_SECONDS
                 manager.run_frame()
@@ -1480,7 +1481,7 @@ def _run_idle_frames(manager):
 
 def _run_frame_with(manager, *posted):
     for event in posted:
-        pygame.event.post(event)
+        post_input_event(event)
     manager.dt = FRAME_SECONDS
     manager.run_frame()
 

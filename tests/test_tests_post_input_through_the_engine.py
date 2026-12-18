@@ -121,22 +121,6 @@ NOT_YET_MOVED = 'drives a game or widget with input posted straight to pygame: t
 # counts each use direct_post_lines reports: those of post_event (with a player's input, or a
 # poster handed on) joined the count on 2026-12-17, so the recording tests' entries grew then
 ALLOWED_DIRECT_POSTS: dict[str, tuple[int, str]] = {
-    'src/games/brave-adventurer/tests/core/test_brave_adventurer_both_editions.py': (
-        3,
-        NOT_YET_MOVED,
-    ),
-    'src/games/clockwork-keep/tests/test_clockwork_keep.py': (3, NOT_YET_MOVED),
-    'src/games/drawing-fire/tests/test_drawing_fire_game.py': (1, NOT_YET_MOVED),
-    'src/games/mr-muncher/tests/test_mr_muncher.py': (11, NOT_YET_MOVED),
-    'src/games/paddleslap/tests/test_paddleslap_game_over.py': (1, NOT_YET_MOVED),
-    'src/games/zombies-aint-my-neighbors/tests/test_zombies_aint_my_neighbors_attract.py': (
-        1,
-        NOT_YET_MOVED,
-    ),
-    'src/games/zombies-aint-my-neighbors/tests/test_zombies_aint_my_neighbors_title.py': (
-        2,
-        NOT_YET_MOVED,
-    ),
     'tests/engine/test_engine_event_system.py': (2, ENGINE_EVENT_PATH),
     'tests/engine/test_game_engine.py': (2, ENGINE_EVENT_PATH),
     'tests/engine/test_inner_game.py': (1, ENGINE_EVENT_PATH),

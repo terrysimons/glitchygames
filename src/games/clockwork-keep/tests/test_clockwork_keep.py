@@ -71,6 +71,7 @@ from glitchygames.exit_codes import ExitCode
 from glitchygames.fonts import FontManager
 from glitchygames.fonts.font_manager import bundled_font, bundled_font_path
 from glitchygames.pixel_snap import PixelSnapMode, snap_to_pixel
+from glitchygames.recording import post_input_event
 from glitchygames.replay.tools.golden_traces import (
     GoldenTraceEngine,
     GoldenTraceSceneManager,
@@ -1348,7 +1349,7 @@ class TestPausingAsTheElevatorLeaves:
     @staticmethod
     def _run_frame_with(manager, *posted):
         for event in posted:
-            pygame.event.post(event)
+            post_input_event(event)
         manager.dt = FRAME_TIME
         manager.run_frame()
 
@@ -1415,8 +1416,8 @@ class TestFloorInput:
     def test_the_quit_key_ends_the_run(self):
         """Through the engine's frame loop (next_scene = None never ended it)."""
         with golden_game(scene_class=ClockworkKeepScene, random_seed=1) as manager:
-            pygame.event.post(press(pygame.K_q))
-            pygame.event.post(release(pygame.K_q))
+            post_input_event(press(pygame.K_q))
+            post_input_event(release(pygame.K_q))
             for _ in range(3):
                 manager.dt = 1 / 60
                 manager.run_frame()
