@@ -21,6 +21,7 @@ from glitchygames.engine.game_engine import current_engine
 from glitchygames.events.base import HashableEvent, UnhandledEventError
 from glitchygames.exit_codes import ExitCode
 from glitchygames.process import OutputCapture, run_command
+from glitchygames.recording import post_input_event
 from glitchygames.replay.tools.children import replay_recording_headless
 from glitchygames.scenes import Scene
 from glitchygames.tracing import read_trace_result
@@ -58,7 +59,7 @@ class NoMouseScene(Scene):
 def run_a_frame_with_mouse_motion(*, manager: SceneManager) -> None:
     """Post one mouse motion and run one frame step of the live loop."""
     frame_start_seconds = manager.begin_frames()
-    pygame.event.post(
+    post_input_event(
         pygame.event.Event(pygame.MOUSEMOTION, pos=(8, 8), rel=(1, 0), buttons=(0, 0, 0))
     )
     manager.run_frame_step(frame_start_seconds=frame_start_seconds, paced=False)

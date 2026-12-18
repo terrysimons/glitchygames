@@ -14,6 +14,7 @@ from glitchygames import events
 from glitchygames.audio import Instrument
 from glitchygames.checks import MissingValueError, required
 from glitchygames.engine_context import EngineContext
+from glitchygames.recording import post_input_event
 from glitchygames.replay.tools.golden_traces import FRAME_SECONDS, golden_game
 from glitchygames.scenes import Scene, SceneManager
 from glitchygames.sprites import Sprite
@@ -771,7 +772,7 @@ class TestTheActiveSceneAgreesToQuit:
         }[route]
         with golden_game(scene_class=_QuietScene, random_seed=1) as manager:
             for event in quit_events:
-                pygame.event.post(event)
+                post_input_event(event)
             # The key's release posts QUIT, which the next frame's pump takes
             for _ in range(2):
                 manager.dt = FRAME_SECONDS
@@ -790,7 +791,7 @@ class TestTheActiveSceneAgreesToQuit:
         }[route]
         with golden_game(scene_class=_SceneThatKeepsRunning, random_seed=1) as manager:
             for event in quit_events:
-                pygame.event.post(event)
+                post_input_event(event)
             for _ in range(2):
                 manager.dt = FRAME_SECONDS
                 manager.run_frame()

@@ -86,7 +86,7 @@ from glitchygames.input.devices import (
 from glitchygames.input.input_devices import InputMode, RecordedDevices, recorded_devices
 from glitchygames.live_sources import LiveSources
 from glitchygames.performance import AdaptiveClamping
-from glitchygames.recording import json_safe_value
+from glitchygames.recording import json_safe_value, post_input_event
 from glitchygames.replay.driver import apply_recorded_screen_size
 from glitchygames.scenes import Scene, SceneManager
 from glitchygames.screen_fit import FitScreen
@@ -1649,8 +1649,8 @@ class TestUnhandledEventTracking:
         engine = _make_engine(mocker)
         mocker.patch('pygame.display.quit')
         mocker.patch('pygame.quit')
-        pygame.event.post(pygame.event.Event(pygame.QUIT))
-        pygame.event.post(pygame.event.Event(pygame.USEREVENT, left='over'))
+        post_input_event(pygame.event.Event(pygame.QUIT))
+        post_input_event(pygame.event.Event(pygame.USEREVENT, left='over'))
 
         engine._shutdown()
 
