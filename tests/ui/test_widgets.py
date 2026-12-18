@@ -5334,6 +5334,34 @@ class TestSliderSpriteOnTheRealDisplay:
             assert slider.value == 0
             assert slider.slider_knob.rect.x == slider.min_x
 
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(('other_button', 'held'), [(2, (1, 1, 0)), (3, (1, 0, 1))])
+    def test_each_drag_step_calls_on_change_once_with_another_button_held(self, other_button, held):
+        """Left and another button both pressed on the slider: each step of the drag, one change.
+
+        The mouse manager hands a drag of each held button, and the scene hands both to the
+        slider, as both presses went to it. The slider follows the left one only
+        (bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md), so on_change is
+        called once a step, as it was when the slider followed the motion.
+        """
+        owner = _SliderOwner()
+        with running_widgets() as stage:
+            slider = stage.place(self._slider(owner=owner, groups=stage.groups))
+            right_end = (slider.rect.right - 1, 24)
+            stage.move_mouse(right_end)
+            stage.mouse_down(right_end)
+            stage.mouse_down(right_end, button=other_button)
+            assert owner.changes == [('R', 255)]
+
+            for step_x in (200, 120, 0):
+                stage.move_mouse((step_x, 24), buttons=held)
+            stage.mouse_up((0, 24), button=other_button)
+            stage.mouse_up((0, 24))
+
+            assert len(owner.changes) == 1 + 3
+            assert owner.changes[-1] == ('R', 0)
+            assert slider.value == 0
+
     def test_click_off_the_slider_changes_nothing(self):
         """A click outside the slider's rect leaves its value and sends no event.
 

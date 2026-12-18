@@ -4759,8 +4759,12 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
 
         The mouse manager hands out the drop after the release (and after the press is forgotten),
         so ``hand_release_to_pressed_sprites`` notes where each release went, with the release
-        itself, and the drop of that same release goes there, once. A drop of a release this
-        scene did not hand out goes to the sprites under it, as every drop did before capture.
+        itself, and the drop of that same release goes there, once. So a drop goes where its
+        release went, whatever was noted for its press: nowhere after a lone release or one kept
+        while a takeover was up (both noted as going to no sprite). Only a drop whose release this
+        scene never handed out (an override that hands out releases without
+        ``hand_release_to_pressed_sprites``, or a hand call) goes to the sprites under it, as
+        every drop did before capture.
 
         Args:
             event: The drop (the release that ends the drag).

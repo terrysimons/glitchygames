@@ -995,8 +995,11 @@ bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md):
   dragged past its end holds 0 or 255, and a text box's scrollbar thumb dragged out of the box
   goes on following the pointer: both follow the generic drag of their left press (Bitmappy's
   editor hands every generic drag to every sprite, but its left drag only to those under the
-  pointer). A drag or a drop with no press noted for its handler goes to the sprites under the
-  pointer.
+  pointer). A drop goes where its release went, so after a release whose press never reached the
+  scene, or one kept while a takeover was up, it goes nowhere. A drag with no press noted for its
+  handler goes to the sprites under the pointer, and so does a drop whose release the scene never
+  handed out (an override that hands out releases without `hand_release_to_pressed_sprites`).
+  Whether such a drag should go nowhere too, as its release does, waits on the owner.
 - **Not captured: motion.** The mouse manager hands a motion to the topmost sprite under the
   pointer, and focus follows it: the sprite left gets `on_mouse_unfocus_event`, which is where a
   widget's hover ends (a `MultiLineTextBox` and its scrollbar's thumb), as it hears no motion

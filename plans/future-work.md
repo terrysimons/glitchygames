@@ -377,6 +377,18 @@ local branches are deleted. The decisions made on the way, for the record:
     (`BitmapEditorScene.on_mouse_motion_event`, `on_mouse_drag_event`) and its left drag to the
     sprites under the pointer (`on_left_mouse_drag_event`). With drags captured in `Scene`, those
     broadcasts could go: kept unchanged on purpose (2026-12-18); a cleanup candidate.
+  - The mouse manager keeps one `mouse_dragging` flag for every button (`events/mouse.py`): with
+    the left button held and moved, a right click with no motion gets the drop, and the later
+    left release gets none. Keep one per button (review of
+    bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md, Minor 5). With it, the
+    scene's note of where each release went (`Scene._sprites_given_release`) can be cleared when
+    no drop follows (Minor 1, parked: today it waits for the button's next release).
+  - Owner's call: a drag of a press the active scene never got (after a switch, on a takeover)
+    still goes to the sprites under the pointer, while its release and drop go nowhere. Make it
+    strict? The reviewer recommends it (Minor 2).
+  - `MultiLineTextBox.on_mouse_motion_event` writes `dirty = 1` on a hover change, which unpins a
+    box at dirty 2: use `mark_dirty_for_redraw`, as its unfocus handler does (Minor 3,
+    pre-existing).
 - ~~**A mouse release or drag over a replay's ghost raises `AttributeError`**~~ Fixed 2026-12-16: the
   same as "A mouse release, drag or drop over a replay's ghost crashes the game" below
   (bugs/2026-12-16-a-mouse-release-over-a-replays-ghost-crashes.md).

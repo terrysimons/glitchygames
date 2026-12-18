@@ -131,9 +131,13 @@
       `hand_release_to_pressed_sprites` now also notes where each release went, with the release
       itself (`_sprites_given_release`). `sprites_given_the_release` hands that same release's
       drop there, once.
-    - A drag or a drop with no press or release noted goes to the sprites under the pointer, as
-      before. That case is a scene override that hands out presses itself, a hand call, or a drag
-      of a press that never reached the scene.
+    - A drop goes where its release went, so after a lone release, or one kept while a takeover
+      was up, it goes nowhere. A drop whose release this scene never handed out (an override
+      that hands out releases without `hand_release_to_pressed_sprites`, or a hand call) goes to
+      the sprites under the pointer. So does a drag with no press noted: a scene override that
+      hands out presses itself, a hand call, or a drag of a press that never reached the scene.
+      Whether that last drag should go nowhere, as its release does, is the owner's call
+      (review Minor 2; the reviewer recommends strict).
     - The drag and drop handlers now take a `MouseButtonEvent` trigger, as the interface
       declares (they took `object`).
   - `SliderSprite` follows `on_mouse_drag_event` of its left press, not motion.
@@ -172,6 +176,21 @@
     `test_delegates_to_every_sprite_under_the_pointer`. The sprite below now gets the left drag
     too.
   - `test_a_ghost_over_a_sprite_takes_nothing_from_it`: only its docstring changed.
+- **After the review** (approved 2026-12-18):
+  - `test_each_drag_step_calls_on_change_once_with_another_button_held` in
+    `tests/ui/test_widgets.py`, for buttons 2 and 3. The left button and the other one are both
+    pressed on the slider, then dragged in three steps: on_change is called once a step. With the
+    slider's left-button check planted out, both cases failed (`assert 7 == (1 + 3)`). The plant
+    was reverted, and the file matched its copy byte for byte.
+  - Parked: the release's note (`_sprites_given_release`) outlives a click that brings no drop,
+    until that button's next release or the scene's cleanup. It is bounded (one entry per button
+    and handler) and never misdelivered (a drop must be that very release).
+    - Clearing it needs to know that no drop is coming, and only the mouse manager knows that:
+      its single `mouse_dragging` flag for every button, which the drop follows.
+    - The scene can't clear it at the release (`forget_mouse_press`), because the drop comes
+      after.
+    - So it waits for the to-do on one dragging flag per button (plans/future-work.md), which
+      decides when a drop comes at all.
 - **Existing tests moved from motion to drag** (same expectations, same number of hand calls):
   - `test_slider_mouse_drag_handling` in `tests/ui/test_ui_sliders.py`.
   - `test_the_scrollbar_leaves_the_view_where_it_was_put[a drag of the thumb]` in
