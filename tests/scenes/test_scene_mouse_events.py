@@ -12,9 +12,11 @@ from glitchygames import events
 from glitchygames.events.base import UnhandledEventError
 from glitchygames.events.mouse import MouseEventManager, takes_mouse_events
 from glitchygames.replay.ghosts import GhostSample, GhostSprite, GhostTrack
+from glitchygames.replay.tools.golden_traces import golden_game
 from glitchygames.scenes import Scene
 from glitchygames.sprites import AnimatedSprite, Sprite
 from glitchygames.sprites.root_sprite import RootSprite
+from tests.ui.mouse_capture_support import move, press, release
 
 # Every scene mouse handler that hands the event on to sprites
 SPRITE_MOUSE_HANDLERS = (
@@ -803,6 +805,91 @@ def _releases(sprite: MouseSprite) -> list[str]:
 
     """
     return [name for name, _arguments in sprite.received if name.endswith('_up_event')]
+
+
+class DragRecordingSprite(Sprite):
+    """A real sprite that notes where each left drag and left drop it is handed happened."""
+
+    def __init__(self, *args, **kwargs):
+        """Make the sprite, with nothing noted yet."""
+        super().__init__(*args, **kwargs)
+        self.left_drags: list[tuple[int, int]] = []
+        self.left_drops: list[tuple[int, int]] = []
+
+    def on_left_mouse_drag_event(self, event, trigger):
+        """Note where the drag is."""
+        self.left_drags.append(tuple(event.pos))
+
+    def on_left_mouse_drop_event(self, event, trigger):
+        """Note where the drop is."""
+        self.left_drops.append(tuple(event.pos))
+
+
+# Where the pressed sprite is, and the places a drag of it goes to
+DRAGGED_SPRITE_RECT = (100, 100, 40, 40)
+OVER_THE_DRAGGED_SPRITE = (130, 130)
+BESIDE_THE_DRAGGED_SPRITE = (400, 300)
+
+
+class DragGame(Scene):
+    """A plain Scene: a backdrop takes every press over nothing, and one sprite is dragged."""
+
+    NAME = 'Drag'
+
+    def setup(self) -> None:
+        """Make the backdrop and the sprite."""
+        super().setup()
+        self.backdrop = Sprite(
+            0, 0, self.screen_width, self.screen_height, name='Backdrop', groups=self.all_sprites
+        )
+        self.dragged = DragRecordingSprite(
+            *DRAGGED_SPRITE_RECT, name='Dragged', groups=self.all_sprites
+        )
+        # Drawn light, so the frame is not all black (tests/display_canvas.py)
+        self.dragged.image.fill((200, 200, 200))
+
+    def on_mouse_motion_event(self, event: events.MouseMotionEvent) -> None:
+        """Ignore it: the mouse manager hands the motion to the sprite under the pointer."""
+
+
+@pytest.mark.draws_frames
+class TestADragFollowsItsPress:
+    """The sprite a left press was handed to gets the drags and the drop of that press.
+
+    bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md: through the real frame
+    loop, the drags and the drop go to the sprite under the pointer instead, so a sprite dragged
+    off itself hears nothing more of the drag.
+    """
+
+    @pytest.mark.parametrize(
+        'dragged_to',
+        [
+            pytest.param(OVER_THE_DRAGGED_SPRITE, id='over the sprite'),
+            pytest.param(
+                BESIDE_THE_DRAGGED_SPRITE,
+                id='beside the sprite',
+                marks=pytest.mark.xfail(
+                    strict=True,
+                    raises=AssertionError,
+                    reason=(
+                        'a bug: a drag and a drop go to the sprite under the pointer, not to the '
+                        'sprite the press went to (motion is not captured)'
+                    ),
+                ),
+            ),
+        ],
+    )
+    def test_the_pressed_sprite_gets_the_drag_and_the_drop(self, dragged_to):
+        with golden_game(scene_class=DragGame, random_seed=1) as manager:
+            scene = manager.active_scene
+            assert isinstance(scene, DragGame)
+            press(manager, OVER_THE_DRAGGED_SPRITE)
+
+            move(manager, dragged_to, buttons_held=(1, 0, 0))
+            release(manager, dragged_to)
+
+            assert scene.dragged.left_drags == [dragged_to]
+            assert scene.dragged.left_drops == [dragged_to]
 
 
 class TestPointerCapture:

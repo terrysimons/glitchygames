@@ -396,6 +396,33 @@ class TestTheSlidersCallbacksInTheRunningEditor:
 
     @pytest.mark.draws_frames
     @pytest.mark.parametrize('slider_name', SLIDERS_BY_COLOR_INDEX)
+    def test_a_slider_dragged_past_its_left_end_reaches_zero(self, slider_name):
+        """Pressed in its middle and dragged off its left end: the slider follows to 0.
+
+        The editor hands every motion to every visible sprite (``BitmapEditorScene``'s
+        ``on_mouse_motion_event``), so its sliders hear the pointer after it leaves them, where a
+        plain Scene's do not (bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md).
+        """
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            slider = getattr(editor.scene, slider_name)
+            middle = _center_of(slider.rect)
+            editor.move_mouse(middle)
+            editor.mouse_down(middle)
+            assert 0 < slider.value < 255
+
+            beside_its_left_end = (slider.rect.left - 5, middle[1])
+            editor.move_mouse(beside_its_left_end, buttons=(1, 0, 0))
+            editor.mouse_up(beside_its_left_end)
+            editor.settle()
+
+            assert slider.value == 0
+            assert slider.dragging is False
+            self._assert_the_color_follows(editor, slider_name=slider_name, value=0)
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('slider_name', SLIDERS_BY_COLOR_INDEX)
     def test_typing_a_value_changes_the_color(self, slider_name):
         """42 and Enter in a slider's text box: the canvas color and the color well take it."""
         with running_editor_manager() as manager:

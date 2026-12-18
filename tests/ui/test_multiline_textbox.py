@@ -3607,6 +3607,54 @@ class TestTheBoxAgreesWithAPlainTextEditor:
 
 @pytest.mark.draws_frames
 @pytest.mark.usefixtures('widgets_let_go_of_the_focus')
+class TestAScrollbarDraggedOutOfTheBox:
+    """The thumb dragged to the top, in the box or above it, scrolls to the top of the text.
+
+    bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md: the box gets no motion
+    once the pointer is outside it, so dragged above the box the thumb stops where the pointer
+    left the box. Dragged to the box's top row, the same gesture reaches the top: the drag itself
+    works.
+    """
+
+    @pytest.mark.parametrize(
+        'rows_above_the_box',
+        [
+            pytest.param(-1, id='the top row of the box'),
+            pytest.param(
+                20,
+                id='above the box',
+                marks=pytest.mark.xfail(
+                    strict=True,
+                    raises=AssertionError,
+                    reason=(
+                        'a bug: the box gets no motion once the pointer leaves it (the mouse '
+                        'manager hands a motion only to the sprite under the pointer), so the '
+                        'thumb stops short of the top'
+                    ),
+                ),
+            ),
+        ],
+    )
+    def test_the_thumb_dragged_to_the_top_scrolls_to_the_top(self, rows_above_the_box):
+        with golden_game(scene_class=WidgetsGame, random_seed=1) as manager:
+            scene = manager.active_scene
+            assert isinstance(scene, WidgetsGame)
+            notes = scene.notes
+            manager.run_frame()
+            thumb = scrollbar_thumb_center(notes)
+            press(manager, thumb)
+            assert notes.scrollbar.is_dragging
+            # The box opens scrolled to its last line
+            assert notes.scroll_offset > 0
+
+            # Above the box the pointer is over the backdrop
+            move(manager, (thumb[0], notes.rect.top - rows_above_the_box), buttons_held=(1, 0, 0))
+
+            assert notes.scroll_offset == 0
+
+
+@pytest.mark.draws_frames
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestAScrollbarLetGoOfOutsideTheBox:
     """The thumb dragged out of the box and let go of there stops dragging (pointer capture).
 
