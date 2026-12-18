@@ -28,7 +28,6 @@ import pytest
 from src.apps.bitmappy.tests.film_strip_support import make_real_animated_sprite
 from src.apps.bitmappy.tests.real_editor_support import open_sprite
 from src.apps.bitmappy.tests.running_editor_support import (
-    IDLE_FRAMES,
     RunningEditor,
     UndoingEditor,
     running_editor_manager,
@@ -69,6 +68,7 @@ from glitchygames.ui.dialogs import (
     NewCanvasDialogScene,
 )
 from tests.input.stand_in_devices import STAND_IN_PAD
+from tests.running_game_support import IDLE_FRAMES
 
 # The stand-in pad's instance id; the editor gives it slot 0 when it finds it
 PAD = STAND_IN_PAD.instance_id

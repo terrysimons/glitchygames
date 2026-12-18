@@ -103,6 +103,11 @@ meant to test.
   sticks; `click`, `mouse_down`, `move_mouse`, `press_key`, `controller_press`, `drop_file_at`).
   Arrange state the player cannot reach directly on the running editor's own objects, then post
   the input; observe with `mocker.spy` (its `spy_return` for a handler's answer) or on the screen.
+- UI widgets: put them on a running stage with `tests/ui/running_widgets_support.py`
+  (`running_widgets`; make each widget with `groups=stage.groups`, then `stage.place`; `click`,
+  `mouse_down`, `move_mouse`, `turn_wheel`, `type_key`, `type_text`, `screen_rgb`). Polled
+  modifiers do not follow posted keys: `hold_modifiers` patches the hardware read. It and the
+  editor's helper both stand on `tests/running_game_support.py` (`RunningGame`, `run_frame`).
 - `tests/test_tests_post_input_through_the_engine.py` fails any use of `pygame.event.post` under
   a `tests/` folder (a call, a variable or callable bound to it, `getattr`, chains of `getattr`
   included), and any `recording.post_event` of a player's input, outside its
@@ -110,15 +115,16 @@ meant to test.
   event in pygame's own queue is listed there with its reason. The scan is static: a poster
   reached only at run time (`vars(...)`, `__dict__`, `import_module`, a computed name) escapes it.
 - A test of a handler's own contract in a state the engine never delivers (a press outside a
-  sprite's bounds) may still call it, and says why in its docstring. In Bitmappy the same guard
-  fails any other test that calls a mouse, keyboard, controller, joystick or drop handler: the
-  ones that may are in its `ALLOWED_HANDLER_CALLS`, each with its reason, and the list only
-  shrinks.
+  sprite's bounds) may still call it, and says why in its docstring. The same guard fails any
+  other test that calls a mouse, keyboard, controller, joystick or drop handler: the ones that
+  may are in its `ALLOWED_HANDLER_CALLS`, each with its reason, and the list only shrinks
+  (`ALLOWED_HANDLER_CALLS_BY_FILE` counts the files still to move).
 - A drop carries no position: `drop_file_at` posts a motion to the position and the drop in one
   frame, then a motion back, so it needs an editor whose snapshots follow the posted input.
-- `RunningEditor.run_frame` fails a frame whose posted input the engine did not deliver
-  (`UndeliveredInputError`). It watches the engine's `deliver_pygame_event` and `process_events`'
-  discards for the frame only and calls straight through. A discard fails too, but for the
+- `RunningGame.run_frame` (the editor's and the stage's too) fails a frame whose posted input
+  the engine did not deliver (`UndeliveredInputError`). It watches the engine's
+  `deliver_pygame_event` and `process_events`' discards for the frame only and calls straight
+  through. A discard fails too, but for the
   release of a wheel notch whose press the same editor posted, and the ones a call declares
   with its reason (`expected_discards=ExpectedDiscards(events=..., reason=...)`). So a test whose
   input never arrives fails, even if it only asserts that nothing happened. Such a test also

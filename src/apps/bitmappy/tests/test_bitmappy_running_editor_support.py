@@ -14,10 +14,13 @@ from typing import TYPE_CHECKING
 import pygame
 import pytest
 from src.apps.bitmappy.tests.running_editor_support import (
-    ExpectedDiscards,
     RunningEditor,
-    UndeliveredInputError,
     running_editor_with_posted_input,
+)
+
+from tests.running_game_support import (
+    ExpectedDiscards,
+    UndeliveredInputError,
     undelivered_events,
 )
 

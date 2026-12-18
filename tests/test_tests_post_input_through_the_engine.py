@@ -523,6 +523,27 @@ NO_EDITOR_OR_A_STAND_IN_SCENE = (
 
 EXPECTATION_TO_DECIDE = 'the running editor does not meet its expectation: the owner decides'
 
+# The UI widgets' own contracts, in states the engine never delivers to a widget on a running
+# scene (tests/ui/running_widgets_support.py drives the rest)
+# A press away from the widget: the scene hands a press only to the sprites under it
+PRESS_AWAY_FROM_THE_WIDGET = "a press away from the widget: the widget's own bounds check"
+# A key to a widget without the focus: a scene hands keys only to its focused sprites
+KEY_WITHOUT_THE_FOCUS = 'a key to a widget without the focus, which the scene never hands it'
+# A plain scene hands a focused widget its key presses, never its releases; its owner does
+KEY_RELEASE_FROM_THE_OWNER = "a key release, which only the widget's owner hands it"
+# No dispatcher calls on_mouse_up_event: the widget's owner calls it
+MOUSE_UP_FROM_THE_OWNER = "on_mouse_up_event, which only the widget's owner calls"
+# An item puts only its label in the scene; its bar hands it presses and releases only, and no
+# dispatcher calls a menu's enter or exit handlers
+NEVER_HANDED_TO_A_MENU_ITEM = 'a menu input the engine never hands an item (or a bar, the wheel)'
+# A motion outside the widget, the pygame 1.9 wheel (a button press) or a wheel turned away: the
+# mouse manager hands motion and the wheel only to the widget under the pointer
+POINTER_ELSEWHERE = 'a motion or wheel turn away from the widget, or the pygame 1.9 wheel'
+# The dirty mark a handler leaves: a running frame's draw clears a mark of 1 at once
+THE_HANDLERS_DIRTY_MARK = 'the dirty mark the handler leaves, which a running frame clears'
+# A game scene handing the wheel to its sprites: game code, not a test standing in for a press
+A_SCENES_OWN_DISPATCH = "a game scene's own dispatch, handing the wheel to its sprites"
+
 # (file from the repository root, test) -> (its handler calls, why it calls the handler itself)
 ALLOWED_HANDLER_CALLS: dict[tuple[str, str], tuple[int, str]] = {
     (
@@ -591,6 +612,136 @@ ALLOWED_HANDLER_CALLS: dict[tuple[str, str], tuple[int, str]] = {
         'src/apps/bitmappy/tests/test_bitmappy_shift_right_click_sampling.py',
         'TestShiftRightClickSampling.test_regular_right_click_outside_bounds_not_handled',
     ): (1, BOUNDS_CHECK),
+    ('tests/ui/test_widgets.py', 'TestMenuBarEventHandlers.test_menubar_mouse_wheel_event'): (
+        1,
+        NEVER_HANDED_TO_A_MENU_ITEM,
+    ),
+    ('tests/ui/test_widgets.py', 'TestMenuItemEventHandlers.test_menuitem_drag_events'): (
+        9,
+        NEVER_HANDED_TO_A_MENU_ITEM,
+    ),
+    ('tests/ui/test_widgets.py', 'TestMenuItemEventHandlers.test_menuitem_mouse_exit_sets_dirty'): (
+        1,
+        NEVER_HANDED_TO_A_MENU_ITEM,
+    ),
+    ('tests/ui/test_widgets.py', 'TestInputBoxCoverage.test_inputbox_on_mouse_up_activates'): (
+        1,
+        MOUSE_UP_FROM_THE_OWNER,
+    ),
+    ('tests/ui/test_widgets.py', 'TestInputBoxCoverage.test_inputbox_key_up_tab_deactivates'): (
+        1,
+        KEY_RELEASE_FROM_THE_OWNER,
+    ),
+    ('tests/ui/test_widgets.py', 'TestInputBoxCoverage.test_inputbox_key_up_escape_deactivates'): (
+        1,
+        KEY_RELEASE_FROM_THE_OWNER,
+    ),
+    (
+        'tests/ui/test_widgets.py',
+        'TestMultiLineTextBoxKeyHandling.test_key_down_inactive_returns',
+    ): (1, KEY_WITHOUT_THE_FOCUS),
+    (
+        'tests/ui/test_widgets.py',
+        'TestMultiLineTextBoxMouseUpActivation.test_mouse_up_inside_activates',
+    ): (1, MOUSE_UP_FROM_THE_OWNER),
+    (
+        'tests/ui/test_widgets.py',
+        'TestMultiLineTextBoxMouseUpActivation.test_mouse_up_outside_deactivates',
+    ): (1, MOUSE_UP_FROM_THE_OWNER),
+    (
+        'tests/ui/test_widgets.py',
+        'TestInputBoxCallbacks.test_return_confirms_once_and_calls_nothing_else',
+    ): (2, KEY_RELEASE_FROM_THE_OWNER),
+    (
+        'tests/ui/test_widgets.py',
+        'TestInputBoxCallbacks.test_escape_cancels_once_and_calls_nothing_else',
+    ): (2, KEY_RELEASE_FROM_THE_OWNER),
+    (
+        'tests/ui/test_widgets.py',
+        'TestInputBoxCallbacks.test_a_box_without_the_focus_calls_nothing',
+    ): (1, KEY_WITHOUT_THE_FOCUS),
+    (
+        'tests/ui/test_widgets.py',
+        'TestInputBoxKeyHandling.test_on_key_down_inactive_does_nothing',
+    ): (1, KEY_WITHOUT_THE_FOCUS),
+    ('tests/ui/test_widgets.py', 'TestInputBoxKeyHandling.test_on_key_up_tab_deactivates'): (
+        1,
+        KEY_RELEASE_FROM_THE_OWNER,
+    ),
+    ('tests/ui/test_widgets.py', 'TestInputBoxKeyHandling.test_on_key_up_escape_deactivates'): (
+        1,
+        KEY_RELEASE_FROM_THE_OWNER,
+    ),
+    (
+        'tests/ui/test_widgets.py',
+        'TestInputBoxKeyHandling.test_on_key_up_other_key_keeps_it_active',
+    ): (1, KEY_RELEASE_FROM_THE_OWNER),
+    ('tests/ui/test_widgets.py', 'TestInputBoxKeyHandling.test_on_mouse_up_activates'): (
+        1,
+        MOUSE_UP_FROM_THE_OWNER,
+    ),
+    (
+        'tests/ui/test_widgets.py',
+        'TestTabControlSpriteEvents.test_tab_click_outside_does_nothing',
+    ): (1, PRESS_AWAY_FROM_THE_WIDGET),
+    (
+        'tests/ui/test_widgets.py',
+        'TestMenuItemMouseEventSubmenus.test_on_mouse_motion_event_propagates_to_submenus',
+    ): (1, NEVER_HANDED_TO_A_MENU_ITEM),
+    (
+        'tests/ui/test_widgets.py',
+        'TestMenuItemMouseEventSubmenus.test_on_mouse_enter_event_propagates_to_submenus',
+    ): (1, NEVER_HANDED_TO_A_MENU_ITEM),
+    (
+        'tests/ui/test_widgets.py',
+        'TestMenuItemMouseEventSubmenus.test_on_mouse_exit_event_propagates_to_submenus',
+    ): (1, NEVER_HANDED_TO_A_MENU_ITEM),
+    (
+        'tests/ui/test_widgets.py',
+        'TestSliderTextInputInactive.test_handle_text_input_when_inactive_returns_early',
+    ): (1, KEY_WITHOUT_THE_FOCUS),
+    (
+        'tests/ui/test_widgets.py',
+        'TestSliderTextClickOutside.test_text_click_outside_returns_false',
+    ): (1, PRESS_AWAY_FROM_THE_WIDGET),
+    (
+        'tests/ui/test_widgets.py',
+        'TestSliderMouseDownWithOnChange.test_mouse_down_outside_slider_logs',
+    ): (1, PRESS_AWAY_FROM_THE_WIDGET),
+    ('tests/ui/test_widgets.py', 'TestMultiLineTextBoxHoverExit.test_mouse_exit_clears_hover'): (
+        1,
+        POINTER_ELSEWHERE,
+    ),
+    (
+        'tests/ui/test_widgets.py',
+        'TestMultiLineTextBoxMouseWheel.test_mouse_wheel_pygame19_scroll_up',
+    ): (1, POINTER_ELSEWHERE),
+    (
+        'tests/ui/test_widgets.py',
+        'TestMultiLineTextBoxMouseWheel.test_mouse_wheel_pygame19_scroll_down',
+    ): (1, POINTER_ELSEWHERE),
+    (
+        'tests/ui/test_widgets.py',
+        'TestMultiLineTextBoxMouseWheel.test_mouse_wheel_away_from_the_box_does_not_scroll',
+    ): (1, POINTER_ELSEWHERE),
+    (
+        'tests/ui/test_widgets.py',
+        'TestSliderSpriteOnTheRealDisplay.test_click_off_the_slider_changes_nothing',
+    ): (1, PRESS_AWAY_FROM_THE_WIDGET),
+    ('tests/ui/test_widgets.py', '_press'): (1, THE_HANDLERS_DIRTY_MARK),
+    ('tests/ui/test_widgets.py', '_release'): (1, THE_HANDLERS_DIRTY_MARK),
+    ('tests/ui/test_widgets.py', '_SceneHandingOverTheWheel.on_mouse_scroll_up_event'): (
+        1,
+        A_SCENES_OWN_DISPATCH,
+    ),
+    ('tests/ui/test_widgets.py', '_SceneHandingOverTheWheel.on_mouse_scroll_down_event'): (
+        1,
+        A_SCENES_OWN_DISPATCH,
+    ),
+    ('tests/ui/test_widgets.py', '_SceneHandingOverTheWheel.on_mouse_wheel_event'): (
+        1,
+        A_SCENES_OWN_DISPATCH,
+    ),
 }
 
 # Every file outside Bitmappy that calls input handlers by hand, with how many it uses today.
@@ -671,7 +822,6 @@ ALLOWED_HANDLER_CALLS_BY_FILE: dict[str, tuple[int, str]] = {
     'tests/ui/test_ui_sliders.py': (13, TO_MOVE),
     'tests/ui/test_ui_tab_control.py': (9, TO_MOVE),
     'tests/ui/test_ui_text_cursor_wrapping.py': (4, TO_MOVE),
-    'tests/ui/test_widgets.py': (158, TO_MOVE),
     'tests/world/test_transition_input.py': (7, TO_MOVE),
 }
 
