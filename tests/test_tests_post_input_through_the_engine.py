@@ -176,8 +176,10 @@ ALLOWED_DIRECT_POSTS: dict[str, tuple[int, str]] = {
     'tests/world/test_gameplay_replay.py': (
         36,
         (
-            'the viewer keys, window closes and SDL-only events of a watched replay, which blocks '
-            'real input types and takes them only as SDL gives them'
+            'the viewer keys of a watched replay, which blocks real input types and takes them '
+            'only as SDL gives them; the window-system events (display, clipboard, locale, '
+            "keymap), which are not player input and keep SDL's origin; the window close and "
+            "the raw queue; and tests of the game's own poster post_event"
         ),
     ),
 }
