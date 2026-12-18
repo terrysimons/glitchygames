@@ -36,6 +36,8 @@ from tests.running_game_support import RunningGame, key_event
 if TYPE_CHECKING:
     from collections.abc import Generator
 
+    from pytest_mock import MockType
+
     from glitchygames.events import HashableEvent, MouseMotionEvent
     from glitchygames.sprites.root_sprite import RootSprite
 
@@ -225,7 +227,7 @@ def running_widgets(*, scene_class: type[WidgetStage] = WidgetStage) -> Generato
             stage.scene.let_go_of_the_focus()
 
 
-def hold_modifiers(mocker, *, modifiers: int):
+def hold_modifiers(mocker, *, modifiers: int) -> MockType:
     """Hold modifier keys (``KMOD_*``) in every later frame's polled input.
 
     The posted input the stage's snapshots follow keeps held keys and the mouse, not the

@@ -162,6 +162,7 @@ class TestTabControlSpriteFunctionality:
             assert tab_control.active_tab == 1
             assert marks == [1]  # Redrawn once (BUGS.md #155 item 2)
             assert parent.tab_changes == ['%X']
+            stage.mouse_up((60, 35))
 
     @pytest.mark.draws_frames
     def test_tab_control_click_first_tab(self, mocker):
@@ -177,6 +178,7 @@ class TestTabControlSpriteFunctionality:
             assert tab_control.active_tab == 0
             assert marks == [1]  # Redrawn once (BUGS.md #155 item 2)
             assert parent.tab_changes == ['%d']
+            stage.mouse_up((35, 35))
 
     def test_tab_control_click_outside_bounds(self):
         """Test TabControlSprite click outside bounds.
@@ -238,6 +240,7 @@ class TestTabControlSpriteFunctionality:
 
             assert _rgb_at(tab_control.image, (2, 2)) == tab_control.inactive_color
             assert _rgb_at(tab_control.image, (TAB_WIDTH + 2, 2)) == tab_control.active_color
+            stage.mouse_up((60, 35))
 
     def test_tab_control_tab_calculation(self):
         """Test TabControlSprite tab position calculation."""
@@ -279,6 +282,7 @@ class TestTabControlSpriteFunctionality:
             stage.mouse_down((60, 35))
 
             assert parent.tab_changes == ['%X']
+            stage.mouse_up((60, 35))
 
     def test_tab_control_dirty_flag_management(self):
         """Test TabControlSprite dirty flag management."""
@@ -337,6 +341,7 @@ class TestTabControlSpriteFunctionality:
             # Should select second tab
             assert tab_control.active_tab == 1
             assert parent.tab_changes == ['%X']
+            stage.mouse_up((60, 35))
 
 
 class TestTabControlSpriteWithRealSurfaces:

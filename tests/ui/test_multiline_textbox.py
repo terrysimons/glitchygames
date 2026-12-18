@@ -864,24 +864,32 @@ class TestMultiLineTextBoxRealEvents:
         assert textbox.is_hovered is False
         assert textbox.dirty == 0
 
-    @pytest.mark.parametrize(
-        'wheel_event',
-        [
-            pytest.param(pygame.event.Event(pygame.MOUSEWHEEL), id='no_y_or_button'),
-            pytest.param(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=2), id='middle'),
-        ],
-    )
-    def test_a_wheel_event_without_a_direction_does_not_scroll(self, wheel_event):
-        """A wheel event with no direction scrolls nothing.
+    @pytest.mark.draws_frames
+    def test_a_wheel_event_without_a_y_does_not_scroll(self, stage, mocker):
+        """A wheel event with no ``y`` over the box scrolls nothing."""
+        textbox = _stage_multiline_textbox(stage, text='line\n' * 40)
+        textbox.scroll_offset = 3
+        stage.move_mouse(textbox.rect.center)
+        wheel = mocker.spy(textbox, 'on_mouse_wheel_event')
 
-        Called by hand: the engine never hands the wheel handler a wheel turn without a ``y``,
-        nor a middle button press. The handler's own contract.
+        stage.run_frame(pygame.event.Event(pygame.MOUSEWHEEL))
+
+        assert wheel.call_count == 1
+        assert textbox.scroll_offset == 3
+        assert textbox.scrollbar.scroll_offset == 3
+
+    def test_a_middle_button_press_does_not_scroll(self):
+        """A middle button press handed to the wheel handler scrolls nothing.
+
+        Called by hand: the engine hands the wheel handler only MOUSEWHEEL events, so its
+        pygame 1.9 branch (a button press as a wheel notch) is reached no other way. The
+        handler's own contract.
         """
         textbox = _real_textbox(text='line\n' * 40)
         textbox.scroll_offset = 3
         _install_frame_input(mouse_position=textbox.rect.center)
 
-        textbox.on_mouse_wheel_event(wheel_event)
+        textbox.on_mouse_wheel_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=2))
 
         assert textbox.scroll_offset == 3
         assert textbox.scrollbar.scroll_offset == 3
@@ -1429,7 +1437,7 @@ class TestTypedAndWrappedText:
     def test_copy_then_paste_gives_the_typed_text(self, stage, held_modifiers, text):
         """Everything copied and pasted into an empty box is the same text, with the same wraps.
 
-        One box has the focus at a time, as the scene hands keys to every focused box.
+        One box has the focus at a time: the scene hands a key to the first focused box only.
         """
         textbox = _staged_narrow_textbox(stage)
         textbox.text = text
@@ -1827,6 +1835,15 @@ class TestTheSelectionEndsAndIsReplaced:
         textbox.selection_end = 5
         return textbox
 
+    @staticmethod
+    def _selected_hello_off_the_stage():
+        """The same selected box, for a test that posts no input."""
+        textbox = _narrow_textbox(text='hello brave world')
+        textbox.cursor_pos = 5
+        textbox.selection_start = 0
+        textbox.selection_end = 5
+        return textbox
+
     @pytest.mark.draws_frames
     @pytest.mark.parametrize(
         ('key', 'modifiers'),
@@ -1848,7 +1865,7 @@ class TestTheSelectionEndsAndIsReplaced:
         assert textbox._selection_highlight_rectangles() == []
 
     @pytest.mark.draws_frames
-    def test_a_click_ends_the_selection(self, stage, held_modifiers):
+    def test_a_click_ends_the_selection(self, stage):
         textbox = self._selected_hello(stage)
 
         stage.mouse_down((textbox.width - 14, 8))
@@ -1857,11 +1874,13 @@ class TestTheSelectionEndsAndIsReplaced:
         stage.mouse_up((textbox.width - 14, 8))
 
     @pytest.mark.draws_frames
-    def test_a_key_that_moves_nothing_keeps_the_selection(self, stage, held_modifiers):
+    def test_a_key_that_moves_nothing_keeps_the_selection(self, stage, held_modifiers, mocker):
         textbox = self._selected_hello(stage)
+        key_down = mocker.spy(textbox, 'on_key_down_event')
 
         _press_on_the_stage(stage, held_modifiers, key=pygame.K_LSHIFT, modifiers=pygame.KMOD_SHIFT)
 
+        assert key_down.call_count == 1
         assert (textbox.selection_start, textbox.selection_end) == (0, 5)
 
     @pytest.mark.draws_frames
@@ -1955,7 +1974,7 @@ class TestTheSelectionEndsAndIsReplaced:
     @pytest.mark.draws_frames
     @pytest.mark.parametrize('key', [pygame.K_x, pygame.K_c])
     def test_copy_and_cut_of_an_emptied_selection_change_neither_text_nor_clipboard(
-        self, stage, held_modifiers, key, in_process_clipboard
+        self, stage, held_modifiers, key, in_process_clipboard, mocker
     ):
         """Shift+Right then Shift+Left selects nothing: cutting it must not empty the box."""
         textbox = _staged_narrow_textbox(stage, text='all of it')
@@ -1965,8 +1984,10 @@ class TestTheSelectionEndsAndIsReplaced:
         _press_on_the_stage(stage, held_modifiers, key=pygame.K_RIGHT, modifiers=pygame.KMOD_SHIFT)
         _press_on_the_stage(stage, held_modifiers, key=pygame.K_LEFT, modifiers=pygame.KMOD_SHIFT)
         assert (textbox.selection_start, textbox.selection_end) == (3, 3)
+        key_down = mocker.spy(textbox, 'on_key_down_event')
         _press_on_the_stage(stage, held_modifiers, key=key, modifiers=pygame.KMOD_CTRL)
 
+        assert key_down.call_count == 1
         assert textbox.text == 'all of it'
         assert in_process_clipboard.text == 'before'
 
@@ -1991,12 +2012,11 @@ class TestTheSelectionEndsAndIsReplaced:
         assert _drawn_spans(textbox) == []
 
     def test_a_click_elsewhere_ends_the_selection(self):
-        """The box's own press and release away from it end the selection.
+        """The box's own press away from it ends the selection.
 
-        Called by hand: the scene hands a press only to the sprites under it, and no dispatcher
-        calls ``on_mouse_up_event`` (the box's owner does), so the box's own outside branches are
-        reached no other way. The handler's own contract; the stage's press elsewhere is the
-        next test.
+        Called by hand: the scene hands a press only to the sprites under it, so the box's own
+        outside branch is reached no other way. The handler's own contract; the stage's press
+        elsewhere is test_a_press_elsewhere_on_the_stage_ends_the_selection.
         """
         textbox = _narrow_textbox(text='hello brave world')
         textbox.cursor_pos = 5
@@ -2004,13 +2024,27 @@ class TestTheSelectionEndsAndIsReplaced:
         textbox.selection_end = 5
 
         textbox.on_left_mouse_button_down_event(_mouse_down(OUTSIDE_POSITION))
+
+        assert (textbox.selection_start, textbox.selection_end) == (None, None)
+        assert textbox.is_active is False
+
+    def test_a_mouse_up_elsewhere_ends_the_selection(self):
+        """A mouse up away from the box, from its owner, ends the selection.
+
+        Called by hand: no dispatcher calls ``on_mouse_up_event``; the box's owner does.
+        """
+        textbox = _narrow_textbox(text='hello brave world')
+        textbox.cursor_pos = 5
+        textbox.selection_start = 0
+        textbox.selection_end = 5
+
         textbox.on_mouse_up_event(_mouse_up(OUTSIDE_POSITION))
 
         assert (textbox.selection_start, textbox.selection_end) == (None, None)
         assert textbox.is_active is False
 
     @pytest.mark.draws_frames
-    def test_a_press_elsewhere_on_the_stage_ends_the_selection(self, stage, held_modifiers):
+    def test_a_press_elsewhere_on_the_stage_ends_the_selection(self, stage):
         textbox = self._selected_hello(stage)
 
         stage.click(OUTSIDE_POSITION)
@@ -2053,11 +2087,8 @@ class TestTheSelectionEndsAndIsReplaced:
         assert (textbox.selection_start, textbox.selection_end) == (0, 11)
         assert textbox.cursor_pos == 11
 
-    @pytest.mark.draws_frames
-    def test_other_text_assigned_ends_the_selection_and_the_same_text_keeps_it(
-        self, stage, held_modifiers
-    ):
-        textbox = self._selected_hello(stage)
+    def test_other_text_assigned_ends_the_selection_and_the_same_text_keeps_it(self):
+        textbox = self._selected_hello_off_the_stage()
 
         textbox.text = textbox.text
         assert (textbox.selection_start, textbox.selection_end) == (0, 5)
@@ -2065,11 +2096,8 @@ class TestTheSelectionEndsAndIsReplaced:
 
         assert (textbox.selection_start, textbox.selection_end) == (None, None)
 
-    @pytest.mark.draws_frames
-    def test_a_program_setting_the_cursor_keeps_the_selection_and_keeps_it_in_the_text(
-        self, stage, held_modifiers
-    ):
-        textbox = self._selected_hello(stage)
+    def test_a_program_setting_the_cursor_keeps_the_selection_and_keeps_it_in_the_text(self):
+        textbox = self._selected_hello_off_the_stage()
 
         textbox.cursor_pos = 99
         assert textbox.cursor_pos == len(textbox.text)
@@ -2078,9 +2106,8 @@ class TestTheSelectionEndsAndIsReplaced:
         assert textbox.cursor_pos == 0
         assert (textbox.selection_start, textbox.selection_end) == (0, 5)
 
-    @pytest.mark.draws_frames
-    def test_a_selection_set_past_the_text_reads_as_inside_it(self, stage, held_modifiers):
-        textbox = _staged_narrow_textbox(stage, text='abc')
+    def test_a_selection_set_past_the_text_reads_as_inside_it(self):
+        textbox = _narrow_textbox(text='abc')
         textbox.selection_start, textbox.selection_end = 2, 50
 
         assert textbox._selected_range() == (2, 3)
@@ -2175,13 +2202,15 @@ class TestAClickGoesToTheClickedLine:
         stage.mouse_up(pressed_at)
 
     @pytest.mark.draws_frames
-    def test_a_click_scrolls_the_box_nowhere(self, stage):
+    def test_a_click_scrolls_the_box_nowhere(self, stage, mocker):
         textbox = self._scrolled_box(stage)
         before = textbox.scroll_offset
+        pressed = mocker.spy(textbox, 'on_left_mouse_button_down_event')
 
         # The press's frame draws the box once, as the one update after the press did
         pressed_at = self._press_shown_line(stage, textbox, 2)
 
+        assert pressed.call_count == 1
         assert textbox.scroll_offset == before
         stage.mouse_up(pressed_at)
 
@@ -2393,7 +2422,9 @@ class TestTheViewStaysWhereThePlayerScrolledIt:
             stage.mouse_up(let_go_at)
 
     @pytest.mark.draws_frames
-    def test_a_thumb_let_go_of_outside_the_box_does_not_drag_on_the_next_pass_over_it(self, stage):
+    def test_a_thumb_let_go_of_outside_the_box_does_not_drag_on_the_next_pass_over_it(
+        self, stage, mocker
+    ):
         """The release went elsewhere: the box never heard it. No button is down any more."""
         textbox = _staged_narrow_textbox(stage, text=THIRTY_LINES, height=70)
         bar = textbox.scrollbar
@@ -2403,9 +2434,11 @@ class TestTheViewStaysWhereThePlayerScrolledIt:
         stage.type_key(pygame.K_x, unicode='x')
         bottom = textbox.scroll_offset
         assert bottom > 0
+        motion = mocker.spy(textbox, 'on_mouse_motion_event')
 
         stage.move_mouse((x, 30))
 
+        assert motion.call_count == 1
         assert textbox.scroll_offset == bottom
         assert textbox.text.endswith('l29x')
 

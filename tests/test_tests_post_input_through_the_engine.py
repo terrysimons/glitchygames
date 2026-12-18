@@ -543,9 +543,11 @@ POINTER_ELSEWHERE = 'a motion or wheel turn away from the widget, or the pygame 
 MARKED_EVERY_FRAME = 'whether the handler marks a sprite that marks itself every frame'
 # A game scene handing the wheel to its sprites: game code, not a test standing in for a press
 A_SCENES_OWN_DISPATCH = "a game scene's own dispatch, handing the wheel to its sprites"
-# A wheel event with no direction (no y, or a middle button press): the engine hands the wheel
-# handler only a wheel turn under the pointer
-WHEEL_WITHOUT_A_DIRECTION = 'a wheel event with no direction, which the engine never hands a widget'
+# A button press handed to a wheel handler (its pygame 1.9 branch): the engine hands a wheel
+# handler only MOUSEWHEEL events
+BUTTON_PRESS_TO_THE_WHEEL_HANDLER = (
+    'a button press handed to the wheel handler, which the engine hands only MOUSEWHEEL events'
+)
 # A defect planted in a widget wraps its handler: the code under test, not a stand-in for a press
 A_PLANTED_DEFECT = "a planted defect wrapping the widget's handler, which the engine then calls"
 
@@ -771,8 +773,8 @@ ALLOWED_HANDLER_CALLS: dict[tuple[str, str], tuple[int, str]] = {
     ): (2, MARKED_EVERY_FRAME),
     (
         'tests/ui/test_multiline_textbox.py',
-        'TestMultiLineTextBoxRealEvents.test_a_wheel_event_without_a_direction_does_not_scroll',
-    ): (1, WHEEL_WITHOUT_A_DIRECTION),
+        'TestMultiLineTextBoxRealEvents.test_a_middle_button_press_does_not_scroll',
+    ): (1, BUTTON_PRESS_TO_THE_WHEEL_HANDLER),
     (
         'tests/ui/test_multiline_textbox.py',
         '_lose_focus_by_click_outside',
@@ -784,7 +786,11 @@ ALLOWED_HANDLER_CALLS: dict[tuple[str, str], tuple[int, str]] = {
     (
         'tests/ui/test_multiline_textbox.py',
         'TestTheSelectionEndsAndIsReplaced.test_a_click_elsewhere_ends_the_selection',
-    ): (2, PRESS_AWAY_FROM_THE_WIDGET),
+    ): (1, PRESS_AWAY_FROM_THE_WIDGET),
+    (
+        'tests/ui/test_multiline_textbox.py',
+        'TestTheSelectionEndsAndIsReplaced.test_a_mouse_up_elsewhere_ends_the_selection',
+    ): (1, MOUSE_UP_FROM_THE_OWNER),
     (
         'tests/ui/test_multiline_textbox.py',
         '_plant_a_wheel_that_moves_the_cursor',
