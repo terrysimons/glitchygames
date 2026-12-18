@@ -228,7 +228,9 @@ the same time are listed by name, so `list_slots()` gives the same order everywh
   replay that does not run it diverges. While a demo or instant replay plays, its input posts
   of SDL types (keys, buttons, device and window events) are the player's input: a press ends
   a demo that exits on input, a release is held for the live game, exactly as a replay of the session without the
-  supervisor serves them.
+  supervisor serves them. Tests post their input this way too:
+  `tests/test_tests_post_input_through_the_engine.py` fails a test's `pygame.event.post` outside
+  the files it lists.
 - A supervisor may post any event this way, game events (`GAMEEVENT`, `MENUEVENT`, any
   `pygame.event.custom_type()`) included. The rule: input of an SDL type posted during a demo
   or instant replay counts as the player's; everything else reaches the game (after the
@@ -1038,7 +1040,7 @@ own git repository.
 | `report` | no | `--report PATH [--threshold PERCENT] [--minimum-ms MS] [--spans N]` | `glitchygames report PATH` with the same options |
 | `performance-pages` | no | `--performance-pages DIRECTORY [--published]` | `glitchygames performance-pages DIRECTORY [--published]` |
 | `sound-render` | no | `--sound-render SOURCE --sound-output PATH [--sample-format int16\|float32]` (SOURCE: `sounds/pickups.toml#coin` or a WAV file; offline, no audio device; `int16` by default; prints `wrote PATH: N frames at R Hz, peak P, C samples clipped`; exit 66 for a missing source, 65 for one that cannot be compiled, 73 when the output cannot be written) | `glitchygames sound-render SOURCE` with the same options |
-| `sound-migrate` | no | `--sound-migrate FILE [--migrated-output PATH]` (a version 0 recipe file to version 1, default `<stem>.v1.toml` beside it, never over FILE) | `glitchygames sound-migrate FILE [--migrated-output PATH]` |
+| `sound-migrate` | no | `--sound-migrate FILE [--migrated-output PATH]` (a version 0 recipe file to version 1, default `<stem>.v1.toml` beside it, never over FILE or any existing file) | `glitchygames sound-migrate FILE [--migrated-output PATH]` |
 | `sound-cache-list` | no | `--sound-cache-list` (the game's own sound cache folders) | `glitchygames sound-cache-list [--game GAME ...]` (default: the whole cache root) |
 | `sound-cache-size` | no | `--sound-cache-size` | `glitchygames sound-cache-size [--game GAME ...]` (default: the whole cache root) |
 | `sound-cache-verify` | no | `--sound-cache-verify` (exit 65 for a damaged file) | `glitchygames sound-cache-verify [--game GAME ...]` (default: the whole cache root) |

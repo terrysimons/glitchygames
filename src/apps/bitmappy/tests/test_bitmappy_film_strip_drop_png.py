@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Test film strip PNG drop functionality with real image files and a real film strip."""
 
+from typing import TYPE_CHECKING
+
 import pygame
 import pytest
 from src.apps.bitmappy.tests.film_strip_support import FRAME_SIZE, make_real_animated_sprite
@@ -9,12 +11,18 @@ from src.apps.bitmappy.tests.real_editor_support import (
     strip_slot_points,
     write_sprite_of_colored_animations,
 )
-from src.apps.bitmappy.tests.running_editor_support import RunningEditor, running_editor_manager
+from src.apps.bitmappy.tests.running_editor_support import (
+    RunningEditor,
+    UndoingEditor,
+    running_editor_with_posted_input,
+)
 
 from bitmappy.film_strip import FilmStripWidget
 from bitmappy.film_strip_sprite import FilmStripSprite
-from glitchygames import events
-from glitchygames.input.state import InputSnapshot, set_current_input
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
 
 # The colour of the dropped image: far from magenta and from the strip's own frame colours
 DROPPED_IMAGE_COLOR = (12, 200, 34)
@@ -24,30 +32,38 @@ STRIP_X = 0
 STRIP_Y = 0
 
 
-def install_mouse_position(position: tuple[int, int]) -> None:
-    """Make the frame's polled mouse position ``position`` (drop events carry none).
-
-    The autouse ``reset_engine_sources`` fixture (tests/harness.py) resets it after the test.
-    """
-    set_current_input(
-        snapshot=InputSnapshot(
-            pressed_scancodes=frozenset(),
-            modifiers=0,
-            mouse_position=position,
-            mouse_buttons=(False, False, False),
-            mouse_focused=True,
-        ),
-    )
-
-
-def drop_file_event(path) -> events.DropFileEvent:
-    """Build a real DROPFILE event for a file.
+def with_two_frames(editor: RunningEditor) -> Callable[[], list]:
+    """Give the running editor's strip a second, blank frame, then settle.
 
     Returns:
-        The event.
+        A call that reads the strip's frames as they are then.
 
     """
-    return events.DropFileEvent(pygame.DROPFILE, file=str(path))
+    strip = editor.strip_sprite('strip_1')
+    blank_frame = editor.scene.film_strip_coordinator.create_blank_frame(
+        editor.scene.canvas.pixels_across, editor.scene.canvas.pixels_tall, duration=0.5
+    )
+    strip.film_strip_widget.event_handler.insert_frame_as_one_undo_step(blank_frame, 1)
+    editor.settle()
+    return lambda: editor.scene.canvas.animated_sprite.animations['strip_1']
+
+
+def drop_on_the_strip(
+    editor: RunningEditor, mocker, *, path: Path, position: tuple[int, int]
+) -> bool:
+    """Drop a file at a screen position, as the player's input, and say what the strip answered.
+
+    The editor hands the drop to its film strip itself (through the engine's frame); a spy reads
+    the strip's answer.
+
+    Returns:
+        What the strip's drop handler returned: True if it took the file.
+
+    """
+    handler = mocker.spy(editor.strip_sprite('strip_1'), 'on_drop_file_event')
+    editor.drop_file_at(path, position=position)
+    handler.assert_called_once()
+    return handler.spy_return
 
 
 def frame_rgba_pixels(frame) -> set[tuple[int, int, int, int]]:
@@ -89,32 +105,10 @@ class TestFilmStripDropPNG:
         self.png_path = tmp_path / 'dropped.png'
         pygame.image.save(dropped_image, str(self.png_path))
 
-    def screen_position_of_frame(self, frame_index: int) -> tuple[int, int]:
-        """Return the screen position of the centre of a frame's thumbnail.
-
-        Returns:
-            The screen position.
-
-        """
-        frame_rect = self.film_strip_widget.frame_layouts['test_animation', frame_index]
-        return (STRIP_X + frame_rect.centerx, STRIP_Y + frame_rect.centery)
-
-    def screen_position_off_the_frames(self) -> tuple[int, int]:
-        """Return a screen position inside the film strip that is on no frame.
-
-        Returns:
-            The screen position (the centre of the animation label).
-
-        """
-        film_position = self.film_strip_widget.animation_layouts['test_animation'].center
-        assert self.film_strip_widget.get_frame_at_position(film_position) is None
-        return (STRIP_X + film_position[0], STRIP_Y + film_position[1])
-
     @pytest.mark.draws_frames
-    def test_drop_png_on_existing_frame(self):
+    def test_drop_png_on_existing_frame(self, mocker):
         """A PNG dropped on a frame's thumbnail, in the editor, replaces that frame's pixels."""
-        with running_editor_manager() as manager:
-            editor = RunningEditor(manager)
+        with running_editor_with_posted_input(RunningEditor) as editor:
             editor.settle()
             strip = editor.strip_sprite('strip_1')
             frames = editor.scene.canvas.animated_sprite.animations['strip_1']
@@ -124,9 +118,13 @@ class TestFilmStripDropPNG:
             strip.film_strip_widget.event_handler.insert_frame_as_one_undo_step(blank_frame, 1)
             editor.settle()
             untouched_pixels = frames[1].get_pixel_data()
-            install_mouse_position(editor.frame_position(animation='strip_1', frame=0))
 
-            result = strip.on_drop_file_event(drop_file_event(self.png_path))
+            result = drop_on_the_strip(
+                editor,
+                mocker,
+                path=self.png_path,
+                position=editor.frame_position(animation='strip_1', frame=0),
+            )
 
             assert result is True
             frames = editor.scene.canvas.animated_sprite.animations['strip_1']
@@ -144,8 +142,7 @@ class TestFilmStripDropPNG:
         A hidden strip keeps its last rect, the top slot's: the drop went to it (the first strip
         whose rect held the point), not to the strip shown in the slot.
         """
-        with running_editor_manager() as manager:
-            editor = RunningEditor(manager)
+        with running_editor_with_posted_input(RunningEditor) as editor:
             editor.scene.load_opened_file(
                 write_sprite_of_colored_animations(
                     directory=tmp_path, animation_names=['first', 'second', 'third']
@@ -176,15 +173,18 @@ class TestFilmStripDropPNG:
             assert tuple(screen.get_at(slot_points[0]))[:3] == DROPPED_IMAGE_COLOR
 
     @pytest.mark.draws_frames
-    def test_drop_png_on_strip_area(self):
+    def test_drop_png_on_strip_area(self, mocker):
         """A PNG dropped on the strip, off its frames, in the editor, is appended and selected."""
-        with running_editor_manager() as manager:
-            editor = RunningEditor(manager)
+        with running_editor_with_posted_input(RunningEditor) as editor:
             editor.settle()
             strip = editor.strip_sprite('strip_1')
-            install_mouse_position(editor.strip_position_off_the_frames('strip_1'))
 
-            result = strip.on_drop_file_event(drop_file_event(self.png_path))
+            result = drop_on_the_strip(
+                editor,
+                mocker,
+                path=self.png_path,
+                position=editor.strip_position_off_the_frames('strip_1'),
+            )
 
             assert result is True
             frames = editor.scene.canvas.animated_sprite.animations['strip_1']
@@ -193,28 +193,64 @@ class TestFilmStripDropPNG:
             assert strip.film_strip_widget.selected_frame == len(frames) - 1
             assert editor.scene.selected_frame == len(frames) - 1
 
-    def test_drop_unsupported_file_type(self, tmp_path):
+    @pytest.mark.draws_frames
+    def test_a_drop_lands_where_it_is_dropped_wherever_the_hand_was(self, tmp_path):
+        """The hand moved elsewhere first; a picture dropped on the first frame replaces it.
+
+        A drop carries no position: it lands where the pointer is as it comes. The hand was
+        last over an empty place, so a drop that used the pointer's old place would miss the
+        frame (and replace nothing).
+        """
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            frames = with_two_frames(editor)
+            editor.move_mouse(editor.empty_place())
+            picture = editor.write_picture(tmp_path / 'dropped.png', color=DROPPED_IMAGE_COLOR)
+
+            editor.drop_file_at(
+                picture, position=editor.frame_position(animation='strip_1', frame=0)
+            )
+
+            assert len(frames()) == 2
+            assert frame_rgba_pixels(frames()[0]) == {(*DROPPED_IMAGE_COLOR, OPAQUE_ALPHA)}
+
+    @pytest.mark.draws_frames
+    def test_drop_unsupported_file_type(self, tmp_path, mocker):
         """Test dropping an unsupported file type returns False and changes nothing."""
         text_path = tmp_path / 'notes.txt'
         text_path.write_text('not an image')
-        install_mouse_position(self.screen_position_of_frame(0))
+        with running_editor_with_posted_input(RunningEditor) as editor:
+            frames = with_two_frames(editor)
 
-        result = self.film_strip_sprite.on_drop_file_event(drop_file_event(text_path))
+            result = drop_on_the_strip(
+                editor,
+                mocker,
+                path=text_path,
+                position=editor.frame_position(animation='strip_1', frame=0),
+            )
 
-        assert result is False
-        assert len(self.animated_sprite.animations['test_animation']) == 2
+            assert result is False
+            assert len(frames()) == 2
 
-    def test_drop_outside_film_strip_bounds(self):
-        """Test dropping outside film strip bounds returns False and changes nothing."""
-        install_mouse_position((
-            int(self.film_strip_sprite.rect.right) + 10,
-            int(self.film_strip_sprite.rect.bottom) + 10,
-        ))
+    @pytest.mark.draws_frames
+    def test_drop_outside_film_strip_bounds(self, mocker):
+        """Test dropping outside film strip bounds returns False and changes nothing.
 
-        result = self.film_strip_sprite.on_drop_file_event(drop_file_event(self.png_path))
+        The editor hands a drop to every film strip, wherever it lands: each strip checks its
+        own bounds (and the canvas is not there either).
+        """
+        with running_editor_with_posted_input(RunningEditor) as editor:
+            frames = with_two_frames(editor)
+            strip = editor.strip_sprite('strip_1')
 
-        assert result is False
-        assert len(self.animated_sprite.animations['test_animation']) == 2
+            result = drop_on_the_strip(
+                editor,
+                mocker,
+                path=self.png_path,
+                position=(int(strip.rect.right) + 10, int(strip.rect.bottom) + 10),
+            )
+
+            assert result is False
+            assert len(frames()) == 2
 
     def test_image_conversion_to_sprite_frame(self):
         """Test that a dropped image becomes a canvas-sized RGBA SpriteFrame."""
@@ -229,13 +265,20 @@ class TestFilmStripDropPNG:
     @pytest.mark.expected_log(
         'ERROR', 'game.tools.bitmappy', 'FilmStripSprite: Failed to convert image'
     )
-    def test_unreadable_image_is_not_dropped(self, tmp_path):
+    @pytest.mark.draws_frames
+    def test_unreadable_image_is_not_dropped(self, tmp_path, mocker):
         """Test that a file with an image name but no image in it is refused."""
         broken_path = tmp_path / 'broken.png'
         broken_path.write_bytes(b'not png data')
-        install_mouse_position(self.screen_position_of_frame(0))
+        with running_editor_with_posted_input(RunningEditor) as editor:
+            frames = with_two_frames(editor)
 
-        result = self.film_strip_sprite.on_drop_file_event(drop_file_event(broken_path))
+            result = drop_on_the_strip(
+                editor,
+                mocker,
+                path=broken_path,
+                position=editor.frame_position(animation='strip_1', frame=0),
+            )
 
-        assert result is False
-        assert len(self.animated_sprite.animations['test_animation']) == 2
+            assert result is False
+            assert len(frames()) == 2

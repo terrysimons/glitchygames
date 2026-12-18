@@ -87,3 +87,42 @@ test's module that does fails `tests/test_unseeded_randomness_guard.py`
 (bugs/2026-12-16-driver-comparison-compared-two-different-games.md). Save a failing seed where
 the report says (the console and the JUnit failure); a saved seed keeps its game. A comparison's
 summary names its fresh seed key and the command replaying each differing test's game.
+
+## Input goes through the engine's proxy
+
+A test's mouse, keyboard, controller and joystick input is posted with
+`glitchygames.recording.post_input_event` and delivered by the engine's own frame
+(`GameEngine.process_events`, through `HeldPresses` in `glitchygames/scenes/scene.py`), as a
+player's is (the owner, 2026-12-17). Never `pygame.event.post`, which skips the proxy: a recording
+does not keep the event as input and an inner game's private queue never sees it. Never call an
+`on_*_event` handler yourself to stand for a press: the press never reaches the dispatch it is
+meant to test.
+
+- Bitmappy: drive the real editor with `src/apps/bitmappy/tests/running_editor_support.py`
+  (`running_editor_with_posted_input`, `running_editor_with_devices` for stand-in pads and
+  sticks; `click`, `mouse_down`, `move_mouse`, `press_key`, `controller_press`, `drop_file_at`).
+  Arrange state the player cannot reach directly on the running editor's own objects, then post
+  the input; observe with `mocker.spy` (its `spy_return` for a handler's answer) or on the screen.
+- `tests/test_tests_post_input_through_the_engine.py` fails any use of `pygame.event.post` under
+  a `tests/` folder (a call, a variable or callable bound to it, `getattr`, chains of `getattr`
+  included), and any `recording.post_event` of a player's input, outside its
+  `ALLOWED_DIRECT_POSTS`, which may only shrink. A test of the engine's event path that needs an
+  event in pygame's own queue is listed there with its reason. The scan is static: a poster
+  reached only at run time (`vars(...)`, `__dict__`, `import_module`, a computed name) escapes it.
+- A test of a handler's own contract in a state the engine never delivers (a press outside a
+  sprite's bounds) may still call it, and says why in its docstring. In Bitmappy the same guard
+  fails any other test that calls a mouse, keyboard, controller, joystick or drop handler: the
+  ones that may are in its `ALLOWED_HANDLER_CALLS`, each with its reason, and the list only
+  shrinks.
+- A drop carries no position: `drop_file_at` posts a motion to the position and the drop in one
+  frame, then a motion back, so it needs an editor whose snapshots follow the posted input.
+- `RunningEditor.run_frame` fails a frame whose posted input the engine did not deliver
+  (`UndeliveredInputError`). It watches the engine's `deliver_pygame_event` and `process_events`'
+  discards for the frame only and calls straight through. A discard fails too, but for the
+  release of a wheel notch whose press the same editor posted, and the ones a call declares
+  with its reason (`expected_discards=ExpectedDiscards(events=..., reason=...)`). So a test whose
+  input never arrives fails, even if it only asserts that nothing happened. Such a test also
+  checks first that its input had its effect: a positive precondition.
+- `RunningEditor.mouse_position` is where the frame shows the pointer. Only a motion moves it,
+  as only a motion moves SDL's polled position; a button's `pos` does not. `run_frame` fails if
+  it and the posted input disagree.

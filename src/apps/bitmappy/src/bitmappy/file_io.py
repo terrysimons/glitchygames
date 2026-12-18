@@ -2,6 +2,11 @@
 
 Handles drag-and-drop file loading, PNG-to-TOML conversion, and sprite loading
 into the canvas. Extracted from BitmapEditorScene to reduce class complexity.
+
+A picture is converted in memory and opened as a sprite no file holds yet: nothing is written
+anywhere until the player saves. The conversion used to be written beside the picture as
+``<name>.toml``, replacing a sprite of that name, and then in a temporary folder
+(bugs/2026-12-17-opening-a-picture-overwrites-the-sprite-beside-it.md).
 """
 
 from __future__ import annotations
@@ -13,7 +18,6 @@ from typing import TYPE_CHECKING
 import pygame
 
 from glitchygames.input.state import current_input
-from glitchygames.output_files import write_text_whole
 from glitchygames.sprites.sprite_text import surface_rgba_pixels
 
 from .constants import PNG_CONVERSION_FAILED_MESSAGE
@@ -53,7 +57,11 @@ class FileIOManager:
         self.log = FILE_IO_LOG
 
     def _canvas(self) -> FileIOCanvas | None:
-        """Return the editor's canvas, or None while the editor is being built.
+        """Return the editor's canvas: None only where the protocol allows it (a stand-in).
+
+        The editor makes its canvas in its ``__init__``, before any event can reach it, and never
+        takes it away, so a running editor never answers None (the pragma in
+        ``_report_load_failure`` says so too). ``FileIOEditorContext`` allows None.
 
         Returns:
             The canvas, or None.
@@ -140,21 +148,11 @@ class FileIOManager:
             return
 
         self.log.info('Drop detected on canvas at %s', mouse_position)
-        if file_path.lower().endswith('.png'):
-            self.log.info('PNG file detected - converting to bitmappy format')
-            converted_toml_path = self.convert_png_to_bitmappy(file_path)
-            if converted_toml_path:
-                # Auto-load the converted TOML file
-                self._load_converted_sprite(converted_toml_path, dropped_file=file_path)
-            else:
-                self.log.error(PNG_CONVERSION_FAILED_MESSAGE)
-                self._report_load_failure(
-                    file_name=file_path, error=ValueError(PNG_CONVERSION_FAILED_MESSAGE)
-                )
-        elif file_path.lower().endswith('.toml'):
-            self.log.info('TOML file detected - loading directly')
-            # Load the TOML file directly
-            self._load_converted_sprite(file_path, dropped_file=file_path)
+        if file_path.lower().endswith(('.png', '.toml')):
+            # The canvas opens it as Load does: a picture is converted there, in memory, and
+            # opens with no file name (one path for every way a picture arrives)
+            self.log.info('Sprite file or picture dropped - loading it')
+            self._load_dropped_file(file_path)
         else:
             self.log.info('Unsupported file type dropped on canvas: %s', file_path)
 
@@ -162,28 +160,46 @@ class FileIOManager:
     # PNG-to-TOML conversion pipeline
     # ──────────────────────────────────────────────────────────────────────
 
+    def converted_picture(self, file_path: str) -> str:
+        """Convert a picture to the text of a sprite file, in memory: nothing is written.
+
+        Args:
+            file_path: The picture.
+
+        Returns:
+            str: The sprite file's text.
+
+        Raises:
+            ValueError: The picture could not be converted (the conversion logged why).
+
+        """
+        sprite_text = self.convert_png_to_bitmappy(file_path)
+        if sprite_text is None:
+            raise ValueError(PNG_CONVERSION_FAILED_MESSAGE)
+        return sprite_text
+
     def convert_png_to_bitmappy(self, file_path: str) -> str | None:
-        """Convert a PNG file to bitmappy TOML format.
+        """Convert a PNG file to the text of a bitmappy TOML sprite, in memory.
 
         Args:
             file_path: Path to the PNG file to convert.
 
         Returns:
-            Path to the converted TOML file, or None if conversion failed.
+            The sprite file's text, or None if conversion failed.
 
         """
         # A dropped file may be any PNG: a failed conversion is logged, never raised
         try:
-            output_path = self._write_toml_from_png(file_path)
+            sprite_text = self._sprite_text_from_png(file_path)
         except OSError, ValueError, TypeError, AttributeError, pygame.error:
             self.log.exception('Error converting PNG to bitmappy format')
             return None
 
-        self.log.info('Successfully converted PNG to bitmappy format: %s', output_path)
-        return output_path
+        self.log.info('Successfully converted PNG to bitmappy format: %s', file_path)
+        return sprite_text
 
-    def _write_toml_from_png(self, file_path: str) -> str:
-        """Convert a PNG file to a bitmappy TOML file next to it.
+    def _sprite_text_from_png(self, file_path: str) -> str:
+        """Convert a PNG file to the text of a bitmappy TOML sprite, checked.
 
         Every pixel keeps its color and alpha; only an alpha-0 pixel becomes the transparency
         key (sprite format version 2), so an opaque magenta pixel stays visible magenta.
@@ -192,7 +208,7 @@ class FileIOManager:
             file_path: Path to the PNG file to convert.
 
         Returns:
-            Path to the written TOML file.
+            The sprite file's text.
 
         """
         image, width, height = self._load_and_resize_png(file_path)
@@ -212,9 +228,9 @@ class FileIOManager:
             name=f'imported_from_{Path(file_path).stem}',
             log=self.log,
         )
-        output_path = self._save_and_validate_toml(file_path, toml_content)
-
-        return str(output_path)
+        self.log.info('Validating generated TOML text...')
+        self._validate_toml_content(toml_content)
+        return toml_content
 
     def _load_and_resize_png(self, file_path: str) -> tuple[pygame.Surface, int, int]:
         """Load a PNG image, with its alpha, and resize it to match the canvas size.
@@ -257,42 +273,19 @@ class FileIOManager:
         return image, width, height
 
     # ──────────────────────────────────────────────────────────────────────
-    # TOML saving and validation
+    # TOML validation
     # ──────────────────────────────────────────────────────────────────────
 
-    def _save_and_validate_toml(self, file_path: str, toml_content: str) -> Path:
-        """Save the TOML content to a file and validate its structure.
+    def _validate_toml_content(self, content: str) -> None:
+        """Validate that generated TOML text has the required sections.
 
         Args:
-            file_path: Original PNG file path (used to derive output path).
-            toml_content: The complete TOML content string.
-
-        Returns:
-            The output path of the saved TOML file.
-
-        """
-        output_path = Path(file_path).with_suffix('.toml')
-        # Whole or nothing: a stopped save leaves the earlier file
-        # (bugs/2026-11-21-sprite-saves-are-not-atomic.md)
-        write_text_whole(destination=output_path, text=toml_content)
-
-        self.log.info('Validating generated TOML file...')
-        self._validate_toml_content(output_path)
-
-        return output_path
-
-    def _validate_toml_content(self, output_path: Path) -> None:
-        """Validate that a generated TOML file has required sections.
-
-        Args:
-            output_path: Path to the TOML file to validate.
+            content: The TOML text to validate.
 
         Raises:
-            ValueError: If the TOML file is missing required sections.
+            ValueError: If the TOML text is missing required sections.
 
         """
-        content = output_path.read_text(encoding='utf-8')
-
         if '[sprite]' not in content:
             self.log.error('TOML file missing [sprite] section!')
             msg = 'Generated TOML file has no [sprite] section'
@@ -315,18 +308,17 @@ class FileIOManager:
     # Sprite loading into canvas
     # ──────────────────────────────────────────────────────────────────────
 
-    def _load_converted_sprite(self, toml_path: str, *, dropped_file: str) -> None:
-        """Load a converted TOML sprite into the editor.
+    def _load_dropped_file(self, file_path: str) -> None:
+        """Load a dropped sprite file or picture into the editor (the canvas converts a picture).
 
         Args:
-            toml_path: Path to the converted TOML file.
-            dropped_file: The file the player dropped (the PNG it was made from, or itself),
-                named when the load fails.
+            file_path: The file the player dropped: a sprite file, or a picture. It is named when
+                the load fails.
 
         """
         # A dropped file is a load boundary: a failed load is logged and shown, never raised
         try:
-            self._load_toml_into_canvas(toml_path)
+            self._load_into_canvas(file_path)
         except (
             OSError,
             ValueError,
@@ -335,8 +327,8 @@ class FileIOManager:
             KeyError,
             pygame.error,
         ) as error:
-            self.log.exception('Error loading converted sprite into editor')
-            self._report_load_failure(file_name=dropped_file, error=error)
+            self.log.exception('Error loading dropped file into editor')
+            self._report_load_failure(file_name=file_path, error=error)
 
     def _report_load_failure(self, *, file_name: str, error: Exception) -> None:
         """Show the player a dropped file that could not be loaded (the caller has logged it).
@@ -350,26 +342,29 @@ class FileIOManager:
 
         """
         canvas = self._canvas()
-        if canvas is not None:
-            canvas.report_load_failure(file_name=file_name, error=error)
+        # The editor's canvas is made in its __init__, before any event can reach it, and is
+        # never taken away: only the protocol (FileIOEditorContext) allows None
+        if canvas is None:  # pragma: no cover - no drop reaches an editor without its canvas
+            return
+        canvas.report_load_failure(file_name=file_name, error=error)
 
-    def _load_toml_into_canvas(self, toml_path: str) -> None:
-        """Load a TOML sprite into the editor's canvas sprite, if there is one.
+    def _load_into_canvas(self, file_path: str) -> None:
+        """Load a sprite file or picture into the editor's canvas sprite, if there is one.
 
         Args:
-            toml_path: Path to the TOML file.
+            file_path: The sprite file or picture.
 
         """
-        self.log.info('=== STARTING _load_converted_sprite ===')
+        self.log.info('=== STARTING _load_dropped_file ===')
         # The editor's canvas is the sprite that loads files (it was found by scanning the
         # scene's sprites for an on_load_file_event; the canvas is the only one that has it)
         canvas_sprite = self._canvas()
 
         if canvas_sprite is None:
-            self.log.warning('Could not find canvas sprite to load converted file')
+            self.log.warning('Could not find canvas sprite to load the dropped file')
             return
 
-        if not self._load_sprite_into_canvas(canvas_sprite, toml_path):
+        if not self._load_sprite_into_canvas(canvas_sprite, file_path):
             # The canvas has shown why, and a file it refused left it as it was: nothing more runs,
             # or the kept sprite's first frame would be copied into the canvas's pixel list,
             # whichever frame is shown, as
@@ -378,24 +373,24 @@ class FileIOManager:
         self._transfer_loaded_sprite_pixels(canvas_sprite)
         self._finalize_sprite_load(canvas_sprite)
 
-    def _load_sprite_into_canvas(self, canvas_sprite: LoadingCanvas, toml_path: str) -> bool:
-        """Load a TOML sprite file into the canvas sprite.
+    def _load_sprite_into_canvas(self, canvas_sprite: LoadingCanvas, file_path: str) -> bool:
+        """Load a sprite file or picture into the canvas sprite (the canvas converts a picture).
 
         Args:
             canvas_sprite: The canvas sprite to load into.
-            toml_path: Path to the TOML file.
+            file_path: The sprite file or picture.
 
         Returns:
             bool: True when the canvas loaded it; False when its load failed (shown by the canvas).
 
         """
-        self.log.info('Loading converted sprite: %s', toml_path)
+        self.log.info('Loading dropped file: %s', file_path)
         self.log.info('Found canvas sprite: %s', type(canvas_sprite))
 
         # The canvas's load handler takes the file itself, as it takes an event naming it
         self.log.info('Calling on_load_file_event...')
-        if not canvas_sprite.on_load_file_event(toml_path):
-            self.log.info('The canvas did not load %s', toml_path)
+        if not canvas_sprite.on_load_file_event(file_path):
+            self.log.info('The canvas did not load %s', file_path)
             return False
         self.log.info('on_load_file_event completed')
 
@@ -492,4 +487,4 @@ class FileIOManager:
             mini_view.dirty = 1
             mini_view.force_redraw()
 
-        self.log.info('Converted sprite loaded successfully into editor')
+        self.log.info('Dropped file loaded into editor')

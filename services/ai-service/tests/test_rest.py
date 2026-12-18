@@ -553,3 +553,25 @@ def test_main_serves_what_the_settings_say(tmp_path, settings, monkeypatch, mock
     assert run.call_args.kwargs['host'] == '127.0.0.1'
     assert run.call_args.kwargs['port'] == settings.port
     assert run.call_args.kwargs['ws_max_size'] == settings.maximum_message_bytes
+
+
+def test_a_seed_reaches_the_model_server_and_none_is_sent_unasked(client, worker):
+    chat(client)
+
+    assert 'seed' not in worker.requests[-1]
+
+    chat(client, seed=1234)
+
+    assert worker.requests[-1]['seed'] == 1234
+
+
+# 0xFFFFFFFF is llama.cpp's LLAMA_DEFAULT_SEED: as a seed it means "random", so it is refused
+@pytest.mark.parametrize('seed', [-1, 0xFFFFFFFF, 2**32, 1.5])
+def test_a_seed_that_is_not_a_usable_seed_is_refused(client, seed):
+    assert chat(client, seed=seed).status_code == 422
+
+
+def test_the_largest_usable_seed_is_forwarded(client, worker):
+    chat(client, seed=0xFFFFFFFE)
+
+    assert worker.requests[-1]['seed'] == 0xFFFFFFFE

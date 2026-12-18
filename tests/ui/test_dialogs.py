@@ -16,6 +16,7 @@ import gc
 import inspect
 import itertools
 import logging
+import random
 import shutil
 import sys
 import weakref
@@ -37,6 +38,8 @@ from glitchygames.events import (
 from glitchygames.fonts.font_manager import FontManager
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.opacity import shown_rgb_bytes
+from glitchygames.recording import post_input_event
+from glitchygames.replay.tools.golden_traces import golden_game
 from glitchygames.scenes import Scene
 from glitchygames.ui import InputDialog, dialogs
 from glitchygames.ui.dialogs import (
@@ -44,7 +47,9 @@ from glitchygames.ui.dialogs import (
     CONFIRMATION_BUTTON_COLOR,
     CONFIRMATION_FOCUSED_BUTTON_COLOR,
     CONFIRMATION_PANEL_COLOR,
+    KEEP_CHOICE_LABEL,
     REFUSED_FILE_NAME_PROMPT,
+    REPLACE_CHOICE_LABEL,
     ConfirmationChoice,
     ConfirmationDialogScene,
     DeleteAnimationDialogScene,
@@ -232,6 +237,15 @@ def _type_text(scene, text):
     """Type text into a scene, one real key-down per character."""
     for character in text:
         scene.on_key_down_event(_key_down(key=ord(character.lower()), unicode=character))
+
+
+def _mouse_down(position):
+    """Build a real left mouse button down event.
+
+    Returns:
+        MouseButtonEvent: The event.
+    """
+    return MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1)
 
 
 def _install_mouse_position(position):
@@ -1768,6 +1782,8 @@ class TestConfirmationDialogScene:
         dialog, recording = _confirmation_dialog(previous_scene)
         button_rect = dialog.panel.button_rects_on_screen()[index]
 
+        # Its press first: a release whose press the dialog never saw goes nowhere
+        dialog.on_left_mouse_button_down_event(_mouse_down(button_rect.center))
         dialog.on_left_mouse_button_up_event(_mouse_up(button_rect.center))
 
         assert recording.chosen == [['Save...', 'Quit without saving', 'Cancel'][index]]
@@ -1780,6 +1796,17 @@ class TestConfirmationDialogScene:
         dialog.on_left_mouse_button_up_event(_mouse_up((0, 0)))
 
         assert recording.chosen == []
+        assert dialog.next_scene is None
+
+    def test_a_panel_with_no_one_to_tell_ignores_a_click(self, previous_scene):
+        """A panel built without a callback takes a click on a button without error."""
+        dialog, _ = _confirmation_dialog(previous_scene)
+        dialog.panel.on_button_clicked = None
+        center = dialog.panel.button_rects_on_screen()[0].center
+
+        dialog.panel.on_left_mouse_button_down_event(_mouse_down(center))
+        dialog.panel.on_left_mouse_button_up_event(_mouse_up(center))
+
         assert dialog.next_scene is None
 
     def test_the_dialog_passes_a_quit_request_to_the_scene_below(self, previous_scene, mocker):
@@ -2922,3 +2949,339 @@ class TestSaveDialogCallbacks:
             ['Error saving face.toml: no room for face.toml'] if has_on_error else []
         )
         assert dialog.next_scene is game
+
+
+# ============================================================================
+# ConfirmationDialogScene: a button acts only on a click that began and ended on it
+# (see the bug record of 2026-12-17: a confirmation dialog chooses the button under any release)
+# ============================================================================
+
+
+class _GameBehindTheDialog(Scene):
+    """A plain game, with no sprites, that a confirmation dialog is shown over."""
+
+    NAME = 'GameBehindTheDialog'
+
+
+def _post_mouse(manager, event_type, position, *, button=1):
+    """Post one mouse event as input and run the frame that takes it."""
+    post_input_event(pygame.event.Event(event_type, {'pos': position, 'button': button}))
+    manager.run_frame()
+
+
+def _click(manager, *, pressed_at, released_at, button=1):
+    """Press a button at one place and let go of it at another, each in a frame of its own."""
+    _post_mouse(manager, pygame.MOUSEBUTTONDOWN, pressed_at, button=button)
+    _post_mouse(manager, pygame.MOUSEBUTTONUP, released_at, button=button)
+
+
+def _open_the_dialog_over_a_game(manager, recording=None):
+    """Show a Save..., Quit, Cancel dialog over the running game, in real frames.
+
+    Returns:
+        tuple: The dialog and the recording choices.
+    """
+    game = manager.active_scene
+    dialog, recording = _confirmation_dialog(game, recording)
+    game.next_scene = dialog
+    manager.run_frame()
+    assert manager.active_scene is dialog
+    return dialog, recording
+
+
+@pytest.mark.draws_frames
+class TestConfirmationDialogButtonsTakeOnlyTheirOwnClick:
+    """A button acts when its own press and release both land on it (pointer capture)."""
+
+    @pytest.mark.parametrize('index', [0, 1, 2])
+    def test_a_click_pressed_and_released_on_a_button_chooses_it_once(self, index):
+        """The one gesture that chooses: press and release on the same button."""
+        with golden_game(scene_class=_GameBehindTheDialog, random_seed=1) as manager:
+            dialog, recording = _open_the_dialog_over_a_game(manager)
+            center = dialog.panel.button_rects_on_screen()[index].center
+
+            _click(manager, pressed_at=center, released_at=center)
+
+            assert recording.chosen == [['Save...', 'Quit without saving', 'Cancel'][index]]
+
+    @pytest.mark.parametrize(
+        'pressed_on', ['the scene behind', 'the panel between buttons', 'another button']
+    )
+    def test_a_press_elsewhere_let_go_over_a_button_chooses_nothing(self, pressed_on):
+        """Pressed in the scene behind (or on the panel, or on another button), let go over Quit."""
+        with golden_game(scene_class=_GameBehindTheDialog, random_seed=1) as manager:
+            dialog, recording = _open_the_dialog_over_a_game(manager)
+            rects = dialog.panel.button_rects_on_screen()
+            pressed_at = {
+                'the scene behind': (5, 5),
+                'the panel between buttons': dialog.panel.rect.topleft,
+                'another button': rects[0].center,
+            }[pressed_on]
+
+            _click(manager, pressed_at=pressed_at, released_at=rects[1].center)
+
+            assert recording.chosen == []
+            assert dialog.next_scene is None
+
+    def test_a_press_on_a_button_let_go_elsewhere_chooses_nothing(self):
+        """Pressed on Quit, dragged off and let go in the scene behind: no choice."""
+        with golden_game(scene_class=_GameBehindTheDialog, random_seed=1) as manager:
+            dialog, recording = _open_the_dialog_over_a_game(manager)
+            center = dialog.panel.button_rects_on_screen()[1].center
+
+            _click(manager, pressed_at=center, released_at=(5, 5))
+
+            assert recording.chosen == []
+            assert dialog.next_scene is None
+
+    def test_a_release_whose_press_the_dialog_never_saw_chooses_nothing(self):
+        """A lone release over a button (its press was before the dialog came up) goes nowhere."""
+        with golden_game(scene_class=_GameBehindTheDialog, random_seed=1) as manager:
+            dialog, recording = _open_the_dialog_over_a_game(manager)
+
+            _post_mouse(
+                manager, pygame.MOUSEBUTTONUP, dialog.panel.button_rects_on_screen()[0].center
+            )
+
+            assert recording.chosen == []
+
+    def test_another_buttons_press_does_not_arm_a_left_release(self):
+        """A right press on a button then a left release on it: the left release is lone."""
+        with golden_game(scene_class=_GameBehindTheDialog, random_seed=1) as manager:
+            dialog, recording = _open_the_dialog_over_a_game(manager)
+            center = dialog.panel.button_rects_on_screen()[0].center
+
+            _post_mouse(manager, pygame.MOUSEBUTTONDOWN, center, button=pygame.BUTTON_RIGHT)
+            _post_mouse(manager, pygame.MOUSEBUTTONUP, center, button=pygame.BUTTON_LEFT)
+            _post_mouse(manager, pygame.MOUSEBUTTONUP, center, button=pygame.BUTTON_RIGHT)
+
+            assert recording.chosen == []
+
+    def test_a_choice_is_made_exactly_for_a_press_and_release_on_one_button(self):
+        """Over random clicks, a choice is made exactly when press and release share a button.
+
+        The places are the buttons and two places off them; each choice is made once per click.
+        """
+        generator = random.Random(20261217)
+        with golden_game(scene_class=_GameBehindTheDialog, random_seed=1) as manager:
+            dialog, recording = _open_the_dialog_over_a_game(manager)
+            labels = ['Save...', 'Quit without saving', 'Cancel']
+            places = [rect.center for rect in dialog.panel.button_rects_on_screen()]
+            places += [dialog.panel.rect.topleft, (5, 5)]
+            for _ in range(60):
+                pressed = generator.randrange(len(places))
+                released = generator.randrange(len(places))
+                before = list(recording.chosen)
+                _click(manager, pressed_at=places[pressed], released_at=places[released])
+                if pressed == released and pressed < len(labels):
+                    assert recording.chosen == [*before, labels[pressed]]
+                    # Choosing hands the game back: show a new dialog over it for the next click
+                    dialog, _ = _open_the_dialog_over_a_game(manager, recording)
+                    places[: len(labels)] = [
+                        rect.center for rect in dialog.panel.button_rects_on_screen()
+                    ]
+                else:
+                    assert recording.chosen == before
+
+
+# What the stand-in save writes, and what was there before it
+SAVED_TEXT = 'the drawing, saved\n'
+EARLIER_TEXT = 'the earlier file, kept\n'
+
+
+class _SavingGame(_CountingScene):
+    """A stand-in game with a Save dialog whose ``on_save`` writes the file, as an editor's does."""
+
+    NAME = 'SavingGame'
+
+    def __init__(self, options=None, groups=None):
+        super().__init__(options=options, groups=groups)
+        self.saves_noted = 0
+        self.errors_shown = []
+
+    def save_dialog(self):
+        """The Save dialog over this game, writing ``SAVED_TEXT`` to the confirmed path.
+
+        Returns:
+            SaveDialogScene: The dialog.
+
+        """
+        return SaveDialogScene(
+            previous_scene=self,
+            on_save=self.write_the_file,
+            on_saved=self.note_saved,
+            on_error=self.errors_shown.append,
+        )
+
+    @staticmethod
+    def write_the_file(path: str) -> None:
+        Path(path).write_text(SAVED_TEXT, encoding='utf-8')
+
+    def note_saved(self):
+        self.saves_noted += 1
+
+
+class _PlayerAtTheSaveDialog:
+    """The running stand-in game with its Save dialog open, driven through the engine's input."""
+
+    def __init__(self, manager):
+        self.manager = manager
+        self.game = manager.active_scene
+        assert isinstance(self.game, _SavingGame)
+
+    def run_frames(self, *frame_events, frames=2):
+        """Post the events through the engine's input path, then run frames."""
+        from glitchygames.replay.tools.golden_traces import FRAME_SECONDS
+
+        for event in frame_events:
+            post_input_event(event)
+        for _ in range(frames):
+            self.manager.dt = FRAME_SECONDS
+            self.manager.run_frame()
+
+    def open_the_save_dialog(self):
+        self.game.next_scene = self.game.save_dialog()
+        self.run_frames()
+        assert isinstance(self.manager.active_scene, SaveDialogScene)
+
+    def type_text(self, text):
+        self.run_frames(
+            *(
+                pygame.event.Event(event_type, key=ord(letter), mod=0, unicode=letter, scancode=0)
+                for letter in text
+                for event_type in (pygame.KEYDOWN, pygame.KEYUP)
+            )
+        )
+
+    def press(self, key):
+        self.run_frames(
+            *(
+                pygame.event.Event(event_type, key=key, mod=0, unicode='', scancode=0)
+                for event_type in (pygame.KEYDOWN, pygame.KEYUP)
+            )
+        )
+
+    def save_as(self, name):
+        """Open the Save dialog, type the name and press Enter."""
+        self.open_the_save_dialog()
+        self.type_text(name)
+        self.press(pygame.K_RETURN)
+
+
+@pytest.fixture
+def player_at_the_save_dialog(tmp_path, monkeypatch):
+    """The stand-in game running in the frame harness, its working folder ``tmp_path``.
+
+    Yields:
+        _PlayerAtTheSaveDialog: The player.
+
+    """
+    from glitchygames.replay.tools.golden_traces import golden_game
+
+    monkeypatch.chdir(tmp_path)
+    with golden_game(scene_class=_SavingGame, random_seed=1) as manager:
+        yield _PlayerAtTheSaveDialog(manager)
+
+
+@pytest.mark.draws_frames
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
+class TestSaveDialogAsksBeforeReplacing:
+    """Save over a file that is there already asks first, with the confirmation dialog.
+
+    It used to replace the file without a word
+    (bugs/2026-12-17-save-replaces-a-file-without-asking.md).
+    """
+
+    def test_a_name_with_a_file_asks_and_writes_nothing_yet(
+        self, player_at_the_save_dialog, tmp_path
+    ):
+        """The question names the file, its focus on Cancel; nothing is written while it asks."""
+        (tmp_path / 'hero.toml').write_text(EARLIER_TEXT, encoding='utf-8')
+
+        player_at_the_save_dialog.save_as('hero.toml')
+
+        question = player_at_the_save_dialog.manager.active_scene
+        assert isinstance(question, ConfirmationDialogScene)
+        assert [choice.label for choice in question.choices] == [
+            REPLACE_CHOICE_LABEL,
+            KEEP_CHOICE_LABEL,
+        ]
+        assert question.focused_choice == question.cancel_choice == 1
+        assert (tmp_path / 'hero.toml').read_text(encoding='utf-8') == EARLIER_TEXT
+        assert player_at_the_save_dialog.game.saves_noted == 0
+        player_at_the_save_dialog.press(pygame.K_ESCAPE)
+        player_at_the_save_dialog.press(pygame.K_ESCAPE)
+
+    def test_cancel_writes_nothing_and_keeps_the_name(self, player_at_the_save_dialog, tmp_path):
+        """Esc on the question: back to the Save dialog, the name kept, the file as it was."""
+        (tmp_path / 'hero.toml').write_text(EARLIER_TEXT, encoding='utf-8')
+        player_at_the_save_dialog.save_as('hero.toml')
+
+        player_at_the_save_dialog.press(pygame.K_ESCAPE)
+
+        save_dialog = player_at_the_save_dialog.manager.active_scene
+        assert isinstance(save_dialog, SaveDialogScene)
+        assert save_dialog.dialog.input_box.text == 'hero.toml'
+        assert (tmp_path / 'hero.toml').read_text(encoding='utf-8') == EARLIER_TEXT
+        assert sorted(path.name for path in tmp_path.iterdir()) == ['hero.toml']
+        assert player_at_the_save_dialog.game.saves_noted == 0
+        player_at_the_save_dialog.press(pygame.K_ESCAPE)
+
+    def test_replace_writes_notes_the_save_and_goes_back_to_the_game(
+        self, player_at_the_save_dialog, tmp_path
+    ):
+        """Left to Replace, Enter: the file is written once, on_saved runs, the game is back."""
+        (tmp_path / 'hero.toml').write_text(EARLIER_TEXT, encoding='utf-8')
+        player_at_the_save_dialog.save_as('hero.toml')
+
+        player_at_the_save_dialog.press(pygame.K_LEFT)
+        player_at_the_save_dialog.press(pygame.K_RETURN)
+
+        game = player_at_the_save_dialog.game
+        assert player_at_the_save_dialog.manager.active_scene is game
+        assert (tmp_path / 'hero.toml').read_text(encoding='utf-8') == SAVED_TEXT
+        assert game.saves_noted == 1
+        assert game.errors_shown == []
+        assert (game.setups, game.cleanups) == (1, 0)
+
+    def test_a_new_name_saves_without_a_question(self, player_at_the_save_dialog, tmp_path):
+        """Nothing is there under the name: written at once, back to the game."""
+        player_at_the_save_dialog.save_as('villain.toml')
+
+        assert player_at_the_save_dialog.manager.active_scene is player_at_the_save_dialog.game
+        assert (tmp_path / 'villain.toml').read_text(encoding='utf-8') == SAVED_TEXT
+        assert player_at_the_save_dialog.game.saves_noted == 1
+
+    def test_a_folder_of_that_name_asks_nothing_and_the_save_fails(
+        self, player_at_the_save_dialog, tmp_path
+    ):
+        """A folder is no file to replace: no question; the save fails and says so, as before."""
+        (tmp_path / 'hero.toml').mkdir()
+
+        player_at_the_save_dialog.save_as('hero.toml')
+
+        game = player_at_the_save_dialog.game
+        assert player_at_the_save_dialog.manager.active_scene is game
+        assert game.saves_noted == 0
+        assert len(game.errors_shown) == 1
+        assert game.errors_shown[0].startswith('Error saving hero.toml: ')
+        assert (tmp_path / 'hero.toml').is_dir()
+
+    def test_in_a_browser_a_name_saved_before_asks_nothing(
+        self, player_at_the_save_dialog, tmp_path
+    ):
+        """Where the player gets a download, the page's copy is no file of theirs: no question.
+
+        The name was saved before in this page; the save writes the page's copy again and hands
+        it over, and the browser keeps the earlier download (it names the new one apart).
+        """
+        user_files = _RecordingUserFiles()
+        install_user_files(user_files=user_files)
+        (tmp_path / 'hero.toml').write_text(EARLIER_TEXT, encoding='utf-8')
+
+        player_at_the_save_dialog.save_as('hero.toml')
+
+        assert player_at_the_save_dialog.manager.active_scene is player_at_the_save_dialog.game
+        assert (tmp_path / 'hero.toml').read_text(encoding='utf-8') == SAVED_TEXT
+        assert user_files.saved_files == [Path('hero.toml')]
+        assert player_at_the_save_dialog.game.saves_noted == 1

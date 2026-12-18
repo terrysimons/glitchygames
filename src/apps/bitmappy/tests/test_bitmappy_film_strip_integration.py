@@ -1,6 +1,7 @@
 """Film strip integration tests with animated canvas."""
 
 import pygame
+import pytest
 
 # Import constants from base class
 from src.apps.bitmappy.tests.film_strip_support import (
@@ -17,39 +18,18 @@ from src.apps.bitmappy.tests.film_strip_support import (
     make_real_animated_sprite,
     make_real_frame,
 )
+from src.apps.bitmappy.tests.running_editor_support import (
+    UndoingEditor,
+    running_editor_with_posted_input,
+)
 
 from bitmappy import editor as bitmappy
 from bitmappy import film_strip
 from bitmappy.film_strip_sprite import FilmStripSprite
-from glitchygames import events
 from glitchygames.sprites import AnimatedSprite
 
 # A frame colour far from magenta: the film strip draws magenta pixels as transparent
 THUMBNAIL_BASE_COLOR = (200, 40, 10)
-
-
-def left_click_event(*, position: tuple[int, int]) -> events.MouseButtonEvent:
-    """Build a real left MOUSEBUTTONDOWN event.
-
-    Returns:
-        The event.
-
-    """
-    return events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1)
-
-
-def screen_center_of_frame(*, film_strip_sprite, animation_name, frame_index):
-    """Return the screen position of the centre of a frame's thumbnail in a film strip.
-
-    Returns:
-        tuple[int, int]: The screen position.
-
-    """
-    frame_rect = film_strip_sprite.film_strip_widget.frame_layouts[animation_name, frame_index]
-    return (
-        film_strip_sprite.rect.x + frame_rect.centerx,
-        film_strip_sprite.rect.y + frame_rect.centery,
-    )
 
 
 class TestFilmStripIntegration(FilmStripTestBase):
@@ -172,37 +152,26 @@ class TestFilmStripIntegration(FilmStripTestBase):
             assert canvas.current_animation == anim_name
             assert canvas.current_frame == 0
 
+    @pytest.mark.draws_frames
     def test_film_strip_click_integration(self):
-        """Test film strip click integration with canvas."""
-        animated_sprite = make_real_animated_sprite()
+        """Test film strip click integration with canvas.
 
-        # Create scene and load sprite to properly initialize film strips
-        scene = bitmappy.BitmapEditorScene(
-            options={
-                'pixels_across': PIXELS_ACROSS,
-                'pixels_tall': PIXELS_TALL,
-                'pixel_size': PIXEL_SIZE,
-            },
-        )
-        scene.film_strip_coordinator.on_sprite_loaded(animated_sprite)
+        The real running editor, its animation given a second frame; the click on frame 1's
+        thumbnail is posted as a player's input (``post_input_event``) and delivered by the
+        engine's own frame (``process_events``).
+        """
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            editor.settle()
+            animation_name = editor.scene.selected_animation
+            editor.click_tab(animation=animation_name, tab_class_name='FilmTabWidget')
+            editor.click_frame(animation=animation_name, frame=0)
 
-        film_strip_sprite = next(iter(scene.film_strip_sprites.values()))
-        animation_name = next(iter(animated_sprite.animations))
+            # Click the real thumbnail of frame 1
+            editor.click_frame(animation=animation_name, frame=1)
 
-        # Click the real thumbnail of frame 1
-        film_strip_sprite.on_left_mouse_button_down_event(
-            left_click_event(
-                position=screen_center_of_frame(
-                    film_strip_sprite=film_strip_sprite,
-                    animation_name=animation_name,
-                    frame_index=1,
-                ),
-            ),
-        )
-
-        # Should update canvas to show the selected frame
-        assert scene.canvas.current_animation == animation_name
-        assert scene.canvas.current_frame == 1
+            # Should update canvas to show the selected frame
+            assert editor.scene.canvas.current_animation == animation_name
+            assert editor.scene.canvas.current_frame == 1
 
     def test_film_strip_animation_preview_integration(self):
         """Test film strip animation preview integration."""
@@ -542,38 +511,26 @@ class TestFilmStripIntegration(FilmStripTestBase):
         assert len(scene.film_strips) == 0
         assert len(scene.film_strip_sprites) == 0
 
+    @pytest.mark.draws_frames
     def test_film_strip_coordinate_conversion_integration(self):
         """Test that a screen click is converted to the film strip's own coordinates.
 
         Clicking the screen position of frame 2's thumbnail must select frame 2, which only
-        happens when the click is shifted by the film strip sprite's screen position.
+        happens when the click is shifted by the film strip sprite's screen position. The real
+        running editor, the click posted as a player's input and delivered by the engine's frame.
         """
-        animated_sprite = make_real_animated_sprite()
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            editor.settle()
+            animation_name = editor.scene.selected_animation
+            for _ in range(FRAME_INDEX_2):
+                editor.click_tab(animation=animation_name, tab_class_name='FilmTabWidget')
+            editor.click_frame(animation=animation_name, frame=0)
+            film_strip_sprite = editor.strip_sprite(animation_name)
+            # The strip sits away from the screen origin, so a missing conversion is visible
+            assert film_strip_sprite.rect.topleft != (0, 0)
 
-        # Create scene and load sprite to properly initialize film strips
-        scene = bitmappy.BitmapEditorScene(
-            options={
-                'pixels_across': PIXELS_ACROSS,
-                'pixels_tall': PIXELS_TALL,
-                'pixel_size': PIXEL_SIZE,
-            },
-        )
-        scene.film_strip_coordinator.on_sprite_loaded(animated_sprite)
+            editor.click_frame(animation=animation_name, frame=FRAME_INDEX_2)
 
-        film_strip_sprite = scene.film_strip_sprites['idle']
-        # The strip sits away from the screen origin, so a missing conversion is visible
-        assert film_strip_sprite.rect.topleft != (0, 0)
-
-        film_strip_sprite.on_left_mouse_button_down_event(
-            left_click_event(
-                position=screen_center_of_frame(
-                    film_strip_sprite=film_strip_sprite,
-                    animation_name='idle',
-                    frame_index=FRAME_INDEX_2,
-                ),
-            ),
-        )
-
-        assert scene.selected_animation == 'idle'
-        assert scene.selected_frame == FRAME_INDEX_2
-        assert scene.canvas.current_frame == FRAME_INDEX_2
+            assert editor.scene.selected_animation == animation_name
+            assert editor.scene.selected_frame == FRAME_INDEX_2
+            assert editor.scene.canvas.current_frame == FRAME_INDEX_2

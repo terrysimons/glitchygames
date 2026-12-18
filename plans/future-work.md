@@ -223,32 +223,83 @@ local branches are deleted. The decisions made on the way, for the record:
   bugs/2026-12-16-another-mouse-button-ends-a-stroke-in-bitmappy.md.
   - ~~In the Delete Animation and Delete Frame dialogs a click beside the text box takes its keys for
     good~~ Fixed 2026-12-16: the five dialogs with a text box give it back at any release, one path.
-- **A press held still before a drag makes the stroke two undo steps in Bitmappy** (found
-  2026-12-16, on main too): press on the canvas, hold still more than 0.1 s, then drag: the press's
-  pixel is one undo step and the drag another. The single click timer
-  (`FrameOperationManager.check_single_click_timer`, `PIXEL_CHANGE_DEBOUNCE_SECONDS`) submits a
-  lone pixel while the button is still down. Reproduction on real frames (running editor, dummy
-  driver): left press on canvas pixel (2, 3); N still frames, each after
-  `glitchygames.sources.advance_frame_clock(seconds=1 / 60)`; moves to (3, 3) and (4, 3), each
-  after the same advance; left release. N = 0 or 3 gives 1 undo step; N = 6, 7 or 10 gives 2. The
-  harness's frame clock stands still unless a test advances it, so no test shows it yet.
+- ~~A press held still before a drag makes the stroke two undo steps in Bitmappy~~ Fixed 2026-12-17:
+  any stroke over 0.1 s was split (moving or not); the single click timer is removed, and one press
+  to its release is one undo step:
+  bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md.
+- **Should the engine send releases for presses held through a focus loss or a transition?** (found
+  2026-12-17, review of the hold-still undo fix): SDL sends no release for a key or button held as
+  the window loses the focus, and a transition drops the releases of presses made before it
+  (`HeldPresses`, `src/glitchygames/scenes/scene.py`). Every game that acts at a release must end
+  its own gesture at those moments (Bitmappy does: `AnimatedCanvasSprite.end_stroke`). An engine
+  answer (a synthesized release, or one "input lost" call to the scene) would cover every game;
+  it touches recording and replay (a synthesized event must be recorded as the engine's own).
+- **Shoulder+A with no controller drag active paints pixels nothing submits in Bitmappy** (found
+  2026-12-17 in review, predates the hold-still fix; `controllers/strategies.py`, the shoulder
+  line fill): with A pressed while the selected frame is hidden, no controller drag starts, so a
+  later Shoulder+A line goes into the canvas's pending changes, where only the next mouse stroke's
+  end (or a focus loss) submits it, joined to that stroke's step. Reproduce first: hide the
+  selected frame, hold A, show the frame, press a shoulder button, then click once with the mouse
+  and Ctrl+Z.
+- **A mouse click while a controller holds A records its pixel in no undo step in Bitmappy** (found
+  2026-12-17, by reading, not reproduced): `AnimatedCanvasInterface._is_controller_drag_active` is
+  True while any controller holds A, and the canvas interface then records no pixel, the mouse
+  press's included. A mouse drag's later pixels still reach undo (the canvas's drag pixels), so the
+  stroke's first pixel is not undone with it. Reproduce first: a pad holding A on the canvas, then
+  a left click elsewhere on it, then Ctrl+Z.
 - **A left drag with another button's click in it gets no drop** (found 2026-12-16): the mouse
   manager keeps one `mouse_dragging` flag and ends it, with a drop, at any button's release, so the
   left release after it drops nothing unless the mouse moved in between. No Bitmappy code uses a
   drop. Belongs with the mouse manager's release work (who gets a release).
-- **Bitmappy's input tests skip the engine's input path** (the owner, 2026-12-17): most of them call
-  the editor's handlers directly, on stand-in editors: 154 test functions in 15 files call an
-  `on_*_event` handler of the mouse, keyboard, controller or joystick themselves (an AST count,
-  2026-12-17). Those never reach `GameEngine.process_events` or `HeldPresses`. The one file that
-  posts events, `src/apps/bitmappy/tests/running_editor_support.py` (`RunningEditor.run_frame`),
-  posts straight to pygame (`pygame.event.post`): its events do reach `process_events` and
-  `HeldPresses`, but not `recording.post_input_event`, so a recording does not mark them as input
-  and an inner game's private queue never sees them. The fix: move the mouse, keyboard, controller
-  and joystick tests onto `post_input_event` and the real editor, delivered by the engine's own
-  frame; then add a guard that fails any test posting straight to pygame (`pygame.event.post`)
-  outside the engine's own recording and replay tools. The first example of the pattern:
-  `TestOnMouseButtonUpEvent.test_another_buttons_release_leaves_the_stroke_and_the_sliders_to_the_left_one`
-  in `src/apps/bitmappy/tests/test_bitmappy_editor_scene.py`.
+- **Tests post input straight to pygame** (the owner's rule, 2026-12-17: a test's input goes
+  through the engine's proxy, `recording.post_input_event`, delivered by the engine's own frame,
+  and no test calls an input handler itself). Bitmappy's tests moved first: `RunningEditor` posts
+  every event, drop included, with `post_input_event`; the 154 test functions that called a mouse,
+  keyboard, controller or joystick `on_*_event` handler themselves, and the helpers that did for
+  about 80 more (panning, painting, clipboard, frame clicks, a pad's presses and every file drop),
+  run on the real editor, but for 14. `tests/test_tests_post_input_through_the_engine.py` fails
+  any use of `pygame.event.post` (and `recording.post_event` of a player's input) under a
+  `tests/` folder outside its `ALLOWED_DIRECT_POSTS`, and any Bitmappy test calling an input
+  handler outside its `ALLOWED_HANDLER_CALLS`; both lists only shrink. `RunningEditor.run_frame`
+  fails any frame whose posted input was not delivered, but for a wheel notch's release and
+  discards a call declares with its reason.
+  Left:
+  - Outside Bitmappy, the 34 listed files (152 posts): the games' and the UI widgets' tests to
+    move (`NOT_YET_MOVED`), and the engine's event-path tests (`ENGINE_EVENT_PATH`, the recording
+    tests' `post_event` posts among them), whose reason was assigned from a look at each file,
+    not an audit: review which truly need an event in pygame's own queue. Their tests that call
+    a handler themselves are not scanned yet: only Bitmappy's are.
+  - 14 Bitmappy tests still call a handler, each saying why in its docstring. 11 test a handler's
+    own contract in a state the running editor never reaches: 5 presses outside a sprite's bounds
+    that the engine never hands it, 3 `BitmapPixelSprite` clicks (the editor places none), 2
+    controller presses from an instance that is no device (the engine delivers none), and an
+    unassigned slot with no selection (the frame's drawing sets one up again). 3 expect what the
+    running editor does not do, the owner's decision: 2 film strip clicks expect the frame shown
+    once (it is shown three times: the row below), and a slider click expects a film strip drag
+    (no place is both: rewrite it as "a slider click starts no strip drag", or drop that half).
+  - `DeviceDrivenEditor.unplug` and `plug_in` hand device events to the engine's own
+    `process_*_event`, not through the event queue.
+  - The scene callbacks a widget or dialog calls once the input reached it (`on_text_submit_event`,
+    `on_menu_item_event`, `on_slider_event`, `on_load_file_event`, ...) are not input, and were not
+    in scope.
+- **One film strip click shows the frame three times** (found 2026-12-17): in the running editor a
+  click on a frame reaches the canvas's `show_frame` through the coordinator
+  (`film_strip_events.py:68`, `editor.py:1678`, `film_strip_coordinator.py:1150`), then the strip
+  sprite's own `show_frame` (`film_strip_sprite.py:170`), then the sprite's scene notification again
+  (`film_strip_sprite.py:174`). The result is right, the work three times over, and a selection
+  step may be recorded per call. No test counts the shows on the real path: a fix needs a "one
+  selection, one show" test on the running editor, and two handler-contract tests in
+  test_bitmappy_film_strip_sprite.py expect one show on a strip with no scene.
+- **The BUGS.md #120 release route is reached only by strokes begun off the canvas** (found
+  2026-12-17): with real input, a press on the canvas gives it pointer capture
+  (`hand_release_to_pressed_sprites`), so the canvas gets the release anyway, and
+  `test_a_drag_released_outside_the_canvas_is_finished` (test_bitmappy_editor_scene.py) passes
+  with the route at `editor.py:764` removed; its docstring describes the old path. Three
+  animated-canvas tests still reach the route, none naming #120. Give #120 a test whose stroke
+  starts off the canvas (or name it in those tests), and decide whether the route is still needed.
+- **Each sprite load adds another up scroll arrow** (bugs/2026-12-17-each-load-adds-another-up-scroll-arrow.md):
+  `_create_scroll_arrows` makes a new one per load and never kills the old; one left visible by a
+  scrolled strip list stays drawn. Fix with the sweep the record names.
 - **A wheel notch is still a click in every scene but Bitmappy's and the dialogs** (found 2026-12-16):
   one off a text box being edited ends the edit, and the text input demo's box opens on it. Setting
   `Scene.WHEEL_NOTCHES_ARE_CLICKS` to False by default would end that for all. It changes what a game
@@ -314,7 +365,8 @@ local branches are deleted. The decisions made on the way, for the record:
   - Three hit tests that should agree: `RootSprite.is_release_over_sprite`, `Scene.sprites_at_position`
     and the replay-ghost fix's `sprites_under_pointer` (#408, landed): phrase the click test through
     its rule.
-  - `ConfirmationDialogScene` chooses the button under any left release, wherever its press was.
+  - ~~`ConfirmationDialogScene` chooses the button under any left release, wherever its press was.~~
+    Fixed 2026-12-17 (bugs/2026-12-17-a-confirmation-dialog-chooses-the-button-under-any-release.md).
   - Bitmappy's right release samples a color or toggles onion skin on the film strip under it,
     wherever its press was; its editor's own `on_mouse_button_up_event` still hit-tests.
   - Motion is not captured: a slider dragged off its track stops following until the pointer is back.
@@ -522,12 +574,12 @@ local branches are deleted. The decisions made on the way, for the record:
 
 | Item | Where | Notes |
 |---|---|---|
-| ~~A refused dropped sprite file carries on as if it had loaded: its first frame is copied into the canvas's own pixel list, also when another frame is shown, and an AI request reads that list for the current frame (the sprite, its saved file, the picture and undo stayed right in a probe)~~ | `src/apps/bitmappy/src/bitmappy/file_io.py` (`_load_toml_into_canvas`) | **Done** 2026-12-16 (bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md): the canvas's load answers whether it finished, and the drop and the AI answer stop when it says no; a picture a film strip can't read is shown. |
-| A sprite too large to fit the canvas area is not refused by a load: a 40000x1 sprite loads into a canvas wider than the window, and one of 128 or more each way is drawn at 2 screen pixels per pixel whatever the window (a 512x512 is 1024 screen pixels wide). The New dialog refuses sizes that don't fit (BUGS.md #176) | `src/apps/bitmappy/src/bitmappy/animated_canvas.py` (`_resize_canvas_to_sprite_size`) | Found 2026-12-16 (bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md). Decide: refuse one before the canvas takes it (as the New dialog does, with which rule: the two compute the size differently), or scroll a canvas larger than its area. |
+| ~~A refused dropped sprite file carries on as if it had loaded: its first frame is copied into the canvas's own pixel list, also when another frame is shown, and an AI request reads that list for the current frame (the sprite, its saved file, the picture and undo stayed right in a probe)~~ | `src/apps/bitmappy/src/bitmappy/file_io.py` (`_load_into_canvas`, named `_load_toml_into_canvas` until 2026-12-17) | **Done** 2026-12-16 (bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md): the canvas's load answers whether it finished, and the drop and the AI answer stop when it says no; a picture a film strip can't read is shown. |
+| ~~A sprite too large to fit the canvas area is not refused by a load~~ | `src/apps/bitmappy/src/bitmappy/canvas_fit.py` | Fixed 2026-12-17: one rule for the New dialog and every load (bugs/2026-12-17-a-load-did-not-refuse-a-sprite-too-large-for-the-canvas-area.md). Open: the start-up `--size` option still sizes its own way. |
 | A load that fails after the canvas took the file's sprite (none can from a file's content; only a bug of the editor's own) leaves the editor inconsistent: it is shown, not taken as loaded, and a quit asks (fixed 2026-12-16), but the earlier sprite is not put back. With a failure in `_setup_animation_state` the canvas's current animation is one the new sprite lacks (reading the shown frame raises KeyError); in `_update_ui_components` the film strips are the old sprite's; in `_finalize_sprite_loading` the strips are new but the pixel list is not the frame shown | `src/apps/bitmappy/src/bitmappy/animated_canvas.py` (`_load_file_into_canvas`) | Found 2026-12-16, measured in review (bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md). The way forward: a transaction. Snapshot what the load changes (the sprite, the current animation and frame, the size, the pixel list), put it back on a failure and rebuild the film strips for the old sprite; never rerun `_setup_animation_state` on the old sprite (it rewrites its looping flags). |
 | A dropped file of a kind its target does not take (a sprite file on a film strip, a text file on the canvas) is ignored without a word | `src/apps/bitmappy/src/bitmappy/file_io.py`, `film_strip_sprite.py` (`on_drop_file_event`) | Found 2026-12-16 (bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md); as before. A film strip's other refusals (no current animation, a frame out of range) are logged only too. |
-| After a good drop, `FileIOManager` repeats what the canvas load already did: `_transfer_loaded_sprite_pixels` copies the first animation's first frame into the pixel list and `_finalize_sprite_load` the mini view and redraws, the same as the load left them (the review tried two animations, the first not first alphabetically, and transparency) | `src/apps/bitmappy/src/bitmappy/file_io.py` | Found 2026-12-16 (bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md). Removing both changes three stand-in tests' expectations in `test_bitmappy_file_io.py` (`TestLoadConvertedSprite`); no real-editor test notices. Needs the owner's yes. |
-| A PNG dropped on the canvas, or opened with Load, the browser's file picker or `--file` (all reach `convert_png_to_bitmappy`, the last three through the canvas's `_load_sprite_from_file`), is converted to `NAME.toml` beside it, overwriting a file of that name without asking: reproduced in a temporary folder, a hand-written `hero.toml` was replaced by the conversion of `hero.png` | `src/apps/bitmappy/src/bitmappy/file_io.py` (`_save_and_validate_toml`) | Found 2026-12-16 in review of bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md. Not a one-line refusal: refusing an existing file would also refuse the same PNG dropped twice. Decide: convert to a temporary file (the canvas loads it and the user saves where they choose; the review recommends it: the drop then writes nothing until the user saves), pick a free name, or ask. |
+| After a good drop, `FileIOManager` repeats what the canvas load already did: `_transfer_loaded_sprite_pixels` copies the first animation's first frame into the pixel list and `_finalize_sprite_load` the mini view and redraws, the same as the load left them (the review tried two animations, the first not first alphabetically, and transparency) | `src/apps/bitmappy/src/bitmappy/file_io.py` | Found 2026-12-16 (bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md). Removing both changes three stand-in tests' expectations in `test_bitmappy_file_io.py` (`TestLoadDroppedFile`, named `TestLoadConvertedSprite` until 2026-12-17); no real-editor test notices. Needs the owner's yes. |
+| ~~A PNG dropped on the canvas, or opened with Load, the browser's file picker or `--file` (all reach `convert_png_to_bitmappy`, the last three through the canvas's `_load_sprite_from_file`), is converted to `NAME.toml` beside it, overwriting a file of that name without asking: reproduced in a temporary folder, a hand-written `hero.toml` was replaced by the conversion of `hero.png`~~ | `src/apps/bitmappy/src/bitmappy/file_io.py` (`_save_and_validate_toml`, removed 2026-12-17) | Found 2026-12-16 in review of bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md. **Done** 2026-12-17 (bugs/2026-12-17-opening-a-picture-overwrites-the-sprite-beside-it.md): every way in converts the picture in memory and opens it with no file name, as after New; nothing is written until Save, which asks before replacing a file (bugs/2026-12-17-save-replaces-a-file-without-asking.md). |
 | A picture a film strip can't read is shown, but the strip answers the drop as not taken, so it goes on to the canvas (ignored there while the mouse is not over it; handled twice if a strip ever overlapped the canvas) | `src/apps/bitmappy/src/bitmappy/film_strip_sprite.py` (`on_drop_file_event`, `_convert_image_to_sprite_frame`) | Found 2026-12-16 in review (bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md). A "refused" answer (taken, not loaded) changes three tests' expectations (`test_unreadable_image_is_not_dropped`, `test_replace_fails_when_the_image_cannot_be_converted`, `test_insert_fails_when_the_image_cannot_be_converted`): the owner's call. |
 | `CollisionManager.check_overlap` computes each sprite's rect once per pass, so a callback that moves a sprite leaves later pairs using its old rect | `src/glitchygames/collision/layers.py` (documented in the docstring) | Harmless in PaddleSlap; matters for generic reuse. |
 | Frame-anchor reference cache doesn't notice a frame hitbox edited in place (only frame add/remove/replace) | `src/glitchygames/sprites/animated.py` (documented) | Nothing edits in place today. |
@@ -558,7 +610,9 @@ local branches are deleted. The decisions made on the way, for the record:
 | `namespace` is written unescaped by the sprite writers, so a namespace containing `"` or `\` writes broken TOML | `src/glitchygames/sprites/animated.py`, `src/apps/bitmappy/src/bitmappy/ai_manager.py`, `src/glitchygames/ai/sprite_generator.py` | Found 2026-10-30 by the pixel-rows final review (minor; predates the branch). Use `toml_basic_string`. |
 | Bitmappy's repair notice counts a palette-key problem as a "block" ("Repaired the pixel rows of 2 block(s)") | `src/apps/bitmappy/src/bitmappy/animated_canvas.py` (`pixel_row_repair_notice`) | Found 2026-10-30 by the pixel-rows final review (minor; wording only). |
 | Each AI response runs `_prepare_ai_content` twice (the pixel-row check, then the load), repeating its parse, rewrite and logs | `src/apps/bitmappy/src/bitmappy/ai_manager.py` | Found 2026-10-30 by the pixel-rows final review (minor). |
-| A refused or failed AI sprite request logs only the reason ("the response is not valid TOML: ... line 10, column 3", "Max retries (2) reached", "error/apology message"), never what was asked or what came back, so the line and column point into text nobody can see; the service logs only the reply's length, at debug | `src/apps/bitmappy/src/bitmappy/ai_manager.py` (`self.log.warning('AI response validation failed: ...')`, `_handle_ai_error_response`), `src/glitchygames/services/sprite_generation_service.py` | The owner, 2026-12-17, from a real run (three invalid replies, then an apology): each failed attempt, retries included, must also log the request sent to the AI, the whole reply received and the seed each attempt used. No seed reaches the AI today: draw it from a named stream (`random_stream`, so `--random-seed` repeats a request), send it with each attempt (a retry's own seed derived from it), and add `seed` to the AI service's request (`services/ai-service/.../schemas.py`) and to the fields `app.py` forwards to the model server, which today are `max_tokens`, `temperature`, `top_p` and `response_format`; then check the model server really repeats an answer for one seed and say so where it doesn't. |
+| ~~A refused or failed AI sprite request logs only the reason ("the response is not valid TOML: ... line 10, column 3", "Max retries (2) reached", "error/apology message"), never what was asked or what came back, so the line and column point into text nobody can see; the service logs only the reply's length, at debug~~ | `src/apps/bitmappy/src/bitmappy/ai_manager.py` (`self.log.warning('AI response validation failed: ...')`, `_handle_ai_error_response`), `src/glitchygames/services/sprite_generation_service.py` | The owner, 2026-12-17, from a real run (three invalid replies, then an apology): each failed attempt, retries included, must also log the request sent to the AI, the whole reply received and the seed each attempt used. No seed reaches the AI today: draw it from a named stream (`random_stream`, so `--random-seed` repeats a request), send it with each attempt (a retry's own seed derived from it), and add `seed` to the AI service's request (`services/ai-service/.../schemas.py`) and to the fields `app.py` forwards to the model server, which today are `max_tokens`, `temperature`, `top_p` and `response_format`; then check the model server really repeats an answer for one seed and say so where it doesn't. Done 2026-12-17: each failed attempt logs the request, the whole reply and its seed; seeds come from the `ai.sprite_request` stream and reach the model server (docs/architecture/bitmappy.md, "AI requests: seeds and failure logs"). Whether one seed repeats an answer is unverified (no real model run). |
+| The AI console and the API's sprite requests take no `--random-seed`, so the seed `SpriteGenerationService` draws and logs for a failed request (stream `ai.sprite_request`) cannot be replayed; only Bitmappy's can | `src/glitchygames/services/sprite_generation_service.py`, `src/glitchygames/ai_console.py`, `src/glitchygames/api/` | The owner, 2026-12-17: add a seed option there (fix/ai-request-logs-request-reply-and-seed, review finding I4), so a logged seed can be sent again. |
+| The AI worker's log lines go only to its own stderr, not to the game's logging: the worker is a `spawn` child, so it inherits none of the game's handlers, and `_setup_ai_worker_logging` gives logger `game.ai` its own `StreamHandler` | `src/apps/bitmappy/src/bitmappy/ai_worker.py` (`_setup_ai_worker_logging`), `src/glitchygames/engine/game_engine.py:1596` (`logging.basicConfig`) | The owner, 2026-12-17: route them into the game's log. Evidence: `multiprocessing.get_start_method()` is `spawn` here; a spawned child using `_setup_ai_worker_logging` under a parent with `basicConfig(filename=...)` wrote its warning to the child's stderr only (`game.ai - WARNING - ...`), the parent's file held only the parent's line, and the child's root logger had no handlers. |
 | ~~`qlmanage -t -s 256 -o <dir> <sprite.toml>...` hangs with no output and the sprite thumbnail extension never launches~~ | `src/quicklook/tools/make_thumbnails.swift` | Found 2026-10-29 (`feat/sprite-quicklook`, plan Task 7). **Done** (explained, not an extension bug): on this macOS `qlmanage -t` only uses old generator plug-ins (its log says "missing or invalid generator for thumbnail" and its `com.apple.quicklook.thumbnail` discovery finds 0 extensions), and it hangs on any type without one (an unknown `.qqqzz` file hangs too). Through `QLThumbnailGenerator`, the API Finder uses, the extension draws sprites and declines other `.toml` files, which keep the plain document icon they had before (checked with the extension switched off). Check thumbnails with `swift tools/make_thumbnails.swift`. |
 | The multi-ball simulation tests write `ball.rect.x/y` for start positions and separations, which never took effect (the ball's position is `world_x`/`world_y`; rect was rebuilt from it, now by the engine), so every ball starts at its `reset()` serve position, not the drawn random one | `tests/game_objects/test_multi_ball_*.py` | Pre-existing test weakness found in feature/engine-world-space Task 9; set `world_x`/`world_y` instead and re-check the thresholds. |
 | CoreAudio flake: `AudioQueueStart -66681` stalled two of three full `uv run pytest` runs on the native (cocoa + coreaudio) driver on 2026-11-11, in `test_crt_power_on_sound` and `test_sound_cache`; the named tests pass alone | `tests/` (native driver child run), SDL's coreaudio driver | Found during Arcade sub-plan 2's verification. Same error as BUGS.md #266 (a held audio device), but no orphaned process was found this time; find what holds or starves the device under the full parallel run. |
@@ -579,6 +633,8 @@ local branches are deleted. The decisions made on the way, for the record:
 | `test_the_trimmer_hands_freed_heap_back_to_the_system` released too little heap twice on CircleCI's Linux machine 1, fixed order: 13.8 MB and 11.7 MB against the 32 MB it requires, at an RSS of about 470-480 MB (jobs 4720 and 4726, #269 and #270, 2026-11-22). It passed in the 37 Linux runs before it and on #269 once main was merged in (1386fcb2) | `tests/test_garbage_collection.py` | Not reproduced. Machine 1's whole file sequence (with the extra `tests/sprites/test_compiled_sprites.py`) replayed serially in a fresh `cimg/python:3.15.2` container (arm64, 2 GB, coverage on), with the test instrumented to record RSS, `mallinfo2`, the brk and the 16k blocks' addresses at four steps (start, allocated, freed, trimmed): 16302 of 16384 blocks sat back to back and the trim released 64.4 MB, so heap holes left by earlier tests did not scatter them (the fragmentation hypothesis). Not measured: CI's amd64 heap layout, its host's transparent huge pages and its kernel. If it fails again: replay under amd64 emulation, or print the same four-step record from CI's machine itself. |
 | `clear-published` deletes the pending ledger's unreadable lines when it rewrites the file (found 2026-12-13 in the sweep of the performance store's Task 3; reproduced by a probe) | `src/glitchygames/replay/tools/measure.py` (`clear_published`) | bugs/2026-12-13-clear-published-drops-unreadable-pending-lines.md. Its own branch: keep the lines (filter the file's lines, or refuse and name them), regression test first. |
 | The caller's environment can change which code or packages most nox sessions run (found 2026-12-16 in test-ai-service, fixed there and in lint-ai-service by `_AI_SERVICE_ENVIRONMENT`). `UV_NO_SYNC` and `UV_NO_PROJECT` leave packages the lock doesn't name, `UV_NO_EDITABLE` runs a copy built earlier, `UV_PROJECT_ENVIRONMENT` and `UV_PROJECT` use another environment or project, and `PYTHONPATH` another copy of the code | `noxfile.py`, its `uv run` calls: `_glitchygames` (unsets `VIRTUAL_ENV` and `UV_NO_EDITABLE` only), measure-on-raspberry-pi, measure-staged, performance-upload, docs-serve, test-random (`SHUFFLED_RUN_ENVIRONMENT`), build-sdl-x11, compare-drivers and its helpers (`_run_fingerprinted_tests`, `_plan_driver_configurations`, `_prepare_driver_configurations`, `_compare_driver_configurations`, `_split_audio_failures`), browser, `_build_stamp`, infra-test, site-publish; and the pre-push hooks' own `uv run ... nox` (`.pre-commit-config.yaml`) | Read from the code, not reproduced there; docs-serve and test-random pass `--isolated`, so a stale environment can't reach them. Also infra-test (and site-publish) pass `--frozen`, so `infra/uv.lock` can lag `infra/pyproject.toml` unseen: `--locked` fails instead, and leaves the lock as it is. |
+| `--record-trace PATH` replaces an existing file without asking: `TraceWriter.__init__` opens the path with `path.open('wb')`, which truncates it at once (not even written aside), and the engine's pre-run check (`GameEngine` refuses an unwritable output through `output_refusal`) opens for append, so it accepts a file that is there. It should refuse with `CANNOT_WRITE_OUTPUT`, as sound-migrate now does | `src/glitchygames/tracing.py` (`TraceWriter`), `src/glitchygames/engine/game_engine.py` (`_start_requested_trace_recording`, the output check before it) | Owner's to-do, 2026-12-17, not fixed on the sound-migrate branch. Found in the sweep of `TOOLS` in bugs/2026-12-17-sound-migrate-replaces-a-file-already-there.md. Decide first whether re-recording over a golden or demo (`record-golden-trace`, `record-session`, `--rebaseline`, `--replay-digest`, which reach the same writers) should still replace: those may need an explicit option. |
+| `sound-render --sound-output` replaces an existing file without asking; it should refuse, as sound-migrate now does (the check before the write is `output_refusal`, which opens for append and accepts a file that is there; `render_to_file` then publishes with `write_aside_then_replace`, which replaces) | `src/glitchygames/replay/tools/sound_tools.py` (`sound_render`, the `output_refusal` call, line 116), `src/glitchygames/audio/offline.py` (`write_aside_then_replace`, line 411) | Owner's to-do, 2026-12-17. Found in the sweep in bugs/2026-12-17-sound-migrate-replaces-a-file-already-there.md. The fix can reuse `write_aside_then_replace(replace_existing=False)` and the sound-migrate message and exit code (`CANNOT_WRITE_OUTPUT`). |
 
 ## Engine roadmap (already in `plans/engine-audit.md`)
 
@@ -3545,7 +3601,9 @@ canvas renderer's `canvas_sprite` is typed `AnimatedCanvasSprite` (its pixel typ
 canvas's `parent_scene` is `EditorContext | None`, so the editor link is typed one way everywhere and
 the coordinator's suppression on that assignment is gone. What the canvas asks of its editor joins the
 protocol as `CanvasEditorServices` (part of `EditorContext`), and the private methods it called
-became public: `start_new_undo_history`, `convert_png_to_bitmappy`, `submit_pixel_changes_if_ready`,
+became public: `start_new_undo_history`, `convert_png_to_bitmappy` (the editor's is
+`converted_picture` since 2026-12-17: bugs/2026-12-17-opening-a-picture-overwrites-the-sprite-beside-it.md),
+`submit_pixel_changes_if_ready`,
 `update_ai_sprite_position` and the coordinator's `update_film_strips_for_pixel_update`. A drag
 past a smaller frame no longer erases it either (the same bug file). **Batch 3, mostly done**
 (2026-12-07): `frame_operations`, `history/commands`, `controllers/strategies`, `slider_manager`,

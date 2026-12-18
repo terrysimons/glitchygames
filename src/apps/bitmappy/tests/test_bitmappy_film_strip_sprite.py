@@ -8,13 +8,17 @@ from src.apps.bitmappy.tests.film_strip_support import (
     frame_color_for_index,
     make_real_animated_sprite,
 )
-from src.apps.bitmappy.tests.running_editor_support import RunningEditor, running_editor_manager
+from src.apps.bitmappy.tests.running_editor_support import (
+    RunningEditor,
+    UndoingEditor,
+    running_editor_manager,
+    running_editor_with_posted_input,
+)
 
 from bitmappy import film_strip
 from bitmappy.film_strip_sprite import FilmStripSprite
 from glitchygames import events
 from glitchygames.checks import MissingValueError
-from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 
 if TYPE_CHECKING:
@@ -89,6 +93,26 @@ def drawn_thumbnail_color(sprite: FilmStripSprite, frame_index: int) -> tuple[in
     return (red, green, blue)
 
 
+@pytest.fixture
+def idle_editor():
+    """The running editor with a five-frame 'idle' animation loaded, its frames' colours apart.
+
+    Every click and motion its tests make is posted as a player's input (``post_input_event``)
+    and delivered by the engine's own frame (``process_events``).
+
+    Yields:
+        UndoingEditor: The editor.
+
+    """
+    with running_editor_with_posted_input(UndoingEditor) as editor:
+        editor.settle()
+        editor.scene.film_strip_coordinator.on_sprite_loaded(
+            make_real_animated_sprite(base_color=STRIP_BASE_COLOR),
+        )
+        editor.settle()
+        yield editor
+
+
 class TestFilmStripSprite:
     """Test FilmStripSprite wrapper functionality."""
 
@@ -143,17 +167,21 @@ class TestFilmStripSprite:
         assert tuple(sprite.image.get_at((0, 0)))[:3] == COPPER_BROWN
         assert tuple(sprite.image.get_at((STRIP_WIDTH - 1, STRIP_HEIGHT - 1)))[:3] == COPPER_BROWN
 
-    def test_film_strip_sprite_mouse_click(self):
+    @pytest.mark.draws_frames
+    def test_film_strip_sprite_mouse_click(self, idle_editor):
         """Test that a click on a frame thumbnail selects that frame."""
-        sprite = make_strip_sprite()
-        assert sprite.film_strip_widget is not None
+        widget = idle_editor.strip_sprite('idle').film_strip_widget
 
-        sprite.on_left_mouse_button_down_event(left_click_event(screen_center_of_frame(sprite, 1)))
+        idle_editor.click_frame(animation='idle', frame=1)
 
-        assert sprite.film_strip_widget.selected_frame == 1
+        assert widget.selected_frame == 1
 
     def test_film_strip_sprite_mouse_click_outside_bounds(self):
-        """Test that a click outside the sprite changes nothing."""
+        """Test that a click outside the sprite changes nothing.
+
+        It calls the handler itself: the editor hands a sprite only the clicks over it, so the
+        sprite's own bounds check is reached no other way.
+        """
         sprite = make_strip_sprite()
         widget = sprite.film_strip_widget
         assert widget is not None
@@ -207,7 +235,11 @@ class TestFilmStripSprite:
         assert sprite.parent_canvas is canvas
 
     def test_film_strip_sprite_click_with_parent_canvas(self):
-        """Test that clicking a frame shows it on the parent canvas."""
+        """Test that clicking a frame shows it on the parent canvas.
+
+        It calls the handler itself, on a strip with no scene: in the running editor one click
+        shows the frame three times (plans/future-work.md), not once as this test expects.
+        """
         sprite = make_strip_sprite()
         canvas = RecordingCanvas()
         sprite.set_parent_canvas(canvas)
@@ -216,27 +248,24 @@ class TestFilmStripSprite:
 
         assert canvas.shown_frames == [('idle', 0)]
 
-    def test_film_strip_sprite_click_no_frame_selected(self):
+    @pytest.mark.draws_frames
+    def test_film_strip_sprite_click_no_frame_selected(self, idle_editor, mocker):
         """Test that a click that selects no frame does not change the parent canvas.
 
         A click on the animation label starts renaming the animation and selects no frame.
         """
-        sprite = make_strip_sprite()
+        sprite = idle_editor.strip_sprite('idle')
         widget = sprite.film_strip_widget
-        assert widget is not None
-        canvas = RecordingCanvas()
-        sprite.set_parent_canvas(canvas)
+        shown = mocker.spy(sprite.parent_canvas, 'show_frame')
         label_rect = widget.animation_layouts['idle']
 
-        sprite.on_left_mouse_button_down_event(
-            left_click_event((
-                int(sprite.rect.x + label_rect.centerx),
-                int(sprite.rect.y + label_rect.centery),
-            )),
-        )
+        idle_editor.click((
+            int(sprite.rect.x + label_rect.centerx),
+            int(sprite.rect.y + label_rect.centery),
+        ))
 
         assert widget.editing_animation == 'idle'
-        assert canvas.shown_frames == []
+        assert shown.call_args_list == []
 
     def test_film_strip_sprite_continuous_redraw_with_animations(self):
         """Test that a sprite left dirty is redrawn on every update, not just the first."""
@@ -261,6 +290,9 @@ class TestFilmStripSprite:
         """Test that screen coordinates are converted to film strip coordinates.
 
         The sprite sits at (10, 20), so only a converted position lands on frame 2.
+
+        It calls the handler itself, on a strip with no scene: in the running editor one click
+        shows the frame three times (plans/future-work.md), not once as this test expects.
         """
         sprite = make_strip_sprite()
         canvas = RecordingCanvas()
@@ -270,21 +302,22 @@ class TestFilmStripSprite:
 
         assert canvas.shown_frames == [('idle', 2)]
 
-    def test_film_strip_sprite_edge_cases(self):
+    @pytest.mark.draws_frames
+    def test_film_strip_sprite_edge_cases(self, idle_editor):
         """Test that clicks without a parent canvas or without a widget do not crash."""
-        sprite = make_strip_sprite()
+        sprite = idle_editor.strip_sprite('idle')
         widget = sprite.film_strip_widget
         assert widget is not None
         sprite.parent_canvas = None
-        click = left_click_event(screen_center_of_frame(sprite, 1))
+        click = idle_editor.frame_position(animation='idle', frame=1)
 
         # Without a parent canvas the click still selects the frame
-        sprite.on_left_mouse_button_down_event(click)
+        idle_editor.click(click)
         assert widget.selected_frame == 1
 
         # Without a widget the click is ignored
         sprite.film_strip_widget = None
-        sprite.on_left_mouse_button_down_event(click)
+        idle_editor.click(click)
         assert sprite.film_strip_widget is None
 
 
@@ -487,29 +520,40 @@ class TestFilmStripSpriteUpdateAndKill:
 class TestFilmStripSpriteColorSampling:
     """Test sampling a frame pixel into the colour sliders."""
 
-    def test_right_click_samples_the_rgba_of_the_clicked_pixel(self, real_film_strip_sprite):
-        """A right-click on a frame's top-left pixel sends its RGBA to the sliders."""
-        sprite = real_film_strip_sprite
-        parent_scene = RecordingParentScene()
-        sprite.parent_scene = parent_scene  # type: ignore[assignment]
-        frame_layout = frame_layout_of(sprite, frame_index=1)
-        # No keys held: a plain right-click, not a Shift+right-click
-        set_current_input(
-            snapshot=InputSnapshot(
-                pressed_scancodes=frozenset(),
-                modifiers=0,
-                mouse_position=(0, 0),
-                mouse_buttons=(False, False, False),
-                mouse_focused=True,
-            ),
-        )
+    @pytest.mark.draws_frames
+    def test_right_click_samples_the_rgba_of_the_clicked_pixel(self, mocker):
+        """A right-click on a frame's top-left pixel sends its RGBA to the sliders.
 
-        handled = sprite.on_right_mouse_button_up_event(
-            events.HashableEvent(0, pos=(frame_layout.x + 5, frame_layout.y + 5)),
-        )
+        The real running editor, frame 1 of its animation given a top-left pixel unlike the
+        rest; the plain right-click (no key held) is posted as a player's input and delivered by
+        the engine's own frame.
+        """
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            editor.settle()
+            animation = editor.scene.selected_animation
+            editor.click_tab(animation=animation, tab_class_name='FilmTabWidget')
+            frame = editor.scene.canvas.animated_sprite.animation_data[animation][1]
+            width, height = frame.get_size()
+            frame.set_pixel_data([TOP_LEFT_COLOR] + [OTHER_COLOR] * (width * height - 1))
+            sprite = editor.strip_sprite(animation)
+            handled = mocker.spy(sprite, 'on_right_mouse_button_up_event')
+            frame_layout = sprite.film_strip_widget.frame_layouts[animation, 1]
+            # Inside the thumbnail's first pixel (a thumbnail is larger than its frame)
+            position = (sprite.rect.x + frame_layout.x + 1, sprite.rect.y + frame_layout.y + 1)
 
-        assert handled is True
-        assert parent_scene.slider_values == {'R': 10, 'G': 20, 'B': 30, 'A': 40}
+            editor.run_frame(
+                pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=position, button=3),
+                pygame.event.Event(pygame.MOUSEBUTTONUP, pos=position, button=3),
+            )
+
+            assert handled.spy_return is True
+            scene = editor.scene
+            assert {
+                'R': scene.red_slider.value,
+                'G': scene.green_slider.value,
+                'B': scene.blue_slider.value,
+                'A': scene.alpha_slider.value,
+            } == {'R': 10, 'G': 20, 'B': 30, 'A': 40}
 
     def test_bottom_right_pixel_is_sampled_too(self, real_film_strip_sprite):
         """A click near a frame's bottom-right corner samples the last pixel."""
@@ -608,39 +652,49 @@ class TestFilmStripSpriteColorSampling:
 class TestFilmStripSpriteHover:
     """Test FilmStripSprite.on_mouse_motion_event hover tracking."""
 
-    def test_motion_is_ignored_without_a_widget(self, real_film_strip_sprite):
+    @pytest.mark.draws_frames
+    def test_motion_is_ignored_without_a_widget(self, idle_editor):
         """A sprite whose widget is gone ignores mouse motion."""
-        sprite = real_film_strip_sprite
+        sprite = idle_editor.strip_sprite('idle')
+        position = idle_editor.frame_position(animation='idle', frame=0)
         sprite.film_strip_widget = None
 
-        sprite.on_mouse_motion_event(events.HashableEvent(0, pos=(5, 5)))
+        idle_editor.move_mouse(position)
 
         assert sprite.film_strip_widget is None
 
-    def test_moving_within_the_same_frame_does_not_redirty(self, real_film_strip_sprite):
-        """A second motion over the same frame does not mark the widget for redraw."""
-        sprite = real_film_strip_sprite
-        widget = sprite.film_strip_widget
-        assert widget is not None
-        frame_layout = frame_layout_of(sprite, frame_index=0)
-        sprite.on_mouse_motion_event(events.HashableEvent(0, pos=frame_layout.center))
-        widget.force_redraw = False
+    @pytest.mark.draws_frames
+    def test_moving_within_the_same_frame_does_not_redirty(self, idle_editor, mocker):
+        """A second motion over the same frame does not mark the widget for redraw.
 
-        sprite.on_mouse_motion_event(events.HashableEvent(0, pos=frame_layout.center))
+        In the running editor the frame's own drawing clears ``force_redraw``, so the mark
+        itself is watched (``mark_dirty``).
+        """
+        widget = idle_editor.strip_sprite('idle').film_strip_widget
+        center_x, center_y = idle_editor.frame_position(animation='idle', frame=0)
+        idle_editor.move_mouse((center_x, center_y))
+        marked = mocker.spy(widget, 'mark_dirty')
+
+        idle_editor.move_mouse((center_x + 1, center_y))
 
         assert widget.hovered_frame == ('idle', 0)
-        assert widget.force_redraw is False
+        assert marked.call_count == 0
 
-    def test_moving_outside_without_hover_changes_nothing(self, real_film_strip_sprite):
-        """Motion outside the strip with nothing hovered leaves the widget clean."""
-        sprite = real_film_strip_sprite
-        widget = sprite.film_strip_widget
-        assert widget is not None
-        widget.force_redraw = False
+    @pytest.mark.draws_frames
+    def test_moving_outside_without_hover_changes_nothing(self, idle_editor, mocker):
+        """Motion outside the strip with nothing hovered leaves the widget clean.
 
-        sprite.on_mouse_motion_event(events.HashableEvent(0, pos=(1000, 1000)))
+        In the running editor the frame's own drawing clears ``force_redraw``, so the marks
+        themselves are watched (``mark_dirty`` and the hover clearing).
+        """
+        sprite = idle_editor.strip_sprite('idle')
+        marked = mocker.spy(sprite.film_strip_widget, 'mark_dirty')
+        cleared = mocker.spy(sprite, '_clear_hover_effects')
 
-        assert widget.force_redraw is False
+        idle_editor.move_mouse(idle_editor.canvas_point(x=3, y=3))
+
+        assert marked.call_count == 0
+        assert cleared.call_count == 0
 
     def test_clearing_hover_without_a_widget_does_nothing(self, real_film_strip_sprite):
         """Clearing hover effects after the widget is gone is harmless."""

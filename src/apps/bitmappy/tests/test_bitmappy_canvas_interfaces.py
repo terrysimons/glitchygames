@@ -725,15 +725,6 @@ class TestCollectPixelChangeDictionaryTrimming:
 
         assert bitmap_editor.current_pixel_changes_dict == {(0, 0): (0, 0, MAGENTA, RED)}
 
-    def test_collect_pixel_change_starts_timer_on_first_pixel(self, bitmap_editor):
-        """Test _collect_pixel_change starts the editor's timer on the first pixel change."""
-        assert bitmap_editor.pixel_change_timer is None
-        interface = bitmap_editor.canvas.canvas_interface
-
-        interface._collect_pixel_change(2, 3, MAGENTA, RED)
-
-        assert bitmap_editor.pixel_change_timer is not None
-
 
 class TestGetCurrentFramePixelsDefaultHandling:
     """Test AnimatedCanvasRenderer._get_current_frame_pixels default frame handling."""
@@ -1887,13 +1878,12 @@ class TestAnimatedCanvasInterfaceShouldTrackWithTracker:
 class TestAnimatedCanvasInterfaceCollectPixelChange:
     """Test AnimatedCanvasInterface._collect_pixel_change."""
 
-    def test_collect_first_pixel_change_starts_timer(self, bitmap_editor):
-        """Test collecting first pixel change starts the editor's timer."""
+    def test_collect_first_pixel_change_is_pending(self, bitmap_editor):
+        """Test collecting first pixel change leaves it pending for the release to submit."""
         interface = bitmap_editor.canvas.canvas_interface
         interface._collect_pixel_change(0, 0, MAGENTA, RED)
 
         assert (0, 0) in bitmap_editor.current_pixel_changes_dict
-        assert bitmap_editor.pixel_change_timer is not None
 
     def test_collect_duplicate_pixel_updates_existing(self, bitmap_editor):
         """Test collecting same pixel again updates new_color, keeps old_color."""

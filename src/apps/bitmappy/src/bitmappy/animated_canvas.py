@@ -19,6 +19,12 @@ from glitchygames.sprites import BitmappySprite, SpriteFactory
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 from glitchygames.sprites.file_format import detect_file_format
 
+from .canvas_fit import (
+    available_canvas_height,
+    available_canvas_width,
+    pixel_size_that_fits,
+    too_large_message,
+)
 from .canvas_interfaces import (
     AnimatedCanvasInterface,
     AnimatedCanvasRenderer,
@@ -28,7 +34,6 @@ from .constants import (
     LARGE_SPRITE_DIMENSION,
     LOG,
     MIN_PIXEL_DISPLAY_SIZE,
-    PNG_CONVERSION_FAILED_MESSAGE,
 )
 from .panning import PanSession, can_pan_to, shift_pixels
 from .pixel_ops import brush_color_for
@@ -103,6 +108,12 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         groups: pygame.sprite.LayeredDirty | None = None,  # type: ignore[type-arg]
     ) -> None:
         """Initialize the Animated Canvas Sprite."""
+        # The frame the stroke in progress paints, noted as it begins (the left press on the
+        # canvas, or a drag's first event when no stroke is in progress). The frame itself, not
+        # its place: a frame inserted or removed before it moves it, and its pixels still go to
+        # it. It is None between strokes, as end_stroke leaves it. Set first: the constructor
+        # already shows a frame, which asks it
+        self._stroke_frame: SpriteFrame | None = None
         # Initialize dimensions and get canvas size
         width, height = self._initialize_dimensions(
             pixels_across,
@@ -305,7 +316,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             The frame, or None.
 
         """
-        frames = self.animated_sprite.animations
+        frames = self.animated_sprite.animation_data
         if self.current_animation in frames and 0 <= self.current_frame < len(
             frames[self.current_animation],
         ):
@@ -552,6 +563,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         if self.current_animation in frames and 0 <= frame_index < len(
             frames[self.current_animation],
         ):
+            self._end_stroke_before_showing(animation=self.current_animation, frame=frame_index)
             # Store the current playing state
             was_playing = self.animated_sprite.is_playing
 
@@ -624,6 +636,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         self.log.debug('show_frame called: animation=%s, frame=%s', animation, frame)
         frames = self.animated_sprite.animation_data
         if animation in frames and 0 <= frame < len(frames[animation]):
+            self._end_stroke_before_showing(animation=animation, frame=frame)
             self.current_animation = animation
             self.current_frame = frame
             self.log.debug(
@@ -692,7 +705,11 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         frames = self.animated_sprite.animation_data
         if self.current_animation in frames:
             frame_list = frames[self.current_animation]
-            self.current_frame = (self.current_frame + 1) % len(frame_list)
+            next_frame_index = (self.current_frame + 1) % len(frame_list)
+            self._end_stroke_before_showing(
+                animation=self.current_animation, frame=next_frame_index
+            )
+            self.current_frame = next_frame_index
             self.show_frame(self.current_animation, self.current_frame)
 
             # Notify the parent scene about the frame change
@@ -712,7 +729,11 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         frames = self.animated_sprite.animation_data
         if self.current_animation in frames:
             frame_list = frames[self.current_animation]
-            self.current_frame = (self.current_frame - 1) % len(frame_list)
+            previous_frame_index = (self.current_frame - 1) % len(frame_list)
+            self._end_stroke_before_showing(
+                animation=self.current_animation, frame=previous_frame_index
+            )
+            self.current_frame = previous_frame_index
             self.show_frame(self.current_animation, self.current_frame)
 
             # Notify the parent scene about the frame change
@@ -886,8 +907,8 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         """Ask for the canvas to be repainted in this frame, once, however many times it is asked.
 
         Marks the canvas and notes the request. Asked before the canvas updates (from an event),
-        its update() repaints it; asked after (the editor's late steps: controller moves, the
-        click timer, AI responses), the editor's last step of the frame does
+        its update() repaints it; asked after (the editor's late steps: controller moves and
+        AI responses), the editor's last step of the frame does
         (repaint_if_requested). Either way the change reaches the screen in its own frame.
         """
         self._repaint_requested = True
@@ -904,6 +925,9 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         if self.rect.collidepoint(event.pos):
             x = int((event.pos[0] - self.rect.x) // self.pixel_width)
             y = int((event.pos[1] - self.rect.y) // self.pixel_height)
+
+            # The stroke begins: it paints the frame shown now, to its end
+            self._stroke_frame = self._current_sprite_frame()
 
             # Mark that we're starting a potential drag operation
             self._drag_active = False  # Will be set to True on first drag event
@@ -942,13 +966,22 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             )
 
     def _cache_drag_frame(self) -> None:
-        """Cache the current frame reference for the active drag operation."""
+        """Cache the stroke's frame reference for the active drag operation."""
         if self._drag_frame is not None:
             return
-        if self.current_animation in self.animated_sprite.frames:
-            self._drag_frame = self.animated_sprite.animation_data[self.current_animation][
-                self.current_frame
-            ]
+        self._drag_frame = self._painted_frame()
+
+    def _painted_frame(self) -> SpriteFrame | None:
+        """The frame the stroke paints: its own, or the one shown when no stroke is in progress.
+
+        Returns:
+            SpriteFrame | None: The frame, or None when no stroke is in progress and the canvas
+            shows no frame.
+
+        """
+        if self._stroke_frame is not None:
+            return self._stroke_frame
+        return self._current_sprite_frame()
 
     def _get_old_pixel_color(self, pixel_num: int) -> tuple[int, ...]:
         """Get the old color at a pixel position, preferring frame data over canvas.
@@ -1054,6 +1087,10 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         if not (0 <= x < self.pixels_across and 0 <= y < self.pixels_tall):
             return
 
+        # A drag with no stroke in progress (pressed off the canvas, or after a frame change
+        # ended the stroke) begins one on the frame shown now
+        if self._stroke_frame is None:
+            self._stroke_frame = self._current_sprite_frame()
         self._drag_active = True
         self._cache_drag_frame()
 
@@ -1079,14 +1116,11 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         self.dirty = 1
 
     def _flush_batched_drag_pixels(self) -> None:
-        """Apply all batched pixel changes from a drag operation to the sprite frame."""
-        current_animation = self.current_animation
-        current_frame_index = self.current_frame
-
-        if current_animation not in self.animated_sprite.frames:
+        """Apply all batched pixel changes from a drag operation to the stroke's frame."""
+        frame = self._painted_frame()
+        if frame is None:
             return
 
-        frame = self.animated_sprite.animation_data[current_animation][current_frame_index]
         frame_pixels = frame.get_pixel_data()
 
         for x, y, _old_color, new_color in self._drag_pixels.values():
@@ -1117,6 +1151,11 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         if parent_scene is None or parent_scene.applying_undo_redo or not self._drag_pixels:
             return
 
+        self._merge_drag_pixels_into_pending_changes(parent_scene)
+        parent_scene.submit_pixel_changes_if_ready()
+
+    def _merge_drag_pixels_into_pending_changes(self, parent_scene: EditorContext) -> None:
+        """Add the drag's pixels to the editor's pending changes, the stroke's one collection."""
         # Merge into the pending changes dict the click's pixel went into (through
         # canvas_interface.set_pixel_at), keeping each pixel's first old colour, so the click
         # and the drag become one stroke. The scene's submit takes the dict and drops the list
@@ -1128,8 +1167,6 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             )
             pending_changes[pixel_key] = (x, y, first_old_color, new_color)
 
-        parent_scene.submit_pixel_changes_if_ready()
-
     def _cleanup_drag_state(self) -> None:
         """Clear all drag-related state (the button-up flush or sync has rebuilt the frame)."""
         self._drag_active = False
@@ -1139,25 +1176,132 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
     @override
     def on_left_mouse_button_up_event(self, event: events.MouseButtonEvent) -> None:
-        """Handle mouse button up - flush batched drag updates."""
-        if not self._drag_active:
+        """Handle mouse button up: the stroke ends (end_stroke)."""
+        self.end_stroke()
+
+    def end_stroke(self) -> None:
+        """End the stroke in progress: what it painted becomes one undo step, on its frame.
+
+        The left release ends a stroke, wherever it lands. So do a change of the frame shown
+        while it is held (the stroke stays on the frame it painted, and a drag going on paints
+        the new frame as a stroke of its own), the window losing the focus and the editor being
+        left: no release comes then, as SDL sends none for a button held as the focus goes, and
+        a transition drops the releases of presses made before it (``HeldPresses``). With no
+        stroke in progress nothing happens
+        (bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md).
+
+        A stroke whose frame is no longer the frame shown still goes on its own frame
+        (``_end_stroke_off_the_frame_shown``).
+        """
+        # No stroke in progress: the editor hands the canvas every left release (a drag let go
+        # outside it must still end), and submitting here too made each release submit twice
+        if self._stroke_frame is None and not self._drag_active:
             return
+        if (
+            self._stroke_frame is not None
+            and self._stroke_frame is not self._current_sprite_frame()
+        ):
+            self._end_stroke_off_the_frame_shown(self._stroke_frame)
+            return
+        if self._drag_active:
+            if self._drag_pixels:
+                self._flush_batched_drag_pixels()
+                # The stroke goes to undo here; it used to be submitted only from the branch
+                # below, where there are no drag pixels to submit (BUGS.md #101)
+                self._submit_drag_pixel_changes_to_undo()
+            else:
+                self._sync_drag_frame_surface()
 
-        if self._drag_pixels:
+                self._update_animated_sprite_frame()
+
+                if self.parent_scene is not None:
+                    self.parent_scene.film_strip_coordinator.update_film_strips_for_pixel_update()
+
+            self._cleanup_drag_state()
+            self.dirty = 1
+
+        # A click's pixels (and a fill's) wait in the editor's pending changes until now. They
+        # go on the frame shown, which is the stroke's own (checked above): a change of the
+        # frame shown ends the stroke before it (_end_stroke_before_showing), so do undo and
+        # redo, and a new sprite drops it
+        if self.parent_scene is not None:
+            self.parent_scene.submit_pixel_changes_if_ready()
+        self._stroke_frame = None
+
+    def _end_stroke_off_the_frame_shown(self, stroke_frame: SpriteFrame) -> None:
+        """End a stroke whose frame is not the frame shown: its step goes on its own frame.
+
+        Every change of the frame shown, undo and redo end the stroke first, so reaching this
+        means a frame writer that does not (a frame moved, removed or shown under a held stroke).
+        It is logged as a warning so the defect is seen, and the stroke is still recorded where
+        it was painted: on its frame, found by identity at its place now. A frame no longer in
+        the sprite takes the stroke with it: there is nowhere to put its step, and its paint went
+        to a frame that is gone, so the stroke is dropped.
+
+        Args:
+            stroke_frame: The frame the stroke painted.
+
+        """
+        parent_scene = self.parent_scene
+        place = self._place_of_frame(stroke_frame)
+        if place is None:
+            LOG.warning(
+                'A stroke ended after its frame left the sprite unseen; it is dropped (whatever'
+                ' removed the frame did not end the stroke first)'
+            )
+            if parent_scene is not None:
+                parent_scene.current_pixel_changes_dict.clear()
+            self.forget_stroke()
+            return
+        animation, frame_index = place
+        LOG.warning(
+            'A stroke ended on %s[%s], which the canvas no longer shows; it is recorded there'
+            ' (whatever moved or changed the frame did not end the stroke first)',
+            animation,
+            frame_index,
+        )
+        if self._drag_active and self._drag_pixels:
+            # The flush writes to the stroke's own frame (_painted_frame)
             self._flush_batched_drag_pixels()
-            # The stroke goes to undo here; it used to be submitted only from the branch
-            # below, where there are no drag pixels to submit (BUGS.md #101)
-            self._submit_drag_pixel_changes_to_undo()
-        else:
-            self._sync_drag_frame_surface()
-
-            self._update_animated_sprite_frame()
-
-            if self.parent_scene is not None:
-                self.parent_scene.film_strip_coordinator.update_film_strips_for_pixel_update()
-
+            if parent_scene is not None and not parent_scene.applying_undo_redo:
+                self._merge_drag_pixels_into_pending_changes(parent_scene)
         self._cleanup_drag_state()
         self.dirty = 1
+        if parent_scene is not None:
+            parent_scene.submit_pixel_changes_for_frame(animation=animation, frame=frame_index)
+        self._stroke_frame = None
+
+    def _place_of_frame(self, frame: SpriteFrame) -> tuple[str, int] | None:
+        """Where a frame is in the sprite now, found by identity.
+
+        Returns:
+            tuple[str, int] | None: Its animation and index, or None when the sprite has it no
+            longer.
+
+        """
+        for animation, frames in self.animated_sprite.animation_data.items():
+            for frame_index, candidate in enumerate(frames):
+                if candidate is frame:
+                    return animation, frame_index
+        return None
+
+    def forget_stroke(self) -> None:
+        """Drop the stroke in progress unrecorded: the canvas got another sprite under it."""
+        self._cleanup_drag_state()
+        self._stroke_frame = None
+
+    def _end_stroke_before_showing(self, *, animation: str, frame: int) -> None:
+        """End the stroke in progress if the frame about to be shown is not the one it paints.
+
+        The frames are compared themselves, not their places: a frame inserted where the
+        stroke's frame was is another frame at the same place. Every caller has checked that
+        the place exists; a place that does not cannot be the stroke's frame, so it ends the
+        stroke too.
+        """
+        frames = self.animated_sprite.animation_data.get(animation, [])
+        frame_about_to_show = frames[frame] if 0 <= frame < len(frames) else None
+        if self._stroke_frame is not None and self._stroke_frame is not frame_about_to_show:
+            self.end_stroke()
 
     def hide_mouse_cursor(self) -> None:
         """Hide the mouse cursor, remembering whether it was shown (one hide at a time).
@@ -1475,9 +1619,16 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
         # Load the sprite from file
         loaded_sprite = self._load_sprite_from_file(filename)
+        # A sprite too large for the canvas area is refused here, before the canvas takes it: the
+        # New dialog's rule
+        # (bugs/2026-12-17-a-load-did-not-refuse-a-sprite-too-large-for-the-canvas-area.md)
+        self._refuse_a_sprite_too_large_for_the_canvas_area(loaded_sprite)
 
-        # Set the loaded sprite as the current animated sprite. A pan gesture of the
-        # previous sprite must not carry over: its frames are gone.
+        # Set the loaded sprite as the current animated sprite. A pan gesture or a stroke of
+        # the previous sprite must not carry over: its frames are gone. The stroke is dropped
+        # first, before the load shows the new sprite's frames, or showing one would end it and
+        # record its paint on the new sprite
+        self.forget_stroke()
         self.animated_sprite = loaded_sprite
         self.end_panning()
 
@@ -1511,6 +1662,38 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
                 if counts_as_saved and finished:
                     self.parent_scene.remember_content_as_saved()
 
+    def _refuse_a_sprite_too_large_for_the_canvas_area(self, loaded_sprite: AnimatedSprite) -> None:
+        """Refuse a loaded sprite with a frame too large to fit the canvas area.
+
+        Every frame is checked, not only the one that sizes the canvas, so no frame of an accepted
+        sprite is larger than the area. The same rule as the New dialog's (``canvas_fit``).
+
+        Args:
+            loaded_sprite: The sprite just read from the file.
+
+        Raises:
+            ValueError: A frame is too large to fit; its message is shown to the user.
+            RuntimeError: There is no screen yet (no display and no render target).
+
+        """
+        screen = display_surface()
+        if screen is None:
+            message = 'Bitmappy has no screen: display_surface() is None (no display, no target)'
+            raise RuntimeError(message)
+        for frames in loaded_sprite.animation_data.values():
+            for frame in frames:
+                frame_width, frame_height = frame.get_size()
+                if (
+                    pixel_size_that_fits(
+                        sprite_width=frame_width,
+                        sprite_height=frame_height,
+                        screen_width=screen.get_width(),
+                        screen_height=screen.get_height(),
+                    )
+                    < 1
+                ):
+                    raise ValueError(too_large_message(size=f'{frame_width}x{frame_height}'))
+
     def _show_load_message(self, message: str) -> None:
         """Show a load message in the editor's debug text box, where a successful load reports.
 
@@ -1539,6 +1722,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         """
         self.log.debug('Loading animated sprite from %s', filename)
 
+        loaded_sprite = AnimatedSprite()
         # Check if this is a PNG file and convert it first
         if filename.lower().endswith('.png'):
             self.log.info('PNG file detected - converting to bitmappy format first')
@@ -1548,20 +1732,16 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             if parent_scene is None:
                 msg = 'Cannot convert a PNG: the canvas has no editor to convert it with'
                 raise ValueError(msg)
-            converted_toml_path = parent_scene.convert_png_to_bitmappy(filename)
-            if converted_toml_path:
-                filename = converted_toml_path
-                self.log.info('Using converted TOML file: %s', filename)
-            else:
-                raise ValueError(PNG_CONVERSION_FAILED_MESSAGE)
-
-        # Detect file format and load the sprite
-        file_format = detect_file_format(filename)
-        self.log.debug('Detected file format: %s', file_format)
-
-        # Create a new animated sprite and load it
-        loaded_sprite = AnimatedSprite()
-        loaded_sprite.load(filename)
+            # Converted in memory: nothing is written, beside the picture or anywhere, until the
+            # player saves. The sprite is named by the picture and has no file of its own. See
+            # the bug record bugs/2026-12-17-opening-a-picture-overwrites-the-sprite-beside-it.md
+            sprite_text = parent_scene.converted_picture(filename)
+            loaded_sprite.load_text(text=sprite_text, source_name=filename)
+        else:
+            # Detect file format and load the sprite
+            file_format = detect_file_format(filename)
+            self.log.debug('Detected file format: %s', file_format)
+            loaded_sprite.load(filename)
         if not loaded_sprite.animation_data:
             # Nothing to draw (no pixels, or only blank ones): keep the canvas's sprite rather
             # than resize to 0x0, which divides by zero
@@ -1754,18 +1934,27 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         screen_height = screen.get_height()
 
         # Recalculate pixel dimensions to fit the screen
-        available_height = screen_height - 80 - 24  # Adjust for bottom margin and menu bar
+        available_height = available_canvas_height(screen_height=screen_height)
         # ===== DEBUG: CANVAS SIZING CALCULATIONS =====
         LOG.debug('===== DEBUG: CANVAS SIZING CALCULATIONS =====')
         LOG.debug(f'Screen: {screen_width}x{screen_height}, Sprite: {sprite_width}x{sprite_height}')
+        available_width = available_canvas_width(screen_width=screen_width)
         LOG.debug(f'Available height: {available_height}')
         LOG.debug(f'Height constraint: {available_height // sprite_height}')
-        LOG.debug(f'Width constraint: {(screen_width * 1 // 2) // sprite_width}')
+        LOG.debug(
+            f'Width constraint: {available_canvas_width(screen_width=screen_width) // sprite_width}'
+        )
         LOG.debug(f'320x320 constraint: {320 // max(sprite_width, sprite_height)}')
 
         # For large sprites (128x128), ensure we get at least 2x2 pixel size
         if sprite_width >= LARGE_SPRITE_DIMENSION and sprite_height >= LARGE_SPRITE_DIMENSION:
-            pixel_size = MIN_PIXEL_DISPLAY_SIZE  # Force 2x2 pixel size for 128x128
+            # Force 2x2 pixel size for 128x128, unless even that overflows the area (a size the
+            # New rule still accepts, as 350x350 on an 800x600 window): then what fits, 1
+            pixel_size = min(
+                MIN_PIXEL_DISPLAY_SIZE,
+                available_height // sprite_height,
+                available_width // sprite_width,
+            )
             LOG.debug('*** FORCING 2x2 pixel size for 128x128 sprite ***')
         else:
             pixel_size = min(

@@ -1,0 +1,241 @@
+"""The running editor's own checks: posted input is delivered, and the frame leaves no watcher.
+
+``RunningEditor.run_frame`` (running_editor_support.py) fails a frame whose posted input the
+engine did not deliver, but for the release of a wheel notch the editor pressed and the discards
+a caller declares. These tests hold that check to its contract: the matching of posted events to
+delivered ones (``undelivered_events``), what it accepts and refuses on the real editor, and that
+the watchers it sets on the engine are gone after every frame.
+"""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+import pygame
+import pytest
+from src.apps.bitmappy.tests.running_editor_support import (
+    ExpectedDiscards,
+    RunningEditor,
+    UndeliveredInputError,
+    running_editor_with_posted_input,
+    undelivered_events,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Generator
+
+# The engine entries run_frame watches for a frame: never left on the engine afterwards
+WATCHED_ENGINE_ENTRIES = ('process_events', 'deliver_pygame_event')
+# A wheel notch's button (4 is the wheel turned up)
+WHEEL_UP_BUTTON = 4
+
+
+def key_event(event_type: int, key: int) -> pygame.event.Event:
+    """Return a key event of the type for the key, with no modifiers.
+
+    Returns:
+        pygame.event.Event: The event.
+
+    """
+    return pygame.event.Event(event_type, key=key, mod=0, unicode='', scancode=0)
+
+
+class TestUndeliveredEvents:
+    """``undelivered_events`` matches each posted event to a later delivered one, in order."""
+
+    def test_every_event_delivered_in_order_leaves_none(self):
+        """Posted A then B, delivered A then B: nothing is undelivered."""
+        first = key_event(pygame.KEYDOWN, pygame.K_a)
+        second = key_event(pygame.KEYUP, pygame.K_a)
+
+        assert undelivered_events(posted=[first, second], delivered=[first, second]) == []
+
+    def test_a_delivery_matches_only_after_the_last_match(self):
+        """Posted A then B, delivered B then A: B matches after A's match, so B is undelivered."""
+        first = key_event(pygame.KEYDOWN, pygame.K_a)
+        second = key_event(pygame.KEYDOWN, pygame.K_b)
+
+        assert undelivered_events(posted=[first, second], delivered=[second, first]) == [second]
+
+    def test_fields_pygame_adds_on_the_way_still_match(self):
+        """A delivered event with every posted field and more (a window id) matches."""
+        posted = key_event(pygame.KEYDOWN, pygame.K_a)
+        delivered = pygame.event.Event(pygame.KEYDOWN, {**posted.dict, 'window': None})
+
+        assert undelivered_events(posted=[posted], delivered=[delivered]) == []
+
+    def test_a_posted_field_that_differs_does_not_match(self):
+        """The same type with a different key is another event."""
+        posted = key_event(pygame.KEYDOWN, pygame.K_a)
+        delivered = key_event(pygame.KEYDOWN, pygame.K_b)
+
+        assert undelivered_events(posted=[posted], delivered=[delivered]) == [posted]
+
+    def test_each_delivery_matches_one_post(self):
+        """Two identical posts and one delivery: the second post is undelivered."""
+        press = key_event(pygame.KEYDOWN, pygame.K_a)
+        again = key_event(pygame.KEYDOWN, pygame.K_a)
+
+        assert undelivered_events(posted=[press, again], delivered=[press]) == [again]
+
+    def test_two_identical_posts_both_delivered_leave_none(self):
+        """Two identical posts and two deliveries match one to one."""
+        press = key_event(pygame.KEYDOWN, pygame.K_a)
+
+        assert undelivered_events(posted=[press, press], delivered=[press, press]) == []
+
+    def test_the_engines_own_events_match_nothing(self):
+        """Delivered events no one posted (the engine's own) are passed over, not counted."""
+        press = key_event(pygame.KEYDOWN, pygame.K_a)
+        engine_own = pygame.event.Event(pygame.USEREVENT, goal=True)
+
+        assert undelivered_events(posted=[press], delivered=[engine_own, press, engine_own]) == []
+        assert undelivered_events(posted=[], delivered=[engine_own]) == []
+
+
+def test_a_declared_discard_needs_a_reason():
+    """An expected discard with an empty reason is refused."""
+    with pytest.raises(ValueError, match='at least 1 character'):
+        ExpectedDiscards(events=(), reason='')
+
+
+@pytest.fixture
+def editor() -> Generator[RunningEditor]:
+    """The running editor, its snapshots following the posted input, settled.
+
+    Yields:
+        RunningEditor: The editor.
+
+    """
+    with running_editor_with_posted_input(RunningEditor) as running:
+        running.settle()
+        yield running
+
+
+def discarding(
+    *, matches: Callable[[pygame.event.Event], bool]
+) -> Callable[[pygame.event.Event], bool]:
+    """Return a frame discard rule that discards what ``matches`` says (an injected rule).
+
+    Returns:
+        The rule, as the scene manager's ``_drops_outside_transition`` answers.
+
+    """
+    return matches
+
+
+@pytest.mark.draws_frames
+class TestTheDeliveryCheck:
+    """``run_frame`` fails a frame whose posted input was discarded, but for the accepted ones."""
+
+    def test_delivered_input_passes(self, editor):
+        """A key pressed and released in one frame is delivered: the frame passes."""
+        editor.press_key(pygame.K_a)
+
+    def test_an_undeclared_discard_fails(self, editor, mocker):
+        """A press the frame's rules discard, with no declaration, fails the frame."""
+        mocker.patch.object(
+            editor.manager,
+            '_drops_outside_transition',
+            side_effect=discarding(matches=lambda event: event.type == pygame.KEYDOWN),
+        )
+
+        with pytest.raises(UndeliveredInputError, match='no discard was declared'):
+            editor.run_frame(key_event(pygame.KEYDOWN, pygame.K_a))
+
+    def test_a_declared_discard_passes(self, editor, mocker):
+        """The same discard, declared with its reason, passes."""
+        press = key_event(pygame.KEYDOWN, pygame.K_a)
+        mocker.patch.object(
+            editor.manager,
+            '_drops_outside_transition',
+            side_effect=discarding(matches=lambda event: event.type == pygame.KEYDOWN),
+        )
+
+        editor.run_frame(
+            press,
+            expected_discards=ExpectedDiscards(events=(press,), reason='the injected rule'),
+        )
+
+    def test_a_declared_discard_that_is_delivered_fails(self, editor):
+        """A declaration the frame does not bear out (the press was delivered) fails."""
+        press = key_event(pygame.KEYDOWN, pygame.K_a)
+
+        with pytest.raises(UndeliveredInputError, match='declared as discarded, but delivered'):
+            editor.run_frame(
+                press,
+                expected_discards=ExpectedDiscards(events=(press,), reason='a stale declaration'),
+            )
+
+    def test_the_release_of_a_wheel_notch_the_editor_pressed_passes(self, editor, mocker):
+        """A wheel release the engine's own rule discards, its press posted, is accepted unsaid.
+
+        The editor takes no notch as a click (``WHEEL_NOTCHES_ARE_CLICKS``), so no scene owns the
+        press, and the engine drops its release (``HeldPresses``): no rule is patched.
+        """
+        position = editor.mouse_position
+        editor.run_frame(
+            pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=position, button=WHEEL_UP_BUTTON)
+        )
+        frame_rule = mocker.spy(editor.manager, '_drops_outside_transition')
+
+        editor.run_frame(
+            pygame.event.Event(pygame.MOUSEBUTTONUP, pos=position, button=WHEEL_UP_BUTTON)
+        )
+
+        # Precondition: the engine's rule did discard the release
+        assert [
+            (call.args[0].dict.get('button'), answer)
+            for call, answer in zip(
+                frame_rule.call_args_list, frame_rule.spy_return_list, strict=True
+            )
+            if call.args[0].type == pygame.MOUSEBUTTONUP
+        ] == [(WHEEL_UP_BUTTON, True)]
+
+    def test_a_wheel_release_with_no_press_posted_fails(self, editor, mocker):
+        """A discarded wheel release whose press the editor never posted is not accepted."""
+        mocker.patch.object(
+            editor.manager,
+            '_drops_outside_transition',
+            side_effect=discarding(matches=lambda event: event.type == pygame.MOUSEBUTTONUP),
+        )
+
+        with pytest.raises(UndeliveredInputError, match='no discard was declared'):
+            editor.run_frame(
+                pygame.event.Event(
+                    pygame.MOUSEBUTTONUP, pos=editor.mouse_position, button=WHEEL_UP_BUTTON
+                )
+            )
+
+
+@pytest.mark.draws_frames
+class TestTheWatchersAreTakenOff:
+    """The frame's watchers on the engine are gone after it, so the class's methods are back."""
+
+    def test_none_is_left_after_a_frame(self, editor):
+        """After a frame, the engine holds no watcher of its own."""
+        engine = editor.manager.game_engine
+
+        editor.press_key(pygame.K_a)
+
+        assert not set(WATCHED_ENGINE_ENTRIES) & set(vars(engine))
+
+    def test_none_is_left_after_a_frame_that_raised(self, editor, mocker):
+        """After a frame that raised, the engine holds no watcher of its own."""
+        engine = editor.manager.game_engine
+        mocker.patch.object(editor.manager, 'run_frame', side_effect=RuntimeError('the frame'))
+
+        with pytest.raises(RuntimeError, match='the frame'):
+            editor.run_frame()
+
+        assert not set(WATCHED_ENGINE_ENTRIES) & set(vars(engine))
+
+    def test_a_spy_on_the_class_sees_later_frames(self, editor, mocker):
+        """A spy set on the engine's class after a frame sees the next frame's delivery."""
+        editor.press_key(pygame.K_a)
+        engine = editor.manager.game_engine
+        deliveries = mocker.spy(type(engine), 'deliver_pygame_event')
+
+        editor.press_key(pygame.K_a)
+
+        assert deliveries.call_count >= 2

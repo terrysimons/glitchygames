@@ -83,6 +83,12 @@ _EXAMPLES_PREFIX_HINT = "The 'examples:' prefix was removed: type the sprite's p
 # on every platform that refuses (macOS refuses any ':', Windows one outside the drive letter)
 REFUSED_FILE_NAME_PROMPT = "':' isn't allowed in this name"
 
+# The Save dialog's question when a file of the name is there already. See the bug record
+# bugs/2026-12-17-save-replaces-a-file-without-asking.md
+REPLACE_QUESTION_MESSAGE = 'A file of that name is there already.'
+REPLACE_CHOICE_LABEL = 'Replace'
+KEEP_CHOICE_LABEL = 'Cancel'
+
 
 def _is_letter_drive(drive: str) -> bool:
     r"""Say whether a PureWindowsPath drive is a drive letter and nothing else.
@@ -577,14 +583,71 @@ class SaveDialogScene(InputConfirmationDialogScene):
         # The name is used as given, apart from surrounding whitespace
         save_path = _get_save_path(filename)
         LOG.info('Processed save path: %s', save_path)
-        if self.on_save is None:
+        on_save = self.on_save
+        if on_save is None:
             self.dismiss()
             return
+        # A file there already is replaced only once the player says so; it used to be replaced
+        # without a word (bugs/2026-12-17-save-replaces-a-file-without-asking.md). Where the
+        # game's files are not the player's (a browser), the file here is the page's own copy and
+        # the player gets a download, which replaces nothing of theirs: nothing to ask
+        if installed_user_files() is None and save_path.is_file():
+            self.log.info('Asking before replacing %s', save_path)
+            self.next_scene = self._replace_question(on_save=on_save, save_path=save_path)
+            return
+        self._save(on_save=on_save, save_path=save_path)
+        self.dismiss()
+
+    def _replace_question(
+        self: Self, *, on_save: Callable[[str], None], save_path: Path
+    ) -> ConfirmationDialogScene:
+        """Build the question asked before replacing a file: Replace, or Cancel (focused, Esc).
+
+        Cancel comes back to this dialog, the name kept, to type another; Replace saves and goes
+        back to the scene the dialog was shown over, as a save that needed no question does.
+
+        Args:
+            on_save: The dialog's ``on_save``, to write the file.
+            save_path: The file there already.
+
+        Returns:
+            ConfirmationDialogScene: The question, shown over this dialog.
+
+        """
+
+        def replace() -> Scene:
+            self._save(on_save=on_save, save_path=save_path)
+            self.dismiss()
+            return self.previous_scene
+
+        question = ConfirmationDialogScene(
+            previous_scene=self,
+            title=f'Replace {save_path.name}?',
+            message=REPLACE_QUESTION_MESSAGE,
+            choices=[
+                ConfirmationChoice(label=REPLACE_CHOICE_LABEL, on_choose=replace),
+                ConfirmationChoice(label=KEEP_CHOICE_LABEL, on_choose=lambda: None),
+            ],
+            default_choice=1,
+            cancel_choice=1,
+            options=self.options,
+        )
+        question.background = self.background
+        return question
+
+    def _save(self: Self, *, on_save: Callable[[str], None], save_path: Path) -> None:
+        """Save through ``on_save``, hand the file over, and report how it went.
+
+        Args:
+            on_save: The dialog's ``on_save``, to write the file.
+            save_path: The file to write.
+
+        """
         # on_save raises a failed save for this dialog to report through on_error: Bitmappy shows
         # it, keeps the drawing and goes on (it used to reach the engine's crash boundary and end
         # the editor, BUGS.md #217)
         try:
-            self.on_save(str(save_path))
+            on_save(str(save_path))
             # Where the game's files are not the player's (a browser), the saved file is handed
             # to the player (a download). A hand-over that fails raises OSError and is shown like
             # a failed save, not left to the engine's crash boundary (review M-1 of
@@ -598,7 +661,6 @@ class SaveDialogScene(InputConfirmationDialogScene):
         else:
             if self.on_saved is not None:
                 self.on_saved()
-        self.dismiss()
 
     def _report_failed_save(self: Self, *, message: str) -> None:
         """Tell the owner why the save failed, to show the player; with no owner, log an error.
@@ -965,6 +1027,7 @@ class ConfirmationDialogPanel(BitmappySprite):
         labels: Sequence[str],
         center: tuple[int, int],
         groups: pygame.sprite.LayeredDirty[Any],
+        on_button_clicked: Callable[[int], None] | None = None,
     ) -> None:
         """Lay out and draw the panel.
 
@@ -974,8 +1037,13 @@ class ConfirmationDialogPanel(BitmappySprite):
             labels: The buttons' labels, left to right.
             center: The screen position the panel is centered on.
             groups: The sprite group to join.
+            on_button_clicked: Called with a button's index when a left click began and ended
+                on that button, or None for no one to tell.
 
         """
+        self.on_button_clicked = on_button_clicked
+        # The button the left press that is down landed on, or None (off every button)
+        self.button_pressed: int | None = None
         self.title_surface = render_label(
             font=relative_font(size=CONFIRMATION_TITLE_FONT_SIZE),
             text=title,
@@ -1049,6 +1117,28 @@ class ConfirmationDialogPanel(BitmappySprite):
                 return index
         return None
 
+    @override
+    def on_left_mouse_button_down_event(self: Self, event: MouseButtonEvent) -> None:
+        """Note the button the press landed on (the scene hands the panel the press under it)."""
+        self.button_pressed = self.button_at(position=event.pos)
+
+    @override
+    def on_left_mouse_button_up_event(self: Self, event: MouseButtonEvent) -> None:
+        """Click the button this release landed on, if the press landed on it too.
+
+        The scene hands the panel this release because it got the press (pointer capture,
+        ``Scene.hand_press_to_sprites``), wherever the pointer is now. A press on one button
+        let go of over another, or off every button, chooses neither.
+        """
+        pressed = self.button_pressed
+        self.button_pressed = None
+        if (
+            pressed is not None
+            and pressed == self.button_at(position=event.pos)
+            and self.on_button_clicked is not None
+        ):
+            self.on_button_clicked(pressed)
+
     def focus(self: Self, *, index: int) -> None:
         """Focus a button and draw the change."""
         self.focused_index = index
@@ -1095,7 +1185,8 @@ class ConfirmationDialogScene(BuiltInScene):
     - Keyboard: Left and Right (or Tab) move the focus round the row, Enter or Space chooses the
       focused button, Esc chooses the cancel button. No key release quits from here.
     - Controller: D-pad Left and Right move the focus, A chooses it, B cancels.
-    - Mouse: a left click released on a button chooses it.
+    - Mouse: a left click pressed and released on the same button chooses it (the panel is
+      handed the press under it, so its release follows it: ``Scene.hand_press_to_sprites``).
 
     Choosing runs the choice's ``on_choose`` and goes to the scene it returns, or back to the
     scene below when it returns None. A quit request (a window close) is passed on to the scene
@@ -1156,6 +1247,7 @@ class ConfirmationDialogScene(BuiltInScene):
             labels=[choice.label for choice in self.choices],
             center=(self.screen_width // 2, self.screen_height // 2),
             groups=self.all_sprites,
+            on_button_clicked=lambda index: self.choose(index=index),
         )
         self.panel.focus(index=default_choice)
 
@@ -1223,10 +1315,3 @@ class ConfirmationDialogScene(BuiltInScene):
             self.choose(index=self.focused_choice)
         elif event.button == pygame.CONTROLLER_BUTTON_B:
             self.choose(index=self.cancel_choice)
-
-    @override
-    def on_left_mouse_button_up_event(self: Self, event: MouseButtonEvent) -> None:
-        """Choose the button the click was released on, if any."""
-        index = self.panel.button_at(position=event.pos)
-        if index is not None:
-            self.choose(index=index)

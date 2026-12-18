@@ -3364,6 +3364,7 @@ stateDiagram-v2
         state "DeleteFrameDialogScene" as DeleteFrameDialogScene
         state "DeleteAnimationDialogScene" as DeleteAnimationDialogScene
         state "ConfirmationDialogScene (the quit prompt)" as ConfirmationDialogScene
+        state "ConfirmationDialogScene (Replace the file?)" as ReplaceQuestion
     }
 
     [*] --> BitmapEditorScene : GameEngine.start()
@@ -3376,6 +3377,9 @@ stateDiagram-v2
 
     LoadDialogScene --> BitmapEditorScene : User confirms or cancels
     SaveDialogScene --> BitmapEditorScene : User confirms or cancels
+    SaveDialogScene --> ReplaceQuestion : User confirms a name a file has already
+    ReplaceQuestion --> SaveDialogScene : Cancel (focused; Esc, controller B), nothing written
+    ReplaceQuestion --> BitmapEditorScene : Replace, the file saved over
     NewCanvasDialogScene --> BitmapEditorScene : User confirms or cancels
     DeleteFrameDialogScene --> BitmapEditorScene : User confirms or cancels
     DeleteAnimationDialogScene --> BitmapEditorScene : User confirms or cancels

@@ -1,8 +1,7 @@
 """Frame operations for the Bitmappy editor.
 
-Handles frame copy/paste, canvas panning, pixel change submission,
-and single-click timer logic. Extracted from BitmapEditorScene to reduce
-class complexity.
+Handles frame copy/paste, canvas panning and pixel change submission. Extracted from
+BitmapEditorScene to reduce class complexity.
 """
 
 from __future__ import annotations
@@ -10,11 +9,6 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any
 
-from glitchygames import clock
-
-from .constants import (
-    PIXEL_CHANGE_DEBOUNCE_SECONDS,
-)
 from .history.commands import CanvasPanCommand, FramePasteCommand
 
 if TYPE_CHECKING:
@@ -30,8 +24,7 @@ FRAME_OPERATIONS_LOG.addHandler(logging.NullHandler())
 class FrameOperationManager:
     """Manages frame operations for the Bitmappy editor.
 
-    Handles frame copy/paste, canvas panning, pixel change
-    submission, and single-click debounce timing. Operates on editor
+    Handles frame copy/paste, canvas panning and pixel change submission. Operates on editor
     state via the editor reference passed at construction time.
     """
 
@@ -210,39 +203,56 @@ class FrameOperationManager:
     # ──────────────────────────────────────────────────────────────────────
 
     def submit_pixel_changes_if_ready(self) -> None:
-        """Submit collected pixel changes if they're ready (single click or drag ended)."""
+        """Submit the collected pixel changes as one undo step: the stroke has ended.
+
+        Called as a stroke ends (``AnimatedCanvasSprite.end_stroke``: the left release, a change
+        of the frame shown, the focus lost, the editor left), so one press to its release is one
+        step, however long it is held. The step goes on the frame shown, which is the stroke's
+        own: a change of the frame shown ends the stroke first. A timer once also submitted a
+        lone pending pixel 0.1 s after the press, with the button still down, which split every
+        stroke longer than that in two
+        (bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md).
+        """
+        # The changes are the canvas frame's own: every canvas shows an animation and frame
+        canvas = self.editor.canvas
+        self.submit_pixel_changes_for_frame(
+            animation=canvas.current_animation, frame=canvas.current_frame
+        )
+
+    def submit_pixel_changes_for_frame(self, *, animation: str, frame: int) -> None:
+        """Submit the collected pixel changes as one undo step on the given frame.
+
+        ``submit_pixel_changes_if_ready`` submits them on the frame shown. The canvas calls this
+        one for a stroke whose frame is no longer shown (``AnimatedCanvasSprite.end_stroke``),
+        with the place its frame is at now.
+
+        Args:
+            animation: The animation of the frame the changes were painted on.
+            frame: The frame's index in it now.
+
+        """
         # Convert dict to list format for submission (dict is used for efficient O(1) deduplication
         # during drag)
         # The dict is the only collection: every painter (canvas_interfaces, the canvas's drag)
         # fills it. The editor builds it empty before anything paints, so it is read plainly
-        pixel_changes_list = list(self.editor.current_pixel_changes_dict.values())
+        # A pixel the stroke left its first color (a drag over pixels already the brush's color)
+        # is no change: a stroke that changed nothing is no undo step
+        pixel_changes_list = [
+            change
+            for change in self.editor.current_pixel_changes_dict.values()
+            if change[2] != change[3]
+        ]
         self.editor.current_pixel_changes_dict.clear()
 
         if pixel_changes_list:
-            # The changes are the canvas frame's own: every canvas shows an animation and frame
-            canvas = self.editor.canvas
             self.editor.canvas_operation_tracker.add_frame_pixel_changes(
-                canvas.current_animation,
-                canvas.current_frame,
+                animation,
+                frame,
                 pixel_changes_list,
             )
             self.log.debug(
                 'Submitted %s pixel changes for frame %s[%s] undo/redo tracking',
                 len(pixel_changes_list),
-                canvas.current_animation,
-                canvas.current_frame,
+                animation,
+                frame,
             )
-
-    def check_single_click_timer(self) -> None:
-        """Check if we should submit a single click based on timer."""
-        pixel_count = len(self.editor.current_pixel_changes_dict)
-
-        # When the first pixel changed (frame clock), or None; compared with 'is not None'
-        # because the frame clock reads 0.0 until the first frame closes
-        pixel_change_timer = self.editor.pixel_change_timer
-        if pixel_count == 1 and pixel_change_timer is not None:  # Only for single pixels
-            current_time = clock.frame_clock_seconds()
-            # If more than 0.1 seconds have passed since the first pixel change, submit it
-            if current_time - pixel_change_timer > PIXEL_CHANGE_DEBOUNCE_SECONDS:
-                self.submit_pixel_changes_if_ready()
-                self.editor.pixel_change_timer = None

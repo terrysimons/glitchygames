@@ -37,7 +37,9 @@ on first use); a stream only the capture holds is made in its captured state.
 The engine's streams: ``'shake'`` (glitchygames/effects/shake.py), ``'ball.serve'``
 (glitchygames/game_objects/ball.py), ``'audio.controller_noise'``
 (glitchygames/audio/controller_audio.py), and the numpy streams ``'audio.live'`` and
-``'audio.synth'`` (glitchygames/audio/live.py, synth.py). A game names its own streams with its
+``'audio.synth'`` (glitchygames/audio/live.py, synth.py). The random stream
+``'ai.sprite_request'`` draws the seed of each AI sprite request (glitchygames/ai/request_log.py).
+A game names its own streams with its
 package as the prefix (``'<game>.spawn'``), so no two games' streams share a name.
 ``glitchygames/audio/effects.py`` seeds its noise with the constant ``RECIPE_NOISE_SEED`` so an
 effect sounds the same every time; that is deterministic and needs no stream.

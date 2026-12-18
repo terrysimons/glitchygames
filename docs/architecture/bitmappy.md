@@ -28,7 +28,12 @@ numpy, pydantic, pygame-ce and tenacity (`src/apps/bitmappy/pyproject.toml`).
 - **Its other resources** (the window icon and `bitmappy.cfg`) are beside them, in
   `src/apps/bitmappy/src/bitmappy/resources/`.
 - **Its tests** are in `src/apps/bitmappy/tests/`, with no `__init__.py`. Every test module is
-  named `test_bitmappy*.py`; `conftest.py` and the helper `film_strip_support.py` sit beside them.
+  named `test_bitmappy*.py`; `conftest.py` and the helpers (`film_strip_support.py`,
+  `running_editor_support.py`) sit beside them. Input tests run the real editor in the engine's
+  frame harness (`running_editor_support.py`), each event posted with
+  `recording.post_input_event` and delivered by the engine's own frame, never posted straight to
+  pygame or handed to a handler (`.claude/rules/testing.md`, "Input goes through the engine's
+  proxy").
 - **Its AI** follows Lucid Circuit's feature flag (`--no-lucid-circuit`, off in a browser), and
   stays off with `--headless`, in a replay (a tile's, and in-game playback, included) and with no
   engine to ask: `ai_off_reason` (`src/apps/bitmappy/src/bitmappy/ai_manager.py`), through the
@@ -48,6 +53,16 @@ numpy, pydantic, pygame-ce and tenacity (`src/apps/bitmappy/pyproject.toml`).
   | Windows (`win32`, `cygwin`) | Allowed only in a letter-drive designator (`C:\a.toml`, `C:/a.toml`, `C:a.toml`, `\\?\C:\a.toml`, `\\.\C:\a.toml`); anywhere else, including inside a UNC server or share name, it is refused: NTFS would read it as an alternate data stream, so `examples:foo.toml` would leave an empty file called `examples` |
   | macOS (`darwin`) | Refused everywhere: Finder shows `:` as `/` (a Classic Mac OS leftover) |
   | Linux and others | Allowed |
+
+- **Save over a file that is there already asks first** (`SaveDialogScene`, through the editor's
+  confirmation dialog, `ConfirmationDialogScene`, the one the quit prompt uses): "Replace
+  `<name>`?" with **Replace** and **Cancel**, the focus on Cancel, so an Enter pressed by habit
+  keeps the file. Cancel (Esc, controller B) writes nothing and goes back to the Save dialog with
+  the name kept; Replace saves, then goes back to the drawing, as a save that needed no question
+  does (from the quit prompt's Save..., the run then ends). In a browser it asks nothing: Save
+  writes the page's own copy and hands the player a download, which replaces nothing of theirs.
+  It used to replace the file without a word
+  (bugs/2026-12-17-save-replaces-a-file-without-asking.md).
   | Browser (`emscripten`) | Allowed (Save is a download; the browser sanitizes the name) |
 
   Load is unchanged (a missing name is reported as "File not found").
@@ -132,6 +147,46 @@ AI request at a time from a queue. It ends in one of two ways:
   does is call `glitchygames.process.end_with_the_parent()`, whose daemon thread waits for the editor
   to end and then ends the worker at once, whatever it is doing. An editor that is only suspended
   keeps its worker.
+
+### AI requests: seeds and failure logs
+
+Every AI sprite request has a seed, and every failed attempt logs what it asked and what came back
+(`src/glitchygames/ai/request_log.py`, shared by `AIManager` and the sprite generation service).
+
+- **Seeds.** A request's first seed is drawn from the named random stream `ai.sprite_request`
+  (`draw_request_seed()`), so `--random-seed N` repeats the seeds a run sends. Each retry has its
+  own seed, `retry_seed(first_seed=..., attempt=...)`, a hash of the first seed and the attempt
+  number, never a new draw: one first seed fixes the whole chain. Every attempt sends its seed as
+  `seed` in the chat request (`AIRequest.seed`, `LocalAIClient.create(seed=...)`); the AI service
+  accepts `seed` (0 up to 2**32 - 2: 0xFFFFFFFF is llama.cpp's `LLAMA_DEFAULT_SEED`, "use a
+  random seed") and forwards it to the model server with `max_tokens`, `temperature`, `top_p`
+  and `response_format`.
+- **Failure logs.** A reply that fails validation, an error or apology reply, and a reply whose
+  pixel rows need repair, and a reply that passes validation but is refused by the loader
+  (`AI sprite load failed: <error>`) or by the canvas (`AI sprite refused by the canvas`), each
+  log one warning, which a player sees at the default level, through
+  `log_failed_attempt`. Its first line is the failure (`AI response validation failed: <reason>`),
+  then `attempt: N of M`, `seed:`, `parameters:` (the model and output limit), `request:` (every
+  message sent, whole) and `reply:` (the whole reply). When the retries run out, the error line
+  `Max retries (2) reached, ...` adds the request's first seed. An answer with no content (the
+  worker's error, an empty reply, a failed call) logs the same record with `reply:` `(none)`, from
+  the manager and, per failed call, from the worker (`AI API call failed: ...`: its headline, seed
+  and parameters only, its attempt `unknown`, as the editor's record carries the whole request;
+  the worker's logger writes to the worker's own stderr, not into the game's logging). A reply for
+  a request no longer pending logs `(not recorded)` for the request, `seed: None` and
+  `attempt: unknown`. The parameters logged are the ones the worker sends
+  (`ai_worker.ai_call_parameters`). The sprite generation service (the API and console path) logs
+  its failures the same way, one attempt of one.
+- **Does the model repeat an answer for one seed?** Not verified: no real model could be run
+  here. The chat endpoint is OpenAI-compatible; OpenAI documents `seed` as "a best effort to sample
+  deterministically" with determinism "not guaranteed"
+  (<https://developers.openai.com/api/reference/resources/chat>). The llama.cpp server documents
+  `seed` as "Set the random number generator (RNG) seed. Default: -1, which is a random seed" for
+  `/completion`
+  (<https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md>), and says that with
+  `cache_prompt` "the logits are not guaranteed to be bit-for-bit identical for different batch
+  sizes", which "can cause nondeterministic results". So a seed makes sampling repeatable, but
+  an identical answer is not guaranteed.
 
 ## Class Hierarchy
 
@@ -491,7 +546,7 @@ fader) asks with `AnimatedCanvasSprite.request_redraw`, which marks it and notes
 is repainted once that frame, however many changes asked, by `AnimatedCanvasSprite.force_redraw`
 (which repaints and marks it, so every repaint reaches the screen). A request made before the
 canvas updates (from an event) is repainted by the canvas's own `update()`; one made after it (the
-editor's late steps: controller moves, the click timer, AI responses) by the editor's last step
+editor's late steps: controller moves and AI responses) by the editor's last step
 of the frame, `AnimatedCanvasSprite.repaint_if_requested`, so it still shows in its own frame. Only
 the canvas's first picture, in its constructor, is painted at once. An idle frame redraws nothing,
 and mouse
@@ -597,6 +652,19 @@ all. Undoing a frame selection moves the whole selection (canvas, editor and fil
 `FilmStripCoordinator.select_frame_without_an_undo_step`
 (bugs/2026-11-26-adding-an-animation-took-two-undos.md).
 
+A stroke is one undo step however long it lasts: what one left press paints, up to its release,
+is submitted at the release and never before, whether a click, a drag or a Ctrl-click fill and the
+drag after it. No timer or frame count ends a step; a controller's stroke is likewise A's press to
+its release. The step is on the frame the stroke painted, noted at its press (the frame itself,
+not its place). A stroke also ends, as its own step, when the frame shown changes while it is held
+(a drag going on then paints the new frame as a stroke of its own), before an undo or redo, when
+the window loses the focus and when the editor is left, as no release comes then; one path does
+all of it, `AnimatedCanvasSprite.end_stroke`. A stroke whose frame is no longer shown at its end
+(a frame writer that did not end it first) is still recorded on its own frame, with a warning,
+or dropped with one when its frame has left the sprite. A stroke
+that changes nothing is no step
+(bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md).
+
 A frame's own undo history (its paints, pans and pastes) belongs to the frame, not to its place:
 `UndoRedoManager.follow_frames` reads an animation and index as the frame object there now, the
 pan and paste commands act on their frame wherever it is, and undoing a frame delete puts the same
@@ -656,11 +724,23 @@ flowchart TD
     subgraph DragDrop["Drag and Drop (FileIOManager)"]
         DROP_FILE["Dropped file"] --> WHERE{"Where?"}
         WHERE -->|"Film strip: image file"| FS_DROP["FilmStripSprite.on_drop_file_event()\non a frame: replace it\nelsewhere: insert a new frame"]
-        WHERE -->|"Canvas: .toml"| CLOAD
-        WHERE -->|"Canvas: .png"| CONVERT["convert_png_to_bitmappy()\nPNG -> TOML"]
-        CONVERT --> CLOAD
+        WHERE -->|"Canvas: .toml or .png"| CLOAD
+    end
+
+    subgraph Picture["A picture (.png), however it arrives"]
+        PNG_IN["Canvas drop, Load dialog,\nbrowser picker, --file"] --> CLOAD_PNG["AnimatedCanvasSprite._load_sprite_from_file()"]
+        CLOAD_PNG --> CONVERT["FileIOManager.converted_picture()\nPNG -> TOML text, in memory"]
+        CONVERT --> TEXT["AnimatedSprite().load_text()\nnamed by the picture"]
     end
 ```
+
+A picture is converted in memory (`FileIOManager.converted_picture` gives the sprite file's text)
+and loaded from that text: no file is written anywhere, beside the picture or in a temporary
+folder, so a sprite of the same name beside it is never replaced. The sprite opens with no file name, as after File > New: quitting without a change
+asks nothing (the picture is still where it was), and Save asks for a name, its box empty. A
+picture dropped on a film strip frame is read straight into that frame and writes no file at all.
+The conversion used to be written beside the picture as `<name>.toml`
+(bugs/2026-12-17-opening-a-picture-overwrites-the-sprite-beside-it.md).
 
 ## Multi-Controller System
 

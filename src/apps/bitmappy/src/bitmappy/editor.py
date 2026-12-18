@@ -36,6 +36,7 @@ from glitchygames.user_files import installed_user_files
 
 from .ai_manager import AIManager, shut_down_running_ai_workers
 from .animated_canvas import AnimatedCanvasSprite  # ruff: ignore[typing-only-first-party-import] - re-exported for test imports
+from .canvas_fit import pixel_size_that_fits, too_large_message
 from .constants import (
     LOG,
     SPRITE_FILE_EXTENSIONS,
@@ -113,7 +114,6 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
     canvas_operation_tracker: CanvasOperationTracker
     film_strip_operation_tracker: FilmStripOperationTracker
     controller_position_operation_tracker: ControllerPositionOperationTracker
-    pixel_change_timer: float | None
     applying_undo_redo: bool
     # See selection_not_recorded
     selection_recording_paused: bool
@@ -385,11 +385,11 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         else:
             self.log.info('Parsed dimensions: %sx%s', width, height)
 
-            available_height = self.screen_height - 80 - 24
-            new_pixel_size = min(
-                available_height // height,
-                (self.screen_width * 1 // 2) // width,
-                350 // width,
+            new_pixel_size = pixel_size_that_fits(
+                sprite_width=width,
+                sprite_height=height,
+                screen_width=self.screen_width,
+                screen_height=self.screen_height,
             )
             self.log.info('Calculated new pixel size: %s', new_pixel_size)
 
@@ -400,13 +400,13 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
                 self.log.warning(
                     "Invalid dimensions '%s': too large to fit the canvas area", dimensions
                 )
-                self._show_new_canvas_message(
-                    f"Can't make a canvas of '{dimensions}': too large to fit; try a smaller"
-                    ' size, e.g. 32x32'
-                )
+                self._show_new_canvas_message(too_large_message(size=dimensions))
                 self.dirty = 1
                 return
 
+            # A stroke of the previous sprite is dropped before the new one is shown, as a load
+            # drops it (AnimatedCanvasSprite._load_file_into_canvas)
+            self.canvas.forget_stroke()
             self._reset_canvas_for_new_file(width, height, new_pixel_size)
             self._create_fresh_animated_sprite(width, height, new_pixel_size)
             self.film_strip_coordinator.clear_film_strips_for_new_canvas()
@@ -813,7 +813,9 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         lands, the AI box included.
         """
         if event.button == MOUSE_BUTTON_LEFT:
-            # Submit collected pixel changes for undo/redo tracking
+            # Submit collected pixel changes for undo/redo tracking (the canvas's release has
+            # ended its stroke already, AnimatedCanvasSprite.end_stroke: this submits anything
+            # else left pending)
             self._frame_operations.submit_pixel_changes_if_ready()
 
             # Release every slider at the left release, wherever it is, so none sticks
@@ -972,9 +974,6 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         # Update continuous canvas movements
         self.controller_handler.update_continuous_movements()
 
-        # Check for single click timer
-        self._frame_operations.check_single_click_timer()
-
         # Check for AI responses
         self._ai_integration.check_responses()
 
@@ -1025,6 +1024,8 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         """Clean up resources."""
         self.log.info('Starting cleanup...')
         self.canvas.end_hover()
+        # Left with a stroke held: the transition drops its release, so it ends here
+        self.canvas.end_stroke()
         # A focused debug text box holds SDL's key repeat and text input
         self.debug_text.deactivate()
 
@@ -1054,7 +1055,12 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
 
     @override
     def on_window_focus_lost_event(self, event: events.WindowEvent) -> None:
-        """Show transparency as the checkerboard again: a key held now never sends its key-up."""
+        """End the stroke, and show transparency as the checkerboard again.
+
+        A button or key held as the focus goes never sends its release, so the stroke in progress
+        ends here, as its own undo step, and M's magenta view goes back.
+        """
+        self.canvas.end_stroke()
         self.show_transparency_as_magenta(magenta=False)
         super().on_window_focus_lost_event(event)
 
@@ -1387,7 +1393,6 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         """
         self.undo_redo_manager.clear_history()
         self.current_pixel_changes_dict.clear()
-        self.pixel_change_timer = None
         self.log.debug('Started a new undo history')
 
     def _finish_pan_gesture_in_progress(self) -> None:
@@ -1476,6 +1481,10 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         selections) are undone in the order they were done, never the canvas frame's own first.
         """
         self._finish_pan_gesture_in_progress()
+        # A stroke still held ends first too, as its own step: ended inside the undo, its paint
+        # was never recorded or went onto the frame left in its place
+        # (bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md).
+        self.canvas.end_stroke()
 
         frames_before = self._frames_of_the_canvas_animation()
         if self.undo_redo_manager.undo_latest_step():
@@ -1591,6 +1600,10 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         selections) are redone in the order they were done, never the canvas frame's own first.
         """
         self._finish_pan_gesture_in_progress()
+        # A stroke still held ends first too, as its own step: ended inside the redo, its paint
+        # was never recorded or went onto the frame left in its place
+        # (bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md).
+        self.canvas.end_stroke()
 
         frames_before = self._frames_of_the_canvas_animation()
         if self.undo_redo_manager.redo_latest_step():
@@ -1643,17 +1656,18 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         """Handle drop file event by delegating to FileIOManager."""
         self._file_io.on_drop_file_event(event)
 
-    def convert_png_to_bitmappy(self, file_path: str) -> str | None:
-        """Convert a PNG to our sprite format, through the file I/O delegate (a canvas load).
+    def converted_picture(self, file_path: str) -> str:
+        """Convert a picture to a sprite file's text in memory, through the file I/O delegate.
 
         Args:
-            file_path: The PNG to convert.
+            file_path: The picture to convert.
 
         Returns:
-            str | None: The converted sprite file's path, or None when the conversion failed.
+            str: The sprite file's text (``FileIOManager.converted_picture``, which raises
+            ValueError when the picture could not be converted).
 
         """
-        return self._file_io.convert_png_to_bitmappy(file_path)
+        return self._file_io.converted_picture(file_path)
 
     # ──────────────────────────────────────────────────────────────────────
     # Film strip delegation (methods extracted to film_strip_coordinator.py)
@@ -1705,6 +1719,10 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
     def submit_pixel_changes_if_ready(self) -> None:
         """Delegate to FrameOperationManager."""
         self._frame_operations.submit_pixel_changes_if_ready()
+
+    def submit_pixel_changes_for_frame(self, *, animation: str, frame: int) -> None:
+        """Delegate to FrameOperationManager."""
+        self._frame_operations.submit_pixel_changes_for_frame(animation=animation, frame=frame)
 
     # ──────────────────────────────────────────────────────────────────────
     # Color state methods (used by both keyboard and controller handlers)

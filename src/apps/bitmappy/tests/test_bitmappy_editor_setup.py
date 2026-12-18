@@ -193,9 +193,6 @@ class TestTheAIPromptInTheRunningEditor:
             self._assert_submitted(editor, submitted, mocker, LONG_PROMPT)
 
     @pytest.mark.draws_frames
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy.ai_integration', 'AI returned error/apology message'
-    )
     def test_a_prompt_with_an_ai_error_added_keeps_its_line(self, mocker):
         """The AI's refusal goes below the prompt; the prompt above it has no wraps."""
         submitted = mocker.spy(AIManager, 'on_text_submit_event')
@@ -223,7 +220,6 @@ class TestInitUndoRedoSystem:
         assert bitmap_editor.options['font_name'] == 'courier'
         assert bitmap_editor.undo_redo_manager.max_history == 50
         assert bitmap_editor.current_pixel_changes_dict == {}
-        assert bitmap_editor.pixel_change_timer is None
 
 
 class FakeVoiceEventManager:

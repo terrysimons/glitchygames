@@ -11,6 +11,7 @@ Covers uncovered regions including:
 """
 
 import argparse
+import contextlib
 import functools
 import hashlib
 import json
@@ -27,15 +28,20 @@ import pytest
 from src.apps.bitmappy.tests.film_strip_support import make_real_animated_sprite
 from src.apps.bitmappy.tests.real_editor_support import open_sprite
 from src.apps.bitmappy.tests.running_editor_support import (
+    IDLE_FRAMES,
     RunningEditor,
     UndoingEditor,
     running_editor_manager,
+    running_editor_with_devices,
+    running_editor_with_posted_input,
 )
 
 from bitmappy import editor as bitmappy
 from bitmappy import editor_setup as bitmappy_setup
 from bitmappy.ai_manager import AIManager
 from bitmappy.controllers.event_handler import ControllerEventHandler
+from bitmappy.controllers.manager import ControllerStatus
+from bitmappy.controllers.modes import ControllerMode
 from bitmappy.editor import BitmapEditorScene
 from bitmappy.file_io import FileIOManager
 from bitmappy.film_strip_coordinator import FilmStripCoordinator
@@ -62,6 +68,49 @@ from glitchygames.ui.dialogs import (
     DeleteFrameDialogScene,
     NewCanvasDialogScene,
 )
+from tests.input.stand_in_devices import STAND_IN_PAD
+
+# The stand-in pad's instance id; the editor gives it slot 0 when it finds it
+PAD = STAND_IN_PAD.instance_id
+
+
+@pytest.fixture
+def idle_editor():
+    """The real editor running in the engine's frame harness, settled.
+
+    Each event its tests send is posted as a player's input (``post_input_event``) and
+    delivered by the engine's own frame (``process_events``).
+
+    Yields:
+        UndoingEditor: The editor.
+
+    """
+    with running_editor_with_posted_input(UndoingEditor) as editor:
+        editor.settle()
+        yield editor
+
+
+@pytest.fixture
+def pad_editor():
+    """The real editor running with the stand-in pad plugged in (auto input mode), settled.
+
+    Yields:
+        DeviceDrivenEditor: The editor.
+
+    """
+    with running_editor_with_devices(descriptors=[STAND_IN_PAD]) as editor:
+        editor.settle()
+        yield editor
+
+
+def _pad_in_mode(editor, mode: ControllerMode) -> None:
+    """Make the pad's slot (0) assigned and in a mode, as presses would leave it."""
+    scene = editor.scene
+    manager = scene.multi_controller_manager
+    manager.controllers[PAD].status = ControllerStatus.ACTIVE
+    manager.assigned_controllers[PAD] = 0
+    scene.mode_switcher.unregister_controller(0)
+    scene.mode_switcher.register_controller(0, mode)
 
 
 def _make_event(**kwargs):
@@ -167,7 +216,6 @@ def _setup_editor_state(editor, mocker):
     editor.current_pixel_changes_dict = {}
     editor.applying_undo_redo = False
     editor.selection_recording_paused = False
-    editor.pixel_change_timer = None
 
     editor.controller_handler = ControllerEventHandler(editor)
     # Controller handler code references self.editor.* for state
@@ -990,57 +1038,643 @@ class TestSynchronizeCanvasState:
         assert bitmap_editor.canvas.current_animation == 'default'
         assert bitmap_editor.canvas.current_frame == 1
 
-    def test_valid_state_forces_redraw(self, bitmap_editor):
+    @pytest.mark.draws_frames
+    def test_valid_state_forces_redraw(self, idle_editor):
         """Forces redraw when canvas state is valid, and the film strip follows the frame."""
-        _paint_pixel(bitmap_editor, x=3, y=4, color=(*PAINT_RGB, 255))
-        bitmap_editor.canvas.force_redraw()
-        assert _drawn_rgb_at(bitmap_editor, x=3, y=4) == PAINT_RGB
-        animation = bitmap_editor.canvas.current_animation
-        widget = bitmap_editor.film_strips[animation]
+        _paint_pixel(idle_editor, x=3, y=4, color=(*PAINT_RGB, 255))
+        idle_editor.scene.canvas.force_redraw()
+        assert _drawn_rgb_at(idle_editor.scene, x=3, y=4) == PAINT_RGB
+        animation = idle_editor.scene.canvas.current_animation
+        widget = idle_editor.scene.film_strips[animation]
         widget.force_redraw = False
         # The undo alone puts the pixel back but leaves the old picture on the canvas
-        assert bitmap_editor.undo_redo_manager.undo_latest_step()
-        assert _drawn_rgb_at(bitmap_editor, x=3, y=4) == PAINT_RGB
+        assert idle_editor.scene.undo_redo_manager.undo_latest_step()
+        assert _drawn_rgb_at(idle_editor.scene, x=3, y=4) == PAINT_RGB
 
-        bitmap_editor._synchronize_canvas_state_after_undo()
+        idle_editor.scene._synchronize_canvas_state_after_undo()
 
-        assert _cell_rgb_colors(bitmap_editor, x=3, y=4) == CHECKERBOARD_COLORS
+        assert _cell_rgb_colors(idle_editor.scene, x=3, y=4) == CHECKERBOARD_COLORS
         # BUGS.md #98: the refresh was guarded by a hasattr on the editor, always False
         assert widget.current_animation == animation
         assert widget.current_frame == 0
         assert widget.force_redraw is True
 
 
-class TestSingleClickTimer:
-    """Tests for FrameOperationManager.check_single_click_timer (frame-clock debounce)."""
+class _FramedEditor(UndoingEditor):
+    """The running editor driven as a player's input, on frames whose clock advances.
 
-    def test_click_on_the_first_frame_is_submitted_after_the_debounce(self, mock_editor, mocker):
-        """A timer started while the frame clock still reads 0.0 is a real timer, not 'unset'."""
-        from bitmappy.constants import PIXEL_CHANGE_DEBOUNCE_SECONDS
+    Every event goes through ``RunningEditor.run_frame``: posted with
+    ``recording.post_input_event``, followed by the session's ``PostedPolledInput``, so the
+    frame's snapshot (``current_input()``) shows the keys held, as a real keyboard's does (Ctrl
+    held for a fill), and checked as delivered. The harness's frame clock stands still unless a
+    test advances it, so each frame first adds one frame's dt, as ``SceneManager._finish_frame``
+    does in a live run.
+    """
+
+    def post_frame(self, *frame_events: pygame.event.Event) -> None:
+        """Close one frame's clock, then run the frame on the events as a player's input."""
         from glitchygames import sources
 
-        frame_operations = mock_editor._frame_operations
-        submit = mocker.patch.object(frame_operations, 'submit_pixel_changes_if_ready')
-        mock_editor.current_pixel_changes_dict = {(0, 0): (0, 0, (255, 0, 0), (0, 0, 0))}
-        mock_editor.pixel_change_timer = 0.0
+        sources.advance_frame_clock(seconds=1 / 60)
+        self.run_frame(*frame_events)
 
-        sources.advance_frame_clock(seconds=PIXEL_CHANGE_DEBOUNCE_SECONDS * 2)
-        frame_operations.check_single_click_timer()
+    def still_frames(self, count: int) -> None:
+        """Run frames with no input."""
+        for _ in range(count):
+            self.post_frame()
 
-        submit.assert_called_once_with()
-        assert mock_editor.pixel_change_timer is None
+    def key_down(self, key: int) -> None:
+        """Press a key (held until ``key_up``), then run a frame."""
+        self.post_frame(_held_key_event(event_type=pygame.KEYDOWN, key=key))
 
-    def test_click_is_held_until_the_debounce_passes(self, mock_editor, mocker):
-        """Within the debounce the single pixel waits (it may become a drag)."""
-        frame_operations = mock_editor._frame_operations
-        submit = mocker.patch.object(frame_operations, 'submit_pixel_changes_if_ready')
-        mock_editor.current_pixel_changes_dict = {(0, 0): (0, 0, (255, 0, 0), (0, 0, 0))}
-        mock_editor.pixel_change_timer = 0.0
+    def key_up(self, key: int) -> None:
+        """Release a key, then run a frame."""
+        self.post_frame(_held_key_event(event_type=pygame.KEYUP, key=key))
 
-        frame_operations.check_single_click_timer()
+    def tap_key(self, key: int) -> None:
+        """Press a key, then release it in the next frame."""
+        self.key_down(key)
+        self.key_up(key)
 
-        submit.assert_not_called()
-        assert mock_editor.pixel_change_timer == 0.0
+    def tap_with_control(self, key: int) -> None:
+        """Hold Ctrl, tap a key (Ctrl+Z undoes, Ctrl+Y redoes), then let go of Ctrl."""
+        self.key_down(pygame.K_LCTRL)
+        self.post_frame(_held_key_event(event_type=pygame.KEYDOWN, key=key, control=True))
+        self.post_frame(_held_key_event(event_type=pygame.KEYUP, key=key, control=True))
+        self.key_up(pygame.K_LCTRL)
+
+    def press_at(self, *, x: int, y: int) -> tuple[int, int]:
+        """Press the left button on a canvas pixel.
+
+        Returns:
+            tuple[int, int]: The screen position pressed.
+
+        """
+        point = self.canvas_point(x=x, y=y)
+        self.post_frame(pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=point, button=1))
+        return point
+
+    def move_to(self, *, x: int, y: int, start: tuple[int, int]) -> tuple[int, int]:
+        """Move the mouse, left button held, from ``start`` to a canvas pixel.
+
+        Returns:
+            tuple[int, int]: The screen position moved to.
+
+        """
+        point = self.canvas_point(x=x, y=y)
+        self.post_frame(
+            pygame.event.Event(
+                pygame.MOUSEMOTION,
+                pos=point,
+                rel=(point[0] - start[0], point[1] - start[1]),
+                buttons=(1, 0, 0),
+            )
+        )
+        return point
+
+    def release_at(self, point: tuple[int, int]) -> None:
+        """Release the left button at a screen position."""
+        self.post_frame(pygame.event.Event(pygame.MOUSEBUTTONUP, pos=point, button=1))
+
+    def stroke(
+        self,
+        *,
+        pixels: list[tuple[int, int]],
+        still_frames_after_press: int,
+        still_frames_before_release: int = 0,
+    ) -> None:
+        """Press on the first pixel, hold, move over the rest and release."""
+        (start_x, start_y), *rest = pixels
+        point = self.press_at(x=start_x, y=start_y)
+        self.still_frames(still_frames_after_press)
+        for x, y in rest:
+            point = self.move_to(x=x, y=y, start=point)
+        self.still_frames(still_frames_before_release)
+        self.release_at(point)
+
+    def add_frame(self) -> None:
+        """Add a frame to the canvas's animation with its film strip's tab, then settle."""
+        animation = self.scene.canvas.current_animation
+        sprite = self.strip_sprite(animation)
+        (tab,) = [
+            tab
+            for tab in sprite.film_strip_widget.film_tabs
+            if type(tab).__name__ == 'FilmTabWidget'
+        ][:1]
+        position = (sprite.rect.x + tab.rect.centerx, sprite.rect.y + tab.rect.centery)
+        for event_type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP):
+            self.post_frame(pygame.event.Event(event_type, pos=position, button=1))
+        self.still_frames(IDLE_FRAMES)
+
+    def show_first_frame(self) -> None:
+        """Step the canvas to its animation's first frame with the left arrow."""
+        canvas = self.scene.canvas
+        for _ in range(len(canvas.animated_sprite.animation_data[canvas.current_animation])):
+            if canvas.current_frame == 0:
+                return
+            self.tap_key(pygame.K_LEFT)
+        assert canvas.current_frame == 0
+
+    def undo_all_since(self, steps_before: int) -> None:
+        """Undo every step taken since the history held ``steps_before`` steps."""
+        for _ in range(self.undo_steps() - steps_before):
+            self.press_with_control(pygame.K_z)
+
+    def frame_pixel(self, *, frame: int, x: int, y: int) -> tuple[int, int, int]:
+        """The RGB of a pixel of a frame of the canvas's animation.
+
+        Returns:
+            tuple[int, int, int]: The color.
+
+        """
+        canvas = self.scene.canvas
+        frames = canvas.animated_sprite.animation_data[canvas.current_animation]
+        red, green, blue, *_ = frames[frame].get_pixel_data()[y * canvas.pixels_across + x]
+        return (red, green, blue)
+
+
+def _held_key_event(*, event_type: int, key: int, control: bool = False) -> pygame.event.Event:
+    """A key's press or release, as SDL reports it (Ctrl's, or one with Ctrl held, has its flag).
+
+    Returns:
+        pygame.event.Event: The event.
+
+    """
+    modifiers = pygame.KMOD_LCTRL if control or key == pygame.K_LCTRL else 0
+    return pygame.event.Event(
+        event_type, key=key, mod=modifiers, unicode='', scancode=_KEY_SCANCODES[key]
+    )
+
+
+# The scancodes of the keys these strokes use (on a US layout), as SDL reports them
+_KEY_SCANCODES = {
+    pygame.K_LCTRL: pygame.KSCAN_LCTRL,
+    pygame.K_LEFT: pygame.KSCAN_LEFT,
+    pygame.K_RIGHT: pygame.KSCAN_RIGHT,
+    pygame.K_y: pygame.KSCAN_Y,
+    pygame.K_z: pygame.KSCAN_Z,
+}
+
+
+@contextlib.contextmanager
+def _framed_editor():
+    """The running editor, driven as a player's input on frames whose clock advances.
+
+    Yields:
+        _FramedEditor: The editor, settled.
+
+    """
+    with running_editor_with_posted_input(_FramedEditor) as editor:
+        editor.settle()
+        yield editor
+
+
+class TestAStrokeIsOneUndoStepHoweverLongItLasts:
+    """One left press to its release is one undo step, on real frames whose clock advances.
+
+    bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md: the single
+    click timer submitted the press's pixel 0.1 s after the press, with the button still down,
+    so the rest of the stroke became a second step at the release.
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('still_frames', [0, 3, 6, 7, 10])
+    def test_a_press_held_still_then_dragged_is_one_undo_step(self, still_frames):
+        """The owner's reproduction: press (2, 3), hold N frames, drag to (4, 3), release."""
+        with _framed_editor() as editor:
+            before, undo_steps_before = editor.state(), editor.undo_steps()
+            editor.choose_color((10, 200, 30))
+
+            editor.stroke(pixels=[(2, 3), (3, 3), (4, 3)], still_frames_after_press=still_frames)
+            editor.settle()
+
+            assert editor.undo_steps() == undo_steps_before + 1
+            assert [editor.pixel_at(x=x, y=3) for x in (2, 3, 4)] == [(10, 200, 30)] * 3
+            editor.press_with_control(pygame.K_z)
+            assert editor.state() == before
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('pixels_crossed', [8, 12])
+    def test_a_long_drag_with_no_pause_is_one_undo_step(self, pixels_crossed):
+        """A drag that never stops but lasts over 0.1 s is one step too (the timer's own case)."""
+        with _framed_editor() as editor:
+            before, undo_steps_before = editor.state(), editor.undo_steps()
+            editor.choose_color((200, 30, 10))
+
+            editor.stroke(
+                pixels=[(x, 5) for x in range(pixels_crossed)], still_frames_after_press=0
+            )
+            editor.settle()
+
+            assert editor.undo_steps() == undo_steps_before + 1
+            editor.press_with_control(pygame.K_z)
+            assert editor.state() == before
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('still_frames', [0, 3, 10])
+    def test_a_lone_click_held_any_time_is_its_own_undo_step(self, still_frames):
+        """A press and release on one pixel is one step, however long it is held."""
+        with _framed_editor() as editor:
+            before, undo_steps_before = editor.state(), editor.undo_steps()
+            editor.choose_color((30, 10, 200))
+
+            editor.stroke(pixels=[(5, 5)], still_frames_after_press=still_frames)
+            editor.settle()
+
+            assert editor.undo_steps() == undo_steps_before + 1
+            assert editor.pixel_at(x=5, y=5) == (30, 10, 200)
+            editor.press_with_control(pygame.K_z)
+            assert editor.state() == before
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('still_frames', [0, 10])
+    def test_a_fill_and_the_drag_after_it_in_one_press_are_one_undo_step(self, still_frames):
+        """Ctrl held at the press fills; the drag that follows in the same press joins its step."""
+        with _framed_editor() as editor:
+            before, undo_steps_before = editor.state(), editor.undo_steps()
+            editor.choose_color((10, 200, 30))
+            editor.key_down(pygame.K_LCTRL)
+
+            point = editor.press_at(x=2, y=3)
+            editor.key_up(pygame.K_LCTRL)
+            editor.still_frames(still_frames)
+            editor.choose_color((200, 30, 10))
+            point = editor.move_to(x=3, y=3, start=point)
+            point = editor.move_to(x=4, y=3, start=point)
+            editor.release_at(point)
+            editor.settle()
+
+            # The fill reached the far corner; the drag painted its two pixels over it
+            assert editor.pixel_at(x=0, y=0) == (10, 200, 30)
+            assert [editor.pixel_at(x=x, y=3) for x in (3, 4)] == [(200, 30, 10)] * 2
+            assert editor.undo_steps() == undo_steps_before + 1
+            editor.press_with_control(pygame.K_z)
+            assert editor.state() == before
+
+    @pytest.mark.draws_frames
+    def test_a_drag_over_pixels_already_its_color_is_no_undo_step(self):
+        """A stroke that changes nothing adds no step (found by the random-strokes invariant)."""
+        with _framed_editor() as editor:
+            editor.choose_color((10, 200, 30))
+            editor.stroke(pixels=[(x, 3) for x in range(2, 6)], still_frames_after_press=0)
+            editor.settle()
+            painted, undo_steps_after_painting = editor.state(), editor.undo_steps()
+
+            editor.stroke(pixels=[(x, 3) for x in range(2, 6)], still_frames_after_press=0)
+            editor.settle()
+
+            assert editor.state() == painted
+            assert editor.undo_steps() == undo_steps_after_painting
+
+
+class TestAStrokeStaysOnTheFrameItPainted:
+    """A stroke's step is on the frame it painted, whatever frame is shown at its release.
+
+    Review of bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md: the
+    pixels collected were submitted on the frame shown at the release, so a frame change
+    (an arrow key) with the button held put the step on the other frame, and undo never took the
+    paint back. A frame change now ends the stroke on its own frame first.
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('still_frames', 'moves_before_the_change'),
+        [(0, 0), (10, 0), (0, 2), (10, 2)],
+        ids=['quick click', 'held click', 'quick drag', 'held drag'],
+    )
+    def test_undo_takes_back_what_was_painted_before_the_frame_changed(
+        self, still_frames, moves_before_the_change
+    ):
+        """Press on frame 0, (drag,) Right arrow, (drag on frame 1,) release; undo it all."""
+        with _framed_editor() as editor:
+            editor.add_frame()
+            editor.show_first_frame()
+            before, undo_steps_before = editor.state(), editor.undo_steps()
+            editor.choose_color((10, 200, 30))
+
+            point = editor.press_at(x=2, y=3)
+            editor.still_frames(still_frames)
+            for x in range(3, 3 + moves_before_the_change):
+                point = editor.move_to(x=x, y=3, start=point)
+            editor.tap_key(pygame.K_RIGHT)
+            assert editor.scene.canvas.current_frame == 1
+            point = editor.move_to(x=2, y=5, start=point)
+            editor.release_at(point)
+            editor.settle()
+
+            painted_on_frame_0 = [(x, 3) for x in range(2, 3 + moves_before_the_change)]
+            for x, y in painted_on_frame_0:
+                assert editor.frame_pixel(frame=0, x=x, y=y) == (10, 200, 30)
+                assert editor.frame_pixel(frame=1, x=x, y=y) != (10, 200, 30)
+            assert editor.frame_pixel(frame=1, x=2, y=5) == (10, 200, 30)
+            assert editor.frame_pixel(frame=0, x=2, y=5) != (10, 200, 30)
+
+            editor.undo_all_since(undo_steps_before)
+            assert editor.state() == before
+
+
+class TestAStrokeWhoseFrameMovedUnseenIsRecordedOnItsFrame:
+    """A frame writer that does not end a held stroke first still costs the player nothing.
+
+    Second review of bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md:
+    the stroke holds its frame, and a stroke whose frame is no longer shown at its end is
+    recorded on that frame, wherever it is now, with a warning. No input does this today; a
+    frame inserted straight into the sprite stands in for a future writer that would.
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy', '[1], which the canvas no longer shows'
+    )
+    @pytest.mark.parametrize('moves', [0, 2], ids=['click', 'drag'])
+    def test_undo_takes_back_the_stroke_on_the_frame_it_painted(self, moves):
+        with _framed_editor() as editor:
+            editor.add_frame()
+            editor.show_first_frame()
+            canvas = editor.scene.canvas
+            frames = canvas.animated_sprite.animation_data[canvas.current_animation]
+            painted_frame = frames[0]
+            pixels_before = list(painted_frame.get_pixel_data())
+            undo_steps_before = editor.undo_steps()
+            editor.choose_color((10, 200, 30))
+            point = editor.press_at(x=2, y=3)
+            for x in range(3, 3 + moves):
+                point = editor.move_to(x=x, y=3, start=point)
+            inserted_frame = SpriteFrame(
+                pygame.Surface((canvas.pixels_across, canvas.pixels_tall), pygame.SRCALPHA)
+            )
+            inserted_frame.set_pixel_data(list(frames[1].get_pixel_data()))
+            canvas.animated_sprite.add_frame(canvas.current_animation, inserted_frame, 0)
+
+            editor.release_at(point)
+            editor.settle()
+
+            assert frames[1] is painted_frame
+            for x in range(2, 3 + moves):
+                assert editor.frame_pixel(frame=1, x=x, y=3) == (10, 200, 30)
+                assert editor.frame_pixel(frame=0, x=x, y=3) != (10, 200, 30)
+            assert editor.undo_steps() == undo_steps_before + 1
+            editor.undo_all_since(undo_steps_before)
+            assert painted_frame.get_pixel_data() == pixels_before
+
+
+class TestUndoAndRedoDuringAStrokeEndItFirst:
+    """Ctrl+Z or Ctrl+Y pressed with the button held ends the stroke first, as its own step.
+
+    Review of bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md: undo
+    and redo did not end a held stroke. An undone frame selection ended it inside the undo, where
+    nothing is recorded, so its paint was never undoable; an undone frame add removed the frame
+    it painted, and its pixels went onto the frame left in that place, and the release's step
+    wiped the redo. Undo and redo now end the stroke first, as they finish a pan gesture
+    (BUGS.md #152), so Ctrl+Z takes back the stroke itself.
+    """
+
+    @staticmethod
+    def _set_up(editor: _FramedEditor, *, latest_step: str) -> None:
+        editor.add_frame()
+        if latest_step == 'a frame selection':
+            frame_before = editor.scene.canvas.current_frame
+            editor.tap_key(pygame.K_RIGHT)
+            assert editor.scene.canvas.current_frame != frame_before
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('moves', [0, 2], ids=['click', 'drag'])
+    @pytest.mark.parametrize('latest_step', ['a frame selection', 'a frame added'])
+    def test_undo_with_the_button_held_takes_back_the_stroke(self, latest_step, moves):
+        with _framed_editor() as editor:
+            self._set_up(editor, latest_step=latest_step)
+            before = editor.state()
+            painted_frame = editor.scene.canvas.current_frame
+            editor.choose_color((10, 200, 30))
+            point = editor.press_at(x=2, y=3)
+            editor.still_frames(10)
+            for x in range(3, 3 + moves):
+                point = editor.move_to(x=x, y=3, start=point)
+
+            editor.tap_with_control(pygame.K_z)
+            editor.release_at(point)
+            editor.settle()
+
+            assert editor.state() == before
+            editor.tap_with_control(pygame.K_y)
+            editor.settle()
+            for x in range(2, 3 + moves):
+                assert editor.frame_pixel(frame=painted_frame, x=x, y=3) == (10, 200, 30)
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('moves', [0, 2], ids=['click', 'drag'])
+    def test_redo_with_the_button_held_leaves_the_stroke_undoable(self, moves):
+        """The stroke is a new step, so it ends the redo; one Ctrl+Z then takes it back."""
+        with _framed_editor() as editor:
+            self._set_up(editor, latest_step='a frame selection')
+            editor.tap_with_control(pygame.K_z)
+            editor.settle()
+            before = editor.state()
+            editor.choose_color((10, 200, 30))
+            point = editor.press_at(x=2, y=3)
+            editor.still_frames(10)
+            for x in range(3, 3 + moves):
+                point = editor.move_to(x=x, y=3, start=point)
+
+            editor.tap_with_control(pygame.K_y)
+            editor.release_at(point)
+            editor.settle()
+
+            assert editor.pixel_at(x=2, y=3) == (10, 200, 30)
+            editor.tap_with_control(pygame.K_z)
+            editor.settle()
+            assert editor.state() == before
+
+
+class TestALostReleaseStillEndsTheStroke:
+    """A stroke whose release never comes ends as the window loses the focus or the editor is left.
+
+    Review of bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md: SDL
+    sends no release for a button held as the window loses the focus, and a scene transition
+    drops the releases of presses made before it (``HeldPresses``,
+    glitchygames/scenes/scene.py). The click stayed pending, and the next click's release
+    submitted both as one step.
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('moves', [0, 2], ids=['click', 'drag'])
+    def test_losing_the_focus_ends_the_stroke_as_its_own_step(self, moves):
+        with _framed_editor() as editor:
+            before, undo_steps_before = editor.state(), editor.undo_steps()
+            editor.choose_color((10, 200, 30))
+            point = editor.press_at(x=2, y=3)
+            editor.still_frames(10)
+            for x in range(3, 3 + moves):
+                point = editor.move_to(x=x, y=3, start=point)
+
+            editor.post_frame(pygame.event.Event(pygame.WINDOWFOCUSLOST, window=None))
+            editor.settle()
+
+            assert editor.undo_steps() == undo_steps_before + 1
+            assert editor.scene.current_pixel_changes_dict == {}
+            after_the_stroke = editor.state()
+
+            # The next click is a step of its own, and one undo takes back only it
+            editor.choose_color((200, 30, 10))
+            editor.stroke(pixels=[(6, 6)], still_frames_after_press=0)
+            editor.settle()
+            assert editor.undo_steps() == undo_steps_before + 2
+            editor.press_with_control(pygame.K_z)
+            assert editor.state() == after_the_stroke
+            editor.press_with_control(pygame.K_z)
+            assert editor.state() == before
+
+    @pytest.mark.draws_frames
+    def test_leaving_the_editor_ends_the_stroke_as_its_own_step(self):
+        from glitchygames.scenes import Scene
+
+        with _framed_editor() as editor:
+            scene = editor.scene
+            undo_steps_before = editor.undo_steps()
+            editor.choose_color((10, 200, 30))
+            editor.press_at(x=2, y=3)
+            editor.still_frames(10)
+
+            # A transition away: the scene manager cleans the editor up
+            editor.manager.switch_to_scene(Scene())
+            editor.post_frame()
+
+            assert editor.manager.active_scene is not scene
+            assert editor.undo_steps() == undo_steps_before + 1
+            assert scene.current_pixel_changes_dict == {}
+
+
+STROKE_LENGTH_SAVED_SEEDS_FILE = (
+    Path(__file__).parent / 'fixtures' / 'regressed_seeds' / 'strokes_of_any_length.json'
+)
+STROKE_LENGTH_FRESH_RUNS = 3
+# Strokes in one random run, and the most still frames and moves in each part of one
+STROKE_LENGTH_STROKES = 6
+STROKE_LENGTH_MOST_STILL_FRAMES = 15
+STROKE_LENGTH_MOST_MOVES = 10
+# Few colors, so some strokes paint pixels already their color and change nothing
+STROKE_LENGTH_COLORS = ((10, 200, 30), (200, 30, 10), (30, 10, 200))
+# How often a stroke starts with Ctrl held (a fill), and changes the frame shown while held
+STROKE_LENGTH_FILL_CHANCE = 0.25
+STROKE_LENGTH_FRAME_CHANGE_CHANCE = 0.25
+
+
+def _saved_stroke_length_seeds() -> list[int]:
+    if not STROKE_LENGTH_SAVED_SEEDS_FILE.exists():
+        return []
+    return list(json.loads(STROKE_LENGTH_SAVED_SEEDS_FILE.read_text(encoding='utf-8')))
+
+
+class _RandomStrokesRun:
+    """Random left-button strokes of random length on frames whose clock advances.
+
+    Each stroke presses (a fill when Ctrl is held), holds still, moves, holds still again and
+    releases, in random amounts; some change the frame shown (an arrow key) while held. The
+    invariant, one stroke = one undo step:
+
+    - no step is added before the release, unless the frame shown changes (which ends the
+      stroke on its own frame and is a step itself);
+    - a stroke on one frame adds one step at its release when it changed the drawing, none when
+      it did not;
+    - undoing the steps a stroke added restores the drawing and selection from before its press
+      (each paint was recorded on the frame it painted), and redoing them restores the stroke's.
+    """
+
+    def __init__(self, editor: _FramedEditor, *, chooser: random.Random) -> None:
+        self.editor = editor
+        self.chooser = chooser
+
+    def a_canvas_pixel(self) -> tuple[int, int]:
+        canvas = self.editor.scene.canvas
+        return (
+            self.chooser.randrange(canvas.pixels_across),
+            self.chooser.randrange(canvas.pixels_tall),
+        )
+
+    def hold_still(self, *, steps_before: int) -> None:
+        for _ in range(self.chooser.randint(0, STROKE_LENGTH_MOST_STILL_FRAMES)):
+            self.editor.still_frames(1)
+            assert self.editor.undo_steps() == steps_before, 'a step was added inside a stroke'
+
+    def stroke(self) -> None:
+        editor = self.editor
+        editor.choose_color(self.chooser.choice(STROKE_LENGTH_COLORS))
+        before, steps_before = editor.state(), editor.undo_steps()
+        fills = self.chooser.random() < STROKE_LENGTH_FILL_CHANCE
+        changes_frame = self.chooser.random() < STROKE_LENGTH_FRAME_CHANGE_CHANCE
+        if fills:
+            editor.key_down(pygame.K_LCTRL)
+        start_x, start_y = self.a_canvas_pixel()
+        point = editor.press_at(x=start_x, y=start_y)
+        if fills:
+            editor.key_up(pygame.K_LCTRL)
+        assert editor.undo_steps() == steps_before, 'the press added a step'
+        self.hold_still(steps_before=steps_before)
+        moves = self.chooser.randint(0, STROKE_LENGTH_MOST_MOVES)
+        change_after = self.chooser.randint(0, moves)
+        for move in range(moves):
+            if changes_frame and move == change_after:
+                editor.tap_key(self.chooser.choice([pygame.K_LEFT, pygame.K_RIGHT]))
+            x, y = self.a_canvas_pixel()
+            point = editor.move_to(x=x, y=y, start=point)
+            if not changes_frame:
+                assert editor.undo_steps() == steps_before, 'a move added a step'
+        if not changes_frame:
+            self.hold_still(steps_before=steps_before)
+        editor.release_at(point)
+        editor.settle()
+
+        after = editor.state()
+        added = editor.undo_steps() - steps_before
+        if not changes_frame:
+            if after == before:
+                assert added == 0, 'a stroke that changed nothing is a step'
+                return
+            assert added == 1, 'a stroke is not one step'
+        editor.undo_all_since(steps_before)
+        assert editor.state() == before, 'undo did not take back the whole stroke'
+        for _ in range(added):
+            editor.press_with_control(pygame.K_y)
+        assert editor.state() == after, 'redo did not repeat the whole stroke'
+
+    def run(self) -> None:
+        self.editor.add_frame()
+        for _ in range(STROKE_LENGTH_STROKES):
+            self.stroke()
+
+
+class TestRandomStrokesAreOneUndoStepEach:
+    """The invariant "one stroke = one undo step", over strokes of random hold and length.
+
+    A fresh seed each run, and every seed saved in fixtures/regressed_seeds/
+    strokes_of_any_length.json (a missing file means none). A failure names its seed and where to
+    save it (glitchygames/testing/regressed_seeds.py).
+    """
+
+    @staticmethod
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        'seed',
+        [
+            *[
+                pytest.param(
+                    regressed_seeds.FRESH_CASE, id=f'{regressed_seeds.FRESH_CASE} {number}'
+                )
+                for number in range(1, STROKE_LENGTH_FRESH_RUNS + 1)
+            ],
+            *_saved_stroke_length_seeds(),
+        ],
+    )
+    def test_every_stroke_is_one_undo_step(seed, request):
+        """No step inside a stroke; one at its release if it changed the drawing; undo takes it."""
+        run_seed = regressed_seeds.resolve_seed(
+            seed,
+            node=request.node,
+            saved_in=f'in {STROKE_LENGTH_SAVED_SEEDS_FILE.name} (a JSON list)',
+            bits=32,
+        )
+        with _framed_editor() as editor:
+            _RandomStrokesRun(editor, chooser=random.Random(run_seed)).run()
 
 
 # ===========================================================================
@@ -1770,25 +2404,30 @@ class TestUpdateSliderTextFormat:
 class TestOnLeftMouseButtonUpEvent:
     """Tests for on_left_mouse_button_up_event."""
 
-    def test_stops_film_strip_dragging(self, mock_editor, mocker):
+    @pytest.mark.draws_frames
+    def test_stops_film_strip_dragging(self, idle_editor):
         """Stops film strip drag scrolling."""
-        mock_editor.is_dragging_film_strips = True
-        event = _make_event(pos=(100, 100), button=1)
-        mock_editor.on_left_mouse_button_up_event(event)
-        assert mock_editor.is_dragging_film_strips is False
-        assert mock_editor.film_strip_drag_start_y is None
+        scene = idle_editor.scene
+        idle_editor.mouse_down(idle_editor.strip_position_off_frames_and_previews('strip_1'))
+        assert scene.is_dragging_film_strips is True
 
-    def test_delegates_to_sprites(self, mock_editor, mocker):
-        """Delegates event to sprites at position."""
-        mock_sprite = mocker.Mock()
-        mock_editor.sprites_at_position.return_value = [mock_sprite]
-        # Its press reached the scene (the scene manager notes it) and was handed out by no press
-        # handler, so the release goes to the scene's sprites under it
-        mock_editor.all_sprites = [mock_sprite]
-        event = _make_event(pos=(100, 100), button=1)
-        mock_editor.record_mouse_press(button=1)
-        mock_editor.on_left_mouse_button_up_event(event)
-        mock_sprite.on_left_mouse_button_up_event.assert_called_once_with(event)
+        idle_editor.mouse_up((100, 100))
+
+        assert scene.is_dragging_film_strips is False
+        assert scene.film_strip_drag_start_y is None
+
+    @pytest.mark.draws_frames
+    def test_delegates_to_sprites(self, idle_editor, mocker):
+        """Delegates event to the sprites the press was handed to (the film strip under it)."""
+        strip = idle_editor.strip_sprite('strip_1')
+        position = idle_editor.strip_position_off_frames_and_previews('strip_1')
+        released = mocker.spy(strip, 'on_left_mouse_button_up_event')
+        idle_editor.mouse_down(position)
+
+        idle_editor.mouse_up(position)
+
+        released.assert_called_once()
+        assert released.call_args.args[0].pos == position
 
 
 # ===========================================================================
@@ -1799,12 +2438,18 @@ class TestOnLeftMouseButtonUpEvent:
 class TestOnMouseButtonUpEvent:
     """Tests for on_mouse_button_up_event."""
 
-    def test_debug_text_handles_event(self, mock_editor, mocker):
+    @pytest.mark.draws_frames
+    def test_debug_text_handles_event(self, idle_editor, mocker):
         """Delegates to debug text when click is in its area."""
-        mock_editor.debug_text.rect = pygame.Rect(400, 400, 300, 186)
-        event = _make_event(pos=(450, 450), button=1)
-        mock_editor.on_mouse_button_up_event(event)
-        mock_editor.debug_text.on_mouse_up_event.assert_called_once()
+        debug_text = idle_editor.scene.debug_text
+        position = (debug_text.rect.x + 100, debug_text.rect.y + 100)
+        mouse_up = mocker.spy(debug_text, 'on_mouse_up_event')
+
+        idle_editor.click(position)
+
+        mouse_up.assert_called_once()
+        # A click elsewhere takes the keyboard back from the AI box, as the player does
+        idle_editor.click(idle_editor.empty_place())
 
     @pytest.mark.draws_frames
     @pytest.mark.parametrize('button', [2, 3, 6, 8])
@@ -1819,11 +2464,9 @@ class TestOnMouseButtonUpEvent:
         pending and every slider dragging, and the sprite under the pointer still gets the
         release. The left release then ends the stroke as one undo step, and lets the sliders go.
         """
-        from glitchygames.recording import post_input_event
 
         def deliver(editor: UndoingEditor, event_type: int, *, position, pressed_button) -> None:
-            post_input_event(pygame.event.Event(event_type, pos=position, button=pressed_button))
-            editor.manager.run_frame()
+            editor.run_frame(pygame.event.Event(event_type, pos=position, button=pressed_button))
 
         with running_editor_manager() as manager:
             editor = UndoingEditor(manager)
@@ -1869,23 +2512,36 @@ class TestOnMouseButtonUpEvent:
 class TestOnLeftMouseDragEvent:
     """Tests for on_left_mouse_drag_event."""
 
-    def test_film_strip_drag(self, mock_editor, mocker):
+    @pytest.mark.draws_frames
+    def test_film_strip_drag(self, idle_editor, mocker):
         """Handles film strip drag scrolling."""
-        mock_editor.is_dragging_film_strips = True
-        event = _make_event(pos=(500, 200))
-        trigger = mocker.Mock()
-        mocker.patch.object(mock_editor.film_strip_coordinator, 'handle_film_strip_drag_scroll')
-        mock_editor.on_left_mouse_drag_event(event, trigger)
-        mock_editor.film_strip_coordinator.handle_film_strip_drag_scroll.assert_called_once_with(
-            200,
+        position = idle_editor.strip_position_off_frames_and_previews('strip_1')
+        idle_editor.mouse_down(position)
+        drag_scroll = mocker.spy(
+            idle_editor.scene.film_strip_coordinator, 'handle_film_strip_drag_scroll'
         )
 
-    def test_canvas_drag_optimized(self, mock_editor, mocker):
+        idle_editor.move_mouse((position[0], 200), buttons=(1, 0, 0))
+
+        drag_scroll.assert_called_once_with(
+            200,
+        )
+        idle_editor.mouse_up((position[0], 200))
+
+    @pytest.mark.draws_frames
+    def test_canvas_drag_optimized(self, idle_editor, mocker):
         """Optimizes drag on canvas by skipping sprite iteration."""
-        event = _make_event(pos=(100, 100))  # Inside canvas rect
-        trigger = mocker.Mock()
-        mock_editor.on_left_mouse_drag_event(event, trigger)
-        mock_editor.canvas.on_left_mouse_drag_event.assert_called_once_with(event, trigger)
+        scene = idle_editor.scene
+        idle_editor.mouse_down(idle_editor.canvas_point(x=1, y=1))
+        canvas_drag = mocker.spy(scene.canvas, 'on_left_mouse_drag_event')
+        sprite_lookup = mocker.spy(scene, 'sprites_at_position')
+
+        idle_editor.move_mouse((100, 100), buttons=(1, 0, 0))  # Inside canvas rect
+
+        canvas_drag.assert_called_once()
+        assert canvas_drag.call_args.args[0].pos == (100, 100)
+        sprite_lookup.assert_not_called()
+        idle_editor.mouse_up((100, 100))
 
 
 # ===========================================================================
@@ -2720,80 +3376,6 @@ class TestRightMouseButtonSampling:
         """Answer polled input with no keys held."""
         mocker.patch.object(bitmappy, 'current_input', return_value=_held_keys())
 
-    def test_sprite_that_handles_the_click_stops_sampling(self, mock_editor, mocker):
-        """A sprite that handles the right click keeps the sliders unchanged."""
-        handling_sprite = mocker.Mock()
-        handling_sprite.on_right_mouse_button_up_event.return_value = True
-        mock_editor.sprites_at_position = mocker.Mock(return_value=[handling_sprite])
-
-        mock_editor.on_right_mouse_button_up_event(_make_event(pos=(5, 30)))
-
-        assert _slider_values(mock_editor) == (128, 64, 32, 255)
-
-    def test_a_sprite_that_does_not_handle_the_right_click_lets_the_canvas_sample(
-        self, mock_editor, mocker
-    ):
-        """A sprite under the cursor with RootSprite's silent handler lets the canvas sample."""
-        mock_editor.sprites_at_position = mocker.Mock(return_value=[ScrollArrowSprite()])
-        mock_editor.canvas.pixels[0] = (11, 22, 33, 44)
-
-        mock_editor.on_right_mouse_button_up_event(_make_event(pos=(1, 25)))
-
-        assert _slider_values(mock_editor) == (11, 22, 33, 44)
-
-    def test_canvas_rgba_pixel_sets_all_four_sliders(self, mock_editor, mocker):
-        """A right click on the canvas samples the RGBA pixel under the cursor."""
-        unhandling_sprite = mocker.Mock()
-        unhandling_sprite.on_right_mouse_button_up_event.return_value = False
-        mock_editor.sprites_at_position = mocker.Mock(return_value=[unhandling_sprite])
-        # Pixel (2, 1) on a 32-wide canvas of 10-pixel cells at (0, 24)
-        mock_editor.canvas.pixels[1 * 32 + 2] = (10, 20, 30, 40)
-
-        mock_editor.on_right_mouse_button_up_event(_make_event(pos=(25, 24 + 15)))
-
-        assert _slider_values(mock_editor) == (10, 20, 30, 40)
-
-    def test_canvas_rgb_pixel_samples_as_opaque(self, mock_editor):
-        """An RGB canvas pixel is sampled with alpha 255."""
-        mock_editor.alpha_slider.value = 7
-        mock_editor.canvas.pixels[0] = (1, 2, 3)
-
-        mock_editor.on_right_mouse_button_up_event(_make_event(pos=(1, 25)))
-
-        assert _slider_values(mock_editor) == (1, 2, 3, 255)
-
-    def test_shift_right_click_on_canvas_samples_the_screen(self, mock_editor, mocker):
-        """Shift held while right clicking the canvas samples the screen instead."""
-        mocker.patch.object(bitmappy, 'current_input', return_value=_held_keys(pygame.K_RSHIFT))
-        sample_from_screen = mocker.patch.object(
-            mock_editor._slider_manager,
-            'sample_color_from_screen',
-        )
-
-        mock_editor.on_right_mouse_button_up_event(_make_event(pos=(5, 30)))
-
-        sample_from_screen.assert_called_once_with((5, 30))
-        assert _slider_values(mock_editor) == (128, 64, 32, 255)
-
-    def test_click_off_canvas_samples_the_screen_as_opaque(self, mock_editor):
-        """Outside the canvas, the screen pixel is sampled and alpha set to 255."""
-        screen = pygame.Surface((800, 600), pygame.SRCALPHA)
-        screen.fill((90, 80, 70, 10))
-        mock_editor.screen = screen
-        mock_editor.alpha_slider.value = 3
-
-        mock_editor.on_right_mouse_button_up_event(_make_event(pos=(500, 500)))
-
-        assert _slider_values(mock_editor) == (90, 80, 70, 255)
-
-    def test_click_off_screen_changes_nothing(self, mock_editor):
-        """A position outside the screen surface is ignored."""
-        mock_editor.screen = pygame.Surface((800, 600))
-
-        mock_editor.on_right_mouse_button_up_event(_make_event(pos=(900, 900)))
-
-        assert _slider_values(mock_editor) == (128, 64, 32, 255)
-
     def test_canvas_rect_beyond_pixel_grid_is_not_sampled(self, mock_editor):
         """A point in the canvas rect but past the pixel grid is not a canvas pixel."""
         mock_editor.canvas.pixels_across = 2
@@ -2813,6 +3395,105 @@ class TestRightMouseButtonSampling:
         )
 
 
+@pytest.mark.draws_frames
+class TestRightClickSamplingInTheRunningEditor:
+    """Right clicks sample a color: the real editor, each click posted as the player's input.
+
+    The click (a press and a release of button 3) is posted through ``post_input_event`` and
+    delivered by the engine's own frame; ``TestRightMouseButtonSampling``'s stand-in editor and
+    polled input are not used.
+    """
+
+    def test_sprite_that_handles_the_click_stops_sampling(self, idle_editor, mocker):
+        """A sprite that handles the right click keeps the sliders unchanged.
+
+        The film strip, off its frames, takes the right click (it answers True).
+        """
+        scene = idle_editor.scene
+        before = _slider_values(scene)
+        strip_release = mocker.spy(
+            idle_editor.strip_sprite('strip_1'), 'on_right_mouse_button_up_event'
+        )
+
+        idle_editor.press_button(
+            idle_editor.strip_position_off_frames_and_previews('strip_1'), button=3
+        )
+
+        assert strip_release.spy_return is True
+        assert _slider_values(scene) == before
+
+    def test_a_sprite_that_does_not_handle_the_right_click_lets_the_canvas_sample(
+        self, idle_editor, mocker
+    ):
+        """A sprite under the cursor with RootSprite's silent handler lets the canvas sample.
+
+        The canvas itself is the sprite under the cursor.
+        """
+        scene = idle_editor.scene
+        scene.canvas.pixels[0] = (11, 22, 33, 44)
+        canvas_release = mocker.spy(scene.canvas, 'on_right_mouse_button_up_event')
+
+        idle_editor.press_button(idle_editor.canvas_point(x=0, y=0), button=3)
+
+        assert not canvas_release.spy_return
+        assert _slider_values(scene) == (11, 22, 33, 44)
+
+    def test_canvas_rgba_pixel_sets_all_four_sliders(self, idle_editor):
+        """A right click on the canvas samples the RGBA pixel under the cursor."""
+        scene = idle_editor.scene
+        # Pixel (2, 1) on the 32-wide canvas
+        scene.canvas.pixels[1 * 32 + 2] = (10, 20, 30, 40)
+
+        idle_editor.press_button(idle_editor.canvas_point(x=2, y=1), button=3)
+
+        assert _slider_values(scene) == (10, 20, 30, 40)
+
+    def test_canvas_rgb_pixel_samples_as_opaque(self, idle_editor):
+        """An RGB canvas pixel is sampled with alpha 255."""
+        scene = idle_editor.scene
+        scene.alpha_slider.value = 7
+        scene.canvas.pixels[0] = (1, 2, 3)
+
+        idle_editor.press_button(idle_editor.canvas_point(x=0, y=0), button=3)
+
+        assert _slider_values(scene) == (1, 2, 3, 255)
+
+    def test_shift_right_click_on_canvas_samples_the_screen(self, idle_editor, mocker):
+        """Shift held while right clicking the canvas samples the screen instead."""
+        scene = idle_editor.scene
+        before = _slider_values(scene)
+        sample_from_screen = mocker.patch.object(scene._slider_manager, 'sample_color_from_screen')
+        position = idle_editor.canvas_point(x=0, y=0)
+        idle_editor.key_down(pygame.K_RSHIFT)
+
+        idle_editor.press_button(position, button=3)
+        idle_editor.key_up(pygame.K_RSHIFT)
+
+        sample_from_screen.assert_called_once_with(position)
+        assert _slider_values(scene) == before
+
+    def test_click_off_canvas_samples_the_screen_as_opaque(self, idle_editor):
+        """Outside the canvas, the screen pixel is sampled and alpha set to 255."""
+        scene = idle_editor.scene
+        place = idle_editor.empty_place()
+        scene.alpha_slider.value = 3
+        idle_editor.settle()
+        shown = tuple(scene.screen.get_at(place))[:3]
+
+        idle_editor.press_button(place, button=3)
+
+        assert _slider_values(scene) == (*shown, 255)
+
+    def test_click_off_screen_changes_nothing(self, idle_editor):
+        """A position outside the screen surface is ignored."""
+        scene = idle_editor.scene
+        before = _slider_values(scene)
+
+        idle_editor.press_button((900, 900), button=3)
+
+        assert _slider_values(scene) == before
+
+
 # ===========================================================================
 # 56. Left Mouse Button Down
 # ===========================================================================
@@ -2821,21 +3502,33 @@ class TestRightMouseButtonSampling:
 class TestOnLeftMouseButtonDownEvent:
     """Tests for on_left_mouse_button_down_event and _handle_scroll_arrow_click."""
 
-    def test_visible_up_arrow_goes_to_previous_animation(self, mock_editor, mocker):
-        """Clicking the visible up arrow moves the canvas to the previous animation."""
-        up_arrow = ScrollArrowSprite(direction='up')
-        up_arrow.visible = True
-        mock_editor.sprites_at_position = mocker.Mock(return_value=[up_arrow])
-        mocker.patch.object(mock_editor.film_strip_coordinator, 'scroll_to_current_animation')
-        mocker.patch.object(
-            mock_editor.film_strip_coordinator,
-            'update_film_strips_for_animated_sprite_update',
+    @pytest.mark.draws_frames
+    def test_visible_up_arrow_goes_to_previous_animation(self, idle_editor, mocker):
+        """Clicking the visible up arrow moves the canvas to the previous animation.
+
+        Four animations, the last one shown, so the up arrow shows over the strips.
+        """
+        scene = idle_editor.scene
+        scene.film_strip_coordinator.on_sprite_loaded(
+            make_real_animated_sprite(frame_counts={'idle': 2, 'walk': 2, 'jump': 2, 'attack': 2})
         )
+        idle_editor.settle()
+        for _ in range(3):
+            idle_editor.press_key(pygame.K_DOWN)
+        idle_editor.settle()
+        (up_arrow,) = [
+            sprite
+            for sprite in scene.all_sprites
+            if isinstance(sprite, ScrollArrowSprite) and sprite.direction == 'up' and sprite.visible
+        ]
+        previous_animation = mocker.spy(scene.canvas, 'previous_animation')
+        position = up_arrow.rect.clip(scene.screen.get_rect()).center
 
-        mock_editor.on_left_mouse_button_down_event(_make_event(pos=(10, 10)))
+        idle_editor.mouse_down(position)
 
-        mock_editor.canvas.previous_animation.assert_called_once()
-        assert mock_editor.is_dragging_film_strips is False
+        previous_animation.assert_called_once()
+        assert scene.is_dragging_film_strips is False
+        idle_editor.mouse_up(position)
 
     def test_a_hidden_up_arrow_or_a_visible_down_arrow_is_not_consumed(self, mock_editor):
         """Only a visible up arrow takes the click: a hidden one or a down arrow does not."""
@@ -2854,7 +3547,11 @@ class TestOnLeftMouseButtonDownEvent:
         assert mock_editor._handle_scroll_arrow_click([hidden_up_arrow, down_arrow]) is False
 
     def test_clicked_slider_gets_the_click_and_drag_scroll_starts(self, mock_editor, mocker):
-        """A click on a slider's text box reaches that slider, and film strip dragging starts."""
+        """A click on a slider's text box reaches that slider, and film strip dragging starts.
+
+        It calls the handler itself, the strip area patched to hold a slider: no place on the
+        screen is both, so no posted click can arrange it (plans/future-work.md).
+        """
         mocker.patch.object(
             mock_editor._slider_manager,
             'detect_clicked_slider',
@@ -2908,78 +3605,134 @@ class TestOnLeftMouseButtonDownEvent:
 class TestMouseRouting:
     """Tests for drag, mouse-up and motion routing to sprites and sliders."""
 
-    def test_drag_off_canvas_reaches_canvas_and_sprites(self, mock_editor, mocker):
-        """A drag outside the canvas still reaches the canvas and the sprites under it."""
-        sprite_under_cursor = mocker.Mock()
-        mock_editor.sprites_at_position = mocker.Mock(return_value=[sprite_under_cursor])
-        event = _make_event(pos=(600, 500))
-        trigger = object()
+    @pytest.mark.draws_frames
+    def test_drag_off_canvas_reaches_canvas_and_sprites(self, idle_editor, mocker):
+        """A drag outside the canvas still reaches the canvas and the sprites under it.
 
-        mock_editor.on_left_mouse_drag_event(event, trigger)
+        The drag goes over the AI box, off the canvas and the film strips.
+        """
+        scene = idle_editor.scene
+        idle_editor.mouse_down(idle_editor.empty_place())
+        place = (scene.debug_text.rect.x + 100, scene.debug_text.rect.y + 100)
+        canvas_drag = mocker.spy(scene.canvas, 'on_left_mouse_drag_event')
+        box_drag = mocker.spy(scene.debug_text, 'on_left_mouse_drag_event')
 
-        mock_editor.canvas.on_left_mouse_drag_event.assert_called_once_with(event, trigger)
-        sprite_under_cursor.on_left_mouse_drag_event.assert_called_once_with(event, trigger)
+        idle_editor.move_mouse(place, buttons=(1, 0, 0))
 
-    def test_drag_off_canvas_ignores_sprite_lookup_failure(self, mock_editor, mocker):
+        canvas_drag.assert_called_once()
+        assert canvas_drag.call_args.args[0].pos == place
+        assert box_drag.call_count >= 1
+        assert all(call.args[0].pos == place for call in box_drag.call_args_list)
+        idle_editor.mouse_up(place)
+        # A click elsewhere takes the keyboard back from the AI box, as the player does
+        idle_editor.click(idle_editor.empty_place())
+
+    @pytest.mark.draws_frames
+    def test_drag_off_canvas_ignores_sprite_lookup_failure(self, idle_editor, mocker):
         """A failing sprite lookup during a drag is ignored."""
-        mock_editor.sprites_at_position = mocker.Mock(side_effect=AttributeError('no groups'))
+        scene = idle_editor.scene
+        start = idle_editor.empty_place()
+        idle_editor.mouse_down(start)
+        mocker.patch.object(scene, 'sprites_at_position', side_effect=AttributeError('no groups'))
+        canvas_drag = mocker.spy(scene.canvas, 'on_left_mouse_drag_event')
 
-        mock_editor.on_left_mouse_drag_event(_make_event(pos=(600, 500)), object())
+        idle_editor.move_mouse((start[0] + 2, start[1]), buttons=(1, 0, 0))
 
-        mock_editor.canvas.on_left_mouse_drag_event.assert_called_once()
+        canvas_drag.assert_called_once()
+        mocker.stopall()
+        idle_editor.mouse_up((start[0] + 2, start[1]))
 
-    def test_mouse_up_releases_dragging_sliders(self, mock_editor, mocker):
+    @pytest.mark.draws_frames
+    def test_mouse_up_releases_dragging_sliders(self, idle_editor):
         """Every slider that is being dragged is released at the left button's release."""
+        scene = idle_editor.scene
+        position = idle_editor.empty_place()
+        idle_editor.mouse_down(position)
         for slider_name in ('red_slider', 'green_slider', 'blue_slider', 'alpha_slider'):
-            getattr(mock_editor, slider_name).dragging = True
-        mock_editor.all_sprites = []
+            getattr(scene, slider_name).dragging = True
 
-        mock_editor.on_mouse_button_up_event(_make_event(pos=(0, 0), button=1))
+        idle_editor.mouse_up(position)
 
         for slider_name in ('red_slider', 'green_slider', 'blue_slider', 'alpha_slider'):
-            assert getattr(mock_editor, slider_name).dragging is False
+            assert getattr(scene, slider_name).dragging is False
 
-    def test_mouse_up_reaches_only_visible_sprites_under_the_cursor(self, mock_editor, mocker):
-        """Mouse up goes to visible sprites under the cursor, not hidden or distant ones."""
-        for slider_name in ('red_slider', 'green_slider', 'blue_slider', 'alpha_slider'):
-            getattr(mock_editor, slider_name).dragging = False
-        under_cursor = mocker.Mock(visible=True, rect=pygame.Rect(0, 0, 10, 10))
-        hidden = mocker.Mock(visible=False, rect=pygame.Rect(0, 0, 10, 10))
-        distant = mocker.Mock(visible=True, rect=pygame.Rect(100, 100, 10, 10))
-        mock_editor.all_sprites = [under_cursor, hidden, distant]
-        event = _make_event(pos=(5, 5), button=1)
+    @pytest.mark.draws_frames
+    def test_mouse_up_reaches_only_visible_sprites_under_the_cursor(self, idle_editor, mocker):
+        """Mouse up goes to visible sprites under the cursor, not hidden or distant ones.
 
-        mock_editor.on_mouse_button_up_event(event)
+        Under the cursor: the menu bar (visible) and the hidden up arrow over the strips; the
+        canvas is distant. The press is elsewhere, so only the release comes here.
+        """
+        scene = idle_editor.scene
+        (hidden,) = [
+            sprite
+            for sprite in scene.all_sprites
+            if isinstance(sprite, ScrollArrowSprite) and not sprite.visible
+        ][:1]
+        position = hidden.rect.clip(scene.screen.get_rect()).center
+        (under_cursor,) = [
+            sprite
+            for sprite in scene.all_sprites
+            if sprite.visible and sprite.rect.collidepoint(position)
+        ]
+        distant = scene.canvas
+        assert not distant.rect.collidepoint(position)
+        idle_editor.mouse_down(idle_editor.empty_place())
+        spies = {
+            name: mocker.spy(sprite, 'on_mouse_button_up_event')
+            for name, sprite in (
+                ('under cursor', under_cursor),
+                ('hidden', hidden),
+                ('distant', distant),
+            )
+        }
 
-        under_cursor.on_mouse_button_up_event.assert_called_once_with(event)
-        hidden.on_mouse_button_up_event.assert_not_called()
-        distant.on_mouse_button_up_event.assert_not_called()
+        idle_editor.mouse_up(position)
 
-    def test_mouse_drag_reaches_visible_sprites(self, mock_editor, mocker):
-        """Mouse drags go to visible sprites only."""
-        visible_sprite = mocker.Mock(visible=True)
-        hidden_sprite = mocker.Mock(visible=False)
-        mock_editor.all_sprites = [visible_sprite, hidden_sprite]
-        event = _make_event(pos=(5, 5))
+        spies['under cursor'].assert_called_once()
+        assert spies['under cursor'].call_args.args[0].pos == position
+        spies['hidden'].assert_not_called()
+        spies['distant'].assert_not_called()
 
-        mock_editor.on_mouse_drag_event(event, None)
+    @pytest.mark.draws_frames
+    def test_mouse_drag_reaches_visible_sprites(self, idle_editor, mocker):
+        """Mouse drags go to visible sprites only (the canvas is drawn; the up arrow is hidden)."""
+        scene = idle_editor.scene
+        hidden_sprite = next(
+            sprite
+            for sprite in scene.all_sprites
+            if isinstance(sprite, ScrollArrowSprite) and not sprite.visible
+        )
+        start = idle_editor.empty_place()
+        idle_editor.mouse_down(start)
+        visible_drag = mocker.spy(scene.canvas, 'on_mouse_drag_event')
+        hidden_drag = mocker.spy(hidden_sprite, 'on_mouse_drag_event')
 
-        visible_sprite.on_mouse_drag_event.assert_called_once_with(event, None)
-        hidden_sprite.on_mouse_drag_event.assert_not_called()
+        idle_editor.move_mouse((start[0] + 2, start[1]), buttons=(1, 0, 0))
 
-    def test_mouse_motion_reaches_visible_sprites_and_hovers_sliders(self, mock_editor, mocker):
+        visible_drag.assert_called_once()
+        hidden_drag.assert_not_called()
+        idle_editor.mouse_up((start[0] + 2, start[1]))
+
+    @pytest.mark.draws_frames
+    def test_mouse_motion_reaches_visible_sprites_and_hovers_sliders(self, idle_editor, mocker):
         """Mouse motion updates slider hover and reaches visible sprites only."""
-        hover = mocker.patch.object(mock_editor._slider_manager, 'update_slider_hover_effects')
-        visible_sprite = mocker.Mock(visible=True)
-        hidden_sprite = mocker.Mock(visible=False)
-        mock_editor.all_sprites = [visible_sprite, hidden_sprite]
-        event = _make_event(pos=(5, 5))
+        scene = idle_editor.scene
+        hidden_sprite = next(
+            sprite
+            for sprite in scene.all_sprites
+            if isinstance(sprite, ScrollArrowSprite) and not sprite.visible
+        )
+        place = idle_editor.empty_place()
+        hover = mocker.spy(scene._slider_manager, 'update_slider_hover_effects')
+        visible_motion = mocker.spy(scene.canvas, 'on_mouse_motion_event')
+        hidden_motion = mocker.spy(hidden_sprite, 'on_mouse_motion_event')
 
-        mock_editor.on_mouse_motion_event(event)
+        idle_editor.move_mouse(place)
 
-        hover.assert_called_once_with((5, 5))
-        visible_sprite.on_mouse_motion_event.assert_called_once_with(event)
-        hidden_sprite.on_mouse_motion_event.assert_not_called()
+        hover.assert_called_once_with(place)
+        visible_motion.assert_called_once()
+        hidden_motion.assert_not_called()
 
 
 # ===========================================================================
@@ -3029,7 +3782,7 @@ class TestSceneLifecycleAndUpdate:
         mock_editor.canvas.update_animation.assert_called_with(mock_editor.dt)
 
     def test_update_runs_every_per_frame_service(self, mock_editor, mocker):
-        """A scene update animates the canvas and runs the controller, click and AI checks."""
+        """A scene update animates the canvas and runs the controller and AI checks."""
         from glitchygames.scenes.scene import Scene
 
         mocker.patch.object(Scene, 'update')
@@ -3040,7 +3793,6 @@ class TestSceneLifecycleAndUpdate:
         movements = mocker.patch.object(
             mock_editor.controller_handler, 'update_continuous_movements'
         )
-        click_timer = mocker.patch.object(mock_editor._frame_operations, 'check_single_click_timer')
         ai_responses = mocker.patch.object(mock_editor._ai_integration, 'check_responses')
 
         mock_editor.update()
@@ -3048,7 +3800,6 @@ class TestSceneLifecycleAndUpdate:
         update_canvas.assert_called_once()
         adjustments.assert_called_once()
         movements.assert_called_once()
-        click_timer.assert_called_once()
         ai_responses.assert_called_once()
 
     def test_update_animates_the_canvas_once_a_frame(self, mock_editor, mocker):
@@ -3162,50 +3913,6 @@ class TestKeyboardHandling:
         mock_editor.canvas.previous_animation.assert_called_once_with()
         mock_editor.canvas.next_animation.assert_called_once_with()
 
-    def test_down_arrow_moves_to_next_animation(self, mock_editor, mocker):
-        """DOWN moves the canvas to the next animation and scrolls the film strips to it."""
-        scroll = mocker.patch.object(
-            mock_editor.film_strip_coordinator, 'scroll_to_current_animation'
-        )
-
-        mock_editor.on_key_down_event(_make_event(key=pygame.K_DOWN, mod=0))
-
-        mock_editor.canvas.next_animation.assert_called_once()
-        scroll.assert_called_once()
-
-    @pytest.mark.parametrize(
-        ('key', 'direction'),
-        [(pygame.K_UP, 'up'), (pygame.K_DOWN, 'down')],
-    )
-    def test_slider_mode_arrows_navigate_slider_modes(self, mock_editor, mocker, key, direction):
-        """In slider mode UP and DOWN move between slider modes, not animations."""
-        mocker.patch.object(
-            mock_editor._slider_manager, 'is_any_controller_in_slider_mode', return_value=True
-        )
-        navigation = mocker.patch.object(
-            mock_editor.controller_handler, 'handle_slider_mode_navigation'
-        )
-
-        mock_editor.on_key_down_event(_make_event(key=key, mod=0))
-
-        navigation.assert_called_once_with(direction)
-        mock_editor.canvas.previous_animation.assert_not_called()
-        mock_editor.canvas.next_animation.assert_not_called()
-
-    def test_slider_mode_other_keys_do_not_reach_the_canvas(self, mock_editor, mocker):
-        """In slider mode other keys are swallowed rather than routed to the canvas."""
-        mocker.patch.object(
-            mock_editor._slider_manager, 'is_any_controller_in_slider_mode', return_value=True
-        )
-        navigation = mocker.patch.object(
-            mock_editor.controller_handler, 'handle_slider_mode_navigation'
-        )
-
-        mock_editor.on_key_down_event(_make_event(key=pygame.K_a, mod=0))
-
-        navigation.assert_not_called()
-        mock_editor.canvas.handle_keyboard_event.assert_not_called()
-
     def test_slider_mode_entered_during_handling_skips_canvas(self, mock_editor, mocker):
         """When slider mode starts while the key is being handled, the canvas is skipped."""
         mocker.patch.object(
@@ -3273,6 +3980,58 @@ class TestKeyboardHandling:
         handler.assert_called_once_with(event)
 
 
+@pytest.mark.draws_frames
+class TestKeyboardHandlingInTheRunningEditor:
+    """Key-down routing on the real editor: each key posted as the player's input.
+
+    The keys are posted through ``post_input_event`` and delivered by the engine's own frame;
+    slider mode is a stand-in pad's slot put in a slider mode.
+    """
+
+    def test_down_arrow_moves_to_next_animation(self, idle_editor, mocker):
+        """DOWN moves the canvas to the next animation and scrolls the film strips to it."""
+        scene = idle_editor.scene
+        next_animation = mocker.spy(scene.canvas, 'next_animation')
+        scroll = mocker.spy(scene.film_strip_coordinator, 'scroll_to_current_animation')
+
+        idle_editor.press_key(pygame.K_DOWN)
+
+        next_animation.assert_called_once()
+        scroll.assert_called_once()
+
+    @pytest.mark.black_frame_expected(reason='the slider mode tests inspect calls, not the screen')
+    @pytest.mark.parametrize(
+        ('key', 'direction'),
+        [(pygame.K_UP, 'up'), (pygame.K_DOWN, 'down')],
+    )
+    def test_slider_mode_arrows_navigate_slider_modes(self, pad_editor, mocker, key, direction):
+        """In slider mode UP and DOWN move between slider modes, not animations."""
+        scene = pad_editor.scene
+        _pad_in_mode(pad_editor, ControllerMode.R_SLIDER)
+        navigation = mocker.spy(scene.controller_handler, 'handle_slider_mode_navigation')
+        previous_animation = mocker.spy(scene.canvas, 'previous_animation')
+        next_animation = mocker.spy(scene.canvas, 'next_animation')
+
+        pad_editor.press_key(key)
+
+        navigation.assert_called_once_with(direction)
+        previous_animation.assert_not_called()
+        next_animation.assert_not_called()
+
+    @pytest.mark.black_frame_expected(reason='the slider mode tests inspect calls, not the screen')
+    def test_slider_mode_other_keys_do_not_reach_the_canvas(self, pad_editor, mocker):
+        """In slider mode other keys are swallowed rather than routed to the canvas."""
+        scene = pad_editor.scene
+        _pad_in_mode(pad_editor, ControllerMode.R_SLIDER)
+        navigation = mocker.spy(scene.controller_handler, 'handle_slider_mode_navigation')
+        canvas_keys = mocker.spy(scene.canvas, 'handle_keyboard_event')
+
+        pad_editor.press_key(pygame.K_a)
+
+        navigation.assert_not_called()
+        canvas_keys.assert_not_called()
+
+
 # ===========================================================================
 # 60. Undo/Redo Fallback Paths
 # ===========================================================================
@@ -3314,14 +4073,18 @@ class TestUndoRedoFallbacks:
 class TestEventHandlingAndDropFiles:
     """Tests for file drops."""
 
-    def test_drop_file_goes_to_file_io(self, mock_editor, mocker):
+    @pytest.mark.draws_frames
+    def test_drop_file_goes_to_file_io(self, idle_editor, mocker, tmp_path):
         """A dropped file is handed to the file I/O manager."""
-        mock_editor._file_io = mocker.Mock()
-        event = _make_event(file='sprite.toml')
+        file_io_drop = mocker.spy(idle_editor.scene._file_io, 'on_drop_file_event')
+        path = tmp_path / 'sprite.toml'
+        path.write_text('# dropped off the canvas: not read\n', encoding='utf-8')
 
-        mock_editor.on_drop_file_event(event)
+        idle_editor.drop_file_at(path, position=idle_editor.empty_place())
 
-        mock_editor._file_io.on_drop_file_event.assert_called_once_with(event)
+        file_io_drop.assert_called_once()
+        (event,) = file_io_drop.call_args.args
+        assert event.file == str(path)
 
 
 # ===========================================================================
@@ -3397,39 +4160,21 @@ CHECKERBOARD_COLORS = {CHECKERBOARD_LIGHT, CHECKERBOARD_DARK}
 PAINT_RGB = (200, 10, 10)
 
 
-def _paint_pixel(editor, *, x, y, color):
-    """Paint one canvas pixel with a real mouse press and release."""
-    from glitchygames import events
+def _paint_pixel(editor: UndoingEditor, *, x, y, color):
+    """Paint one canvas pixel with a mouse press and release, posted as the player's input."""
+    editor.scene.canvas.active_color = color
+    _click_pixel(editor, x=x, y=y)
 
-    canvas = editor.canvas
-    canvas.active_color = color
+
+def _click_pixel(editor: UndoingEditor, *, x, y):
+    """Click one canvas pixel (press and release, posted as input), with the brush as it is."""
+    canvas = editor.scene.canvas
     position = (
         canvas.rect.x + x * canvas.pixel_width + 1,
         canvas.rect.y + y * canvas.pixel_height + 1,
     )
-    editor.on_left_mouse_button_down_event(
-        events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1),
-    )
-    editor.on_mouse_button_up_event(
-        events.MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=position, button=1),
-    )
-
-
-def _click_pixel(editor, *, x, y):
-    """Click one canvas pixel with a real mouse press and release, with the brush as it is."""
-    from glitchygames import events
-
-    canvas = editor.canvas
-    position = (
-        canvas.rect.x + x * canvas.pixel_width + 1,
-        canvas.rect.y + y * canvas.pixel_height + 1,
-    )
-    editor.on_left_mouse_button_down_event(
-        events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1),
-    )
-    editor.on_mouse_button_up_event(
-        events.MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=position, button=1),
-    )
+    editor.mouse_down(position)
+    editor.mouse_up(position)
 
 
 def _drawn_rgb_at(editor, *, x, y):
@@ -3476,25 +4221,27 @@ class TestTransparencySavesAsTheKey:
         (frames,) = reloaded.frames.values()
         assert frames[0].get_pixel_data() == [TRANSPARENCY_KEY_COLOR] * 6
 
-    def test_erasing_a_pixel_saves_the_key_glyph(self, bitmap_editor, tmp_path):
+    @pytest.mark.draws_frames
+    def test_erasing_a_pixel_saves_the_key_glyph(self, idle_editor, tmp_path):
         """Painting the key (magenta at alpha 0) over a painted pixel erases it."""
-        bitmap_editor.on_new_file_event('3x2')
-        _paint_pixel(bitmap_editor, x=1, y=0, color=(*PAINT_RGB, 255))
-        _paint_pixel(bitmap_editor, x=2, y=0, color=(*PAINT_RGB, 255))
-        _paint_pixel(bitmap_editor, x=1, y=0, color=TRANSPARENCY_KEY_COLOR)
+        idle_editor.scene.on_new_file_event('3x2')
+        _paint_pixel(idle_editor, x=1, y=0, color=(*PAINT_RGB, 255))
+        _paint_pixel(idle_editor, x=2, y=0, color=(*PAINT_RGB, 255))
+        _paint_pixel(idle_editor, x=1, y=0, color=TRANSPARENCY_KEY_COLOR)
 
-        rows = self._saved_rows(bitmap_editor, tmp_path / 'erased.toml')
+        rows = self._saved_rows(idle_editor.scene, tmp_path / 'erased.toml')
 
         assert rows[0][1] == '\u2588'
         assert rows[0][2] != '\u2588'
 
-    def test_painted_opaque_magenta_saves_as_a_visible_color(self, bitmap_editor, tmp_path):
+    @pytest.mark.draws_frames
+    def test_painted_opaque_magenta_saves_as_a_visible_color(self, idle_editor, tmp_path):
         """Since version 2 opaque magenta is a color: its own glyph, written with alpha = 255."""
-        bitmap_editor.on_new_file_event('3x2')
-        _paint_pixel(bitmap_editor, x=1, y=0, color=(*MAGENTA_RGB, 255))
+        idle_editor.scene.on_new_file_event('3x2')
+        _paint_pixel(idle_editor, x=1, y=0, color=(*MAGENTA_RGB, 255))
         path = tmp_path / 'magenta.toml'
 
-        rows = self._saved_rows(bitmap_editor, path)
+        rows = self._saved_rows(idle_editor.scene, path)
 
         glyph = rows[0][1]
         assert glyph != '\u2588'
@@ -3565,81 +4312,93 @@ def assert_blended_over_the_checks(*, drawn, color):
         ), (drawn_color, expected)
 
 
-def _press_key(editor, key):
-    """Press one key, with no modifier, in the editor."""
-    from glitchygames import events
-
-    editor.on_key_down_event(events.KeyEvent(pygame.KEYDOWN, key=key, mod=0))
+def _press_key(editor: UndoingEditor, key):
+    """Press one key, with no modifier, in the editor (posted as input, in one frame)."""
+    editor.key_down(key)
 
 
 class TestErasing:
     """The eraser paints the transparency key; opaque magenta stays a color (format version 2)."""
 
-    def test_the_e_key_turns_the_eraser_on_and_off(self, bitmap_editor):
+    @pytest.mark.draws_frames
+    def test_the_e_key_turns_the_eraser_on_and_off(self, idle_editor):
         """E toggles the eraser."""
-        assert bitmap_editor.canvas.erasing is False
+        assert idle_editor.scene.canvas.erasing is False
 
-        _press_key(bitmap_editor, pygame.K_e)
-        assert bitmap_editor.canvas.erasing is True
+        _press_key(idle_editor, pygame.K_e)
+        assert idle_editor.scene.canvas.erasing is True
 
-        _press_key(bitmap_editor, pygame.K_e)
-        assert bitmap_editor.canvas.erasing is False
+        _press_key(idle_editor, pygame.K_e)
+        assert idle_editor.scene.canvas.erasing is False
 
-    def test_a_mouse_click_while_erasing_paints_the_key(self, bitmap_editor, tmp_path):
+    @pytest.mark.draws_frames
+    def test_a_mouse_click_while_erasing_paints_the_key(self, idle_editor, tmp_path):
         """With the eraser on, a click leaves the key whatever the sliders' color, and saves it."""
-        bitmap_editor.on_new_file_event('3x2')
-        bitmap_editor.apply_color(red=200, green=10, blue=10, alpha=255)
-        _paint_pixel(bitmap_editor, x=1, y=0, color=(*PAINT_RGB, 255))
-        _press_key(bitmap_editor, pygame.K_e)
+        idle_editor.scene.on_new_file_event('3x2')
+        idle_editor.scene.apply_color(red=200, green=10, blue=10, alpha=255)
+        _paint_pixel(idle_editor, x=1, y=0, color=(*PAINT_RGB, 255))
+        _press_key(idle_editor, pygame.K_e)
+        # Preconditions: the paint and the E key had their effect
+        assert idle_editor.scene.canvas.pixels[1] == (*PAINT_RGB, 255)
+        assert idle_editor.scene.canvas.erasing is True
 
-        _click_pixel(bitmap_editor, x=1, y=0)
+        _click_pixel(idle_editor, x=1, y=0)
 
-        assert bitmap_editor.canvas.pixels[1] == TRANSPARENCY_KEY_COLOR
-        rows = TestTransparencySavesAsTheKey._saved_rows(bitmap_editor, tmp_path / 'erased.toml')
+        assert idle_editor.scene.canvas.pixels[1] == TRANSPARENCY_KEY_COLOR
+        rows = TestTransparencySavesAsTheKey._saved_rows(
+            idle_editor.scene, tmp_path / 'erased.toml'
+        )
         assert rows[0][1] == '\u2588'
 
-    def test_undo_brings_an_erased_pixel_back(self, bitmap_editor):
+    @pytest.mark.draws_frames
+    def test_undo_brings_an_erased_pixel_back(self, idle_editor):
         """An erase is one undo step, like any paint."""
-        bitmap_editor.on_new_file_event('3x2')
-        _paint_pixel(bitmap_editor, x=1, y=0, color=(*PAINT_RGB, 255))
-        _press_key(bitmap_editor, pygame.K_e)
-        _click_pixel(bitmap_editor, x=1, y=0)
+        idle_editor.scene.on_new_file_event('3x2')
+        _paint_pixel(idle_editor, x=1, y=0, color=(*PAINT_RGB, 255))
+        _press_key(idle_editor, pygame.K_e)
+        _click_pixel(idle_editor, x=1, y=0)
 
-        bitmap_editor.handle_undo()
+        idle_editor.scene.handle_undo()
 
-        assert bitmap_editor.canvas.pixels[1] == (*PAINT_RGB, 255)
+        assert idle_editor.scene.canvas.pixels[1] == (*PAINT_RGB, 255)
 
-    def test_picking_a_color_turns_the_eraser_off(self, bitmap_editor):
+    @pytest.mark.draws_frames
+    def test_picking_a_color_turns_the_eraser_off(self, idle_editor):
         """Choosing a color (sliders, eyedropper) means painting with it: the eraser goes off."""
-        _press_key(bitmap_editor, pygame.K_e)
+        _press_key(idle_editor, pygame.K_e)
+        assert idle_editor.scene.canvas.erasing is True, 'precondition: E turned the eraser on'
 
-        bitmap_editor.apply_color(red=255, green=0, blue=255, alpha=255)
+        idle_editor.scene.apply_color(red=255, green=0, blue=255, alpha=255)
 
-        assert bitmap_editor.canvas.erasing is False
-        assert bitmap_editor.canvas.brush_color == (255, 0, 255, 255)
+        assert idle_editor.scene.canvas.erasing is False
+        assert idle_editor.scene.canvas.brush_color == (255, 0, 255, 255)
 
-    def test_opaque_magenta_from_the_sliders_paints_magenta(self, bitmap_editor):
+    @pytest.mark.draws_frames
+    def test_opaque_magenta_from_the_sliders_paints_magenta(self, idle_editor):
         """With the eraser off, the sliders' opaque magenta is painted as itself."""
-        bitmap_editor.on_new_file_event('3x2')
-        bitmap_editor.apply_color(red=255, green=0, blue=255, alpha=255)
+        idle_editor.scene.on_new_file_event('3x2')
+        idle_editor.scene.apply_color(red=255, green=0, blue=255, alpha=255)
 
-        _click_pixel(bitmap_editor, x=2, y=1)
+        _click_pixel(idle_editor, x=2, y=1)
 
-        assert bitmap_editor.canvas.pixels[5] == (255, 0, 255, 255)
+        assert idle_editor.scene.canvas.pixels[5] == (255, 0, 255, 255)
 
-    def test_a_controller_paints_the_key_while_erasing(self, bitmap_editor):
+    @pytest.mark.draws_frames
+    def test_a_controller_paints_the_key_while_erasing(self, idle_editor):
         """Controller painting uses the eraser too (it painted opaque black before)."""
         from bitmappy.controllers.modes import ControllerMode
 
-        bitmap_editor.on_new_file_event('3x2')
-        _paint_pixel(bitmap_editor, x=0, y=1, color=(*PAINT_RGB, 255))
-        bitmap_editor.mode_switcher.register_controller(0, ControllerMode.CANVAS)
-        bitmap_editor.mode_switcher.save_controller_position(0, (0, 1))
-        _press_key(bitmap_editor, pygame.K_e)
+        idle_editor.scene.on_new_file_event('3x2')
+        _paint_pixel(idle_editor, x=0, y=1, color=(*PAINT_RGB, 255))
+        idle_editor.scene.mode_switcher.register_controller(0, ControllerMode.CANVAS)
+        idle_editor.scene.mode_switcher.save_controller_position(0, (0, 1))
+        _press_key(idle_editor, pygame.K_e)
 
-        bitmap_editor.controller_handler.canvas.canvas_paint_at_controller_position(0, force=True)
+        idle_editor.scene.controller_handler.canvas.canvas_paint_at_controller_position(
+            0, force=True
+        )
 
-        assert bitmap_editor.canvas.pixels[3] == TRANSPARENCY_KEY_COLOR
+        assert idle_editor.scene.canvas.pixels[3] == TRANSPARENCY_KEY_COLOR
 
     def test_the_right_stick_click_toggles_the_eraser_in_canvas_mode(self, bitmap_editor):
         """A controller in canvas mode turns the eraser on and off with the right stick click."""
@@ -3666,31 +4425,37 @@ class TestTransparentPixelsShowACheckerboard:
 
         assert _cell_rgb_colors(bitmap_editor, x=1, y=1) == CHECKERBOARD_COLORS
 
-    def test_an_opaque_magenta_pixel_shows_magenta(self, bitmap_editor):
+    @pytest.mark.draws_frames
+    def test_an_opaque_magenta_pixel_shows_magenta(self, idle_editor):
         """Opaque magenta is a color: its cell is all magenta."""
-        bitmap_editor.on_new_file_event('3x2')
-        _paint_pixel(bitmap_editor, x=1, y=1, color=(*MAGENTA_RGB, 255))
-        bitmap_editor.canvas.force_redraw()
+        idle_editor.scene.on_new_file_event('3x2')
+        _paint_pixel(idle_editor, x=1, y=1, color=(*MAGENTA_RGB, 255))
+        idle_editor.scene.canvas.force_redraw()
 
-        assert _cell_rgb_colors(bitmap_editor, x=1, y=1) == {MAGENTA_RGB}
+        assert _cell_rgb_colors(idle_editor.scene, x=1, y=1) == {MAGENTA_RGB}
 
-    def test_any_alpha_zero_pixel_shows_the_checkerboard(self, bitmap_editor):
+    @pytest.mark.draws_frames
+    def test_any_alpha_zero_pixel_shows_the_checkerboard(self, idle_editor):
         """A color other than the key's at alpha 0 hides too (only alpha 0 hides)."""
-        bitmap_editor.on_new_file_event('3x2')
-        _paint_pixel(bitmap_editor, x=0, y=0, color=(10, 200, 10, 0))
-        bitmap_editor.canvas.force_redraw()
+        idle_editor.scene.on_new_file_event('3x2')
+        _paint_pixel(idle_editor, x=0, y=0, color=(10, 200, 10, 0))
+        assert idle_editor.scene.canvas.pixels[0] == (10, 200, 10, 0), 'precondition: painted'
+        idle_editor.scene.canvas.force_redraw()
 
-        assert _cell_rgb_colors(bitmap_editor, x=0, y=0) == CHECKERBOARD_COLORS
+        assert _cell_rgb_colors(idle_editor.scene, x=0, y=0) == CHECKERBOARD_COLORS
 
+    @pytest.mark.draws_frames
     @pytest.mark.parametrize('alpha', [0, 1, 128, 254, 255])
-    def test_a_pixel_draws_its_color_over_the_checkerboard_at_its_alpha(self, bitmap_editor, alpha):
+    def test_a_pixel_draws_its_color_over_the_checkerboard_at_its_alpha(self, idle_editor, alpha):
         """Every cell pixel is the color blended over its check, opaque: nothing behind shows."""
         color = (10, 200, 10, alpha)
-        bitmap_editor.on_new_file_event('3x2')
-        _paint_pixel(bitmap_editor, x=1, y=1, color=color)
-        bitmap_editor.canvas.force_redraw()
+        idle_editor.scene.on_new_file_event('3x2')
+        _paint_pixel(idle_editor, x=1, y=1, color=color)
+        # Precondition: the click painted pixel (1, 1), the fifth of a 3-wide canvas
+        assert idle_editor.scene.canvas.pixels[4] == color
+        idle_editor.scene.canvas.force_redraw()
 
-        drawn = _cell_rgba_colors(bitmap_editor, x=1, y=1)
+        drawn = _cell_rgba_colors(idle_editor.scene, x=1, y=1)
         assert {rgba[3] for rgba in drawn} == {255}
         assert_blended_over_the_checks(drawn={rgba[:3] for rgba in drawn}, color=color)
 
@@ -3698,68 +4463,60 @@ class TestTransparentPixelsShowACheckerboard:
 class TestCanvasRedrawInTheRealEditor:
     """Undo, redo and a new canvas change what the real canvas image shows."""
 
-    def test_undo_and_redo_redraw_the_painted_pixel(self, bitmap_editor):
+    @pytest.mark.draws_frames
+    def test_undo_and_redo_redraw_the_painted_pixel(self, idle_editor):
         """Undo draws the pixel's old colour again and redo draws the paint again."""
-        _paint_pixel(bitmap_editor, x=3, y=4, color=(*PAINT_RGB, 255))
-        bitmap_editor.canvas.force_redraw()
-        assert _drawn_rgb_at(bitmap_editor, x=3, y=4) == PAINT_RGB
+        _paint_pixel(idle_editor, x=3, y=4, color=(*PAINT_RGB, 255))
+        idle_editor.scene.canvas.force_redraw()
+        assert _drawn_rgb_at(idle_editor.scene, x=3, y=4) == PAINT_RGB
 
-        bitmap_editor.handle_undo()
-        assert _cell_rgb_colors(bitmap_editor, x=3, y=4) == CHECKERBOARD_COLORS
+        idle_editor.scene.handle_undo()
+        assert _cell_rgb_colors(idle_editor.scene, x=3, y=4) == CHECKERBOARD_COLORS
 
-        bitmap_editor.handle_redo()
-        assert _drawn_rgb_at(bitmap_editor, x=3, y=4) == PAINT_RGB
+        idle_editor.scene.handle_redo()
+        assert _drawn_rgb_at(idle_editor.scene, x=3, y=4) == PAINT_RGB
 
-    def test_new_file_draws_a_blank_canvas(self, bitmap_editor):
+    @pytest.mark.draws_frames
+    def test_new_file_draws_a_blank_canvas(self, idle_editor):
         """A new 3x2 file draws every pixel of the new canvas transparent, the old paint gone."""
-        _paint_pixel(bitmap_editor, x=0, y=0, color=(*PAINT_RGB, 255))
-        assert _drawn_rgb_at(bitmap_editor, x=0, y=0) == PAINT_RGB
+        _paint_pixel(idle_editor, x=0, y=0, color=(*PAINT_RGB, 255))
+        assert _drawn_rgb_at(idle_editor.scene, x=0, y=0) == PAINT_RGB
 
-        bitmap_editor.on_new_file_event('3x2')
+        idle_editor.scene.on_new_file_event('3x2')
 
-        canvas = bitmap_editor.canvas
+        canvas = idle_editor.scene.canvas
         assert (canvas.pixels_across, canvas.pixels_tall) == (3, 2)
         assert canvas.image.get_size() == (3 * canvas.pixel_width, 2 * canvas.pixel_height)
         assert all(
-            _cell_rgb_colors(bitmap_editor, x=x, y=y) == CHECKERBOARD_COLORS
+            _cell_rgb_colors(idle_editor.scene, x=x, y=y) == CHECKERBOARD_COLORS
             for x in range(3)
             for y in range(2)
         )
 
-    def test_a_drag_released_outside_the_canvas_is_finished(self, bitmap_editor):
+    @pytest.mark.draws_frames
+    def test_a_drag_released_outside_the_canvas_is_finished(self, idle_editor):
         """Releasing a canvas drag off the canvas still flushes the stroke (BUGS.md #120).
 
         The release went only to sprites under the mouse, so the stroke was never written to
         the frame or submitted to undo, and the canvas stayed in its drag.
         """
-        from glitchygames import events
-
-        canvas = bitmap_editor.canvas
-        canvas.active_color = (*PAINT_RGB, 255)
+        scene = idle_editor.scene
+        canvas = scene.canvas
+        idle_editor.choose_color(PAINT_RGB)
 
         def pixel_position(x):
             return (canvas.rect.x + x * canvas.pixel_width + 1, canvas.rect.y + 1)
 
-        bitmap_editor.on_left_mouse_button_down_event(
-            events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=pixel_position(0), button=1),
-        )
+        idle_editor.mouse_down(pixel_position(0))
         for pixel_x in (1, 2):
-            bitmap_editor.on_left_mouse_drag_event(
-                events.MouseMotionEvent(
-                    pygame.MOUSEMOTION, pos=pixel_position(pixel_x), buttons=(1, 0, 0)
-                ),
-                None,
-            )
+            idle_editor.move_mouse(pixel_position(pixel_x), buttons=(1, 0, 0))
         assert canvas._drag_active is True
         outside_the_canvas = (canvas.rect.right + 5, canvas.rect.y + 1)
         assert not canvas.rect.collidepoint(outside_the_canvas)
+        # The hand drags off the canvas, then lets go there
+        idle_editor.move_mouse(outside_the_canvas, buttons=(1, 0, 0))
 
-        bitmap_editor.on_left_mouse_button_up_event(
-            events.MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=outside_the_canvas, button=1),
-        )
-        bitmap_editor.on_mouse_button_up_event(
-            events.MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=outside_the_canvas, button=1),
-        )
+        idle_editor.mouse_up(outside_the_canvas)
 
         assert canvas._drag_active is False
         frame = canvas.animated_sprite.animation_data[canvas.current_animation][
@@ -3768,61 +4525,59 @@ class TestCanvasRedrawInTheRealEditor:
         frame_pixels = frame.get_pixel_data()
         assert [tuple(color)[:3] for color in frame_pixels[:3]] == [PAINT_RGB] * 3
         # The whole stroke undoes in one step
-        bitmap_editor.handle_undo()
-        assert all(
-            _cell_rgb_colors(bitmap_editor, x=x, y=0) == CHECKERBOARD_COLORS for x in range(3)
-        )
+        idle_editor.press_with_control(pygame.K_z)
+        assert all(_cell_rgb_colors(scene, x=x, y=0) == CHECKERBOARD_COLORS for x in range(3))
 
-    def test_a_release_over_the_canvas_reaches_it_once(self, bitmap_editor, mocker):
+    @pytest.mark.draws_frames
+    def test_a_release_over_the_canvas_reaches_it_once(self, idle_editor, mocker):
         """A release over the canvas goes to it as a sprite under the mouse, and only then.
 
         The outside-the-canvas route (BUGS.md #120) must not hand it the same release twice.
         """
-        from glitchygames import events
-
-        canvas = bitmap_editor.canvas
+        canvas = idle_editor.scene.canvas
         on_canvas = (canvas.rect.x + 1, canvas.rect.y + 1)
+        idle_editor.mouse_down(on_canvas)
         canvas_release = mocker.spy(canvas, 'on_left_mouse_button_up_event')
 
-        bitmap_editor.on_left_mouse_button_up_event(
-            events.MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=on_canvas, button=1),
-        )
+        idle_editor.mouse_up(on_canvas)
 
         assert canvas_release.call_count == 1
 
+    @pytest.mark.draws_frames
     @pytest.mark.expected_log('WARNING', 'game.tools.bitmappy', 'Invalid dimensions format')
     @pytest.mark.parametrize('dimensions', ['0x16', '16x0', '-4x4'])
-    def test_non_positive_dimensions_keep_the_canvas(self, bitmap_editor, caplog, dimensions):
+    def test_non_positive_dimensions_keep_the_canvas(self, idle_editor, caplog, dimensions):
         """A zero or negative size is refused as invalid; the painted canvas stays as it was.
 
         A zero width or height used to raise ZeroDivisionError sizing the pixels, and a
         negative one a pygame error making the surface, crashing the editor.
         """
-        _paint_pixel(bitmap_editor, x=0, y=0, color=(*PAINT_RGB, 255))
+        _paint_pixel(idle_editor, x=0, y=0, color=(*PAINT_RGB, 255))
 
-        bitmap_editor.on_new_file_event(dimensions)
+        idle_editor.scene.on_new_file_event(dimensions)
 
-        canvas = bitmap_editor.canvas
+        canvas = idle_editor.scene.canvas
         assert (canvas.pixels_across, canvas.pixels_tall) == (32, 32)
-        assert _drawn_rgb_at(bitmap_editor, x=0, y=0) == PAINT_RGB
+        assert _drawn_rgb_at(idle_editor.scene, x=0, y=0) == PAINT_RGB
         assert f"Invalid dimensions format '{dimensions}'" in caplog.text
 
+    @pytest.mark.draws_frames
     @pytest.mark.expected_log('WARNING', 'game.tools.bitmappy', 'too large to fit the canvas area')
     @pytest.mark.parametrize('dimensions', ['351x16', '16x10000'])
     def test_dimensions_too_large_for_a_pixel_keep_the_canvas(
-        self, bitmap_editor, caplog, dimensions
+        self, idle_editor, caplog, dimensions
     ):
         """A size whose pixels would be 0 screen pixels wide is refused (BUGS.md #176).
 
         It used to build a zero-size canvas that could not be seen or drawn on.
         """
-        _paint_pixel(bitmap_editor, x=0, y=0, color=(*PAINT_RGB, 255))
+        _paint_pixel(idle_editor, x=0, y=0, color=(*PAINT_RGB, 255))
 
-        bitmap_editor.on_new_file_event(dimensions)
+        idle_editor.scene.on_new_file_event(dimensions)
 
-        canvas = bitmap_editor.canvas
+        canvas = idle_editor.scene.canvas
         assert (canvas.pixels_across, canvas.pixels_tall) == (32, 32)
-        assert _drawn_rgb_at(bitmap_editor, x=0, y=0) == PAINT_RGB
+        assert _drawn_rgb_at(idle_editor.scene, x=0, y=0) == PAINT_RGB
         assert f"Invalid dimensions '{dimensions}': too large" in caplog.text
 
     @pytest.mark.expected_log(
@@ -3913,7 +4668,8 @@ def _frame_pixel_data(editor):
 class TestUndoHistoryStartsOverInTheRealEditor:
     """A loaded sprite or a new canvas never receives the previous sprite's undo or redo."""
 
-    def test_undo_after_loading_another_sprite_leaves_it_unchanged(self, bitmap_editor, tmp_path):
+    @pytest.mark.draws_frames
+    def test_undo_after_loading_another_sprite_leaves_it_unchanged(self, idle_editor, tmp_path):
         """Paint on A, load B with the same animation names, Ctrl+Z: B keeps its pixels.
 
         The stroke covers the dark pixel, so undoing it onto B would write A's dark colour over
@@ -3924,35 +4680,40 @@ class TestUndoHistoryStartsOverInTheRealEditor:
             tmp_path / 'second.toml',
             dark_color=GREEN_RGB,
         )
-        bitmap_editor.canvas.on_load_file_event(first_sprite)
-        _paint_pixel(bitmap_editor, x=0, y=0, color=(*PAINT_RGB, 255))
+        idle_editor.scene.canvas.on_load_file_event(first_sprite)
+        _paint_pixel(idle_editor, x=0, y=0, color=(*PAINT_RGB, 255))
+        assert idle_editor.undo_steps() > 0, 'precondition: the paint is undoable'
 
-        bitmap_editor.canvas.on_load_file_event(second_sprite)
-        loaded_pixels = _frame_pixel_data(bitmap_editor)
-        bitmap_editor.handle_undo()
+        idle_editor.scene.canvas.on_load_file_event(second_sprite)
+        loaded_pixels = _frame_pixel_data(idle_editor.scene)
+        idle_editor.scene.handle_undo()
 
-        assert _frame_pixel_data(bitmap_editor) == loaded_pixels
-        assert not bitmap_editor.undo_redo_manager.frame_undo_stacks
-        assert not bitmap_editor.undo_redo_manager.can_undo()
+        assert _frame_pixel_data(idle_editor.scene) == loaded_pixels
+        assert not idle_editor.scene.undo_redo_manager.frame_undo_stacks
+        assert not idle_editor.scene.undo_redo_manager.can_undo()
 
-    def test_redo_after_loading_another_sprite_leaves_it_unchanged(self, bitmap_editor, tmp_path):
+    @pytest.mark.draws_frames
+    def test_redo_after_loading_another_sprite_leaves_it_unchanged(self, idle_editor, tmp_path):
         """Paint on A and undo it, load B, Ctrl+Shift+Z: A's stroke is not redone onto B."""
         first_sprite = _write_two_animation_sprite(tmp_path / 'first.toml', dark_color=DARK_RGB)
         second_sprite = _write_two_animation_sprite(
             tmp_path / 'second.toml',
             dark_color=GREEN_RGB,
         )
-        bitmap_editor.canvas.on_load_file_event(first_sprite)
-        _paint_pixel(bitmap_editor, x=1, y=1, color=(*PAINT_RGB, 255))
-        bitmap_editor.handle_undo()
+        idle_editor.scene.canvas.on_load_file_event(first_sprite)
+        _paint_pixel(idle_editor, x=1, y=1, color=(*PAINT_RGB, 255))
+        idle_editor.scene.handle_undo()
+        assert any(idle_editor.scene.undo_redo_manager.frame_redo_stacks.values()), (
+            'precondition: the paint is redoable'
+        )
 
-        bitmap_editor.canvas.on_load_file_event(second_sprite)
-        loaded_pixels = _frame_pixel_data(bitmap_editor)
-        bitmap_editor.handle_redo()
+        idle_editor.scene.canvas.on_load_file_event(second_sprite)
+        loaded_pixels = _frame_pixel_data(idle_editor.scene)
+        idle_editor.scene.handle_redo()
 
-        assert _frame_pixel_data(bitmap_editor) == loaded_pixels
-        assert not bitmap_editor.undo_redo_manager.frame_redo_stacks
-        assert not bitmap_editor.undo_redo_manager.can_redo()
+        assert _frame_pixel_data(idle_editor.scene) == loaded_pixels
+        assert not idle_editor.scene.undo_redo_manager.frame_redo_stacks
+        assert not idle_editor.scene.undo_redo_manager.can_redo()
 
     def test_undoing_a_film_strip_change_of_the_old_sprite_is_not_applied(
         self,
@@ -4003,49 +4764,54 @@ class TestUndoHistoryStartsOverInTheRealEditor:
         )
         assert not bitmap_editor.undo_redo_manager.can_undo()
 
+    @pytest.mark.draws_frames
     @pytest.mark.expected_log('ERROR', 'game.tools.bitmappy', 'File not found')
-    def test_a_load_that_fails_keeps_the_history(self, bitmap_editor, tmp_path):
+    def test_a_load_that_fails_keeps_the_history(self, idle_editor, tmp_path):
         """A file that cannot be loaded leaves the sprite, so its undo history stays too."""
-        _paint_pixel(bitmap_editor, x=1, y=1, color=(*PAINT_RGB, 255))
+        _paint_pixel(idle_editor, x=1, y=1, color=(*PAINT_RGB, 255))
+        assert idle_editor.undo_steps() > 0, 'precondition: the paint is undoable'
 
-        bitmap_editor.canvas.on_load_file_event(str(tmp_path / 'missing.toml'))
-        bitmap_editor.handle_undo()
+        idle_editor.scene.canvas.on_load_file_event(str(tmp_path / 'missing.toml'))
+        idle_editor.scene.handle_undo()
 
-        bitmap_editor.canvas.force_redraw()
-        assert _cell_rgb_colors(bitmap_editor, x=1, y=1) == CHECKERBOARD_COLORS
+        idle_editor.scene.canvas.force_redraw()
+        assert _cell_rgb_colors(idle_editor.scene, x=1, y=1) == CHECKERBOARD_COLORS
 
+    @pytest.mark.draws_frames
     @pytest.mark.expected_log(
         'ERROR', 'game.tools.bitmappy', 'Error in on_load_file_event for animated sprite'
     )
     def test_a_load_that_fails_after_replacing_the_sprite_still_clears_the_history(
         self,
-        bitmap_editor,
+        idle_editor,
         tmp_path,
         mocker,
     ):
         """Once the sprite is replaced, the old history goes even if a later load step fails."""
-        _paint_pixel(bitmap_editor, x=1, y=1, color=(*PAINT_RGB, 255))
+        _paint_pixel(idle_editor, x=1, y=1, color=(*PAINT_RGB, 255))
+        assert idle_editor.undo_steps() > 0, 'precondition: the paint is undoable'
         mocker.patch.object(
-            bitmap_editor.canvas,
+            idle_editor.scene.canvas,
             '_finalize_sprite_loading',
             side_effect=ValueError('finalizing failed'),
         )
 
         second_sprite = tmp_path / 'second.toml'
-        bitmap_editor.canvas.on_load_file_event(
+        idle_editor.scene.canvas.on_load_file_event(
             _write_two_animation_sprite(second_sprite, dark_color=GREEN_RGB),
         )
 
         # The text box wraps long lines: compare the words
-        assert ' '.join(bitmap_editor.debug_text.text.split()) == (
+        assert ' '.join(idle_editor.scene.debug_text.text.split()) == (
             f'Error loading sprite: finalizing failed ({second_sprite})'
         )
-        assert not bitmap_editor.undo_redo_manager.frame_undo_stacks
-        assert not bitmap_editor.undo_redo_manager.can_undo()
+        assert not idle_editor.scene.undo_redo_manager.frame_undo_stacks
+        assert not idle_editor.scene.undo_redo_manager.can_undo()
 
+    @pytest.mark.draws_frames
     def test_a_stroke_unfinished_at_the_load_is_not_recorded_for_the_loaded_sprite(
         self,
-        bitmap_editor,
+        idle_editor,
         tmp_path,
     ):
         """A press on A whose release comes after B is loaded records nothing for B."""
@@ -4053,34 +4819,30 @@ class TestUndoHistoryStartsOverInTheRealEditor:
             tmp_path / 'second.toml',
             dark_color=GREEN_RGB,
         )
-        from glitchygames import events
+        scene = idle_editor.scene
+        canvas = scene.canvas
+        idle_editor.choose_color(PAINT_RGB)
+        idle_editor.mouse_down((canvas.rect.x + 1, canvas.rect.y + 1))
 
-        canvas = bitmap_editor.canvas
-        canvas.active_color = (*PAINT_RGB, 255)
-        position = (canvas.rect.x + 1, canvas.rect.y + 1)
-        bitmap_editor.on_left_mouse_button_down_event(
-            events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=position, button=1),
-        )
+        scene.canvas.on_load_file_event(str(second_sprite))
+        idle_editor.mouse_up((0, 0))
 
-        bitmap_editor.canvas.on_load_file_event(second_sprite)
-        bitmap_editor.on_mouse_button_up_event(
-            events.MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(0, 0), button=1),
-        )
+        assert not scene.undo_redo_manager.frame_undo_stacks
+        assert not scene.undo_redo_manager.can_undo()
 
-        assert not bitmap_editor.undo_redo_manager.frame_undo_stacks
-        assert not bitmap_editor.undo_redo_manager.can_undo()
-
-    def test_undo_after_a_new_canvas_leaves_it_blank(self, bitmap_editor):
+    @pytest.mark.draws_frames
+    def test_undo_after_a_new_canvas_leaves_it_blank(self, idle_editor):
         """Paint, start a new canvas of the same size, Ctrl+Z: the new canvas stays blank."""
-        _paint_pixel(bitmap_editor, x=1, y=1, color=(*PAINT_RGB, 255))
+        _paint_pixel(idle_editor, x=1, y=1, color=(*PAINT_RGB, 255))
+        assert idle_editor.undo_steps() > 0, 'precondition: the paint is undoable'
 
-        bitmap_editor.on_new_file_event('32x32')
-        new_canvas_pixels = _frame_pixel_data(bitmap_editor)
-        bitmap_editor.handle_undo()
+        idle_editor.scene.on_new_file_event('32x32')
+        new_canvas_pixels = _frame_pixel_data(idle_editor.scene)
+        idle_editor.scene.handle_undo()
 
-        assert _frame_pixel_data(bitmap_editor) == new_canvas_pixels
-        assert not bitmap_editor.undo_redo_manager.frame_undo_stacks
-        assert not bitmap_editor.undo_redo_manager.can_undo()
+        assert _frame_pixel_data(idle_editor.scene) == new_canvas_pixels
+        assert not idle_editor.scene.undo_redo_manager.frame_undo_stacks
+        assert not idle_editor.scene.undo_redo_manager.can_undo()
 
 
 @pytest.mark.parametrize(
@@ -4383,7 +5145,7 @@ class TestEveryCanvasChangeRepaintsOnce:
 
     A change made before the canvas updates (an event: a click, undo, redo, a load) is repainted
     by the canvas's own update(); one asked for after it (the editor's late steps: controller
-    moves, the click timer, AI responses) by the editor's last step of the frame. Either way the
+    moves and AI responses) by the editor's last step of the frame. Either way the
     change reaches the screen in its own frame, with one repaint. Read on the screen.
     """
 
