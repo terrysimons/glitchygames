@@ -22,8 +22,6 @@ from tests.ui.mouse_capture_support import (
     MenusGame,
     MenusMadeBarBetweenItemsGame,
     MenusMadeItemsFirstGame,
-    press,
-    release,
 )
 from tests.ui.running_widgets_support import running_widgets
 
@@ -817,10 +815,10 @@ def _run_the_menu_invariant(*, scene_class, seed):
     is held (bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md).
     """
     generator = random.Random(seed)
-    with golden_game(scene_class=scene_class, random_seed=1) as manager:
-        scene = manager.active_scene
+    with running_widgets(scene_class=scene_class) as stage:
+        scene = stage.scene
         assert isinstance(scene, MenusGame)
-        manager.run_frame()
+        stage.run_frame()
         places = [
             *(item.rect.center for item in scene.items),
             (scene.menu_bar.rect.right - 5, scene.menu_bar.rect.centery),
@@ -837,13 +835,13 @@ def _run_the_menu_invariant(*, scene_class, seed):
                     expected.extend(
                         item.name for item in scene.items if item.rect.collidepoint(place)
                     )
-                release(manager, place, button=button)
+                stage.mouse_up(place, button=button)
             else:
                 held[button] = place
-                press(manager, place, button=button)
+                stage.mouse_down(place, button=button)
         for button in sorted(held):
-            release(manager, EMPTY_PLACE, button=button)
-        manager.run_frame()
+            stage.mouse_up(EMPTY_PLACE, button=button)
+        stage.run_frame()
 
         assert scene.chosen == expected
         assert [item.name for item in scene.items if item.is_active] == []
@@ -874,17 +872,15 @@ class TestEveryMenuChoiceIsMadeOnce:
     )
     def test_one_click(self, scene_class, pressed, let_go_over, chosen):
         """Each gesture once: the item let go of over, exactly once, and none on the bar alone."""
-        with golden_game(scene_class=scene_class, random_seed=1) as manager:
-            scene = manager.active_scene
+        with running_widgets(scene_class=scene_class) as stage:
+            scene = stage.scene
             assert isinstance(scene, MenusGame)
-            manager.run_frame()
+            stage.run_frame()
             items = {item.name: item for item in scene.items}
             bar_end = (scene.menu_bar.rect.right - 5, scene.menu_bar.rect.centery)
-            press(manager, bar_end if pressed == 'the bar' else items[pressed].rect.center)
-            release(
-                manager, bar_end if let_go_over == 'the bar' else items[let_go_over].rect.center
-            )
-            manager.run_frame()
+            stage.mouse_down(bar_end if pressed == 'the bar' else items[pressed].rect.center)
+            stage.mouse_up(bar_end if let_go_over == 'the bar' else items[let_go_over].rect.center)
+            stage.run_frame()
 
             assert scene.chosen == chosen
             assert [name for name, item in items.items() if item.is_active] == []

@@ -14,7 +14,7 @@ from glitchygames.replay.tools.golden_traces import golden_game
 from glitchygames.scenes import Scene
 from glitchygames.ui import ColorChannel, ColorWellSprite, MultiLineTextBox, SliderSprite
 from glitchygames.ui.checkerboard import CHECKERBOARD_DARK, CHECKERBOARD_LIGHT
-from tests.ui.mouse_capture_support import EMPTY_PLACE, WidgetsGame, move, press, release
+from tests.ui.mouse_capture_support import EMPTY_PLACE, WidgetsGame
 from tests.ui.running_widgets_support import running_widgets
 
 # Test constants to avoid magic values
@@ -1133,8 +1133,8 @@ class TestASliderLetGoOfBesideItself:
 
     @pytest.mark.parametrize('let_go_over', ['an empty place', 'the button', 'the notes box'])
     def test_a_later_move_over_it_changes_nothing(self, let_go_over):
-        with golden_game(scene_class=WidgetsGame, random_seed=1) as manager:
-            scene = manager.active_scene
+        with running_widgets(scene_class=WidgetsGame) as stage:
+            scene = stage.scene
             assert isinstance(scene, WidgetsGame)
             slider = scene.slider
             places = {
@@ -1142,10 +1142,10 @@ class TestASliderLetGoOfBesideItself:
                 'the button': scene.button.rect.center,
                 'the notes box': scene.notes.rect.center,
             }
-            press(manager, (slider.rect.x + 13, slider.rect.centery))
+            stage.mouse_down((slider.rect.x + 13, slider.rect.centery))
             assert (slider.dragging, slider.value) == (True, 13)
 
-            release(manager, places[let_go_over])
-            move(manager, (slider.rect.x + 196, slider.rect.centery))
+            stage.mouse_up(places[let_go_over])
+            stage.move_mouse((slider.rect.x + 196, slider.rect.centery))
 
             assert (slider.dragging, slider.value) == (False, 13)

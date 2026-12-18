@@ -82,14 +82,7 @@ from tests.fonts.font_fixtures import (
     surface_pixels,
 )
 from tests.running_game_support import key_event
-from tests.ui.mouse_capture_support import (
-    EMPTY_PLACE,
-    WidgetsGame,
-    move,
-    press,
-    release,
-    scrollbar_thumb_center,
-)
+from tests.ui.mouse_capture_support import EMPTY_PLACE, WidgetsGame, scrollbar_thumb_center
 from tests.ui.running_widgets_support import focused_input_box, hold_modifiers, running_widgets
 
 if TYPE_CHECKING:
@@ -5775,7 +5768,7 @@ class TestEveryWidgetTakesTheWholeMouse:
         But for a widget that takes the wheel (``TAKES_MOUSE_WHEEL``): a notch's press and release
         are its turn's, so they reach nobody.
         """
-        from glitchygames.replay.tools.golden_traces import FRAME_SECONDS, golden_game
+        from glitchygames.replay.tools.golden_traces import FRAME_SECONDS
 
         # The pointer is where the events are, as on a real display
         mocker.patch('pygame.mouse.get_pos', return_value=POINT_OVER_EVERY_WIDGET)
@@ -5838,32 +5831,31 @@ class TestAWidgetPressedAndLetGoOfElsewhere:
     @pytest.mark.parametrize('widget_name', ['button', 'text_box'])
     @pytest.mark.parametrize('let_go_over', ['an empty place', 'the checkbox'])
     def test_it_is_drawn_unpressed_again(self, widget_name, let_go_over):
-        with golden_game(scene_class=WidgetsGame, random_seed=1) as manager:
-            scene = manager.active_scene
+        with running_widgets(scene_class=WidgetsGame) as stage:
+            scene = stage.scene
             assert isinstance(scene, WidgetsGame)
             widget = getattr(scene, widget_name)
-            manager.run_frame()
+            stage.run_frame()
             unpressed = _rgb_on_screen(_inside(widget))
-            press(manager, widget.rect.center)
+            stage.mouse_down(widget.rect.center)
             assert _rgb_on_screen(_inside(widget)) != unpressed
 
-            release(
-                manager,
-                EMPTY_PLACE if let_go_over == 'an empty place' else scene.checkbox.rect.center,
+            stage.mouse_up(
+                EMPTY_PLACE if let_go_over == 'an empty place' else scene.checkbox.rect.center
             )
-            manager.run_frame()
+            stage.run_frame()
 
             assert _rgb_on_screen(_inside(widget)) == unpressed
             assert scene.widgets_held() == []
             assert (scene.clicks, scene.checkbox.checked) == ([], False)
 
     def test_a_button_let_go_of_over_itself_is_a_click(self):
-        with golden_game(scene_class=WidgetsGame, random_seed=1) as manager:
-            scene = manager.active_scene
+        with running_widgets(scene_class=WidgetsGame) as stage:
+            scene = stage.scene
             assert isinstance(scene, WidgetsGame)
 
-            press(manager, scene.button.rect.center)
-            release(manager, (scene.button.rect.right - 2, scene.button.rect.centery))
+            stage.mouse_down(scene.button.rect.center)
+            stage.mouse_up((scene.button.rect.right - 2, scene.button.rect.centery))
 
             assert scene.clicks == ['button']
             assert scene.widgets_held() == []
@@ -5880,8 +5872,8 @@ class TestAWidgetPressedAndLetGoOfElsewhere:
     def test_a_checkbox_ticks_only_when_pressed_and_let_go_of_over_it(
         self, pressed_on, let_go_over, ticked
     ):
-        with golden_game(scene_class=WidgetsGame, random_seed=1) as manager:
-            scene = manager.active_scene
+        with running_widgets(scene_class=WidgetsGame) as stage:
+            scene = stage.scene
             assert isinstance(scene, WidgetsGame)
             places = {
                 'checkbox': scene.checkbox.rect.center,
@@ -5889,8 +5881,8 @@ class TestAWidgetPressedAndLetGoOfElsewhere:
                 'an empty place': EMPTY_PLACE,
             }
 
-            press(manager, places[pressed_on])
-            release(manager, places[let_go_over])
+            stage.mouse_down(places[pressed_on])
+            stage.mouse_up(places[let_go_over])
 
             assert scene.checkbox.checked is ticked
             assert scene.clicks == []
@@ -5931,10 +5923,10 @@ def _run_the_pointer_capture_invariant(*, seed, mocker):
     button reports each, and the checkbox ticks or unticks on each, and on nothing else.
     """
     generator = random.Random(seed)
-    with golden_game(scene_class=WidgetsGame, random_seed=1) as manager:
-        scene = manager.active_scene
+    with running_widgets(scene_class=WidgetsGame) as stage:
+        scene = stage.scene
         assert isinstance(scene, WidgetsGame)
-        manager.run_frame()
+        stage.run_frame()
         places = _places_over_the_widgets(scene)
         handler_names = [*RELEASE_HANDLERS.values(), 'on_mouse_button_up_event']
         spies = {
@@ -5950,19 +5942,19 @@ def _run_the_pointer_capture_invariant(*, seed, mocker):
             if action == 'press' and len(held) < len(RELEASE_HANDLERS):
                 button = generator.choice([b for b in RELEASE_HANDLERS if b not in held])
                 held[button] = (scene.sprites_at_position(pos=place), place)
-                press(manager, place, button=button)
+                stage.mouse_down(place, button=button)
             elif action == 'release' and held:
                 button = generator.choice(sorted(held))
                 expected.count_release(button=button, pressed=held.pop(button), let_go_at=place)
-                release(manager, place, button=button)
+                stage.mouse_up(place, button=button)
             else:
-                buttons_held = tuple(int(b in held) for b in RELEASE_HANDLERS)
-                move(manager, place, buttons_held=buttons_held)
+                left, middle, right = (int(b in held) for b in RELEASE_HANDLERS)
+                stage.move_mouse(place, buttons=(left, middle, right))
         for button in sorted(held):
             place = generator.choice(places)
             expected.count_release(button=button, pressed=held.pop(button), let_go_at=place)
-            release(manager, place, button=button)
-        manager.run_frame()
+            stage.mouse_up(place, button=button)
+        stage.run_frame()
 
         received = {key: spy.call_count for key, spy in spies.items()}
         assert received == expected.handler_calls

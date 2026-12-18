@@ -53,9 +53,9 @@ class WidgetStage(Scene):
 
     It ignores a motion itself, as a plain game does: the mouse manager hands the motion to the
     widget under the pointer. It notes each menu choice (``menu_choices``). A backdrop under
-    every widget takes each press over no widget, as in the pointer-capture game
-    (tests/ui/mouse_capture_support.py): a release over nothing would reach the scene's own
-    stub, which reports it under ``--no-unhandled-events``.
+    every widget takes each press over no widget: a release over nothing would reach the scene's
+    own stub, which reports it under ``--no-unhandled-events``. The pointer-capture games
+    (tests/ui/mouse_capture_support.py) are stages with widgets of their own.
     """
 
     NAME = 'Widget stage'
