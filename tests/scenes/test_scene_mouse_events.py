@@ -5,6 +5,10 @@ pointer: real sprites in the scene's real sprite group, found by the scene's rea
 check (sprites_at_position), receiving real mouse events.
 """
 
+import gc
+import logging
+import weakref
+
 import pygame
 import pytest
 
@@ -925,6 +929,50 @@ class TestADragFollowsItsPress:
                 (drop_handler, dragged_to),
             ]
             assert scene.beside.noted == []
+
+
+@pytest.mark.draws_frames
+class TestAClickWithNoDragLeavesNoNote:
+    """A click with no drag brings no drop: the scene keeps no note of its release past it.
+
+    The scene notes where each release went, for the drop that may follow it in the same release
+    (``Scene.sprites_given_the_release``). A click with no motion brings none, and its note kept
+    its sprites alive until that button's next release (the review of
+    bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md, Minor A). The next press
+    of the button ends it.
+    """
+
+    @pytest.mark.parametrize('button', DRAG_AND_DROP_HANDLERS)
+    def test_a_clicked_sprite_removed_since_is_not_kept_after_the_next_press(self, button):
+        """Clicked, removed, and the button pressed again elsewhere: nothing keeps the sprite.
+
+        Logging is off for the test: a captured log record's arguments hold the sprite too.
+        """
+        logging.disable(logging.CRITICAL)
+        try:
+            with golden_game(scene_class=DragGame, random_seed=1) as manager:
+                scene = manager.active_scene
+                assert isinstance(scene, DragGame)
+                clicked = DragRecordingSprite(
+                    *DRAGGED_SPRITE_RECT, name='Clicked', groups=scene.all_sprites
+                )
+                clicked_reference = weakref.ref(clicked)
+                press(manager, OVER_THE_DRAGGED_SPRITE, button=button)
+                release(manager, OVER_THE_DRAGGED_SPRITE, button=button)
+                # No drag came, so no drop either
+                assert clicked.noted == []
+                clicked.kill()
+                del clicked
+
+                # Held, not yet let go of: its release would replace the note anyway
+                press(manager, BESIDE_THE_DRAGGED_SPRITE, button=button)
+                gc.collect()
+                still_kept = clicked_reference() is not None
+                release(manager, BESIDE_THE_DRAGGED_SPRITE, button=button)
+        finally:
+            logging.disable(logging.NOTSET)
+
+        assert still_kept is False
 
 
 class TestPointerCapture:

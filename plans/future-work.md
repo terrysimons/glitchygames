@@ -380,9 +380,9 @@ local branches are deleted. The decisions made on the way, for the record:
   - The mouse manager keeps one `mouse_dragging` flag for every button (`events/mouse.py`): with
     the left button held and moved, a right click with no motion gets the drop, and the later
     left release gets none. Keep one per button (review of
-    bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md, Minor 5). With it, the
-    scene's note of where each release went (`Scene._sprites_given_release`) can be cleared when
-    no drop follows (Minor 1, parked: today it waits for the button's next release).
+    bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md, Minor 5). (The scene's
+    note of where each release went is cleared at the button's next press, which needs no such
+    flag: Minor 1, fixed.)
   - Owner's call: a drag of a press the active scene never got (after a switch, on a takeover)
     still goes to the sprites under the pointer, while its release and drop go nowhere. Make it
     strict? The reviewer recommends it (Minor 2).

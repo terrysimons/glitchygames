@@ -182,15 +182,18 @@
     pressed on the slider, then dragged in three steps: on_change is called once a step. With the
     slider's left-button check planted out, both cases failed (`assert 7 == (1 + 3)`). The plant
     was reverted, and the file matched its copy byte for byte.
-  - Parked: the release's note (`_sprites_given_release`) outlives a click that brings no drop,
-    until that button's next release or the scene's cleanup. It is bounded (one entry per button
-    and handler) and never misdelivered (a drop must be that very release).
-    - Clearing it needs to know that no drop is coming, and only the mouse manager knows that:
-      its single `mouse_dragging` flag for every button, which the drop follows.
-    - The scene can't clear it at the release (`forget_mouse_press`), because the drop comes
-      after.
-    - So it waits for the to-do on one dragging flag per button (plans/future-work.md), which
-      decides when a drop comes at all.
+  - The release's note (`_sprites_given_release`) outlived a click that brought no drop, until
+    that button's next release or the scene's cleanup. It was bounded (one entry per button and
+    handler) and never misdelivered (a drop must be that very release), so it was first parked.
+    - The re-review showed it can be cleared without a dragging flag per button. The mouse
+      manager hands out a drop within the release's own call (`events/mouse.py`), so by the
+      button's next press none is coming.
+    - Fixed: `Scene.record_mouse_press` forgets the button's notes.
+    - Test: `TestAClickWithNoDragLeavesNoNote` in `tests/scenes/test_scene_mouse_events.py`, for
+      buttons 1 to 3. A sprite is clicked with no drag, removed, and the button pressed again
+      elsewhere; then nothing keeps the sprite alive (a weak reference, with logging off, as a
+      captured log record holds it too). Before the fix, all three cases failed:
+      `assert True is False`, the sprite still alive.
 - **Existing tests moved from motion to drag** (same expectations, same number of hand calls):
   - `test_slider_mouse_drag_handling` in `tests/ui/test_ui_sliders.py`.
   - `test_the_scrollbar_leaves_the_view_where_it_was_put[a drag of the thumb]` in

@@ -4731,10 +4731,11 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         pointer is, so a slider dragged past its end, or a scrollbar thumb dragged out of its box,
         follows it there. Every button and the generic drag follow this one rule.
 
-        A sprite removed since the press gets none; a hidden one still does. A drag of a press
-        noted for no sprites under this handler (a press the scene's own override handed out
-        without ``hand_press_to_sprites``, or one that never reached this scene) goes to the
-        sprites under the pointer, as every drag did before capture.
+        A sprite removed since the press gets none; a hidden one still does. A press noted with
+        no sprites (one over nothing) sends its drags nowhere. Only a drag with no press noted
+        for this handler at all (a press the scene's own override handed out without
+        ``hand_press_to_sprites``, or one that never reached this scene) goes to the sprites
+        under the pointer, as every drag did before capture.
 
         Args:
             button: The held button (the drag's trigger's).
@@ -4830,11 +4831,18 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         ``record_key_press`` does for keys. ``forget_mouse_press`` ends it at the release.
         Games never call it; it is public only because the scene manager calls it.
 
+        It also forgets where the button's last release went (``sprites_given_the_release``):
+        the mouse manager hands out a drop within the release's own call, so by the next press
+        none is coming, and a click with no drag keeps no sprite alive past it.
+
         Args:
             button: The mouse button.
 
         """
         self._mouse_buttons_pressed_in_scene.add(button)
+        self._sprites_given_release = {
+            key: given for key, given in self._sprites_given_release.items() if key[0] != button
+        }
 
     def forget_mouse_press(self: Self, *, button: int) -> None:
         """Forget that a mouse button's press reached this scene: its release has been handed out.
