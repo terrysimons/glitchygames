@@ -29,6 +29,7 @@ from scripts.workspace_packages import (
 )
 
 from glitchygames import logical_names
+from glitchygames.recording import post_input_event
 from glitchygames.replay.tools.golden_traces import FRAME_SECONDS, golden_game, press, release
 from tests.ast_scanning import (
     import_bindings,
@@ -514,15 +515,15 @@ def test_the_home_page_example_draws_a_pixel_the_arrow_keys_move(tmp_path, mocke
 
         # A release reaches the scene after that frame's dt_tick, so the frame after it
         # settles the pixel
-        pygame.event.post(press(pygame.K_RIGHT))
+        post_input_event(press(pygame.K_RIGHT))
         run_home_page_example_frames(manager=manager, count=HOME_PAGE_EXAMPLE_FRAMES)
-        pygame.event.post(release(pygame.K_RIGHT))
+        post_input_event(release(pygame.K_RIGHT))
         run_home_page_example_frames(manager=manager, count=1)
         [(right_x, right_y)] = white_pixels()
 
-        pygame.event.post(press(pygame.K_DOWN))
+        post_input_event(press(pygame.K_DOWN))
         run_home_page_example_frames(manager=manager, count=HOME_PAGE_EXAMPLE_FRAMES)
-        pygame.event.post(release(pygame.K_DOWN))
+        post_input_event(release(pygame.K_DOWN))
         run_home_page_example_frames(manager=manager, count=1)
         [(down_x, down_y)] = white_pixels()
 
