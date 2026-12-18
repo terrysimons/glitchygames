@@ -364,10 +364,24 @@ class HeldPresses:
             event: A raw pygame event.
             press_goes_to: Who gets the event, if it is a press.
 
+        A window that loses the focus may get no release for a key held then, so the keys held are
+        forgotten: the key's next press is a new press, not a repeat of the old one, and ends any
+        key capture left from before (``Scene._handle_focused_sprite_events``). A release that
+        does come later is still delivered (a release with no press noted is a scene's). Mouse
+        and gamepad buttons are kept (plans/future-work.md, "Should the engine send releases for
+        presses held through a focus loss").
+
         Returns:
             True for the release of a press no scene was given, False for anything else.
 
         """
+        if event.type == pygame.WINDOWFOCUSLOST:
+            self._given_to = {
+                control: given_to
+                for control, given_to in self._given_to.items()
+                if control[0] != 'key'
+            }
+            return False
         if event.type in TAKEOVER_PRESS_EVENT_TYPES:
             control = _pressed_control(event=event)
             self._pressed_last = (control, control in self._given_to)
@@ -700,6 +714,8 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         # aside while a playback scope plays
         self._held_presses = HeldPresses()
         self._live_held_presses_behind_scope: HeldPresses | None = None
+        # The overlay keys whose last press the debug overlay took: their repeats are its too
+        self._overlay_keys_pressed: set[int] = set()
 
     def _initialize_supervision(self: Self) -> None:
         """Make the supervision state (``__init__``): supervisors, handlers, control events."""
@@ -1656,6 +1672,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         restart_game_frame_clock()
         self.reset_supervision()
         self._held_presses = HeldPresses()
+        self._overlay_keys_pressed = set()
         self.quit_requested = False
         self._timer_prev_deadline_ns = None
         self.screen_shake.clear()
@@ -1963,7 +1980,10 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         """Handle the debug overlay keys, then forward key-down events as the proxy would.
 
         F3 toggles the overlay and F4 cycles its panels, unless a sprite in the active scene has
-        keyboard focus (is_active), so typing into text fields is never intercepted. Every other
+        keyboard focus (is_active), so typing into text fields is never intercepted. A repeat of
+        either (the game's key repeat, the key held) goes where its press went: the overlay's
+        does nothing, so a held F3 toggles once, and a sprite's goes to the scene, whose key
+        capture hands it to that sprite, even if the press ended its focus. Every other
         key goes to the active scene (every Scene has the handler, and records the press first),
         or to the game engine when there is no active scene.
 
@@ -1974,9 +1994,16 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             AttributeError: If there is no active scene and the game engine has no handler.
 
         """
-        if event.key in OVERLAY_KEYS and not self._active_scene_has_focused_sprite():
-            self.debug_overlay.handle_key(key=event.key)
-            return
+        if event.key in OVERLAY_KEYS:
+            if self.is_key_repeat(event=event):
+                if event.key in self._overlay_keys_pressed:
+                    return
+            elif not self._active_scene_has_focused_sprite():
+                self._overlay_keys_pressed.add(event.key)
+                self.debug_overlay.handle_key(key=event.key)
+                return
+            else:
+                self._overlay_keys_pressed.discard(event.key)
         if self.active_scene is not None:
             # Recorded before dispatch, so a quit-key release knows this scene saw the press. A
             # repeat is not recorded: the key is still whoever's its first press made it, so a key
@@ -6001,8 +6028,7 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
             True if a focused sprite handled the event, False otherwise
 
         """
-        # `is True`: a test's Mock scene manager reports a truthy Mock for any call
-        if self.scene_manager.is_key_repeat(event=event) is True:
+        if self.scene_manager.is_key_repeat(event=event):
             capturing_sprite = self._sprite_given_key_press.get(event.key)
             if capturing_sprite is not None and capturing_sprite in self.all_sprites:
                 capturing_sprite.on_key_down_event(event)

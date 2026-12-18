@@ -80,6 +80,20 @@
     the box lets go; its quit is covered by the repeat not being recorded. The text-input demo's
     `InputBox` lets go of the focus on the release, not the press. The pause and game-over
     screens, the AI console (which filters raw events) and the games have no focused sprites.
+- **Re-review fix round** (2026-12-18):
+  - A key's release lost at a window focus loss made the key's next press count as a repeat: it
+    went to the sprite that took the old press, and after a scene change an Escape did not quit.
+    `HeldPresses` now forgets the keys held at `WINDOWFOCUSLOST`. The scene's captures are not
+    cleared there: the next (new) press already ends a stale capture, and a release that does come
+    late still reaches its sprite.
+  - Holding F3 or F4 with key repeat on toggled the debug overlay at the repeat rate. A repeat of
+    an overlay key now goes where its press went (`SceneManager.on_key_down_event`): the overlay's
+    does nothing, a sprite's goes to the sprite, which also closes the latent case of a sprite that
+    ends its focus on F3 or F4.
+  - Behavior change: Q held from the game into a pause, and let go of on the pause screen, no
+    longer quits from it. Its repeats on the pause screen are no new press, so the pause screen
+    never records it (`HeldPresses`, bugs/2026-12-16-key-repeat-on-a-pause-screen-leaves-the-games-key-held.md);
+    the pause screen's own Escape, which acts on its press, is unchanged.
 - **Tests**: `TestABareInputBoxOnAPlainScene` (`tests/ui/test_ui_input.py`: the click, a press let
   go of elsewhere, Tab and Escape); `TestKeyCapture` (`tests/scenes/test_scene_focus.py`: the
   release once to the taker, after a press that ended its focus, not to the sprite focused now, none
@@ -92,7 +106,11 @@
   release the scene took itself; a scene left for good forgets its captures; a held key keeps no
   killed sprite alive. Each failed with its part of the fix planted away (the repeat recorded, the
   repeat not handed to the sprite, the stale capture kept, `forget_key_captures` not called, a
-  plain dict).
+  plain dict). The re-review round adds `test_a_press_after_the_window_lost_the_focus_is_a_new_press`
+  and `test_escape_after_the_window_lost_the_focus_and_the_scene_changed_quits` (both fail without
+  the forgetting), and `TestOverlayKeysHeldWithKeyRepeat` (`tests/debug/test_manager_overlay.py`:
+  F3 and F4 held act once; a repeat of an F3 a sprite took stays with it), all three failing
+  first.
 - **Reporter**: Found 2026-12-18 by the round-1 move of the UI tests onto the running stage
 - **Date Reported**: 2026-12-18
 - **Files**: `src/glitchygames/ui/inputs.py`, `src/glitchygames/scenes/scene.py`

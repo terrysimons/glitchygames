@@ -623,3 +623,47 @@ class TestKeyCapture:
 
             assert sprite_alive() is None
             stage.key_up(pygame.K_a)
+
+    @pytest.mark.draws_frames
+    def test_a_press_after_the_window_lost_the_focus_is_a_new_press(self):
+        """A held in one box, the window loses the focus (no release comes), another box focused.
+
+        The next press of A is a new press, not a repeat of the old one: it goes to the box focused
+        now, with its release, and the first box gets nothing more.
+        """
+        with running_widgets() as stage:
+            first = stage.place(KeyTakingSprite(name='First', groups=stage.groups))
+            second = stage.place(KeyTakingSprite(name='Second', groups=stage.groups, x=40))
+            second.is_active = False
+            stage.key_down(pygame.K_a)
+            assert first.keys_pressed == [pygame.K_a]
+
+            stage.run_frame(pygame.event.Event(pygame.WINDOWFOCUSLOST, window=None))
+            first.is_active = False
+            second.is_active = True
+            stage.type_key(pygame.K_a)
+
+            assert first.keys_pressed == [pygame.K_a]
+            assert first.keys_released == []
+            assert second.keys_pressed == [pygame.K_a]
+            assert second.keys_released == [pygame.K_a]
+
+    @pytest.mark.draws_frames
+    def test_escape_after_the_window_lost_the_focus_and_the_scene_changed_quits(self, mocker):
+        """Esc held, the window loses the focus (no release comes), the game changes scene.
+
+        Esc pressed and let go of in the new scene is a new press, so it quits there: the press is
+        not taken for a repeat of the one whose release never came.
+        """
+        with running_widgets() as stage:
+            stage.key_down(pygame.K_ESCAPE)
+            stage.run_frame(pygame.event.Event(pygame.WINDOWFOCUSLOST, window=None))
+            next_scene = WidgetStage()
+            stage.manager.switch_to_scene(next_scene)
+            stage.run_frame()
+            assert stage.manager.active_scene is next_scene
+            quit_asked = mocker.spy(next_scene, '_handle_quit_key_press')
+
+            stage.type_key(pygame.K_ESCAPE)
+
+            assert quit_asked.call_count == 1

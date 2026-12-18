@@ -1307,7 +1307,10 @@ capture does, whether or not it still has the focus
   (`SceneManager.is_key_repeat`, from `HeldPresses`), so a held Esc that ended a text box's typing
   never reaches the scene's own key actions (`_handle_scene_key_events`), and the scene never
   records it as its own press, so its release never quits. A new press of the key ends any capture
-  left over (one whose release a scene's own `on_key_up_event` took without the base's).
+  left over (one whose release a scene's own `on_key_up_event` took without the base's). A window
+  that loses the focus may never get the release of a key held then, so `HeldPresses` forgets the
+  keys held at `WINDOWFOCUSLOST`: the key's next press is a new one, which goes to the sprite
+  focused then (and, with nothing focused, may quit).
 - A press that ends the focus (Esc in a `MultiLineTextBox`) still hands its release to the box,
   and an `InputBox` lets go of the focus on a Tab or Esc release, so either works straight on a
   plain scene with no owner forwarding keys.
@@ -3314,7 +3317,8 @@ scene has none (or there is no active scene), with the game engine's, which logs
 suppresses it (`src/glitchygames/scenes/scene.py`). Four it defines itself:
 
 - `on_key_down_event` takes F3 and F4 for the debug overlay (unless a sprite has keyboard focus),
-  and forwards every other key to the active scene.
+  and forwards every other key to the active scene. A repeat of F3 or F4 goes where its press
+  went: the overlay's does nothing (a held F3 toggles once), a sprite's goes to that sprite.
 - `on_fps_event` forwards to the active scene.
 - `on_game_event` is not forwarded: it calls the callback registered for the event's subtype
   (see [Extending GAMEEVENT](#extending-gameevent-in-your-game)).
