@@ -533,6 +533,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#ai-requests-seeds-and-failure-logs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        AI requests: seeds and failure logs
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -3152,6 +3163,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#ai-requests-seeds-and-failure-logs" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        AI requests: seeds and failure logs
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -3380,7 +3402,12 @@ the remedy; <code>--replay-trace OLD --rebaseline NEW --headless</code> converts
 <li><strong>Its other resources</strong> (the window icon and <code>bitmappy.cfg</code>) are beside them, in
   <code>src/apps/bitmappy/src/bitmappy/resources/</code>.</li>
 <li><strong>Its tests</strong> are in <code>src/apps/bitmappy/tests/</code>, with no <code>__init__.py</code>. Every test module is
-  named <code>test_bitmappy*.py</code>; <code>conftest.py</code> and the helper <code>film_strip_support.py</code> sit beside them.</li>
+  named <code>test_bitmappy*.py</code>; <code>conftest.py</code> and the helpers (<code>film_strip_support.py</code>,
+  <code>running_editor_support.py</code>) sit beside them. Input tests run the real editor in the engine's
+  frame harness (<code>running_editor_support.py</code>), each event posted with
+  <code>recording.post_input_event</code> and delivered by the engine's own frame, never posted straight to
+  pygame or handed to a handler (<code>.claude/rules/testing.md</code>, "Input goes through the engine's
+  proxy").</li>
 <li><strong>Its <abbr title="Artificial intelligence: here, the local AI service's language models">AI</abbr></strong> follows Lucid Circuit's feature flag (<code>--no-lucid-circuit</code>, off in a browser), and
   stays off with <code>--headless</code>, in a replay (a tile's, and in-game playback, included) and with no
   engine to ask: <code>ai_off_reason</code> (<code>src/apps/bitmappy/src/bitmappy/ai_manager.py</code>), through the
@@ -3415,12 +3442,20 @@ the remedy; <code>--replay-trace OLD --rebaseline NEW --headless</code> converts
 <td>Linux and others</td>
 <td>Allowed</td>
 </tr>
-<tr>
-<td>Browser (<code>emscripten</code>)</td>
-<td>Allowed (Save is a download; the browser sanitizes the name)</td>
-</tr>
 </tbody>
 </table>
+<ul>
+<li><strong>Save over a file that is there already asks first</strong> (<code>SaveDialogScene</code>, through the editor's
+  confirmation dialog, <code>ConfirmationDialogScene</code>, the one the quit prompt uses): "Replace
+  <code>&lt;name&gt;</code>?" with <strong>Replace</strong> and <strong>Cancel</strong>, the focus on Cancel, so an Enter pressed by habit
+  keeps the file. Cancel (Esc, controller B) writes nothing and goes back to the Save dialog with
+  the name kept; Replace saves, then goes back to the drawing, as a save that needed no question
+  does (from the quit prompt's Save..., the run then ends). In a browser it asks nothing: Save
+  writes the page's own copy and hands the player a download, which replaces nothing of theirs.
+  It used to replace the file without a word
+  (bugs/2026-12-17-save-replaces-a-file-without-asking.md).
+  | Browser (<code>emscripten</code>) | Allowed (Save is a download; the browser sanitizes the name) |</li>
+</ul>
 <p>Load is unchanged (a missing name is reported as "File not found").
   In a browser, Load opens the player's file picker instead (<code>src/glitchygames/user_files.py</code>); a
   chosen file the page cannot read or copy in is shown in the same debug text and logged on
@@ -3496,6 +3531,45 @@ is the editor's own code (<code>src/apps/bitmappy/src/bitmappy/</code>); the Eng
   does is call <code>glitchygames.process.end_with_the_parent()</code>, whose daemon thread waits for the editor
   to end and then ends the worker at once, whatever it is doing. An editor that is only suspended
   keeps its worker.</li>
+</ul>
+<h3 id="ai-requests-seeds-and-failure-logs"><abbr title="Artificial intelligence: here, the local AI service's language models">AI</abbr> requests: seeds and failure logs<a class="headerlink" href="#ai-requests-seeds-and-failure-logs" title="Permanent link">#</a></h3>
+<p>Every <abbr title="Artificial intelligence: here, the local AI service's language models">AI</abbr> sprite request has a seed, and every failed attempt logs what it asked and what came back
+(<code>src/glitchygames/ai/request_log.py</code>, shared by <code>AIManager</code> and the sprite generation service).</p>
+<ul>
+<li><strong>Seeds.</strong> A request's first seed is drawn from the named random stream <code>ai.sprite_request</code>
+  (<code>draw_request_seed()</code>), so <code>--random-seed N</code> repeats the seeds a run sends. Each retry has its
+  own seed, <code>retry_seed(first_seed=..., attempt=...)</code>, a hash of the first seed and the attempt
+  number, never a new draw: one first seed fixes the whole chain. Every attempt sends its seed as
+  <code>seed</code> in the chat request (<code>AIRequest.seed</code>, <code>LocalAIClient.create(seed=...)</code>); the <abbr title="Artificial intelligence: here, the local AI service's language models">AI</abbr> service
+  accepts <code>seed</code> (0 up to 2**32 - 2: 0xFFFFFFFF is llama.cpp's <code>LLAMA_DEFAULT_SEED</code>, "use a
+  random seed") and forwards it to the model server with <code>max_tokens</code>, <code>temperature</code>, <code>top_p</code>
+  and <code>response_format</code>.</li>
+<li><strong>Failure logs.</strong> A reply that fails validation, an error or apology reply, and a reply whose
+  pixel rows need repair, and a reply that passes validation but is refused by the loader
+  (<code>AI sprite load failed: &lt;error&gt;</code>) or by the canvas (<code>AI sprite refused by the canvas</code>), each
+  log one warning, which a player sees at the default level, through
+  <code>log_failed_attempt</code>. Its first line is the failure (<code>AI response validation failed: &lt;reason&gt;</code>),
+  then <code>attempt: N of M</code>, <code>seed:</code>, <code>parameters:</code> (the model and output limit), <code>request:</code> (every
+  message sent, whole) and <code>reply:</code> (the whole reply). When the retries run out, the error line
+  <code>Max retries (2) reached, ...</code> adds the request's first seed. An answer with no content (the
+  worker's error, an empty reply, a failed call) logs the same record with <code>reply:</code> <code>(none)</code>, from
+  the manager and, per failed call, from the worker (<code>AI API call failed: ...</code>: its headline, seed
+  and parameters only, its attempt <code>unknown</code>, as the editor's record carries the whole request;
+  the worker's logger writes to the worker's own stderr, not into the game's logging). A reply for
+  a request no longer pending logs <code>(not recorded)</code> for the request, <code>seed: None</code> and
+  <code>attempt: unknown</code>. The parameters logged are the ones the worker sends
+  (<code>ai_worker.ai_call_parameters</code>). The sprite generation service (the <abbr title="Application programming interface">API</abbr> and console path) logs
+  its failures the same way, one attempt of one.</li>
+<li><strong>Does the model repeat an answer for one seed?</strong> Not verified: no real model could be run
+  here. The chat endpoint is OpenAI-compatible; OpenAI documents <code>seed</code> as "a best effort to sample
+  deterministically" with determinism "not guaranteed"
+  (<a href="https://developers.openai.com/api/reference/resources/chat">https://developers.openai.com/api/reference/resources/chat</a>). The llama.cpp server documents
+  <code>seed</code> as "Set the random number generator (RNG) seed. Default: -1, which is a random seed" for
+  <code>/completion</code>
+  (<a href="https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md">https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md</a>), and says that with
+  <code>cache_prompt</code> "the logits are not guaranteed to be bit-for-bit identical for different batch
+  sizes", which "can cause nondeterministic results". So a seed makes sampling repeatable, but
+  an identical answer is not guaranteed.</li>
 </ul>
 <h2 id="class-hierarchy">Class Hierarchy<a class="headerlink" href="#class-hierarchy" title="Permanent link">#</a></h2>
 <h3 id="event-dispatch-chain-how-events-reach-your-scene">Event dispatch chain (how events reach your scene)<a class="headerlink" href="#event-dispatch-chain-how-events-reach-your-scene" title="Permanent link">#</a></h3>
@@ -3823,7 +3897,7 @@ fader) asks with <code>AnimatedCanvasSprite.request_redraw</code>, which marks i
 is repainted once that frame, however many changes asked, by <code>AnimatedCanvasSprite.force_redraw</code>
 (which repaints and marks it, so every repaint reaches the screen). A request made before the
 canvas updates (from an event) is repainted by the canvas's own <code>update()</code>; one made after it (the
-editor's late steps: controller moves, the click timer, <abbr title="Artificial intelligence: here, the local AI service's language models">AI</abbr> responses) by the editor's last step
+editor's late steps: controller moves and <abbr title="Artificial intelligence: here, the local AI service's language models">AI</abbr> responses) by the editor's last step
 of the frame, <code>AnimatedCanvasSprite.repaint_if_requested</code>, so it still shows in its own frame. Only
 the canvas's first picture, in its constructor, is painted at once. An idle frame redraws nothing,
 and mouse
@@ -3921,6 +3995,18 @@ one redo repeats it and selects what it selected. The first selection at start-u
 all. Undoing a frame selection moves the whole selection (canvas, editor and film strips) through
 <code>FilmStripCoordinator.select_frame_without_an_undo_step</code>
 (bugs/2026-11-26-adding-an-animation-took-two-undos.md).</p>
+<p>A stroke is one undo step however long it lasts: what one left press paints, up to its release,
+is submitted at the release and never before, whether a click, a drag or a Ctrl-click fill and the
+drag after it. No timer or frame count ends a step; a controller's stroke is likewise A's press to
+its release. The step is on the frame the stroke painted, noted at its press (the frame itself,
+not its place). A stroke also ends, as its own step, when the frame shown changes while it is held
+(a drag going on then paints the new frame as a stroke of its own), before an undo or redo, when
+the window loses the focus and when the editor is left, as no release comes then; one path does
+all of it, <code>AnimatedCanvasSprite.end_stroke</code>. A stroke whose frame is no longer shown at its end
+(a frame writer that did not end it first) is still recorded on its own frame, with a warning,
+or dropped with one when its frame has left the sprite. A stroke
+that changes nothing is no step
+(bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md).</p>
 <p>A frame's own undo history (its paints, pans and pastes) belongs to the frame, not to its place:
 <code>UndoRedoManager.follow_frames</code> reads an animation and index as the frame object there now, the
 pan and paste commands act on their frame wherever it is, and undoing a frame delete puts the same
@@ -3975,10 +4061,21 @@ which reads and writes the file; drag and drop is all the editor's (<code>FileIO
     subgraph DragDrop["Drag and Drop (FileIOManager)"]
         DROP_FILE["Dropped file"] --&gt; WHERE{"Where?"}
         WHERE --&gt;|"Film strip: image file"| FS_DROP["FilmStripSprite.on_drop_file_event()\non a frame: replace it\nelsewhere: insert a new frame"]
-        WHERE --&gt;|"Canvas: .toml"| CLOAD
-        WHERE --&gt;|"Canvas: .png"| CONVERT["convert_png_to_bitmappy()\nPNG -&gt; TOML"]
-        CONVERT --&gt; CLOAD
+        WHERE --&gt;|"Canvas: .toml or .png"| CLOAD
+    end
+
+    subgraph Picture["A picture (.png), however it arrives"]
+        PNG_IN["Canvas drop, Load dialog,\nbrowser picker, --file"] --&gt; CLOAD_PNG["AnimatedCanvasSprite._load_sprite_from_file()"]
+        CLOAD_PNG --&gt; CONVERT["FileIOManager.converted_picture()\nPNG -&gt; TOML text, in memory"]
+        CONVERT --&gt; TEXT["AnimatedSprite().load_text()\nnamed by the picture"]
     end</code></pre>
+<p>A picture is converted in memory (<code>FileIOManager.converted_picture</code> gives the sprite file's text)
+and loaded from that text: no file is written anywhere, beside the picture or in a temporary
+folder, so a sprite of the same name beside it is never replaced. The sprite opens with no file name, as after File &gt; New: quitting without a change
+asks nothing (the picture is still where it was), and Save asks for a name, its box empty. A
+picture dropped on a film strip frame is read straight into that frame and writes no file at all.
+The conversion used to be written beside the picture as <code>&lt;name&gt;.toml</code>
+(bugs/2026-12-17-opening-a-picture-overwrites-the-sprite-beside-it.md).</p>
 <h2 id="multi-controller-system">Multi-Controller System<a class="headerlink" href="#multi-controller-system" title="Permanent link">#</a></h2>
 <p>Up to 4 color-coded controllers can operate simultaneously: mapped game controllers only, from
 the engine's device list (<code>Scene.input_devices</code>), each read on <abbr title="Simple DirectMedia Layer: the library under pygame-ce that opens windows, plays sound and reads input">SDL</abbr>'s controller layer (its
@@ -4058,7 +4155,7 @@ workarounds are in <code>CONTROLLER_CONTROLS_README.md</code> at the repository 
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 17, 2026 18:33:29 UTC">December 17, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 18, 2026 07:14:05 UTC">December 18, 2026</span>
   </span>
 
     
