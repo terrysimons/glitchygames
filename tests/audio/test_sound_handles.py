@@ -131,6 +131,7 @@ def test_stopping_a_paused_voice_stops_its_channel_at_once(table, channel_calls)
     """A paused channel cannot fade; it is silent, so it is stopped and freed."""
     handle = play(table, baked_sound(seconds=1.0), owner=GAME_SCENE)
     advance_frames(table, count=1, paused_owners={GAME_SCENE})
+    channel_calls.clear()  # the start's own stop (start_at_gains) is not the one asked about
 
     assert handle.stop() is True
     assert calls_named(channel_calls, 'stop') == [(0, ())]
