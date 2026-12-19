@@ -527,8 +527,7 @@ EXPECTATION_TO_DECIDE = 'the running editor does not meet its expectation: the o
 # scene (tests/ui/running_widgets_support.py drives the rest)
 # A press away from the widget: the scene hands a press only to the sprites under it
 PRESS_AWAY_FROM_THE_WIDGET = "a press away from the widget: the widget's own bounds check"
-# A key to a widget without the focus: a scene hands keys only to its focused sprites, and a
-# release only to the focused sprite that took its press (key capture)
+# A key to a widget without the focus: a scene hands presses only to its focused sprites
 KEY_WITHOUT_THE_FOCUS = 'a key to a widget without the focus, which the scene never hands it'
 # No dispatcher calls on_mouse_up_event: the widget's owner calls it
 MOUSE_UP_FROM_THE_OWNER = "on_mouse_up_event, which only the widget's owner calls"
@@ -786,10 +785,6 @@ ALLOWED_HANDLER_CALLS: dict[tuple[str, str], tuple[int, str]] = {
         'tests/ui/test_ui_input.py',
         'TestInputBoxFunctionality.test_inputbox_focus_handling',
     ): (1, MOUSE_UP_FROM_THE_OWNER),
-    (
-        'tests/ui/test_ui_input.py',
-        'TestInputBoxKeyHandling.test_key_up_while_inactive_changes_nothing',
-    ): (1, KEY_WITHOUT_THE_FOCUS),
     (
         'tests/ui/test_menubar_events.py',
         'TestMenuBarMouseEnterEvent.test_mouse_enter_sets_focus',

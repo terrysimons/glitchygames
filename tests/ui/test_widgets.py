@@ -1793,7 +1793,10 @@ class TestInputBoxCoverage:
         """
         with focused_input_box() as (stage, inputbox):
             released = mocker.spy(inputbox, 'on_key_up_event')
-            stage.type_key(pygame.K_TAB, unicode='\t')
+            stage.key_down(pygame.K_TAB, unicode='\t')
+            # The press alone keeps the focus: the release takes it
+            assert inputbox.is_active is True
+            stage.key_up(pygame.K_TAB, unicode='\t')
             assert released.call_count == 1
             assert inputbox.is_active is False
             # The box's 200 ms repeat ended with its focus: the game's (here off) is back
@@ -1804,7 +1807,10 @@ class TestInputBoxCoverage:
         """The release of Escape deactivates the box (key capture hands it the release)."""
         with focused_input_box() as (stage, inputbox):
             released = mocker.spy(inputbox, 'on_key_up_event')
-            stage.type_key(pygame.K_ESCAPE, unicode='\x1b')
+            stage.key_down(pygame.K_ESCAPE, unicode='\x1b')
+            # The press alone keeps the focus: the release takes it
+            assert inputbox.is_active is True
+            stage.key_up(pygame.K_ESCAPE, unicode='\x1b')
             assert released.call_count == 1
             assert inputbox.is_active is False
 
@@ -3239,7 +3245,12 @@ class TestInputBoxCallbacks:
             pressed = mocker.spy(input_box, 'on_key_down_event')
             released = mocker.spy(input_box, 'on_key_up_event')
 
-            stage.type_key(pygame.K_ESCAPE, unicode='\x1b')
+            stage.key_down(pygame.K_ESCAPE, unicode='\x1b')
+            # The press cancels and keeps the focus; the release only drops it
+            assert owner.cancels == [(pressed.call_args.args[0], input_box)]
+            assert input_box.is_active is True
+
+            stage.key_up(pygame.K_ESCAPE, unicode='\x1b')
 
             assert pressed.call_count == 1
             assert released.call_count == 1
@@ -3412,7 +3423,10 @@ class TestInputBoxKeyHandling:
         """Test Tab key deactivates input box."""
         with focused_input_box() as (stage, input_box):
             released = mocker.spy(input_box, 'on_key_up_event')
-            stage.type_key(pygame.K_TAB, unicode='\t')
+            stage.key_down(pygame.K_TAB, unicode='\t')
+            # The press alone keeps the focus: the release takes it
+            assert input_box.is_active is True
+            stage.key_up(pygame.K_TAB, unicode='\t')
             assert released.call_count == 1
             assert input_box.is_active is False
 
@@ -3421,7 +3435,10 @@ class TestInputBoxKeyHandling:
         """Test Escape key deactivates input box."""
         with focused_input_box() as (stage, input_box):
             released = mocker.spy(input_box, 'on_key_up_event')
-            stage.type_key(pygame.K_ESCAPE, unicode='\x1b')
+            stage.key_down(pygame.K_ESCAPE, unicode='\x1b')
+            # The press alone keeps the focus: the release takes it
+            assert input_box.is_active is True
+            stage.key_up(pygame.K_ESCAPE, unicode='\x1b')
             assert released.call_count == 1
             assert input_box.is_active is False
 

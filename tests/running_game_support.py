@@ -328,13 +328,23 @@ class RunningGame:
         """Release a key pressed with modifiers, then run a frame."""
         self.run_frame(key_event(event_type=pygame.KEYUP, key=key, modifiers=modifiers))
 
-    def key_down(self, key: int) -> None:
-        """Press a key (held until ``key_up``), then run a frame."""
-        self.run_frame(key_event(event_type=pygame.KEYDOWN, key=key))
+    def key_down(self, key: int, *, unicode: str | None = None) -> None:
+        """Press a key (held until ``key_up``), then run a frame.
 
-    def key_up(self, key: int) -> None:
-        """Release a key, then run a frame."""
-        self.run_frame(key_event(event_type=pygame.KEYUP, key=key))
+        Args:
+            key: The key.
+            unicode: The text the key types, or None for the key's name (pygame's).
+        """
+        self.run_frame(key_event(event_type=pygame.KEYDOWN, key=key, unicode=unicode))
+
+    def key_up(self, key: int, *, unicode: str | None = None) -> None:
+        """Release a key, then run a frame.
+
+        Args:
+            key: The key.
+            unicode: The text the key typed, or None for the key's name (pygame's).
+        """
+        self.run_frame(key_event(event_type=pygame.KEYUP, key=key, unicode=unicode))
 
     def press_key(self, key: int, *, modifiers: int = 0, unicode: str | None = None) -> None:
         """Press and release a key in one frame (typing ``unicode``; None types the key's name)."""
