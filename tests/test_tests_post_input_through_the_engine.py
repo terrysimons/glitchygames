@@ -1018,7 +1018,9 @@ ALLOWED_HANDLER_CALLS_BY_FILE: dict[str, tuple[int, str]] = {
     # releases it does not take: a game scene's own dispatch, which stays when the 10 move
     'tests/scenes/test_scene_focus.py': (11, TO_MOVE),
     'tests/scenes/test_scene_mouse_events.py': (64, TO_MOVE),
-    'tests/sprites/test_sprite_core.py': (53, TO_MOVE),
+    # 36 moved onto the stage; the 17 left are handlers no dispatch hands a sprite (tests/
+    # test_sprite_input_handlers_are_reachable.py's UNREACHED_HANDLERS), their reason the owner's
+    'tests/sprites/test_sprite_core.py': (17, TO_MOVE),
     'tests/sprites/test_sprite_events.py': (6, TO_MOVE),
     'tests/stand_in_harness_games.py': (4, TO_MOVE),
     'tests/test_record_bundled_demos.py': (1, TO_MOVE),
