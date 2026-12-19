@@ -2714,6 +2714,85 @@ def test_random_order_is_off_unless_asked_for():
     assert addopts[addopts.index('-p') + 1] == 'no:randomly'
 
 
+def test_every_run_logs_at_warning_so_passing_tests_build_no_debug_records():
+    """The addopts' live-log level is WARNING, the one every nox and CI run already used.
+
+    pytest lowers the root logger to the live-log level, so at DEBUG every engine debug call in
+    a test built and formatted a record nobody read: in one inner-game replay test (Paddle Slap's
+    rally beside the zombies' four kids) 136,000 records, about a fifth of the test's time. The
+    shuffled pre-push run (test-random) passes the same level itself; a person who wants the
+    debug lines asks for them (``--log-cli-level=DEBUG``, or ``PYTEST_LOG_CLI_LEVEL`` for
+    nox -s test).
+    """
+    import noxfile
+
+    pyproject = tomllib.loads((PROJECT_ROOT / 'pyproject.toml').read_text(encoding='utf-8'))
+    addopts = shlex.split(pyproject['tool']['pytest']['ini_options']['addopts'])
+    session = RecordingSession(posargs=['12345'])
+    noxfile.test_random(session)
+    shuffled_runs = [command for command in session.commands if 'pytest' in command]
+
+    assert [argument for argument in addopts if argument.startswith('--log-cli-level')] == [
+        '--log-cli-level=WARNING'
+    ]
+    assert shuffled_runs
+    for command in shuffled_runs:
+        assert option_value_after_equals(command, '--log-cli-level') == 'WARNING'
+
+
+def option_value_after_equals(command: Sequence[str], option: str) -> str:
+    """Return the value of the last ``option=value`` in a command (pytest's last one wins).
+
+    Returns:
+        The value.
+
+    """
+    return [argument for argument in command if argument.startswith(f'{option}=')][-1].split(
+        '=', 1
+    )[1]
+
+
+@pytest.mark.parametrize('ci', ['true', None], ids=['in CI', 'locally'])
+def test_the_test_session_leaves_the_log_level_to_addopts_unless_asked(monkeypatch, ci):
+    """The test session adds a live-log level only from PYTEST_LOG_CLI_LEVEL, in CI or not.
+
+    CI once got WARNING here while addopts said DEBUG; addopts now says WARNING for every run,
+    so the session adds nothing of its own, and the variable still re-runs a job with full logs.
+    """
+    import noxfile
+
+    installed = '.nox/test-3-15/lib/python3.15/site-packages/glitchygames'
+    monkeypatch.delenv('GLITCHYGAMES_TEST_SPLIT', raising=False)
+    monkeypatch.delenv('PYTEST_LOG_CLI_LEVEL', raising=False)
+    if ci is None:
+        monkeypatch.delenv('CI', raising=False)
+    else:
+        monkeypatch.setenv('CI', ci)
+    session = RecordingSession(posargs=[], outputs={'python': f'{installed}\n'})
+    noxfile.test(session)
+    runs = [command for command in session.commands if command[0] == 'pytest']
+
+    assert len(runs) == 2
+    for command in runs:
+        assert not [argument for argument in command if argument.startswith('--log-cli-level')]
+
+
+def test_the_test_session_logs_at_the_asked_level_in_both_runs(monkeypatch):
+    """PYTEST_LOG_CLI_LEVEL=DEBUG re-runs nox -s test with every debug line, in both its runs."""
+    import noxfile
+
+    installed = '.nox/test-3-15/lib/python3.15/site-packages/glitchygames'
+    monkeypatch.delenv('GLITCHYGAMES_TEST_SPLIT', raising=False)
+    monkeypatch.setenv('PYTEST_LOG_CLI_LEVEL', 'DEBUG')
+    session = RecordingSession(posargs=[], outputs={'python': f'{installed}\n'})
+    noxfile.test(session)
+    runs = [command for command in session.commands if command[0] == 'pytest']
+
+    assert len(runs) == 2
+    for command in runs:
+        assert option_value_after_equals(command, '--log-cli-level') == 'DEBUG'
+
+
 def test_every_run_with_workers_balances_them_by_work_stealing():
     """The addopts give xdist --dist worksteal, read by every run, and nothing chooses another.
 

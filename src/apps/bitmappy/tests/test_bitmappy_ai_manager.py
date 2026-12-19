@@ -1438,6 +1438,7 @@ class TestProcessAiResponse:
         They said "loading sprite anyway", but loading validates the same content and
         rejects it, so nothing was ever loaded.
         """
+        caplog.set_level('DEBUG', logger='game.tools.bitmappy.ai_integration')
         canvas = FakeCanvas()
         editor = _editor(canvas=canvas)
         _text_box(editor).text = ''

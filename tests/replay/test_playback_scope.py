@@ -1740,6 +1740,7 @@ class TestMidiPortsOfAPlayedFile:
         self, tmp_path, mocker: MockerFixture, caplog, recorded_name: str | None
     ):
         """Pads recorded, Keys live; or none recorded: then its door is asked nothing of MIDI."""
+        caplog.set_level('WARNING')
         use_stand_in_midi_ports(mocker=mocker, midi_ports=self.PORTS)
         recording_path = record_counting_scene(
             tmp_path=tmp_path,

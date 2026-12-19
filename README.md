@@ -350,6 +350,10 @@ uv run pytest tests/test_specific.py
 # Run tests matching a pattern
 uv run pytest -k "test_pattern"
 
+# Show the engine's debug lines (the suite logs WARNING and above, as CI does; DEBUG costs every
+# test the records it builds). nox -s test takes PYTEST_LOG_CLI_LEVEL=DEBUG for the same
+uv run pytest -n 0 --log-cli-level=DEBUG tests/test_specific.py
+
 # Run with parallel execution
 uv run pytest -n auto
 

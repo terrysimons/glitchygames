@@ -135,6 +135,7 @@ def test_a_rebaseline_under_another_seed_records_it_in_new(mocker, tmp_path, cap
 @pytest.mark.draws_frames
 def test_an_audit_under_another_seed_is_refused(mocker, tmp_path, caplog):
     """``--audit`` is a check: under another seed it is refused before anything runs."""
+    caplog.set_level('INFO', logger='game.engine')
     recording_path = record_session(tmp_path=tmp_path, mocker=mocker)
     caplog.clear()
 

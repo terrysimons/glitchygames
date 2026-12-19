@@ -1635,6 +1635,7 @@ class TestPrepareFonts:
         self, loading_game_package, hosts, cache_root, caplog
     ):
         """Not read at all: a damaged file warns nobody whose game asks nothing."""
+        caplog.set_level('WARNING', logger='game.fonts')
         damaged_consent_file(root=cache_root, damage='malformed')
         screens = RecordedScreens()
         start = start_for(package=loading_game_package, fonts=(FETCHED_ID,))
