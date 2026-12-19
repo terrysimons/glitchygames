@@ -202,7 +202,7 @@ class TestVoiceAssistantMicButton:
         """
         return pad_button(
             input_mode=input_mode,
-            instance_id=MIC_PAD.instance_id,
+            pad=MIC_PAD,
             button=self.MIC_BUTTONS[input_mode],
             pressed=pressed,
         )

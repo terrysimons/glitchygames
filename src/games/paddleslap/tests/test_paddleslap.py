@@ -662,7 +662,7 @@ class TestPaddleslapGameOverDemo:
                 InputMode.JOYSTICK,
                 pad_button(
                     input_mode=InputMode.JOYSTICK,
-                    instance_id=PLAYER_ONE_PAD.instance_id,
+                    pad=PLAYER_ONE_PAD,
                     button=0,
                     pressed=True,
                 ),
@@ -672,7 +672,7 @@ class TestPaddleslapGameOverDemo:
                 InputMode.CONTROLLER,
                 pad_button(
                     input_mode=InputMode.CONTROLLER,
-                    instance_id=PLAYER_ONE_PAD.instance_id,
+                    pad=PLAYER_ONE_PAD,
                     button=0,
                     pressed=True,
                 ),
