@@ -17,6 +17,10 @@ plans/2026-11-02-sound-engine-m1-implementation.md):
   or bus fade reaches the channel through ``Channel.set_volume`` (``VoiceTable.advance``).
 - ``crt-skip``: ``Channel.fadeout(20)`` on a 1 kHz tone (the CRT skip on the bars tone).
 
+Apart from the cases, ``stalled-start`` records one start of a tone (``start_at_gains``) on a
+channel still fading another, with the thread held after the start's mute and after its play
+(``record_stalled_start``): what a loaded machine does to a voice table's start.
+
 The tones are built here rather than compiled by the engine: the measurement is of the mixer's
 handling of a channel, and a pure tone with a 20 ms raised-cosine attack has a known largest
 step of its own to compare against.
@@ -46,6 +50,8 @@ STEAL_DELAYED = 'steal-delayed'
 BUS_FADE = 'bus-fade'
 CRT_SKIP = 'crt-skip'
 CASES = (STEAL_IMMEDIATE, STEAL_DELAYED, BUS_FADE, CRT_SKIP)
+# Not a channel fade of the voice table's but a check of its start (``record_stalled_start``)
+STALLED_START = 'stalled-start'
 
 # The stolen voice's tone and the stealer's (different, so the switch is a real change)
 STOLEN_TONE_HZ = 440.0
@@ -70,6 +76,11 @@ AFTER_ACTION_SECONDS = 0.150
 CLOSING_FADE_MILLISECONDS = 400
 SILENCE_SECONDS = 0.200
 INT16_FULL_SCALE = 32767
+# How long a stalled start holds the thread after its mute and after its play
+# (record_stalled_start): more than two mixer chunks, as CircleCI job 8588's probe thread was held
+STALL_SECONDS = 0.030
+# The fade still running on the channel when the stalled start begins: far longer than both holds
+STALLED_START_FADE_MILLISECONDS = 500
 
 
 def tone(*, frequency: float, sample_rate: int) -> np.ndarray:
@@ -165,6 +176,54 @@ def record(case: str) -> None:
     pygame.mixer.quit()  # Flushes the recording
 
 
+class StallingChannel(pygame.mixer.Channel):
+    """A mixer channel that holds the thread after a one-argument ``set_volume`` and after a play.
+
+    The holds stand for a loaded machine descheduling the caller between ``start_at_gains``'
+    calls, so the mixer thread mixes chunks after the mute and after the play.
+    """
+
+    def set_volume(self, *volumes: float) -> None:
+        """Set the volume; hold after a one-argument (start's mute) call."""
+        super().set_volume(*volumes)
+        if len(volumes) == 1:
+            clock.raw_sleep(STALL_SECONDS)
+
+    def play(self, *args, **kwargs) -> None:
+        """Play, then hold."""
+        super().play(*args, **kwargs)
+        clock.raw_sleep(STALL_SECONDS)
+
+
+def record_stalled_start() -> None:
+    """Start a tone on a channel still fading another, stalled after the mute and after the play.
+
+    A fade-out running on the device writes the channel's volume at every chunk it mixes and puts
+    the level before the fade back when it ends (SDL_mixer's ``mix_channels``), so a start whose
+    mute a running fade can reach plays louder than its gains
+    (bugs/2026-11-24-channel-fade-step-off-a-chunk-boundary-on-windows.md). Both tones play
+    centered at full volume, so no chunk may pass a centred tone's full level.
+    """
+    pygame.mixer.init(
+        frequency=DEFAULT_SAMPLE_RATE, size=-16, channels=2, buffer=DEFAULT_BUFFER_SAMPLES
+    )
+    fading, started = (
+        pygame.sndarray.make_sound(
+            as_int16_stereo(tone(frequency=frequency, sample_rate=DEFAULT_SAMPLE_RATE))
+        )
+        for frequency in (STOLEN_TONE_HZ, STEALER_TONE_HZ)
+    )
+    channel = StallingChannel(0)
+    start(channel, fading)
+    clock.raw_sleep(LEAD_SECONDS)
+    channel.fadeout(STALLED_START_FADE_MILLISECONDS)
+    start(channel, started)
+    clock.raw_sleep(AFTER_ACTION_SECONDS)
+    channel.fadeout(CLOSING_FADE_MILLISECONDS)
+    clock.raw_sleep(CLOSING_FADE_MILLISECONDS / MILLISECONDS_PER_SECOND + SILENCE_SECONDS)
+    pygame.mixer.quit()  # Flushes the recording
+
+
 def own_largest_step(case: str) -> float:
     """The largest sample-to-sample step of the case's own tones, as the mixer receives them.
 
@@ -182,15 +241,19 @@ def own_largest_step(case: str) -> float:
 
 
 def main(argv: list[str]) -> int:
-    """Record one case (the disk driver's file is named by ``SDL_DISKAUDIOFILE``).
+    """Record one case, or the stalled start (the disk driver's file is ``SDL_DISKAUDIOFILE``).
 
     Returns:
         0, or 2 for an unknown case.
     """
-    if len(argv) != 1 or argv[0] not in CASES:
-        sys.stderr.write(f'usage: python -m tests.audio.channel_fade_probe {"|".join(CASES)}\n')
+    known = (*CASES, STALLED_START)
+    if len(argv) != 1 or argv[0] not in known:
+        sys.stderr.write(f'usage: python -m tests.audio.channel_fade_probe {"|".join(known)}\n')
         return 2
-    record(argv[0])
+    if argv[0] == STALLED_START:
+        record_stalled_start()
+    else:
+        record(argv[0])
     return 0
 
 

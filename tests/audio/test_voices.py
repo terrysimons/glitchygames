@@ -210,7 +210,11 @@ def test_a_starting_voice_is_silent_on_its_channel_until_its_gains_are_set(plays
     sides. CircleCI's Windows job 8588 recorded three such chunks at gain 1.0 where the gains were
     0.71 (bugs/2026-11-24-channel-fade-step-off-a-chunk-boundary-on-windows.md). So the channel is
     idle (no fade left to put its volume back) and at volume 0 when the play lands, and still at
-    0 after it: a late caller's start is late and silent, never loud.
+    0 after it: a late caller's start is late and silent, never loud. The volumes here are read
+    faster than a chunk, so the stop is pinned by ``busy_before`` only (on a channel the device
+    still plays without fading, the stop is the helper's rule rather than a need); its audible
+    outcome, a running fade undoing the mute, is pinned on real audio by test_channel_fades.py's
+    ``test_a_start_stalled_on_a_channel_still_fading_is_never_louder_than_its_gains``.
     """
     mixer_channels = start_reserved_mixer(live_pool=0, library_channels=1, legacy_channels=8)
 

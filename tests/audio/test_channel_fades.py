@@ -60,6 +60,7 @@ from tests.audio.channel_fade_analysis import (
     onset_tone,
     read_recording,
     record,
+    record_attempt,
     recording_directory,
     recording_kept_on_failure,
     recording_path,
@@ -73,6 +74,7 @@ from tests.audio.channel_fade_analysis import (
 from tests.audio.channel_fade_probe import (
     BUS_FADE,
     CRT_SKIP,
+    STALLED_START,
     STEAL_DELAYED,
     STEAL_IMMEDIATE,
     STEALER_TONE_HZ,
@@ -165,6 +167,28 @@ def test_no_chunk_of_a_recording_is_louder_than_its_tones_gains(
         case=case,
         recording=recording_path(case, directory=shared_recordings_directory),
     )
+
+
+def test_a_start_stalled_on_a_channel_still_fading_is_never_louder_than_its_gains(tmp_path):
+    """A fade running on the channel cannot reach a stalled start's mute (``start_at_gains``).
+
+    SDL_mixer writes a fading channel's volume at every chunk the fade mixes and puts the level
+    before the fade back when it ends, so a mute set while a fade runs is undone and the new tone
+    plays at up to full volume on both sides, 1.414 of its centered gains. The probe starts a tone
+    on a channel that has just begun a 500 ms fadeout and holds the thread 30 ms after the
+    start's mute and after its play (``channel_fade_probe.record_stalled_start``), as a loaded
+    machine does. The stop before the mute ends the fade, so no chunk may pass the gains
+    (bugs/2026-11-24-channel-fade-step-off-a-chunk-boundary-on-windows.md).
+    """
+    recording = tmp_path / f'{STALLED_START}.raw'
+
+    child_failure = record_attempt(STALLED_START, partial=recording)
+
+    assert child_failure is None, child_failure
+    samples = read_recording(recording)
+    # Positive precondition: the started tone sounded at its full centered level
+    assert chunk_levels(samples, frequency=STEALER_TONE_HZ).max() > 1.0 - LEVEL_TOLERANCE
+    check_no_chunk_louder_than_its_gains(samples, case=STALLED_START, recording=recording)
 
 
 @pytest.mark.xfail(

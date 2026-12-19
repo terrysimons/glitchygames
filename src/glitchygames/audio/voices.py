@@ -1228,11 +1228,17 @@ def start_at_gains(
     stopped, held at volume 0, played, then given its gains, which set the volume back to full:
     a start the mixer runs into the middle of is late and silent, never loud.
 
-    The stop comes first because SDL_mixer puts a fading channel's volume back to its level before
-    the fade when the fade ends (``fade_volume_reset``): a fade still running on the device (a
-    steal's 10 ms, or a stop the table counted out in frame time before the device did) could
-    otherwise end between the mute and the play and undo the mute. A play replaces a playing
-    sound at once anyway, so the stop cuts nothing the play would have kept.
+    The stop comes first because a fade-out still running on the device (a steal's 10 ms, or a
+    stop the table counted out in frame time before the device did) undoes the mute: SDL_mixer
+    writes a fading channel's volume at every chunk the fade mixes (``fade_volume`` scaled by the
+    time left) and puts the level before the fade back when it ends (``fade_volume_reset``). The
+    sound a play starts inherits that volume, so without the stop a stalled start on a fading
+    channel played at up to full volume on both sides (measured: 13055 against gains of 8159
+    while the fade ran, 16383 once it ended; and, the mute having cleared the pan, the old
+    sound's own fade tail rose above its gains). The stop ends the fade, putting its volume back
+    first, so the mute after it holds. A play replaces a playing sound at once anyway, so the
+    stop cuts nothing the play would have kept. Without it, tests/audio/test_channel_fades.py's
+    stalled start on a fading channel (``channel_fade_probe.record_stalled_start``) fails.
 
     Args:
         channel: The channel to start.

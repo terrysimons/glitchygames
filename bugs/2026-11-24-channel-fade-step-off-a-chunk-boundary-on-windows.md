@@ -108,11 +108,19 @@
     sets it to full (0.0 before, 1.0 after: `pgSound_Play` calls `Mix_Volume(channel, 128)`), so
     `replay/silence.py`'s note holds for `Sound.play`. The two-argument gains after the mute play
     at exactly their gain (8159 for 0.5).
-  - Why the stop: SDL_mixer puts a fading channel's volume back to its pre-fade level when the fade
-    ends (`Mix_Volume(i, fade_volume_reset)` in `mix_channels`). Measured
-    (`fade_finishing_before_the_play.py`): a 50 ms fadeout, then the mute, a 100 ms hold, the play
-    and a 30 ms hold played three chunks at 16383 (gain 1.0) where the gains were 0.5; with the stop
-    first, none above 8159. A play replaces a playing sound at once anyway, so the stop cuts nothing
+  - Why the stop: a fade-out still running on the device undoes the mute, at every chunk it mixes
+    and again when it ends. SDL_mixer's `mix_channels` writes a fading channel's volume each chunk
+    (`fade_volume` scaled by the time left) and puts the pre-fade level back at the end
+    (`Mix_Volume(i, fade_volume_reset)`), and the sound a play starts inherits that volume.
+    Measured (`fade_finishing_before_the_play.py`, gains 0.5 = 8159): mute, then a 100 ms hold
+    (the 50 ms fade ends), play and a 30 ms hold gave three chunks at 16383 (gain 1.0); the review
+    (2026-12-19) measured a 20 ms hold, with the fade still running, at four chunks of 13055, and
+    the old sound's own fade tail at 13695 (the mute had cleared its pan). With the stop first,
+    none above 8159 at 0, 20 or 80 ms. A committed test pins it on real audio:
+    `test_a_start_stalled_on_a_channel_still_fading_is_never_louder_than_its_gains`
+    (`channel_fade_probe.record_stalled_start`: a start on a channel 0 ms into a 500 ms fadeout, held
+    30 ms after the mute and after the play). Without the stop it failed three runs out of three
+    (4 or 5 chunks at 1.315 to 1.392 of the gains); with it, three passes. A play replaces a playing sound at once anyway, so the stop cuts nothing
     the play would have kept, and pygame's end callback runs for the old sound either way.
   - Effect: a start the mixer thread runs into the middle of is late by those chunks and silent in
     them, never loud. With every probe case held 30 ms after each play
@@ -156,7 +164,9 @@
   1.0)` for the others, against `(False, 0.0, 0.0)`),
   `test_no_chunk_of_a_recording_is_louder_than_its_tones_gains` (all four cases),
   `test_a_recording_at_its_tones_gains_passes_the_loudness_check_and_keeps_nothing` and
-  `test_chunks_played_before_their_gains_are_named_louder_and_the_recording_kept` (made-up).
+  `test_chunks_played_before_their_gains_are_named_louder_and_the_recording_kept` (made-up), and
+  `test_a_start_stalled_on_a_channel_still_fading_is_never_louder_than_its_gains` (real audio, the
+  stop's own test, 2026-12-19).
 - **Reporter**: The coordinator (Ledger), from CircleCI job 5594.
 - **Date Reported**: 2026-11-24
 - **Files**: `src/glitchygames/audio/voices.py` (`start_at_gains`, `VoiceTable._start`),
