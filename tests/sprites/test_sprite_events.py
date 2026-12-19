@@ -4,12 +4,19 @@ import importlib
 import pkgutil
 
 import pygame
+import pytest
 
 import glitchygames
-from glitchygames.events import MouseButtonEvent, MouseMotionEvent, MouseWheelEvent
 from glitchygames.events.input_event_interfaces import MouseEventStubs
 from glitchygames.sprites import Sprite
 from glitchygames.sprites.root_sprite import RootSprite
+from tests.ui.running_widgets_support import running_widgets
+
+
+class WheelTakingSprite(Sprite):
+    """A sprite that takes the wheel: the mouse manager hands it the turns over it."""
+
+    TAKES_MOUSE_WHEEL = True
 
 
 class TestSpriteEventHandlers:
@@ -39,26 +46,32 @@ class TestSpriteEventHandlers:
         assert hasattr(sprite, 'on_mouse_button_up_event')
         assert hasattr(sprite, 'on_mouse_wheel_event')
 
-    def test_mouse_button_event_handlers(self):
-        """Test mouse button event handlers."""
-        sprite = Sprite(x=0, y=0, width=10, height=10)
+    @pytest.mark.draws_frames
+    def test_mouse_button_event_handlers(self, mocker):
+        """Test mouse button event handlers: a click on the sprite reaches both, silently."""
+        with running_widgets() as stage:
+            sprite = stage.place(Sprite(x=0, y=0, width=10, height=10, groups=stage.groups))
+            press = mocker.spy(sprite, 'on_mouse_button_down_event')
+            release = mocker.spy(sprite, 'on_mouse_button_up_event')
 
-        # Test mouse button event handlers
-        event = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, button=1, pos=(5, 5))
-        sprite.on_mouse_button_down_event(event)
+            stage.mouse_down((5, 5))
+            stage.mouse_up((5, 5))
 
-        event = MouseButtonEvent(pygame.MOUSEBUTTONUP, button=1, pos=(5, 5))
-        sprite.on_mouse_button_up_event(event)
+            assert (press.call_count, release.call_count) == (1, 1)
 
+    @pytest.mark.draws_frames
     def test_mouse_button_event_handlers_with_callbacks(self, mocker):
         """Test mouse button event handlers with callbacks."""
-        sprite = Sprite(x=0, y=0, width=10, height=10)
-        callback = mocker.Mock()
-        sprite.on_mouse_button_down_event = callback
+        with running_widgets() as stage:
+            sprite = stage.place(Sprite(x=0, y=0, width=10, height=10, groups=stage.groups))
+            callback = mocker.Mock()
+            sprite.on_mouse_button_down_event = callback
 
-        event = pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=(5, 5))
-        sprite.on_mouse_button_down_event(event)
-        callback.assert_called_once_with(event)
+            stage.mouse_down((5, 5))
+
+            callback.assert_called_once()
+            event = callback.call_args.args[0]
+            assert (event.type, event.button, event.pos) == (pygame.MOUSEBUTTONDOWN, 1, (5, 5))
 
     def test_keyboard_event_handlers(self):
         """Test keyboard event handlers."""
@@ -92,29 +105,45 @@ class TestSpriteEventHandlers:
         assert not hasattr(sprite, 'on_window_mouse_leave')
         assert not hasattr(sprite, 'on_window_moved')
 
-    def test_mouse_drag_event_handlers(self):
-        """Test mouse drag event handlers."""
-        sprite = Sprite(x=0, y=0, width=10, height=10)
+    @pytest.mark.draws_frames
+    def test_mouse_drag_event_handlers(self, mocker):
+        """Test mouse drag event handlers: a motion over the sprite, the left button held."""
+        with running_widgets() as stage:
+            sprite = stage.place(Sprite(x=0, y=0, width=10, height=10, groups=stage.groups))
+            motion = mocker.spy(sprite, 'on_mouse_motion_event')
 
-        # Test mouse drag event handlers
-        event = MouseMotionEvent(pygame.MOUSEMOTION, buttons=(1, 0, 0), pos=(5, 5))
-        sprite.on_mouse_motion_event(event)
+            stage.move_mouse((5, 5), buttons=(1, 0, 0))
 
-    def test_mouse_scroll_event_handlers(self):
-        """Test mouse scroll event handlers."""
-        sprite = Sprite(x=0, y=0, width=10, height=10)
+            assert motion.call_count == 1
 
-        # Test mouse scroll event handlers
-        event = MouseWheelEvent(pygame.MOUSEWHEEL, x=1, y=1)
-        sprite.on_mouse_wheel_event(event)
+    @pytest.mark.draws_frames
+    def test_mouse_scroll_event_handlers(self, mocker):
+        """Test mouse scroll event handlers.
 
-    def test_mouse_chord_event_handlers(self):
+        The mouse manager hands a turn of the wheel only to a sprite that takes it
+        (``TAKES_MOUSE_WHEEL``), so the sprite here is one; its handler is every sprite's.
+        """
+        with running_widgets() as stage:
+            sprite = stage.place(
+                WheelTakingSprite(x=0, y=0, width=10, height=10, groups=stage.groups)
+            )
+            wheel = mocker.spy(sprite, 'on_mouse_wheel_event')
+            stage.move_mouse((5, 5))
+
+            stage.run_frame(pygame.event.Event(pygame.MOUSEWHEEL, x=1, y=1, flipped=False, which=0))
+
+            assert wheel.call_count == 1
+
+    @pytest.mark.draws_frames
+    def test_mouse_chord_event_handlers(self, mocker):
         """Test mouse chord event handlers."""
-        sprite = Sprite(x=0, y=0, width=10, height=10)
+        with running_widgets() as stage:
+            sprite = stage.place(Sprite(x=0, y=0, width=10, height=10, groups=stage.groups))
+            press = mocker.spy(sprite, 'on_mouse_button_down_event')
 
-        # Test mouse chord event handlers
-        event = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, button=1, pos=(5, 5))
-        sprite.on_mouse_button_down_event(event)
+            stage.mouse_down((5, 5))
+
+            assert press.call_count == 1
 
     def test_mouse_drag_drop_event_handlers(self):
         """Test mouse drag drop event handlers."""

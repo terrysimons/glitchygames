@@ -10,9 +10,11 @@ from glitchygames import events
 from glitchygames.scenes import Scene
 from glitchygames.scenes.builtin_scene import BuiltInScene
 from glitchygames.ui.dialogs import InputConfirmationDialogScene, SaveDialogScene
+from tests.input.stand_in_devices import STAND_IN_STICK
 from tests.scenes.builtin_scenes.test_builtin_scenes_handle_every_event import (
     ENGINE_SCENE_CLASSES,
 )
+from tests.ui.running_widgets_support import WidgetStage, running_widgets
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -108,20 +110,41 @@ def test_a_dialogs_own_mouse_release_is_kept(dialog_class):
     assert handler is not BuiltInScene.on_mouse_button_up_event
 
 
-def test_a_game_scene_still_reports_what_it_leaves_unhandled():
-    """The safety net is untouched for a game's own scenes, which stand on Scene."""
-    scene = Scene(options={'debug_events': False, 'no_unhandled_events': True})
-
-    with pytest.raises(events.UnhandledEventError):
-        scene.on_joy_axis_motion_event(
-            events.JoyAxisEvent(pygame.JOYAXISMOTION, instance_id=0, axis=0, value=0.5)
-        )
+class BuiltInStage(WidgetStage, BuiltInScene):
+    """The widget stage standing on BuiltInScene, as the engine's own scenes do."""
 
 
-def test_a_built_in_scene_takes_an_ignored_event_silently():
-    """With the flag on, the base's no-op raises nothing where Scene's stub would."""
-    scene = BuiltInScene(options={'debug_events': False, 'no_unhandled_events': True})
+def _stick_tilted() -> pygame.event.Event:
+    """Return the stand-in stick's first axis tilted halfway, as SDL reports it.
 
-    scene.on_joy_axis_motion_event(
-        events.JoyAxisEvent(pygame.JOYAXISMOTION, instance_id=0, axis=0, value=0.5)
+    Returns:
+        The JOYAXISMOTION event.
+
+    """
+    return pygame.event.Event(
+        pygame.JOYAXISMOTION, instance_id=STAND_IN_STICK.instance_id, axis=0, value=0.5
     )
+
+
+def test_a_game_scene_still_reports_what_it_leaves_unhandled():
+    """The safety net is untouched for a game's own scenes, which stand on Scene.
+
+    The running stage, a plain Scene, runs with the flag on (as every game a test runs does).
+    The frame raises before it presents: nothing is drawn.
+    """
+    with (
+        running_widgets(stand_in_devices=[STAND_IN_STICK]) as stage,
+        pytest.raises(events.UnhandledEventError, match='JoyAxisMotion'),
+    ):
+        stage.run_frame(_stick_tilted())
+
+
+@pytest.mark.draws_frames
+def test_a_built_in_scene_takes_an_ignored_event_silently(mocker):
+    """With the flag on, the base's no-op raises nothing where Scene's stub would."""
+    with running_widgets(scene_class=BuiltInStage, stand_in_devices=[STAND_IN_STICK]) as stage:
+        axis_handler = mocker.spy(stage.scene, 'on_joy_axis_motion_event')
+
+        stage.run_frame(_stick_tilted())
+
+        assert axis_handler.call_count == 1

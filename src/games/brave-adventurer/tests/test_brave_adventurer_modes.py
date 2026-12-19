@@ -42,8 +42,6 @@ from brave_adventurer_papyrus.game import PapyrusBraveAdventurerScene
 from glitchygames.checks import required
 from glitchygames.engine.game_engine import CURRENT_ENGINE_SLOT
 from glitchygames.engine_context import current_context
-from glitchygames.events import ControllerButtonEvent
-from glitchygames.events.base import HashableEvent
 from glitchygames.exit_codes import ExitCode
 from glitchygames.fonts import FontManager
 from glitchygames.fonts import loader as loader_module
@@ -61,6 +59,7 @@ from glitchygames.fonts.resolver import (
     game_font_package,
     missing_fonts,
 )
+from glitchygames.input.input_devices import InputMode
 from glitchygames.logical_names import logical_name
 from glitchygames.recording import FONTS_HEADER_FIELD, post_input_event
 from glitchygames.replay.tools.font_cache_tools import (
@@ -83,6 +82,8 @@ from glitchygames.tracing import read_trace_result, write_trace
 from tests.display_canvas import show_canvas_on_new_display
 from tests.fonts.catalog_checks import store_filled_engine_faces
 from tests.fonts.font_hosts import FontHosts
+from tests.input.stand_in_devices import STAND_IN_PAD
+from tests.running_game_support import RunningGame, pad_button, running_game
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -178,6 +179,44 @@ def _title_screen(tmp_path: Path) -> Generator[GoldenTraceSceneManager]:
         finally:
             pygame.event.clear()
             GoldenTraceSceneManager.uninstall()
+
+
+def _running_title_screen(
+    *, input_mode: InputMode
+) -> contextlib.AbstractContextManager[tuple[RunningGame, TitleScene]]:
+    """The title screen in the engine's frame harness (1/60 frames), a stand-in pad plugged in.
+
+    Returns:
+        The running game and its title screen, for the context's length (``running_game``).
+
+    """
+    return running_game(
+        scene_class=TitleScene,
+        input_mode=input_mode,
+        stand_in_devices=(STAND_IN_PAD,),
+        frame_seconds=FRAME_SECONDS,
+    )
+
+
+def _marks_seen_by_the_render_phase(sprites: list[GameChoiceCard], mocker) -> list[int]:
+    """Note each sprite's ``dirty`` as its update (the render phase) starts: what the draw reads.
+
+    The draw that follows clears a mark of 1, so after the frame only the screen shows it.
+
+    Returns:
+        The list the marks are noted in, in the order the sprites are updated.
+
+    """
+    marks: list[int] = []
+    for sprite in sprites:
+        update = sprite.update
+
+        def note_then_update(*arguments, sprite=sprite, update=update, **keywords):
+            marks.append(sprite.dirty)
+            return update(*arguments, **keywords)
+
+        mocker.patch.object(sprite, 'update', side_effect=note_then_update)
+    return marks
 
 
 def _run_frames(manager: GoldenTraceSceneManager, *events: pygame.event.Event) -> None:
@@ -510,91 +549,85 @@ class TestTheTitleScreen:
             assert not manager.quit_requested
             assert isinstance(manager.active_scene, TitleScene)
 
-    @pytest.mark.parametrize(
-        ('input_mode', 'down_type', 'up_type'),
-        [
-            ('controller', pygame.CONTROLLERBUTTONDOWN, pygame.CONTROLLERBUTTONUP),
-            ('joystick', pygame.JOYBUTTONDOWN, pygame.JOYBUTTONUP),
-        ],
-    )
-    def test_a_gamepad_chooses_with_the_d_pad_and_a(self, input_mode, down_type, up_type):
-        """The engine dispatches an opened pad's buttons to the scene's handlers, as here."""
-        _start_display()
-        scene = TitleScene(options={'input_mode': input_mode})
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('input_mode', [InputMode.CONTROLLER, InputMode.JOYSTICK])
+    def test_a_gamepad_chooses_with_the_d_pad_and_a(self, input_mode):
+        """The engine dispatches an opened pad's buttons to the scene's handlers."""
+        with _running_title_screen(input_mode=input_mode) as (game, scene):
+            for button_number, pressed in (
+                (pygame.CONTROLLER_BUTTON_DPAD_DOWN, True),
+                (pygame.CONTROLLER_BUTTON_DPAD_DOWN, False),
+                (pygame.CONTROLLER_BUTTON_A, True),
+            ):
+                game.run_frame(
+                    pad_button(input_mode=input_mode, button=button_number, pressed=pressed)
+                )
+            # The press only arms the choice: nothing is switched to yet
+            assert game.manager.active_scene is scene
 
-        def button(event_type, button_number):
-            return HashableEvent(event_type, joy=0, instance_id=0, button=button_number)
+            game.run_frame(
+                pad_button(input_mode=input_mode, button=pygame.CONTROLLER_BUTTON_A, pressed=False)
+            )
 
-        scene_handlers = {
-            pygame.CONTROLLERBUTTONDOWN: scene.on_controller_button_down_event,
-            pygame.CONTROLLERBUTTONUP: scene.on_controller_button_up_event,
-            pygame.JOYBUTTONDOWN: scene.on_joy_button_down_event,
-            pygame.JOYBUTTONUP: scene.on_joy_button_up_event,
-        }
-        for event_type, button_number in (
-            (down_type, pygame.CONTROLLER_BUTTON_DPAD_DOWN),
-            (up_type, pygame.CONTROLLER_BUTTON_DPAD_DOWN),
-            (down_type, pygame.CONTROLLER_BUTTON_A),
-        ):
-            scene_handlers[event_type](button(event_type, button_number))
-        # The press only arms the choice: nothing is switched to yet
-        assert scene.next_scene is None
+            assert isinstance(game.manager.active_scene, PapyrusBraveAdventurerScene)
+            # The game chosen draws its first frame
+            game.settle(frames=1)
 
-        scene_handlers[up_type](button(up_type, pygame.CONTROLLER_BUTTON_A))
-
-        assert isinstance(scene.next_scene, PapyrusBraveAdventurerScene)
-
+    @pytest.mark.draws_frames
     @pytest.mark.parametrize(
         'quit_button', [pygame.CONTROLLER_BUTTON_B, pygame.CONTROLLER_BUTTON_BACK]
     )
     def test_a_gamepads_b_or_back_quits(self, quit_button):
-        _start_display()
-        scene = TitleScene(options={'input_mode': 'controller'})
-        pygame.event.clear()
-
-        scene.on_controller_button_down_event(
-            ControllerButtonEvent(pygame.CONTROLLERBUTTONDOWN, instance_id=0, button=quit_button)
-        )
-
-        assert [event.type for event in pygame.event.get()] == [pygame.QUIT]
-
-    def test_moving_redraws_both_cards(self):
-        _start_display()
-        scene = TitleScene(options={'input_mode': 'controller'})
-        cards = [sprite for sprite in scene.all_sprites if isinstance(sprite, GameChoiceCard)]
-        images_before = [pygame.image.tobytes(card.image, 'RGBA') for card in cards]
-
-        scene.on_controller_button_down_event(
-            ControllerButtonEvent(
-                pygame.CONTROLLERBUTTONDOWN,
-                instance_id=0,
-                button=pygame.CONTROLLER_BUTTON_DPAD_UP,
+        with _running_title_screen(input_mode=InputMode.CONTROLLER) as (game, _scene):
+            game.run_frame(
+                pad_button(input_mode=InputMode.CONTROLLER, button=quit_button, pressed=True)
             )
-        )
 
-        assert [card.selected for card in cards] == [False, True]
-        assert [card.dirty for card in cards] == [1, 1]
-        assert [pygame.image.tobytes(card.image, 'RGBA') for card in cards] != images_before
+            # Posted by the press, for the next frame's events
+            assert [event.type for event in pygame.event.get()] == [pygame.QUIT]
 
-    def test_an_unbound_gamepad_button_does_nothing(self):
-        _start_display()
-        scene = TitleScene(options={'input_mode': 'controller'})
-        pygame.event.clear()
+    @pytest.mark.draws_frames
+    def test_moving_redraws_both_cards(self, mocker):
+        with _running_title_screen(input_mode=InputMode.CONTROLLER) as (game, scene):
+            cards = [sprite for sprite in scene.all_sprites if isinstance(sprite, GameChoiceCard)]
+            images_before = [pygame.image.tobytes(card.image, 'RGBA') for card in cards]
+            # Each card's mark to redraw, read in the render phase (before the draw clears it)
+            marked = _marks_seen_by_the_render_phase(cards, mocker)
 
-        scene.on_controller_button_down_event(
-            ControllerButtonEvent(
-                pygame.CONTROLLERBUTTONDOWN, instance_id=0, button=pygame.CONTROLLER_BUTTON_X
+            game.run_frame(
+                pad_button(
+                    input_mode=InputMode.CONTROLLER,
+                    button=pygame.CONTROLLER_BUTTON_DPAD_UP,
+                    pressed=True,
+                )
             )
-        )
-        scene.on_controller_button_up_event(
-            ControllerButtonEvent(
-                pygame.CONTROLLERBUTTONUP, instance_id=0, button=pygame.CONTROLLER_BUTTON_X
-            )
-        )
 
-        assert [card.selected for card in scene.cards] == [True, False]
-        assert scene.next_scene is None
-        assert not pygame.event.get(pygame.QUIT)
+            assert [card.selected for card in cards] == [False, True]
+            assert marked == [1, 1]
+            assert [pygame.image.tobytes(card.image, 'RGBA') for card in cards] != images_before
+
+    @pytest.mark.draws_frames
+    def test_an_unbound_gamepad_button_does_nothing(self, mocker):
+        with _running_title_screen(input_mode=InputMode.CONTROLLER) as (game, scene):
+            pressed = mocker.spy(scene, 'on_controller_button_down_event')
+            released = mocker.spy(scene, 'on_controller_button_up_event')
+
+            for is_pressed in (True, False):
+                game.run_frame(
+                    pad_button(
+                        input_mode=InputMode.CONTROLLER,
+                        button=pygame.CONTROLLER_BUTTON_X,
+                        pressed=is_pressed,
+                    )
+                )
+
+            assert pressed.call_count == 1
+            assert released.call_count == 1
+            assert [card.selected for card in scene.cards] == [True, False]
+            assert game.manager.active_scene is scene
+            assert scene.next_scene is None
+            assert not pygame.event.get(pygame.QUIT)
+            assert not game.manager.quit_requested
 
     def test_the_title_screen_draws_into_the_groups_it_is_given(self):
         _start_display()

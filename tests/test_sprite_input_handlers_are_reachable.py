@@ -48,7 +48,8 @@ WHEEL_HANDLER = 'on_mouse_wheel_event'
 DEAD_TO_DECIDE = 'dead: to decide'
 INTERFACE_STUB = (
     'interface: required by the MouseEvents or KeyboardEvents interface RootSprite implements; '
-    'the scene takes the event itself and never hands it to a sprite'
+    'the scene takes the event itself and never hands it to a sprite (the wheel: only to a '
+    'sprite that takes it, TAKES_MOUSE_WHEEL, which RootSprite does not)'
 )
 OWNER_FORWARDS = 'owner-forwarded: only an owner that forwards the input calls it'
 CALLBACK = 'a callback another widget is given, not an input handler the dispatch looks up'

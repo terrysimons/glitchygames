@@ -9,11 +9,13 @@ a handler called by hand (.claude/rules/testing.md, "Input goes through the engi
 asserts that nothing happened.
 
 Bitmappy's ``RunningEditor`` (src/apps/bitmappy/tests/running_editor_support.py) and the UI
-tests' ``RunningWidgets`` (tests/ui/running_widgets_support.py) build on it.
+tests' ``RunningWidgets`` (tests/ui/running_widgets_support.py) build on it; a game's or a
+demo's own tests run its scene with ``running_game``.
 """
 
 from __future__ import annotations
 
+import contextlib
 from typing import TYPE_CHECKING
 
 import pygame
@@ -21,13 +23,20 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from glitchygames.checks import required
 from glitchygames.events.mouse import MOUSE_WHEEL_BUTTONS
+from glitchygames.input.input_devices import InputMode
 from glitchygames.recording import post_input_event
+from glitchygames.replay.tools.golden_traces import golden_game
+from glitchygames.replay.tools.scripted_sessions import PostedPolledInput, polled_input_follows
 from glitchygames.testing.keys import qwerty_scancode
+from tests.input.stand_in_devices import STAND_IN_PAD
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Generator, Sequence
 
-    from glitchygames.replay.tools.scripted_sessions import PostedPolledInput
+    from pytest_mock import MockerFixture
+
+    from glitchygames.input.devices import DeviceDescriptor
+    from glitchygames.scenes import Scene
 
 # Idle frames that leave a running game with nothing marked to redraw
 IDLE_FRAMES = 5
@@ -131,6 +140,46 @@ def controller_button(*, instance_id: int, button: int, pressed: bool) -> pygame
         instance_id=instance_id,
         button=button,
     )
+
+
+def joystick_button(*, instance_id: int, button: int, pressed: bool) -> pygame.event.Event:
+    """Return a joystick-layer button press or release, as SDL reports one.
+
+    Returns:
+        The JOYBUTTONDOWN (pressed) or JOYBUTTONUP event.
+
+    """
+    return pygame.event.Event(
+        pygame.JOYBUTTONDOWN if pressed else pygame.JOYBUTTONUP,
+        instance_id=instance_id,
+        joy=instance_id,
+        button=button,
+    )
+
+
+def pad_button(
+    *,
+    input_mode: InputMode,
+    button: int,
+    pressed: bool,
+    instance_id: int = STAND_IN_PAD.instance_id,
+) -> pygame.event.Event:
+    """Return a pad's button press or release on the layer an input mode dispatches.
+
+    Args:
+        input_mode: The run's ``--input-mode``.
+        button: The button (a ``CONTROLLER_BUTTON_*`` on the controller layer, the raw number on
+            the joystick layer).
+        pressed: True for the press, False for the release.
+        instance_id: The pad's instance id (the usual stand-in pad's by default).
+
+    Returns:
+        The controller-layer event in controller mode, else the joystick-layer one (a mapped
+        pad's buttons are on the joystick layer in joystick mode).
+
+    """
+    layer_button = controller_button if input_mode is InputMode.CONTROLLER else joystick_button
+    return layer_button(instance_id=instance_id, button=button, pressed=pressed)
 
 
 class RunningGame:
@@ -378,3 +427,74 @@ class RunningGame:
         """Run idle frames, so whatever was marked to redraw has drawn and been cleared."""
         for _ in range(frames):
             self.run_frame()
+
+
+def look_after_each_logic(*, scene: Scene, mocker: MockerFixture, look: Callable[[], None]) -> None:
+    """Call ``look`` after each frame's logic (the scene's dt_tick), before its input and render.
+
+    A frame runs the scene's logic, then delivers the input, then renders: a test of what the
+    logic left (what collision used) looks here, as a test's frame never stops in between. The
+    scene's own dt_tick runs unchanged; the patch ends with the test.
+
+    Args:
+        scene: The running scene.
+        mocker: The test's mocker.
+        look: What to call after each logic step.
+
+    """
+    logic = scene.dt_tick
+
+    def logic_then_look(dt: float) -> None:
+        logic(dt)
+        look()
+
+    mocker.patch.object(scene, 'dt_tick', side_effect=logic_then_look)
+
+
+@contextlib.contextmanager
+def running_game[SceneT: Scene](
+    *,
+    scene_class: type[SceneT],
+    random_seed: int = 1,
+    input_mode: InputMode = InputMode.JOYSTICK,
+    stand_in_devices: Sequence[DeviceDescriptor] = (),
+    frame_seconds: float = 0.0,
+) -> Generator[tuple[RunningGame, SceneT]]:
+    """Run a game's scene in the engine's frame harness, its snapshots following the posted input.
+
+    The game starts as ``golden_game`` starts it (temporary saves, the seed, the input mode and
+    the stand-in devices plugged in from the start), and each frame's snapshot shows the posted
+    input (``polled_input_follows``), so a key posted down is held, as a player's is.
+
+    Args:
+        scene_class: The game's scene class.
+        random_seed: The run's master seed (``--random-seed``).
+        input_mode: The run's ``--input-mode`` (the golden harness's default, joystick).
+        stand_in_devices: Devices plugged in from the run's start (tests/input/
+            stand_in_devices.py names the usual ones), whose input the test may post.
+        frame_seconds: Each frame's dt (the harness keeps the one it is given; 0 runs frames
+            in which no game time passes).
+
+    Yields:
+        The running game and its scene, an instance of ``scene_class``.
+
+    Raises:
+        TypeError: The active scene the game started on is not a ``scene_class``.
+
+    """
+    posted_input = PostedPolledInput(descriptors=stand_in_devices)
+    with (
+        golden_game(
+            scene_class=scene_class,
+            random_seed=random_seed,
+            input_mode=input_mode,
+            stand_in_devices=stand_in_devices or None,
+        ) as manager,
+        polled_input_follows(posted_input),
+    ):
+        manager.dt = frame_seconds
+        game = RunningGame(manager, posted_input=posted_input)
+        if not isinstance(game.scene, scene_class):
+            message = f'the game started on {game.scene!r}, not a {scene_class.__name__}'
+            raise TypeError(message)
+        yield game, game.scene
