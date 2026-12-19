@@ -26,6 +26,7 @@ from tests.running_game_support import (
     UndeliveredInputError,
     joystick_button,
     pad_button,
+    pad_button_handlers,
     undelivered_events,
 )
 
@@ -362,3 +363,79 @@ class TestPadButton:
             assert [call.args[0].instance_id for call in handler.call_args_list] == [
                 STAND_IN_PAD.instance_id
             ]
+
+
+class TestPadButtonHandlers:
+    """``pad_button_handlers`` names the handlers for the layer ``pad_button`` posts the pad on."""
+
+    @pytest.mark.parametrize(
+        ('input_mode', 'pad', 'expected_handlers'),
+        [
+            (
+                InputMode.AUTO,
+                STAND_IN_PAD,
+                ('on_controller_button_down_event', 'on_controller_button_up_event'),
+            ),
+            (
+                InputMode.AUTO,
+                STAND_IN_STICK,
+                ('on_joy_button_down_event', 'on_joy_button_up_event'),
+            ),
+            (
+                InputMode.CONTROLLER,
+                STAND_IN_PAD,
+                ('on_controller_button_down_event', 'on_controller_button_up_event'),
+            ),
+            (
+                InputMode.JOYSTICK,
+                STAND_IN_PAD,
+                ('on_joy_button_down_event', 'on_joy_button_up_event'),
+            ),
+            (
+                InputMode.JOYSTICK,
+                STAND_IN_STICK,
+                ('on_joy_button_down_event', 'on_joy_button_up_event'),
+            ),
+        ],
+    )
+    def test_the_handlers_follow_the_layer_pad_button_posts_on(
+        self, input_mode, pad, expected_handlers
+    ):
+        """A press handler and a release handler of the same layer as the posted event."""
+        assert pad_button_handlers(input_mode=input_mode, pad=pad) == expected_handlers
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        'input_mode',
+        [
+            InputMode.CONTROLLER,
+            pytest.param(
+                InputMode.JOYSTICK,
+                # Bitmappy drives only mapped controllers, and says so of a pad in joystick mode
+                marks=pytest.mark.expected_log(
+                    'WARNING',
+                    'game.tools.multi_controller_manager',
+                    'has no game-controller mapping',
+                ),
+            ),
+        ],
+    )
+    def test_the_named_handlers_get_the_pads_press_and_release(self, mocker, input_mode):
+        """On a running editor, the named press and release handlers each get the pad's one."""
+        with running_editor_with_devices(
+            descriptors=[STAND_IN_PAD], input_mode=input_mode
+        ) as editor:
+            editor.settle()
+            press_handler, release_handler = pad_button_handlers(input_mode=input_mode)
+            pressed = mocker.spy(editor.scene, press_handler)
+            released = mocker.spy(editor.scene, release_handler)
+
+            editor.run_frame(
+                pad_button(input_mode=input_mode, button=pygame.CONTROLLER_BUTTON_A, pressed=True)
+            )
+            assert (pressed.call_count, released.call_count) == (1, 0)
+            editor.run_frame(
+                pad_button(input_mode=input_mode, button=pygame.CONTROLLER_BUTTON_A, pressed=False)
+            )
+
+            assert (pressed.call_count, released.call_count) == (1, 1)

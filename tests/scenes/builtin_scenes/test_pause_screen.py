@@ -250,13 +250,30 @@ class TestPauseScreen:
     """Test the Pause Screen functionality."""
 
     @pytest.mark.draws_frames
-    def test_pause_screen_triggered_on_spacebar(self, isolated_scene_manager):
-        """SPACE pressed and released during gameplay brings up the pause scene."""
+    def test_pause_screen_triggered_on_spacebar(self, isolated_scene_manager, mocker):
+        """SPACE pressed and released during gameplay brings up the pause scene.
+
+        The pause is asked for in the release's event, and the switch is made at the frame's end
+        (after rendering), never mid-frame: the game still draws the release's frame, active.
+        """
         _engine, game = _start_game(isolated_scene_manager)
         assert isolated_scene_manager.active_scene is game
+        stage = RunningGame(isolated_scene_manager)
+        stage.key_down(pygame.K_SPACE)
+        assert isolated_scene_manager.active_scene is game
+        # Who is active each time the game draws (the frame's render, after its events)
+        active_while_the_game_draws: list[Scene | None] = []
+        draw = game.update
 
-        _press_and_release(RunningGame(isolated_scene_manager), key=pygame.K_SPACE)
+        def note_the_active_scene_then_draw() -> None:
+            active_while_the_game_draws.append(isolated_scene_manager.active_scene)
+            draw()
 
+        mocker.patch.object(game, 'update', side_effect=note_the_active_scene_then_draw)
+
+        stage.key_up(pygame.K_SPACE)
+
+        assert active_while_the_game_draws == [game]
         # The pause asked for in the release's frame is the active scene once that frame ends
         pause_scene = isolated_scene_manager.active_scene
         assert isinstance(pause_scene, PauseScene), 'Expected the pause scene to be up'
@@ -399,6 +416,34 @@ class TestPauseSceneBehaviour:
 
         assert len(pygame.event.get(eventtype=pygame.QUIT)) == 1
         _draw_the_active_scene(isolated_scene_manager)
+
+    @pytest.mark.xfail(
+        strict=True,
+        raises=AssertionError,
+        reason=(
+            'Esc quits on its press, and its release asks to quit again '
+            '(bugs/2026-12-19-escape-on-the-pause-or-game-over-screen-asks-to-quit-twice.md)'
+        ),
+    )
+    @pytest.mark.draws_frames
+    def test_one_escape_press_and_release_asks_to_quit_once(self, isolated_scene_manager, mocker):
+        """A player's one Esc on the pause screen, pressed then let go, posts exactly one QUIT."""
+        _start_game(isolated_scene_manager)
+        pause_scene = _switch_to_the_pause_scene(isolated_scene_manager)
+        pygame.event.clear(eventtype=pygame.QUIT)
+        released = mocker.spy(pause_scene, 'on_key_up_event')
+        stage = RunningGame(isolated_scene_manager)
+
+        stage.key_down(pygame.K_ESCAPE)
+        quits = len(pygame.event.get(eventtype=pygame.QUIT))
+        if quits != 1:
+            pytest.fail(f"Esc's press posted {quits} QUIT events, not 1")
+        stage.key_up(pygame.K_ESCAPE)
+        if released.call_count != 1:
+            pytest.fail("Esc's release never reached the pause screen")
+        quits += len(pygame.event.get(eventtype=pygame.QUIT))
+
+        assert quits == 1
 
     @pytest.mark.draws_frames
     def test_other_key_down_goes_to_the_base_scene(self, isolated_scene_manager, mocker):

@@ -163,6 +163,32 @@ class TestGameOverScene:
 
             assert len(_take_quit_events()) == 1
 
+    @pytest.mark.xfail(
+        strict=True,
+        raises=AssertionError,
+        reason=(
+            'Esc quits on its press, and its release asks to quit again '
+            '(bugs/2026-12-19-escape-on-the-pause-or-game-over-screen-asks-to-quit-twice.md)'
+        ),
+    )
+    @pytest.mark.draws_frames
+    def test_one_escape_press_and_release_asks_to_quit_once(self, mocker):
+        """A player's one Esc on the game-over screen, pressed then let go, posts one QUIT."""
+        with _game_over_screen_showing() as (game, scene, _ended_game):
+            _take_quit_events()
+            released = mocker.spy(scene, 'on_key_up_event')
+
+            game.key_down(pygame.K_ESCAPE)
+            quits = len(_take_quit_events())
+            if quits != 1:
+                pytest.fail(f"Esc's press posted {quits} QUIT events, not 1")
+            game.key_up(pygame.K_ESCAPE)
+            if released.call_count != 1:
+                pytest.fail("Esc's release never reached the game-over screen")
+            quits += len(_take_quit_events())
+
+            assert quits == 1
+
 
 class TestGameOverIntegration:
     """Test Game Over integration with the scene manager."""
