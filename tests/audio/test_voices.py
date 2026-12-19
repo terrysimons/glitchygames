@@ -10,6 +10,7 @@ import pytest
 from glitchygames.audio.buses import BusTree
 from glitchygames.audio.route import set_audible
 from glitchygames.audio.voices import (
+    SILENT_UNTIL_THE_GAINS,
     SoundHandle,
     VoiceCounters,
     constant_power_gains,
@@ -21,12 +22,15 @@ from tests.audio.voice_support import (
     FRAME_SECONDS,
     GAME_SCENE,
     OTHER_SCENE,
+    START_CALLS,
     RecordingChannel,
+    StartWatchingChannel,
     advance_frames,
     baked_sound,
     calls_named,
     make_table,
     play,
+    start_calls,
     start_reserved_mixer,
     unreserved_buses,
     volumes_set,
@@ -75,6 +79,19 @@ def channel_calls(mocker):
 
 
 @pytest.fixture
+def plays_watched(mocker):
+    """Note each channel's state around every play the voice table makes (the channels stay real).
+
+    Returns:
+        The list of ``ChannelAtAPlay`` notes, oldest first.
+    """
+    RecordingChannel.calls.clear()
+    StartWatchingChannel.plays.clear()
+    mocker.patch('pygame.mixer.Channel', StartWatchingChannel)
+    return StartWatchingChannel.plays
+
+
+@pytest.fixture
 def one_second_sound():
     """A sound exactly one second long.
 
@@ -117,19 +134,96 @@ def test_constant_power_pan_is_minus_three_db_at_the_centre_and_one_sided_at_the
 def test_a_play_takes_the_lowest_free_library_channel_and_sets_its_gains(
     table, channel_calls, one_second_sound
 ):
-    """Channel(4).play(sound, loops=0), then set_volume(left, right) after it (impl spec 7.2)."""
+    """Channel(4) starts the sound at its gains (``start_at_gains``, impl spec 7.2).
+
+    Stopped and held at volume 0, played with ``loops=0``, then given set_volume(left, right).
+    """
     play(table, one_second_sound, owner=GAME_SCENE, pan=-1.0)
 
-    assert [(index, kind) for index, kind, _ in channel_calls] == [
-        (4, 'play'),
-        (4, 'set_volume'),
-    ]
+    assert [(index, kind) for index, kind, _ in channel_calls] == start_calls(4)
+    assert calls_named(channel_calls, 'set_volume')[0] == (4, (SILENT_UNTIL_THE_GAINS,))
     play_arguments = calls_named(channel_calls, 'play')[0][1]
     assert play_arguments[0] is one_second_sound.mixer_sound()
     assert play_arguments[1] == 0
     left, right = volumes_set(channel_calls)[0][1]
     assert math.isclose(left, 1.0)
     assert math.isclose(right, 0.0, abs_tol=1e-12)
+
+
+START_SOUND_SECONDS = 1.0
+# The frame-time fade a channel is still fading for on the device when the table reuses it
+DEVICE_FADE_SECONDS = 2.0
+
+
+def _start_on_an_idle_channel(*, mixer_channels):
+    """A play on a channel nothing played on yet."""
+    table = make_table(mixer_channels, buses=unreserved_buses())
+    play(table, baked_sound(seconds=START_SOUND_SECONDS), owner=GAME_SCENE, pan=-0.5)
+
+
+def _start_on_a_channel_the_device_still_plays(*, mixer_channels):
+    """A play on a channel whose ended voice (by played time) the device still plays (R30)."""
+    table = make_table(mixer_channels, buses=unreserved_buses())
+    sound = baked_sound(seconds=START_SOUND_SECONDS)
+    play(table, sound, owner=GAME_SCENE)
+    advance_frames(table, count=round(START_SOUND_SECONDS / FRAME_SECONDS))
+    play(table, sound, owner=GAME_SCENE, pan=0.5)
+
+
+def _start_on_a_channel_the_device_still_fades(*, mixer_channels):
+    """A play on a channel whose stopped voice's fade ran out in frame time, not on the device.
+
+    The device fades over ``DEVICE_FADE_SECONDS`` of real time, far longer than the test runs, and
+    SDL_mixer puts a fading channel's volume back to its level before the fade when the fade ends
+    (``Mix_Volume(i, fade_volume_reset)``), so a mute set before the play would not hold.
+    """
+    table = make_table(mixer_channels, buses=unreserved_buses())
+    sound = baked_sound(seconds=START_SOUND_SECONDS * 10)
+    play(table, sound, owner=GAME_SCENE).stop(fade=DEVICE_FADE_SECONDS)
+    advance_frames(table, count=round(DEVICE_FADE_SECONDS / FRAME_SECONDS) + 1)
+    play(table, sound, owner=GAME_SCENE, volume=0.5)
+
+
+def _start_after_a_steal(*, mixer_channels):
+    """The waiting stealer's play on the next advance, after its victim's 10 ms fadeout."""
+    table = make_table(mixer_channels, buses=unreserved_buses())
+    sound = baked_sound(seconds=START_SOUND_SECONDS)
+    play(table, sound, owner=GAME_SCENE)
+    play(table, sound, owner=GAME_SCENE)
+    table.advance(dt=FRAME_SECONDS, paused_owners=frozenset())
+
+
+@pytest.mark.parametrize(
+    'start',
+    [
+        _start_on_an_idle_channel,
+        _start_on_a_channel_the_device_still_plays,
+        _start_on_a_channel_the_device_still_fades,
+        _start_after_a_steal,
+    ],
+)
+def test_a_starting_voice_is_silent_on_its_channel_until_its_gains_are_set(plays_watched, start):
+    """No chunk the mixer mixes between a voice's play and its gains is louder than the gains.
+
+    pygame-ce's two-argument ``set_volume`` is a pan effect SDL_mixer drops at a play, so a chunk
+    mixed after the play and before the gains plays at the channel's one-argument volume on both
+    sides. CircleCI's Windows job 8588 recorded three such chunks at gain 1.0 where the gains were
+    0.71 (bugs/2026-11-24-channel-fade-step-off-a-chunk-boundary-on-windows.md). So the channel is
+    idle (no fade left to put its volume back) and at volume 0 when the play lands, and still at
+    0 after it: a late caller's start is late and silent, never loud.
+    """
+    mixer_channels = start_reserved_mixer(live_pool=0, library_channels=1, legacy_channels=8)
+
+    start(mixer_channels=mixer_channels)
+
+    last_play = plays_watched[-1]
+    assert (last_play.busy_before, last_play.volume_before, last_play.volume_after) == (
+        False,
+        0.0,
+        0.0,
+    ), plays_watched
+    # Every play the table made held its channel silent the same way
+    assert all(seen.volume_after == 0.0 for seen in plays_watched), plays_watched
 
 
 def test_a_looping_play_loops_forever_on_the_device(table, channel_calls, one_second_sound):
@@ -315,7 +409,7 @@ def test_a_stolen_channel_fades_for_ten_ms_and_the_stealer_starts_next_frame(cha
 
     table.advance(dt=FRAME_SECONDS, paused_owners=frozenset())
 
-    assert [kind for _, kind, _ in channel_calls[1:]] == ['play', 'set_volume']
+    assert [kind for _, kind, _ in channel_calls[1:]] == list(START_CALLS)
     assert table.snapshot()[0].state == 'playing'
     # The waiting frame is not played time: the voice starts at 0 when it starts
     advance_frames(table, count=59)
@@ -385,12 +479,7 @@ def test_voices_ended_by_played_time_free_their_channels_while_the_device_still_
     assert device_busy == [True, True]
     assert [handle.is_playing for handle in ended] == [False, False]
     assert [handle.is_playing for handle in newcomers] == [True, True]
-    assert [(index, kind) for index, kind, _ in channel_calls] == [
-        (0, 'play'),
-        (0, 'set_volume'),
-        (1, 'play'),
-        (1, 'set_volume'),
-    ]
+    assert [(index, kind) for index, kind, _ in channel_calls] == start_calls(0) + start_calls(1)
     assert table.counters == VoiceCounters(steals=0, delayed_plays=0, dropped_plays=0)
 
 
@@ -423,8 +512,7 @@ def test_a_stealer_its_steal_brings_under_its_reservation_plays_at_once(channel_
     assert [clicks[0].is_playing, clicks[1].is_playing, third.is_playing] == [False, True, True]
     assert [(index, kind) for index, kind, _ in channel_calls] == [
         (0, 'fadeout'),
-        (2, 'play'),
-        (2, 'set_volume'),
+        *start_calls(2),
     ]
     assert table.counters == VoiceCounters(steals=1, delayed_plays=0, dropped_plays=0)
     assert [state.state for state in table.snapshot()[:3]] == ['fading', 'playing', 'playing']
@@ -993,7 +1081,7 @@ def test_going_audible_again_starts_nothing_already_under_way(channel_calls):
     assert calls_for_the_voice_under_way == []
     assert under_way.is_playing is True
     assert heard.is_playing is True
-    assert [(index, kind) for index, kind, _ in channel_calls] == [(1, 'play'), (1, 'set_volume')]
+    assert [(index, kind) for index, kind, _ in channel_calls] == start_calls(1)
 
 
 def test_going_silent_leaves_idle_and_briefly_fading_channels_alone(channel_calls):

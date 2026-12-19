@@ -41,6 +41,7 @@ from glitchygames.audio.diagnostics import (
     DEFAULT_SAMPLE_RATE,
     find_discontinuities,
 )
+from glitchygames.audio.voices import constant_power_gains
 from tests.audio.channel_fade_analysis import (
     ABSENT_LEVEL,
     BUS_FADE_GAINS,
@@ -51,6 +52,7 @@ from tests.audio.channel_fade_analysis import (
     MINIMUM_DELAYED_STEAL_TRIALS,
     RECORDING_ATTEMPTS,
     action_chunk,
+    check_no_chunk_louder_than_its_gains,
     check_on_the_chunk_grid,
     chunk_levels,
     delayed_steal_trials,
@@ -145,6 +147,24 @@ def test_every_recording_is_whole_mixer_chunks(recordings, case):
     sake, not the mixer's (bugs/2026-11-24-channel-fade-step-off-a-chunk-boundary-on-windows.md).
     """
     assert recordings(case).size % DEFAULT_BUFFER_SAMPLES == 0
+
+
+@pytest.mark.parametrize('case', [STEAL_IMMEDIATE, STEAL_DELAYED, BUS_FADE, CRT_SKIP])
+def test_no_chunk_of_a_recording_is_louder_than_its_tones_gains(
+    recordings, shared_recordings_directory, case
+):
+    """Every tone plays centered at full volume, so no chunk passes a centered tone's full level.
+
+    The invariant of starting a channel at its gains (``start_at_gains``): however late the probe
+    or the mixer thread runs, a chunk mixed between the play and the gains is silent, never at the
+    gain 1.0 a play leaves (CircleCI job 8588's bus fade:
+    bugs/2026-11-24-channel-fade-step-off-a-chunk-boundary-on-windows.md).
+    """
+    check_no_chunk_louder_than_its_gains(
+        recordings(case),
+        case=case,
+        recording=recording_path(case, directory=shared_recordings_directory),
+    )
 
 
 @pytest.mark.xfail(
@@ -720,6 +740,57 @@ def test_a_recording_of_part_chunks_is_named_as_one(tmp_path):
         check_on_the_chunk_grid(
             samples, case=BUS_FADE, recording=recording, kept_directory=tmp_path / 'kept'
         )
+
+
+def centered_tone_chunks(*, chunks: int, loud_chunks: range) -> np.ndarray:
+    """A made-up recording of the probe's 440 Hz tone played centered, some chunks at gain 1.0.
+
+    Returns:
+        The left channel, -1..1, as the disk driver writes it (16-bit).
+    """
+    centered = constant_power_gains(pan=0.0, gain=1.0)[0]
+    samples = tone(frequency=STOLEN_TONE_HZ, sample_rate=DEFAULT_SAMPLE_RATE)
+    samples = samples[: chunks * DEFAULT_BUFFER_SAMPLES] * centered
+    loud = slice(
+        loud_chunks.start * DEFAULT_BUFFER_SAMPLES, loud_chunks.stop * DEFAULT_BUFFER_SAMPLES
+    )
+    samples[loud] /= centered
+    return np.round(samples * 32767) / INT16_SCALE
+
+
+def test_a_recording_at_its_tones_gains_passes_the_loudness_check_and_keeps_nothing(tmp_path):
+    """A centered tone at full volume is not louder than its gains (16-bit rounding included)."""
+    samples = centered_tone_chunks(chunks=40, loud_chunks=range(0))
+    recording = written_recording(samples, path=tmp_path / 'bus-fade.raw')
+
+    check_no_chunk_louder_than_its_gains(
+        samples, case=BUS_FADE, recording=recording, kept_directory=tmp_path / 'kept'
+    )
+
+    assert not (tmp_path / 'kept').exists()
+
+
+def test_chunks_played_before_their_gains_are_named_louder_and_the_recording_kept(tmp_path):
+    """Job 8588's start: chunks at gain 1.0 before the gains landed fail, each named, kept.
+
+    The made-up recording is the probe's tone, centered, with three chunks after its attack played
+    at gain 1.0: 1.414 of the centered level, as job 8588's chunks 262 and 263 were.
+    """
+    samples = centered_tone_chunks(chunks=40, loud_chunks=range(10, 13))
+    recording = written_recording(samples, path=tmp_path / 'bus-fade.raw')
+    kept_directory = tmp_path / 'kept'
+
+    with pytest.raises(AssertionError) as failure:
+        check_no_chunk_louder_than_its_gains(
+            samples, case=BUS_FADE, recording=recording, kept_directory=kept_directory
+        )
+
+    message = str(failure.value)
+    assert 'bus-fade: 3 chunks louder than their tone' in message
+    assert 'chunk 10 at 1.414, chunk 11 at 1.414, chunk 12 at 1.414' in message
+    kept = kept_directory / 'channel-fade-bus-fade.raw'
+    assert str(kept) in message
+    assert kept.read_bytes() == recording.read_bytes()
 
 
 def test_a_benchmark_failure_keeps_its_recording_and_names_it(tmp_path):

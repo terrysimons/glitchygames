@@ -35,6 +35,7 @@ from glitchygames.audio.voices import (
     MILLISECONDS_PER_SECOND,
     STEAL_FADE_MILLISECONDS,
     constant_power_gains,
+    start_at_gains,
 )
 from glitchygames.checks import required
 from glitchygames.crt_power_on_sound import BARS_TONE_HZ, SKIP_FADE_MILLISECONDS
@@ -109,13 +110,14 @@ def tones_for(case: str) -> tuple[float, ...]:
 
 
 def start(channel: pygame.mixer.Channel, sound: pygame.mixer.Sound) -> None:
-    """Play a looping sound the way ``VoiceTable._start`` does: play, then the gains.
+    """Play a looping sound the way ``VoiceTable._start`` does (``start_at_gains``).
 
-    pygame resets a channel's volume on play, so the table sets the gains after it (impl spec
-    7.2); here at full volume, centred.
+    Here at full volume, centered. A start played and then given its gains played the chunks
+    mixed in between at gain 1.0 on a loaded CircleCI Windows machine (job 8588), which read as
+    hundreds of off-grid steps
+    (bugs/2026-11-24-channel-fade-step-off-a-chunk-boundary-on-windows.md).
     """
-    channel.play(sound, loops=-1)
-    channel.set_volume(*constant_power_gains(pan=0.0, gain=1.0))
+    start_at_gains(channel, sound, loops=-1, gains=constant_power_gains(pan=0.0, gain=1.0))
 
 
 def act(case: str, *, channel: pygame.mixer.Channel, stealer: pygame.mixer.Sound | None) -> None:
