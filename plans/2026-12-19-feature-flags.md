@@ -1,7 +1,7 @@
 # Feature flags for a game engine: kinds, effects, recordings
 
 - **Date:** 2026-12-19
-- **Status:** Proposed, for the owner's review. Nothing built.
+- **Status:** Approved by the owner, 2026-12-19, with the six recommendations in section 9. Nothing built.
 - **Builds on:** [2026-11-24-feature-flags-and-lucid-circuit-switch.md](2026-11-24-feature-flags-and-lucid-circuit-switch.md)
   (the model that exists, `src/glitchygames/feature_flags.py`; its status line still says "not merged
   yet", but it is on main). That plan stays as written; this one extends it.
@@ -220,14 +220,14 @@ Order by impact: Task 1 (everything else reads its fields), then 2 (the only one
 replay), then 4, 3 and 5. No gameplay or presentation flag exists today, so Tasks 2 and 3 prove
 their rules with declarations made in tests (the `flags=` parameter) until a real one arrives.
 
-## 9. Decisions (open)
+## 9. Decisions (the owner, 2026-12-19: every recommendation accepted)
 
 1. **OpenFeature or our own module.** Problem: the Arcade runs several games in one process, each
    with its own `lucid-circuit` answer; OpenFeature keeps one provider per process and starts
    threads the browser cannot. Option A, adopt it with a provider that reads `current_context()`:
    every game's answer still comes from our slot, and OpenFeature adds a 0.x dependency, a module
    thread pool and 15 to 21 microseconds a read. Option B, our module shaped like it (section 6): the
-   same answers, no dependency. **Recommend B**: OpenFeature's value is swapping in a remote
+   same answers, no dependency. **Decided: B.** OpenFeature's value is swapping in a remote
    provider, which a game never needs.
 2. **Gameplay flags: recorded and served back, or forbidden.** Problem: the Mascot demo's
    `--firefly-flight` is a gameplay option today, and a run recorded with `--no-firefly-flight`
@@ -235,33 +235,33 @@ their rules with declarations made in tests (the `flags=` parameter) until a rea
    rule 4 (flags are local to the run), the same replay on a machine at the default would fly them
    and diverge as soon as a firefly moves. Option A, a `gameplay` flag is recorded and served back, fixed per
    run (section 4): a held-back gameplay change can be played, recorded and replayed before it ships.
-   Option B, forbid gameplay flags: held-back gameplay changes live on branches only. **Recommend A**:
-   the machinery exists (`apply_recorded_options`), and the owner's "never switchable" is about
+   Option B, forbid gameplay flags: held-back gameplay changes live on branches only. **Decided: A.**
+   The machinery exists (`apply_recorded_options`), and the owner's "never switchable" is about
    graphics switches; a gameplay flag is never one, it is fixed for the run and replayed exactly.
 3. **Recordings across a gameplay flag's life.** Problem: a `brave-adventurer` golden recorded today
    holds no value for a flag declared next month; when the flag's default later turns on, replaying
-   that golden at the default would take the new path and diverge. Recommend: a required
+   that golden at the default would take the new path and diverge. **Decided:** a required
    `value_when_unrecorded` (the behavior before the flag existed), not the current default; and when
    the flag is removed, a recording that holds the deleted path's value is refused with the flag
-   named, rather than replayed into a divergence nobody can explain. Alternative: re-record every
-   affected golden at each change, which the rules allow only as a reviewed step.
+   named, rather than replayed into a divergence nobody can explain.
+   Rejected: re-record every affected golden at each change, which the rules allow only as a reviewed step.
 4. **Presentation knobs: flags or settings.** Problem: watching the Mascot demo's bundled demo on the
    Pi 4, the player types `--forest-floor-light off` to save the floor light's cost, and the replay
    ignores it, because it applies the recorded `on`. Option A, make every presentation knob a flag:
    flags become multi-valued and permanent, and the kinds stop meaning anything. Option B, keep them
    options, marked presentation by one engine helper, with the same replay-local rule as a
-   `presentation` flag, and fold the future-work item into this plan as Task 3. **Recommend B**.
+   `presentation` flag, and fold the future-work item into this plan as Task 3. **Decided: B.**
 5. **Recorded toggles of a presentation knob the viewer chose.** Problem: in that demo the recorded
    player pressed F at frame 900, turning the floor light off; the Pi viewer typed
    `--forest-floor-light off`. Relative: F turns it on at frame 900, and the cost returns. Pinned: a
    value the viewer typed holds for the whole replay and the recorded F changes nothing visible.
-   **Recommend pinned when typed, relative when not**: the per-machine cost is why the option exists;
+   **Decided: pinned when typed, relative when not.** The per-machine cost is why the option exists;
    pressing F during a replay is still the viewer's own input. Either way no golden changes (pixels
    only).
 6. **An expired release flag fails the suite on main.** Problem: a flag expiring 2027-01-15 turns
    every unrelated pull request red on 2027-01-16 until someone removes it or extends `expires`.
-   Recommend: accept it (it is the forcing function), and have the Ledger's slot report list flags
-   expiring within 14 days so the removal is queued before the date. Alternative: check expiry only
+   **Decided: accept it** (it is the forcing function), and have the Ledger's slot report list flags
+   expiring within 14 days so the removal is queued before the date. Rejected: check expiry only
    in a nox session, which is easy to stop running.
 
 Proposed, not open: the kind names `release` and `kill-switch` (full words, not PhraseForge's `ops`);
@@ -272,3 +272,4 @@ run, one set of values.
 
 - 2026-12-19: plan written from PhraseForge's plan and the coordinator's brief; OpenFeature 0.11.0
   checked (licence, Python versions and evaluation cost run; Pyodide behavior read from source, not run).
+- 2026-12-19: the owner accepted all six recommendations in section 9 as written.
