@@ -217,8 +217,10 @@ class DeviceLayer(enum.StrEnum):
 def dispatched_layer(*, input_mode: InputMode, mapped: bool) -> DeviceLayer | None:
     """Return the layer a device's input events reach handlers from (rules 1 and 2).
 
-    The one statement of the rule: ``InputDevices.synchronize`` gives a device its controller
-    layer, or hides it, by this answer, and ``dispatches`` follows the layer it was given.
+    The one statement of the dispatch rule: ``InputDevices.synchronize`` gives a device its
+    controller layer, or hides it, by this answer, and ``dispatches`` follows the layer it was
+    given. Whether the engine makes a controller manager at all (none in joystick mode, with SDL's
+    controller events blocked) is decided separately in ``game_engine``, by the same mode.
 
     Args:
         input_mode: The game's ``--input-mode``.
