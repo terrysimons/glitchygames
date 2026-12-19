@@ -3512,12 +3512,16 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         Noted before dispatch (``Scene.record_mouse_press``), so a scene that overrides the
         handler is covered too: its release then is not a lone one.
 
+        There is always an active scene here: a press posted while none is active (during a
+        ``transition_to(None, ...)``) is discarded before it gets to this handler
+        (``TRANSITION_DISCARDED_EVENT_TYPES``). A press with none is a bug, so it raises
+        (``MissingValueError``).
+
         Args:
             event: The press.
 
         """
-        if self.active_scene is not None:
-            self.active_scene.record_mouse_press(button=event.button)
+        required(self.active_scene, what=ACTIVE_SCENE).record_mouse_press(button=event.button)
         self._active_scene_handler(attr='on_mouse_button_down_event')(event)
 
     def on_mouse_button_up_event(self: Self, event: events.MouseButtonEvent) -> None:

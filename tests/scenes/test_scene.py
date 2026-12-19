@@ -28,8 +28,9 @@ from glitchygames.lighting.scene import SceneLighting
 from glitchygames.opacity import OPAQUE, has_per_pixel_alpha
 from glitchygames.performance import AdaptiveClamping
 from glitchygames.performance import adaptive_clamping as adaptive_clamping_module
+from glitchygames.recording import post_input_event
 from glitchygames.scenes import Scene, SceneManager
-from glitchygames.scenes.scene import JITTER_SAMPLE_BUFFER_MAX_SIZE
+from glitchygames.scenes.scene import ACTIVE_SCENE, JITTER_SAMPLE_BUFFER_MAX_SIZE
 from glitchygames.sources import advance_frame_clock
 from glitchygames.sprites.animated import AnimatedSprite
 from glitchygames.sprites.frame import SpriteFrame
@@ -2368,6 +2369,22 @@ class TestSceneManagerMouseButtonsWithNoScene:
                 'on_mouse_button_down_event': 0,
                 'on_left_mouse_button_down_event': 0,
             }
+
+    def test_a_press_with_no_active_scene_outside_a_transition_raises(self):
+        """The manager's press handler needs an active scene: a press with none is a bug.
+
+        No frame reaches it so: a press during a transition to no scene is thrown away, and a
+        frame with no scene stops before its events. So the scene is taken away outside a
+        transition and the engine is asked to deliver the posted press itself
+        (``GameEngine.process_events``), as a frame does.
+        """
+        with _running_plain_game() as (game, _scene):
+            engine = required(game.manager.game_engine, what="the running game's engine")
+            game.manager.active_scene = None
+            post_input_event(_press(1))
+
+            with pytest.raises(MissingValueError, match=f'^{re.escape(ACTIVE_SCENE)} is missing$'):
+                engine.process_events()
 
     @pytest.mark.draws_frames
     def test_a_release_during_a_transition_to_no_scene_goes_to_the_game_engine(self, mocker):
