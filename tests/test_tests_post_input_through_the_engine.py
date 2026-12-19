@@ -543,6 +543,13 @@ POINTER_ELSEWHERE = 'a motion or wheel turn away from the widget, or the pygame 
 MARKED_EVERY_FRAME = 'whether the handler marks a sprite that marks itself every frame'
 # A game scene handing the wheel to its sprites: game code, not a test standing in for a press
 A_SCENES_OWN_DISPATCH = "a game scene's own dispatch, handing the wheel to its sprites"
+# A button press handed to a wheel handler (its pygame 1.9 branch): the engine hands a wheel
+# handler only MOUSEWHEEL events
+BUTTON_PRESS_TO_THE_WHEEL_HANDLER = (
+    'a button press handed to the wheel handler, which the engine hands only MOUSEWHEEL events'
+)
+# A defect planted in a widget wraps its handler: the code under test, not a stand-in for a press
+A_PLANTED_DEFECT = "a planted defect wrapping the widget's handler, which the engine then calls"
 
 # (file from the repository root, test) -> (its handler calls, why it calls the handler itself)
 ALLOWED_HANDLER_CALLS: dict[tuple[str, str], tuple[int, str]] = {
@@ -736,6 +743,66 @@ ALLOWED_HANDLER_CALLS: dict[tuple[str, str], tuple[int, str]] = {
         'tests/ui/test_widgets.py',
         'TestTextSpritePropertyAccessors.test_text_sprite_on_mouse_motion_event_does_not_mark_it',
     ): (1, MARKED_EVERY_FRAME),
+    (
+        'tests/ui/test_multiline_textbox.py',
+        'TestMultiLineTextBoxKeyDownEscape.test_escape_marks_the_box_to_redraw',
+    ): (1, MARKED_EVERY_FRAME),
+    (
+        'tests/ui/test_multiline_textbox.py',
+        'TestMultiLineTextBoxKeyDownEscape.test_escape_does_nothing_when_inactive',
+    ): (1, KEY_WITHOUT_THE_FOCUS),
+    (
+        'tests/ui/test_multiline_textbox.py',
+        'TestMultiLineTextBoxKeyDownCtrlD.test_ctrl_d_marks_the_box_to_redraw',
+    ): (1, MARKED_EVERY_FRAME),
+    (
+        'tests/ui/test_multiline_textbox.py',
+        'TestMultiLineTextBoxMouseWheel.test_wheel_does_nothing_when_mouse_outside',
+    ): (1, POINTER_ELSEWHERE),
+    (
+        'tests/ui/test_multiline_textbox.py',
+        'TestMultiLineTextBoxMouseUpEvent.test_mouse_up_inside_activates',
+    ): (1, MOUSE_UP_FROM_THE_OWNER),
+    (
+        'tests/ui/test_multiline_textbox.py',
+        'TestMultiLineTextBoxMouseUpEvent.test_mouse_up_outside_deactivates',
+    ): (1, MOUSE_UP_FROM_THE_OWNER),
+    (
+        'tests/ui/test_multiline_textbox.py',
+        'TestMultiLineTextBoxRealEvents.test_motion_keeps_the_hover_state_it_already_has',
+    ): (2, MARKED_EVERY_FRAME),
+    (
+        'tests/ui/test_multiline_textbox.py',
+        'TestMultiLineTextBoxRealEvents.test_a_middle_button_press_does_not_scroll',
+    ): (1, BUTTON_PRESS_TO_THE_WHEEL_HANDLER),
+    (
+        'tests/ui/test_multiline_textbox.py',
+        '_lose_focus_by_click_outside',
+    ): (1, PRESS_AWAY_FROM_THE_WIDGET),
+    (
+        'tests/ui/test_multiline_textbox.py',
+        '_lose_focus_by_mouse_up_outside',
+    ): (1, MOUSE_UP_FROM_THE_OWNER),
+    (
+        'tests/ui/test_multiline_textbox.py',
+        'TestTheSelectionEndsAndIsReplaced.test_a_click_elsewhere_ends_the_selection',
+    ): (1, PRESS_AWAY_FROM_THE_WIDGET),
+    (
+        'tests/ui/test_multiline_textbox.py',
+        'TestTheSelectionEndsAndIsReplaced.test_a_mouse_up_elsewhere_ends_the_selection',
+    ): (1, MOUSE_UP_FROM_THE_OWNER),
+    (
+        'tests/ui/test_multiline_textbox.py',
+        '_plant_a_wheel_that_moves_the_cursor',
+    ): (1, A_PLANTED_DEFECT),
+    (
+        'tests/ui/test_ui_tab_control.py',
+        'TestTabControlSpriteFunctionality.test_tab_control_click_outside_bounds',
+    ): (1, PRESS_AWAY_FROM_THE_WIDGET),
+    (
+        'tests/ui/test_ui_tab_control.py',
+        'TestTabControlSpriteWithRealSurfaces.test_click_outside_the_tabs_changes_nothing',
+    ): (1, PRESS_AWAY_FROM_THE_WIDGET),
     ('tests/ui/test_widgets.py', '_SceneHandingOverTheWheel.on_mouse_scroll_up_event'): (
         1,
         A_SCENES_OWN_DISPATCH,
@@ -821,13 +888,9 @@ ALLOWED_HANDLER_CALLS_BY_FILE: dict[str, tuple[int, str]] = {
     'tests/test_record_bundled_demos.py': (1, TO_MOVE),
     'tests/ui/test_dialogs.py': (48, TO_MOVE),
     'tests/ui/test_menubar_events.py': (32, TO_MOVE),
-    'tests/ui/test_multiline_textbox.py': (71, TO_MOVE),
     'tests/ui/test_ui_input.py': (16, TO_MOVE),
     'tests/ui/test_ui_menubar.py': (2, TO_MOVE),
-    'tests/ui/test_ui_multiline_cursor_boundaries.py': (8, TO_MOVE),
     'tests/ui/test_ui_sliders.py': (13, TO_MOVE),
-    'tests/ui/test_ui_tab_control.py': (9, TO_MOVE),
-    'tests/ui/test_ui_text_cursor_wrapping.py': (4, TO_MOVE),
     'tests/world/test_transition_input.py': (7, TO_MOVE),
 }
 

@@ -12,6 +12,7 @@ import pytest
 
 from glitchygames.fonts import FontManager
 from glitchygames.ui import MultiLineTextBox
+from tests.ui.running_widgets_support import running_widgets
 
 # Test constants to avoid magic values
 TEST_CURSOR_POSITION_20 = 20
@@ -31,6 +32,19 @@ def _make_textbox(*, width=150, height=120):
         MultiLineTextBox: The text box.
     """
     return MultiLineTextBox(x=10, y=10, width=width, height=height, name='TestTextBox')
+
+
+def _stage_textbox(stage, *, width=150, height=120):
+    """Make the test's MultiLineTextBox at (10, 10) on a running stage, and draw a frame.
+
+    Returns:
+        MultiLineTextBox: The text box.
+    """
+    return stage.place(
+        MultiLineTextBox(
+            x=10, y=10, width=width, height=height, name='TestTextBox', groups=stage.groups
+        )
+    )
 
 
 def _expected_line_and_column(textbox, position):
@@ -86,24 +100,6 @@ def _assert_cursor_drawn_at(textbox, line, column):
     assert changed_columns.max() <= expected_x + 1
     assert changed_rows.min() >= expected_top
     assert changed_rows.max() <= expected_top + CURSOR_HEIGHT
-
-
-def _key_down(key):
-    """Build a real key down event without text.
-
-    Returns:
-        pygame.event.Event: The event.
-    """
-    return pygame.event.Event(pygame.KEYDOWN, key=key, mod=pygame.KMOD_NONE, unicode='', scancode=0)
-
-
-def _mouse_down(position):
-    """Build a real left mouse button down event.
-
-    Returns:
-        pygame.event.Event: The event.
-    """
-    return pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=position, button=1)
 
 
 @pytest.mark.usefixtures('widgets_let_go_of_the_focus')
@@ -285,54 +281,60 @@ class TestMultiLineTextBoxCursorWrapping:
         # Cursor should still be positioned correctly after multiple updates
         assert textbox.cursor_pos == len(long_text)
 
+    @pytest.mark.draws_frames
     def test_mouse_click_positioning_with_wrapped_text(self):
         """A click left of the first line's text puts the cursor at the start of the text."""
-        textbox = _make_textbox(width=200, height=100)
-        long_text = 'This is a very long line that will be wrapped to multiple lines'
-        textbox.text = long_text
-        textbox.cursor_pos = len(long_text)
+        with running_widgets() as stage:
+            textbox = _stage_textbox(stage, width=200, height=100)
+            long_text = 'This is a very long line that will be wrapped to multiple lines'
+            textbox.text = long_text
+            textbox.cursor_pos = len(long_text)
+            pressed_at = (textbox.rect.x + 1, textbox.rect.y + TEXT_PADDING + 1)
 
-        textbox.on_left_mouse_button_down_event(
-            _mouse_down((textbox.rect.x + 1, textbox.rect.y + TEXT_PADDING + 1))
-        )
+            stage.mouse_down(pressed_at)
 
-        assert textbox.is_active is True
-        assert textbox.cursor_pos == 0
+            assert textbox.is_active is True
+            assert textbox.cursor_pos == 0
+            stage.mouse_up(pressed_at)
 
+    @pytest.mark.draws_frames
     def test_arrow_key_navigation_with_wrapped_text(self):
         """Up and down move the cursor one wrapped line, keeping its column."""
-        textbox = _make_textbox()
-        textbox.text = LONG_TEXT
-        textbox.is_active = True
-        start_position = 50
-        textbox.cursor_pos = start_position
-        start_line, start_column = _expected_line_and_column(textbox, start_position)
-        wrapped_lines = textbox.wrapped_text.split('\n')
+        with running_widgets() as stage:
+            textbox = _stage_textbox(stage)
+            textbox.text = LONG_TEXT
+            textbox.is_active = True
+            start_position = 50
+            textbox.cursor_pos = start_position
+            start_line, start_column = _expected_line_and_column(textbox, start_position)
+            wrapped_lines = textbox.wrapped_text.split('\n')
 
-        textbox.on_key_down_event(_key_down(pygame.K_UP))
+            stage.press_key(pygame.K_UP, unicode='')
 
-        up_column = min(start_column, len(wrapped_lines[start_line - 1]))
-        assert textbox.cursor_pos == _line_start(textbox, start_line - 1) + up_column
+            up_column = min(start_column, len(wrapped_lines[start_line - 1]))
+            assert textbox.cursor_pos == _line_start(textbox, start_line - 1) + up_column
 
-        textbox.on_key_down_event(_key_down(pygame.K_DOWN))
+            stage.press_key(pygame.K_DOWN, unicode='')
 
-        down_column = min(up_column, len(wrapped_lines[start_line]))
-        assert textbox.cursor_pos == _line_start(textbox, start_line) + down_column
+            down_column = min(up_column, len(wrapped_lines[start_line]))
+            assert textbox.cursor_pos == _line_start(textbox, start_line) + down_column
 
+    @pytest.mark.draws_frames
     def test_mouse_click_positioning_issue_with_wrapped_text(self):
         """A click at the left edge of the second line shown puts the cursor where it starts."""
-        textbox = _make_textbox()
-        textbox.text = LONG_TEXT
-        # Scrolled: the second line shown is not the second line of the text
-        assert textbox.scroll_offset > 0
-        line_height = textbox._get_line_height()
-
-        textbox.on_left_mouse_button_down_event(
-            _mouse_down((
+        with running_widgets() as stage:
+            textbox = _stage_textbox(stage)
+            textbox.text = LONG_TEXT
+            # Scrolled: the second line shown is not the second line of the text
+            assert textbox.scroll_offset > 0
+            line_height = textbox._get_line_height()
+            pressed_at = (
                 textbox.rect.x + 1,
                 textbox.rect.y + TEXT_PADDING + line_height + line_height // 2,
-            ))
-        )
+            )
 
-        assert textbox.is_active is True
-        assert textbox.cursor_pos == _line_start(textbox, textbox.scroll_offset + 1)
+            stage.mouse_down(pressed_at)
+
+            assert textbox.is_active is True
+            assert textbox.cursor_pos == _line_start(textbox, textbox.scroll_offset + 1)
+            stage.mouse_up(pressed_at)
