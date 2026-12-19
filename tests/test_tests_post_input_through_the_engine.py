@@ -527,10 +527,8 @@ EXPECTATION_TO_DECIDE = 'the running editor does not meet its expectation: the o
 # scene (tests/ui/running_widgets_support.py drives the rest)
 # A press away from the widget: the scene hands a press only to the sprites under it
 PRESS_AWAY_FROM_THE_WIDGET = "a press away from the widget: the widget's own bounds check"
-# A key to a widget without the focus: a scene hands keys only to its focused sprites
+# A key to a widget without the focus: a scene hands presses only to its focused sprites
 KEY_WITHOUT_THE_FOCUS = 'a key to a widget without the focus, which the scene never hands it'
-# A plain scene hands a focused widget its key presses, never its releases; its owner does
-KEY_RELEASE_FROM_THE_OWNER = "a key release, which only the widget's owner hands it"
 # No dispatcher calls on_mouse_up_event: the widget's owner calls it
 MOUSE_UP_FROM_THE_OWNER = "on_mouse_up_event, which only the widget's owner calls"
 # A named item's label covers it, so motions go to the label; no dispatcher calls a menu's
@@ -638,14 +636,6 @@ ALLOWED_HANDLER_CALLS: dict[tuple[str, str], tuple[int, str]] = {
         1,
         MOUSE_UP_FROM_THE_OWNER,
     ),
-    ('tests/ui/test_widgets.py', 'TestInputBoxCoverage.test_inputbox_key_up_tab_deactivates'): (
-        1,
-        KEY_RELEASE_FROM_THE_OWNER,
-    ),
-    ('tests/ui/test_widgets.py', 'TestInputBoxCoverage.test_inputbox_key_up_escape_deactivates'): (
-        1,
-        KEY_RELEASE_FROM_THE_OWNER,
-    ),
     (
         'tests/ui/test_widgets.py',
         'TestMultiLineTextBoxKeyHandling.test_key_down_inactive_returns',
@@ -660,32 +650,12 @@ ALLOWED_HANDLER_CALLS: dict[tuple[str, str], tuple[int, str]] = {
     ): (1, MOUSE_UP_FROM_THE_OWNER),
     (
         'tests/ui/test_widgets.py',
-        'TestInputBoxCallbacks.test_return_confirms_once_and_calls_nothing_else',
-    ): (2, KEY_RELEASE_FROM_THE_OWNER),
-    (
-        'tests/ui/test_widgets.py',
-        'TestInputBoxCallbacks.test_escape_cancels_once_and_calls_nothing_else',
-    ): (2, KEY_RELEASE_FROM_THE_OWNER),
-    (
-        'tests/ui/test_widgets.py',
         'TestInputBoxCallbacks.test_a_box_without_the_focus_calls_nothing',
     ): (1, KEY_WITHOUT_THE_FOCUS),
     (
         'tests/ui/test_widgets.py',
         'TestInputBoxKeyHandling.test_on_key_down_inactive_does_nothing',
     ): (1, KEY_WITHOUT_THE_FOCUS),
-    ('tests/ui/test_widgets.py', 'TestInputBoxKeyHandling.test_on_key_up_tab_deactivates'): (
-        1,
-        KEY_RELEASE_FROM_THE_OWNER,
-    ),
-    ('tests/ui/test_widgets.py', 'TestInputBoxKeyHandling.test_on_key_up_escape_deactivates'): (
-        1,
-        KEY_RELEASE_FROM_THE_OWNER,
-    ),
-    (
-        'tests/ui/test_widgets.py',
-        'TestInputBoxKeyHandling.test_on_key_up_other_key_keeps_it_active',
-    ): (1, KEY_RELEASE_FROM_THE_OWNER),
     ('tests/ui/test_widgets.py', 'TestInputBoxKeyHandling.test_on_mouse_up_activates'): (
         1,
         MOUSE_UP_FROM_THE_OWNER,
@@ -816,32 +786,8 @@ ALLOWED_HANDLER_CALLS: dict[tuple[str, str], tuple[int, str]] = {
     ): (1, KEY_WITHOUT_THE_FOCUS),
     (
         'tests/ui/test_ui_input.py',
-        'TestInputBoxFunctionality.test_inputbox_escape_key_cancellation',
-    ): (1, KEY_RELEASE_FROM_THE_OWNER),
-    (
-        'tests/ui/test_ui_input.py',
         'TestInputBoxFunctionality.test_inputbox_focus_handling',
     ): (1, MOUSE_UP_FROM_THE_OWNER),
-    (
-        'tests/ui/test_ui_input.py',
-        'TestInputBoxKeyHandling.test_key_up_while_inactive_changes_nothing',
-    ): (1, KEY_RELEASE_FROM_THE_OWNER),
-    (
-        'tests/ui/test_ui_input.py',
-        'TestInputBoxKeyHandling.test_key_up_of_an_ordinary_key_keeps_the_box_active',
-    ): (1, KEY_RELEASE_FROM_THE_OWNER),
-    (
-        'tests/ui/test_ui_input.py',
-        'TestInputBoxKeyHandling.test_key_up_of_tab_deactivates_the_box',
-    ): (1, KEY_RELEASE_FROM_THE_OWNER),
-    (
-        'tests/ui/test_ui_input.py',
-        'TestInputBoxHandsBackTheGamesInputSettings.test_deactivate_after_a_key_was_let_go',
-    ): (1, KEY_RELEASE_FROM_THE_OWNER),
-    (
-        'tests/ui/test_ui_input.py',
-        'TestInputBoxHandsBackTheGamesInputSettings.test_key_up_that_deactivates_the_box',
-    ): (1, KEY_RELEASE_FROM_THE_OWNER),
     (
         'tests/ui/test_menubar_events.py',
         'TestMenuBarMouseEnterEvent.test_mouse_enter_sets_focus',
@@ -1001,12 +947,16 @@ ALLOWED_HANDLER_CALLS_BY_FILE: dict[str, tuple[int, str]] = {
     'tests/replay/playback_fixtures.py': (1, TO_MOVE),
     'tests/replay/test_instant_replay.py': (7, TO_MOVE),
     'tests/replay/test_playback_scope.py': (2, TO_MOVE),
-    'tests/scenes/builtin_scenes/test_pause_screen.py': (30, TO_MOVE),
+    # 30 to move; 2 are FocusedSpriteGame's own on_key_down_event (its parent's, then the base
+    # scene's): a game scene's own dispatch, which stays when the 30 move
+    'tests/scenes/builtin_scenes/test_pause_screen.py': (32, TO_MOVE),
     'tests/scenes/test_builtin_scene.py': (4, TO_MOVE),
     'tests/scenes/test_one_event_one_scene.py': (3, TO_MOVE),
     'tests/scenes/test_scene.py': (69, TO_MOVE),
     'tests/scenes/test_scene_events.py': (9, TO_MOVE),
-    'tests/scenes/test_scene_focus.py': (10, TO_MOVE),
+    # 10 to move; 1 is FirstReleaseTakingStage's own on_key_up_event handing the base scene the
+    # releases it does not take: a game scene's own dispatch, which stays when the 10 move
+    'tests/scenes/test_scene_focus.py': (11, TO_MOVE),
     'tests/scenes/test_scene_mouse_events.py': (62, TO_MOVE),
     'tests/sprites/test_sprite_core.py': (51, TO_MOVE),
     'tests/sprites/test_sprite_events.py': (6, TO_MOVE),
