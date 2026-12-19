@@ -574,6 +574,12 @@ MOUSE_UP_FROM_THE_OWNER = "on_mouse_up_event, which only the widget's owner call
 # A named item's label covers it, so motions go to the label; no dispatcher calls a menu's
 # enter or exit handlers; the bar ignores the wheel
 NEVER_HANDED_TO_A_MENU_ITEM = 'a menu input the engine never hands an item (or a bar, the wheel)'
+# A sprite handler's default that no dispatch calls on any sprite: the joystick events, enter and
+# exit, mouse and key chords and the scroll stubs (UNREACHED_HANDLERS in
+# tests/test_sprite_input_handlers_are_reachable.py fails when one becomes reachable)
+NEVER_HANDED_TO_A_SPRITE = (
+    "a sprite handler's default that no dispatch calls: joystick, enter and exit, chords, scroll"
+)
 # A motion outside the widget, the pygame 1.9 wheel (a button press) or a wheel turned away: the
 # mouse manager hands motion and the wheel only to the widget under the pointer
 POINTER_ELSEWHERE = 'a motion or wheel turn away from the widget, or the pygame 1.9 wheel'
@@ -591,6 +597,13 @@ A_PLANTED_DEFECT = "a planted defect wrapping the widget's handler, which the en
 # A release handed to a dialog scene already left: the engine hands input only to the active
 # scene, and the click that closes a dialog ends while it still is (scenes change between frames)
 A_SCENE_ALREADY_LEFT = 'a release handed to a scene already left, which the engine hands none'
+# A game scene's own override of a handler (in its class, or set on the instance) handing the
+# event the engine handed it on to the handler it overrides: game code, not a stand-in for input
+# (the owner, 2026-12-18)
+AN_OVERRIDE_HANDING_ON = (
+    "a game scene's own override handing the event the engine handed it on to the handler it"
+    ' overrides'
+)
 
 # A call to move onto the engine (post_input_event and the engine's frame), not yet given its own
 # reason: every entry of ALLOWED_HANDLER_CALLS_BY_FILE, and the per-test entries of hand calls
@@ -948,6 +961,86 @@ ALLOWED_HANDLER_CALLS: dict[tuple[str, str], tuple[int, str]] = {
         'tests/sprites/test_animated_sprite.py',
         'test_every_input_handler_of_an_animated_sprite_is_silent',
     ): (1, TO_MOVE),
+    ('tests/scenes/test_scene_focus.py', 'FirstReleaseTakingStage.on_key_up_event'): (
+        1,
+        AN_OVERRIDE_HANDING_ON,
+    ),
+    ('tests/scenes/test_one_event_one_scene.py', 'CleanupCountingGame.on_key_up_event'): (
+        1,
+        AN_OVERRIDE_HANDING_ON,
+    ),
+    (
+        'tests/scenes/test_one_event_one_scene.py',
+        (
+            'TestOneEventStaysWithOneScene.test_a_takeover_opened_at_once_inside_a_release.'
+            'PausesAtOnceOnARelease.on_left_mouse_button_up_event'
+        ),
+    ): (1, AN_OVERRIDE_HANDING_ON),
+    # The game's on_key_up_event set on the instance, calling the bound handler it replaced
+    (
+        'tests/scenes/test_one_event_one_scene.py',
+        'TestUnpausingInAnEvent.test_a_switch_a_kept_release_asks_for_is_not_made',
+    ): (1, AN_OVERRIDE_HANDING_ON),
+    (
+        'tests/sprites/test_sprite_core.py',
+        'TestSpriteEventHandlerStubs.test_on_joy_axis_motion_event',
+    ): (1, NEVER_HANDED_TO_A_SPRITE),
+    (
+        'tests/sprites/test_sprite_core.py',
+        'TestSpriteEventHandlerStubs.test_on_joy_button_down_event',
+    ): (1, NEVER_HANDED_TO_A_SPRITE),
+    (
+        'tests/sprites/test_sprite_core.py',
+        'TestSpriteEventHandlerStubs.test_on_joy_button_up_event',
+    ): (1, NEVER_HANDED_TO_A_SPRITE),
+    (
+        'tests/sprites/test_sprite_core.py',
+        'TestSpriteEventHandlerStubs.test_on_joy_hat_motion_event',
+    ): (1, NEVER_HANDED_TO_A_SPRITE),
+    (
+        'tests/sprites/test_sprite_core.py',
+        'TestSpriteEventHandlerStubs.test_on_joy_ball_motion_event',
+    ): (1, NEVER_HANDED_TO_A_SPRITE),
+    (
+        'tests/sprites/test_sprite_core.py',
+        'TestSpriteEventHandlerStubs.test_on_mouse_enter_event',
+    ): (1, NEVER_HANDED_TO_A_SPRITE),
+    (
+        'tests/sprites/test_sprite_core.py',
+        'TestSpriteEventHandlerStubs.test_on_mouse_exit_event',
+    ): (1, NEVER_HANDED_TO_A_SPRITE),
+    (
+        'tests/sprites/test_sprite_core.py',
+        'TestSpriteEventHandlerStubsExtended.test_on_mouse_scroll_down_event',
+    ): (1, NEVER_HANDED_TO_A_SPRITE),
+    (
+        'tests/sprites/test_sprite_core.py',
+        'TestSpriteEventHandlerStubsExtended.test_on_mouse_scroll_up_event',
+    ): (1, NEVER_HANDED_TO_A_SPRITE),
+    (
+        'tests/sprites/test_sprite_core.py',
+        'TestSpriteEventHandlerStubsExtended.test_on_mouse_chord_up_event',
+    ): (1, NEVER_HANDED_TO_A_SPRITE),
+    (
+        'tests/sprites/test_sprite_core.py',
+        'TestSpriteEventHandlerStubsExtended.test_on_mouse_chord_down_event',
+    ): (1, NEVER_HANDED_TO_A_SPRITE),
+    (
+        'tests/sprites/test_sprite_core.py',
+        'TestSpriteEventHandlerStubsExtended.test_on_key_chord_down_event',
+    ): (1, NEVER_HANDED_TO_A_SPRITE),
+    (
+        'tests/sprites/test_sprite_core.py',
+        'TestSpriteEventHandlerStubsExtended.test_on_key_chord_up_event',
+    ): (1, NEVER_HANDED_TO_A_SPRITE),
+    (
+        'tests/sprites/test_sprite_core.py',
+        'TestBitmappySpriteEventHandlers.test_bitmappy_on_mouse_chord_down_event',
+    ): (1, NEVER_HANDED_TO_A_SPRITE),
+    (
+        'tests/sprites/test_sprite_core.py',
+        'TestBitmappySpriteEventHandlers.test_bitmappy_on_mouse_chord_up_event',
+    ): (1, NEVER_HANDED_TO_A_SPRITE),
 }
 
 # Every file outside Bitmappy that calls input handlers by hand, with how many it uses today.
@@ -1003,16 +1096,11 @@ ALLOWED_HANDLER_CALLS_BY_FILE: dict[str, tuple[int, str]] = {
     # 30 to move; 2 are FocusedSpriteGame's own on_key_down_event (its parent's, then the base
     # scene's): a game scene's own dispatch, which stays when the 30 move
     'tests/scenes/builtin_scenes/test_pause_screen.py': (32, TO_MOVE),
-    'tests/scenes/test_builtin_scene.py': (4, TO_MOVE),
-    'tests/scenes/test_one_event_one_scene.py': (3, TO_MOVE),
+    # The joystick calls moved (2026-12-18); the 2 left are test_a_dialogs_own_mouse_release_is_kept
+    # reading on_mouse_button_up_event off two classes, never calling it: the scan counts a
+    # fixed-name attribute read whether or not it is called
+    'tests/scenes/test_builtin_scene.py': (2, TO_MOVE),
     'tests/scenes/test_scene.py': (70, TO_MOVE),
-    'tests/scenes/test_scene_events.py': (9, TO_MOVE),
-    # 10 to move; 1 is FirstReleaseTakingStage's own on_key_up_event handing the base scene the
-    # releases it does not take: a game scene's own dispatch, which stays when the 10 move
-    'tests/scenes/test_scene_focus.py': (11, TO_MOVE),
-    'tests/scenes/test_scene_mouse_events.py': (64, TO_MOVE),
-    'tests/sprites/test_sprite_core.py': (53, TO_MOVE),
-    'tests/sprites/test_sprite_events.py': (6, TO_MOVE),
     'tests/stand_in_harness_games.py': (4, TO_MOVE),
     'tests/test_record_bundled_demos.py': (1, TO_MOVE),
     'tests/world/test_transition_input.py': (7, TO_MOVE),

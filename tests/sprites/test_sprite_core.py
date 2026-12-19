@@ -18,14 +18,15 @@ Covers:
 - SpriteFactory methods (detect_file_format, load_sprite, _analyze_file, _analyze_toml_file)
 """
 
+import contextlib
 import logging
+from typing import TYPE_CHECKING
 
 import pygame
 import pytest
 
 from glitchygames.checks import MissingValueError
 from glitchygames.engine_context import EngineContext, default_context
-from glitchygames.events import MouseButtonEvent
 from glitchygames.sprites import (
     BitmappySprite,
     FocusableSingletonBitmappySprite,
@@ -38,6 +39,12 @@ from glitchygames.sprites.bitmappy_sprite import SINGLETONS_SLOT
 from glitchygames.sprites.factory import SpriteFactory
 from glitchygames.sprites.pixel_utils import TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites.sprite import sprite_counters
+from tests.ui.running_widgets_support import held_buttons, running_widgets
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
+
+    from tests.ui.running_widgets_support import RunningWidgets
 
 # Constants for magic values
 SPRITE_X = 10
@@ -56,6 +63,19 @@ SPRITE_WIDTH_200 = 200
 SPRITE_HEIGHT_75 = 75
 SPRITE_DT = 0.016
 
+# The sprite under test on the running stage (tests/ui/running_widgets_support.py): where it is,
+# a point over it, a point it is dragged to (still over it) and a point away from it
+STAGE_SPRITE_X = 40
+STAGE_SPRITE_Y = 50
+STAGE_SPRITE_SIDE = 10
+OVER_THE_SPRITE = (45, 55)
+DRAGGED_TO = (47, 57)
+AWAY_FROM_THE_SPRITE = (200, 200)
+# The mouse buttons, as SDL numbers them
+LEFT_BUTTON = 1
+MIDDLE_BUTTON = 2
+RIGHT_BUTTON = 3
+
 
 # ---------------------------------------------------------------------------
 # From test_sprite_core.py (original)
@@ -71,6 +91,109 @@ def _rgb_rows(image):
     """
     rows = pygame.surfarray.array3d(image).transpose(1, 0, 2).tolist()
     return [[tuple(pixel) for pixel in row] for row in rows]
+
+
+class _SpriteWithTheKeyboardFocus(Sprite):
+    """A sprite a game gives the keyboard focus (``is_active``), as a text box takes it.
+
+    The scene hands key presses only to its focused sprites
+    (``Scene._handle_focused_sprite_events``) and each release to the sprite its press went to.
+    """
+
+    is_active: bool = False
+
+
+# The handlers every press or release of any button reaches, whatever else it does: they log
+ANY_BUTTON_HANDLERS = frozenset({'on_mouse_button_down_event', 'on_mouse_button_up_event'})
+
+
+class _SpriteTakingTheWheel(Sprite):
+    """A Sprite that scrolls (``TAKES_MOUSE_WHEEL``), keeping the default wheel handler.
+
+    The mouse manager hands a wheel turn to the sprite under the pointer that takes the wheel
+    (``sprite_taking_the_wheel``, events/mouse.py), as a game's scrolling sprite declares.
+    """
+
+    TAKES_MOUSE_WHEEL = True
+
+
+class _BitmappySpriteTakingTheWheel(BitmappySprite):
+    """A BitmappySprite that scrolls (``TAKES_MOUSE_WHEEL``), keeping its own wheel handler."""
+
+    TAKES_MOUSE_WHEEL = True
+
+
+class _SpriteWithItsOwnLog(Sprite):
+    """A Sprite logging to a logger of its own, so its records are told from the backdrop's."""
+
+    log = logging.getLogger('test_sprite_core.sprite_under_test')
+
+
+@contextlib.contextmanager
+def _sprite_on_the_stage[SpriteT: Sprite](
+    sprite_class: type[SpriteT],
+) -> Generator[tuple[RunningWidgets, SpriteT]]:
+    """Run a sprite of a class on the stage, at STAGE_SPRITE_X, STAGE_SPRITE_Y.
+
+    Its input is posted through the engine and reaches it through the scene's own dispatch
+    (tests/ui/running_widgets_support.py), as a player's does.
+
+    Args:
+        sprite_class: The sprite's class.
+
+    Yields:
+        The running stage and the sprite.
+    """
+    with running_widgets() as stage:
+        sprite = stage.place(
+            sprite_class(
+                x=STAGE_SPRITE_X,
+                y=STAGE_SPRITE_Y,
+                width=STAGE_SPRITE_SIDE,
+                height=STAGE_SPRITE_SIDE,
+                name='test_sprite',
+                groups=stage.groups,
+            )
+        )
+        yield stage, sprite
+
+
+def _press_and_drag_over_the_sprite(stage: RunningWidgets, *, button: int) -> None:
+    """Move over the sprite, press a button there and move with it held; a frame each."""
+    stage.move_mouse(OVER_THE_SPRITE)
+    stage.mouse_down(OVER_THE_SPRITE, button=button)
+    stage.move_mouse(DRAGGED_TO, buttons=held_buttons(button))
+
+
+def _check_a_drag_reaches(
+    mocker, *, sprite_class: type[Sprite], handler_name: str, button: int
+) -> None:
+    """A drag with a button over a sprite on the stage reaches its drag handler, once.
+
+    The handler is the sprite's own default (silent): the drag reaches it and raises nothing.
+    """
+    with _sprite_on_the_stage(sprite_class) as (stage, sprite):
+        handler = mocker.spy(sprite, handler_name)
+        _press_and_drag_over_the_sprite(stage, button=button)
+        assert handler.call_count == 1
+        stage.mouse_up(DRAGGED_TO, button=button)
+    assert handler.call_count == 1
+
+
+def _check_a_drop_reaches(
+    mocker, *, sprite_class: type[Sprite], handler_name: str, button: int
+) -> None:
+    """The release ending a drag over a sprite on the stage reaches its drop handler, once.
+
+    The drag alone drops nothing; the release does. The handler is the sprite's own default
+    (silent): the drop reaches it and raises nothing.
+    """
+    with _sprite_on_the_stage(sprite_class) as (stage, sprite):
+        handler = mocker.spy(sprite, handler_name)
+        _press_and_drag_over_the_sprite(stage, button=button)
+        assert handler.call_count == 0
+        stage.mouse_up(DRAGGED_TO, button=button)
+        assert handler.call_count == 1
 
 
 class TestRootSprite:
@@ -404,43 +527,86 @@ class TestSpriteEventHandlerStubs:
         return event
 
     def test_on_joy_axis_motion_event(self, sprite, mock_event):
-        """Test on_joy_axis_motion_event does not raise."""
+        """Test on_joy_axis_motion_event does not raise.
+
+        Called by hand: no dispatch hands a sprite this event (UNREACHED_HANDLERS in
+        tests/test_sprite_input_handlers_are_reachable.py), so the default is its own contract.
+        """
         sprite.on_joy_axis_motion_event(mock_event)
 
     def test_on_joy_button_down_event(self, sprite, mock_event):
-        """Test on_joy_button_down_event does not raise."""
+        """Test on_joy_button_down_event does not raise.
+
+        Called by hand: no dispatch hands a sprite this event (UNREACHED_HANDLERS in
+        tests/test_sprite_input_handlers_are_reachable.py), so the default is its own contract.
+        """
         sprite.on_joy_button_down_event(mock_event)
 
     def test_on_joy_button_up_event(self, sprite, mock_event):
-        """Test on_joy_button_up_event does not raise."""
+        """Test on_joy_button_up_event does not raise.
+
+        Called by hand: no dispatch hands a sprite this event (UNREACHED_HANDLERS in
+        tests/test_sprite_input_handlers_are_reachable.py), so the default is its own contract.
+        """
         sprite.on_joy_button_up_event(mock_event)
 
     def test_on_joy_hat_motion_event(self, sprite, mock_event):
-        """Test on_joy_hat_motion_event does not raise."""
+        """Test on_joy_hat_motion_event does not raise.
+
+        Called by hand: no dispatch hands a sprite this event (UNREACHED_HANDLERS in
+        tests/test_sprite_input_handlers_are_reachable.py), so the default is its own contract.
+        """
         sprite.on_joy_hat_motion_event(mock_event)
 
     def test_on_joy_ball_motion_event(self, sprite, mock_event):
-        """Test on_joy_ball_motion_event does not raise."""
+        """Test on_joy_ball_motion_event does not raise.
+
+        Called by hand: no dispatch hands a sprite this event (UNREACHED_HANDLERS in
+        tests/test_sprite_input_handlers_are_reachable.py), so the default is its own contract.
+        """
         sprite.on_joy_ball_motion_event(mock_event)
 
-    def test_on_mouse_motion_event(self, sprite, mock_event):
-        """Test on_mouse_motion_event does not raise."""
-        sprite.on_mouse_motion_event(mock_event)
+    @pytest.mark.draws_frames
+    def test_on_mouse_motion_event(self, mocker):
+        """The pointer moved over the sprite reaches its motion handler, which raises nothing."""
+        with _sprite_on_the_stage(Sprite) as (stage, sprite):
+            handler = mocker.spy(sprite, 'on_mouse_motion_event')
+            stage.move_mouse(OVER_THE_SPRITE)
+        assert handler.call_count == 1
 
-    def test_on_mouse_focus_event(self, sprite, mock_event):
-        """Test on_mouse_focus_event does not raise."""
-        sprite.on_mouse_focus_event(mock_event, entering_focus=None)
+    @pytest.mark.draws_frames
+    def test_on_mouse_focus_event(self, mocker):
+        """The pointer moved onto the sprite focuses it: its handler gets itself, no error."""
+        with _sprite_on_the_stage(Sprite) as (stage, sprite):
+            handler = mocker.spy(sprite, 'on_mouse_focus_event')
+            stage.move_mouse(OVER_THE_SPRITE)
+        assert handler.call_count == 1
+        assert handler.call_args.args[1] is sprite
 
-    def test_on_mouse_unfocus_event(self, sprite, mock_event):
-        """Test on_mouse_unfocus_event does not raise."""
-        sprite.on_mouse_unfocus_event(mock_event)
+    @pytest.mark.draws_frames
+    def test_on_mouse_unfocus_event(self, mocker):
+        """The pointer moved off the sprite unfocuses it: the move off, not the move on."""
+        with _sprite_on_the_stage(Sprite) as (stage, sprite):
+            handler = mocker.spy(sprite, 'on_mouse_unfocus_event')
+            stage.move_mouse(OVER_THE_SPRITE)
+            assert handler.call_count == 0
+            stage.move_mouse(AWAY_FROM_THE_SPRITE)
+        assert handler.call_count == 1
 
     def test_on_mouse_enter_event(self, sprite, mock_event):
-        """Test on_mouse_enter_event does not raise."""
+        """Test on_mouse_enter_event does not raise.
+
+        Called by hand: no dispatch hands a sprite this event (UNREACHED_HANDLERS in
+        tests/test_sprite_input_handlers_are_reachable.py), so the default is its own contract.
+        """
         sprite.on_mouse_enter_event(mock_event)
 
     def test_on_mouse_exit_event(self, sprite, mock_event):
-        """Test on_mouse_exit_event does not raise."""
+        """Test on_mouse_exit_event does not raise.
+
+        Called by hand: no dispatch hands a sprite this event (UNREACHED_HANDLERS in
+        tests/test_sprite_input_handlers_are_reachable.py), so the default is its own contract.
+        """
         sprite.on_mouse_exit_event(mock_event)
 
 
@@ -470,52 +636,116 @@ class TestSpriteEventHandlerStubsExtended:
         event.buttons = (0, 0, 0)
         return event
 
-    def test_on_mouse_button_up_event(self, sprite, mock_event):
-        """Test on_mouse_button_up_event does not raise."""
-        sprite.on_mouse_button_up_event(mock_event)
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('handler_name', 'button'),
+        [
+            ('on_mouse_button_up_event', LEFT_BUTTON),
+            ('on_middle_mouse_button_up_event', MIDDLE_BUTTON),
+        ],
+        ids=['any-button', 'middle'],
+    )
+    def test_on_mouse_button_up_event(self, mocker, handler_name, button):
+        """A release over the sprite reaches its release handler, which raises nothing.
 
-    def test_on_middle_mouse_button_up_event(self, sprite, mock_event):
-        """Test on_middle_mouse_button_up_event does not raise."""
-        sprite.on_middle_mouse_button_up_event(mock_event)
+        The press reaches no release handler: the release does.
+        """
+        with _sprite_on_the_stage(Sprite) as (stage, sprite):
+            handler = mocker.spy(sprite, handler_name)
+            stage.mouse_down(OVER_THE_SPRITE, button=button)
+            assert handler.call_count == 0
+            stage.mouse_up(OVER_THE_SPRITE, button=button)
+        assert handler.call_count == 1
 
-    def test_on_mouse_button_down_event(self, sprite, mock_event):
-        """Test on_mouse_button_down_event does not raise."""
-        sprite.on_mouse_button_down_event(mock_event)
-
-    def test_on_middle_mouse_button_down_event(self, sprite, mock_event):
-        """Test on_middle_mouse_button_down_event does not raise."""
-        sprite.on_middle_mouse_button_down_event(mock_event)
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('handler_name', 'button'),
+        [
+            ('on_mouse_button_down_event', LEFT_BUTTON),
+            ('on_middle_mouse_button_down_event', MIDDLE_BUTTON),
+        ],
+        ids=['any-button', 'middle'],
+    )
+    def test_on_mouse_button_down_event(self, mocker, handler_name, button):
+        """A press over the sprite reaches its press handler, which raises nothing."""
+        with _sprite_on_the_stage(Sprite) as (stage, sprite):
+            handler = mocker.spy(sprite, handler_name)
+            stage.mouse_down(OVER_THE_SPRITE, button=button)
+            assert handler.call_count == 1
+            stage.mouse_up(OVER_THE_SPRITE, button=button)
+        assert handler.call_count == 1
 
     def test_on_mouse_scroll_down_event(self, sprite, mock_event):
-        """Test on_mouse_scroll_down_event does not raise."""
+        """Test on_mouse_scroll_down_event does not raise.
+
+        Called by hand: no dispatch hands a sprite this event (UNREACHED_HANDLERS in
+        tests/test_sprite_input_handlers_are_reachable.py), so the default is its own contract.
+        """
         sprite.on_mouse_scroll_down_event(mock_event)
 
     def test_on_mouse_scroll_up_event(self, sprite, mock_event):
-        """Test on_mouse_scroll_up_event does not raise."""
+        """Test on_mouse_scroll_up_event does not raise.
+
+        Called by hand: no dispatch hands a sprite this event (UNREACHED_HANDLERS in
+        tests/test_sprite_input_handlers_are_reachable.py), so the default is its own contract.
+        """
         sprite.on_mouse_scroll_up_event(mock_event)
 
     def test_on_mouse_chord_up_event(self, sprite, mock_event):
-        """Test on_mouse_chord_up_event does not raise."""
+        """Test on_mouse_chord_up_event does not raise.
+
+        Called by hand: no dispatch hands a sprite this event (UNREACHED_HANDLERS in
+        tests/test_sprite_input_handlers_are_reachable.py), so the default is its own contract.
+        """
         sprite.on_mouse_chord_up_event(mock_event)
 
     def test_on_mouse_chord_down_event(self, sprite, mock_event):
-        """Test on_mouse_chord_down_event does not raise."""
+        """Test on_mouse_chord_down_event does not raise.
+
+        Called by hand: no dispatch hands a sprite this event (UNREACHED_HANDLERS in
+        tests/test_sprite_input_handlers_are_reachable.py), so the default is its own contract.
+        """
         sprite.on_mouse_chord_down_event(mock_event)
 
-    def test_on_key_down_event(self, sprite, mock_event):
-        """Test on_key_down_event does not raise."""
-        sprite.on_key_down_event(mock_event)
+    @pytest.mark.draws_frames
+    def test_on_key_down_event(self, mocker):
+        """A key pressed while the sprite has the focus reaches its handler, raising nothing."""
+        with _sprite_on_the_stage(_SpriteWithTheKeyboardFocus) as (stage, sprite):
+            sprite.is_active = True
+            handler = mocker.spy(sprite, 'on_key_down_event')
+            stage.key_down(pygame.K_a)
+            assert handler.call_count == 1
+            stage.key_up(pygame.K_a)
+        assert handler.call_count == 1
 
-    def test_on_key_up_event(self, sprite, mock_event):
-        """Test on_key_up_event does not raise."""
-        sprite.on_key_up_event(mock_event)
+    @pytest.mark.draws_frames
+    def test_on_key_up_event(self, mocker):
+        """The release of a key pressed while the sprite has the focus reaches its handler.
+
+        The press reaches no release handler: the release does, and raises nothing.
+        """
+        with _sprite_on_the_stage(_SpriteWithTheKeyboardFocus) as (stage, sprite):
+            sprite.is_active = True
+            handler = mocker.spy(sprite, 'on_key_up_event')
+            stage.key_down(pygame.K_a)
+            assert handler.call_count == 0
+            stage.key_up(pygame.K_a)
+        assert handler.call_count == 1
 
     def test_on_key_chord_down_event(self, sprite, mock_event):
-        """Test on_key_chord_down_event does not raise."""
+        """Test on_key_chord_down_event does not raise.
+
+        Called by hand: no dispatch hands a sprite this event (UNREACHED_HANDLERS in
+        tests/test_sprite_input_handlers_are_reachable.py), so the default is its own contract.
+        """
         sprite.on_key_chord_down_event(mock_event, keys=[pygame.K_a])
 
     def test_on_key_chord_up_event(self, sprite, mock_event):
-        """Test on_key_chord_up_event does not raise."""
+        """Test on_key_chord_up_event does not raise.
+
+        Called by hand: no dispatch hands a sprite this event (UNREACHED_HANDLERS in
+        tests/test_sprite_input_handlers_are_reachable.py), so the default is its own contract.
+        """
         sprite.on_key_chord_up_event(mock_event, keys=[pygame.K_a])
 
 
@@ -565,154 +795,210 @@ class TestSpriteEventHandlerStubsDragDrop:
         """Test on_user_event does not raise."""
         sprite.on_user_event(mock_event)
 
-    def test_on_left_mouse_drag_event(self, sprite, mock_event):
-        """Test on_left_mouse_drag_event does not raise."""
-        sprite.on_left_mouse_drag_event(mock_event, trigger=None)
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('handler_name', 'button'),
+        [
+            ('on_left_mouse_drag_event', LEFT_BUTTON),
+            ('on_middle_mouse_drag_event', MIDDLE_BUTTON),
+            ('on_right_mouse_drag_event', RIGHT_BUTTON),
+            ('on_mouse_drag_event', LEFT_BUTTON),
+        ],
+        ids=['left', 'middle', 'right', 'any-button'],
+    )
+    def test_on_mouse_drag_event(self, mocker, handler_name, button):
+        """A drag over the sprite reaches its drag handler once, which raises nothing."""
+        _check_a_drag_reaches(mocker, sprite_class=Sprite, handler_name=handler_name, button=button)
 
-    def test_on_middle_mouse_drag_event(self, sprite, mock_event):
-        """Test on_middle_mouse_drag_event does not raise."""
-        sprite.on_middle_mouse_drag_event(mock_event, trigger=None)
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('handler_name', 'button'),
+        [
+            ('on_left_mouse_drop_event', LEFT_BUTTON),
+            ('on_middle_mouse_drop_event', MIDDLE_BUTTON),
+            ('on_right_mouse_drop_event', RIGHT_BUTTON),
+            ('on_mouse_drop_event', LEFT_BUTTON),
+        ],
+        ids=['left', 'middle', 'right', 'any-button'],
+    )
+    def test_on_mouse_drop_event(self, mocker, handler_name, button):
+        """The release ending a drag over the sprite reaches its drop handler, raising nothing."""
+        _check_a_drop_reaches(mocker, sprite_class=Sprite, handler_name=handler_name, button=button)
 
-    def test_on_right_mouse_drag_event(self, sprite, mock_event):
-        """Test on_right_mouse_drag_event does not raise."""
-        sprite.on_right_mouse_drag_event(mock_event, trigger=None)
-
-    def test_on_left_mouse_drop_event(self, sprite, mock_event):
-        """Test on_left_mouse_drop_event does not raise."""
-        sprite.on_left_mouse_drop_event(mock_event, trigger=None)
-
-    def test_on_middle_mouse_drop_event(self, sprite, mock_event):
-        """Test on_middle_mouse_drop_event does not raise."""
-        sprite.on_middle_mouse_drop_event(mock_event, trigger=None)
-
-    def test_on_right_mouse_drop_event(self, sprite, mock_event):
-        """Test on_right_mouse_drop_event does not raise."""
-        sprite.on_right_mouse_drop_event(mock_event, trigger=None)
-
-    def test_on_mouse_drag_event(self, sprite, mock_event):
-        """Test on_mouse_drag_event does not raise."""
-        sprite.on_mouse_drag_event(mock_event, trigger=None)
-
-    def test_on_mouse_drop_event(self, sprite, mock_event):
-        """Test on_mouse_drop_event does not raise."""
-        sprite.on_mouse_drop_event(mock_event, trigger=None)
-
-    def test_on_mouse_wheel_event(self, sprite, mock_event):
-        """Test on_mouse_wheel_event does not raise."""
-        sprite.on_mouse_wheel_event(mock_event)
+    @pytest.mark.draws_frames
+    def test_on_mouse_wheel_event(self, mocker):
+        """A wheel turn over a sprite that takes the wheel reaches its default handler, once."""
+        with _sprite_on_the_stage(_SpriteTakingTheWheel) as (stage, sprite):
+            handler = mocker.spy(sprite, 'on_mouse_wheel_event')
+            stage.turn_wheel(notches=1, at=OVER_THE_SPRITE)
+        assert handler.call_count == 1
 
 
 class TestSpriteCallbackHandlers:
-    """Test Sprite event handlers with callbacks registered."""
+    """Sprite's button handlers, with and without callbacks, given clicks on the stage."""
 
-    def test_on_left_mouse_button_up_with_callback(self, mocker):
-        """Test on_left_mouse_button_up_event fires callback."""
-        sprite = Sprite(x=0, y=0, width=10, height=10)
-        callback = mocker.Mock()
-        sprite.callbacks['on_left_mouse_button_up_event'] = callback
-        # Over the sprite: a click (a release let go of elsewhere only ends the press)
-        event = mocker.Mock(pos=(5, 5))
-        sprite.on_left_mouse_button_up_event(event)
-        callback.assert_called_once_with(event=event, trigger=sprite)
-
-    def test_on_left_mouse_button_up_without_callback(self, mocker):
-        """Test on_left_mouse_button_up_event without callback logs."""
-        sprite = Sprite(x=0, y=0, width=10, height=10)
-        event = mocker.Mock()
-        # Should not raise when no callbacks set
-        sprite.on_left_mouse_button_up_event(event)
-
-    def test_on_right_mouse_button_up_with_callback(self, mocker):
-        """Test on_right_mouse_button_up_event fires callback."""
-        sprite = Sprite(x=0, y=0, width=10, height=10)
-        callback = mocker.Mock()
-        sprite.callbacks['on_right_mouse_button_up_event'] = callback
-        # Over the sprite: a click (a release let go of elsewhere only ends the press)
-        event = mocker.Mock(pos=(5, 5))
-        sprite.on_right_mouse_button_up_event(event)
-        callback.assert_called_once_with(event=event, trigger=sprite)
-
+    @pytest.mark.draws_frames
     @pytest.mark.parametrize(
-        'handler_name', ['on_left_mouse_button_up_event', 'on_right_mouse_button_up_event']
+        ('handler_name', 'button'),
+        [
+            ('on_left_mouse_button_up_event', LEFT_BUTTON),
+            ('on_right_mouse_button_up_event', RIGHT_BUTTON),
+        ],
+        ids=['left', 'right'],
     )
-    def test_a_release_let_go_of_elsewhere_is_no_click(self, mocker, handler_name):
+    def test_a_release_over_the_sprite_fires_its_callback(self, mocker, handler_name, button):
+        """A click on the sprite fires its release callback with the release, not the press."""
+        with _sprite_on_the_stage(Sprite) as (stage, sprite):
+            callback = mocker.Mock()
+            sprite.callbacks[handler_name] = callback
+            stage.mouse_down(OVER_THE_SPRITE, button=button)
+            callback.assert_not_called()
+            stage.mouse_up(OVER_THE_SPRITE, button=button)
+        callback.assert_called_once()
+        assert callback.call_args.kwargs['trigger'] is sprite
+        released = callback.call_args.kwargs['event']
+        assert (released.type, released.pos, released.button) == (
+            pygame.MOUSEBUTTONUP,
+            OVER_THE_SPRITE,
+            button,
+        )
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('handler_name', 'button'),
+        [
+            ('on_left_mouse_button_up_event', LEFT_BUTTON),
+            ('on_right_mouse_button_up_event', RIGHT_BUTTON),
+        ],
+        ids=['left', 'right'],
+    )
+    def test_a_release_let_go_of_elsewhere_is_no_click(self, mocker, handler_name, button):
         """The scene hands a sprite the release of its press anywhere: only one over it clicks.
 
         bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md.
         """
-        sprite = Sprite(x=0, y=0, width=10, height=10)
-        callback = mocker.Mock()
-        sprite.callbacks[handler_name] = callback
-
-        getattr(sprite, handler_name)(
-            MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(50, 50), button=1)
-        )
-
+        with _sprite_on_the_stage(Sprite) as (stage, sprite):
+            callback = mocker.Mock()
+            sprite.callbacks[handler_name] = callback
+            handler = mocker.spy(sprite, handler_name)
+            stage.mouse_down(OVER_THE_SPRITE, button=button)
+            stage.mouse_up(AWAY_FROM_THE_SPRITE, button=button)
+        # The release reached the sprite (pointer capture), and clicked nothing
+        assert handler.call_count == 1
         callback.assert_not_called()
 
-    def test_on_right_mouse_button_up_without_callback(self, mocker):
-        """Test on_right_mouse_button_up_event without callback logs."""
-        sprite = Sprite(x=0, y=0, width=10, height=10)
-        event = mocker.Mock()
-        sprite.on_right_mouse_button_up_event(event)
-
-    def test_on_left_mouse_button_down_with_callback(self, mocker):
-        """Test on_left_mouse_button_down_event fires callback."""
-        sprite = Sprite(x=0, y=0, width=10, height=10)
-        callback = mocker.Mock()
-        sprite.callbacks['on_left_mouse_button_down_event'] = callback
-        event = mocker.Mock()
-        sprite.on_left_mouse_button_down_event(event)
-        callback.assert_called_once_with(event=event, trigger=sprite)
-
-    def test_on_left_mouse_button_down_without_callback(self, mocker):
-        """Test on_left_mouse_button_down_event without callback logs."""
-        sprite = Sprite(x=0, y=0, width=10, height=10)
-        event = mocker.Mock()
-        sprite.on_left_mouse_button_down_event(event)
-
-    def test_on_right_mouse_button_down_with_callback(self, mocker):
-        """Test on_right_mouse_button_down_event fires callback."""
-        sprite = Sprite(x=0, y=0, width=10, height=10)
-        callback = mocker.Mock()
-        sprite.callbacks['on_right_mouse_button_down_event'] = callback
-        event = mocker.Mock()
-        sprite.on_right_mouse_button_down_event(event)
-        callback.assert_called_once_with(event=event, trigger=sprite)
-
-    def test_on_right_mouse_button_down_without_callback(self, mocker):
-        """Test on_right_mouse_button_down_event without callback logs."""
-        sprite = Sprite(x=0, y=0, width=10, height=10)
-        event = mocker.Mock()
-        sprite.on_right_mouse_button_down_event(event)
-
+    @pytest.mark.draws_frames
     @pytest.mark.parametrize(
-        'handler_name',
+        ('handler_name', 'button'),
         [
-            'on_left_mouse_button_up_event',
-            'on_right_mouse_button_up_event',
-            'on_left_mouse_button_down_event',
-            'on_right_mouse_button_down_event',
+            ('on_left_mouse_button_up_event', LEFT_BUTTON),
+            ('on_right_mouse_button_up_event', RIGHT_BUTTON),
         ],
+        ids=['left', 'right'],
     )
-    def test_callbacks_for_other_events_are_not_fired(self, mocker, handler_name):
-        """A sprite with callbacks, but none for this button event, calls none and logs nothing."""
-        sprite = Sprite(x=0, y=0, width=10, height=10)
-        other_callback = mocker.Mock()
-        sprite.callbacks['on_mouse_motion_event'] = other_callback
-        mock_log = mocker.patch.object(sprite, 'log')
-        event = mocker.Mock()
-        getattr(sprite, handler_name)(event)
-        other_callback.assert_not_called()
-        mock_log.debug.assert_not_called()
+    def test_a_release_without_callbacks_raises_nothing(self, mocker, handler_name, button):
+        """A click on a sprite with no callbacks reaches its release handler, raising nothing."""
+        with _sprite_on_the_stage(Sprite) as (stage, sprite):
+            handler = mocker.spy(sprite, handler_name)
+            stage.mouse_down(OVER_THE_SPRITE, button=button)
+            assert handler.call_count == 0
+            stage.mouse_up(OVER_THE_SPRITE, button=button)
+        assert handler.call_count == 1
 
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('handler_name', 'button'),
+        [
+            ('on_left_mouse_button_down_event', LEFT_BUTTON),
+            ('on_right_mouse_button_down_event', RIGHT_BUTTON),
+        ],
+        ids=['left', 'right'],
+    )
+    def test_a_press_on_the_sprite_fires_its_callback(self, mocker, handler_name, button):
+        """A press on the sprite fires its press callback with the press, at once."""
+        with _sprite_on_the_stage(Sprite) as (stage, sprite):
+            callback = mocker.Mock()
+            sprite.callbacks[handler_name] = callback
+            stage.mouse_down(OVER_THE_SPRITE, button=button)
+            callback.assert_called_once()
+            stage.mouse_up(OVER_THE_SPRITE, button=button)
+        callback.assert_called_once()
+        assert callback.call_args.kwargs['trigger'] is sprite
+        pressed = callback.call_args.kwargs['event']
+        assert (pressed.type, pressed.pos, pressed.button) == (
+            pygame.MOUSEBUTTONDOWN,
+            OVER_THE_SPRITE,
+            button,
+        )
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('handler_name', 'button'),
+        [
+            ('on_left_mouse_button_down_event', LEFT_BUTTON),
+            ('on_right_mouse_button_down_event', RIGHT_BUTTON),
+        ],
+        ids=['left', 'right'],
+    )
+    def test_a_press_without_callbacks_raises_nothing(self, mocker, handler_name, button):
+        """A press on a sprite with no callbacks reaches its press handler, which raises nothing."""
+        with _sprite_on_the_stage(Sprite) as (stage, sprite):
+            handler = mocker.spy(sprite, handler_name)
+            stage.mouse_down(OVER_THE_SPRITE, button=button)
+            assert handler.call_count == 1
+            stage.mouse_up(OVER_THE_SPRITE, button=button)
+        assert handler.call_count == 1
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('handler_name', 'button', 'calls_after_the_press'),
+        [
+            ('on_left_mouse_button_up_event', LEFT_BUTTON, 0),
+            ('on_right_mouse_button_up_event', RIGHT_BUTTON, 0),
+            ('on_left_mouse_button_down_event', LEFT_BUTTON, 1),
+            ('on_right_mouse_button_down_event', RIGHT_BUTTON, 1),
+        ],
+        ids=['left-release', 'right-release', 'left-press', 'right-press'],
+    )
+    def test_callbacks_for_other_events_are_not_fired(
+        self, mocker, caplog, handler_name, button, calls_after_the_press
+    ):
+        """A sprite with callbacks, but none for this button event, calls none and logs nothing.
+
+        Read by exclusion: the same click also reaches the sprite's any-button handlers, which log
+        every press and release, so their records alone appear (and do appear: the read is not
+        blind). Any other record on the sprite's logger fails, the handler's own or a helper's it
+        calls. The any-button handlers are spied too: the scene hands them the press and the
+        release once each, so a handler calling one of them itself fails as well.
+        """
+        with _sprite_on_the_stage(_SpriteWithItsOwnLog) as (stage, sprite):
+            other_callback = mocker.Mock()
+            sprite.callbacks['on_mouse_motion_event'] = other_callback
+            handler = mocker.spy(sprite, handler_name)
+            any_button_press = mocker.spy(sprite, 'on_mouse_button_down_event')
+            any_button_release = mocker.spy(sprite, 'on_mouse_button_up_event')
+            with caplog.at_level(logging.DEBUG, logger=sprite.log.name):
+                stage.mouse_down(OVER_THE_SPRITE, button=button)
+                assert handler.call_count == calls_after_the_press
+                assert (any_button_press.call_count, any_button_release.call_count) == (1, 0)
+                stage.mouse_up(OVER_THE_SPRITE, button=button)
+        assert handler.call_count == 1
+        assert (any_button_press.call_count, any_button_release.call_count) == (1, 1)
+        other_callback.assert_not_called()
+        assert {
+            record.funcName for record in caplog.records if record.name == sprite.log.name
+        } == ANY_BUTTON_HANDLERS
+
+    @pytest.mark.draws_frames
     def test_on_left_mouse_button_up_with_empty_callbacks(self, mocker):
-        """Test on_left_mouse_button_up_event with empty callbacks dict."""
-        sprite = Sprite(x=0, y=0, width=10, height=10)
-        sprite.callbacks = {}  # Empty dict is falsy
-        event = mocker.Mock()
-        # Should not raise with empty callbacks
-        sprite.on_left_mouse_button_up_event(event)
+        """A click on a sprite whose callbacks are empty (falsy) reaches its release handler."""
+        with _sprite_on_the_stage(Sprite) as (stage, sprite):
+            sprite.callbacks = {}
+            handler = mocker.spy(sprite, 'on_left_mouse_button_up_event')
+            stage.mouse_down(OVER_THE_SPRITE)
+            assert handler.call_count == 0
+            stage.mouse_up(OVER_THE_SPRITE)
+        assert handler.call_count == 1
 
 
 def test_a_plain_sprite_has_no_quit_handler():
@@ -883,58 +1169,63 @@ class TestBitmappySpriteEventHandlers:
         """
         return BitmappySprite(x=0, y=0, width=10, height=10, name='test')
 
-    def test_bitmappy_on_left_mouse_drag_event(self, bitmappy_sprite, mocker):
-        """Test BitmappySprite on_left_mouse_drag_event does not raise."""
-        event = mocker.Mock()
-        bitmappy_sprite.on_left_mouse_drag_event(event, trigger=None)
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('handler_name', 'button'),
+        [
+            ('on_left_mouse_drag_event', LEFT_BUTTON),
+            ('on_middle_mouse_drag_event', MIDDLE_BUTTON),
+            ('on_right_mouse_drag_event', RIGHT_BUTTON),
+            ('on_mouse_drag_event', LEFT_BUTTON),
+        ],
+        ids=['left', 'middle', 'right', 'any-button'],
+    )
+    def test_bitmappy_on_mouse_drag_event(self, mocker, handler_name, button):
+        """A drag over a BitmappySprite reaches its own drag handler once, raising nothing."""
+        _check_a_drag_reaches(
+            mocker, sprite_class=BitmappySprite, handler_name=handler_name, button=button
+        )
 
-    def test_bitmappy_on_middle_mouse_drag_event(self, bitmappy_sprite, mocker):
-        """Test BitmappySprite on_middle_mouse_drag_event does not raise."""
-        event = mocker.Mock()
-        bitmappy_sprite.on_middle_mouse_drag_event(event, trigger=None)
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('handler_name', 'button'),
+        [
+            ('on_left_mouse_drop_event', LEFT_BUTTON),
+            ('on_middle_mouse_drop_event', MIDDLE_BUTTON),
+            ('on_right_mouse_drop_event', RIGHT_BUTTON),
+            ('on_mouse_drop_event', LEFT_BUTTON),
+        ],
+        ids=['left', 'middle', 'right', 'any-button'],
+    )
+    def test_bitmappy_on_mouse_drop_event(self, mocker, handler_name, button):
+        """The release ending a drag over a BitmappySprite reaches its own drop handler."""
+        _check_a_drop_reaches(
+            mocker, sprite_class=BitmappySprite, handler_name=handler_name, button=button
+        )
 
-    def test_bitmappy_on_right_mouse_drag_event(self, bitmappy_sprite, mocker):
-        """Test BitmappySprite on_right_mouse_drag_event does not raise."""
-        event = mocker.Mock()
-        bitmappy_sprite.on_right_mouse_drag_event(event, trigger=None)
-
-    def test_bitmappy_on_left_mouse_drop_event(self, bitmappy_sprite, mocker):
-        """Test BitmappySprite on_left_mouse_drop_event does not raise."""
-        event = mocker.Mock()
-        bitmappy_sprite.on_left_mouse_drop_event(event, trigger=None)
-
-    def test_bitmappy_on_middle_mouse_drop_event(self, bitmappy_sprite, mocker):
-        """Test BitmappySprite on_middle_mouse_drop_event does not raise."""
-        event = mocker.Mock()
-        bitmappy_sprite.on_middle_mouse_drop_event(event, trigger=None)
-
-    def test_bitmappy_on_right_mouse_drop_event(self, bitmappy_sprite, mocker):
-        """Test BitmappySprite on_right_mouse_drop_event does not raise."""
-        event = mocker.Mock()
-        bitmappy_sprite.on_right_mouse_drop_event(event, trigger=None)
-
-    def test_bitmappy_on_mouse_drag_event(self, bitmappy_sprite, mocker):
-        """Test BitmappySprite on_mouse_drag_event does not raise."""
-        event = mocker.Mock()
-        bitmappy_sprite.on_mouse_drag_event(event, trigger=None)
-
-    def test_bitmappy_on_mouse_drop_event(self, bitmappy_sprite, mocker):
-        """Test BitmappySprite on_mouse_drop_event does not raise."""
-        event = mocker.Mock()
-        bitmappy_sprite.on_mouse_drop_event(event, trigger=None)
-
-    def test_bitmappy_on_mouse_wheel_event(self, bitmappy_sprite, mocker):
-        """Test BitmappySprite on_mouse_wheel_event does not raise."""
-        event = mocker.Mock()
-        bitmappy_sprite.on_mouse_wheel_event(event)
+    @pytest.mark.draws_frames
+    def test_bitmappy_on_mouse_wheel_event(self, mocker):
+        """A wheel turn over a BitmappySprite that takes the wheel reaches its own handler."""
+        with _sprite_on_the_stage(_BitmappySpriteTakingTheWheel) as (stage, sprite):
+            handler = mocker.spy(sprite, 'on_mouse_wheel_event')
+            stage.turn_wheel(notches=1, at=OVER_THE_SPRITE)
+        assert handler.call_count == 1
 
     def test_bitmappy_on_mouse_chord_down_event(self, bitmappy_sprite, mocker):
-        """Test BitmappySprite on_mouse_chord_down_event does not raise."""
+        """Test BitmappySprite on_mouse_chord_down_event does not raise.
+
+        Called by hand: no dispatch hands a sprite this event (UNREACHED_HANDLERS in
+        tests/test_sprite_input_handlers_are_reachable.py), so the default is its own contract.
+        """
         event = mocker.Mock()
         bitmappy_sprite.on_mouse_chord_down_event(event, keys=[])
 
     def test_bitmappy_on_mouse_chord_up_event(self, bitmappy_sprite, mocker):
-        """Test BitmappySprite on_mouse_chord_up_event does not raise."""
+        """Test BitmappySprite on_mouse_chord_up_event does not raise.
+
+        Called by hand: no dispatch hands a sprite this event (UNREACHED_HANDLERS in
+        tests/test_sprite_input_handlers_are_reachable.py), so the default is its own contract.
+        """
         event = mocker.Mock()
         bitmappy_sprite.on_mouse_chord_up_event(event, keys=[])
 
