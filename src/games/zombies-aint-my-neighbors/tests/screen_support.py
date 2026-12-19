@@ -19,7 +19,6 @@ from glitchygames.events import (
     ControllerDeviceEvent,
     JoyDeviceAddedEvent,
     JoyDeviceRemovedEvent,
-    KeyEvent,
 )
 from glitchygames.input.input_devices import InputMode
 from glitchygames.replay.tools.golden_traces import (
@@ -27,7 +26,6 @@ from glitchygames.replay.tools.golden_traces import (
     GoldenTraceSceneManager,
     command_line,
 )
-from glitchygames.testing.keys import qwerty_scancode
 from tests.input.stand_in_devices import STAND_IN_PAD, STAND_IN_STICK, install_stand_in_devices
 from tests.running_game_support import (
     RunningGame,
@@ -113,16 +111,6 @@ def joined_devices(scene: HasRoster) -> list[DeviceIdentity | None]:
 
     """
     return [None if player is None else player.device for player in scene.roster.slots]
-
-
-def key_event(event_type: int, key: int) -> KeyEvent:
-    """Return a key event as the engine delivers it (QWERTY scancode).
-
-    Returns:
-        The event.
-
-    """
-    return KeyEvent(event_type, key=key, mod=0, unicode='', scancode=qwerty_scancode(key=key))
 
 
 # An unmapped pad (no controller layer: its buttons arrive on the joystick layer in every input

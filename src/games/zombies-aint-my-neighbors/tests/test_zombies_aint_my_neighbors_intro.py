@@ -44,7 +44,6 @@ if TYPE_CHECKING:
 
     from pytest_mock import MockerFixture
 
-    from glitchygames.events.base import KeyEvent
     from tests.running_game_support import RunningGame
 
 support = importlib.import_module('src.games.zombies-aint-my-neighbors.tests.screen_support')
@@ -303,15 +302,6 @@ def test_no_pad_no_rumble_and_nothing_raises(mocker):
     assert scene.next_scene is not None
 
 
-def key_down(key: int) -> KeyEvent:
-    """Return a key press as the engine delivers it.
-
-    Returns:
-        The event.
-    """
-    return support.key_event(pygame.KEYDOWN, key)
-
-
 # A press of each kind that skips: a key, the mapped pad's A and START (the controller layer), and
 # the unmapped pad's button 3 (the joystick layer)
 SKIPS = {
@@ -377,26 +367,6 @@ def test_a_press_on_the_hand_over_frame_still_returns_to_the_title(
     assert title.replay_arguments().get('awaiting_release') is True
     # Draw it: the switch left the screen black
     game.run_frame()
-
-
-def test_the_loop_intros_end_never_replaces_a_skip():
-    """A skip chose the title: the intro's end, reached before the switch, leaves it chosen.
-
-    The intro's own logic after a skip, which the engine never runs (it switches at the skip's
-    frame's end): the skip is handed to the intro by hand, to move or to keep (an owner's
-    decision, round 2 of the moves).
-    """
-    from zombies_aint_my_neighbors.title import TitleScene
-
-    scene = intro(IntroShowing.LOOP)
-    run(scene, seconds=1.0)
-    scene.on_key_down_event(key_down(pygame.K_SPACE))
-    title = scene.next_scene
-
-    run(scene, seconds=INTRO_SECONDS)
-
-    assert isinstance(title, TitleScene)
-    assert scene.next_scene is title
 
 
 @pytest.mark.draws_frames

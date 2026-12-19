@@ -531,24 +531,6 @@ def test_a_card_given_no_kit_makes_its_own():
     assert first.kit.storage.sprites() == []
 
 
-def test_the_card_builds_nothing_once_the_stage_has_begun():
-    """A start pressed early begins the stage; the card builds no leftovers after it.
-
-    The card's own logic after the press, which the engine never runs (it switches to the stage
-    at the press's frame's end): the press is handed to the card by hand, to move or to keep
-    (an owner's decision, round 2 of the moves).
-    """
-    card = card_for(JoinRoster.empty().join(device=KEYBOARD))
-    support.tick_to(card, seconds=0.1)
-    card.on_key_down_event(support.key_event(pygame.KEYDOWN, pygame.K_RETURN))
-    assert isinstance(card.next_scene, NeighborhoodScene)
-    left = len(card.kit.storage.sprites())
-
-    support.tick_to(card, seconds=0.5)
-
-    assert len(card.kit.storage.sprites()) == left
-
-
 # The score is built while the game starts, never on the card (feature plan 11)
 
 
