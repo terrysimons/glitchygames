@@ -12,6 +12,7 @@ Every widget here is built on the real display, with real surfaces and the real 
 display's pixel format (per-pixel alpha or not) depends on the video driver.
 """
 
+import contextlib
 import functools
 import importlib
 import pkgutil
@@ -165,15 +166,6 @@ def _key_down(*, key, unicode='', mod=0):
         HashableEvent: The event.
     """
     return KeyEvent(pygame.KEYDOWN, key=key, unicode=unicode, mod=mod)
-
-
-def _key_up(*, key, mod=0):
-    """Build a real key up event.
-
-    Returns:
-        HashableEvent: The event.
-    """
-    return KeyEvent(pygame.KEYUP, key=key, mod=mod)
 
 
 def _install_frame_input(*, modifiers=0, mouse_position=(0, 0)):
@@ -1785,38 +1777,36 @@ class TestInputBoxCoverage:
         """Test InputBox on_mouse_up_event activates the input box.
 
         Called by hand: no dispatcher calls ``on_mouse_up_event`` (the scene hands a sprite
-        ``on_mouse_button_up_event`` and the left-button handlers), so a click on a bare box in
-        a plain scene never activates it; its owner calls this (or ``activate``) itself. The
-        handler's own contract.
+        ``on_mouse_button_up_event`` and the left-button handlers, and a click on a bare box
+        reaches it as ``on_left_mouse_button_up_event``); an owner that forwards a release calls
+        this itself. The handler's own contract.
         """
         inputbox = InputBox(x=10, y=20, width=200, height=30)
         inputbox.on_mouse_up_event(_mouse_event(pygame.MOUSEBUTTONUP, (20, 30)))
         assert inputbox.is_active is True
 
-    def test_inputbox_key_up_tab_deactivates(self):
-        """Test InputBox on_key_up_event with Tab key deactivates and turns on key repeat.
+    @pytest.mark.draws_frames
+    def test_inputbox_key_up_tab_deactivates(self, mocker):
+        """The release of Tab deactivates the box and gives the game back its key repeat.
 
-        Called by hand: a plain scene hands a focused sprite its key presses, never its key
-        releases (``Scene.on_key_up_event``); the box's owner (``InputDialog``, the text input
-        demo) hands them on. The handler's own contract.
+        The scene hands the box the release of the press it took (key capture).
         """
-        inputbox = InputBox(x=10, y=20, width=200, height=30)
-        inputbox.activate()
-        inputbox.on_key_up_event(_key_up(key=pygame.K_TAB))
-        assert inputbox.is_active is False
-        # The box's 200 ms repeat ended with its focus: the game's (here off) is back
-        assert pygame.key.get_repeat() == (0, 0)
+        with focused_input_box() as (stage, inputbox):
+            released = mocker.spy(inputbox, 'on_key_up_event')
+            stage.type_key(pygame.K_TAB, unicode='\t')
+            assert released.call_count == 1
+            assert inputbox.is_active is False
+            # The box's 200 ms repeat ended with its focus: the game's (here off) is back
+            assert pygame.key.get_repeat() == (0, 0)
 
-    def test_inputbox_key_up_escape_deactivates(self):
-        """Test InputBox on_key_up_event with Escape key deactivates.
-
-        Called by hand: a plain scene never hands a focused sprite its key releases (see
-        ``test_inputbox_key_up_tab_deactivates``). The handler's own contract.
-        """
-        inputbox = InputBox(x=10, y=20, width=200, height=30)
-        inputbox.activate()
-        inputbox.on_key_up_event(_key_up(key=pygame.K_ESCAPE))
-        assert inputbox.is_active is False
+    @pytest.mark.draws_frames
+    def test_inputbox_key_up_escape_deactivates(self, mocker):
+        """The release of Escape deactivates the box (key capture hands it the release)."""
+        with focused_input_box() as (stage, inputbox):
+            released = mocker.spy(inputbox, 'on_key_up_event')
+            stage.type_key(pygame.K_ESCAPE, unicode='\x1b')
+            assert released.call_count == 1
+            assert inputbox.is_active is False
 
     @pytest.mark.draws_frames
     def test_inputbox_key_down_backspace(self):
@@ -3212,47 +3202,52 @@ class TestInputBoxCallbacks:
             on_cancel=owner.canceled,
         )
 
-    def test_return_confirms_once_and_calls_nothing_else(self):
-        """Return calls on_confirm once, with the key event and the box.
+    @staticmethod
+    @contextlib.contextmanager
+    def _focused_box_of(owner):
+        with focused_input_box(
+            text='typed',
+            on_submit=owner.submitted,
+            on_confirm=owner.confirmed,
+            on_cancel=owner.canceled,
+        ) as running:
+            yield running
 
-        Called by hand: a plain scene hands a focused sprite its key presses, never its key
-        releases (``Scene.on_key_up_event``); the box's owner (``InputDialog``, the text input
-        demo) hands them on. The handler's own contract.
-        """
+    @pytest.mark.draws_frames
+    def test_return_confirms_once_and_calls_nothing_else(self, mocker):
+        """Return calls on_confirm once, with the key event and the box."""
         owner = _InputBoxOwner()
-        input_box = self._box_of(owner)
-        input_box.activate()
-        event = _key_down(key=pygame.K_RETURN, unicode='\r')
+        with self._focused_box_of(owner) as (stage, input_box):
+            pressed = mocker.spy(input_box, 'on_key_down_event')
+            released = mocker.spy(input_box, 'on_key_up_event')
 
-        input_box.on_key_down_event(event)
-        input_box.on_key_up_event(_key_up(key=pygame.K_RETURN))
+            stage.type_key(pygame.K_RETURN, unicode='\r')
 
-        assert owner.confirms == [(event, input_box)]
-        assert owner.cancels == []
-        assert owner.submits == []
-        assert input_box.text == 'typed'
-        assert input_box.is_active is True
+            assert pressed.call_count == 1
+            assert released.call_count == 1
+            assert owner.confirms == [(pressed.call_args.args[0], input_box)]
+            assert owner.cancels == []
+            assert owner.submits == []
+            assert input_box.text == 'typed'
+            assert input_box.is_active is True
 
-    def test_escape_cancels_once_and_calls_nothing_else(self):
-        """Escape calls on_cancel once, as it goes down; its release only drops the focus.
-
-        Called by hand: a plain scene hands a focused sprite its key presses, never its key
-        releases (``Scene.on_key_up_event``); the box's owner (``InputDialog``, the text input
-        demo) hands them on. The handler's own contract.
-        """
+    @pytest.mark.draws_frames
+    def test_escape_cancels_once_and_calls_nothing_else(self, mocker):
+        """Escape calls on_cancel once, as it goes down; its release only drops the focus."""
         owner = _InputBoxOwner()
-        input_box = self._box_of(owner)
-        input_box.activate()
-        event = _key_down(key=pygame.K_ESCAPE, unicode='\x1b')
+        with self._focused_box_of(owner) as (stage, input_box):
+            pressed = mocker.spy(input_box, 'on_key_down_event')
+            released = mocker.spy(input_box, 'on_key_up_event')
 
-        input_box.on_key_down_event(event)
-        input_box.on_key_up_event(_key_up(key=pygame.K_ESCAPE))
+            stage.type_key(pygame.K_ESCAPE, unicode='\x1b')
 
-        assert owner.cancels == [(event, input_box)]
-        assert owner.confirms == []
-        assert owner.submits == []
-        assert input_box.text == 'typed'
-        assert input_box.is_active is False
+            assert pressed.call_count == 1
+            assert released.call_count == 1
+            assert owner.cancels == [(pressed.call_args.args[0], input_box)]
+            assert owner.confirms == []
+            assert owner.submits == []
+            assert input_box.text == 'typed'
+            assert input_box.is_active is False
 
     def test_a_submit_calls_on_submit_once_and_nothing_else(self):
         """A submit calls on_submit once, with the box."""
@@ -3412,41 +3407,32 @@ class TestInputBoxKeyHandling:
         input_box.on_key_down_event(_key_down(key=pygame.K_a, unicode='a'))
         assert input_box.text == 'test'
 
-    def test_on_key_up_tab_deactivates(self):
-        """Test Tab key deactivates input box.
+    @pytest.mark.draws_frames
+    def test_on_key_up_tab_deactivates(self, mocker):
+        """Test Tab key deactivates input box."""
+        with focused_input_box() as (stage, input_box):
+            released = mocker.spy(input_box, 'on_key_up_event')
+            stage.type_key(pygame.K_TAB, unicode='\t')
+            assert released.call_count == 1
+            assert input_box.is_active is False
 
-        Called by hand: a plain scene hands a focused sprite its key presses, never its key
-        releases (``Scene.on_key_up_event``); the box's owner (``InputDialog``, the text input
-        demo) hands them on. The handler's own contract.
-        """
-        input_box = _input_box()
-        input_box.is_active = True
-        input_box.on_key_up_event(_key_up(key=pygame.K_TAB))
-        assert input_box.is_active is False
+    @pytest.mark.draws_frames
+    def test_on_key_up_escape_deactivates(self, mocker):
+        """Test Escape key deactivates input box."""
+        with focused_input_box() as (stage, input_box):
+            released = mocker.spy(input_box, 'on_key_up_event')
+            stage.type_key(pygame.K_ESCAPE, unicode='\x1b')
+            assert released.call_count == 1
+            assert input_box.is_active is False
 
-    def test_on_key_up_escape_deactivates(self):
-        """Test Escape key deactivates input box.
-
-        Called by hand: a plain scene hands a focused sprite its key presses, never its key
-        releases (``Scene.on_key_up_event``); the box's owner (``InputDialog``, the text input
-        demo) hands them on. The handler's own contract.
-        """
-        input_box = _input_box()
-        input_box.is_active = True
-        input_box.on_key_up_event(_key_up(key=pygame.K_ESCAPE))
-        assert input_box.is_active is False
-
-    def test_on_key_up_other_key_keeps_it_active(self):
-        """A key up other than Tab or Escape leaves the input box active.
-
-        Called by hand: a plain scene hands a focused sprite its key presses, never its key
-        releases (``Scene.on_key_up_event``); the box's owner (``InputDialog``, the text input
-        demo) hands them on. The handler's own contract.
-        """
-        input_box = _input_box()
-        input_box.is_active = True
-        input_box.on_key_up_event(_key_up(key=pygame.K_a))
-        assert input_box.is_active is True
+    @pytest.mark.draws_frames
+    def test_on_key_up_other_key_keeps_it_active(self, mocker):
+        """A key up other than Tab or Escape leaves the input box active."""
+        with focused_input_box() as (stage, input_box):
+            released = mocker.spy(input_box, 'on_key_up_event')
+            stage.type_key(pygame.K_a, unicode='a')
+            assert released.call_count == 1
+            assert input_box.is_active is True
 
     def test_activate_and_deactivate(self):
         """Test activate and deactivate methods."""
