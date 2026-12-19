@@ -16,6 +16,10 @@ tests/running_game_support.py)::
 
 The stage's snapshots follow the posted input (``polled_input_follows``), so the frame's mouse
 position is where the last posted motion put it, and a key posted down is held.
+
+A scene shown over the stage (a dialog: ``RunningWidgets.open_scene``) is the active scene, so
+the input posted after it goes to that scene. Stand-in pads (``running_widgets``'
+``stand_in_devices``) take ``controller_press``.
 """
 
 from __future__ import annotations
@@ -27,6 +31,7 @@ from typing import TYPE_CHECKING, Final
 import pygame
 
 from glitchygames.checks import required
+from glitchygames.input.input_devices import InputMode
 from glitchygames.replay.tools.golden_traces import golden_game
 from glitchygames.replay.tools.scripted_sessions import PostedPolledInput, polled_input_follows
 from glitchygames.scenes import Scene
@@ -35,11 +40,12 @@ from glitchygames.ui.inputs import InputBox
 from tests.running_game_support import RunningGame, key_event
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator
+    from collections.abc import Callable, Generator, Sequence
 
     from pytest_mock import MockType
 
     from glitchygames.events import HashableEvent, KeyEvent, MouseMotionEvent
+    from glitchygames.input.devices import DeviceDescriptor
     from glitchygames.sprites.root_sprite import RootSprite
 
 # A position on the screen: a widget's rect may be a pygame.FRect, so its points may be floats
@@ -124,6 +130,21 @@ class RunningWidgets(RunningGame):
         self.run_frame()
         return widget
 
+    def open_scene(self, scene: Scene) -> None:
+        """Show a scene over the stage (a dialog), as a game opens one, in a frame.
+
+        The stage asks for it through its ``next_scene``, and the scene manager switches to it
+        at the frame's end; the input posted after that goes to it, as the active scene.
+
+        Raises:
+            AssertionError: The scene is not the active one after the frame.
+        """
+        self.scene.next_scene = scene
+        self.run_frame()
+        if self.manager.active_scene is not scene:
+            message = f'{scene!r} was asked for, but {self.manager.active_scene!r} is active'
+            raise AssertionError(message)
+
     def mouse_down(self, position: ScreenPoint, *, button: int = 1) -> None:
         """Press a mouse button at a screen position (held until ``mouse_up``), in one frame."""
         self.run_frame(
@@ -205,18 +226,32 @@ def screen_pixel(position: ScreenPoint) -> tuple[int, int]:
 
 
 @contextlib.contextmanager
-def running_widgets(*, scene_class: type[WidgetStage] = WidgetStage) -> Generator[RunningWidgets]:
+def running_widgets(
+    *,
+    scene_class: type[WidgetStage] = WidgetStage,
+    input_mode: InputMode = InputMode.JOYSTICK,
+    stand_in_devices: Sequence[DeviceDescriptor] = (),
+) -> Generator[RunningWidgets]:
     """Run the stage (or a stage subclass), its snapshots following the posted input.
 
     Args:
         scene_class: The stage to run (a ``WidgetStage``, or one with handlers of its own).
+        input_mode: The run's ``--input-mode`` (the golden harness's default, joystick; auto
+            dispatches a mapped pad on its controller layer).
+        stand_in_devices: Devices plugged in from the run's start (tests/input/
+            stand_in_devices.py names the usual ones), whose input the stage may post.
 
     Yields:
         The running stage.
     """
-    posted_input = PostedPolledInput()
+    posted_input = PostedPolledInput(descriptors=stand_in_devices)
     with (
-        golden_game(scene_class=scene_class, random_seed=1) as manager,
+        golden_game(
+            scene_class=scene_class,
+            random_seed=1,
+            input_mode=input_mode,
+            stand_in_devices=stand_in_devices or None,
+        ) as manager,
         polled_input_follows(posted_input),
     ):
         stage = RunningWidgets(manager, posted_input=posted_input)
