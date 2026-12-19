@@ -14,6 +14,7 @@ from pathlib import Path
 import pygame
 import pygame.freetype
 import pytest
+from pydantic import BaseModel, ConfigDict
 
 from glitchygames import clock
 from glitchygames.checks import required
@@ -36,6 +37,7 @@ from tests.fonts.font_fixtures import (
     patch_shaping_capabilities,
     surface_pixels,
 )
+from tests.running_game_support import UndeliveredInputError, key_event
 from tests.ui.key_repeat_support import BUSY_GAME, QUIET_GAME, watch_game_input
 from tests.ui.mouse_capture_support import (
     EMPTY_PLACE,
@@ -45,6 +47,7 @@ from tests.ui.mouse_capture_support import (
     release,
     scrollbar_thumb_center,
 )
+from tests.ui.running_widgets_support import RunningWidgets, hold_modifiers, running_widgets
 
 # Test constants
 # The cursor's height before it followed the font's line height
@@ -113,11 +116,75 @@ def _wheel_event(wheel_y):
     return pygame.event.Event(pygame.MOUSEWHEEL, x=0, y=wheel_y, flipped=False)
 
 
+@pytest.fixture
+def stage():
+    """A running stage for the test's widgets (tests/ui/running_widgets_support.py).
+
+    Yields:
+        RunningWidgets: The stage.
+    """
+    with running_widgets() as running:
+        yield running
+
+
+@pytest.fixture
+def held_modifiers(mocker):
+    """The modifier keys the stage's later frames show held: none until a test sets them.
+
+    Returns:
+        The patched keyboard read: its ``return_value`` is what is held.
+    """
+    return hold_modifiers(mocker, modifiers=0)
+
+
+def _stage_multiline_textbox(stage, *, text='', parent=None, on_submit=None):
+    """Make the standard test box on a running stage, and draw a frame with it.
+
+    Returns:
+        MultiLineTextBox: The box.
+    """
+    return stage.place(
+        MultiLineTextBox(
+            x=TEST_TEXTBOX_X,
+            y=TEST_TEXTBOX_Y,
+            width=TEST_TEXTBOX_WIDTH,
+            height=TEST_TEXTBOX_HEIGHT,
+            name='test_textbox',
+            text=text,
+            parent=parent,
+            groups=stage.groups,
+            on_submit=on_submit,
+        )
+    )
+
+
+def _press_on_the_stage(stage, held_modifiers, *, key, modifiers=0, unicode_char=''):
+    """Press and let go of a key in one frame, the modifiers held through it."""
+    held_modifiers.return_value = modifiers
+    stage.press_key(key, modifiers=modifiers, unicode=unicode_char)
+    held_modifiers.return_value = 0
+
+
 class TestMultiLineTextBoxKeyDownEscape:
     """Test on_key_down_event() with Escape key."""
 
-    def test_escape_deactivates_textbox(self):
+    @pytest.mark.draws_frames
+    def test_escape_deactivates_textbox(self, stage):
         """Test Escape key deactivates the textbox."""
+        textbox = _stage_multiline_textbox(stage, text='hello')
+        textbox.activate()
+
+        stage.type_key(pygame.K_ESCAPE)
+
+        assert textbox.is_active is False
+        assert pygame.key.get_repeat() == (0, 0)  # Key repeat is off again
+
+    def test_escape_marks_the_box_to_redraw(self):
+        """Escape marks the box to redraw.
+
+        Called by hand: the box marks itself every frame (its update sets dirty = 2), so no
+        running frame shows whether the key marked it. The handler's own contract.
+        """
         textbox = _create_multiline_textbox(text='hello')
         textbox.activate()
         textbox.dirty = 0
@@ -127,10 +194,13 @@ class TestMultiLineTextBoxKeyDownEscape:
 
         assert textbox.is_active is False
         assert textbox.dirty == 2
-        assert pygame.key.get_repeat() == (0, 0)  # Key repeat is off again
 
     def test_escape_does_nothing_when_inactive(self):
-        """Test Escape does nothing when textbox is already inactive."""
+        """Test Escape does nothing when textbox is already inactive.
+
+        Called by hand: the engine never delivers a key to a box without the focus (a scene
+        hands keys only to its focused sprites). The handler's own contract.
+        """
         textbox = _create_multiline_textbox(text='hello')
         textbox.is_active = False
 
@@ -143,18 +213,33 @@ class TestMultiLineTextBoxKeyDownEscape:
 class TestMultiLineTextBoxKeyDownCtrlD:
     """Test on_key_down_event() with Ctrl+D to clear."""
 
-    def test_ctrl_d_clears_text(self):
+    @pytest.mark.draws_frames
+    def test_ctrl_d_clears_text(self, stage, held_modifiers):
         """Test Ctrl+D clears text contents."""
-        textbox = _create_multiline_textbox(text='some text content')
+        textbox = _stage_multiline_textbox(stage, text='some text content')
         textbox.is_active = True
-        _install_frame_input(modifiers=pygame.KMOD_CTRL)
 
-        textbox.on_key_down_event(_make_key_event(pygame.K_d))
+        _press_on_the_stage(stage, held_modifiers, key=pygame.K_d, modifiers=pygame.KMOD_CTRL)
 
         assert not textbox._original_text
         assert textbox.cursor_pos == 0
         assert textbox.selection_start is None
         assert textbox.selection_end is None
+
+    def test_ctrl_d_marks_the_box_to_redraw(self):
+        """Ctrl+D marks the box to redraw.
+
+        Called by hand: the box marks itself every frame (its update sets dirty = 2), so no
+        running frame shows whether the key marked it. The handler's own contract.
+        """
+        textbox = _create_multiline_textbox(text='some text content')
+        textbox.is_active = True
+        textbox.dirty = 0
+        _install_frame_input(modifiers=pygame.KMOD_CTRL)
+
+        textbox.on_key_down_event(_make_key_event(pygame.K_d))
+
+        assert not textbox._original_text
         assert textbox.dirty == 2
 
 
@@ -162,14 +247,14 @@ class TestMultiLineTextBoxKeyDownCtrlD:
 class TestMultiLineTextBoxKeyDownCtrlEnter:
     """Test on_key_down_event() with Ctrl+Enter for submission."""
 
-    def test_ctrl_enter_calls_on_submit(self):
+    @pytest.mark.draws_frames
+    def test_ctrl_enter_calls_on_submit(self, stage, held_modifiers):
         """Test Ctrl+Enter calls on_submit once with the text, and gives up the focus."""
         submitted = []
-        textbox = _create_multiline_textbox(text='submitted text', on_submit=submitted.append)
+        textbox = _stage_multiline_textbox(stage, text='submitted text', on_submit=submitted.append)
         textbox.activate()
-        _install_frame_input(modifiers=pygame.KMOD_CTRL)
 
-        textbox.on_key_down_event(_make_key_event(pygame.K_RETURN))
+        _press_on_the_stage(stage, held_modifiers, key=pygame.K_RETURN, modifiers=pygame.KMOD_CTRL)
 
         assert submitted == ['submitted text']
         # Ctrl+Enter submits: it does not type a newline
@@ -177,28 +262,30 @@ class TestMultiLineTextBoxKeyDownCtrlEnter:
         assert textbox.is_active is False
         assert held_input_focus_widgets() == []
 
-    def test_ctrl_enter_without_on_submit_keeps_the_selection(self):
+    @pytest.mark.draws_frames
+    def test_ctrl_enter_without_on_submit_keeps_the_selection(self, stage, held_modifiers):
         """Editing has not ended, so the selection stays with the focus."""
-        textbox = _create_multiline_textbox(text='hello')
+        textbox = _stage_multiline_textbox(stage, text='hello')
         textbox.activate()
         textbox.selection_start, textbox.selection_end = 1, 3
-        _install_frame_input(modifiers=pygame.KMOD_CTRL)
 
-        textbox.on_key_down_event(_make_key_event(pygame.K_RETURN))
+        _press_on_the_stage(stage, held_modifiers, key=pygame.K_RETURN, modifiers=pygame.KMOD_CTRL)
 
         assert textbox.is_active is True
         assert (textbox.selection_start, textbox.selection_end) == (1, 3)
         textbox.deactivate()
 
-    def test_ctrl_enter_without_on_submit_only_logs(self, caplog):
+    @pytest.mark.draws_frames
+    def test_ctrl_enter_without_on_submit_only_logs(self, stage, held_modifiers, caplog):
         """Ctrl+Enter is logged, whatever handler the parent has: the box keeps the focus."""
         parent = _ParentWithTheOldHandler()
-        textbox = _create_multiline_textbox(text='hello', parent=parent)
+        textbox = _stage_multiline_textbox(stage, text='hello', parent=parent)
         textbox.activate()
-        _install_frame_input(modifiers=pygame.KMOD_CTRL)
 
         with caplog.at_level(logging.DEBUG, logger=textbox.log.name):
-            textbox.on_key_down_event(_make_key_event(pygame.K_RETURN))
+            _press_on_the_stage(
+                stage, held_modifiers, key=pygame.K_RETURN, modifiers=pygame.KMOD_CTRL
+            )
 
         assert f'MultiLineTextBox {textbox.name} has no on_submit' in caplog.text
         assert parent.submitted == []
@@ -206,9 +293,9 @@ class TestMultiLineTextBoxKeyDownCtrlEnter:
         assert textbox.is_active is True
         assert held_input_focus_widgets() == [textbox]
 
-    def test_on_submit_may_remove_the_box_and_put_another_in_its_place(self):
+    @pytest.mark.draws_frames
+    def test_on_submit_may_remove_the_box_and_put_another_in_its_place(self, stage, held_modifiers):
         """The box touches nothing after its callback: the replacement keeps the focus."""
-        group = pygame.sprite.LayeredDirty()
         replacements = []
         state_the_callback_left = {}
 
@@ -217,32 +304,35 @@ class TestMultiLineTextBoxKeyDownCtrlEnter:
             textbox.dirty = 0
             state_the_callback_left.update(vars(textbox))
             replacement = MultiLineTextBox(
-                x=0, y=0, width=50, height=40, text=f'after {text}', groups=group
+                x=0, y=0, width=50, height=40, text=f'after {text}', groups=stage.groups
             )
             replacement.activate()
             replacements.append(replacement)
 
-        textbox = MultiLineTextBox(
-            x=0, y=0, width=200, height=40, text='old', groups=group, on_submit=replace
+        textbox = stage.place(
+            MultiLineTextBox(
+                x=0, y=0, width=200, height=40, text='old', groups=stage.groups, on_submit=replace
+            )
         )
         textbox.activate()
-        _install_frame_input(modifiers=pygame.KMOD_CTRL)
 
-        textbox.on_key_down_event(_make_key_event(pygame.K_RETURN))
+        _press_on_the_stage(stage, held_modifiers, key=pygame.K_RETURN, modifiers=pygame.KMOD_CTRL)
 
-        assert group.sprites() == replacements
+        assert stage.scene.widgets() == replacements
         assert replacements[0]._original_text == 'after old'
         assert held_input_focus_widgets() == replacements
         assert vars(textbox) == state_the_callback_left
         assert textbox.is_active is False
 
-    def test_on_submit_may_activate_the_box_again(self):
+    @pytest.mark.draws_frames
+    def test_on_submit_may_activate_the_box_again(self, stage, held_modifiers):
         """The box gives up the focus before its callback, so one that keeps typing has it."""
-        textbox = _create_multiline_textbox(text='chat', on_submit=lambda _text: textbox.activate())
+        textbox = _stage_multiline_textbox(
+            stage, text='chat', on_submit=lambda _text: textbox.activate()
+        )
         textbox.activate()
-        _install_frame_input(modifiers=pygame.KMOD_CTRL)
 
-        textbox.on_key_down_event(_make_key_event(pygame.K_RETURN))
+        _press_on_the_stage(stage, held_modifiers, key=pygame.K_RETURN, modifiers=pygame.KMOD_CTRL)
 
         assert textbox.is_active is True
         assert held_input_focus_widgets() == [textbox]
@@ -288,35 +378,46 @@ class TestMultiLineTextBoxMouseWheel:
         textbox.scroll_offset = scroll_offset
         return textbox
 
-    def test_wheel_scroll_up_decreases_offset(self):
-        """Test scrolling up decreases scroll_offset by three lines."""
-        textbox = self._scrollable_textbox(10)
-        _install_frame_input(mouse_position=textbox.rect.center)
+    @staticmethod
+    def _staged_scrollable_textbox(stage, scroll_offset):
+        textbox = _stage_multiline_textbox(stage, text='line1\nline2\nline3\n' * 20)
+        textbox.scroll_offset = scroll_offset
+        return textbox
 
-        textbox.on_mouse_wheel_event(_wheel_event(1))
+    @pytest.mark.draws_frames
+    def test_wheel_scroll_up_decreases_offset(self, stage):
+        """Test scrolling up decreases scroll_offset by three lines."""
+        textbox = self._staged_scrollable_textbox(stage, 10)
+
+        stage.turn_wheel(notches=1, at=textbox.rect.center)
 
         assert textbox.scroll_offset == 7
 
-    def test_wheel_scroll_down_increases_offset(self):
+    @pytest.mark.draws_frames
+    def test_wheel_scroll_down_increases_offset(self, stage):
         """Test scrolling down increases scroll_offset by three lines."""
-        textbox = self._scrollable_textbox(5)
-        _install_frame_input(mouse_position=textbox.rect.center)
+        textbox = self._staged_scrollable_textbox(stage, 5)
 
-        textbox.on_mouse_wheel_event(_wheel_event(-1))
+        stage.turn_wheel(notches=-1, at=textbox.rect.center)
 
         assert textbox.scroll_offset == 8
 
-    def test_wheel_clamps_offset_to_zero(self):
+    @pytest.mark.draws_frames
+    def test_wheel_clamps_offset_to_zero(self, stage):
         """Test scrolling up does not go below 0."""
-        textbox = self._scrollable_textbox(1)
-        _install_frame_input(mouse_position=textbox.rect.center)
+        textbox = self._staged_scrollable_textbox(stage, 1)
 
-        textbox.on_mouse_wheel_event(_wheel_event(10))
+        stage.turn_wheel(notches=10, at=textbox.rect.center)
 
         assert textbox.scroll_offset == 0
 
     def test_wheel_does_nothing_when_mouse_outside(self):
-        """Test mouse wheel is ignored when mouse is outside the textbox."""
+        """Test mouse wheel is ignored when mouse is outside the textbox.
+
+        Called by hand: the mouse manager hands the wheel only to the box under the pointer, so
+        the box's own check of where the pointer is is reached no other way. The handler's own
+        contract.
+        """
         textbox = self._scrollable_textbox(10)
         assert not textbox.rect.collidepoint(OUTSIDE_POSITION)
         _install_frame_input(mouse_position=OUTSIDE_POSITION)
@@ -325,13 +426,14 @@ class TestMultiLineTextBoxMouseWheel:
 
         assert textbox.scroll_offset == 10
 
-    def test_wheel_syncs_scrollbar(self):
+    @pytest.mark.draws_frames
+    def test_wheel_syncs_scrollbar(self, stage):
         """Test mouse wheel scrolling syncs the scrollbar offset."""
-        textbox = self._scrollable_textbox(5)
-        _install_frame_input(mouse_position=textbox.rect.center)
+        textbox = self._staged_scrollable_textbox(stage, 5)
 
-        textbox.on_mouse_wheel_event(_wheel_event(-1))
+        stage.turn_wheel(notches=-1, at=textbox.rect.center)
 
+        assert textbox.scroll_offset == 8
         assert textbox.scrollbar.scroll_offset == textbox.scroll_offset
 
 
@@ -339,104 +441,120 @@ class TestMultiLineTextBoxRegularKeys:
     """Test _handle_regular_key() for text input, backspace, delete, navigation."""
 
     @staticmethod
-    def _active_textbox(text, cursor_pos):
-        textbox = _create_multiline_textbox(text=text)
+    def _active_textbox(stage, text, cursor_pos):
+        textbox = _stage_multiline_textbox(stage, text=text)
         textbox.is_active = True
         textbox.cursor_pos = cursor_pos
-        _install_frame_input(modifiers=0)
         return textbox
 
-    def test_typing_character_inserts_at_cursor(self):
+    @pytest.mark.draws_frames
+    def test_typing_character_inserts_at_cursor(self, stage):
         """Test typing a character inserts it at the cursor position."""
-        textbox = self._active_textbox('helo', 3)
+        textbox = self._active_textbox(stage, 'helo', 3)
 
-        textbox.on_key_down_event(_make_key_event(pygame.K_l, unicode_char='l'))
+        stage.type_key(pygame.K_l, unicode='l')
 
         assert textbox._original_text == 'hello'
         assert textbox.cursor_pos == 4
 
-    def test_backspace_removes_character_before_cursor(self):
+    @pytest.mark.draws_frames
+    def test_backspace_removes_character_before_cursor(self, stage):
         """Test backspace removes the character before the cursor."""
-        textbox = self._active_textbox('hello', 5)
+        textbox = self._active_textbox(stage, 'hello', 5)
 
-        textbox.on_key_down_event(_make_key_event(pygame.K_BACKSPACE))
+        stage.type_key(pygame.K_BACKSPACE)
 
         assert textbox._original_text == 'hell'
         assert textbox.cursor_pos == 4
 
-    def test_backspace_at_position_zero_does_nothing(self):
+    @pytest.mark.draws_frames
+    def test_backspace_at_position_zero_does_nothing(self, stage, mocker):
         """Test backspace at position 0 does not change cursor or text."""
-        textbox = self._active_textbox('hello', 0)
+        textbox = self._active_textbox(stage, 'hello', 0)
+        pressed = mocker.spy(textbox, 'on_key_down_event')
 
-        textbox.on_key_down_event(_make_key_event(pygame.K_BACKSPACE))
+        stage.type_key(pygame.K_BACKSPACE)
 
+        assert pressed.call_count == 1
         assert textbox._original_text == 'hello'
         assert textbox.cursor_pos == 0
 
-    def test_delete_removes_character_at_cursor(self):
+    @pytest.mark.draws_frames
+    def test_delete_removes_character_at_cursor(self, stage):
         """Test delete removes the character at the cursor position."""
-        textbox = self._active_textbox('hello', 0)
+        textbox = self._active_textbox(stage, 'hello', 0)
 
-        textbox.on_key_down_event(_make_key_event(pygame.K_DELETE))
+        stage.type_key(pygame.K_DELETE)
 
         assert textbox._original_text == 'ello'
         assert textbox.cursor_pos == 0
 
-    def test_left_arrow_moves_cursor_left(self):
+    @pytest.mark.draws_frames
+    def test_left_arrow_moves_cursor_left(self, stage):
         """Test left arrow moves cursor one position left."""
-        textbox = self._active_textbox('hello', 3)
+        textbox = self._active_textbox(stage, 'hello', 3)
 
-        textbox.on_key_down_event(_make_key_event(pygame.K_LEFT))
+        stage.type_key(pygame.K_LEFT)
 
         assert textbox.cursor_pos == 2
 
-    def test_right_arrow_moves_cursor_right(self):
+    @pytest.mark.draws_frames
+    def test_right_arrow_moves_cursor_right(self, stage):
         """Test right arrow moves cursor one position right."""
-        textbox = self._active_textbox('hello', 2)
+        textbox = self._active_textbox(stage, 'hello', 2)
 
-        textbox.on_key_down_event(_make_key_event(pygame.K_RIGHT))
+        stage.type_key(pygame.K_RIGHT)
 
         assert textbox.cursor_pos == 3
 
-    def test_left_arrow_clamps_at_zero(self):
+    @pytest.mark.draws_frames
+    def test_left_arrow_clamps_at_zero(self, stage, mocker):
         """Test left arrow does not go below 0."""
-        textbox = self._active_textbox('hello', 0)
+        textbox = self._active_textbox(stage, 'hello', 0)
+        pressed = mocker.spy(textbox, 'on_key_down_event')
 
-        textbox.on_key_down_event(_make_key_event(pygame.K_LEFT))
+        stage.type_key(pygame.K_LEFT)
 
+        assert pressed.call_count == 1
         assert textbox.cursor_pos == 0
 
-    def test_right_arrow_clamps_at_text_length(self):
+    @pytest.mark.draws_frames
+    def test_right_arrow_clamps_at_text_length(self, stage, mocker):
         """Test right arrow does not exceed text length."""
-        textbox = self._active_textbox('hello', 5)
+        textbox = self._active_textbox(stage, 'hello', 5)
+        pressed = mocker.spy(textbox, 'on_key_down_event')
 
-        textbox.on_key_down_event(_make_key_event(pygame.K_RIGHT))
+        stage.type_key(pygame.K_RIGHT)
 
+        assert pressed.call_count == 1
         assert textbox.cursor_pos == 5
 
-    def test_enter_inserts_newline(self):
+    @pytest.mark.draws_frames
+    def test_enter_inserts_newline(self, stage):
         """Test Enter key inserts a newline at cursor position."""
-        textbox = self._active_textbox('hello', 5)
+        textbox = self._active_textbox(stage, 'hello', 5)
 
-        textbox.on_key_down_event(_make_key_event(pygame.K_RETURN))
+        stage.type_key(pygame.K_RETURN)
 
         assert textbox._original_text == 'hello\n'
         assert textbox.cursor_pos == 6
 
-    def test_up_arrow_moves_cursor_up(self):
+    @pytest.mark.draws_frames
+    def test_up_arrow_moves_cursor_up(self, stage):
         """Test up arrow key moves cursor up one line, keeping its column."""
-        textbox = self._active_textbox('line1\nline2', 8)  # Column 2 of line2
+        textbox = self._active_textbox(stage, 'line1\nline2', 8)  # Column 2 of line2
 
-        textbox.on_key_down_event(_make_key_event(pygame.K_UP))
+        stage.type_key(pygame.K_UP)
 
         # Cursor should be on line1 now
         assert textbox.cursor_pos == 2
 
-    def test_down_arrow_moves_cursor_down(self):
+    @pytest.mark.draws_frames
+    def test_down_arrow_moves_cursor_down(self, stage):
         """Test down arrow key moves cursor down one line, keeping its column."""
-        textbox = self._active_textbox('line1\nline2', 2)  # Column 2 of line1
+        textbox = self._active_textbox(stage, 'line1\nline2', 2)  # Column 2 of line1
 
-        textbox.on_key_down_event(_make_key_event(pygame.K_DOWN))
+        stage.type_key(pygame.K_DOWN)
 
         # Cursor should be on line2 now
         assert textbox.cursor_pos == 8
@@ -445,37 +563,37 @@ class TestMultiLineTextBoxRegularKeys:
 class TestMultiLineTextBoxClipboardOperations:
     """Test clipboard operations (copy, cut, paste); the real system clipboard is never used."""
 
-    def test_ctrl_a_selects_all(self):
+    @pytest.mark.draws_frames
+    def test_ctrl_a_selects_all(self, stage, held_modifiers):
         """Test Ctrl+A selects all text."""
-        textbox = _create_multiline_textbox(text='hello world')
+        textbox = _stage_multiline_textbox(stage, text='hello world')
         textbox.is_active = True
-        _install_frame_input(modifiers=pygame.KMOD_CTRL)
 
-        textbox.on_key_down_event(_make_key_event(pygame.K_a))
+        _press_on_the_stage(stage, held_modifiers, key=pygame.K_a, modifiers=pygame.KMOD_CTRL)
 
         assert textbox.selection_start == 0
         assert textbox.selection_end == len(textbox._original_text)
         assert textbox.cursor_pos == len(textbox._original_text)
 
-    def test_ctrl_c_copies_text(self, in_process_clipboard):
+    @pytest.mark.draws_frames
+    def test_ctrl_c_copies_text(self, stage, held_modifiers, in_process_clipboard):
         """Test Ctrl+C copies the text to the clipboard."""
-        textbox = _create_multiline_textbox(text='hello world')
+        textbox = _stage_multiline_textbox(stage, text='hello world')
         textbox.is_active = True
-        _install_frame_input(modifiers=pygame.KMOD_CTRL)
 
-        textbox.on_key_down_event(_make_key_event(pygame.K_c))
+        _press_on_the_stage(stage, held_modifiers, key=pygame.K_c, modifiers=pygame.KMOD_CTRL)
 
         assert in_process_clipboard.text == 'hello world'
         assert textbox._original_text == 'hello world'
 
-    def test_shift_arrow_selects_text(self):
+    @pytest.mark.draws_frames
+    def test_shift_arrow_selects_text(self, stage, held_modifiers):
         """Test Shift+Arrow selects text."""
-        textbox = _create_multiline_textbox(text='hello')
+        textbox = _stage_multiline_textbox(stage, text='hello')
         textbox.is_active = True
         textbox.cursor_pos = 2
-        _install_frame_input(modifiers=pygame.KMOD_SHIFT)
 
-        textbox.on_key_down_event(_make_key_event(pygame.K_RIGHT))
+        _press_on_the_stage(stage, held_modifiers, key=pygame.K_RIGHT, modifiers=pygame.KMOD_SHIFT)
 
         assert textbox.selection_start == 2
         assert textbox.selection_end == 3
@@ -484,7 +602,11 @@ class TestMultiLineTextBoxClipboardOperations:
 
 @pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestMultiLineTextBoxMouseUpEvent:
-    """Test on_mouse_up_event() activate/deactivate."""
+    """Test on_mouse_up_event() activate/deactivate.
+
+    Called by hand: no dispatcher calls ``on_mouse_up_event``; the box's owner calls it (an
+    InputDialog, the text-input demo, Bitmappy). The handler's own contract.
+    """
 
     def test_mouse_up_inside_activates(self):
         """Test mouse up inside textbox activates it."""
@@ -690,26 +812,39 @@ class TestMultiLineTextBoxRealRendering:
 class TestMultiLineTextBoxRealEvents:
     """Event handling that leaves the text box unchanged."""
 
-    def test_paste_from_an_empty_clipboard_changes_nothing(self):
-        textbox = _real_textbox(text='keep')
+    @pytest.mark.draws_frames
+    def test_paste_from_an_empty_clipboard_changes_nothing(self, stage, held_modifiers, mocker):
+        textbox = _stage_multiline_textbox(stage, text='keep')
         textbox.is_active = True
-        _install_frame_input(modifiers=pygame.KMOD_CTRL)
+        pressed = mocker.spy(textbox, 'on_key_down_event')
 
-        textbox.on_key_down_event(_make_key_event(pygame.K_v, unicode_char='\x16'))
+        _press_on_the_stage(
+            stage, held_modifiers, key=pygame.K_v, modifiers=pygame.KMOD_CTRL, unicode_char='\x16'
+        )
 
+        assert pressed.call_count == 1
         assert textbox._original_text == 'keep'
 
-    def test_a_control_character_is_not_typed(self):
-        textbox = _real_textbox(text='keep')
+    @pytest.mark.draws_frames
+    def test_a_control_character_is_not_typed(self, stage, mocker):
+        textbox = _stage_multiline_textbox(stage, text='keep')
         textbox.is_active = True
+        pressed = mocker.spy(textbox, 'on_key_down_event')
 
-        textbox.on_key_down_event(_make_key_event(pygame.K_F1, unicode_char='\x1b'))
-        textbox.on_key_down_event(_make_key_event(pygame.K_LSHIFT, unicode_char=''))
+        stage.type_key(pygame.K_F1, unicode='\x1b')
+        stage.type_key(pygame.K_LSHIFT, unicode='')
 
+        assert pressed.call_count == 2
         assert textbox._original_text == 'keep'
         assert textbox.cursor_pos == len('keep')
 
     def test_motion_keeps_the_hover_state_it_already_has(self):
+        """A motion that leaves the hover as it was does not mark the box.
+
+        Called by hand: the box marks itself every frame (its update sets dirty = 2), so no
+        running frame shows whether the motion marked it; and the mouse manager hands the box
+        no motion outside it. The handler's own contract.
+        """
         textbox = _real_textbox(text='keep')
         inside = textbox.rect.center
         outside = (textbox.rect.right + 50, textbox.rect.bottom + 50)
@@ -729,19 +864,32 @@ class TestMultiLineTextBoxRealEvents:
         assert textbox.is_hovered is False
         assert textbox.dirty == 0
 
-    @pytest.mark.parametrize(
-        'wheel_event',
-        [
-            pytest.param(pygame.event.Event(pygame.MOUSEWHEEL), id='no_y_or_button'),
-            pytest.param(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=2), id='middle'),
-        ],
-    )
-    def test_a_wheel_event_without_a_direction_does_not_scroll(self, wheel_event):
+    @pytest.mark.draws_frames
+    def test_a_wheel_event_without_a_y_does_not_scroll(self, stage, mocker):
+        """A wheel event with no ``y`` over the box scrolls nothing."""
+        textbox = _stage_multiline_textbox(stage, text='line\n' * 40)
+        textbox.scroll_offset = 3
+        stage.move_mouse(textbox.rect.center)
+        wheel = mocker.spy(textbox, 'on_mouse_wheel_event')
+
+        stage.run_frame(pygame.event.Event(pygame.MOUSEWHEEL))
+
+        assert wheel.call_count == 1
+        assert textbox.scroll_offset == 3
+        assert textbox.scrollbar.scroll_offset == 3
+
+    def test_a_middle_button_press_does_not_scroll(self):
+        """A middle button press handed to the wheel handler scrolls nothing.
+
+        Called by hand: the engine hands the wheel handler only MOUSEWHEEL events, so its
+        pygame 1.9 branch (a button press as a wheel notch) is reached no other way. The
+        handler's own contract.
+        """
         textbox = _real_textbox(text='line\n' * 40)
         textbox.scroll_offset = 3
         _install_frame_input(mouse_position=textbox.rect.center)
 
-        textbox.on_mouse_wheel_event(wheel_event)
+        textbox.on_mouse_wheel_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=2))
 
         assert textbox.scroll_offset == 3
         assert textbox.scrollbar.scroll_offset == 3
@@ -1009,31 +1157,44 @@ def _mouse_up(position):
     return MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=position, button=1)
 
 
-def _focus_by_click(textbox):
-    textbox.on_left_mouse_button_down_event(_mouse_down((TEST_TEXTBOX_X + 10, TEST_TEXTBOX_Y + 10)))
+def _focus_by_click(stage, textbox):
+    stage.click((TEST_TEXTBOX_X + 10, TEST_TEXTBOX_Y + 10))
     assert textbox.is_active is True
 
 
-def _lose_focus_by_click_outside(textbox):
+def _lose_focus_by_click_outside(_stage, textbox, _held_modifiers):
+    """The box's own press away from it.
+
+    Called by hand: the scene hands a press only to the sprites under it, so the box's own
+    outside-press branch is reached no other way (the stage's press elsewhere is
+    ``_lose_focus_by_a_press_elsewhere_on_the_stage``). The handler's own contract.
+    """
     textbox.on_left_mouse_button_down_event(_mouse_down(OUTSIDE_POSITION))
 
 
-def _lose_focus_by_mouse_up_outside(textbox):
+def _lose_focus_by_mouse_up_outside(_stage, textbox, _held_modifiers):
+    """A release away from the box, which its owner hands it.
+
+    Called by hand: no dispatcher calls ``on_mouse_up_event``; the box's owner does. The
+    handler's own contract.
+    """
     textbox.on_mouse_up_event(_mouse_up(OUTSIDE_POSITION))
 
 
-def _lose_focus_by_escape(textbox):
-    _install_frame_input(modifiers=0)
-    textbox.on_key_down_event(_make_key_event(pygame.K_ESCAPE))
+def _lose_focus_by_a_press_elsewhere_on_the_stage(stage, _textbox, _held_modifiers):
+    stage.click(OUTSIDE_POSITION)
 
 
-def _lose_focus_by_deactivate(textbox):
+def _lose_focus_by_escape(stage, _textbox, _held_modifiers):
+    stage.type_key(pygame.K_ESCAPE)
+
+
+def _lose_focus_by_deactivate(_stage, textbox, _held_modifiers):
     textbox.deactivate()
 
 
-def _lose_focus_by_ctrl_enter(textbox):
-    _install_frame_input(modifiers=pygame.KMOD_CTRL)
-    textbox.on_key_down_event(_make_key_event(pygame.K_RETURN))
+def _lose_focus_by_ctrl_enter(stage, _textbox, held_modifiers):
+    _press_on_the_stage(stage, held_modifiers, key=pygame.K_RETURN, modifiers=pygame.KMOD_CTRL)
 
 
 LOSE_FOCUS_PATHS = pytest.mark.parametrize(
@@ -1041,17 +1202,29 @@ LOSE_FOCUS_PATHS = pytest.mark.parametrize(
     [
         _lose_focus_by_click_outside,
         _lose_focus_by_mouse_up_outside,
+        _lose_focus_by_a_press_elsewhere_on_the_stage,
         _lose_focus_by_escape,
         _lose_focus_by_deactivate,
         _lose_focus_by_ctrl_enter,
     ],
-    ids=['click-outside', 'mouse-up-outside', 'escape', 'deactivate', 'ctrl-enter'],
+    ids=[
+        'click-outside',
+        'mouse-up-outside',
+        'press-elsewhere',
+        'escape',
+        'deactivate',
+        'ctrl-enter',
+    ],
 )
 
 CLICK_OUTSIDE_PATHS = pytest.mark.parametrize(
     'click_outside',
-    [_lose_focus_by_click_outside, _lose_focus_by_mouse_up_outside],
-    ids=['mouse-down', 'mouse-up'],
+    [
+        _lose_focus_by_click_outside,
+        _lose_focus_by_mouse_up_outside,
+        _lose_focus_by_a_press_elsewhere_on_the_stage,
+    ],
+    ids=['mouse-down', 'mouse-up', 'press-elsewhere'],
 )
 
 
@@ -1078,26 +1251,28 @@ def busy_game_input(mocker):
 class TestMultiLineTextBoxHandsBackTheGamesInputSettings:
     """After the box loses the focus, key repeat and text input are what the game had."""
 
+    @pytest.mark.draws_frames
     @LOSE_FOCUS_PATHS
     def test_a_game_with_repeat_and_text_input_off_gets_them_back(
-        self, quiet_game_input, lose_focus
+        self, stage, held_modifiers, quiet_game_input, lose_focus
     ):
-        textbox = _create_multiline_textbox(text='hello', on_submit=lambda _text: None)
-        _focus_by_click(textbox)
+        textbox = _stage_multiline_textbox(stage, text='hello', on_submit=lambda _text: None)
+        _focus_by_click(stage, textbox)
 
-        lose_focus(textbox)
+        lose_focus(stage, textbox, held_modifiers)
 
         assert textbox.is_active is False
         assert quiet_game_input.current_scenario() == QUIET_GAME
 
+    @pytest.mark.draws_frames
     @LOSE_FOCUS_PATHS
     def test_a_game_with_its_own_repeat_and_text_input_gets_them_back(
-        self, busy_game_input, lose_focus
+        self, stage, held_modifiers, busy_game_input, lose_focus
     ):
-        textbox = _create_multiline_textbox(text='hello', on_submit=lambda _text: None)
-        _focus_by_click(textbox)
+        textbox = _stage_multiline_textbox(stage, text='hello', on_submit=lambda _text: None)
+        _focus_by_click(stage, textbox)
 
-        lose_focus(textbox)
+        lose_focus(stage, textbox, held_modifiers)
 
         assert textbox.is_active is False
         assert busy_game_input.current_scenario() == BUSY_GAME
@@ -1110,30 +1285,35 @@ class TestMultiLineTextBoxHandsBackTheGamesInputSettings:
 
         assert busy_game_input.current_scenario() == BUSY_GAME
 
+    @pytest.mark.draws_frames
     @CLICK_OUTSIDE_PATHS
     def test_a_click_outside_a_box_that_never_had_focus_changes_nothing_for_a_quiet_game(
-        self, quiet_game_input, click_outside
+        self, stage, held_modifiers, quiet_game_input, click_outside
     ):
-        textbox = _create_multiline_textbox(text='hello')
+        textbox = _stage_multiline_textbox(stage, text='hello')
 
-        click_outside(textbox)
+        click_outside(stage, textbox, held_modifiers)
 
         assert quiet_game_input.current_scenario() == QUIET_GAME
 
+    @pytest.mark.draws_frames
     @CLICK_OUTSIDE_PATHS
     def test_a_click_outside_a_box_that_never_had_focus_changes_nothing(
-        self, busy_game_input, click_outside
+        self, stage, held_modifiers, busy_game_input, click_outside
     ):
-        textbox = _create_multiline_textbox(text='hello')
+        textbox = _stage_multiline_textbox(stage, text='hello')
 
-        click_outside(textbox)
+        click_outside(stage, textbox, held_modifiers)
 
         assert textbox.is_active is False
         assert busy_game_input.current_scenario() == BUSY_GAME
 
-    def test_the_scene_unfocusing_the_box_gives_the_game_its_settings_back(self, busy_game_input):
-        textbox = _create_multiline_textbox(text='hello')
-        _focus_by_click(textbox)
+    @pytest.mark.draws_frames
+    def test_the_scene_unfocusing_the_box_gives_the_game_its_settings_back(
+        self, stage, busy_game_input
+    ):
+        textbox = _stage_multiline_textbox(stage, text='hello')
+        _focus_by_click(stage, textbox)
 
         # What Scene._unfocus_sprites does: is_active first, then on_focus_lost
         textbox.is_active = False
@@ -1167,11 +1347,25 @@ def _narrow_textbox(*, text='', height=TEST_TEXTBOX_HEIGHT, on_submit=None):
     return textbox
 
 
-def _press_with(*, textbox, key, modifiers, unicode_char=''):
-    """Press a key on the box with the modifiers held."""
-    _install_frame_input(modifiers=modifiers)
-    textbox.on_key_down_event(_make_key_event(key, unicode_char=unicode_char))
-    _install_frame_input()
+def _staged_narrow_textbox(stage, *, text='', height=TEST_TEXTBOX_HEIGHT, on_submit=None):
+    """Make an active box narrow enough to wrap the long line on a running stage.
+
+    Returns:
+        MultiLineTextBox: The box, drawn in a frame.
+    """
+    textbox = stage.place(
+        MultiLineTextBox(
+            x=0,
+            y=0,
+            width=NARROW_WIDTH,
+            height=height,
+            text=text,
+            on_submit=on_submit,
+            groups=stage.groups,
+        )
+    )
+    textbox.is_active = True
+    return textbox
 
 
 @pytest.mark.usefixtures('widgets_let_go_of_the_focus')
@@ -1179,17 +1373,16 @@ class TestTypedAndWrappedText:
     """The box's text is what was typed; only wrapped_text holds the wraps it draws."""
 
     @pytest.mark.parametrize('text', TEXTS_THAT_WRAP)
-    def test_text_is_as_typed_and_wrapped_text_fits(self, text):
+    @pytest.mark.draws_frames
+    def test_text_is_as_typed_and_wrapped_text_fits(self, stage, text):
         """The typed text comes back as it was; the drawn text has more lines, each fitting."""
-        textbox = _narrow_textbox()
+        textbox = _staged_narrow_textbox(stage)
 
         for character in text:
             if character == '\n':
-                textbox.on_key_down_event(_make_key_event(pygame.K_RETURN))
+                stage.type_key(pygame.K_RETURN)
             else:
-                textbox.on_key_down_event(
-                    _make_key_event(pygame.key.key_code(character), unicode_char=character)
-                )
+                stage.type_key(pygame.key.key_code(character), unicode=character)
 
         assert textbox.text == text
         wrapped_lines = textbox.wrapped_text.split('\n')
@@ -1220,14 +1413,17 @@ class TestTypedAndWrappedText:
         assert vars(textbox) == before
 
     @pytest.mark.parametrize('text', TEXTS_THAT_WRAP)
-    def test_submit_gives_the_typed_text_and_keeps_the_cursor_and_ends_the_selection(self, text):
+    @pytest.mark.draws_frames
+    def test_submit_gives_the_typed_text_and_keeps_the_cursor_and_ends_the_selection(
+        self, stage, held_modifiers, text
+    ):
         """Ctrl+Enter submits what was typed; the cursor stays and the selection ends."""
         submitted = []
-        textbox = _narrow_textbox(on_submit=submitted.append)
+        textbox = _staged_narrow_textbox(stage, on_submit=submitted.append)
         textbox.text = text
         textbox.cursor_pos, textbox.selection_start, textbox.selection_end = 20, 4, 20
 
-        _press_with(textbox=textbox, key=pygame.K_RETURN, modifiers=pygame.KMOD_CTRL)
+        _press_on_the_stage(stage, held_modifiers, key=pygame.K_RETURN, modifiers=pygame.KMOD_CTRL)
 
         assert submitted == [text]
         assert (textbox.cursor_pos, textbox.selection_start, textbox.selection_end) == (
@@ -1237,14 +1433,20 @@ class TestTypedAndWrappedText:
         )
 
     @pytest.mark.parametrize('text', TEXTS_THAT_WRAP)
-    def test_copy_then_paste_gives_the_typed_text(self, text):
-        """Everything copied and pasted into an empty box is the same text, with the same wraps."""
-        textbox = _narrow_textbox()
-        textbox.text = text
-        other = _narrow_textbox()
+    @pytest.mark.draws_frames
+    def test_copy_then_paste_gives_the_typed_text(self, stage, held_modifiers, text):
+        """Everything copied and pasted into an empty box is the same text, with the same wraps.
 
-        _press_with(textbox=textbox, key=pygame.K_c, modifiers=pygame.KMOD_CTRL)
-        _press_with(textbox=other, key=pygame.K_v, modifiers=pygame.KMOD_CTRL)
+        One box has the focus at a time: the scene hands a key to the first focused box only.
+        """
+        textbox = _staged_narrow_textbox(stage)
+        textbox.text = text
+        other = _staged_narrow_textbox(stage)
+        other.is_active = False
+
+        _press_on_the_stage(stage, held_modifiers, key=pygame.K_c, modifiers=pygame.KMOD_CTRL)
+        textbox.is_active, other.is_active = False, True
+        _press_on_the_stage(stage, held_modifiers, key=pygame.K_v, modifiers=pygame.KMOD_CTRL)
 
         assert other.text == text
         assert other.wrapped_text == textbox.wrapped_text
@@ -1252,9 +1454,12 @@ class TestTypedAndWrappedText:
 
     @pytest.mark.parametrize('text', TEXTS_THAT_WRAP)
     @pytest.mark.parametrize('way', [pygame.K_RIGHT, pygame.K_LEFT])
-    def test_every_selection_copies_the_typed_characters(self, text, way, in_process_clipboard):
+    @pytest.mark.draws_frames
+    def test_every_selection_copies_the_typed_characters(
+        self, stage, held_modifiers, text, way, in_process_clipboard
+    ):
         """Shift+arrow from each position to each other, across every wrap, either way round."""
-        textbox = _narrow_textbox()
+        textbox = _staged_narrow_textbox(stage)
         textbox.text = text
         wrong = []
         for start in range(len(text) + 1):
@@ -1262,8 +1467,10 @@ class TestTypedAndWrappedText:
             textbox.cursor_pos = start
             steps = len(text) - start if way == pygame.K_RIGHT else start
             for step in range(1, steps + 1):
-                _press_with(textbox=textbox, key=way, modifiers=pygame.KMOD_SHIFT)
-                _press_with(textbox=textbox, key=pygame.K_c, modifiers=pygame.KMOD_CTRL)
+                _press_on_the_stage(stage, held_modifiers, key=way, modifiers=pygame.KMOD_SHIFT)
+                _press_on_the_stage(
+                    stage, held_modifiers, key=pygame.K_c, modifiers=pygame.KMOD_CTRL
+                )
                 end = start + step if way == pygame.K_RIGHT else start - step
                 expected = text[min(start, end) : max(start, end)]
                 if in_process_clipboard.text != expected or textbox.cursor_pos != end:
@@ -1272,14 +1479,15 @@ class TestTypedAndWrappedText:
         assert wrong == []
 
     @pytest.mark.parametrize('text', TEXTS_THAT_WRAP)
+    @pytest.mark.draws_frames
     def test_a_selection_between_two_clicks_copies_what_is_drawn_there(
-        self, text, in_process_clipboard
+        self, stage, held_modifiers, text, in_process_clipboard
     ):
         """From the start of each drawn line to its last character: that line, as it is drawn.
 
         The typed and the drawn positions differ by the spaces wrapping dropped before the line.
         """
-        textbox = _narrow_textbox()
+        textbox = _staged_narrow_textbox(stage)
         textbox.text = text
         wrapped_lines = textbox.wrapped_text.split('\n')
 
@@ -1287,9 +1495,11 @@ class TestTypedAndWrappedText:
             textbox.selection_start = textbox._map_wrapped_position_to_original(line, 0)
             textbox.cursor_pos = textbox.selection_start
             for _ in drawn:
-                _press_with(textbox=textbox, key=pygame.K_RIGHT, modifiers=pygame.KMOD_SHIFT)
+                _press_on_the_stage(
+                    stage, held_modifiers, key=pygame.K_RIGHT, modifiers=pygame.KMOD_SHIFT
+                )
             textbox.selection_end = textbox.cursor_pos
-            _press_with(textbox=textbox, key=pygame.K_c, modifiers=pygame.KMOD_CTRL)
+            _press_on_the_stage(stage, held_modifiers, key=pygame.K_c, modifiers=pygame.KMOD_CTRL)
 
             if drawn:
                 assert in_process_clipboard.text == drawn
@@ -1357,9 +1567,11 @@ class TestANewlineAfterADroppedSpace:
         return (min(rows) - TEXT_BOX_PADDING) // textbox._get_line_height()
 
     @staticmethod
-    def _click(textbox, shown_line, *, x=TEXT_BOX_PADDING):
+    def _click(stage, textbox, shown_line, *, x=TEXT_BOX_PADDING):
+        """Press on a shown line of the box at (0, 0), and let go after the test's checks."""
         y = TEXT_BOX_PADDING + shown_line * textbox._get_line_height() + 3
-        textbox.on_left_mouse_button_down_event(_mouse_down((x, y)))
+        stage.mouse_down((x, y))
+        return (x, y)
 
     @pytest.mark.parametrize('text', TEXTS_WITH_A_SPACE_DROPPED_BEFORE_A_NEWLINE)
     def test_the_texts_do_drop_a_space_before_the_newline(self, text):
@@ -1389,53 +1601,60 @@ class TestANewlineAfterADroppedSpace:
         )
 
     @pytest.mark.parametrize('text', TEXTS_WITH_A_SPACE_DROPPED_BEFORE_A_NEWLINE)
-    def test_a_click_on_the_empty_line_types_there(self, text):
-        textbox = _narrow_textbox(text=text)
+    @pytest.mark.draws_frames
+    def test_a_click_on_the_empty_line_types_there(self, stage, text):
+        textbox = _staged_narrow_textbox(stage, text=text)
         empty_line = len(textbox.wrapped_text.split('\n')) - 2
 
-        self._click(textbox, empty_line)
-        _press_with(textbox=textbox, key=pygame.K_z, modifiers=0, unicode_char='z')
+        pressed_at = self._click(stage, textbox, empty_line)
+        stage.type_key(pygame.K_z, unicode='z')
 
         assert textbox.text == text.replace('\n\nb', '\nz\nb')
+        stage.mouse_up(pressed_at)
 
     @pytest.mark.parametrize('spaces', [1, 3])
-    def test_a_click_past_the_end_of_the_line_goes_after_its_dropped_spaces(self, spaces):
+    @pytest.mark.draws_frames
+    def test_a_click_past_the_end_of_the_line_goes_after_its_dropped_spaces(self, stage, spaces):
         """As in any text editor, and as at the text's last line: the end is the newline's place."""
         line = 'c c cc c c c c cb'
-        textbox = _narrow_textbox(text=f'{line}{" " * spaces}\n\nb')
+        textbox = _staged_narrow_textbox(stage, text=f'{line}{" " * spaces}\n\nb')
         assert textbox.wrapped_text == f'{line}\n\nb'
         past_the_end = NARROW_WIDTH - 2
         assert TEXT_BOX_PADDING + sum(textbox._character_advances(line)) < past_the_end
 
-        self._click(textbox, 0, x=past_the_end)
+        pressed_at = self._click(stage, textbox, 0, x=past_the_end)
 
         assert textbox.cursor_pos == len(line) + spaces
         assert textbox.text[textbox.cursor_pos] == '\n'
+        stage.mouse_up(pressed_at)
 
-    def test_the_second_of_two_overlong_words_starts_at_its_own_place(self):
+    @pytest.mark.draws_frames
+    def test_the_second_of_two_overlong_words_starts_at_its_own_place(self, stage):
         """Each has a line to itself, with nothing but the break between them."""
         text = f'{OVERLONG_WORD} {OVERLONG_WORD}\nb'
         second_word = len(OVERLONG_WORD) + 1
-        textbox = _narrow_textbox(text=text)
+        textbox = _staged_narrow_textbox(stage, text=text)
         assert textbox.wrapped_text == f'{OVERLONG_WORD}\n{OVERLONG_WORD}\nb'
 
-        self._click(textbox, 1)
+        pressed_at = self._click(stage, textbox, 1)
 
         assert textbox.cursor_pos == second_word
         assert [
             textbox._get_cursor_line_and_column_in_wrapped_text(second_word + column)
             for column in range(len(OVERLONG_WORD) + 1)
         ] == [(1, column) for column in range(len(OVERLONG_WORD) + 1)]
+        stage.mouse_up(pressed_at)
 
     @pytest.mark.parametrize('text', TEXTS_WITH_A_SPACE_DROPPED_BEFORE_A_NEWLINE)
-    def test_up_and_down_stop_on_the_empty_line(self, text):
-        textbox = _narrow_textbox(text=text)
+    @pytest.mark.draws_frames
+    def test_up_and_down_stop_on_the_empty_line(self, stage, text):
+        textbox = _staged_narrow_textbox(stage, text=text)
         empty_line = text.index('\n') + 1
 
         textbox.cursor_pos = len(text)
-        _press_with(textbox=textbox, key=pygame.K_UP, modifiers=0)
+        stage.type_key(pygame.K_UP)
         after_up = textbox.cursor_pos
-        _press_with(textbox=textbox, key=pygame.K_DOWN, modifiers=0)
+        stage.type_key(pygame.K_DOWN)
 
         assert after_up == empty_line
         assert textbox.cursor_pos == len(text) - 1
@@ -1609,13 +1828,23 @@ class TestTheSelectionEndsAndIsReplaced:
     """Positions never outlive the text, and the selection works as in any text editor."""
 
     @staticmethod
-    def _selected_hello(text='hello brave world'):
-        textbox = _narrow_textbox(text=text)
+    def _selected_hello(stage, text='hello brave world'):
+        textbox = _staged_narrow_textbox(stage, text=text)
         textbox.cursor_pos = 5
         textbox.selection_start = 0
         textbox.selection_end = 5
         return textbox
 
+    @staticmethod
+    def _selected_hello_off_the_stage():
+        """The same selected box, for a test that posts no input."""
+        textbox = _narrow_textbox(text='hello brave world')
+        textbox.cursor_pos = 5
+        textbox.selection_start = 0
+        textbox.selection_end = 5
+        return textbox
+
+    @pytest.mark.draws_frames
     @pytest.mark.parametrize(
         ('key', 'modifiers'),
         [
@@ -1627,39 +1856,48 @@ class TestTheSelectionEndsAndIsReplaced:
             pytest.param(pygame.K_DOWN, pygame.KMOD_SHIFT, id='shift-down'),
         ],
     )
-    def test_moving_the_cursor_ends_the_selection(self, key, modifiers):
-        textbox = self._selected_hello()
+    def test_moving_the_cursor_ends_the_selection(self, stage, held_modifiers, key, modifiers):
+        textbox = self._selected_hello(stage)
 
-        _press_with(textbox=textbox, key=key, modifiers=modifiers)
+        _press_on_the_stage(stage, held_modifiers, key=key, modifiers=modifiers)
 
         assert (textbox.selection_start, textbox.selection_end) == (None, None)
         assert textbox._selection_highlight_rectangles() == []
 
-    def test_a_click_ends_the_selection(self):
-        textbox = self._selected_hello()
+    @pytest.mark.draws_frames
+    def test_a_click_ends_the_selection(self, stage):
+        textbox = self._selected_hello(stage)
 
-        textbox.on_left_mouse_button_down_event(_mouse_down((textbox.width - 14, 8)))
+        stage.mouse_down((textbox.width - 14, 8))
 
         assert (textbox.selection_start, textbox.selection_end) == (None, None)
+        stage.mouse_up((textbox.width - 14, 8))
 
-    def test_a_key_that_moves_nothing_keeps_the_selection(self):
-        textbox = self._selected_hello()
+    @pytest.mark.draws_frames
+    def test_a_key_that_moves_nothing_keeps_the_selection(self, stage, held_modifiers, mocker):
+        textbox = self._selected_hello(stage)
+        key_down = mocker.spy(textbox, 'on_key_down_event')
 
-        _press_with(textbox=textbox, key=pygame.K_LSHIFT, modifiers=pygame.KMOD_SHIFT)
+        _press_on_the_stage(stage, held_modifiers, key=pygame.K_LSHIFT, modifiers=pygame.KMOD_SHIFT)
 
+        assert key_down.call_count == 1
         assert (textbox.selection_start, textbox.selection_end) == (0, 5)
 
-    def test_shift_arrows_extend_and_shrink_it_from_where_it_started(self):
-        textbox = self._selected_hello()
+    @pytest.mark.draws_frames
+    def test_shift_arrows_extend_and_shrink_it_from_where_it_started(self, stage, held_modifiers):
+        textbox = self._selected_hello(stage)
 
-        _press_with(textbox=textbox, key=pygame.K_RIGHT, modifiers=pygame.KMOD_SHIFT)
+        _press_on_the_stage(stage, held_modifiers, key=pygame.K_RIGHT, modifiers=pygame.KMOD_SHIFT)
         assert textbox._selected_range() == (0, 6)
         for _ in range(6):
-            _press_with(textbox=textbox, key=pygame.K_LEFT, modifiers=pygame.KMOD_SHIFT)
+            _press_on_the_stage(
+                stage, held_modifiers, key=pygame.K_LEFT, modifiers=pygame.KMOD_SHIFT
+            )
 
         assert textbox._selected_range() is None
         assert textbox.cursor_pos == 0
 
+    @pytest.mark.draws_frames
     @pytest.mark.parametrize(
         ('key', 'unicode_char', 'expected', 'cursor'),
         [
@@ -1669,86 +1907,98 @@ class TestTheSelectionEndsAndIsReplaced:
             pytest.param(pygame.K_DELETE, '', ' brave world', 0, id='delete'),
         ],
     )
-    def test_an_edit_replaces_the_selection(self, key, unicode_char, expected, cursor):
-        textbox = self._selected_hello()
+    def test_an_edit_replaces_the_selection(self, stage, key, unicode_char, expected, cursor):
+        textbox = self._selected_hello(stage)
 
-        _press_with(textbox=textbox, key=key, modifiers=0, unicode_char=unicode_char)
+        stage.press_key(key, unicode=unicode_char)
 
         assert textbox.text == expected
         assert textbox.cursor_pos == cursor
         assert (textbox.selection_start, textbox.selection_end) == (None, None)
 
-    def test_typing_what_the_selection_held_still_ends_it(self):
+    @pytest.mark.draws_frames
+    def test_typing_what_the_selection_held_still_ends_it(self, stage, held_modifiers):
         """The text is the same after the edit, so the setter changes nothing: the edit ends it."""
-        textbox = self._selected_hello()
+        textbox = self._selected_hello(stage)
 
-        _press_with(textbox=textbox, key=pygame.K_h, modifiers=0, unicode_char='h')
+        _press_on_the_stage(stage, held_modifiers, key=pygame.K_h, modifiers=0, unicode_char='h')
         assert textbox.text == 'h brave world'
 
-        textbox = _narrow_textbox(text='aa')
+        # The scene hands a key to one focused box: this one lets go of the focus
+        textbox.deactivate()
+        textbox = _staged_narrow_textbox(stage, text='aa')
         textbox.selection_start, textbox.selection_end = 0, 1
-        _press_with(textbox=textbox, key=pygame.K_a, modifiers=0, unicode_char='a')
+        _press_on_the_stage(stage, held_modifiers, key=pygame.K_a, modifiers=0, unicode_char='a')
         assert textbox.text == 'aa'
         assert (textbox.selection_start, textbox.selection_end) == (None, None)
         assert textbox.cursor_pos == 1
 
-    def test_paste_replaces_the_selection(self, in_process_clipboard):
+    @pytest.mark.draws_frames
+    def test_paste_replaces_the_selection(self, stage, held_modifiers, in_process_clipboard):
         in_process_clipboard.text = 'XY'
-        textbox = self._selected_hello()
+        textbox = self._selected_hello(stage)
 
-        _press_with(textbox=textbox, key=pygame.K_v, modifiers=pygame.KMOD_CTRL)
+        _press_on_the_stage(stage, held_modifiers, key=pygame.K_v, modifiers=pygame.KMOD_CTRL)
 
         assert textbox.text == 'XY brave world'
         assert textbox.cursor_pos == 2
         assert textbox._selected_range() is None
 
-    def test_cut_and_copy_take_the_selection(self, in_process_clipboard):
-        textbox = self._selected_hello()
+    @pytest.mark.draws_frames
+    def test_cut_and_copy_take_the_selection(self, stage, held_modifiers, in_process_clipboard):
+        textbox = self._selected_hello(stage)
 
-        _press_with(textbox=textbox, key=pygame.K_c, modifiers=pygame.KMOD_CTRL)
+        _press_on_the_stage(stage, held_modifiers, key=pygame.K_c, modifiers=pygame.KMOD_CTRL)
         assert in_process_clipboard.text == 'hello'
         assert textbox.text == 'hello brave world'
-        _press_with(textbox=textbox, key=pygame.K_x, modifiers=pygame.KMOD_CTRL)
+        _press_on_the_stage(stage, held_modifiers, key=pygame.K_x, modifiers=pygame.KMOD_CTRL)
 
         assert in_process_clipboard.text == 'hello'
         assert textbox.text == ' brave world'
         assert textbox._selected_range() is None
 
-    def test_copy_and_cut_take_all_the_text_when_nothing_is_selected(self, in_process_clipboard):
-        textbox = _narrow_textbox(text='all of it')
+    @pytest.mark.draws_frames
+    def test_copy_and_cut_take_all_the_text_when_nothing_is_selected(
+        self, stage, held_modifiers, in_process_clipboard
+    ):
+        textbox = _staged_narrow_textbox(stage, text='all of it')
 
-        _press_with(textbox=textbox, key=pygame.K_c, modifiers=pygame.KMOD_CTRL)
+        _press_on_the_stage(stage, held_modifiers, key=pygame.K_c, modifiers=pygame.KMOD_CTRL)
         assert in_process_clipboard.text == 'all of it'
         in_process_clipboard.text = ''
-        _press_with(textbox=textbox, key=pygame.K_x, modifiers=pygame.KMOD_CTRL)
+        _press_on_the_stage(stage, held_modifiers, key=pygame.K_x, modifiers=pygame.KMOD_CTRL)
 
         assert in_process_clipboard.text == 'all of it'
         assert not textbox.text
 
+    @pytest.mark.draws_frames
     @pytest.mark.parametrize('key', [pygame.K_x, pygame.K_c])
     def test_copy_and_cut_of_an_emptied_selection_change_neither_text_nor_clipboard(
-        self, key, in_process_clipboard
+        self, stage, held_modifiers, key, in_process_clipboard, mocker
     ):
         """Shift+Right then Shift+Left selects nothing: cutting it must not empty the box."""
-        textbox = _narrow_textbox(text='all of it')
+        textbox = _staged_narrow_textbox(stage, text='all of it')
         textbox.cursor_pos = 3
         in_process_clipboard.text = 'before'
 
-        _press_with(textbox=textbox, key=pygame.K_RIGHT, modifiers=pygame.KMOD_SHIFT)
-        _press_with(textbox=textbox, key=pygame.K_LEFT, modifiers=pygame.KMOD_SHIFT)
+        _press_on_the_stage(stage, held_modifiers, key=pygame.K_RIGHT, modifiers=pygame.KMOD_SHIFT)
+        _press_on_the_stage(stage, held_modifiers, key=pygame.K_LEFT, modifiers=pygame.KMOD_SHIFT)
         assert (textbox.selection_start, textbox.selection_end) == (3, 3)
-        _press_with(textbox=textbox, key=key, modifiers=pygame.KMOD_CTRL)
+        key_down = mocker.spy(textbox, 'on_key_down_event')
+        _press_on_the_stage(stage, held_modifiers, key=key, modifiers=pygame.KMOD_CTRL)
 
+        assert key_down.call_count == 1
         assert textbox.text == 'all of it'
         assert in_process_clipboard.text == 'before'
 
+    @pytest.mark.draws_frames
     @pytest.mark.parametrize('how', ['escape', 'deactivate', 'focus-lost', 'focus-lost-twice'])
-    def test_the_end_of_editing_ends_the_selection(self, how):
-        textbox = self._selected_hello()
+    def test_the_end_of_editing_ends_the_selection(self, stage, held_modifiers, how):
+        textbox = self._selected_hello(stage)
         textbox._selection_highlight_rectangles()
 
         if how == 'escape':
-            _press_with(textbox=textbox, key=pygame.K_ESCAPE, modifiers=0)
+            _press_on_the_stage(stage, held_modifiers, key=pygame.K_ESCAPE, modifiers=0)
         elif how == 'deactivate':
             textbox.deactivate()
         else:
@@ -1762,46 +2012,83 @@ class TestTheSelectionEndsAndIsReplaced:
         assert _drawn_spans(textbox) == []
 
     def test_a_click_elsewhere_ends_the_selection(self):
-        textbox = self._selected_hello()
+        """The box's own press away from it ends the selection.
+
+        Called by hand: the scene hands a press only to the sprites under it, so the box's own
+        outside branch is reached no other way. The handler's own contract; the stage's press
+        elsewhere is test_a_press_elsewhere_on_the_stage_ends_the_selection.
+        """
+        textbox = _narrow_textbox(text='hello brave world')
+        textbox.cursor_pos = 5
+        textbox.selection_start = 0
+        textbox.selection_end = 5
 
         textbox.on_left_mouse_button_down_event(_mouse_down(OUTSIDE_POSITION))
+
+        assert (textbox.selection_start, textbox.selection_end) == (None, None)
+        assert textbox.is_active is False
+
+    def test_a_mouse_up_elsewhere_ends_the_selection(self):
+        """A mouse up away from the box, from its owner, ends the selection.
+
+        Called by hand: no dispatcher calls ``on_mouse_up_event``; the box's owner does.
+        """
+        textbox = _narrow_textbox(text='hello brave world')
+        textbox.cursor_pos = 5
+        textbox.selection_start = 0
+        textbox.selection_end = 5
+
         textbox.on_mouse_up_event(_mouse_up(OUTSIDE_POSITION))
 
         assert (textbox.selection_start, textbox.selection_end) == (None, None)
         assert textbox.is_active is False
 
-    def test_submit_gives_up_the_focus_and_hands_over_the_text_whatever_is_selected(self):
+    @pytest.mark.draws_frames
+    def test_a_press_elsewhere_on_the_stage_ends_the_selection(self, stage):
+        textbox = self._selected_hello(stage)
+
+        stage.click(OUTSIDE_POSITION)
+
+        assert (textbox.selection_start, textbox.selection_end) == (None, None)
+        assert textbox.is_active is False
+
+    @pytest.mark.draws_frames
+    def test_submit_gives_up_the_focus_and_hands_over_the_text_whatever_is_selected(
+        self, stage, held_modifiers
+    ):
         submitted = []
-        textbox = self._selected_hello()
+        textbox = self._selected_hello(stage)
         textbox.on_submit = submitted.append
 
-        _press_with(textbox=textbox, key=pygame.K_RETURN, modifiers=pygame.KMOD_CTRL)
+        _press_on_the_stage(stage, held_modifiers, key=pygame.K_RETURN, modifiers=pygame.KMOD_CTRL)
 
         assert submitted == ['hello brave world']
         assert textbox.is_active is False
 
-    def test_a_selection_that_starts_where_it_ends_selects_nothing(self):
-        textbox = _narrow_textbox(text='abc')
+    @pytest.mark.draws_frames
+    def test_a_selection_that_starts_where_it_ends_selects_nothing(self, stage, held_modifiers):
+        textbox = _staged_narrow_textbox(stage, text='abc')
         textbox.cursor_pos = 1
         textbox.selection_start, textbox.selection_end = 1, 1
 
-        _press_with(textbox=textbox, key=pygame.K_DELETE, modifiers=0)
+        _press_on_the_stage(stage, held_modifiers, key=pygame.K_DELETE, modifiers=0)
 
         assert textbox.text == 'ac'
         assert textbox._selection_highlight_rectangles() == []
 
+    @pytest.mark.draws_frames
     @pytest.mark.parametrize('modifier', [pygame.KMOD_CTRL, pygame.KMOD_META])
-    def test_ctrl_and_cmd_select_all(self, modifier):
+    def test_ctrl_and_cmd_select_all(self, stage, held_modifiers, modifier):
         """Cmd (KMOD_META) is handled as Ctrl, for every shortcut (a to-do records it)."""
-        textbox = _narrow_textbox(text='hello world')
+        textbox = _staged_narrow_textbox(stage, text='hello world')
 
-        _press_with(textbox=textbox, key=pygame.K_a, modifiers=modifier)
+        _press_on_the_stage(stage, held_modifiers, key=pygame.K_a, modifiers=modifier)
 
         assert (textbox.selection_start, textbox.selection_end) == (0, 11)
         assert textbox.cursor_pos == 11
 
     def test_other_text_assigned_ends_the_selection_and_the_same_text_keeps_it(self):
-        textbox = self._selected_hello()
+        textbox = self._selected_hello_off_the_stage()
 
         textbox.text = textbox.text
         assert (textbox.selection_start, textbox.selection_end) == (0, 5)
@@ -1810,7 +2097,7 @@ class TestTheSelectionEndsAndIsReplaced:
         assert (textbox.selection_start, textbox.selection_end) == (None, None)
 
     def test_a_program_setting_the_cursor_keeps_the_selection_and_keeps_it_in_the_text(self):
-        textbox = self._selected_hello()
+        textbox = self._selected_hello_off_the_stage()
 
         textbox.cursor_pos = 99
         assert textbox.cursor_pos == len(textbox.text)
@@ -1835,75 +2122,97 @@ class TestAClickGoesToTheClickedLine:
     """The line clicked is among the lines shown: the first one shown is ``scroll_offset``'s."""
 
     @staticmethod
-    def _scrolled_box():
-        textbox = _narrow_textbox(
-            text='\n'.join(f'line {number}' for number in range(30)), height=80
+    def _scrolled_box(stage):
+        textbox = _staged_narrow_textbox(
+            stage, text='\n'.join(f'line {number}' for number in range(30)), height=80
         )
         assert textbox.scroll_offset == 30 - textbox.visible_lines
         return textbox
 
-    def _click_shown_line(self, textbox, shown_line, *, x=2):
+    @staticmethod
+    def _press_shown_line(stage, textbox, shown_line, *, x=2):
+        """Press on a shown line of the box at (0, 0); return where, to let go there.
+
+        Returns:
+            tuple[int, int]: Where the button was pressed.
+        """
         line_height = textbox._get_line_height()
-        textbox.on_left_mouse_button_down_event(
-            _mouse_down((x, 5 + shown_line * line_height + line_height // 2))
-        )
+        position = (x, 5 + shown_line * line_height + line_height // 2)
+        stage.mouse_down(position)
+        return position
 
-    def test_the_first_line_shown_of_a_scrolled_box(self):
-        textbox = self._scrolled_box()
+    @pytest.mark.draws_frames
+    def test_the_first_line_shown_of_a_scrolled_box(self, stage):
+        textbox = self._scrolled_box(stage)
 
-        self._click_shown_line(textbox, 0)
+        pressed_at = self._press_shown_line(stage, textbox, 0)
 
         first_shown = textbox.scroll_offset
         assert textbox.cursor_pos == textbox.text.index(f'line {first_shown}')
+        stage.mouse_up(pressed_at)
 
-    def test_every_line_shown_of_a_scrolled_box(self):
-        textbox = self._scrolled_box()
+    @pytest.mark.draws_frames
+    def test_every_line_shown_of_a_scrolled_box(self, stage):
+        textbox = self._scrolled_box(stage)
         for shown_line in range(textbox.visible_lines):
-            self._click_shown_line(textbox, shown_line)
+            pressed_at = self._press_shown_line(stage, textbox, shown_line)
 
             clicked = textbox.scroll_offset + shown_line
             assert textbox.cursor_pos == textbox.text.index(f'line {clicked}')
+            stage.mouse_up(pressed_at)
 
-    def test_the_padding_above_and_below_the_lines_is_the_first_and_last_shown(self):
-        textbox = self._scrolled_box()
+    @pytest.mark.draws_frames
+    def test_the_padding_above_and_below_the_lines_is_the_first_and_last_shown(self, stage):
+        textbox = self._scrolled_box(stage)
         line_height = textbox._get_line_height()
 
-        textbox.on_left_mouse_button_down_event(_mouse_down((2, 2)))
+        stage.mouse_down((2, 2))
         assert textbox.cursor_pos == textbox.text.index(f'line {textbox.scroll_offset}')
-        textbox.on_left_mouse_button_down_event(_mouse_down((2, textbox.height - 2)))
+        stage.mouse_up((2, 2))
+        stage.mouse_down((2, textbox.height - 2))
 
         last_shown = textbox.scroll_offset + textbox.visible_lines - 1
         assert textbox.cursor_pos == textbox.text.index(f'line {last_shown}')
         assert line_height * textbox.visible_lines <= textbox.height
+        stage.mouse_up((2, textbox.height - 2))
 
-    def test_a_click_past_the_end_of_a_line_and_below_the_last_line(self):
-        textbox = _narrow_textbox(text='one\ntwo')
+    @pytest.mark.draws_frames
+    def test_a_click_past_the_end_of_a_line_and_below_the_last_line(self, stage):
+        textbox = _staged_narrow_textbox(stage, text='one\ntwo')
 
-        self._click_shown_line(textbox, 0, x=textbox.width - 14)
+        pressed_at = self._press_shown_line(stage, textbox, 0, x=textbox.width - 14)
         assert textbox.cursor_pos == len('one')
-        self._click_shown_line(textbox, 5, x=2)
+        stage.mouse_up(pressed_at)
+        pressed_at = self._press_shown_line(stage, textbox, 5, x=2)
 
         assert textbox.cursor_pos == len('one\n')
+        stage.mouse_up(pressed_at)
 
-    def test_a_click_on_the_middle_of_a_character_goes_before_it(self):
+    @pytest.mark.draws_frames
+    def test_a_click_on_the_middle_of_a_character_goes_before_it(self, stage):
         """The middle belongs to the character's left half: the boundary is inclusive."""
-        textbox = _narrow_textbox(text='abcdefgh')
+        textbox = _staged_narrow_textbox(stage, text='abcdefgh')
         advances = textbox._character_advances('abcdefgh')
         index = next(position for position, advance in enumerate(advances) if advance % 2 == 0)
         middle = -textbox._left_bearing('abcdefgh') + sum(advances[:index]) + advances[index] // 2
 
-        self._click_shown_line(textbox, 0, x=5 + middle)
+        pressed_at = self._press_shown_line(stage, textbox, 0, x=5 + middle)
 
         assert textbox.cursor_pos == index
+        stage.mouse_up(pressed_at)
 
-    def test_a_click_scrolls_the_box_nowhere(self):
-        textbox = self._scrolled_box()
+    @pytest.mark.draws_frames
+    def test_a_click_scrolls_the_box_nowhere(self, stage, mocker):
+        textbox = self._scrolled_box(stage)
         before = textbox.scroll_offset
+        pressed = mocker.spy(textbox, 'on_left_mouse_button_down_event')
 
-        self._click_shown_line(textbox, 2)
-        textbox.update()
+        # The press's frame draws the box once, as the one update after the press did
+        pressed_at = self._press_shown_line(stage, textbox, 2)
 
+        assert pressed.call_count == 1
         assert textbox.scroll_offset == before
+        stage.mouse_up(pressed_at)
 
 
 @pytest.mark.usefixtures('widgets_let_go_of_the_focus')
@@ -1934,14 +2243,21 @@ class TestTheViewFollowsTheCursor:
 
         assert textbox.scroll_offset == 0
 
-    def test_down_from_the_last_shown_line_scrolls_by_one(self):
-        textbox = self._box_at_the_top_with_the_cursor_on_shown_line(0)
+    @pytest.mark.draws_frames
+    def test_down_from_the_last_shown_line_scrolls_by_one(self, stage):
+        textbox = _staged_narrow_textbox(
+            stage, text='\n'.join(f'l{number}' for number in range(12)), height=70
+        )
+        textbox.scroll_offset = 0
         textbox.cursor_pos = textbox.text.index(f'l{textbox.visible_lines - 1}\n')
 
-        _press_with(textbox=textbox, key=pygame.K_DOWN, modifiers=0)
-        textbox.update()
+        stage.press_key(pygame.K_DOWN, unicode='')
 
         assert textbox.scroll_offset == 1
+
+
+# Thirty short lines: more than the 70-pixel box shows
+THIRTY_LINES = '\n'.join(f'l{number}' for number in range(30))
 
 
 @pytest.mark.usefixtures('widgets_let_go_of_the_focus')
@@ -1949,25 +2265,22 @@ class TestTheViewStaysWhereThePlayerScrolledIt:
     """Scrolling leaves the cursor; the view goes back to it when it is used, not at each frame."""
 
     @staticmethod
-    def _active_box_scrolled_to_the_top():
+    def _active_box_scrolled_to_the_top(stage):
         """Return an active box whose cursor is at its end, wheeled to the top and drawn."""
-        textbox = _narrow_textbox(text='\n'.join(f'l{number}' for number in range(30)), height=70)
-        textbox.update()
-        _install_frame_input(mouse_position=textbox.rect.center)
-        textbox.on_mouse_wheel_event(_wheel_event(20))
-        textbox.update()
+        textbox = _staged_narrow_textbox(stage, text=THIRTY_LINES, height=70)
+        stage.turn_wheel(notches=20, at=textbox.rect.center)
         return textbox
 
-    def test_the_wheel_moves_the_view_and_not_the_cursor_or_the_selection(self):
-        textbox = _narrow_textbox(text='\n'.join(f'l{number}' for number in range(30)), height=70)
+    @pytest.mark.draws_frames
+    def test_the_wheel_moves_the_view_and_not_the_cursor_or_the_selection(self, stage):
+        textbox = _staged_narrow_textbox(stage, text=THIRTY_LINES, height=70)
         textbox.selection_start, textbox.selection_end = 3, 8
-        textbox.update()
+        stage.move_mouse(textbox.rect.center)
         bottom = textbox.scroll_offset
-        _install_frame_input(mouse_position=textbox.rect.center)
 
-        textbox.on_mouse_wheel_event(_wheel_event(1))
-        for _ in range(3):
-            textbox.update()
+        # The wheel's frame and two more: three updates after the turn
+        stage.turn_wheel(notches=1, at=textbox.rect.center)
+        stage.settle(2)
 
         assert textbox.scroll_offset == bottom - 3
         assert textbox.cursor_pos == len(textbox.text)
@@ -1986,26 +2299,27 @@ class TestTheViewStaysWhereThePlayerScrolledIt:
             pytest.param(pygame.K_UP, '', id='up'),
         ],
     )
-    def test_a_key_that_types_or_moves_brings_the_cursor_back_into_view(self, key, unicode_char):
-        textbox = self._active_box_scrolled_to_the_top()
+    @pytest.mark.draws_frames
+    def test_a_key_that_types_or_moves_brings_the_cursor_back_into_view(
+        self, stage, key, unicode_char
+    ):
+        textbox = self._active_box_scrolled_to_the_top(stage)
         assert textbox.scroll_offset == 0
 
-        _press_with(textbox=textbox, key=key, modifiers=0, unicode_char=unicode_char)
-        textbox.update()
+        stage.press_key(key, unicode=unicode_char)
 
         row, _ = textbox._get_cursor_line_and_column_in_wrapped_text(textbox.cursor_pos)
         assert textbox.scroll_offset <= row < textbox.scroll_offset + textbox.visible_lines
 
-    def test_backspace_with_nothing_before_the_cursor_brings_it_back_too(self):
-        textbox = self._active_box_scrolled_to_the_top()
+    @pytest.mark.draws_frames
+    def test_backspace_with_nothing_before_the_cursor_brings_it_back_too(self, stage):
+        textbox = self._active_box_scrolled_to_the_top(stage)
         textbox.cursor_pos = 0
-        textbox.update()
-        textbox.on_mouse_wheel_event(_wheel_event(-20))
-        textbox.update()
+        stage.run_frame()
+        stage.turn_wheel(notches=-20, at=textbox.rect.center)
         assert textbox.scroll_offset > 0
 
-        _press_with(textbox=textbox, key=pygame.K_BACKSPACE, modifiers=0)
-        textbox.update()
+        stage.press_key(pygame.K_BACKSPACE, unicode='')
 
         assert textbox.scroll_offset == 0
 
@@ -2016,113 +2330,115 @@ class TestTheViewStaysWhereThePlayerScrolledIt:
             pytest.param(pygame.K_LSHIFT, pygame.KMOD_SHIFT, id='shift alone'),
         ],
     )
+    @pytest.mark.draws_frames
+    @pytest.mark.usefixtures('in_process_clipboard')
     def test_a_key_that_neither_types_nor_moves_leaves_the_view(
-        self, key, modifiers, in_process_clipboard
+        self, stage, held_modifiers, key, modifiers, mocker
     ):
-        textbox = self._active_box_scrolled_to_the_top()
+        textbox = self._active_box_scrolled_to_the_top(stage)
+        pressed = mocker.spy(textbox, 'on_key_down_event')
 
-        _press_with(textbox=textbox, key=key, modifiers=modifiers)
-        textbox.update()
+        _press_on_the_stage(stage, held_modifiers, key=key, modifiers=modifiers)
 
+        assert pressed.call_count == 1
         assert textbox.scroll_offset == 0
 
-    def test_a_key_then_the_wheel_in_one_frame_scrolls_from_the_cursor(self):
+    @pytest.mark.draws_frames
+    def test_a_key_then_the_wheel_in_one_frame_scrolls_from_the_cursor(self, stage):
         """No frame is drawn between them: the key's scroll comes first, then the notch's."""
-        textbox = self._active_box_scrolled_to_the_top()
-        _press_with(textbox=textbox, key=pygame.K_RIGHT, modifiers=0)
-        _install_frame_input(mouse_position=textbox.rect.center)
+        textbox = self._active_box_scrolled_to_the_top(stage)
 
-        textbox.on_mouse_wheel_event(_wheel_event(1))
-        textbox.update()
+        stage.run_frame(
+            key_event(event_type=pygame.KEYDOWN, key=pygame.K_RIGHT, unicode=''),
+            key_event(event_type=pygame.KEYUP, key=pygame.K_RIGHT, unicode=''),
+            pygame.event.Event(pygame.MOUSEWHEEL, x=0, y=1, flipped=False, which=0),
+        )
 
         assert textbox.scroll_offset == 30 - textbox.visible_lines - 3
 
     @pytest.mark.parametrize('way', ['a press on the track', 'a drag of the thumb'])
-    def test_the_scrollbar_leaves_the_view_where_it_was_put(self, way):
+    @pytest.mark.draws_frames
+    def test_the_scrollbar_leaves_the_view_where_it_was_put(self, stage, way):
         """The scrollbar of a box being edited snapped back to the cursor at the next frame."""
-        textbox = _narrow_textbox(text='\n'.join(f'l{number}' for number in range(30)), height=70)
-        textbox.update()
+        textbox = _staged_narrow_textbox(stage, text=THIRTY_LINES, height=70)
         bar = textbox.scrollbar
         x = int(bar.x) + 2
         if way == 'a press on the track':
-            textbox.on_left_mouse_button_down_event(_mouse_down((x, int(bar.y))))
+            let_go_at = (x, int(bar.y))
+            stage.mouse_down(let_go_at)
         else:
-            thumb_press = _mouse_down((x, int(bar.thumb_y) + 2))
-            textbox.on_left_mouse_button_down_event(thumb_press)
-            # The thumb follows the drag of its press (the scene hands it over wherever it is)
-            textbox.on_mouse_drag_event(
-                pygame.event.Event(pygame.MOUSEMOTION, pos=(x, 0), rel=(0, -9), buttons=(1, 0, 0)),
-                thumb_press,
-            )
-            textbox.on_left_mouse_button_up_event(_mouse_up((x, 0)))
-
-        textbox.update()
+            stage.mouse_down((x, int(bar.thumb_y) + 2))
+            let_go_at = (x, 0)
+            stage.move_mouse(let_go_at, buttons=(1, 0, 0))
+            stage.mouse_up(let_go_at)
 
         assert textbox.scroll_offset == 0
         assert textbox.cursor_pos == len(textbox.text)
+        if way == 'a press on the track':
+            stage.mouse_up(let_go_at)
 
-    def test_giving_the_box_the_focus_again_leaves_the_view(self):
+    @pytest.mark.draws_frames
+    def test_giving_the_box_the_focus_again_leaves_the_view(self, stage):
         """Bitmappy activates its box at the release of every click on it, the scrollbar's too."""
-        textbox = self._active_box_scrolled_to_the_top()
+        textbox = self._active_box_scrolled_to_the_top(stage)
 
         textbox.activate()
-        textbox.update()
+        stage.run_frame()
 
         assert textbox.scroll_offset == 0
 
     @staticmethod
-    def _box_not_being_edited():
+    def _box_not_being_edited(stage):
         """Return a drawn box that is not being edited, its cursor at its end, its end shown."""
-        textbox = MultiLineTextBox(
-            x=0,
-            y=0,
-            width=NARROW_WIDTH,
-            height=70,
-            text='\n'.join(f'l{number}' for number in range(30)),
+        return stage.place(
+            MultiLineTextBox(
+                x=0, y=0, width=NARROW_WIDTH, height=70, text=THIRTY_LINES, groups=stage.groups
+            )
         )
-        textbox.update()
-        return textbox
 
     @pytest.mark.parametrize('way', ['the wheel', 'a press on the scrollbar'])
-    def test_a_box_scrolled_before_it_is_edited_keeps_its_view_when_given_the_focus(self, way):
+    @pytest.mark.draws_frames
+    def test_a_box_scrolled_before_it_is_edited_keeps_its_view_when_given_the_focus(
+        self, stage, way
+    ):
         """The text was set (which places the cursor) while the box was not being edited."""
-        textbox = self._box_not_being_edited()
+        textbox = self._box_not_being_edited(stage)
+        let_go_at = None
         if way == 'the wheel':
-            _install_frame_input(mouse_position=textbox.rect.center)
-            textbox.on_mouse_wheel_event(_wheel_event(20))
+            stage.turn_wheel(notches=20, at=textbox.rect.center)
         else:
             bar = textbox.scrollbar
-            textbox.on_left_mouse_button_down_event(_mouse_down((int(bar.x) + 2, int(bar.y))))
+            let_go_at = (int(bar.x) + 2, int(bar.y))
+            stage.mouse_down(let_go_at)
         assert textbox.scroll_offset == 0
 
         textbox.activate()
-        textbox.update()
+        stage.run_frame()
 
         assert textbox.scroll_offset == 0
         assert textbox.cursor_pos == len(textbox.text)
         textbox.deactivate()
+        if let_go_at is not None:
+            stage.mouse_up(let_go_at)
 
-    def test_a_thumb_let_go_of_outside_the_box_does_not_drag_on_the_next_pass_over_it(self):
+    @pytest.mark.draws_frames
+    def test_a_thumb_let_go_of_outside_the_box_does_not_drag_on_the_next_pass_over_it(
+        self, stage, mocker
+    ):
         """The release went elsewhere: the box never heard it. No button is down any more."""
-        textbox = _narrow_textbox(text='\n'.join(f'l{number}' for number in range(30)), height=70)
-        textbox.update()
+        textbox = _staged_narrow_textbox(stage, text=THIRTY_LINES, height=70)
         bar = textbox.scrollbar
         x = int(bar.x) + 2
-        textbox.on_left_mouse_button_down_event(_mouse_down((x, int(bar.thumb_y) + 2)))
-        textbox.on_mouse_motion_event(
-            pygame.event.Event(pygame.MOUSEMOTION, pos=(x, 0), rel=(0, -9), buttons=(1, 0, 0))
-        )
-        textbox.update()
-        _press_with(textbox=textbox, key=pygame.K_x, modifiers=0, unicode_char='x')
-        textbox.update()
+        stage.mouse_down((x, int(bar.thumb_y) + 2))
+        stage.move_mouse((x, 0), buttons=(1, 0, 0))
+        stage.type_key(pygame.K_x, unicode='x')
         bottom = textbox.scroll_offset
         assert bottom > 0
+        motion = mocker.spy(textbox, 'on_mouse_motion_event')
 
-        textbox.on_mouse_motion_event(
-            pygame.event.Event(pygame.MOUSEMOTION, pos=(x, 30), rel=(0, 30), buttons=(0, 0, 0))
-        )
-        textbox.update()
+        stage.move_mouse((x, 30))
 
+        assert motion.call_count == 1
         assert textbox.scroll_offset == bottom
         assert textbox.text.endswith('l29x')
 
@@ -2358,6 +2674,15 @@ class TestTheTextWrapsAgain:
         return textbox
 
     @staticmethod
+    def _staged_box(stage, *, height=70):
+        """Return an active box of three wrapped paragraphs on the stage, part of them selected."""
+        textbox = _staged_narrow_textbox(stage, text='\n'.join([LONG_LINE] * 3), height=height)
+        textbox.cursor_pos = 45
+        textbox.selection_start, textbox.selection_end = 41, 45
+        stage.run_frame()
+        return textbox
+
+    @staticmethod
     def _state(textbox):
         return (
             textbox.text,
@@ -2446,21 +2771,24 @@ class TestTheTextWrapsAgain:
 
         assert textbox.wrapped_text == textbox.text
 
-    def test_a_click_before_the_next_frame_lands_in_the_new_layout(self):
-        textbox = self._box(height=TEST_TEXTBOX_HEIGHT)
+    @pytest.mark.draws_frames
+    def test_a_click_before_the_next_frame_lands_in_the_new_layout(self, stage):
+        textbox = self._staged_box(stage, height=TEST_TEXTBOX_HEIGHT)
         textbox.width = 600
 
         second_line = TEXT_BOX_PADDING + textbox._get_line_height() + 3
-        textbox.on_left_mouse_button_down_event(_mouse_down((TEXT_BOX_PADDING, second_line)))
+        stage.mouse_down((TEXT_BOX_PADDING, second_line))
 
         assert textbox.cursor_pos == len(LONG_LINE) + 1
+        stage.mouse_up((TEXT_BOX_PADDING, second_line))
 
-    def test_down_before_the_next_frame_moves_in_the_new_layout(self):
-        textbox = self._box()
+    @pytest.mark.draws_frames
+    def test_down_before_the_next_frame_moves_in_the_new_layout(self, stage):
+        textbox = self._staged_box(stage)
         textbox.cursor_pos = 0
         textbox.width = 600
 
-        _press_with(textbox=textbox, key=pygame.K_DOWN, modifiers=0)
+        stage.press_key(pygame.K_DOWN, unicode='')
 
         assert textbox.cursor_pos == len(LONG_LINE) + 1
 
@@ -2477,67 +2805,63 @@ class TestTheTextWrapsAgain:
         rows = textbox.wrapped_text.count('\n') + 1
         assert textbox.scroll_offset == rows - textbox.visible_lines
 
-    def test_a_box_not_being_edited_keeps_the_reader_s_place(self):
+    @pytest.mark.draws_frames
+    def test_a_box_not_being_edited_keeps_the_reader_s_place(self, stage):
         """Scrolled up to read: the line at the top still holds the character it started with."""
-        textbox = MultiLineTextBox(
-            x=0,
-            y=0,
-            width=NARROW_WIDTH,
-            height=70,
-            text='\n'.join(f'{number} {LONG_LINE}' for number in range(9)),
-        )
-        textbox.update()
-        _install_frame_input(mouse_position=textbox.rect.center)
-        textbox.on_mouse_wheel_event(_wheel_event(4))
-        textbox.update()
+        textbox = self._staged_box_of_paragraphs(stage)
+        stage.turn_wheel(notches=4, at=textbox.rect.center)
         top = textbox._map_wrapped_position_to_original(textbox.scroll_offset, 0)
         assert textbox.scroll_offset > 0
 
         textbox.width = 60
-        textbox.update()
+        stage.run_frame()
 
         assert textbox._get_cursor_line_and_column_in_wrapped_text(top)[0] == textbox.scroll_offset
 
     @staticmethod
-    def _box_of_paragraphs_at_the_top():
-        """Return a drawn box not being edited, wheeled to its first line (the cursor is out)."""
-        textbox = MultiLineTextBox(
-            x=0,
-            y=0,
-            width=NARROW_WIDTH,
-            height=70,
-            text='\n'.join(f'{number} {LONG_LINE}' for number in range(9)),
+    def _staged_box_of_paragraphs(stage):
+        """Return a box of nine paragraphs on the stage, not being edited, its end shown."""
+        return stage.place(
+            MultiLineTextBox(
+                x=0,
+                y=0,
+                width=NARROW_WIDTH,
+                height=70,
+                text='\n'.join(f'{number} {LONG_LINE}' for number in range(9)),
+                groups=stage.groups,
+            )
         )
-        textbox.update()
-        _install_frame_input(mouse_position=textbox.rect.center)
-        textbox.on_mouse_wheel_event(_wheel_event(30))
-        textbox.update()
+
+    @classmethod
+    def _box_of_paragraphs_at_the_top(cls, stage):
+        """Return a drawn box not being edited, wheeled to its first line (the cursor is out)."""
+        textbox = cls._staged_box_of_paragraphs(stage)
+        stage.turn_wheel(notches=30, at=textbox.rect.center)
         assert textbox.scroll_offset == 0
         return textbox
 
-    def test_the_wheel_before_the_next_frame_scrolls_in_the_new_layout(self):
+    @pytest.mark.draws_frames
+    def test_the_wheel_before_the_next_frame_scrolls_in_the_new_layout(self, stage):
         """Three of the lines drawn at the new width, not three of the old ones."""
-        textbox = self._box_of_paragraphs_at_the_top()
+        textbox = self._box_of_paragraphs_at_the_top(stage)
+        # The pointer goes to where the narrower box's center will be, while the box is as wide
+        new_center = (60 // 2, textbox.rect.centery)
+        stage.move_mouse(new_center)
 
         textbox.width = 60
-        _install_frame_input(mouse_position=textbox.rect.center)
-        textbox.on_mouse_wheel_event(_wheel_event(-1))
-        textbox.update()
+        stage.turn_wheel(notches=-1, at=new_center)
 
+        assert textbox.rect.center == new_center
         assert textbox.scroll_offset == 3
 
-    def test_a_motion_before_the_next_frame_finds_the_scrollbar_where_it_now_is(self):
+    @pytest.mark.draws_frames
+    def test_a_motion_before_the_next_frame_finds_the_scrollbar_where_it_now_is(self, stage):
         """The pointer over the thumb at the box's new right edge lights it."""
-        textbox = self._box_of_paragraphs_at_the_top()
+        textbox = self._box_of_paragraphs_at_the_top(stage)
 
         textbox.width = 240
         over_the_thumb = (textbox.rect.right - 4, textbox.rect.top + 4)
-        textbox.on_mouse_motion_event(
-            pygame.event.Event(
-                pygame.MOUSEMOTION, pos=over_the_thumb, rel=(0, 0), buttons=(0, 0, 0)
-            )
-        )
-        textbox.update()
+        stage.move_mouse(over_the_thumb)
 
         drawn = tuple(textbox.image.get_at((textbox.width - 4, 4)))[:3]
         assert drawn == textbox.scrollbar.thumb_hover_color
@@ -3106,8 +3430,20 @@ def _apply_to_the_model(*, model, operation, argument, where_the_cursor_goes):
     editor_rules[operation]()
 
 
-def _do_to_the_box(*, box, operation, argument):
-    """Do an operation to the box the way a user or a program does."""
+class _BoxOnTheStage(BaseModel):
+    """The invariant's box, the running stage it is on, and the modifier keys the stage holds."""
+
+    model_config = ConfigDict(frozen=True, extra='forbid', arbitrary_types_allowed=True)
+
+    box: MultiLineTextBox
+    stage: RunningWidgets
+    # The patched keyboard read (hold_modifiers): its return_value is what is held
+    held_modifiers: object
+
+
+def _do_to_the_box(*, on_stage, operation, argument):
+    """Do an operation to the box the way a user (on the running stage) or a program does."""
+    box, stage, held_modifiers = on_stage.box, on_stage.stage, on_stage.held_modifiers
     keys = {
         'return': (pygame.K_RETURN, 0, ''),
         'backspace': (pygame.K_BACKSPACE, 0, ''),
@@ -3124,33 +3460,35 @@ def _do_to_the_box(*, box, operation, argument):
         'down': (pygame.K_DOWN, 0, ''),
     }
     if operation == 'type':
-        _press_with(
-            textbox=box, key=pygame.key.key_code(argument), modifiers=0, unicode_char=argument
+        _press_on_the_stage(
+            stage, held_modifiers, key=pygame.key.key_code(argument), unicode_char=argument
         )
     elif operation == 'copy_paste':
-        _press_with(textbox=box, key=pygame.K_c, modifiers=pygame.KMOD_CTRL)
-        _press_with(textbox=box, key=pygame.K_v, modifiers=pygame.KMOD_CTRL)
+        _press_on_the_stage(stage, held_modifiers, key=pygame.K_c, modifiers=pygame.KMOD_CTRL)
+        _press_on_the_stage(stage, held_modifiers, key=pygame.K_v, modifiers=pygame.KMOD_CTRL)
     elif operation in keys:
         key, modifiers, unicode_char = keys[operation]
-        _press_with(textbox=box, key=key, modifiers=modifiers, unicode_char=unicode_char)
+        _press_on_the_stage(
+            stage, held_modifiers, key=key, modifiers=modifiers, unicode_char=unicode_char
+        )
     elif operation == 'click':
         line_height = box._get_line_height()
         line, x = argument
-        box.on_left_mouse_button_down_event(_mouse_down((x, 5 + line * line_height + 3)))
+        stage.click((x, 5 + line * line_height + 3))
     elif operation == 'set_text':
         box.text = argument
     elif operation == 'set_cursor':
         box.cursor_pos = argument
     else:
-        _change_how_the_box_shows_its_text(box=box, operation=operation, argument=argument)
+        _change_how_the_box_shows_its_text(
+            stage=stage, box=box, operation=operation, argument=argument
+        )
 
 
-def _change_how_the_box_shows_its_text(*, box, operation, argument):
-    """Turn the wheel over the box, or give it a new width, height or font."""
+def _change_how_the_box_shows_its_text(*, stage, box, operation, argument):
+    """Turn the wheel over the box on the stage, or give it a new width, height or font."""
     if operation == 'wheel':
-        _install_frame_input(mouse_position=box.rect.center)
-        box.on_mouse_wheel_event(_wheel_event(argument))
-        _install_frame_input()
+        stage.turn_wheel(notches=argument, at=box.rect.center)
     elif operation == 'font':
         font_system, size = argument
         box.font = FontManager.get_font(font_system, {'font_size': size})
@@ -3253,8 +3591,9 @@ def _uses_the_cursor(*, operation, argument, model):
     return sometimes.get(operation, True)
 
 
-def _one_step(*, box, model, oracle, generator, history):
+def _one_step(*, on_stage, model, oracle, generator, history):
     """Do one random operation to the box and the model."""
+    box = on_stage.box
     operation = generator.choice(
         CHANGING_OPERATIONS if oracle.layout == CHANGING_LAYOUT else INVARIANT_OPERATIONS
     )
@@ -3269,7 +3608,7 @@ def _one_step(*, box, model, oracle, generator, history):
     text_before = model.text
     uses_the_cursor = _uses_the_cursor(operation=operation, argument=argument, model=model)
     oracle.before_step(model)
-    _do_to_the_box(box=box, operation=operation, argument=argument)
+    _do_to_the_box(on_stage=on_stage, operation=operation, argument=argument)
     _apply_to_the_model(
         model=model,
         operation=operation,
@@ -3285,31 +3624,46 @@ def _one_step(*, box, model, oracle, generator, history):
     )
 
 
-def _run_the_invariant(*, seed, clipboard, layout):
-    """Do seeded random input to a box and a model of a text editor, checking after each step."""
+def _run_the_invariant(*, seed, clipboard, layout, held_modifiers):
+    """Do seeded random input to a box and a model of a text editor, checking after each step.
+
+    The box is on a running stage: the player's keys, clicks and wheel turns are posted and
+    delivered by the engine's frames; a program's changes (text, cursor, size, font) are made
+    to the box between them.
+    """
     generator = random.Random(seed)
-    if layout == 'scrolled':
-        box = MultiLineTextBox(x=0, y=0, width=SCROLLED_BOX_WIDTH, height=SCROLLED_BOX_HEIGHT)
-    elif layout == CHANGING_LAYOUT:
-        box = MultiLineTextBox(x=0, y=0, width=NARROW_WIDTH, height=CHANGING_BOX_HEIGHT)
-    else:
-        box = MultiLineTextBox(x=0, y=0, width=NARROW_WIDTH, height=1500)
-    oracle = _LayoutOracle(box, layout=layout)
-    box.is_active = True
-    model = _EditorModel()
-    history = []
-    try:
-        for step in range(INVARIANT_STEPS):
-            _one_step(box=box, model=model, oracle=oracle, generator=generator, history=history)
-            _check_the_box_agrees_with_the_model(
-                box=box,
-                model=model,
-                clipboard=clipboard,
-                oracle=oracle,
-                where=f'{layout} box, seed {seed}, step {step}: {history[-6:]}',
-            )
-    finally:
-        box.deactivate()
+    with running_widgets() as stage:
+        if layout == 'scrolled':
+            width, height = SCROLLED_BOX_WIDTH, SCROLLED_BOX_HEIGHT
+        elif layout == CHANGING_LAYOUT:
+            width, height = NARROW_WIDTH, CHANGING_BOX_HEIGHT
+        else:
+            width, height = NARROW_WIDTH, 1500
+        box = MultiLineTextBox(x=0, y=0, width=width, height=height, groups=stage.groups)
+        oracle = _LayoutOracle(box, layout=layout)
+        stage.place(box)
+        box.is_active = True
+        on_stage = _BoxOnTheStage(box=box, stage=stage, held_modifiers=held_modifiers)
+        model = _EditorModel()
+        history = []
+        try:
+            for step in range(INVARIANT_STEPS):
+                _one_step(
+                    on_stage=on_stage,
+                    model=model,
+                    oracle=oracle,
+                    generator=generator,
+                    history=history,
+                )
+                _check_the_box_agrees_with_the_model(
+                    box=box,
+                    model=model,
+                    clipboard=clipboard,
+                    oracle=oracle,
+                    where=f'{layout} box, seed {seed}, step {step}: {history[-6:]}',
+                )
+        finally:
+            box.deactivate()
 
 
 def _plant_an_edit_that_changes_nothing_keeping_the_selection(mocker):
@@ -3555,6 +3909,7 @@ SEED_FIXTURES = regressed_seeds.SeedFixtures(
 )
 
 
+@pytest.mark.draws_frames
 @pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestTheBoxAgreesWithAPlainTextEditor:
     """Over seeded random input, the text, cursor, selection, clipboard and highlight agree.
@@ -3568,31 +3923,52 @@ class TestTheBoxAgreesWithAPlainTextEditor:
 
     @pytest.mark.parametrize('layout', INVARIANT_LAYOUTS)
     @pytest.mark.parametrize('seed_case', SEED_FIXTURES.cases(test=INVARIANT_TEST_NAME))
-    def test_after_every_step(self, seed_case, layout, request, in_process_clipboard):
+    def test_after_every_step(
+        self, seed_case, layout, request, in_process_clipboard, held_modifiers
+    ):
         """A fresh seed each run, then every seed that once failed (a failure reports its seed)."""
         seed = SEED_FIXTURES.resolve(seed_case, node=request.node, test=INVARIANT_TEST_NAME)
 
-        _run_the_invariant(seed=seed, clipboard=in_process_clipboard, layout=layout)
+        _run_the_invariant(
+            seed=seed,
+            clipboard=in_process_clipboard,
+            layout=layout,
+            held_modifiers=held_modifiers,
+        )
 
     @pytest.mark.parametrize(
         'seed_case', SEED_FIXTURES.cases(test=INVARIANT_TEST_NAME, vector=CHANGING_LAYOUT)
     )
-    def test_after_every_step_of_a_box_that_changes(self, seed_case, request, in_process_clipboard):
+    def test_after_every_step_of_a_box_that_changes(
+        self, seed_case, request, in_process_clipboard, held_modifiers
+    ):
         """The wheel, a new width, height and font among the steps; its seeds are its own."""
         seed = SEED_FIXTURES.resolve(
             seed_case, node=request.node, test=INVARIANT_TEST_NAME, vector=CHANGING_LAYOUT
         )
 
-        _run_the_invariant(seed=seed, clipboard=in_process_clipboard, layout=CHANGING_LAYOUT)
+        _run_the_invariant(
+            seed=seed,
+            clipboard=in_process_clipboard,
+            layout=CHANGING_LAYOUT,
+            held_modifiers=held_modifiers,
+        )
 
     @pytest.mark.parametrize('layout', [*INVARIANT_LAYOUTS, CHANGING_LAYOUT])
     @pytest.mark.parametrize('seed', range(20))
-    def test_after_every_step_for_fixed_seeds(self, seed, layout, in_process_clipboard):
-        _run_the_invariant(seed=seed, clipboard=in_process_clipboard, layout=layout)
+    def test_after_every_step_for_fixed_seeds(
+        self, seed, layout, in_process_clipboard, held_modifiers
+    ):
+        _run_the_invariant(
+            seed=seed,
+            clipboard=in_process_clipboard,
+            layout=layout,
+            held_modifiers=held_modifiers,
+        )
 
     @pytest.mark.parametrize(('defect', 'layout'), PLANTED_DEFECTS)
     def test_the_invariant_fails_when_a_defect_is_planted(
-        self, defect, layout, mocker, in_process_clipboard
+        self, defect, layout, mocker, in_process_clipboard, held_modifiers
     ):
         """A planted defect is found: a pass here would otherwise mean nothing was measured."""
         PLANTED_DEFECT_PLANTERS[defect](mocker)
@@ -3602,10 +3978,17 @@ class TestTheBoxAgreesWithAPlainTextEditor:
 
         def run_fixed_seeds():
             for seed in [*range(20), *saved_seeds]:
-                _run_the_invariant(seed=seed, clipboard=in_process_clipboard, layout=layout)
+                _run_the_invariant(
+                    seed=seed,
+                    clipboard=in_process_clipboard,
+                    layout=layout,
+                    held_modifiers=held_modifiers,
+                )
 
-        with pytest.raises(AssertionError):
+        with pytest.raises(AssertionError) as raised:
             run_fixed_seeds()
+        # The invariant found it: not a frame whose posted input went undelivered
+        assert not isinstance(raised.value, UndeliveredInputError)
 
 
 @pytest.mark.draws_frames

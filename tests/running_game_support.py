@@ -336,11 +336,11 @@ class RunningGame:
         """Release a key, then run a frame."""
         self.run_frame(key_event(event_type=pygame.KEYUP, key=key))
 
-    def press_key(self, key: int) -> None:
-        """Press and release a key in one frame."""
+    def press_key(self, key: int, *, modifiers: int = 0, unicode: str | None = None) -> None:
+        """Press and release a key in one frame (typing ``unicode``; None types the key's name)."""
         self.run_frame(
-            key_event(event_type=pygame.KEYDOWN, key=key),
-            key_event(event_type=pygame.KEYUP, key=key),
+            key_event(event_type=pygame.KEYDOWN, key=key, modifiers=modifiers, unicode=unicode),
+            key_event(event_type=pygame.KEYUP, key=key, modifiers=modifiers, unicode=unicode),
         )
 
     def settle(self, frames: int = IDLE_FRAMES) -> None:

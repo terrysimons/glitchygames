@@ -350,7 +350,11 @@ norecursedirs = [
 # one worker busy 525 s and another 7 s. Locally (2026-11-23, -n 4, four files including the 42
 # inner-game replays) load put all 42 on one worker: 266 s for 94 s of work a worker; worksteal
 # spread them 21/5/6/10: 114 s for 107 s. One definition for every run (tests/test_ci_config.py)
-addopts = "--import-mode=importlib -p no:randomly -p tests.results_location -n auto --dist worksteal --cov=glitchygames --cov=mr_muncher --cov=brave_adventurer_core --cov=brave_adventurer --cov=brave_adventurer_papyrus --cov=brave_adventurer_modes --cov=clockwork_keep --cov=paddleslap --cov=drawing_fire --cov=zombies_aint_my_neighbors --cov=dt_demo --cov=joystick_demo --cov=mascot_demo --cov=mascot_demo_art --cov=sound_board_demo --cov=text_input_demo --cov=bitmappy --cov=browser --cov-fail-under=100 --log-cli-level=DEBUG --junitxml=test-results/junit.xml"
+# --log-cli-level=WARNING: pytest lowers the root logger to the live-log level, so at DEBUG every
+# engine debug call in every test built and formatted a record nobody read (about a fifth of an
+# inner-game replay test's time). WARNING is what CI and the shuffled pre-push run already used.
+# For the debug lines, ask: pytest --log-cli-level=DEBUG, or PYTEST_LOG_CLI_LEVEL=DEBUG nox -s test
+addopts = "--import-mode=importlib -p no:randomly -p tests.results_location -n auto --dist worksteal --cov=glitchygames --cov=mr_muncher --cov=brave_adventurer_core --cov=brave_adventurer --cov=brave_adventurer_papyrus --cov=brave_adventurer_modes --cov=clockwork_keep --cov=paddleslap --cov=drawing_fire --cov=zombies_aint_my_neighbors --cov=dt_demo --cov=joystick_demo --cov=mascot_demo --cov=mascot_demo_art --cov=sound_board_demo --cov=text_input_demo --cov=bitmappy --cov=browser --cov-fail-under=100 --log-cli-level=WARNING --junitxml=test-results/junit.xml"
 # A test still running after this many seconds (its fixtures included) gets every thread's
 # traceback printed, once, so a hang names its test and where it waits; the test is not stopped.
 # Far past any test's own time. A crash is reported at once instead (tests/harness.py,

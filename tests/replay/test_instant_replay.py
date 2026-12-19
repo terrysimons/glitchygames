@@ -1262,6 +1262,7 @@ class TestDevices:
     def test_joysticks_counted_and_opened_at_construction_and_mid_scene_play_back(
         self, mocker: MockerFixture, caplog
     ):
+        caplog.set_level('WARNING', logger='game.input.devices')
         fake_joysticks = [
             mocker.Mock(**{
                 'get_instance_id.return_value': instance_id,
@@ -1383,6 +1384,7 @@ class TestMidiPorts:
     def test_ports_named_opened_at_construction_and_mid_scene_play_back(
         self, mocker: MockerFixture, caplog
     ):
+        caplog.set_level('WARNING', logger='game.input.devices')
         use_stand_in_midi_ports(mocker=mocker, midi_ports=MIDI_TEST_PORTS)
         with running_scene(CameraFreeScene, extra_arguments=['--midi-input', 'Keys']) as manager:
             engine = manager.game_engine
@@ -1434,6 +1436,7 @@ class TestMidiPorts:
         self, mocker: MockerFixture, caplog
     ):
         """Opened once per registry, so the scene is handed it back: the journal still holds it."""
+        caplog.set_level('WARNING', logger='game.input.devices')
         use_stand_in_midi_ports(mocker=mocker, midi_ports=MIDI_TEST_PORTS)
         with running_scene(MidiOpeningScene) as manager:
             manager.switch_to_scene(InstantMidiScene(options=manager.OPTIONS))
