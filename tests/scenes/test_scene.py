@@ -2332,7 +2332,11 @@ class TestSceneManagerOnFpsEvent:
 
 
 class TestSceneManagerMouseButtonsWithNoScene:
-    """With no active scene, a release goes to the game engine and a press is thrown away."""
+    """With no active scene, a release goes to the game engine and a press is thrown away.
+
+    A press that reached the manager with no active scene would raise: its press handler requires
+    one, as no frame can deliver a press without it.
+    """
 
     @pytest.mark.draws_frames
     def test_a_press_during_a_transition_to_no_scene_is_thrown_away(self, mocker):
@@ -2340,9 +2344,9 @@ class TestSceneManagerMouseButtonsWithNoScene:
 
         The scene ends the run with ``transition_to(None, ...)``, which makes the active scene None
         for the transition's frames; they throw away presses
-        (``TRANSITION_DISCARDED_EVENT_TYPES``), so no frame hands one to the manager's no-scene
-        branch. The game engine's ``missing_event`` is what it would answer with, and the scene
-        that ended the run gets nothing either.
+        (``TRANSITION_DISCARDED_EVENT_TYPES``), so no frame hands one to the manager, whose press
+        handler requires an active scene. The game engine's ``missing_event`` is what it would
+        answer with, and the scene that ended the run gets nothing either.
         """
         with _running_plain_game() as (game, scene):
             scene.transition_to(None, FadeTransition(duration=5.0))
