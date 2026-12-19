@@ -372,16 +372,19 @@ PLAYERS_RUN = pytest.mark.unhandled_events_allowed(
 )
 
 
-def _marks_of_a_stub(*, handler_name: str) -> list[pytest.MarkDecorator]:
-    """Return the marks of a stub's case: a player's run, and the one warning it logs.
+def _marks_of_a_stub(*, handler_name: str, debug_events: bool) -> list[pytest.MarkDecorator]:
+    """Return the marks of a stub's case: a player's run, and the warning it logs if any.
 
-    The warning is declared (glitchygames.testing.expected_logs) by the event's name, so a stub
-    logging another event, or none, fails.
+    A plain run (no --debug-events) logs nothing. A run with --debug-events logs one warning,
+    declared (glitchygames.testing.expected_logs) by the event's name, so a stub logging another
+    event, or none, fails.
 
     Returns:
         The marks.
 
     """
+    if not debug_events:
+        return [PLAYERS_RUN]
     event_name = event_type_name(PLAIN_SCENE_INPUT[handler_name][-1][-1].type)
     return [
         PLAYERS_RUN,
@@ -390,21 +393,28 @@ def _marks_of_a_stub(*, handler_name: str) -> list[pytest.MarkDecorator]:
 
 
 def plain_scene_cases(handler_names: Sequence[str]) -> list[object]:
-    """Return one case per handler, a stub's run as a player's game (``REPORTED_BY_A_STUB``).
+    """Return the cases of each handler: a stub's two player runs (``REPORTED_BY_A_STUB``).
+
+    A stub runs plain (``debug_events`` False) and with --debug-events (True); any other handler
+    runs once, plain.
 
     Returns:
-        The ``pytest.param`` cases, each with its handler's name as its id.
+        The ``pytest.param`` cases of (handler name, debug_events), with readable ids.
 
     """
     return [
         pytest.param(
             handler_name,
-            id=handler_name,
-            marks=_marks_of_a_stub(handler_name=handler_name)
+            debug_events,
+            id=f'{handler_name}-{"debug-events" if debug_events else "plain"}'
+            if handler_name in REPORTED_BY_A_STUB
+            else handler_name,
+            marks=_marks_of_a_stub(handler_name=handler_name, debug_events=debug_events)
             if handler_name in REPORTED_BY_A_STUB
             else [],
         )
         for handler_name in handler_names
+        for debug_events in ((False, True) if handler_name in REPORTED_BY_A_STUB else (False,))
     ]
 
 
@@ -452,21 +462,26 @@ def logged_unhandled_events(*, caplog, event: pygame.event.Event) -> list[str]:
     ]
 
 
-def check_a_plain_scene_takes_its_input(*, handler_name: str, mocker, caplog) -> None:
+def check_a_plain_scene_takes_its_input(
+    *, handler_name: str, debug_events: bool, mocker, caplog
+) -> None:
     """Post a handler's input to the running plain game: it reaches the handler, and raises nothing.
 
     The handler gets exactly one event, of the type posted last; every posted event is delivered
     (``RunningGame.run_frame``). A press or release of a mouse button is checked against the whole
     record of the scene's button handlers, so one handed to a wrong handler too fails. A handler
-    that is a stub (``REPORTED_BY_A_STUB``) also logs the event by name, once: the player's run
-    with ``--debug-events``, which is what makes a stub log at all.
+    that is a stub (``REPORTED_BY_A_STUB``) runs as each player's run: plain (``debug_events``
+    False: no error, and no log record of the event) and with ``--debug-events`` (the event is
+    posted twice, the handler gets both, and the stub logs the event by name once).
     """
     frames = PLAIN_SCENE_INPUT[handler_name]
     last_event = frames[-1][-1]
     is_a_stub = handler_name in REPORTED_BY_A_STUB
     with _running_plain_game() as (game, scene):
         if is_a_stub:
-            scene.options['debug_events'] = True
+            assert scene.options['no_unhandled_events'] is False
+            assert scene.options['debug_events'] is False
+            scene.options['debug_events'] = debug_events
             caplog.set_level(logging.WARNING)
         button_handlers = (
             _spy_on_each(mocker, scene=scene, handler_names=BUTTON_HANDLERS)
@@ -475,15 +490,18 @@ def check_a_plain_scene_takes_its_input(*, handler_name: str, mocker, caplog) ->
         )
         handler = button_handlers.get(handler_name) or mocker.spy(scene, handler_name)
 
-        for frame in frames:
-            game.run_frame(*frame)
+        posts = 2 if debug_events else 1
+        for _ in range(posts):
+            for frame in frames:
+                game.run_frame(*frame)
 
-        assert handler.call_count == 1
+        assert handler.call_count == posts
         assert handler.call_args.args[0].type == last_event.type
         if button_handlers:
             assert _counts(button_handlers) == _button_record(last_event)
         if is_a_stub:
-            assert len(logged_unhandled_events(caplog=caplog, event=last_event)) == 1
+            logged = logged_unhandled_events(caplog=caplog, event=last_event)
+            assert len(logged) == (1 if debug_events else 0)
 
 
 class TestScene:
@@ -644,7 +662,7 @@ class TestScene:
 
     @pytest.mark.draws_frames
     @pytest.mark.parametrize(
-        'handler_name',
+        ('handler_name', 'debug_events'),
         plain_scene_cases([
             'on_key_down_event',
             'on_key_up_event',
@@ -654,9 +672,13 @@ class TestScene:
             'on_mouse_wheel_event',
         ]),
     )
-    def test_a_plain_scene_takes_a_key_or_the_mouse(self, mocker, caplog, handler_name):
+    def test_a_plain_scene_takes_a_key_or_the_mouse(
+        self, mocker, caplog, handler_name, debug_events
+    ):
         """A key, a press, a release, a motion or a wheel turn a player sends raises nothing."""
-        check_a_plain_scene_takes_its_input(handler_name=handler_name, mocker=mocker, caplog=caplog)
+        check_a_plain_scene_takes_its_input(
+            handler_name=handler_name, debug_events=debug_events, mocker=mocker, caplog=caplog
+        )
 
 
 class TestSceneLifetime:
@@ -684,7 +706,7 @@ class TestSceneJoystickControllerEvents:
 
     @pytest.mark.draws_frames
     @pytest.mark.parametrize(
-        'handler_name',
+        ('handler_name', 'debug_events'),
         plain_scene_cases([
             'on_joy_axis_motion_event',
             'on_joy_button_down_event',
@@ -704,14 +726,18 @@ class TestSceneJoystickControllerEvents:
             'on_controller_touchpad_up_event',
         ]),
     )
-    def test_a_plain_scene_takes_a_joystick_or_controller_event(self, mocker, caplog, handler_name):
+    def test_a_plain_scene_takes_a_joystick_or_controller_event(
+        self, mocker, caplog, handler_name, debug_events
+    ):
         """The stand-in stick's or pad's buttons, plugging and unplugging raise nothing.
 
         A device is unplugged before it is plugged in again, as a player does: the engine drops
         an add for a device it already has, and the stand-in stick is plugged in from the start,
         so its add without the unplug never reaches the scene.
         """
-        check_a_plain_scene_takes_its_input(handler_name=handler_name, mocker=mocker, caplog=caplog)
+        check_a_plain_scene_takes_its_input(
+            handler_name=handler_name, debug_events=debug_events, mocker=mocker, caplog=caplog
+        )
 
 
 class TestSceneWindowEvents:
@@ -867,7 +893,7 @@ class TestSceneInputEvents:
 
     @pytest.mark.draws_frames
     @pytest.mark.parametrize(
-        'handler_name',
+        ('handler_name', 'debug_events'),
         plain_scene_cases([
             'on_touch_down_event',
             'on_touch_motion_event',
@@ -879,9 +905,13 @@ class TestSceneInputEvents:
             'on_text_input_event',
         ]),
     )
-    def test_a_plain_scene_takes_a_touch_drop_or_text_event(self, mocker, caplog, handler_name):
+    def test_a_plain_scene_takes_a_touch_drop_or_text_event(
+        self, mocker, caplog, handler_name, debug_events
+    ):
         """A finger on the screen, a drop or typed text a player sends raises nothing."""
-        check_a_plain_scene_takes_its_input(handler_name=handler_name, mocker=mocker, caplog=caplog)
+        check_a_plain_scene_takes_its_input(
+            handler_name=handler_name, debug_events=debug_events, mocker=mocker, caplog=caplog
+        )
 
     def test_scene_on_multi_touch_down_event(self, mocker):
         """Test Scene on_multi_touch_down_event method."""
@@ -1286,7 +1316,7 @@ class TestSceneEventHandlers:
 
     @pytest.mark.draws_frames
     @pytest.mark.parametrize(
-        'handler_name',
+        ('handler_name', 'debug_events'),
         plain_scene_cases([
             'on_controller_button_down_event',
             'on_controller_button_up_event',
@@ -1298,9 +1328,13 @@ class TestSceneEventHandlers:
             'on_touch_up_event',
         ]),
     )
-    def test_a_plain_scene_takes_a_button_text_or_touch(self, mocker, caplog, handler_name):
+    def test_a_plain_scene_takes_a_button_text_or_touch(
+        self, mocker, caplog, handler_name, debug_events
+    ):
         """A pad's or a stick's button, typed text or a finger a player sends raises nothing."""
-        check_a_plain_scene_takes_its_input(handler_name=handler_name, mocker=mocker, caplog=caplog)
+        check_a_plain_scene_takes_its_input(
+            handler_name=handler_name, debug_events=debug_events, mocker=mocker, caplog=caplog
+        )
 
     def test_on_audio_device_added_event(self, mocker):
         """Test audio device added event handler."""
@@ -1380,7 +1414,7 @@ class TestSceneMouseEventHandlers:
 
     @pytest.mark.draws_frames
     @pytest.mark.parametrize(
-        'handler_name',
+        ('handler_name', 'debug_events'),
         plain_scene_cases([
             'on_mouse_button_down_event',
             'on_left_mouse_button_up_event',
@@ -1391,9 +1425,11 @@ class TestSceneMouseEventHandlers:
             'on_right_mouse_button_down_event',
         ]),
     )
-    def test_a_press_or_release_over_nothing(self, mocker, caplog, handler_name):
+    def test_a_press_or_release_over_nothing(self, mocker, caplog, handler_name, debug_events):
         """A press, or a release whose press the scene never got, over no sprite raises nothing."""
-        check_a_plain_scene_takes_its_input(handler_name=handler_name, mocker=mocker, caplog=caplog)
+        check_a_plain_scene_takes_its_input(
+            handler_name=handler_name, debug_events=debug_events, mocker=mocker, caplog=caplog
+        )
 
     @pytest.mark.draws_frames
     @pytest.mark.parametrize(
