@@ -51,6 +51,7 @@ from glitchygames.ui.dialogs import (
     InputConfirmationDialogScene,
 )
 from tests.input.stand_in_devices import STAND_IN_PAD, STAND_IN_STICK, install_stand_in_devices
+from tests.running_game_support import RunningGame, pad_button, pad_button_handlers
 from tests.world.test_frame_integration import step
 from tests.world.test_transition_input import step_until_transition_ends
 
@@ -144,6 +145,7 @@ def _start_game(
     *,
     game_class: type[Game] = Game,
     engine_arguments: Sequence[str] = ENGINE_ARGUMENTS,
+    stand_in_devices: Sequence[DeviceDescriptor] | None = None,
 ) -> tuple[GoldenTraceEngine, Game]:
     """Start the game on the harness engine, as GameEngine.start() does: its scene is active.
 
@@ -151,13 +153,15 @@ def _start_game(
         scene_manager: The test's scene manager.
         game_class: The game's scene class (Game, or a subclass).
         engine_arguments: The engine's command line.
+        stand_in_devices: Devices plugged in from the run's start (``GoldenTraceEngine``), or
+            None for the machine's own.
 
     Returns:
         tuple[GoldenTraceEngine, Game]: The engine and its running game's scene.
 
     """
     with command_line(list(engine_arguments)):
-        engine = GoldenTraceEngine(game=game_class)
+        engine = GoldenTraceEngine(game=game_class, stand_in_devices=stand_in_devices)
     engine.install_game(scene_class=game_class)
     game = scene_manager.active_scene
     assert isinstance(game, Game)
@@ -177,46 +181,40 @@ def _switch_to_the_pause_scene(scene_manager: SceneManager) -> PauseScene:
     return pause_scene
 
 
-def _key_event(*, event_type: int, key: int) -> events.KeyEvent:
-    """Return a real key event for the key, with its US QWERTY scancode.
+# A gamepad's two event layers (glitchygames/input/input_devices.py, rule 1): in controller
+# mode the stand-in pad's buttons arrive as controller events, in joystick mode as joystick
+# events, by the same button numbers (tests/running_game_support.py, ``pad_button``)
+GAMEPAD_INPUT_MODES = (InputMode.CONTROLLER, InputMode.JOYSTICK)
+
+
+def _start_game_with_the_pad(
+    scene_manager: SceneManager, *, input_mode: InputMode
+) -> tuple[RunningGame, Game]:
+    """Start the game in an input mode, the stand-in pad plugged in from the run's start.
 
     Returns:
-        events.HashableEvent: The KEYDOWN or KEYUP event.
+        The running game, its input posted through the engine, and its scene.
 
     """
-    return events.KeyEvent(
-        event_type, key=key, scancode=qwerty_scancode(key=key), mod=pygame.KMOD_NONE
+    _engine, game = _start_game(
+        scene_manager,
+        engine_arguments=[*ENGINE_ARGUMENTS, '--input-mode', input_mode.value],
+        stand_in_devices=[STAND_IN_PAD],
     )
+    return RunningGame(scene_manager), game
 
 
-# A gamepad's two event layers (glitchygames/input/input_devices.py, rule 1): a mapped pad's
-# buttons arrive as controller events, any other device's (or every device's in joystick mode)
-# as joystick events, by the same button numbers
-GAMEPAD_LAYERS = ('controller', 'joystick')
+def _press_and_release(stage: RunningGame, *, key: int) -> None:
+    """Press a key in one frame, and let it go in the next, through the engine.
 
-
-def _gamepad_button(scene: Scene, *, layer: str, button: int, pressed: bool) -> None:
-    """Give the scene a real button press or release from a gamepad on one event layer."""
-    if layer == 'controller':
-        event_type = pygame.CONTROLLERBUTTONDOWN if pressed else pygame.CONTROLLERBUTTONUP
-        controller_event = events.ControllerButtonEvent(event_type, instance_id=0, button=button)
-        if pressed:
-            scene.on_controller_button_down_event(controller_event)
-        else:
-            scene.on_controller_button_up_event(controller_event)
-        return
-    event_type = pygame.JOYBUTTONDOWN if pressed else pygame.JOYBUTTONUP
-    joystick_event = events.JoyButtonEvent(event_type, instance_id=0, joy=0, button=button)
-    if pressed:
-        scene.on_joy_button_down_event(joystick_event)
-    else:
-        scene.on_joy_button_up_event(joystick_event)
-
-
-def _press_and_release(scene: Scene, key: int) -> None:
-    """Send a key-down then a key-up of the key to the scene."""
-    scene.on_key_down_event(_key_event(event_type=pygame.KEYDOWN, key=key))
-    scene.on_key_up_event(_key_event(event_type=pygame.KEYUP, key=key))
+    The press alone must leave the active scene as it was (SPACE acts on its release, on the
+    game and on the pause screen alike): a press that switched it fails here.
+    """
+    scene = stage.manager.active_scene
+    stage.key_down(key)
+    if stage.manager.active_scene is not scene:
+        pytest.fail(f'The press of {pygame.key.name(key)} left {scene}')
+    stage.key_up(key)
 
 
 def _draw_the_active_scene(scene_manager: SceneManager) -> None:
@@ -233,20 +231,19 @@ def _draw_the_active_scene(scene_manager: SceneManager) -> None:
     scene.render(display)
 
 
-def _paused_game(scene_manager: SceneManager) -> tuple[Game, PauseScene]:
-    """Start the game, pause it with SPACE and switch to the pause scene, as the loop would.
+def _paused_game(scene_manager: SceneManager) -> tuple[RunningGame, Game, PauseScene]:
+    """Start the game and pause it with SPACE, posted through the engine.
 
     Returns:
-        tuple[Game, PauseScene]: The paused game and the active pause scene.
+        The running game, the paused game's scene and the active pause scene.
 
     """
     _engine, game = _start_game(scene_manager)
-    _press_and_release(game, pygame.K_SPACE)
-    assert isinstance(game.next_scene, PauseScene), 'Expected the pause scene to be requested'
-    scene_manager.switch_to_scene(game.next_scene)
+    stage = RunningGame(scene_manager)
+    _press_and_release(stage, key=pygame.K_SPACE)
     pause_scene = scene_manager.active_scene
-    assert isinstance(pause_scene, PauseScene)
-    return game, pause_scene
+    assert isinstance(pause_scene, PauseScene), 'Expected SPACE to pause the game'
+    return stage, game, pause_scene
 
 
 class TestPauseScreen:
@@ -254,25 +251,26 @@ class TestPauseScreen:
 
     @pytest.mark.draws_frames
     def test_pause_screen_triggered_on_spacebar(self, isolated_scene_manager):
-        """SPACE pressed and released during gameplay requests the pause scene."""
+        """SPACE pressed and released during gameplay brings up the pause scene."""
         _engine, game = _start_game(isolated_scene_manager)
         assert isolated_scene_manager.active_scene is game
 
-        _press_and_release(game, pygame.K_SPACE)
+        _press_and_release(RunningGame(isolated_scene_manager), key=pygame.K_SPACE)
 
-        # The pause is requested for the end of the frame (after rendering), not switched mid-frame
-        assert isinstance(game.next_scene, PauseScene), 'Expected the pause scene to be requested'
-        assert isolated_scene_manager.active_scene is game
+        # The pause asked for in the release's frame is the active scene once that frame ends
+        pause_scene = isolated_scene_manager.active_scene
+        assert isinstance(pause_scene, PauseScene), 'Expected the pause scene to be up'
+        assert isolated_scene_manager.previous_scene is game
         _draw_the_active_scene(isolated_scene_manager)
         LOG.info('Pause screen condition properly detected')
 
     @pytest.mark.draws_frames
     def test_pause_screen_resume_on_spacebar(self, isolated_scene_manager):
         """SPACE pressed and released on the pause screen switches back to the paused game."""
-        game, pause_scene = _paused_game(isolated_scene_manager)
+        stage, game, _pause_scene = _paused_game(isolated_scene_manager)
         assert isolated_scene_manager.previous_scene is game
 
-        _press_and_release(pause_scene, pygame.K_SPACE)
+        _press_and_release(stage, key=pygame.K_SPACE)
 
         assert isolated_scene_manager.active_scene is game, 'Expected the game to resume'
         _draw_the_active_scene(isolated_scene_manager)
@@ -298,7 +296,7 @@ class TestPauseScreenIntegration:
     @pytest.mark.draws_frames
     def test_pause_resume_cycle(self, isolated_scene_manager):
         """Pause, draw the pause screen on the display, then resume the same game."""
-        game, pause_scene = _paused_game(isolated_scene_manager)
+        stage, game, pause_scene = _paused_game(isolated_scene_manager)
         display = required(pygame.display.get_surface(), what='the display')
         assert pause_scene.overlay is not None
         assert pause_scene.overlay.rect.size == display.get_size()
@@ -313,7 +311,7 @@ class TestPauseScreenIntegration:
         # The paused game stays the scene the debug overlay inspects
         assert pause_scene.debug_subject is game
 
-        _press_and_release(pause_scene, pygame.K_SPACE)
+        _press_and_release(stage, key=pygame.K_SPACE)
 
         assert isolated_scene_manager.active_scene is game, 'Expected resume to work'
         _draw_the_active_scene(isolated_scene_manager)
@@ -356,19 +354,24 @@ class TestPauseSceneBehaviour:
         'WARNING', 'game.scenes', 'No previous scene found - this should not happen!'
     )
     @pytest.mark.expected_log('WARNING', 'game.scenes', 'No paused scene found to unpause')
-    def test_unpausing_with_nothing_paused_warns_and_stays(self, isolated_scene_manager):
+    def test_unpausing_with_nothing_paused_warns_and_stays(self, isolated_scene_manager, mocker):
         """SPACE on a pause scene with nothing paused warns and switches nowhere (#333).
 
-        Set up straight after the game's start, as the fallback test above is, the pause scene
-        has no paused scene to hand the unpause to.
+        The run's first scene is the pause screen, so nothing was paused before it and it has no
+        paused scene to hand the unpause to.
         """
-        _engine, game = _start_game(isolated_scene_manager)
-        pause_scene = PauseScene()
-        isolated_scene_manager._setup_new_scene(pause_scene)
+        with command_line(ENGINE_ARGUMENTS):
+            engine = GoldenTraceEngine(game=PauseScene)
+        engine.install_game(scene_class=PauseScene)
+        pause_scene = isolated_scene_manager.active_scene
+        assert isinstance(pause_scene, PauseScene)
+        released = mocker.spy(pause_scene, 'on_key_up_event')
 
-        _press_and_release(pause_scene, pygame.K_SPACE)
+        _press_and_release(RunningGame(isolated_scene_manager), key=pygame.K_SPACE)
 
-        assert isolated_scene_manager.active_scene is game
+        assert released.call_count == 1
+        assert pause_scene._space_pressed is False
+        assert isolated_scene_manager.active_scene is pause_scene
         _draw_the_active_scene(isolated_scene_manager)
 
     @pytest.mark.draws_frames
@@ -389,16 +392,16 @@ class TestPauseSceneBehaviour:
     def test_escape_quits(self, isolated_scene_manager):
         """ESC on the pause screen quits: the scene manager posts QUIT to the real queue."""
         _start_game(isolated_scene_manager)
-        pause_scene = _switch_to_the_pause_scene(isolated_scene_manager)
+        _switch_to_the_pause_scene(isolated_scene_manager)
         pygame.event.clear(eventtype=pygame.QUIT)
 
-        pause_scene.on_key_down_event(_key_event(event_type=pygame.KEYDOWN, key=pygame.K_ESCAPE))
+        RunningGame(isolated_scene_manager).key_down(pygame.K_ESCAPE)
 
         assert len(pygame.event.get(eventtype=pygame.QUIT)) == 1
         _draw_the_active_scene(isolated_scene_manager)
 
     @pytest.mark.draws_frames
-    def test_other_key_down_goes_to_the_base_scene(self, isolated_scene_manager):
+    def test_other_key_down_goes_to_the_base_scene(self, isolated_scene_manager, mocker):
         """A key other than SPACE or ESC (here Q) reaches the base scene: no quit on the press.
 
         The base scene quits on Q's release (BUGS.md #203: its press set a dead flag).
@@ -406,11 +409,21 @@ class TestPauseSceneBehaviour:
         _start_game(isolated_scene_manager)
         pause_scene = _switch_to_the_pause_scene(isolated_scene_manager)
         pygame.event.clear(eventtype=pygame.QUIT)
+        pressed = mocker.spy(pause_scene, 'on_key_down_event')
+        reached_the_base_scene = mocker.spy(Scene, 'on_key_down_event')
+        stage = RunningGame(isolated_scene_manager)
 
-        pause_scene.on_key_down_event(_key_event(event_type=pygame.KEYDOWN, key=pygame.K_q))
+        stage.key_down(pygame.K_q)
 
+        assert pressed.call_count == 1
+        assert reached_the_base_scene.call_count == 1
         assert pygame.event.get(eventtype=pygame.QUIT) == []
         assert pause_scene._space_pressed is False
+
+        stage.key_up(pygame.K_q)
+
+        assert len(pygame.event.get(eventtype=pygame.QUIT)) == 1
+        assert isolated_scene_manager.active_scene is pause_scene
         _draw_the_active_scene(isolated_scene_manager)
 
     @pytest.mark.draws_frames
@@ -419,19 +432,21 @@ class TestPauseSceneBehaviour:
         _engine, paused_game = _start_game(isolated_scene_manager)
         pause_scene = _switch_to_the_pause_scene(isolated_scene_manager)
 
-        _press_and_release(pause_scene, pygame.K_SPACE)
+        _press_and_release(RunningGame(isolated_scene_manager), key=pygame.K_SPACE)
 
         assert isolated_scene_manager.active_scene is paused_game
         assert pause_scene._space_pressed is False
 
     @pytest.mark.draws_frames
-    def test_space_release_without_a_press_does_not_resume(self, isolated_scene_manager):
+    def test_space_release_without_a_press_does_not_resume(self, isolated_scene_manager, mocker):
         """A SPACE release whose press the pause scene never saw does not resume."""
         _start_game(isolated_scene_manager)
         pause_scene = _switch_to_the_pause_scene(isolated_scene_manager)
+        released = mocker.spy(pause_scene, 'on_key_up_event')
 
-        pause_scene.on_key_up_event(_key_event(event_type=pygame.KEYUP, key=pygame.K_SPACE))
+        RunningGame(isolated_scene_manager).key_up(pygame.K_SPACE)
 
+        assert released.call_count == 1
         assert isolated_scene_manager.active_scene is pause_scene
         _draw_the_active_scene(isolated_scene_manager)
 
@@ -463,62 +478,78 @@ class TestPauseSceneGamepad:
     """A gamepad resumes or quits from the pause screen (BUGS.md #209 item 10)."""
 
     @pytest.mark.draws_frames
-    @pytest.mark.parametrize('layer', GAMEPAD_LAYERS)
+    @pytest.mark.parametrize('input_mode', GAMEPAD_INPUT_MODES)
     @pytest.mark.parametrize('button', [pygame.CONTROLLER_BUTTON_START, pygame.CONTROLLER_BUTTON_A])
     def test_start_or_a_released_after_its_press_resumes(
-        self, isolated_scene_manager, layer, button
+        self, isolated_scene_manager, input_mode, button
     ):
         """Start or A, pressed and released on the pause screen, resumes the paused game."""
-        _engine, paused_game = _start_game(isolated_scene_manager)
+        stage, paused_game = _start_game_with_the_pad(isolated_scene_manager, input_mode=input_mode)
         pause_scene = _switch_to_the_pause_scene(isolated_scene_manager)
 
-        _gamepad_button(pause_scene, layer=layer, button=button, pressed=True)
+        stage.run_frame(pad_button(input_mode=input_mode, button=button, pressed=True))
         assert isolated_scene_manager.active_scene is pause_scene
-        _gamepad_button(pause_scene, layer=layer, button=button, pressed=False)
+        stage.run_frame(pad_button(input_mode=input_mode, button=button, pressed=False))
 
         assert isolated_scene_manager.active_scene is paused_game
 
     @pytest.mark.draws_frames
-    @pytest.mark.parametrize('layer', GAMEPAD_LAYERS)
+    @pytest.mark.parametrize('input_mode', GAMEPAD_INPUT_MODES)
     def test_a_release_whose_press_came_before_the_pause_does_not_resume(
-        self, isolated_scene_manager, layer
+        self, isolated_scene_manager, input_mode, mocker
     ):
         """The release of the Start press that paused the game must not resume it at once."""
-        _start_game(isolated_scene_manager)
+        stage, _game = _start_game_with_the_pad(isolated_scene_manager, input_mode=input_mode)
         pause_scene = _switch_to_the_pause_scene(isolated_scene_manager)
+        _press_handler, release_handler = pad_button_handlers(input_mode=input_mode)
+        released = mocker.spy(pause_scene, release_handler)
 
-        _gamepad_button(
-            pause_scene, layer=layer, button=pygame.CONTROLLER_BUTTON_START, pressed=False
+        stage.run_frame(
+            pad_button(input_mode=input_mode, button=pygame.CONTROLLER_BUTTON_START, pressed=False)
         )
 
+        assert released.call_count == 1
         assert isolated_scene_manager.active_scene is pause_scene
         _draw_the_active_scene(isolated_scene_manager)
 
     @pytest.mark.draws_frames
-    @pytest.mark.parametrize('layer', GAMEPAD_LAYERS)
+    @pytest.mark.parametrize('input_mode', GAMEPAD_INPUT_MODES)
     @pytest.mark.parametrize('button', [pygame.CONTROLLER_BUTTON_B, pygame.CONTROLLER_BUTTON_BACK])
-    def test_b_or_back_quits(self, isolated_scene_manager, layer, button):
+    def test_b_or_back_quits(self, isolated_scene_manager, input_mode, button):
         """B or Back quits on its press, as ESC does: one QUIT event."""
-        _start_game(isolated_scene_manager)
-        pause_scene = _switch_to_the_pause_scene(isolated_scene_manager)
+        stage, _game = _start_game_with_the_pad(isolated_scene_manager, input_mode=input_mode)
+        _switch_to_the_pause_scene(isolated_scene_manager)
         pygame.event.clear(eventtype=pygame.QUIT)
 
-        _gamepad_button(pause_scene, layer=layer, button=button, pressed=True)
+        stage.run_frame(pad_button(input_mode=input_mode, button=button, pressed=True))
 
         assert len(pygame.event.get(eventtype=pygame.QUIT)) == 1
         _draw_the_active_scene(isolated_scene_manager)
 
     @pytest.mark.draws_frames
-    @pytest.mark.parametrize('layer', GAMEPAD_LAYERS)
-    def test_another_button_does_nothing(self, isolated_scene_manager, layer):
-        """Any other button neither resumes nor quits."""
-        _start_game(isolated_scene_manager)
+    @pytest.mark.parametrize('input_mode', GAMEPAD_INPUT_MODES)
+    def test_another_button_does_nothing(self, isolated_scene_manager, input_mode, mocker):
+        """Any other button neither resumes nor quits, on its press or on its release."""
+        stage, _game = _start_game_with_the_pad(isolated_scene_manager, input_mode=input_mode)
         pause_scene = _switch_to_the_pause_scene(isolated_scene_manager)
         pygame.event.clear(eventtype=pygame.QUIT)
+        press_handler, release_handler = pad_button_handlers(input_mode=input_mode)
+        pressed = mocker.spy(pause_scene, press_handler)
+        released = mocker.spy(pause_scene, release_handler)
 
-        _gamepad_button(pause_scene, layer=layer, button=pygame.CONTROLLER_BUTTON_X, pressed=True)
-        _gamepad_button(pause_scene, layer=layer, button=pygame.CONTROLLER_BUTTON_X, pressed=False)
+        stage.run_frame(
+            pad_button(input_mode=input_mode, button=pygame.CONTROLLER_BUTTON_X, pressed=True)
+        )
 
+        assert pressed.call_count == 1
+        assert isolated_scene_manager.active_scene is pause_scene
+        assert pygame.event.get(eventtype=pygame.QUIT) == []
+
+        stage.run_frame(
+            pad_button(input_mode=input_mode, button=pygame.CONTROLLER_BUTTON_X, pressed=False)
+        )
+
+        assert released.call_count == 1
         assert isolated_scene_manager.active_scene is pause_scene
         assert pygame.event.get(eventtype=pygame.QUIT) == []
         _draw_the_active_scene(isolated_scene_manager)
@@ -709,22 +740,28 @@ class TestAPausedSceneStaysSetUp:
 
     @pytest.mark.draws_frames
     def test_unpausing_forgets_key_presses_and_starts_the_frame_time_again(
-        self, isolated_scene_manager
+        self, isolated_scene_manager, mocker
     ):
         game = self._entered(isolated_scene_manager)
-        self._pause(isolated_scene_manager, game)
+        stage = RunningGame(isolated_scene_manager)
         # Q pressed in the game before the pause: its release would quit while recorded
-        game.record_key_press(key=pygame.K_q)
+        stage.key_down(pygame.K_q)
+        if pygame.K_q not in game._keys_pressed_in_scene:
+            pytest.fail("Q's press never reached the game")
+        self._pause(isolated_scene_manager, game)
         game.dt = 0.5
         game.unpause()
         pygame.event.clear(eventtype=pygame.QUIT)
 
-        # Forgotten at the hand-back: Q's release, the game's again, does not quit
-        game.on_key_up_event(_key_event(event_type=pygame.KEYUP, key=pygame.K_q))
-
-        assert not pygame.event.peek(pygame.QUIT)
         assert game.dt == 0.0
         assert isolated_scene_manager.proxies == [isolated_scene_manager, game]
+
+        # Forgotten at the hand-back: Q's release, the game's again, does not quit
+        released = mocker.spy(game, 'on_key_up_event')
+        stage.key_up(pygame.K_q)
+
+        assert released.call_count == 1
+        assert not pygame.event.peek(pygame.QUIT)
         _draw_the_active_scene(isolated_scene_manager)
 
     @pytest.mark.draws_frames
@@ -732,9 +769,9 @@ class TestAPausedSceneStaysSetUp:
         self, isolated_scene_manager, mocker
     ):
         game = self._entered(isolated_scene_manager)
-        pause_scene = self._pause(isolated_scene_manager, game)
+        self._pause(isolated_scene_manager, game)
         unpause = mocker.spy(game, 'unpause')
-        _press_and_release(pause_scene, pygame.K_SPACE)
+        _press_and_release(RunningGame(isolated_scene_manager), key=pygame.K_SPACE)
         unpause.assert_called_once_with()
         assert isolated_scene_manager.active_scene is game
         _draw_the_active_scene(isolated_scene_manager)
@@ -2546,13 +2583,17 @@ class WheelGame(HeldInputGame):
     @override
     def on_mouse_scroll_up_event(self: Self, event: MouseButtonEvent) -> None:
         """Open the dialog, if there is one to open."""
-        if self.open_dialog is not None:
-            self.open_dialog(self)
+        self._open_the_dialog()
 
     @override
     def on_mouse_scroll_down_event(self: Self, event: MouseButtonEvent) -> None:
         """Open the dialog, if there is one to open."""
-        self.on_mouse_scroll_up_event(event)
+        self._open_the_dialog()
+
+    def _open_the_dialog(self: Self) -> None:
+        """Open the dialog, if there is one to open: either notch does."""
+        if self.open_dialog is not None:
+            self.open_dialog(self)
 
     @override
     def on_mouse_motion_event(self: Self, event: events.MouseMotionEvent) -> None:
