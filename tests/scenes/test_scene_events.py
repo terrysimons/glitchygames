@@ -31,21 +31,12 @@ if TYPE_CHECKING:
 
 
 class RecordingScene(Scene):
-    """A real scene that records the events its handlers receive, in order."""
+    """A real scene that records the FPS events its handler receives, in order."""
 
     def __init__(self):
         """Start with no events handled."""
         super().__init__()
         self.handled_events: list[tuple[str, events.HashableEvent]] = []
-
-    def on_key_down_event(self, event):
-        """Record the key-down, then let the base scene handle it."""
-        self.handled_events.append(('key_down', event))
-        super().on_key_down_event(event)
-
-    def on_mouse_motion_event(self, event):
-        """Record the mouse motion."""
-        self.handled_events.append(('mouse_motion', event))
 
     def on_fps_event(self, event):
         """Record the FPS event, then let the base scene store its FPS."""
@@ -194,15 +185,24 @@ class TestSceneEventsOnARunningGame:
             ]
 
     def test_scene_event_handling_multiple_scenes(self, mocker):
-        """Only the active scene receives events: a scene not switched to hears nothing."""
+        """Only the active scene receives events: the scene the game left, still known, hears none.
+
+        The manager keeps the scene it switched away from (``previous_scene``); a key goes to the
+        active scene alone.
+        """
         with running_widgets() as stage:
-            idle_scene = RecordingScene()
-            key_handler = mocker.spy(stage.scene, 'on_key_down_event')
+            idle_scene = stage.scene
+            active_scene = WidgetStage()
+            stage.manager.switch_to_scene(active_scene)
+            stage.run_frame()
+            assert stage.manager.previous_scene is idle_scene
+            idle_keys = mocker.spy(idle_scene, 'on_key_down_event')
+            active_keys = mocker.spy(active_scene, 'on_key_down_event')
 
             stage.key_down(pygame.K_a)
 
-            assert [event.key for event in _handed(key_handler)] == [pygame.K_a]
-            assert idle_scene.handled_events == []
+            assert [event.key for event in _handed(active_keys)] == [pygame.K_a]
+            assert idle_keys.call_count == 0
 
     def test_scene_event_handling_scene_transition(self, mocker):
         """After a switch, events go to the new scene and no longer to the old one."""

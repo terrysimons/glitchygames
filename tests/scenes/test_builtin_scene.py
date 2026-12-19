@@ -50,23 +50,6 @@ def _what_scene_falls_through_to(handler_name: str) -> type:
     raise AssertionError(message)
 
 
-def _nearest_definer(owner: type, handler_name: str) -> type:
-    """Return the class an owner answers the handler from, nearest first.
-
-    Returns:
-        The class.
-
-    Raises:
-        AssertionError: If no class of the owner's has the handler.
-
-    """
-    for defining_class in owner.__mro__:
-        if handler_name in vars(defining_class):
-            return defining_class
-    message = f'{owner.__name__} has no {handler_name}'
-    raise AssertionError(message)
-
-
 def _parameters(handler: Callable[..., object]) -> list[tuple[str, object, object]]:
     """Return a handler's parameters as names, kinds and defaults (annotations aside).
 
@@ -120,17 +103,11 @@ def test_every_engine_scene_stands_on_built_in_scene(scene_name):
 
 @pytest.mark.parametrize('dialog_class', [InputConfirmationDialogScene, SaveDialogScene])
 def test_a_dialogs_own_mouse_release_is_kept(dialog_class):
-    """The input dialogs act on a mouse release: theirs overrides the base's no-op.
+    """The input dialogs act on a mouse release: theirs overrides the base's no-op."""
+    handler = dialog_class.on_mouse_button_up_event
 
-    Read from the classes' own method tables, nearest first, as the tests above read them.
-    """
-    assert _nearest_definer(dialog_class, IGNORED_OVER_A_REAL_HANDLER) is (
-        InputConfirmationDialogScene
-    )
-    assert (
-        vars(InputConfirmationDialogScene)[IGNORED_OVER_A_REAL_HANDLER]
-        is not vars(BuiltInScene)[IGNORED_OVER_A_REAL_HANDLER]
-    )
+    assert handler is vars(InputConfirmationDialogScene)['on_mouse_button_up_event']
+    assert handler is not BuiltInScene.on_mouse_button_up_event
 
 
 class BuiltInStage(WidgetStage, BuiltInScene):

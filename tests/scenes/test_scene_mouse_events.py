@@ -118,7 +118,9 @@ def _make_recorder(handler_name: str):
     return record
 
 
-for _handler_name in SPRITE_MOUSE_HANDLERS:
+# The generic release too: the scene hands it to the sprites its press went to, and the tests
+# compare a sprite's whole record, so it must show
+for _handler_name in (*SPRITE_MOUSE_HANDLERS, 'on_mouse_button_up_event'):
     setattr(MouseSprite, _handler_name, _make_recorder(_handler_name))
 
 
@@ -209,6 +211,107 @@ def _button_seen(pos: tuple[int, int], *, button: int, event_type: int) -> list[
     return [((event_type, pos, button),)]
 
 
+type Record = list[tuple[str, tuple[Seen, ...]]]
+
+# Each mouse button's own press, release, drag and drop handlers, which the mouse manager calls
+# with the generic one of each (``MouseEventProxy``)
+OWN_PRESS_HANDLERS = {
+    1: 'on_left_mouse_button_down_event',
+    2: 'on_middle_mouse_button_down_event',
+    3: 'on_right_mouse_button_down_event',
+}
+OWN_RELEASE_HANDLERS = {
+    1: 'on_left_mouse_button_up_event',
+    2: 'on_middle_mouse_button_up_event',
+    3: 'on_right_mouse_button_up_event',
+}
+OWN_DRAG_HANDLERS = {
+    1: 'on_left_mouse_drag_event',
+    2: 'on_middle_mouse_drag_event',
+    3: 'on_right_mouse_drag_event',
+}
+OWN_DROP_HANDLERS = {
+    1: 'on_left_mouse_drop_event',
+    2: 'on_middle_mouse_drop_event',
+    3: 'on_right_mouse_drop_event',
+}
+
+
+def _record(sprite: MouseSprite) -> Record:
+    """Return every handler call a sprite was handed, in order, each as what it was handed.
+
+    The tests compare it whole, so a call to any handler the gesture should not reach (another
+    button's, a second copy) fails them, as one missing does.
+
+    Returns:
+        One (handler name, arguments as ``_seen`` gives them) per call.
+
+    """
+    return [
+        (name, tuple(_seen(argument) for argument in arguments))
+        for name, arguments in sprite.received
+    ]
+
+
+def _press_record(pos: tuple[int, int], *, button: int) -> Record:
+    """Return what a sprite under a press gets: the generic press, then the button's own.
+
+    Returns:
+        The calls, as ``_record`` gives them.
+
+    """
+    press = ((pygame.MOUSEBUTTONDOWN, pos, button),)
+    return [('on_mouse_button_down_event', press), (OWN_PRESS_HANDLERS[button], press)]
+
+
+def _release_record(pos: tuple[int, int], *, button: int) -> Record:
+    """Return what a sprite given a release gets: the button's own release, then the generic one.
+
+    Returns:
+        The calls, as ``_record`` gives them.
+
+    """
+    release = ((pygame.MOUSEBUTTONUP, pos, button),)
+    return [(OWN_RELEASE_HANDLERS[button], release), ('on_mouse_button_up_event', release)]
+
+
+def _drag_record(pos: tuple[int, int], *, button: int) -> Record:
+    """Return what a sprite holding a press gets of a drag: the generic drag, then the button's.
+
+    Returns:
+        The calls, as ``_record`` gives them.
+
+    """
+    (drag,) = _drag_seen(pos, button=button)
+    return [('on_mouse_drag_event', drag), (OWN_DRAG_HANDLERS[button], drag)]
+
+
+def _drop_record(pos: tuple[int, int], *, button: int) -> Record:
+    """Return what a sprite given a drag's release gets of its drop: the generic, then the button's.
+
+    Returns:
+        The calls, as ``_record`` gives them.
+
+    """
+    (drop,) = _drop_seen(pos, button=button)
+    return [('on_mouse_drop_event', drop), (OWN_DROP_HANDLERS[button], drop)]
+
+
+def _whole_drag_and_drop(pos: tuple[int, int], *, button: int) -> Record:
+    """Return what a sprite under ``_drag_and_drop`` gets: press, drag, release, then drop.
+
+    Returns:
+        The calls, as ``_record`` gives them.
+
+    """
+    return (
+        _press_record(pos, button=button)
+        + _drag_record(pos, button=button)
+        + _release_record(pos, button=button)
+        + _drop_record(pos, button=button)
+    )
+
+
 def _sprite_around(pos: tuple[int, int], *, layer: int = 0) -> MouseSprite:
     """Return a 20x20 MouseSprite centred on pos.
 
@@ -276,6 +379,9 @@ class TestADragReachesTheSpritesUnderItsPress:
             _press_and_drag(stage, pos, button=button)
 
             assert _calls(under_sprite, handler_name) == _drag_seen(pos, button=button)
+            assert _record(under_sprite) == _press_record(pos, button=button) + _drag_record(
+                pos, button=button
+            )
             assert elsewhere_sprite.received == []
 
     @pytest.mark.parametrize(('handler_name', 'pos'), DRAG_CASES.items(), ids=DRAG_CASES)
@@ -290,7 +396,9 @@ class TestADragReachesTheSpritesUnderItsPress:
             _press_and_drag(stage, pos, button=button)
 
             assert _calls(first_sprite, handler_name) == _drag_seen(pos, button=button)
-            assert _calls(second_sprite, handler_name) == _drag_seen(pos, button=button)
+            expected = _press_record(pos, button=button) + _drag_record(pos, button=button)
+            assert _record(first_sprite) == expected
+            assert _record(second_sprite) == expected
 
     @pytest.mark.parametrize(('handler_name', 'pos'), DRAG_CASES.items(), ids=DRAG_CASES)
     def test_no_error_with_no_collided_sprites(self, handler_name, pos, mocker):
@@ -337,6 +445,11 @@ def test_a_left_drag_with_no_press_noted_reaches_every_sprite_under_the_pointer(
         assert _calls(top_sprite, 'on_left_mouse_button_down_event') == []
         assert _calls(top_sprite, 'on_left_mouse_drag_event') == _drag_seen((50, 50), button=1)
         assert _calls(bottom_sprite, 'on_left_mouse_drag_event') == _drag_seen((50, 50), button=1)
+        # Each gets the generic press and both drags, and nothing else
+        (generic_press, _left_press) = _press_record((50, 50), button=1)
+        expected = [generic_press, *_drag_record((50, 50), button=1)]
+        assert _record(top_sprite) == expected
+        assert _record(bottom_sprite) == expected
 
 
 @pytest.mark.draws_frames
@@ -358,6 +471,7 @@ class TestADropReachesTheSpritesUnderItsPress:
             _drag_and_drop(stage, pos, button=button)
 
             assert _calls(under_sprite, handler_name) == _drop_seen(pos, button=button)
+            assert _record(under_sprite) == _whole_drag_and_drop(pos, button=button)
             assert elsewhere_sprite.received == []
 
     @pytest.mark.parametrize(('handler_name', 'pos'), DROP_CASES.items(), ids=DROP_CASES)
@@ -372,7 +486,8 @@ class TestADropReachesTheSpritesUnderItsPress:
             _drag_and_drop(stage, pos, button=button)
 
             assert _calls(first_sprite, handler_name) == _drop_seen(pos, button=button)
-            assert _calls(second_sprite, handler_name) == _drop_seen(pos, button=button)
+            assert _record(first_sprite) == _whole_drag_and_drop(pos, button=button)
+            assert _record(second_sprite) == _whole_drag_and_drop(pos, button=button)
 
     @pytest.mark.parametrize(('handler_name', 'pos'), DROP_CASES.items(), ids=DROP_CASES)
     def test_no_error_with_no_collided_sprites(self, handler_name, pos, mocker):
@@ -404,9 +519,10 @@ class TestAReleaseReachesTheSpritesUnderItsPress:
 
             stage.click(pos, button=button)
 
-            expected = _button_seen(pos, button=button, event_type=pygame.MOUSEBUTTONUP)
-            assert _calls(first_sprite, handler_name) == expected
-            assert _calls(second_sprite, handler_name) == expected
+            assert OWN_RELEASE_HANDLERS[button] == handler_name
+            expected = _press_record(pos, button=button) + _release_record(pos, button=button)
+            assert _record(first_sprite) == expected
+            assert _record(second_sprite) == expected
             assert elsewhere_sprite.received == []
 
     @pytest.mark.parametrize(('handler_name', 'pos'), RELEASE_CASES.items(), ids=RELEASE_CASES)
@@ -442,9 +558,11 @@ class TestAPressReachesTheSpritesUnderIt:
 
             stage.mouse_down(pos, button=button)
 
-            expected = _button_seen(pos, button=button, event_type=pygame.MOUSEBUTTONDOWN)
-            assert _calls(first_sprite, handler_name) == expected
-            assert _calls(second_sprite, handler_name) == expected
+            # Exactly the press's two parts: another button's handler called too fails it
+            expected = _press_record(pos, button=button)
+            assert OWN_PRESS_HANDLERS[button] == handler_name
+            assert _record(first_sprite) == expected
+            assert _record(second_sprite) == expected
             assert elsewhere_sprite.received == []
 
     @pytest.mark.parametrize(('handler_name', 'pos'), PRESS_CASES.items(), ids=PRESS_CASES)
@@ -515,9 +633,9 @@ class TestOnLeftMouseButtonDownEvent:
 
             stage.mouse_down((100, 100))
 
-            assert _calls(clicked_sprite, 'on_left_mouse_button_down_event') == _button_seen(
-                (100, 100), button=1, event_type=pygame.MOUSEBUTTONDOWN
-            )
+            # The stage took the generic half: the left press is all the sprite gets
+            left_press = _button_seen((100, 100), button=1, event_type=pygame.MOUSEBUTTONDOWN)
+            assert _record(clicked_sprite) == [('on_left_mouse_button_down_event', left_press[0])]
             assert elsewhere_sprite.received == []
 
     def test_skips_sprites_without_handler(self):
@@ -530,9 +648,8 @@ class TestOnLeftMouseButtonDownEvent:
             # Should not raise even though one sprite lacks the handler
             stage.mouse_down((100, 100))
 
-            assert _calls(clicked_sprite, 'on_left_mouse_button_down_event') == _button_seen(
-                (100, 100), button=1, event_type=pygame.MOUSEBUTTONDOWN
-            )
+            left_press = _button_seen((100, 100), button=1, event_type=pygame.MOUSEBUTTONDOWN)
+            assert _record(clicked_sprite) == [('on_left_mouse_button_down_event', left_press[0])]
 
 
 @pytest.mark.draws_frames
@@ -574,9 +691,7 @@ class TestOnMouseButtonDownEvent:
 
             stage.mouse_down((100, 100))
 
-            assert _calls(clicked_sprite, 'on_mouse_button_down_event') == _button_seen(
-                (100, 100), button=1, event_type=pygame.MOUSEBUTTONDOWN
-            )
+            assert _record(clicked_sprite) == _press_record((100, 100), button=1)
             assert elsewhere_sprite.received == []
 
     def test_skips_sprites_without_handler(self):
@@ -589,9 +704,7 @@ class TestOnMouseButtonDownEvent:
             # Should not raise even though one sprite lacks the handler
             stage.mouse_down((100, 100))
 
-            assert _calls(clicked_sprite, 'on_mouse_button_down_event') == _button_seen(
-                (100, 100), button=1, event_type=pygame.MOUSEBUTTONDOWN
-            )
+            assert _record(clicked_sprite) == _press_record((100, 100), button=1)
 
 
 # Each mouse button with its own handlers' names
@@ -1098,21 +1211,30 @@ class TestAnySpriteUnderThePointer:
             if 'drag' in handler_name:
                 _press_and_drag(stage, OVER_THE_SPRITE, button=button)
                 expected = _drag_seen(OVER_THE_SPRITE, button=button)
+                whole_gesture = _press_record(OVER_THE_SPRITE, button=button) + _drag_record(
+                    OVER_THE_SPRITE, button=button
+                )
             elif 'drop' in handler_name:
                 _drag_and_drop(stage, OVER_THE_SPRITE, button=button)
                 expected = _drop_seen(OVER_THE_SPRITE, button=button)
+                whole_gesture = _whole_drag_and_drop(OVER_THE_SPRITE, button=button)
             elif '_up_' in handler_name:
                 stage.click(OVER_THE_SPRITE, button=button)
                 expected = _button_seen(
                     OVER_THE_SPRITE, button=button, event_type=pygame.MOUSEBUTTONUP
+                )
+                whole_gesture = _press_record(OVER_THE_SPRITE, button=button) + _release_record(
+                    OVER_THE_SPRITE, button=button
                 )
             else:
                 stage.mouse_down(OVER_THE_SPRITE, button=button)
                 expected = _button_seen(
                     OVER_THE_SPRITE, button=button, event_type=pygame.MOUSEBUTTONDOWN
                 )
+                whole_gesture = _press_record(OVER_THE_SPRITE, button=button)
 
             assert _calls(sprite_below, handler_name) == expected
+            assert _record(sprite_below) == whole_gesture
 
     @pytest.mark.draws_frames
     @pytest.mark.parametrize(
@@ -1142,6 +1264,7 @@ class TestAnySpriteUnderThePointer:
             assert _calls(clicked_sprite, handler_name) == _button_seen(
                 OVER_THE_SPRITE, button=1, event_type=pygame.MOUSEBUTTONDOWN
             )
+            assert _record(clicked_sprite) == _press_record(OVER_THE_SPRITE, button=1)
 
     @pytest.mark.draws_frames
     def test_a_ghost_over_a_sprite_takes_nothing_from_it(self):
@@ -1159,6 +1282,9 @@ class TestAnySpriteUnderThePointer:
             assert _calls(dragged_sprite, 'on_left_mouse_drag_event') == _drag_seen(
                 OVER_THE_SPRITE, button=1
             )
+            assert _record(dragged_sprite) == _press_record(
+                OVER_THE_SPRITE, button=1
+            ) + _drag_record(OVER_THE_SPRITE, button=1)
 
 
 @pytest.mark.draws_frames
@@ -1183,3 +1309,30 @@ def test_a_release_skips_a_sprite_that_handles_only_other_mouse_events(mocker):
 
         assert release.call_count == 1
         assert motion_sprite in stage.scene.sprites_at_position(pos=OVER_THE_SPRITE)
+
+
+@pytest.mark.draws_frames
+def test_a_release_skips_a_pressed_sprite_that_handles_only_other_mouse_events(mocker):
+    """A left click over a sprite with no release handler: its release is handed it, and skips it.
+
+    The press over the sprite notes it, so the release goes to it (pointer capture): the scene
+    calls only the release handlers it has, and it has none.
+    """
+
+    class MotionOnlySprite(SpriteWithoutHandlers):
+        """Handles the motion, and no release."""
+
+        def on_mouse_motion_event(self, event):
+            """Take the motion."""
+
+    with running_widgets() as stage:
+        motion_sprite = MotionOnlySprite(rect=SPRITE_RECT)
+        _add(stage, motion_sprite)
+        release = mocker.spy(stage.scene, 'on_mouse_button_up_event')
+        handed_out = mocker.spy(stage.scene, 'hand_release_to_pressed_sprites')
+
+        stage.click(OVER_THE_SPRITE, button=1)
+
+        assert release.call_count == 1
+        # The left release and the generic one were each handed to the pressed sprite
+        assert [motion_sprite in noted for noted in handed_out.spy_return_list] == [True, True]

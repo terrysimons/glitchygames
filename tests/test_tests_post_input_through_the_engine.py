@@ -591,6 +591,13 @@ A_PLANTED_DEFECT = "a planted defect wrapping the widget's handler, which the en
 # A release handed to a dialog scene already left: the engine hands input only to the active
 # scene, and the click that closes a dialog ends while it still is (scenes change between frames)
 A_SCENE_ALREADY_LEFT = 'a release handed to a scene already left, which the engine hands none'
+# A game scene's own override of a handler (in its class, or set on the instance) handing the
+# event the engine handed it on to the handler it overrides: game code, not a stand-in for input
+# (the owner, 2026-12-18)
+AN_OVERRIDE_HANDING_ON = (
+    "a game scene's own override handing the event the engine handed it on to the handler it"
+    ' overrides'
+)
 
 # A call to move onto the engine (post_input_event and the engine's frame), not yet given its own
 # reason: every entry of ALLOWED_HANDLER_CALLS_BY_FILE, and the per-test entries of hand calls
@@ -948,6 +955,26 @@ ALLOWED_HANDLER_CALLS: dict[tuple[str, str], tuple[int, str]] = {
         'tests/sprites/test_animated_sprite.py',
         'test_every_input_handler_of_an_animated_sprite_is_silent',
     ): (1, TO_MOVE),
+    ('tests/scenes/test_scene_focus.py', 'FirstReleaseTakingStage.on_key_up_event'): (
+        1,
+        AN_OVERRIDE_HANDING_ON,
+    ),
+    ('tests/scenes/test_one_event_one_scene.py', 'CleanupCountingGame.on_key_up_event'): (
+        1,
+        AN_OVERRIDE_HANDING_ON,
+    ),
+    (
+        'tests/scenes/test_one_event_one_scene.py',
+        (
+            'TestOneEventStaysWithOneScene.test_a_takeover_opened_at_once_inside_a_release.'
+            'PausesAtOnceOnARelease.on_left_mouse_button_up_event'
+        ),
+    ): (1, AN_OVERRIDE_HANDING_ON),
+    # The game's on_key_up_event set on the instance, calling the bound handler it replaced
+    (
+        'tests/scenes/test_one_event_one_scene.py',
+        'TestUnpausingInAnEvent.test_a_switch_a_kept_release_asks_for_is_not_made',
+    ): (1, AN_OVERRIDE_HANDING_ON),
 }
 
 # Every file outside Bitmappy that calls input handlers by hand, with how many it uses today.
@@ -1010,19 +1037,11 @@ ALLOWED_HANDLER_CALLS_BY_FILE: dict[str, tuple[int, str]] = {
     # 30 to move; 2 are FocusedSpriteGame's own on_key_down_event (its parent's, then the base
     # scene's): a game scene's own dispatch, which stays when the 30 move
     'tests/scenes/builtin_scenes/test_pause_screen.py': (32, TO_MOVE),
-    # All 3 are a game scene's own handler handing its event on to what it overrides (two to the
-    # base class, one to the bound handler it wraps), in tests already driven through the engine's
-    # frame: a scene's own dispatch, which stays. They wait for the owner's reason for it
-    'tests/scenes/test_one_event_one_scene.py': (3, TO_MOVE),
+    # The joystick calls moved (2026-12-18); the 2 left are test_a_dialogs_own_mouse_release_is_kept
+    # reading on_mouse_button_up_event off two classes, never calling it: the scan counts a
+    # fixed-name attribute read whether or not it is called
+    'tests/scenes/test_builtin_scene.py': (2, TO_MOVE),
     'tests/scenes/test_scene.py': (70, TO_MOVE),
-    # Moved (2026-12-18); the 1 left is RecordingScene's own on_key_down_event handing the event
-    # on to the base scene: a game scene's own dispatch, which stays. It waits for the owner's
-    # reason for a scene's override handing on to its base class
-    'tests/scenes/test_scene_events.py': (1, TO_MOVE),
-    # Moved (2026-12-18); the 1 left is FirstReleaseTakingStage's own on_key_up_event handing the
-    # base scene the releases it does not take: a game scene's own dispatch, which stays. It waits
-    # for the owner's reason for a scene's override handing on to its base class
-    'tests/scenes/test_scene_focus.py': (1, TO_MOVE),
     'tests/sprites/test_sprite_core.py': (53, TO_MOVE),
     'tests/stand_in_harness_games.py': (4, TO_MOVE),
     'tests/test_record_bundled_demos.py': (1, TO_MOVE),
