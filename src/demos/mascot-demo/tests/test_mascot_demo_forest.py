@@ -18,7 +18,6 @@ import pytest
 
 import mascot_demo
 from glitchygames.display_mode import set_display_mode
-from glitchygames.events import KeyEvent
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.world import position_world_sprites
 from mascot_demo import forest
@@ -32,6 +31,7 @@ from mascot_demo.forest import (
     ForestPieceSprite,
     UnknownForestPieceError,
 )
+from tests.running_game_support import GameStart, running_game_from
 
 if TYPE_CHECKING:
     from glitchygames.sprites import AnimatedSprite
@@ -68,16 +68,6 @@ def hold(*scancodes: int) -> None:
             mouse_focused=True,
         )
     )
-
-
-def tab_down() -> KeyEvent:
-    """Return a key down event for Tab.
-
-    Returns:
-        The event.
-
-    """
-    return KeyEvent(pygame.KEYDOWN, key=0, mod=0, unicode='', scancode=pygame.KSCAN_TAB)
 
 
 def scene_on(size: tuple[int, int]) -> mascot_demo.Game:
@@ -194,10 +184,15 @@ def owl_feet_y(scene: mascot_demo.Game) -> float:
     return scene.active_owl.rect.centery + FIGURE_NATIVE_SIZE * scene.owl_scale / 2
 
 
-def place_owl_feet(scene: mascot_demo.Game, *, center_x: float, feet_y: float) -> None:
-    """Put the owl with its feet at a point, through the demo's own position, and run a frame."""
+def put_owl_feet(scene: mascot_demo.Game, *, center_x: float, feet_y: float) -> None:
+    """Put the owl with its feet at a point, through the demo's own position (no frame run)."""
     scene.position_x = center_x
     scene.position_y = feet_y - FIGURE_NATIVE_SIZE * scene.owl_scale / 2
+
+
+def place_owl_feet(scene: mascot_demo.Game, *, center_x: float, feet_y: float) -> None:
+    """Put the owl with its feet at a point (``put_owl_feet``), and run a frame."""
+    put_owl_feet(scene, center_x=center_x, feet_y=feet_y)
     frame(scene)
 
 
@@ -337,24 +332,37 @@ def test_the_owl_never_leaves_the_screen_in_the_forest(small_scene: mascot_demo.
     assert 'near_trunk' in passed_behind
 
 
-def test_tab_keeps_the_owl_in_the_forest_and_in_place(scene: mascot_demo.Game) -> None:
-    """The owl Tab brings stands on the same feet line, on the same layer, among the pieces."""
-    (trunk,) = pieces_named(scene, 'near_trunk')
-    place_owl_feet(
-        scene,
-        center_x=trunk.world_x + trunk.rect.width / 2,
-        feet_y=trunk.base_world_y - DEPTH_TEST_NATIVE_OFFSET * scene.owl_scale,
-    )
-    feet_before = owl_feet_y(scene)
-    layer_before = layer_of(scene, scene.active_owl)
-    assert layer_before < layer_of(scene, trunk)
+@pytest.mark.draws_frames
+def test_tab_keeps_the_owl_in_the_forest_and_in_place() -> None:
+    """The owl Tab brings stands on the same feet line, on the same layer, among the pieces.
 
-    scene.on_key_down_event(tab_down())
+    Tab's release changes nothing.
+    """
+    width, height = DEMO_DISPLAY_SIZE
+    start = GameStart(extra_arguments=('--resolution', f'{width}x{height}'))
+    with running_game_from(scene_class=mascot_demo.Game, start=start) as (game, scene):
+        # The window asked for, checked: the test is about the default window's layout
+        assert (scene.screen_width, scene.screen_height) == DEMO_DISPLAY_SIZE
+        (trunk,) = pieces_named(scene, 'near_trunk')
+        put_owl_feet(
+            scene,
+            center_x=trunk.world_x + trunk.rect.width / 2,
+            feet_y=trunk.base_world_y - DEPTH_TEST_NATIVE_OFFSET * scene.owl_scale,
+        )
+        game.run_frame_taking(FRAME_SECONDS)
+        feet_before = owl_feet_y(scene)
+        layer_before = layer_of(scene, scene.active_owl)
+        assert layer_before < layer_of(scene, trunk)
 
-    assert owl_feet_y(scene) == feet_before
-    assert layer_of(scene, scene.active_owl) == layer_before
-    frame(scene)
-    assert layer_of(scene, scene.active_owl) == layer_before
+        game.key_down(pygame.K_TAB)
+
+        assert scene.active_owl.name == 'Grimwire'
+        assert owl_feet_y(scene) == feet_before
+        assert layer_of(scene, scene.active_owl) == layer_before
+        game.key_up(pygame.K_TAB)
+        assert scene.active_owl.name == 'Grimwire'
+        game.run_frame_taking(FRAME_SECONDS)
+        assert layer_of(scene, scene.active_owl) == layer_before
 
 
 def test_the_text_is_drawn_over_the_forest(scene: mascot_demo.Game) -> None:

@@ -1049,12 +1049,6 @@ ALLOWED_HANDLER_CALLS: dict[tuple[str, str], tuple[int, str]] = {
 
 # file (from the repository root) -> (its handler uses, why it calls the handler itself)
 ALLOWED_HANDLER_CALLS_BY_FILE: dict[str, tuple[int, str]] = {
-    'src/demos/mascot-demo/tests/test_mascot_demo.py': (23, TO_MOVE),
-    'src/demos/mascot-demo/tests/test_mascot_demo_firefly.py': (4, TO_MOVE),
-    'src/demos/mascot-demo/tests/test_mascot_demo_floor_light.py': (2, TO_MOVE),
-    'src/demos/mascot-demo/tests/test_mascot_demo_forest.py': (1, TO_MOVE),
-    'src/demos/mascot-demo/tests/test_mascot_demo_lamps.py': (4, TO_MOVE),
-    'src/demos/mascot-demo/tests/test_mascot_demo_lighting_modes.py': (14, TO_MOVE),
     'tests/debug/test_manager_overlay.py': (9, TO_MOVE),
     'tests/engine/test_engine_event_system.py': (6, TO_MOVE),
     'tests/events/test_controller_events.py': (57, TO_MOVE),
