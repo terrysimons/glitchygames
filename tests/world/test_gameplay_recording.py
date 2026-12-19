@@ -1257,6 +1257,7 @@ class TestRecordingEdgeCases:
 
         The test harness's pygame, or a second engine's in one process.
         """
+        caplog.set_level('WARNING', logger='game.engine')
         monkeypatch.setenv('SDL_NO_SIGNAL_HANDLERS', '1')
         mocker.patch.object(game_engine_module.pygame, 'get_init', return_value=True)
         with constructed_engine():
@@ -1278,6 +1279,7 @@ class TestRecordingEdgeCases:
         engine warns and sets the hint for later inits. pygame was not restarted, so a second
         engine must warn too. Once pygame is stopped, an engine finds nothing to warn about.
         """
+        caplog.set_level('WARNING', logger='game.engine')
         monkeypatch.delenv('SDL_NO_SIGNAL_HANDLERS', raising=False)
         pygame_running = mocker.patch.object(
             game_engine_module.pygame, 'get_init', return_value=True
@@ -1318,6 +1320,7 @@ class TestRecordingEdgeCases:
 
     def test_pygame_not_yet_initialized_is_not_warned_about(self, mocker, caplog):
         """The engine initializes pygame itself: SDL then installs no signal handlers."""
+        caplog.set_level('WARNING', logger='game.engine')
         mocker.patch.object(game_engine_module.pygame, 'get_init', return_value=False)
         with constructed_engine():
             pass

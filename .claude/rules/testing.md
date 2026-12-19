@@ -84,8 +84,12 @@ call in every test built a record nobody read (about a fifth of a frame-heavy te
 failing test's captured logs show WARNING and above. For more, ask for it on one run:
 `uv run pytest -n 0 --log-cli-level=DEBUG path::test`, or `PYTEST_LOG_CLI_LEVEL=DEBUG nox -s test`.
 A test about a record below WARNING captures at its own level with
-`caplog.at_level(logging.DEBUG, logger=...)` and checks each record's level, so it holds at any
-run level (`tests/test_ci_config.py` checks the default).
+`caplog.at_level(logging.DEBUG, logger=...)` (or `caplog.set_level` for the whole test) and checks
+each record's level, so it holds at any run level (`tests/test_ci_config.py` checks the default).
+A test asserting a message absent (`not in caplog.text`, `caplog.records == []`) must name its
+level that way even for a WARNING message: below the run's level no record is made and the check
+passes whatever happens. `tests/test_caplog_level_source_guard.py` fails one that doesn't; it
+cannot tell whether the level named is low enough for the message, so name the message's own.
 
 ## Seeded tests take their seeds from the helper
 
