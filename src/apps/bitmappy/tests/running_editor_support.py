@@ -449,13 +449,6 @@ class DeviceDrivenEditor(RunningEditor):
         """The running engine (the harness's)."""
         return required(self.manager.game_engine, what="the running editor's engine")
 
-    def controller_press(self, *, instance_id: int, button: int) -> None:
-        """Press and release a controller-layer button in one frame."""
-        self.run_frame(
-            controller_button(instance_id=instance_id, button=button, pressed=True),
-            controller_button(instance_id=instance_id, button=button, pressed=False),
-        )
-
     def controller_axis(self, *, instance_id: int, axis: int, value: int) -> None:
         """Move a controller-layer axis (int scale; triggers 0..32767), then run a frame."""
         self.run_frame(
@@ -514,20 +507,6 @@ class DeviceDrivenEditor(RunningEditor):
         )
         self.posted_input.plug_in(descriptor=descriptor)
         self.plug_in(device_index=descriptor.device_index)
-
-
-def controller_button(*, instance_id: int, button: int, pressed: bool) -> pygame.event.Event:
-    """Return a controller-layer button press or release, as SDL reports one.
-
-    Returns:
-        The CONTROLLERBUTTONDOWN (pressed) or CONTROLLERBUTTONUP event.
-
-    """
-    return pygame.event.Event(
-        pygame.CONTROLLERBUTTONDOWN if pressed else pygame.CONTROLLERBUTTONUP,
-        instance_id=instance_id,
-        button=button,
-    )
 
 
 @contextlib.contextmanager
