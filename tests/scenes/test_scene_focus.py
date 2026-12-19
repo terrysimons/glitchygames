@@ -5,6 +5,7 @@ on_key_down_event, _handle_focused_sprite_events, and _handle_scene_key_events.
 """
 
 import gc
+import logging
 import weakref
 
 import pygame
@@ -41,6 +42,41 @@ class FocusSprite(pygame.sprite.DirtySprite):
         """Count the focus loss."""
         self.focus_lost_count += 1
 
+    def update_nested_sprites(self):
+        """Do nothing: a running scene's update calls it on every sprite, and this has none."""
+
+
+class FocusGivingSprite(Sprite):
+    """A real sprite whose press gives another sprite the focus, as a button opening a box does.
+
+    It gives it in its generic press handler, the first the mouse manager calls; ``gives_focus_to``
+    set to None, its press gives nothing.
+    """
+
+    def __init__(self, *, gives_focus_to: FocusSprite, groups):
+        """Make a 20x20 sprite centered on (200, 200) on the stage."""
+        super().__init__(190, 190, 20, 20, name='Focus giver', groups=groups)
+        self.gives_focus_to: FocusSprite | None = gives_focus_to
+
+    def on_mouse_button_down_event(self, event):
+        """Give the other sprite the focus."""
+        if self.gives_focus_to is not None:
+            self.gives_focus_to.is_active = True
+
+
+class NotchTakingStage(WidgetStage):
+    """The widget stage, taking a wheel notch's press as a click, as a game that scrolls does.
+
+    The mouse manager hands the notch's press to the scene's generic handler and then to its
+    scroll handler; the plain stage has no scroll handler of its own.
+    """
+
+    def on_mouse_scroll_up_event(self, event):
+        """Take the notch up: this stage scrolls nothing."""
+
+    def on_mouse_scroll_down_event(self, event):
+        """Take the notch down: this stage scrolls nothing."""
+
 
 class ActiveSpriteWithoutKeyHandler(pygame.sprite.DirtySprite):
     """A real, active sprite with no on_key_down_event and nothing focusable."""
@@ -63,18 +99,6 @@ def _key_down(key: int) -> events.KeyEvent:
     """
     return events.KeyEvent(
         pygame.KEYDOWN, key=key, scancode=qwerty_scancode(key=key), mod=pygame.KMOD_NONE
-    )
-
-
-def _key_up(key: int) -> events.KeyEvent:
-    """Return a real KEYUP event for the key, with its US QWERTY scancode.
-
-    Returns:
-        events.HashableEvent: The event.
-
-    """
-    return events.KeyEvent(
-        pygame.KEYUP, key=key, scancode=qwerty_scancode(key=key), mod=pygame.KMOD_NONE
     )
 
 
@@ -130,20 +154,23 @@ class TestHandleFocusManagement:
         assert focused_sprite.is_active is True
         assert focused_sprite.focus_lost_count == 0
 
+    @pytest.mark.draws_frames
     @pytest.mark.parametrize('button', [1, 2, 3, 4, 5])
-    def test_a_press_of_any_button_takes_the_focus(self, button):
+    def test_a_press_of_any_button_takes_the_focus(self, button, mocker):
         """The wheel's two directions (4 and 5) arrive as presses too."""
-        scene = Scene()
-        focused_sprite = FocusSprite(is_active=True)
-        scene.all_sprites.add(focused_sprite)
+        with running_widgets(scene_class=NotchTakingStage) as stage:
+            focused_sprite = FocusSprite(is_active=True)
+            stage.scene.all_sprites.add(focused_sprite)
+            stage.run_frame()
+            press = mocker.spy(stage.scene, 'on_mouse_button_down_event')
 
-        scene.on_mouse_button_down_event(
-            events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(200, 200), button=button)
-        )
+            stage.mouse_down((200, 200), button=button)
 
-        assert focused_sprite.is_active is False
-        assert focused_sprite.focus_lost_count == 1
+            assert press.call_count == 1
+            assert focused_sprite.is_active is False
+            assert focused_sprite.focus_lost_count == 1
 
+    @pytest.mark.draws_frames
     def test_a_sprite_focused_by_the_press_keeps_the_focus(self):
         """One press ends the focus once: what its first handler focuses stays focused.
 
@@ -151,22 +178,19 @@ class TestHandleFocusManagement:
         the same event. A press on a button that gives a box elsewhere the focus would otherwise
         lose it again in the second.
         """
-        scene = Scene()
-        box = FocusSprite()
-        scene.all_sprites.add(box)
-        press = events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(200, 200), button=1)
+        with running_widgets() as stage:
+            box = FocusSprite()
+            stage.scene.all_sprites.add(box)
+            giver = stage.place(FocusGivingSprite(gives_focus_to=box, groups=stage.groups))
 
-        scene.on_mouse_button_down_event(press)
-        box.is_active = True
-        scene.on_left_mouse_button_down_event(press)
+            stage.click((200, 200))
 
-        assert box.is_active is True
+            assert box.is_active is True
 
-        scene.on_mouse_button_down_event(
-            events.MouseButtonEvent(pygame.MOUSEBUTTONDOWN, pos=(200, 200), button=1)
-        )
+            giver.gives_focus_to = None
+            stage.mouse_down((200, 200))
 
-        assert box.is_active is False
+            assert box.is_active is False
 
     def test_handles_no_focused_sprites_gracefully(self):
         """Test that focus management works when no sprites are currently focused."""
@@ -228,67 +252,69 @@ class TestHandleQuitKeyPress:
 class TestOnKeyDownEvent:
     """Test Scene.on_key_down_event() behavior."""
 
+    @pytest.mark.draws_frames
     def test_focused_sprite_handles_event_first(self):
         """Test that focused sprites handle key events before scene-level handling."""
-        scene = Scene()
+        with running_widgets() as stage:
+            focused_sprite = FocusSprite(is_active=True)
+            stage.scene.all_sprites.add(focused_sprite)
+            stage.run_frame()
 
-        focused_sprite = FocusSprite(is_active=True)
-        scene.all_sprites.add(focused_sprite)
+            stage.key_down(pygame.K_q)
 
-        event = _key_down(pygame.K_q)
+            # The focused sprite should handle it
+            assert [event.key for event in focused_sprite.key_down_events] == [pygame.K_q]
 
-        scene.on_key_down_event(event)
-
-        # The focused sprite should handle it
-        assert focused_sprite.key_down_events == [event]
-
+    @pytest.mark.draws_frames
     def test_q_quits_once_on_its_release_and_its_press_claims_nothing(self, caplog):
         """Q's press neither quits nor says it does; its release posts one QUIT (BUGS.md #203).
 
         The press used to log "Quit requested" and set the scene's quit_requested, which
         nothing read: the quit comes from the release (Scene.on_key_up_event).
         """
-        scene = Scene()
-        _take_quit_events()
-        caplog.set_level('INFO')
+        with running_widgets() as stage:
+            scene = stage.scene
+            _take_quit_events()
+            # Set once the game has started: the run's --log-level sets the engine's loggers
+            caplog.set_level(logging.INFO, logger='game.scenes')
 
-        # As SceneManager routes a key-down: the press is recorded, then handled
-        scene.record_key_press(key=pygame.K_q)
-        scene.on_key_down_event(_key_down(pygame.K_q))
+            stage.key_down(pygame.K_q)
 
-        assert _take_quit_events() == []
-        assert 'Quit requested' not in caplog.text
-        assert not hasattr(scene, 'quit_requested')
+            assert _take_quit_events() == []
+            assert 'Quit requested' not in caplog.text
+            assert not hasattr(scene, 'quit_requested')
 
-        scene.on_key_up_event(_key_up(pygame.K_q))
+            stage.key_up(pygame.K_q)
 
-        assert len(_take_quit_events()) == 1
-        assert 'Quit requested' in caplog.text
+            assert len(_take_quit_events()) == 1
+            assert 'Quit requested' in caplog.text
 
-    def test_non_q_key_does_not_quit(self):
+    @pytest.mark.draws_frames
+    def test_non_q_key_does_not_quit(self, mocker):
         """A key other than Q or ESC neither quits on its press nor on its release."""
-        scene = Scene()
-        _take_quit_events()
+        with running_widgets() as stage:
+            _take_quit_events()
+            release = mocker.spy(stage.scene, 'on_key_up_event')
 
-        scene.record_key_press(key=pygame.K_a)
-        scene.on_key_down_event(_key_down(pygame.K_a))
-        scene.on_key_up_event(_key_up(pygame.K_a))
+            stage.key_down(pygame.K_a)
+            assert _take_quit_events() == []
+            stage.key_up(pygame.K_a)
 
-        assert _take_quit_events() == []
+            assert release.call_count == 1
+            assert _take_quit_events() == []
 
+    @pytest.mark.draws_frames
     def test_focused_sprite_stops_event_propagation(self):
         """Test that focused sprite handling stops further key event propagation."""
-        scene = Scene()
+        with running_widgets() as stage:
+            focused_sprite = FocusSprite(is_active=True)
+            stage.scene.all_sprites.add(focused_sprite)
+            stage.run_frame()
 
-        focused_sprite = FocusSprite(is_active=True)
-        scene.all_sprites.add(focused_sprite)
+            # The focused sprite takes Q instead of the scene
+            stage.key_down(pygame.K_q)
 
-        # The focused sprite takes Q instead of the scene
-        event = _key_down(pygame.K_q)
-
-        scene.on_key_down_event(event)
-
-        assert focused_sprite.key_down_events == [event]
+            assert [event.key for event in focused_sprite.key_down_events] == [pygame.K_q]
 
 
 class TestHandleFocusedSpriteEvents:

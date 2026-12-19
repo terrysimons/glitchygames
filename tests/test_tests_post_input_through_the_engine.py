@@ -1010,16 +1010,20 @@ ALLOWED_HANDLER_CALLS_BY_FILE: dict[str, tuple[int, str]] = {
     # 30 to move; 2 are FocusedSpriteGame's own on_key_down_event (its parent's, then the base
     # scene's): a game scene's own dispatch, which stays when the 30 move
     'tests/scenes/builtin_scenes/test_pause_screen.py': (32, TO_MOVE),
-    'tests/scenes/test_builtin_scene.py': (4, TO_MOVE),
+    # All 3 are a game scene's own handler handing its event on to what it overrides (two to the
+    # base class, one to the bound handler it wraps), in tests already driven through the engine's
+    # frame: a scene's own dispatch, which stays. They wait for the owner's reason for it
     'tests/scenes/test_one_event_one_scene.py': (3, TO_MOVE),
     'tests/scenes/test_scene.py': (70, TO_MOVE),
-    'tests/scenes/test_scene_events.py': (9, TO_MOVE),
-    # 10 to move; 1 is FirstReleaseTakingStage's own on_key_up_event handing the base scene the
-    # releases it does not take: a game scene's own dispatch, which stays when the 10 move
-    'tests/scenes/test_scene_focus.py': (11, TO_MOVE),
-    'tests/scenes/test_scene_mouse_events.py': (64, TO_MOVE),
+    # Moved (2026-12-18); the 1 left is RecordingScene's own on_key_down_event handing the event
+    # on to the base scene: a game scene's own dispatch, which stays. It waits for the owner's
+    # reason for a scene's override handing on to its base class
+    'tests/scenes/test_scene_events.py': (1, TO_MOVE),
+    # Moved (2026-12-18); the 1 left is FirstReleaseTakingStage's own on_key_up_event handing the
+    # base scene the releases it does not take: a game scene's own dispatch, which stays. It waits
+    # for the owner's reason for a scene's override handing on to its base class
+    'tests/scenes/test_scene_focus.py': (1, TO_MOVE),
     'tests/sprites/test_sprite_core.py': (53, TO_MOVE),
-    'tests/sprites/test_sprite_events.py': (6, TO_MOVE),
     'tests/stand_in_harness_games.py': (4, TO_MOVE),
     'tests/test_record_bundled_demos.py': (1, TO_MOVE),
     'tests/world/test_transition_input.py': (7, TO_MOVE),

@@ -11,6 +11,8 @@ Real scenes and the real SceneManager handle real events; QUIT posts go to pygam
 event queue and are read back from it.
 """
 
+from typing import TYPE_CHECKING
+
 import pygame
 import pytest
 
@@ -22,7 +24,10 @@ from glitchygames.replay.tools.golden_traces import (
     command_line,
 )
 from glitchygames.scenes import Scene, SceneManager
-from glitchygames.testing.keys import qwerty_scancode
+from tests.ui.running_widgets_support import WidgetStage, running_widgets
+
+if TYPE_CHECKING:
+    from pytest_mock import MockType
 
 
 class RecordingScene(Scene):
@@ -46,30 +51,6 @@ class RecordingScene(Scene):
         """Record the FPS event, then let the base scene store its FPS."""
         self.handled_events.append(('fps', event))
         super().on_fps_event(event)
-
-
-def _key_down(key: int) -> events.KeyEvent:
-    """Return a real KEYDOWN event for the key, with its US QWERTY scancode.
-
-    Returns:
-        events.HashableEvent: The event.
-
-    """
-    return events.KeyEvent(
-        pygame.KEYDOWN, key=key, scancode=qwerty_scancode(key=key), mod=pygame.KMOD_NONE
-    )
-
-
-def _key_up(key: int) -> events.KeyEvent:
-    """Return a real KEYUP event for the key, with its US QWERTY scancode.
-
-    Returns:
-        events.HashableEvent: The event.
-
-    """
-    return events.KeyEvent(
-        pygame.KEYUP, key=key, scancode=qwerty_scancode(key=key), mod=pygame.KMOD_NONE
-    )
 
 
 def _take_quit_events() -> list[pygame.event.Event]:
@@ -106,33 +87,6 @@ class TestSceneEvents:
 
         assert scene.fps == pytest.approx(59.5)
 
-    def test_scene_event_processing(self):
-        """Q down then up, routed by the manager, quits: QUIT reaches the real queue."""
-        manager = self.scene_manager
-        scene = Scene()
-        manager.switch_to_scene(scene)
-
-        manager.on_key_down_event(_key_down(pygame.K_q))
-        assert _take_quit_events() == []  # the quit waits for the release
-
-        manager.on_key_up_event(_key_up(pygame.K_q))
-
-        assert len(_take_quit_events()) == 1
-
-    def test_scene_event_routing(self):
-        """The manager routes events it does not handle itself to the active scene."""
-        manager = self.scene_manager
-        scene1 = RecordingScene()
-        manager.switch_to_scene(scene1)
-        assert manager.active_scene == scene1
-        motion = events.MouseMotionEvent(
-            pygame.MOUSEMOTION, pos=(10, 20), rel=(1, 2), buttons=(0, 0, 0)
-        )
-
-        manager.on_mouse_motion_event(motion)
-
-        assert scene1.handled_events == [('mouse_motion', motion)]
-
     def test_scene_event_handling_with_manager(self):
         """The manager forwards FPS events to the active scene, which stores the FPS."""
         manager = self.scene_manager
@@ -145,55 +99,6 @@ class TestSceneEvents:
 
         assert scene.handled_events == [('fps', fps_event)]
         assert scene.fps == pytest.approx(30.0)
-
-    def test_scene_event_handling_multiple_scenes(self):
-        """Only the active scene receives events: a scene not switched to hears nothing."""
-        manager = self.scene_manager
-        scene1 = RecordingScene()
-        idle_scene = RecordingScene()
-        manager.switch_to_scene(scene1)
-        assert manager.active_scene == scene1
-
-        manager.on_key_down_event(_key_down(pygame.K_a))
-
-        assert [kind for kind, _ in scene1.handled_events] == ['key_down']
-        assert idle_scene.handled_events == []
-
-    def test_scene_event_handling_scene_transition(self):
-        """After a switch, events go to the new scene and no longer to the old one."""
-        manager = self.scene_manager
-        scene1 = RecordingScene()
-        scene2 = RecordingScene()
-        manager.switch_to_scene(scene1)
-        manager.on_key_down_event(_key_down(pygame.K_a))
-        assert manager.active_scene == scene1
-
-        manager.switch_to_scene(scene2)
-        manager.on_key_down_event(_key_down(pygame.K_b))
-
-        assert manager.active_scene == scene2
-        assert [event.key for _, event in scene1.handled_events] == [pygame.K_a]
-        assert [event.key for _, event in scene2.handled_events] == [pygame.K_b]
-
-    def test_scene_event_handling_with_custom_handlers(self):
-        """A scene's own on_*_event override receives the events the manager routes."""
-
-        class CustomScene(Scene):
-            def __init__(self):
-                super().__init__()
-                self.custom_events_handled = []
-
-            def on_mouse_wheel_event(self, event):
-                self.custom_events_handled.append(event)
-
-        manager = self.scene_manager
-        scene = CustomScene()
-        manager.switch_to_scene(scene)
-        wheel = events.MouseWheelEvent(pygame.MOUSEWHEEL, x=0, y=1, flipped=False)
-
-        manager.on_mouse_wheel_event(wheel)
-
-        assert scene.custom_events_handled == [wheel]
 
     def test_scene_event_handling_with_manager_integration(self):
         """A QUIT event sets the manager's quit_requested; the scene's handler only logs it."""
@@ -208,14 +113,6 @@ class TestSceneEvents:
         manager.on_quit_event(events.HashableEvent(pygame.QUIT))
 
         assert manager.quit_requested is True
-
-    def test_scene_event_handling_edge_cases(self):
-        """A key release whose press the scene never saw does not quit, even for Q."""
-        scene = Scene()
-
-        scene.on_key_up_event(_key_up(pygame.K_q))
-
-        assert _take_quit_events() == []
 
     @pytest.mark.expected_log(
         'ERROR', 'game.scenes', "Unregistered Event: GameEvent({'type': 32867, 'subtype': 12345})"
@@ -248,3 +145,116 @@ class TestSceneEvents:
 
         with pytest.raises(AttributeError, match='no attribute'):
             _ = manager.not_an_event_handler
+
+
+class WheelTakingStage(WidgetStage):
+    """The widget stage with its own on_mouse_wheel_event, noting each turn it is handed."""
+
+    def setup(self) -> None:
+        """Start with no turn noted."""
+        super().setup()
+        self.custom_events_handled: list[events.HashableEvent] = []
+
+    def on_mouse_wheel_event(self, event):
+        """Note the turn."""
+        self.custom_events_handled.append(event)
+
+
+@pytest.mark.draws_frames
+class TestSceneEventsOnARunningGame:
+    """The scene manager hands a running game's input to its active scene, and to no other.
+
+    Each event is posted to the running stage and delivered by the engine's own frame
+    (tests/ui/running_widgets_support.py), as a player's is.
+    """
+
+    def test_scene_event_processing(self):
+        """Q down then up, routed by the manager, quits: QUIT reaches the real queue."""
+        with running_widgets() as stage:
+            _take_quit_events()
+
+            stage.key_down(pygame.K_q)
+            assert _take_quit_events() == []  # the quit waits for the release
+
+            stage.key_up(pygame.K_q)
+
+            assert len(_take_quit_events()) == 1
+
+    def test_scene_event_routing(self, mocker):
+        """The manager routes events it does not handle itself to the active scene."""
+        with running_widgets() as stage:
+            motion_handler = mocker.spy(stage.scene, 'on_mouse_motion_event')
+
+            stage.run_frame(
+                pygame.event.Event(pygame.MOUSEMOTION, pos=(10, 20), rel=(1, 2), buttons=(0, 0, 0))
+            )
+
+            assert [(event.pos, event.rel) for event in _handed(motion_handler)] == [
+                ((10, 20), (1, 2))
+            ]
+
+    def test_scene_event_handling_multiple_scenes(self, mocker):
+        """Only the active scene receives events: a scene not switched to hears nothing."""
+        with running_widgets() as stage:
+            idle_scene = RecordingScene()
+            key_handler = mocker.spy(stage.scene, 'on_key_down_event')
+
+            stage.key_down(pygame.K_a)
+
+            assert [event.key for event in _handed(key_handler)] == [pygame.K_a]
+            assert idle_scene.handled_events == []
+
+    def test_scene_event_handling_scene_transition(self, mocker):
+        """After a switch, events go to the new scene and no longer to the old one."""
+        with running_widgets() as stage:
+            scene1 = stage.scene
+            scene2 = WidgetStage()
+            scene1_keys = mocker.spy(scene1, 'on_key_down_event')
+            scene2_keys = mocker.spy(scene2, 'on_key_down_event')
+            stage.key_down(pygame.K_a)
+            assert stage.manager.active_scene is scene1
+
+            stage.manager.switch_to_scene(scene2)
+            stage.run_frame()
+            stage.key_down(pygame.K_b)
+
+            assert stage.manager.active_scene is scene2
+            assert [event.key for event in _handed(scene1_keys)] == [pygame.K_a]
+            assert [event.key for event in _handed(scene2_keys)] == [pygame.K_b]
+
+    def test_scene_event_handling_with_custom_handlers(self):
+        """A scene's own on_*_event override receives the events the manager routes."""
+        with running_widgets(scene_class=WheelTakingStage) as stage:
+            scene = stage.scene
+            assert isinstance(scene, WheelTakingStage)
+
+            # Where the pointer already is: a turn of the wheel carries no position
+            stage.turn_wheel(notches=1, at=stage.mouse_position)
+
+            assert [(event.x, event.y, event.flipped) for event in scene.custom_events_handled] == [
+                (0, 1, False)
+            ]
+
+    def test_scene_event_handling_edge_cases(self, mocker):
+        """A key release whose press the scene never saw does not quit, even for Q.
+
+        A lone release, posted with no press, as the old test handed it.
+        """
+        with running_widgets() as stage:
+            _take_quit_events()
+            release = mocker.spy(stage.scene, 'on_key_up_event')
+
+            stage.key_up(pygame.K_q)
+
+            assert release.call_count == 1
+            assert _take_quit_events() == []
+
+
+def _handed(spy: MockType) -> list[events.HashableEvent]:
+    """Return the event a spied handler was handed at each call, in order.
+
+    Returns:
+        The events.
+
+    """
+    return [call.args[0] for call in spy.call_args_list]
