@@ -16,8 +16,8 @@ import pytest
 import sound_board_demo
 from glitchygames.audio import Sound
 from glitchygames.display_mode import set_display_mode
-from glitchygames.events import KeyEvent
 from tests.demo_runs import engine_run_environment, run_demo_main
+from tests.running_game_support import running_game
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from pytest_mock import MockerFixture
 
     from glitchygames.audio.engine import AudioEngine
+    from tests.running_game_support import RunningGame
 
 DEMO_DISPLAY_SIZE = (800, 600)
 # The engine's default window
@@ -46,6 +47,8 @@ STEPS_PER_ROW = 8
 # Each row's eight notes and one C major chord are requested in setup()
 EXPECTED_SETUP_SOUNDS = len(EXPECTED_ROW_NAMES) * (STEPS_PER_ROW + 1)
 C_MAJOR_NOTE_NAMES = ('C4', 'D4', 'E4', 'F4', 'G4', 'A4', 'B4', 'C5')
+# The keys 1 to 8, whose US QWERTY places are the demo's STEP_SCANCODES
+STEP_KEYS = tuple(pygame.K_1 + offset for offset in range(STEPS_PER_ROW))
 
 
 @pytest.fixture
@@ -76,14 +79,19 @@ def scene() -> Generator[sound_board_demo.Game]:
     game.scene_manager.audio.stop_all(fade=0.005)
 
 
-def _key_down(scancode: int) -> KeyEvent:
-    """Return a key down event for a physical key.
+@pytest.fixture
+def running() -> Generator[tuple[RunningGame, sound_board_demo.Game]]:
+    """Run the demo in the engine's frame harness, set up as the engine sets it up.
 
-    Returns:
-        The event.
+    Its frames take no time, so a voice a press starts is still playing after the frame.
+
+    Yields:
+        The running game and the demo's scene.
 
     """
-    return KeyEvent(pygame.KEYDOWN, key=0, mod=0, unicode='', scancode=scancode)
+    with running_game(scene_class=sound_board_demo.Game) as (game, scene):
+        yield game, scene
+        scene.scene_manager.audio.stop_all(fade=0.005)
 
 
 def _audio(scene: sound_board_demo.Game) -> AudioEngine:
@@ -101,88 +109,103 @@ def test_the_rows_are_every_built_in_wave_and_noise(scene: sound_board_demo.Game
     assert tuple(row.name for row in scene.rows) == EXPECTED_ROW_NAMES
 
 
-def test_setup_requests_every_sound_so_gameplay_compiles_nothing(
-    scene: sound_board_demo.Game,
-) -> None:
+@pytest.mark.draws_frames
+def test_setup_requests_every_sound_so_gameplay_compiles_nothing(running) -> None:
     """Setup compiles every note and chord; playing all of them then compiles nothing more."""
+    game, scene = running
     audio = _audio(scene)
     after_setup = audio.diagnostics()
     assert after_setup.setup_compiles == EXPECTED_SETUP_SOUNDS
     assert after_setup.gameplay_compiles == 0
     assert all(record.during_setup for record in audio.accountant.compile_log)
 
-    for _row in scene.rows:
-        for step_key in sound_board_demo.STEP_SCANCODES:
-            scene.on_key_down_event(_key_down(step_key))
-        scene.on_key_down_event(_key_down(pygame.KSCAN_C))
-        scene.on_key_down_event(_key_down(pygame.KSCAN_DOWN))
+    for row_index in range(len(scene.rows)):
+        assert scene.selected_row_index == row_index
+        for step_key in STEP_KEYS:
+            game.press_key(step_key)
+        game.press_key(pygame.K_c)
+        game.press_key(pygame.K_DOWN)
 
+    assert scene.selected_row_index == 0
     assert audio.diagnostics().gameplay_compiles == 0
     assert audio.diagnostics().compiles == EXPECTED_SETUP_SOUNDS
 
 
-def test_a_number_key_plays_one_voice(scene: sound_board_demo.Game) -> None:
+@pytest.mark.draws_frames
+def test_a_number_key_plays_one_voice(running) -> None:
     """Key 1 plays the current row's first note: one voice is playing."""
-    scene.on_key_down_event(_key_down(pygame.KSCAN_1))
+    game, scene = running
+    game.press_key(pygame.K_1)
 
     assert _audio(scene).diagnostics().voices_playing == 1
 
 
-def test_the_chord_key_plays_one_chord_voice(scene: sound_board_demo.Game) -> None:
+@pytest.mark.draws_frames
+def test_the_chord_key_plays_one_chord_voice(running) -> None:
     """C plays the C major chord on the current row: it is one sound, so one voice."""
-    scene.on_key_down_event(_key_down(pygame.KSCAN_C))
+    game, scene = running
+    game.press_key(pygame.K_c)
 
     assert _audio(scene).diagnostics().voices_playing == 1
 
 
-def test_an_unbound_key_plays_nothing(scene: sound_board_demo.Game) -> None:
+@pytest.mark.draws_frames
+def test_an_unbound_key_plays_nothing(running, mocker: MockerFixture) -> None:
     """A key with no binding plays no voice."""
-    scene.on_key_down_event(_key_down(pygame.KSCAN_Z))
+    game, scene = running
+    pressed = mocker.spy(scene, 'on_key_down_event')
 
+    game.press_key(pygame.K_z)
+
+    assert pressed.call_count == 1
     assert _audio(scene).diagnostics().voices_playing == 0
 
 
-def test_down_and_up_pick_the_row_and_wrap(scene: sound_board_demo.Game) -> None:
+@pytest.mark.draws_frames
+def test_down_and_up_pick_the_row_and_wrap(running) -> None:
     """Down moves to the next row, Up to the previous; both wrap around the ends."""
+    game, scene = running
     assert scene.selected_row_index == 0
 
-    scene.on_key_down_event(_key_down(pygame.KSCAN_DOWN))
+    game.press_key(pygame.K_DOWN)
     assert scene.selected_row_index == 1
 
-    scene.on_key_down_event(_key_down(pygame.KSCAN_UP))
-    scene.on_key_down_event(_key_down(pygame.KSCAN_UP))
+    game.press_key(pygame.K_UP)
+    game.press_key(pygame.K_UP)
     assert scene.selected_row_index == len(EXPECTED_ROW_NAMES) - 1
 
-    scene.on_key_down_event(_key_down(pygame.KSCAN_DOWN))
+    game.press_key(pygame.K_DOWN)
     assert scene.selected_row_index == 0
 
 
-def test_the_label_key_cycles_names_hertz_and_steps(scene: sound_board_demo.Game) -> None:
+@pytest.mark.draws_frames
+def test_the_label_key_cycles_names_hertz_and_steps(running) -> None:
     """L cycles the labels: note names, then hertz, then scale steps, then back."""
+    game, scene = running
     assert [scene.step_label(step_index=index) for index in range(STEPS_PER_ROW)] == list(
         C_MAJOR_NOTE_NAMES
     )
 
-    scene.on_key_down_event(_key_down(pygame.KSCAN_L))
+    game.press_key(pygame.K_l)
     hertz_labels = [scene.step_label(step_index=index) for index in range(STEPS_PER_ROW)]
     assert hertz_labels[0] == '261.63 Hz'
     assert hertz_labels[5] == '440.00 Hz'
 
-    scene.on_key_down_event(_key_down(pygame.KSCAN_L))
+    game.press_key(pygame.K_l)
     assert [scene.step_label(step_index=index) for index in range(STEPS_PER_ROW)] == [
         str(number) for number in range(1, STEPS_PER_ROW + 1)
     ]
 
-    scene.on_key_down_event(_key_down(pygame.KSCAN_L))
+    game.press_key(pygame.K_l)
     assert scene.step_label(step_index=0) == 'C4'
 
 
-def test_the_label_mode_changes_only_the_label_not_the_pitch(
-    scene: sound_board_demo.Game,
-) -> None:
+@pytest.mark.draws_frames
+def test_the_label_mode_changes_only_the_label_not_the_pitch(running) -> None:
     """The same pitches play whatever the labels show: no new sound is compiled."""
-    scene.on_key_down_event(_key_down(pygame.KSCAN_L))
-    scene.on_key_down_event(_key_down(pygame.KSCAN_6))
+    game, scene = running
+    game.press_key(pygame.K_l)
+    game.press_key(pygame.K_6)
 
     audio = _audio(scene)
     assert audio.diagnostics().voices_playing == 1
@@ -209,8 +232,10 @@ def test_the_screen_shows_the_selected_row_and_is_not_black(scene: sound_board_d
     )
 
 
-def test_every_label_fits_inside_its_cell_and_the_screen(scene: sound_board_demo.Game) -> None:
+@pytest.mark.draws_frames
+def test_every_label_fits_inside_its_cell_and_the_screen(running) -> None:
     """In every label mode, every row's labels fit their cells."""
+    game, scene = running
     assert scene.screen is not None
     for _mode in sound_board_demo.LABEL_MODES:
         for row_index in range(len(scene.rows)):
@@ -222,7 +247,7 @@ def test_every_label_fits_inside_its_cell_and_the_screen(scene: sound_board_demo
                 )
                 assert cell.right <= DEFAULT_WINDOW_SIZE[0]
                 assert cell.bottom <= DEFAULT_WINDOW_SIZE[1]
-        scene.on_key_down_event(_key_down(pygame.KSCAN_L))
+        game.press_key(pygame.K_l)
 
 
 def test_args_adds_the_version_flag() -> None:
