@@ -706,9 +706,7 @@ def test_the_seat_texts_are_rendered_once(scene, mocker):
 @pytest.mark.draws_frames
 def test_releasing_escape_never_quits_but_q_does(mocker):
     """Escape is the keyboard's Back (held to leave a seat): its release must not quit; Q quits."""
-    with running_game(scene_class=DrawingFireScene, frame_seconds=1 / 60) as game:
-        scene = game.scene
-        assert isinstance(scene, DrawingFireScene)
+    with running_game(scene_class=DrawingFireScene, frame_seconds=1 / 60) as (game, scene):
         released = mocker.spy(scene, 'on_key_up_event')
         game.key_down(pygame.K_ESCAPE)
         assert pygame.K_ESCAPE in scene._keys_pressed_in_scene

@@ -28,9 +28,12 @@ from glitchygames.recording import post_input_event
 from glitchygames.replay.tools.golden_traces import golden_game
 from glitchygames.replay.tools.scripted_sessions import PostedPolledInput, polled_input_follows
 from glitchygames.testing.keys import qwerty_scancode
+from tests.input.stand_in_devices import STAND_IN_PAD
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
+
+    from pytest_mock import MockerFixture
 
     from glitchygames.input.devices import DeviceDescriptor
     from glitchygames.scenes import Scene
@@ -155,9 +158,20 @@ def joystick_button(*, instance_id: int, button: int, pressed: bool) -> pygame.e
 
 
 def pad_button(
-    *, input_mode: InputMode, instance_id: int, button: int, pressed: bool
+    *,
+    input_mode: InputMode,
+    button: int,
+    pressed: bool,
+    instance_id: int = STAND_IN_PAD.instance_id,
 ) -> pygame.event.Event:
     """Return a pad's button press or release on the layer an input mode dispatches.
+
+    Args:
+        input_mode: The run's ``--input-mode``.
+        button: The button (a ``CONTROLLER_BUTTON_*`` on the controller layer, the raw number on
+            the joystick layer).
+        pressed: True for the press, False for the release.
+        instance_id: The pad's instance id (the usual stand-in pad's by default).
 
     Returns:
         The controller-layer event in controller mode, else the joystick-layer one (a mapped
@@ -415,7 +429,7 @@ class RunningGame:
             self.run_frame()
 
 
-def look_after_each_logic(*, scene: Scene, mocker, look: Callable[[], None]) -> None:
+def look_after_each_logic(*, scene: Scene, mocker: MockerFixture, look: Callable[[], None]) -> None:
     """Call ``look`` after each frame's logic (the scene's dt_tick), before its input and render.
 
     A frame runs the scene's logic, then delivers the input, then renders: a test of what the
@@ -438,14 +452,14 @@ def look_after_each_logic(*, scene: Scene, mocker, look: Callable[[], None]) -> 
 
 
 @contextlib.contextmanager
-def running_game(
+def running_game[SceneT: Scene](
     *,
-    scene_class: type[Scene],
+    scene_class: type[SceneT],
     random_seed: int = 1,
     input_mode: InputMode = InputMode.JOYSTICK,
     stand_in_devices: Sequence[DeviceDescriptor] = (),
     frame_seconds: float = 0.0,
-) -> Generator[RunningGame]:
+) -> Generator[tuple[RunningGame, SceneT]]:
     """Run a game's scene in the engine's frame harness, its snapshots following the posted input.
 
     The game starts as ``golden_game`` starts it (temporary saves, the seed, the input mode and
@@ -462,7 +476,10 @@ def running_game(
             in which no game time passes).
 
     Yields:
-        The running game.
+        The running game and its scene, an instance of ``scene_class``.
+
+    Raises:
+        TypeError: The active scene the game started on is not a ``scene_class``.
 
     """
     posted_input = PostedPolledInput(descriptors=stand_in_devices)
@@ -476,4 +493,8 @@ def running_game(
         polled_input_follows(posted_input),
     ):
         manager.dt = frame_seconds
-        yield RunningGame(manager, posted_input=posted_input)
+        game = RunningGame(manager, posted_input=posted_input)
+        if not isinstance(game.scene, scene_class):
+            message = f'the game started on {game.scene!r}, not a {scene_class.__name__}'
+            raise TypeError(message)
+        yield game, game.scene

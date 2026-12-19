@@ -5,7 +5,6 @@ Each test runs on the classic edition (BraveAdventurerScene) and the Papyrus Edi
 hitboxes, world space, input, saves, the HUD, each game's main() and its level manager.
 """
 
-import contextlib
 import itertools
 import math
 import os
@@ -43,7 +42,6 @@ from brave_adventurer_core.constants import (
 )
 from brave_adventurer_core.fonts import game_font
 from brave_adventurer_core.levels import LEVEL_1, ScreenData
-from brave_adventurer_core.scene import BraveAdventurerSceneBase
 from brave_adventurer_core.terrain import GroundSegment, StoneWall
 from brave_adventurer_papyrus import game as papyrus_game
 from brave_adventurer_papyrus.constants import PAPYRUS_PLAYER_HEIGHT
@@ -86,7 +84,9 @@ from tests.running_game_support import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    import contextlib
+
+    from brave_adventurer_core.scene import BraveAdventurerSceneBase
 
 FRAME_SECONDS = 1 / 60
 # Frames a screen runs before a test reads its pixels
@@ -526,36 +526,20 @@ class TestOneDeathPerHit:
         scene._respawn_player.assert_called_once()
 
 
-@contextlib.contextmanager
 def _running_adventurer(
     scene_class: type[BraveAdventurerSceneBase], *, input_mode: InputMode = InputMode.JOYSTICK
-) -> Generator[tuple[RunningGame, BraveAdventurerSceneBase]]:
+) -> contextlib.AbstractContextManager[tuple[RunningGame, BraveAdventurerSceneBase]]:
     """Run an edition's game in the engine's frame harness (1/60 frames), a stand-in pad in.
 
-    Yields:
-        The running game and its scene.
+    Returns:
+        The running game and its scene, for the context's length (``running_game``).
 
     """
-    with running_game(
+    return running_game(
         scene_class=scene_class,
         input_mode=input_mode,
         stand_in_devices=(STAND_IN_PAD,),
         frame_seconds=FRAME_SECONDS,
-    ) as game:
-        scene = game.scene
-        assert isinstance(scene, BraveAdventurerSceneBase)
-        yield game, scene
-
-
-def _pad_button(*, input_mode: InputMode, button: int, pressed: bool) -> pygame.event.Event:
-    """Return the stand-in pad's button press or release on the input mode's layer.
-
-    Returns:
-        The event.
-
-    """
-    return pad_button(
-        input_mode=input_mode, instance_id=STAND_IN_PAD.instance_id, button=button, pressed=pressed
     )
 
 
@@ -1164,7 +1148,7 @@ class TestJumpInput:
             game.key_down(pygame.K_SPACE)
         else:
             input_mode = TestJumpInput.INPUT_MODES[source]
-            game.run_frame(_pad_button(input_mode=input_mode, button=button, pressed=True))
+            game.run_frame(pad_button(input_mode=input_mode, button=button, pressed=True))
 
     @pytest.fixture(params=['keyboard', 'controller', 'joystick'])
     def jump_source(self, request):
@@ -1275,14 +1259,14 @@ class TestButtonsAndAxesHoldMovement:
             player = scene.player
             start_x = player.world_x
             game.run_frame(
-                _pad_button(input_mode=InputMode.JOYSTICK, button=dpad_right, pressed=True)
+                pad_button(input_mode=InputMode.JOYSTICK, button=dpad_right, pressed=True)
             )
             game.settle(frames=10)
             assert scene.actions.is_held('move_right')
             assert player.world_x > start_x
 
             game.run_frame(
-                _pad_button(input_mode=InputMode.JOYSTICK, button=dpad_right, pressed=False)
+                pad_button(input_mode=InputMode.JOYSTICK, button=dpad_right, pressed=False)
             )
 
             assert not scene.actions.is_held('move_right')
@@ -1293,12 +1277,12 @@ class TestButtonsAndAxesHoldMovement:
         dpad_right = pygame.CONTROLLER_BUTTON_DPAD_RIGHT
         with _running_adventurer(scene_class, input_mode=InputMode.CONTROLLER) as (game, scene):
             game.run_frame(
-                _pad_button(input_mode=InputMode.CONTROLLER, button=dpad_right, pressed=True)
+                pad_button(input_mode=InputMode.CONTROLLER, button=dpad_right, pressed=True)
             )
             assert scene.actions.is_held('move_right')
 
             game.run_frame(
-                _pad_button(input_mode=InputMode.CONTROLLER, button=dpad_right, pressed=False)
+                pad_button(input_mode=InputMode.CONTROLLER, button=dpad_right, pressed=False)
             )
 
             assert not scene.actions.is_held('move_right')

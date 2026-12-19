@@ -181,34 +181,20 @@ def _title_screen(tmp_path: Path) -> Generator[GoldenTraceSceneManager]:
             GoldenTraceSceneManager.uninstall()
 
 
-@contextlib.contextmanager
-def _running_title_screen(*, input_mode: InputMode) -> Generator[tuple[RunningGame, TitleScene]]:
+def _running_title_screen(
+    *, input_mode: InputMode
+) -> contextlib.AbstractContextManager[tuple[RunningGame, TitleScene]]:
     """The title screen in the engine's frame harness (1/60 frames), a stand-in pad plugged in.
 
-    Yields:
-        The running game and its title screen.
+    Returns:
+        The running game and its title screen, for the context's length (``running_game``).
 
     """
-    with running_game(
+    return running_game(
         scene_class=TitleScene,
         input_mode=input_mode,
         stand_in_devices=(STAND_IN_PAD,),
         frame_seconds=FRAME_SECONDS,
-    ) as game:
-        scene = game.scene
-        assert isinstance(scene, TitleScene)
-        yield game, scene
-
-
-def _pad_button(*, input_mode: InputMode, button: int, pressed: bool) -> pygame.event.Event:
-    """Return the stand-in pad's button press or release on the input mode's layer.
-
-    Returns:
-        The event.
-
-    """
-    return pad_button(
-        input_mode=input_mode, instance_id=STAND_IN_PAD.instance_id, button=button, pressed=pressed
     )
 
 
@@ -574,13 +560,13 @@ class TestTheTitleScreen:
                 (pygame.CONTROLLER_BUTTON_A, True),
             ):
                 game.run_frame(
-                    _pad_button(input_mode=input_mode, button=button_number, pressed=pressed)
+                    pad_button(input_mode=input_mode, button=button_number, pressed=pressed)
                 )
             # The press only arms the choice: nothing is switched to yet
             assert game.manager.active_scene is scene
 
             game.run_frame(
-                _pad_button(input_mode=input_mode, button=pygame.CONTROLLER_BUTTON_A, pressed=False)
+                pad_button(input_mode=input_mode, button=pygame.CONTROLLER_BUTTON_A, pressed=False)
             )
 
             assert isinstance(game.manager.active_scene, PapyrusBraveAdventurerScene)
@@ -594,7 +580,7 @@ class TestTheTitleScreen:
     def test_a_gamepads_b_or_back_quits(self, quit_button):
         with _running_title_screen(input_mode=InputMode.CONTROLLER) as (game, _scene):
             game.run_frame(
-                _pad_button(input_mode=InputMode.CONTROLLER, button=quit_button, pressed=True)
+                pad_button(input_mode=InputMode.CONTROLLER, button=quit_button, pressed=True)
             )
 
             # Posted by the press, for the next frame's events
@@ -609,7 +595,7 @@ class TestTheTitleScreen:
             marked = _marks_seen_by_the_render_phase(cards, mocker)
 
             game.run_frame(
-                _pad_button(
+                pad_button(
                     input_mode=InputMode.CONTROLLER,
                     button=pygame.CONTROLLER_BUTTON_DPAD_UP,
                     pressed=True,
@@ -628,7 +614,7 @@ class TestTheTitleScreen:
 
             for is_pressed in (True, False):
                 game.run_frame(
-                    _pad_button(
+                    pad_button(
                         input_mode=InputMode.CONTROLLER,
                         button=pygame.CONTROLLER_BUTTON_X,
                         pressed=is_pressed,

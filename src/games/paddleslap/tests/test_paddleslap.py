@@ -3,7 +3,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import dataclasses
 import logging
 import math
@@ -59,13 +58,14 @@ from tests.running_game_support import (
     controller_button,
     joystick_button,
     key_event,
+    pad_button,
     running_game,
 )
 from tests.world.frame_harness import running_scene
 from tests.world.test_frame_integration import step
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    import contextlib
 
     from pytest_mock import MockType
 
@@ -80,23 +80,21 @@ PLAYER_TWO_PAD = dataclasses.replace(
 )
 
 
-@contextlib.contextmanager
-def _running_paddleslap(*, input_mode: InputMode) -> Generator[tuple[RunningGame, Game]]:
+def _running_paddleslap(
+    *, input_mode: InputMode
+) -> contextlib.AbstractContextManager[tuple[RunningGame, Game]]:
     """Run PaddleSlap in the engine's frame harness (1/60 frames), both players' pads plugged in.
 
-    Yields:
-        The running game and its scene.
+    Returns:
+        The running game and its scene, for the context's length (``running_game``).
 
     """
-    with running_game(
+    return running_game(
         scene_class=Game,
         input_mode=input_mode,
         stand_in_devices=(PLAYER_ONE_PAD, PLAYER_TWO_PAD),
         frame_seconds=1 / 60,
-    ) as game:
-        scene = game.scene
-        assert isinstance(scene, Game)
-        yield game, scene
+    )
 
 
 def _reference_stream(name: str) -> random.Random:
@@ -662,12 +660,22 @@ class TestPaddleslapGameOverDemo:
             (
                 'on_joy_button_down_event',
                 InputMode.JOYSTICK,
-                joystick_button(instance_id=PLAYER_ONE_PAD.instance_id, button=0, pressed=True),
+                pad_button(
+                    input_mode=InputMode.JOYSTICK,
+                    instance_id=PLAYER_ONE_PAD.instance_id,
+                    button=0,
+                    pressed=True,
+                ),
             ),
             (
                 'on_controller_button_down_event',
                 InputMode.CONTROLLER,
-                controller_button(instance_id=PLAYER_ONE_PAD.instance_id, button=0, pressed=True),
+                pad_button(
+                    input_mode=InputMode.CONTROLLER,
+                    instance_id=PLAYER_ONE_PAD.instance_id,
+                    button=0,
+                    pressed=True,
+                ),
             ),
         ],
     )

@@ -8,7 +8,6 @@ actors, pictures, autopilot) are tested in test_mr_muncher_maze_and_actors.py.
 
 from __future__ import annotations
 
-import contextlib
 import logging
 import os
 from pathlib import Path
@@ -84,6 +83,7 @@ from tests.running_game_support import (
     RunningGame,
     controller_button,
     joystick_button,
+    pad_button,
     running_game,
 )
 from tests.state.recording_saves import saves_holding
@@ -96,7 +96,8 @@ TILE_SIZE = 20
 MAZE_LEFT = 130
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    import contextlib
+
 
 # The member's golden replay, directly in its tests/fixtures/replays/
 GOLDEN_REPLAY_PATH = Path(__file__).parent / 'fixtures' / 'replays' / 'golden.jsonl.gz'
@@ -167,26 +168,22 @@ def _tick(scene: MrMuncherScene, *, seconds: float) -> None:
         scene.dt_tick(FRAME_SECONDS)
 
 
-@contextlib.contextmanager
 def _running_muncher(
     *, input_mode: InputMode = InputMode.JOYSTICK
-) -> Generator[tuple[RunningGame, MrMuncherScene]]:
+) -> contextlib.AbstractContextManager[tuple[RunningGame, MrMuncherScene]]:
     """Run a new game in the engine's frame harness (1/60 frames), a stand-in pad plugged in.
 
-    Yields:
-        The running game and its scene.
+    Returns:
+        The running game and its scene, for the context's length (``running_game``).
 
     """
-    with running_game(
+    return running_game(
         scene_class=MrMuncherScene,
         random_seed=TEST_SEED,
         input_mode=input_mode,
         stand_in_devices=(STAND_IN_PAD,),
         frame_seconds=FRAME_SECONDS,
-    ) as game:
-        scene = game.scene
-        assert isinstance(scene, MrMuncherScene)
-        yield game, scene
+    )
 
 
 def _rendered(scene: MrMuncherScene) -> pygame.Surface:
@@ -622,10 +619,14 @@ class TestInput:
             )
             game.settle(frames=1)
             assert scene.player.wanted_direction is Direction.DOWN
+            assert scene.actions.is_held('move_down')
             game.run_frame(
                 controller_button(
                     instance_id=pad, button=pygame.CONTROLLER_BUTTON_DPAD_DOWN, pressed=False
-                ),
+                )
+            )
+            assert not scene.actions.is_held('move_down')
+            game.run_frame(
                 pygame.event.Event(
                     pygame.CONTROLLERAXISMOTION,
                     instance_id=pad,
@@ -978,10 +979,10 @@ class TestGameOverScreen:
             headlines[final_score] = headline.rect.width
         assert headlines[900] > headlines[500]  # NEW HIGH SCORE! is the longer line
 
-    # Each input mode's layer: the screen's handler for a pad's press, and the press
-    PAD_LAYERS: ClassVar = {
-        InputMode.JOYSTICK: ('on_joy_button_down_event', joystick_button),
-        InputMode.CONTROLLER: ('on_controller_button_down_event', controller_button),
+    # The screen's handler for a pad's press, on each input mode's layer
+    PRESS_HANDLERS: ClassVar = {
+        InputMode.JOYSTICK: 'on_joy_button_down_event',
+        InputMode.CONTROLLER: 'on_controller_button_down_event',
     }
 
     @pytest.mark.draws_frames
@@ -995,7 +996,7 @@ class TestGameOverScreen:
         ],
     )
     def test_a_gamepad_starts_a_new_game(self, input_mode, button, restarts, mocker):
-        handler, pad_button = self.PAD_LAYERS[input_mode]
+        handler = self.PRESS_HANDLERS[input_mode]
         with _running_muncher(input_mode=input_mode) as (game, scene):
             screen = MrMuncherGameOverScene(
                 final_score=500,
@@ -1006,9 +1007,7 @@ class TestGameOverScreen:
             game.manager.switch_to_scene(screen)
             assert game.manager.active_scene is screen
             pressed = mocker.spy(screen, handler)
-            game.run_frame(
-                pad_button(instance_id=STAND_IN_PAD.instance_id, button=button, pressed=True)
-            )
+            game.run_frame(pad_button(input_mode=input_mode, button=button, pressed=True))
             assert pressed.call_count == 1
             active = required(game.manager.active_scene, what='the active scene')
             assert isinstance(active, MrMuncherScene) is restarts

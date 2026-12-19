@@ -19,6 +19,7 @@ from clockwork_keep.constants import (
     COG_SILVER_POINTS,
     COG_SIZE,
     ELEVATOR_ASCENT_RUMBLE_LOW,
+    ELEVATOR_RIDE_DURATION,
     GRAVITY,
     GROUND_SNAP_TOLERANCE,
     HUD_TEXT_COLOR,
@@ -100,6 +101,10 @@ if TYPE_CHECKING:
     from collections.abc import Generator
 
 FRAME_TIME = 1.0 / 60.0
+# A ride's frames, with some to spare, and the frames 0.5 s and 3.5 s into it
+ELEVATOR_RIDE_FRAME_LIMIT = round(ELEVATOR_RIDE_DURATION / FRAME_TIME) + 60
+ELEVATOR_EARLY_FRAME = 30
+ELEVATOR_LATE_FRAME = 210
 SCREEN_SIZE = (800, 480)
 WORLD_SPRITE_CLASSES = (Tinker, Platform, Elevator, MovingGear, CogCollectible)
 
@@ -146,9 +151,7 @@ def _running_floor(
         input_mode=input_mode,
         stand_in_devices=(STAND_IN_PAD,),
         frame_seconds=FRAME_TIME,
-    ) as game:
-        scene = game.scene
-        assert isinstance(scene, ClockworkKeepScene)
+    ) as (game, scene):
         try:
             yield game, scene
         finally:
@@ -162,18 +165,6 @@ def _stand_on_the_first_elevator(game, scene):
     scene.player.world_x = elevator.world_x + 5
     scene.player.world_y = elevator.world_y - scene.player.rect.height
     game.settle(frames=5)
-
-
-def _pad_button(*, input_mode: InputMode, button: int, pressed: bool) -> pygame.event.Event:
-    """Return the stand-in pad's button press or release on the input mode's layer.
-
-    Returns:
-        The event.
-
-    """
-    return pad_button(
-        input_mode=input_mode, instance_id=STAND_IN_PAD.instance_id, button=button, pressed=pressed
-    )
 
 
 class TestElevatorActivation:
@@ -197,6 +188,20 @@ class TestElevatorActivation:
             game.key_down(pygame.K_SPACE)
             game.settle(frames=1)
             assert scene.player.velocity_y < 0
+            transition_to.assert_not_called()
+
+    @pytest.mark.draws_frames
+    def test_interact_held_onto_the_elevator_does_not_ride(self, mocker):
+        """Only the press rides: interact held from the spawn onto the elevator rides nothing."""
+        with _running_floor() as (game, scene):
+            transition_to = mocker.spy(scene, 'transition_to')
+            game.settle(frames=5)  # Standing at the spawn, far from any elevator
+            game.key_down(pygame.K_w)
+            # The logic that reads the press runs at the spawn, then the player is carried
+            game.settle(frames=1)
+            _stand_on_the_first_elevator(game, scene)
+            assert scene.actions.is_held('interact')
+            assert scene.player.on_ground
             transition_to.assert_not_called()
 
     def test_jump_while_held_never_rides(self, clockwork_scene):
@@ -241,6 +246,7 @@ class TestGameplaySounds:
             played = mocker.patch.object(scene, 'play_sound')
             pressed = mocker.spy(scene, 'on_key_down_event')
             game.key_down(pygame.K_SPACE)
+            game.key_up(pygame.K_SPACE)
             game.key_down(pygame.K_SPACE)  # Airborne now: no second jump
             assert pressed.call_count == 2
             assert [call.args[0] for call in played.call_args_list].count('jump') == 1
@@ -329,11 +335,11 @@ class TestGameplaySounds:
 
 
 def _ride_the_first_elevator(game, scene):
-    """Hold interact on the first elevator, then run the logic that asks for the ride.
+    """Press interact on the first elevator, then run the frame whose logic asks for the ride.
 
-    The key goes through the engine; the logic step that asks for the ride runs by hand,
-    with transition_to recorded, so the test alone drives the ride it is handed (a frame
-    would end it: the voice pool stops the motor of a ride no frame runs).
+    transition_to is recorded (the ``riding_floor`` fixture), so no frame runs the ride: the
+    test drives the transition it is handed. The voice pool stops the motor of a ride no frame
+    runs, so a test of the motor rides for real (test_motor_follows_car_speed_...).
 
     Returns:
         The ride's transition.
@@ -341,7 +347,7 @@ def _ride_the_first_elevator(game, scene):
     """
     _stand_on_the_first_elevator(game, scene)
     game.key_down(pygame.K_w)
-    scene.dt_tick(FRAME_TIME)
+    game.settle(frames=1)
     return scene.transition_to.call_args.args[1]
 
 
@@ -362,40 +368,47 @@ class TestElevatorRide:
     """The elevator motor, arrival shake and camera hook."""
 
     @pytest.mark.draws_frames
-    def test_motor_follows_car_speed_then_arrival_shakes_and_stops(self, riding_floor, mocker):
-        game, clockwork_scene = riding_floor
-        played = mocker.patch.object(clockwork_scene, 'play_sound')
-        pool = LiveAudio(channel_indices=(0,))
-        clockwork_scene.scene_manager._live_audio = pool
-        screen_shake = mocker.patch.object(clockwork_scene.scene_manager.screen_shake, 'add')
-        transition = _ride_the_first_elevator(game, clockwork_scene)
-        motor = clockwork_scene._elevator_motor
-        assert motor is not None
-        assert motor.is_playing
-        # The ride owns it: it plays on behind the next floor while the ride runs
-        pool.update(active_scene=None, previous_scene=None, active_transitions=(transition,))
-        assert motor.is_playing
+    def test_motor_follows_car_speed_then_arrival_shakes_and_stops(self, mocker):
+        """A real ride, frame by frame: the motor speeds up, then is cut as the car lands."""
+        with _running_floor() as (game, clockwork_scene):
+            played = mocker.patch.object(clockwork_scene, 'play_sound')
+            clockwork_scene.scene_manager._live_audio = LiveAudio(channel_indices=(0,))
+            screen_shake = mocker.spy(clockwork_scene.scene_manager.screen_shake, 'add')
+            transition_to = mocker.spy(clockwork_scene, 'transition_to')
+            _stand_on_the_first_elevator(game, clockwork_scene)
+            game.key_down(pygame.K_w)
+            game.settle(frames=1)
+            transition_to.assert_called_once()
+            next_floor = transition_to.call_args.args[0]
+            motor = clockwork_scene._elevator_motor
+            assert motor is not None
 
-        old, new = pygame.Surface((800, 480)), pygame.Surface((800, 480))
-        transition.start(old, new)
-        transition.update(0.5)
-        slow = motor.parameter_values['speed']
-        transition.update(3.0)
-        assert motor.parameter_values['speed'] > slow  # Accelerating into the stop
-        transition.update(1.0)  # Arrives
+            # Each frame of the ride: the ride owns the motor, which plays on behind the
+            # next floor until the car lands
+            speeds = []
+            for _ in range(ELEVATOR_RIDE_FRAME_LIMIT):
+                if clockwork_scene._elevator_motor is None:
+                    break
+                assert motor.is_playing
+                speeds.append(motor.parameter_values['speed'])
+                game.settle(frames=1)
 
-        assert not motor.is_playing  # cut as the car lands, queued chunk and all
-        assert clockwork_scene._elevator_motor is None
-        played.assert_any_call('elevator_clank')
-        styles = [call.args[0].style for call in screen_shake.call_args_list]
-        assert styles == [ShakeStyle.BOUNCE, ShakeStyle.NOISE]
-        assert all(call.args[0].rumble is not None for call in screen_shake.call_args_list)
+            # 0.5 s in, then 3.5 s in: accelerating into the stop
+            assert len(speeds) > ELEVATOR_LATE_FRAME
+            assert speeds[ELEVATOR_EARLY_FRAME] < speeds[ELEVATOR_LATE_FRAME]
+            assert not motor.is_playing  # cut as the car lands, queued chunk and all
+            assert clockwork_scene._elevator_motor is None
+            assert game.manager.active_scene is next_floor
+            played.assert_any_call('elevator_clank')
+            shakes = [call.args[0] for call in screen_shake.call_args_list]
+            assert [shake.style for shake in shakes] == [ShakeStyle.BOUNCE, ShakeStyle.NOISE]
+            assert all(shake.rumble is not None for shake in shakes)
 
     @pytest.mark.draws_frames
     def test_ride_without_free_voice_is_silent_not_fatal(self, riding_floor, mocker):
+        """Review focus 2: --live-voice-pool 0 or a full pool still rides."""
         game, clockwork_scene = riding_floor
         played = mocker.patch.object(clockwork_scene, 'play_sound')
-        """Review focus 2: --live-voice-pool 0 or a full pool still rides."""
         clockwork_scene.scene_manager._live_audio = LiveAudio(channel_indices=())
         transition = _ride_the_first_elevator(game, clockwork_scene)
         transition.start(pygame.Surface((800, 480)), pygame.Surface((800, 480)))
@@ -1565,7 +1578,7 @@ class TestFloorInput:
         with _running_floor(input_mode=input_mode) as (game, scene):
             _stand_on_the_first_elevator(game, scene)
             game.run_frame(
-                _pad_button(input_mode=input_mode, button=pygame.CONTROLLER_BUTTON_Y, pressed=True)
+                pad_button(input_mode=input_mode, button=pygame.CONTROLLER_BUTTON_Y, pressed=True)
             )
             assert scene.actions.is_held('interact')
             assert scene.player.velocity_y >= 0
@@ -1580,6 +1593,8 @@ class TestFloorInput:
             game.settle(frames=1)
             assert scene.actions.is_held('interact')
             transition_to.assert_not_called()
+            game.key_up(pygame.K_w)
+            assert not scene.actions.is_held('interact')
 
     @pytest.mark.draws_frames
     @pytest.mark.parametrize('input_mode', [InputMode.JOYSTICK, InputMode.CONTROLLER])
@@ -1589,12 +1604,12 @@ class TestFloorInput:
             _stand_on_the_first_elevator(game, scene)
             button = pygame.CONTROLLER_BUTTON_A
 
-            game.run_frame(_pad_button(input_mode=input_mode, button=button, pressed=True))
+            game.run_frame(pad_button(input_mode=input_mode, button=button, pressed=True))
             assert scene.player.velocity_y < 0
             assert scene.actions.is_held('jump')
             played.assert_any_call('jump')
 
-            game.run_frame(_pad_button(input_mode=input_mode, button=button, pressed=False))
+            game.run_frame(pad_button(input_mode=input_mode, button=button, pressed=False))
             assert not scene.actions.is_held('jump')
 
     @pytest.mark.draws_frames

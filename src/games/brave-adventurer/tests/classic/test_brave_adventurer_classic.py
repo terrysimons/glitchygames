@@ -1,9 +1,9 @@
 """Brave Adventurer, the classic edition: what only its drawn sprites and voice assistant do."""
 
-import contextlib
 import dataclasses
 import os
 from pathlib import Path
+from typing import TYPE_CHECKING, ClassVar
 
 import pygame
 import pytest
@@ -26,7 +26,10 @@ from glitchygames.scenes import SceneManager
 from glitchygames.world import CoordinateSpace, position_world_sprites
 from tests.display_canvas import show_canvas_on_new_display
 from tests.input.stand_in_devices import STAND_IN_PAD
-from tests.running_game_support import controller_button, joystick_button, running_game
+from tests.running_game_support import RunningGame, pad_button, running_game
+
+if TYPE_CHECKING:
+    import contextlib
 
 FRAME_SECONDS = 1 / 60
 # The member's golden replays: golden-classic.jsonl.gz, golden-papyrus.jsonl.gz
@@ -167,39 +170,41 @@ class TestVoiceAssistantMicButton:
     def voice_assistant(self, mocker):
         return mocker.create_autospec(VoiceAssistant, instance=True)
 
+    # Each input mode's mic button: the layer it dispatches numbers it differently (#178.26)
+    MIC_BUTTONS: ClassVar = {
+        InputMode.CONTROLLER: MIC_BUTTON_CONTROLLER,
+        InputMode.JOYSTICK: MIC_BUTTON_JOYSTICK,
+    }
+
     @staticmethod
-    @contextlib.contextmanager
-    def _running_with_a_mic_pad(*, input_mode):
+    def _running_with_a_mic_pad(
+        *, input_mode: InputMode
+    ) -> contextlib.AbstractContextManager[tuple[RunningGame, BraveAdventurerScene]]:
         """Run the game in the engine's frame harness with a stand-in pad that has a mic button.
 
-        Yields:
-            The running game and its scene.
+        Returns:
+            The running game and its scene, for the context's length (``running_game``).
 
         """
-        with running_game(
+        return running_game(
             scene_class=BraveAdventurerScene,
             input_mode=input_mode,
             stand_in_devices=(MIC_PAD,),
             frame_seconds=FRAME_SECONDS,
-        ) as game:
-            scene = game.scene
-            assert isinstance(scene, BraveAdventurerScene)
-            yield game, scene
+        )
 
-    @staticmethod
-    def _mic_button(*, input_mode, pressed):
+    def _mic_button(self, *, input_mode: InputMode, pressed: bool) -> pygame.event.Event:
         """Return the mic pad's mic button pressed or released, on the input mode's layer.
 
         Returns:
-            The controller-layer event in controller mode, else the joystick-layer one.
+            The event (``pad_button``), with the mode's mic button number.
 
         """
-        if input_mode is InputMode.CONTROLLER:
-            return controller_button(
-                instance_id=MIC_PAD.instance_id, button=MIC_BUTTON_CONTROLLER, pressed=pressed
-            )
-        return joystick_button(
-            instance_id=MIC_PAD.instance_id, button=MIC_BUTTON_JOYSTICK, pressed=pressed
+        return pad_button(
+            input_mode=input_mode,
+            instance_id=MIC_PAD.instance_id,
+            button=self.MIC_BUTTONS[input_mode],
+            pressed=pressed,
         )
 
     def test_each_frame_collects_finished_responses(self, brave_scene, voice_assistant):
