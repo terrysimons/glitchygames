@@ -3849,6 +3849,13 @@ playing voice of lower or equal priority (releasing voices first, then the lowes
 earliest play): the stolen channel fades with <code>Channel.fadeout(10)</code> and the new sound starts on
 another free channel, or on the stolen one a frame later (a <em>delayed play</em>). A play with nothing
 to steal is dropped. Steals, delayed plays and drops are counted.</p>
+<p>A voice starts at its gains, never louder on the way (<code>audio.voices.start_at_gains</code>): its channel
+is stopped, held at volume 0, played, and only then given its left and right gains. A gain pair
+is a pan effect SDL_mixer drops at a play, so a play followed by its gains used to sound every
+chunk the mixer mixed in between at full volume on both sides, 3 dB above a centered voice and far
+more above a quiet one (CircleCI's Windows job 8588,
+<code>bugs/2026-11-24-channel-fade-step-off-a-chunk-boundary-on-windows.md</code>). Now a start the mixer
+thread runs into the middle of is late by those chunks and silent in them.</p>
 <p>What a game sees never depends on the audio device: <code>is_playing</code> and voice endings follow each
 voice's played time, which advances by the frame's served <code>dt</code> (the recorded <code>dt</code> in a replay),
 so a replay sees the same answers. Frames run in silence (a watched replay's step-back rebuild,
@@ -4430,7 +4437,7 @@ once per sound).</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 18, 2026 07:14:05 UTC">December 18, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 19, 2026 11:40:09 UTC">December 19, 2026</span>
   </span>
 
     

@@ -5656,8 +5656,14 @@ engine in one process].</p>
 <p>Which voice is stolen is decided from the table alone, so it is deterministic (AUD-MIX-003). Which
 channel index a play lands on may vary with device timing; that is not visible to the game.</p>
 <h3 id="72-volume-and-pan">7.2 Volume and pan<a class="headerlink" href="#72-volume-and-pan" title="Permanent link">#</a></h3>
-<p><code>Channel.set_volume(left, right)</code> is called after <code>Channel.play</code>, because pygame resets channel
-volume on play [Fact: noted in <code>replay/silence.py</code>]. The gains are:</p>
+<p><code>Channel.set_volume(left, right)</code> is called after <code>Channel.play</code>, because a play drops the
+two-argument gains: pygame-ce sets them as a pan effect (<code>Mix_SetPanning</code>, the one-argument volume
+at full) and SDL_mixer removes a channel's effects when a play replaces or follows its sound
+<strong>[Measured]</strong> (2026-12-18, pygame-ce 2.5.8, SDL_mixer 2.8.2; the one-argument volume survives a
+<code>Channel.play</code>, while <code>Sound.play</code> sets it to full). A chunk mixed between the play and the gains
+therefore plays at gain 1.0 on both sides, so the start is <code>audio.voices.start_at_gains</code>: stop the
+channel, hold it at one-argument volume 0, play, then set the gains; a late start is silent, never
+loud (<code>bugs/2026-11-24-channel-fade-step-off-a-chunk-boundary-on-windows.md</code>). The gains are:</p>
 <ul>
 <li>left = v·g_bus·g_master·cos(θ)</li>
 <li>right = v·g_bus·g_master·sin(θ)</li>
@@ -7337,7 +7343,7 @@ would change this set, and would go through the license check and the <abbr titl
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="November 25, 2026 07:59:11 UTC">November 25, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 19, 2026 11:40:09 UTC">December 19, 2026</span>
   </span>
 
     
