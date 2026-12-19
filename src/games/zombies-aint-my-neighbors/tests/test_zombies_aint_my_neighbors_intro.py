@@ -544,18 +544,34 @@ def test_a_zero_length_first_frame_fires_nothing_and_shows_no_oval():
     assert support.rendered(scene).get_at((0, 0))[:3] != OVAL_COLOUR
 
 
-def test_a_press_after_the_hand_over_builds_no_second_title():
+@pytest.mark.draws_frames
+def test_a_press_after_the_hand_over_builds_no_second_title(mocker: MockerFixture):
     """The launch intro has ended: a press then keeps the title it already handed over to.
 
-    A press 0.1 s after the hand-over, which the engine hands the title, never the intro (the
-    loop's intro meets a press in the hand-over's own frame on the engine, in
-    test_a_press_on_the_hand_over_frame_still_returns_to_the_title): handed over by hand, to
-    move or to keep (an owner's decision, round 2 of the moves).
+    The launch intro (the opening title's hand-over) ends in a frame's logic; a press in that
+    same frame reaches the intro after its end chose the title, and builds no second one.
     """
-    scene = intro(IntroShowing.LAUNCH)
-    run(scene, seconds=INTRO_SECONDS + 0.1)
-    title = scene.next_scene
+    from zombies_aint_my_neighbors.title import TitleScene
 
-    scene.on_key_down_event(key_down(pygame.K_SPACE))
+    with support.running_screen(scene_class=TitleScene) as (game, opening_title):
+        scene = support.hand_over_to(
+            game, IntroScene(options=opening_title.options, showing=IntroShowing.LAUNCH)
+        )
+        support.run_to(game, scene, seconds=INTRO_SECONDS)
+        assert scene.next_scene is None
+        chosen_by_the_logic: list[object] = []
+        look_after_each_logic(
+            scene=scene, mocker=mocker, look=lambda: chosen_by_the_logic.append(scene.next_scene)
+        )
+        pressed = mocker.spy(scene, 'on_key_down_event')
+        titles_built = mocker.spy(TitleScene, '__init__')
 
-    assert scene.next_scene is title
+        game.run_frame(key_event(event_type=pygame.KEYDOWN, key=pygame.K_SPACE))
+
+        assert pressed.call_count == 1
+        title = chosen_by_the_logic[-1]
+        assert isinstance(title, TitleScene)
+        assert game.manager.active_scene is title
+        assert titles_built.call_count == 1
+        # Draw it: the switch left the screen black
+        game.run_frame()

@@ -423,6 +423,24 @@ class RunningGame:
             key_event(event_type=pygame.KEYUP, key=key, modifiers=modifiers, unicode=unicode),
         )
 
+    def run_frame_taking(self, seconds: float, *frame_events: pygame.event.Event) -> None:
+        """Run one frame (``run_frame``) whose dt is ``seconds``, then go back to the run's own.
+
+        The frame time is the harness's setting (``running_game``'s ``frame_seconds``, the
+        manager's ``dt``), never the game's: a test of frame-rate independence gives one frame
+        a long or short dt here, rather than writing the manager's ``dt`` itself.
+
+        Args:
+            seconds: The frame's dt.
+            frame_events: The events to post, in order.
+        """
+        run_seconds = self.manager.dt
+        self.manager.dt = seconds
+        try:
+            self.run_frame(*frame_events)
+        finally:
+            self.manager.dt = run_seconds
+
     def settle(self, frames: int = IDLE_FRAMES) -> None:
         """Run idle frames, so whatever was marked to redraw has drawn and been cleared."""
         for _ in range(frames):

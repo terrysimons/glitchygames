@@ -22,6 +22,7 @@ from glitchygames.events import (
     JoyDeviceRemovedEvent,
 )
 from glitchygames.fonts import font_manager
+from glitchygames.input.input_devices import InputMode
 from glitchygames.recording import post_input_event
 from glitchygames.replay.tools.golden_traces import golden_game, press, release
 from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
@@ -434,40 +435,69 @@ def test_sticks_hats_trackballs_touchpads_and_sensors_are_ignored(running, mocke
     assert joined_devices(title) == [None, None, None, None]
 
 
-@pytest.mark.parametrize(
-    ('input_mode', 'controller_joins', 'joystick_joins'),
-    [('auto', True, True), ('joystick', False, True), ('controller', True, False)],
+# START on a layer the engine never delivers in that input mode, as a map lookup sees it
+CONTROLLER_LAYER_START = ControllerButtonEvent(
+    pygame.CONTROLLERBUTTONDOWN,
+    instance_id=STAND_IN_PAD.instance_id,
+    button=pygame.CONTROLLER_BUTTON_START,
 )
-def test_start_follows_the_engines_input_mode(input_mode, controller_joins, joystick_joins):
+JOYSTICK_LAYER_START = JoyButtonEvent(
+    pygame.JOYBUTTONDOWN,
+    instance_id=STAND_IN_PAD.instance_id,
+    joy=STAND_IN_PAD.instance_id,
+    button=pygame.CONTROLLER_BUTTON_START,
+)
+
+
+@pytest.mark.draws_frames
+@pytest.mark.parametrize(
+    ('input_mode', 'delivered_starts', 'joined', 'undelivered_start'),
+    [
+        pytest.param(
+            InputMode.AUTO,
+            (pad_start(), joystick_start()),
+            [PAD, JOYSTICK_PAD],
+            None,
+            id='auto',
+        ),
+        pytest.param(
+            InputMode.JOYSTICK,
+            (
+                joystick_button(
+                    instance_id=STAND_IN_PAD.instance_id,
+                    button=pygame.CONTROLLER_BUTTON_START,
+                    pressed=True,
+                ),
+            ),
+            [PAD],
+            CONTROLLER_LAYER_START,
+            id='joystick',
+        ),
+        pytest.param(
+            InputMode.CONTROLLER,
+            (pad_start(),),
+            [PAD],
+            JOYSTICK_LAYER_START,
+            id='controller',
+        ),
+    ],
+)
+def test_start_follows_the_engines_input_mode(
+    input_mode, delivered_starts, joined, undelivered_start
+):
     """A pad's START is read on the layers the engine delivers in each input mode.
 
     In joystick mode the engine blocks controller events, and in controller mode it drops the
-    joystick layer's (game_engine.py, input modes), so the map binds only what can arrive.
-
-    The cases that do not join are presses on a layer the run's input mode never delivers: the
-    presses are handed over by hand, to move or to keep (an owner's decision, round 2 of the
-    moves).
+    joystick layer's (game_engine.py, input modes), so the map binds only what can arrive: the
+    delivered layer's START is posted and joins, the other layer's is looked up in the map,
+    which binds it to nothing (the engine never hands it to the title).
     """
-    title = TitleScene(options={'input_mode': input_mode, 'no_unhandled_events': True})
-    title.setup()
+    with support.running_screen(scene_class=TitleScene, input_mode=input_mode) as (game, title):
+        game.run_frame(*delivered_starts)
 
-    title.on_controller_button_down_event(
-        ControllerButtonEvent(
-            pygame.CONTROLLERBUTTONDOWN, instance_id=1, button=pygame.CONTROLLER_BUTTON_START
-        )
-    )
-    title.on_joy_button_down_event(
-        JoyButtonEvent(
-            pygame.JOYBUTTONDOWN, instance_id=2, joy=2, button=pygame.CONTROLLER_BUTTON_START
-        )
-    )
-
-    expected = [
-        device
-        for device, joins in ((gamepad(1), controller_joins), (gamepad(2), joystick_joins))
-        if joins
-    ]
-    assert [device for device in joined_devices(title) if device is not None] == expected
+        assert [device for device in joined_devices(title) if device is not None] == joined
+        if undelivered_start is not None:
+            assert title.actions.get_action(undelivered_start) is None
 
 
 def test_setting_the_title_up_again_after_a_pause_keeps_one_set_of_sprites(scene):

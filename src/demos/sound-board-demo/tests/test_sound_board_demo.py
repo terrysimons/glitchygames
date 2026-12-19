@@ -20,7 +20,7 @@ from tests.demo_runs import engine_run_environment, run_demo_main
 from tests.running_game_support import running_game
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Callable, Generator
 
     from pytest_mock import MockerFixture
 
@@ -94,6 +94,19 @@ def running() -> Generator[tuple[RunningGame, sound_board_demo.Game]]:
         scene.scene_manager.audio.stop_all(fade=0.005)
 
 
+def _press_then_release(game: RunningGame, key: int, *, check: Callable[[], None]) -> None:
+    """Press ``key`` in one frame and release it in the next, calling ``check`` after each.
+
+    The board acts on a key's press: the same check holding after the release shows the
+    release did nothing more, and a check failing after the press catches a key that acts on
+    its release instead.
+    """
+    game.key_down(key)
+    check()
+    game.key_up(key)
+    check()
+
+
 def _audio(scene: sound_board_demo.Game) -> AudioEngine:
     """Return the scene's audio engine.
 
@@ -135,18 +148,22 @@ def test_setup_requests_every_sound_so_gameplay_compiles_nothing(running) -> Non
 def test_a_number_key_plays_one_voice(running) -> None:
     """Key 1 plays the current row's first note: one voice is playing."""
     game, scene = running
-    game.press_key(pygame.K_1)
 
-    assert _audio(scene).diagnostics().voices_playing == 1
+    def one_voice_plays() -> None:
+        assert _audio(scene).diagnostics().voices_playing == 1
+
+    _press_then_release(game, pygame.K_1, check=one_voice_plays)
 
 
 @pytest.mark.draws_frames
 def test_the_chord_key_plays_one_chord_voice(running) -> None:
     """C plays the C major chord on the current row: it is one sound, so one voice."""
     game, scene = running
-    game.press_key(pygame.K_c)
 
-    assert _audio(scene).diagnostics().voices_playing == 1
+    def one_voice_plays() -> None:
+        assert _audio(scene).diagnostics().voices_playing == 1
+
+    _press_then_release(game, pygame.K_c, check=one_voice_plays)
 
 
 @pytest.mark.draws_frames
@@ -166,16 +183,19 @@ def test_down_and_up_pick_the_row_and_wrap(running) -> None:
     """Down moves to the next row, Up to the previous; both wrap around the ends."""
     game, scene = running
     assert scene.selected_row_index == 0
+    last_row = len(EXPECTED_ROW_NAMES) - 1
 
-    game.press_key(pygame.K_DOWN)
-    assert scene.selected_row_index == 1
+    for key, row_after in (
+        (pygame.K_DOWN, 1),
+        (pygame.K_UP, 0),
+        (pygame.K_UP, last_row),
+        (pygame.K_DOWN, 0),
+    ):
 
-    game.press_key(pygame.K_UP)
-    game.press_key(pygame.K_UP)
-    assert scene.selected_row_index == len(EXPECTED_ROW_NAMES) - 1
+        def on_the_row(row_after: int = row_after) -> None:
+            assert scene.selected_row_index == row_after
 
-    game.press_key(pygame.K_DOWN)
-    assert scene.selected_row_index == 0
+        _press_then_release(game, key, check=on_the_row)
 
 
 @pytest.mark.draws_frames
@@ -186,31 +206,40 @@ def test_the_label_key_cycles_names_hertz_and_steps(running) -> None:
         C_MAJOR_NOTE_NAMES
     )
 
-    game.press_key(pygame.K_l)
-    hertz_labels = [scene.step_label(step_index=index) for index in range(STEPS_PER_ROW)]
-    assert hertz_labels[0] == '261.63 Hz'
-    assert hertz_labels[5] == '440.00 Hz'
+    def hertz_shown() -> None:
+        hertz_labels = [scene.step_label(step_index=index) for index in range(STEPS_PER_ROW)]
+        assert hertz_labels[0] == '261.63 Hz'
+        assert hertz_labels[5] == '440.00 Hz'
 
-    game.press_key(pygame.K_l)
-    assert [scene.step_label(step_index=index) for index in range(STEPS_PER_ROW)] == [
-        str(number) for number in range(1, STEPS_PER_ROW + 1)
-    ]
+    def steps_shown() -> None:
+        assert [scene.step_label(step_index=index) for index in range(STEPS_PER_ROW)] == [
+            str(number) for number in range(1, STEPS_PER_ROW + 1)
+        ]
 
-    game.press_key(pygame.K_l)
-    assert scene.step_label(step_index=0) == 'C4'
+    def names_shown() -> None:
+        assert scene.step_label(step_index=0) == 'C4'
+
+    _press_then_release(game, pygame.K_l, check=hertz_shown)
+    _press_then_release(game, pygame.K_l, check=steps_shown)
+    _press_then_release(game, pygame.K_l, check=names_shown)
 
 
 @pytest.mark.draws_frames
 def test_the_label_mode_changes_only_the_label_not_the_pitch(running) -> None:
     """The same pitches play whatever the labels show: no new sound is compiled."""
     game, scene = running
-    game.press_key(pygame.K_l)
-    game.press_key(pygame.K_6)
-
     audio = _audio(scene)
-    assert audio.diagnostics().voices_playing == 1
-    assert audio.diagnostics().compiles == EXPECTED_SETUP_SOUNDS
-    assert scene.step_pitch(step_index=5).to_hz() == pytest.approx(440.0)
+
+    def hertz_shown() -> None:
+        assert scene.step_label(step_index=5) == '440.00 Hz'
+
+    def the_same_pitch_plays() -> None:
+        assert audio.diagnostics().voices_playing == 1
+        assert audio.diagnostics().compiles == EXPECTED_SETUP_SOUNDS
+        assert scene.step_pitch(step_index=5).to_hz() == pytest.approx(440.0)
+
+    _press_then_release(game, pygame.K_l, check=hertz_shown)
+    _press_then_release(game, pygame.K_6, check=the_same_pitch_plays)
 
 
 @pytest.mark.draws_frames
@@ -238,6 +267,7 @@ def test_every_label_fits_inside_its_cell_and_the_screen(running) -> None:
     game, scene = running
     assert scene.screen is not None
     for _mode in sound_board_demo.LABEL_MODES:
+        first_label = scene.step_label(step_index=0)
         for row_index in range(len(scene.rows)):
             for step_index in range(STEPS_PER_ROW):
                 cell = scene.cell_rect(row_index=row_index, step_index=step_index)
@@ -247,7 +277,11 @@ def test_every_label_fits_inside_its_cell_and_the_screen(running) -> None:
                 )
                 assert cell.right <= DEFAULT_WINDOW_SIZE[0]
                 assert cell.bottom <= DEFAULT_WINDOW_SIZE[1]
-        game.press_key(pygame.K_l)
+
+        def the_next_mode_shown(first_label: str = first_label) -> None:
+            assert scene.step_label(step_index=0) != first_label
+
+        _press_then_release(game, pygame.K_l, check=the_next_mode_shown)
 
 
 def test_args_adds_the_version_flag() -> None:

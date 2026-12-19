@@ -115,13 +115,6 @@ def running() -> Generator[tuple[RunningGame, dt_demo.Game]]:
         yield game, scene
 
 
-def _run_frame_of(game: RunningGame, seconds: float) -> None:
-    """Run one whole frame that takes ``seconds`` (the harness's frame time, as a slow frame)."""
-    game.manager.dt = seconds
-    game.run_frame()
-    game.manager.dt = 0.0
-
-
 def _start_the_square(game: RunningGame) -> None:
     """Press Space, which starts the square, in a frame that takes no time."""
     game.key_down(pygame.K_SPACE)
@@ -157,8 +150,8 @@ def test_space_starts_the_square_moving_frame_rate_independently(running) -> Non
     _start_the_square(game)
 
     # Two short frames move it as far as one long frame would
-    _run_frame_of(game, 0.25)
-    _run_frame_of(game, 0.25)
+    game.run_frame_taking(0.25)
+    game.run_frame_taking(0.25)
 
     assert scene.screen is not None
     assert _shows(scene.screen, image=_demo_text('Time: 0.5'), topleft=(0, 0))
@@ -177,7 +170,7 @@ def test_other_keys_do_not_start_it(running, mocker: MockerFixture) -> None:
     game.key_down(pygame.K_a)
     assert pressed.call_count == 1
 
-    _run_frame_of(game, 0.5)
+    game.run_frame_taking(0.5)
 
     assert scene.screen is not None
     assert _shows(scene.screen, image=_demo_text('Time: 0.0'), topleft=(0, 0))
@@ -191,14 +184,14 @@ def test_crossing_the_screen_shows_the_time_it_took(running) -> None:
     assert scene.screen is not None
     crossing_seconds = (scene.screen_width + 1) / SQUARE_SPEED
     _start_the_square(game)
-    _run_frame_of(game, crossing_seconds)
+    game.run_frame_taking(crossing_seconds)
 
     record_text = _demo_text(f'Time: {round(crossing_seconds, 2)}')
     record_position = (scene.screen_width // 4, scene.screen_height // 2)
     assert _shows(scene.screen, image=record_text, topleft=record_position)
 
     # Later frames keep the first crossing time, while the clock runs on
-    _run_frame_of(game, 1.0)
+    game.run_frame_taking(1.0)
 
     assert _shows(scene.screen, image=record_text, topleft=record_position)
     assert _shows(
@@ -213,7 +206,7 @@ def test_the_square_is_a_sprite_that_follows_its_position(running) -> None:
     _start_the_square(game)
 
     for _ in range(3):
-        _run_frame_of(game, 0.1234)
+        game.run_frame_taking(0.1234)
 
     assert scene.square in scene.all_sprites
     assert scene.rect_pos == pytest.approx(SQUARE_SPEED * 0.1234 * 3)
@@ -228,11 +221,11 @@ def test_the_record_line_is_hidden_until_the_square_crosses(running) -> None:
     game, scene = running
     assert isinstance(scene.record_line, TextSprite)
     _start_the_square(game)
-    _run_frame_of(game, scene.screen_width / SQUARE_SPEED / 2)
+    game.run_frame_taking(scene.screen_width / SQUARE_SPEED / 2)
 
     assert not scene.record_line.visible
 
-    _run_frame_of(game, scene.screen_width / SQUARE_SPEED)
+    game.run_frame_taking(scene.screen_width / SQUARE_SPEED)
 
     assert scene.record_line.visible
     assert scene.record_line in scene.all_sprites

@@ -1060,11 +1060,7 @@ ALLOWED_HANDLER_CALLS_BY_FILE: dict[str, tuple[int, str]] = {
         TO_MOVE,
     ),
     'src/games/zombies-aint-my-neighbors/tests/test_zombies_aint_my_neighbors_intro.py': (
-        2,
-        TO_MOVE,
-    ),
-    'src/games/zombies-aint-my-neighbors/tests/test_zombies_aint_my_neighbors_title.py': (
-        2,
+        1,
         TO_MOVE,
     ),
     'tests/debug/test_manager_overlay.py': (9, TO_MOVE),
