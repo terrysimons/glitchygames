@@ -1080,3 +1080,14 @@ def test_a_recorded_run_that_idles_into_the_demo_replays(tmp_path, mocker, caplo
         manager.terminate()
     assert the_demo_played_to_its_end_matching()
     assert not [record for record in caplog.records if record.name == attract.LOG.name]
+
+
+@pytest.mark.draws_frames
+def test_one_escape_asks_to_quit_once():
+    """One Esc, pressed then let go, asks to quit once: on its release, as every scene does.
+
+    Each half counts (``RunningGame.quits_asked_for_by``), so a press that quit as well would
+    show (bugs/2026-12-19-escape-on-the-pause-or-game-over-screen-asks-to-quit-twice.md).
+    """
+    with support.running_screen(scene_class=TitleScene) as (game, _scene):
+        assert game.quits_asked_for_by(pygame.K_ESCAPE) == (0, 1)

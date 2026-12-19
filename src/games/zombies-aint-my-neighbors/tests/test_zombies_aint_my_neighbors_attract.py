@@ -552,3 +552,19 @@ def test_the_attract_screen_ignores_the_mouse(mouse_events, mocker):
         # The input arrived (it is ignored, not lost)
         assert deliveries.call_count == len(mouse_events)
         assert scene.next_scene is None
+
+
+@pytest.mark.draws_frames
+def test_one_escape_asks_for_no_quit(running_attract, mocker):
+    """One Esc, pressed then let go, asks for no quit: its press leaves the demo for the title.
+
+    Each half counts (``RunningGame.quits_asked_for_by``): the base scene's quit on Esc's release
+    never fires here
+    (bugs/2026-12-19-escape-on-the-pause-or-game-over-screen-asks-to-quit-twice.md).
+    """
+    game, _attract = running_attract
+    releases = mocker.spy(TitleScene, 'on_key_up_event')
+
+    assert game.quits_asked_for_by(pygame.K_ESCAPE) == (0, 0)
+    # The release arrived, on the title the press brought up
+    assert releases.call_count == 1

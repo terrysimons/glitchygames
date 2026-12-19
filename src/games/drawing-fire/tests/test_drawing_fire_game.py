@@ -1061,3 +1061,19 @@ def test_a_controllers_axis_events_are_ignored_on_purpose():
         )
 
         assert engine.process_events() is True
+
+
+@pytest.mark.draws_frames
+def test_one_escape_asks_for_no_quit(mocker):
+    """One Esc, pressed then let go, asks for no quit: Escape is a seat's Back here.
+
+    Each half counts (``RunningGame.quits_asked_for_by``): the base scene's quit on Esc's release
+    never fires here
+    (bugs/2026-12-19-escape-on-the-pause-or-game-over-screen-asks-to-quit-twice.md).
+    """
+    with running_game(scene_class=DrawingFireScene, frame_seconds=1 / 60) as (game, scene):
+        releases = mocker.spy(scene, 'on_key_up_event')
+
+        assert game.quits_asked_for_by(pygame.K_ESCAPE) == (0, 0)
+        # The release arrived
+        assert releases.call_count == 1

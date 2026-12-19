@@ -6,16 +6,20 @@ engine's tests import no game; it runs on the real harness engine (GoldenTraceEn
 GameEngine.start() installs a game, so PauseScene reads the engine's own options and running game.
 """
 
+import ast
 import logging
 import random
 import re
 from collections import Counter
+from collections.abc import Callable
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Self, override
 
 import pygame
 import pytest
 from pydantic import BaseModel, ConfigDict
 
+import glitchygames
 from glitchygames import events
 from glitchygames.checks import MissingValueError, required
 from glitchygames.input import ActionMap
@@ -49,6 +53,9 @@ from glitchygames.ui.dialogs import (
     DeleteAnimationDialogScene,
     DeleteFrameDialogScene,
     InputConfirmationDialogScene,
+    LoadDialogScene,
+    NewCanvasDialogScene,
+    SaveDialogScene,
 )
 from tests.input.stand_in_devices import STAND_IN_PAD, STAND_IN_STICK, install_stand_in_devices
 from tests.running_game_support import RunningGame, pad_button, pad_button_handlers
@@ -56,7 +63,7 @@ from tests.world.test_frame_integration import step
 from tests.world.test_transition_input import step_until_transition_ends
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Sequence
 
     from glitchygames.events.base import (
         ControllerAxisEvent,
@@ -417,14 +424,6 @@ class TestPauseSceneBehaviour:
         assert len(pygame.event.get(eventtype=pygame.QUIT)) == 1
         _draw_the_active_scene(isolated_scene_manager)
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason=(
-            'Esc quits on its press, and its release asks to quit again '
-            '(bugs/2026-12-19-escape-on-the-pause-or-game-over-screen-asks-to-quit-twice.md)'
-        ),
-    )
     @pytest.mark.draws_frames
     def test_one_escape_press_and_release_asks_to_quit_once(self, isolated_scene_manager, mocker):
         """A player's one Esc on the pause screen, pressed then let go, posts exactly one QUIT."""
@@ -560,15 +559,22 @@ class TestPauseSceneGamepad:
     @pytest.mark.draws_frames
     @pytest.mark.parametrize('input_mode', GAMEPAD_INPUT_MODES)
     @pytest.mark.parametrize('button', [pygame.CONTROLLER_BUTTON_B, pygame.CONTROLLER_BUTTON_BACK])
-    def test_b_or_back_quits(self, isolated_scene_manager, input_mode, button):
-        """B or Back quits on its press, as ESC does: one QUIT event."""
+    def test_b_or_back_quits(self, isolated_scene_manager, input_mode, button, mocker):
+        """B or Back quits on its press, as ESC does: one QUIT event, and none on its release."""
         stage, _game = _start_game_with_the_pad(isolated_scene_manager, input_mode=input_mode)
-        _switch_to_the_pause_scene(isolated_scene_manager)
+        pause_scene = _switch_to_the_pause_scene(isolated_scene_manager)
         pygame.event.clear(eventtype=pygame.QUIT)
+        _press_handler, release_handler = pad_button_handlers(input_mode=input_mode)
+        released = mocker.spy(pause_scene, release_handler)
 
         stage.run_frame(pad_button(input_mode=input_mode, button=button, pressed=True))
 
         assert len(pygame.event.get(eventtype=pygame.QUIT)) == 1
+
+        stage.run_frame(pad_button(input_mode=input_mode, button=button, pressed=False))
+
+        assert released.call_count == 1
+        assert pygame.event.get(eventtype=pygame.QUIT) == []
         _draw_the_active_scene(isolated_scene_manager)
 
     @pytest.mark.draws_frames
@@ -4130,6 +4136,179 @@ class TestABuiltInSceneSwitchingAwayMidEvent:
         if not isinstance(new_game, DeviceTolerantGame) or new_game is game:
             pytest.fail(f'SPACE did not start a new game: {new_game}')
         assert new_game.chords == []
+
+
+class EscapeCase(BaseModel):
+    """A scene one Esc reaches, and the QUITs its press and its release ask for.
+
+    Attributes:
+        scene_class: The scene's class (the stand-in game's, for no built-in scene).
+        make_scene: Makes it over the running game, or None for the game itself.
+        quits: The QUITs the press's frame asks for, then the release's.
+        then_active: Whose the active scene is after the release: 'scene' or 'game'.
+
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid', arbitrary_types_allowed=True)
+
+    scene_class: type[Scene]
+    make_scene: Callable[[HeldInputGame], Scene] | None
+    quits: tuple[int, int]
+    then_active: str
+
+
+def _confirmation_dialog_cancelled_by_escape(game: HeldInputGame) -> Scene:
+    return _confirmation_dialog(game, then=lambda: None)
+
+
+# Every built-in scene, and a game's own scene, with what one Esc does there: the pause and
+# game-over screens quit on the press, and the release never quits again
+# (bugs/2026-12-19-escape-on-the-pause-or-game-over-screen-asks-to-quit-twice.md); a game's scene
+# quits on the release (Scene.on_key_up_event); every dialog cancels on the press, back to the game,
+# and asks for no quit
+ESCAPE_CASES = [
+    pytest.param(
+        EscapeCase(scene_class=HeldInputGame, make_scene=None, quits=(0, 1), then_active='game'),
+        id='a-games-scene',
+    ),
+    pytest.param(
+        EscapeCase(
+            scene_class=PauseScene,
+            make_scene=lambda game: PauseScene(options=game.options),
+            quits=(1, 0),
+            then_active='scene',
+        ),
+        id='pause-screen',
+    ),
+    pytest.param(
+        EscapeCase(
+            scene_class=GameOverScene,
+            make_scene=lambda game: GameOverScene(options=game.options),
+            quits=(1, 0),
+            then_active='scene',
+        ),
+        id='game-over-screen',
+    ),
+    pytest.param(
+        EscapeCase(
+            scene_class=ConfirmationDialogScene,
+            make_scene=_confirmation_dialog_cancelled_by_escape,
+            quits=(0, 0),
+            then_active='game',
+        ),
+        id='confirmation-dialog',
+    ),
+    *(
+        pytest.param(
+            EscapeCase(
+                scene_class=dialog_class,
+                make_scene=lambda game, dialog_class=dialog_class: dialog_class(
+                    game, options=game.options
+                ),
+                quits=(0, 0),
+                then_active='game',
+            ),
+            id=dialog_class.__name__,
+        )
+        for dialog_class in (
+            InputConfirmationDialogScene,
+            NewCanvasDialogScene,
+            LoadDialogScene,
+            SaveDialogScene,
+        )
+    ),
+    pytest.param(
+        EscapeCase(
+            scene_class=DeleteAnimationDialogScene,
+            make_scene=_delete_animation_dialog,
+            quits=(0, 0),
+            then_active='game',
+        ),
+        id='delete-animation-dialog',
+    ),
+    pytest.param(
+        EscapeCase(
+            scene_class=DeleteFrameDialogScene,
+            make_scene=_delete_frame_dialog,
+            quits=(0, 0),
+            then_active='game',
+        ),
+        id='delete-frame-dialog',
+    ),
+]
+
+
+def _engine_built_in_scene_names() -> set[str]:
+    """Name every class the engine's source derives from BuiltInScene, at any depth.
+
+    Read from the installed engine's source, not from the classes imported so far, so a built-in
+    scene in a module nothing here imports is found too.
+
+    Returns:
+        The class names.
+
+    """
+    engine_root = Path(required(glitchygames.__file__, what="the engine's source")).parent
+    bases_by_class: dict[str, set[str]] = {}
+    for source in engine_root.rglob('*.py'):
+        for node in ast.walk(ast.parse(source.read_text(encoding='utf-8'))):
+            if isinstance(node, ast.ClassDef):
+                bases_by_class[node.name] = {
+                    base.id if isinstance(base, ast.Name) else ast.unparse(base).rsplit('.')[-1]
+                    for base in node.bases
+                }
+    found: set[str] = set()
+    derived_from = {'BuiltInScene'}
+    while True:
+        more = {name for name, bases in bases_by_class.items() if bases & derived_from} - found
+        if not more:
+            return found
+        found |= more
+        derived_from |= more
+
+
+class TestOneEscapeAsksToQuitAtMostOnce:
+    """One Esc, pressed then let go through the engine, asks to quit at most once, anywhere.
+
+    The engine's half of the sweep: every built-in scene, and a game's own scene. Each game that
+    handles Esc itself checks its own scenes with the same ``RunningGame.quits_asked_for_by``
+    (tests/test_every_escape_handling_scene_is_checked.py holds the list).
+    """
+
+    def test_every_built_in_scene_is_a_case(self):
+        """A new built-in scene joins ESCAPE_CASES, so one Esc is counted there too."""
+        cases = {
+            case.scene_class.__name__
+            for parameter in ESCAPE_CASES
+            for case in parameter.values
+            if isinstance(case, EscapeCase)
+        }
+        built_in_scenes = _engine_built_in_scene_names()
+
+        assert 'PauseScene' in built_in_scenes  # the scan finds them
+        assert built_in_scenes <= cases
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('case', ESCAPE_CASES)
+    def test_one_escape_asks_to_quit_as_its_scene_says(self, isolated_scene_manager, case):
+        """The QUITs the press and the release ask for: never more than one in all."""
+        game = _start_held_input_game(isolated_scene_manager)
+        stage = RunningGame(isolated_scene_manager)
+        scene: Scene = game
+        if case.make_scene is not None:
+            scene = case.make_scene(game)
+            game.next_scene = scene
+            stage.run_frame()
+        if type(isolated_scene_manager.active_scene) is not case.scene_class:
+            pytest.fail(f'{isolated_scene_manager.active_scene} is up, not a {case.scene_class}')
+
+        quits = stage.quits_asked_for_by(pygame.K_ESCAPE)
+
+        assert quits == case.quits
+        assert sum(quits) <= 1
+        expected_active = scene if case.then_active == 'scene' else game
+        assert isolated_scene_manager.active_scene is expected_active
+        _draw_the_active_scene(isolated_scene_manager)
 
 
 if __name__ == '__main__':

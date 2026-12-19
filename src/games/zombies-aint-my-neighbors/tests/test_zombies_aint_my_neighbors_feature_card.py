@@ -555,3 +555,14 @@ def test_the_card_compiles_no_sound_from_start_to_end():
 
     assert card.next_scene is None
     assert compiles(card) == 0
+
+
+@pytest.mark.draws_frames
+def test_one_escape_asks_to_quit_once():
+    """One Esc, pressed then let go, asks to quit once: on its release, as every scene does.
+
+    Each half counts (``RunningGame.quits_asked_for_by``), so a press that quit as well would
+    show (bugs/2026-12-19-escape-on-the-pause-or-game-over-screen-asks-to-quit-twice.md).
+    """
+    with support.running_screen(scene_class=FeatureCardScene) as (game, _scene):
+        assert game.quits_asked_for_by(pygame.K_ESCAPE) == (0, 1)

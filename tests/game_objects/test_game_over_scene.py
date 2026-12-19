@@ -163,14 +163,6 @@ class TestGameOverScene:
 
             assert len(_take_quit_events()) == 1
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason=(
-            'Esc quits on its press, and its release asks to quit again '
-            '(bugs/2026-12-19-escape-on-the-pause-or-game-over-screen-asks-to-quit-twice.md)'
-        ),
-    )
     @pytest.mark.draws_frames
     def test_one_escape_press_and_release_asks_to_quit_once(self, mocker):
         """A player's one Esc on the game-over screen, pressed then let go, posts one QUIT."""
@@ -352,14 +344,21 @@ class TestGameOverSceneRestart:
     @pytest.mark.draws_frames
     @pytest.mark.parametrize('input_mode', GAMEPAD_INPUT_MODES)
     @pytest.mark.parametrize('button', [pygame.CONTROLLER_BUTTON_B, pygame.CONTROLLER_BUTTON_BACK])
-    def test_b_or_back_quits(self, input_mode, button):
-        """B or Back quits on its press, as ESC does: one QUIT event."""
-        with _game_over_screen_showing(input_mode=input_mode) as (game, _screen, _ended_game):
+    def test_b_or_back_quits(self, input_mode, button, mocker):
+        """B or Back quits on its press, as ESC does: one QUIT event, and none on its release."""
+        with _game_over_screen_showing(input_mode=input_mode) as (game, screen, _ended_game):
             _take_quit_events()
+            _press_handler, release_handler = pad_button_handlers(input_mode=input_mode)
+            released = mocker.spy(screen, release_handler)
 
             game.run_frame(pad_button(input_mode=input_mode, button=button, pressed=True))
 
             assert len(_take_quit_events()) == 1
+
+            game.run_frame(pad_button(input_mode=input_mode, button=button, pressed=False))
+
+            assert released.call_count == 1
+            assert _take_quit_events() == []
             _draw_the_active_scene(game.manager)
 
     @pytest.mark.draws_frames

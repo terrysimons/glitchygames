@@ -545,3 +545,21 @@ def test_a_press_after_the_hand_over_builds_no_second_title(mocker: MockerFixtur
         assert titles_built.call_count == 1
         # Draw it: the switch left the screen black
         game.run_frame()
+
+
+@pytest.mark.draws_frames
+def test_one_escape_asks_for_no_quit(mocker):
+    """One Esc, pressed then let go, asks for no quit: its press skips to the title.
+
+    Each half counts (``RunningGame.quits_asked_for_by``): the base scene's quit on Esc's release
+    never fires here
+    (bugs/2026-12-19-escape-on-the-pause-or-game-over-screen-asks-to-quit-twice.md).
+    """
+    from zombies_aint_my_neighbors.title import TitleScene
+
+    with support.running_screen(scene_class=IntroScene) as (game, _intro):
+        releases = mocker.spy(TitleScene, 'on_key_up_event')
+
+        assert game.quits_asked_for_by(pygame.K_ESCAPE) == (0, 0)
+        # The release arrived, on the title the press brought up
+        assert releases.call_count == 1

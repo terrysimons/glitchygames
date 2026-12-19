@@ -5108,6 +5108,22 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         """
         self._keys_pressed_in_scene.clear()
 
+    def consume_key_release(self: Self, *, key: int) -> None:
+        """Take a key's release as this scene's own, so the base scene's quit never acts on it.
+
+        A scene that acts on a key's press (the pause and game-over screens quit on Esc's press;
+        Drawing Fire's Esc is a seat's Back) calls this from its own ``on_key_up_event`` for that
+        key's release, instead of the base handler: the press recorded by ``record_key_press`` is
+        forgotten, as a release consumes its press, and ``on_key_up_event``'s quit on Q or Esc
+        never fires for it. One Esc, pressed and let go, then asks to quit at most once
+        (bugs/2026-12-19-escape-on-the-pause-or-game-over-screen-asks-to-quit-twice.md).
+
+        Args:
+            key: The released key.
+
+        """
+        self._keys_pressed_in_scene.discard(key)
+
     def _handle_quit_key_press(self) -> None:
         """Handle quit key press when no sprites are focused."""
         self.log.info('Quit requested')

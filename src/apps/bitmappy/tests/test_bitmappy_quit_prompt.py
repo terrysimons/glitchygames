@@ -27,6 +27,7 @@ from src.apps.bitmappy.tests.running_editor_support import (
 )
 from src.apps.bitmappy.tests.training_library_support import use_training_library
 
+from bitmappy.editor import BitmapEditorScene
 from glitchygames.checks import required
 from glitchygames.ui.dialogs import (
     CONFIRMATION_BUTTON_COLOR,
@@ -1037,3 +1038,19 @@ class TestTheMouseCursorIsTheGamesAfterTheCanvasHidesIt:
             editor.scene.cleanup()
 
             assert pygame.mouse.get_visible() is True
+
+
+@pytest.mark.draws_frames
+def test_one_escape_asks_to_quit_once():
+    """One Esc, pressed then let go, asks to quit once: on its release, as every scene does.
+
+    The quit prompt's tests here read what that QUIT then does.
+
+    Each half counts (``RunningGame.quits_asked_for_by``), so a press that quit as well would
+    show (bugs/2026-12-19-escape-on-the-pause-or-game-over-screen-asks-to-quit-twice.md).
+    """
+    with running_editor_with_posted_input(UndoingEditor) as editor:
+        if not isinstance(editor.manager.active_scene, BitmapEditorScene):
+            pytest.fail(f'The editor is not up: {editor.manager.active_scene}')
+
+        assert editor.quits_asked_for_by(pygame.K_ESCAPE) == (0, 1)

@@ -165,6 +165,9 @@ class GameOverScene(BuiltInScene):
             # Spacebar was pressed and now released - restart the game
             self._space_pressed = False
             self.play_again()
+        elif event.key == pygame.K_ESCAPE:
+            # ESC quit on its press: its release is this screen's, never a second quit
+            self.consume_key_release(key=event.key)
         else:
             # Let the base Scene class handle other keys
             super().on_key_up_event(event)

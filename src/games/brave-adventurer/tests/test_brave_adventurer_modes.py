@@ -1071,3 +1071,19 @@ class TestTheFontCacheFill:
         assert hosts.requested == [_tiny5_url()]
         assert f'fetched {TINY5_ID}' in capsys.readouterr().out.splitlines()
         assert missing_fonts(font_ids=(TINY5_ID,), game_package=GAME_FONT_CATALOG_PACKAGE) == ()
+
+
+@pytest.mark.draws_frames
+def test_one_escape_asks_for_no_quit(mocker):
+    """One Esc, pressed then let go, asks for no quit: Escape does nothing on the title.
+
+    Each half counts (``RunningGame.quits_asked_for_by``): the base scene's quit on Esc's release
+    never fires here
+    (bugs/2026-12-19-escape-on-the-pause-or-game-over-screen-asks-to-quit-twice.md).
+    """
+    with _running_title_screen(input_mode=InputMode.JOYSTICK) as (game, scene):
+        releases = mocker.spy(scene, 'on_key_up_event')
+
+        assert game.quits_asked_for_by(pygame.K_ESCAPE) == (0, 0)
+        # The release arrived
+        assert releases.call_count == 1
