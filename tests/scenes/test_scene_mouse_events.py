@@ -16,11 +16,10 @@ from glitchygames import events
 from glitchygames.events.base import UnhandledEventError
 from glitchygames.events.mouse import MouseEventManager, takes_mouse_events
 from glitchygames.replay.ghosts import GhostSample, GhostSprite, GhostTrack
-from glitchygames.replay.tools.golden_traces import golden_game
 from glitchygames.scenes import Scene
 from glitchygames.sprites import AnimatedSprite, Sprite
 from glitchygames.sprites.root_sprite import RootSprite
-from tests.ui.mouse_capture_support import move, press, release
+from tests.ui.running_widgets_support import WidgetStage, running_widgets
 
 # Every scene mouse handler that hands the event on to sprites
 SPRITE_MOUSE_HANDLERS = (
@@ -861,20 +860,18 @@ OVER_THE_DRAGGED_SPRITE = (130, 130)
 BESIDE_THE_DRAGGED_SPRITE = (400, 300)
 
 
-class DragGame(Scene):
-    """A plain Scene: a backdrop, the sprite dragged, and a sprite beside it where a drag goes.
+class DragGame(WidgetStage):
+    """A plain stage: the sprite dragged, and a sprite beside it where a drag goes.
 
-    The backdrop takes every press over nothing; both sprites note what they are handed.
+    The stage's backdrop takes every press over nothing, and the stage ignores a motion itself;
+    both sprites note what they are handed.
     """
 
     NAME = 'Drag'
 
     def setup(self) -> None:
-        """Make the backdrop and the sprites."""
+        """Make the sprites (the stage lays the backdrop)."""
         super().setup()
-        self.backdrop = Sprite(
-            0, 0, self.screen_width, self.screen_height, name='Backdrop', groups=self.all_sprites
-        )
         self.dragged = DragRecordingSprite(
             *DRAGGED_SPRITE_RECT, name='Dragged', groups=self.all_sprites
         )
@@ -888,9 +885,6 @@ class DragGame(Scene):
         )
         # Drawn light, so the frame is not all black (tests/display_canvas.py)
         self.dragged.image.fill((200, 200, 200))
-
-    def on_mouse_motion_event(self, event: events.MouseMotionEvent) -> None:
-        """Ignore it: the mouse manager hands the motion to the sprite under the pointer."""
 
 
 @pytest.mark.draws_frames
@@ -913,14 +907,14 @@ class TestADragFollowsItsPress:
     )
     def test_the_pressed_sprite_gets_the_drag_and_the_drop(self, dragged_to, button):
         drag_handler, drop_handler = DRAG_AND_DROP_HANDLERS[button]
-        buttons_held = tuple(int(held == button) for held in DRAG_AND_DROP_HANDLERS)
-        with golden_game(scene_class=DragGame, random_seed=1) as manager:
-            scene = manager.active_scene
+        left, middle, right = (int(held == button) for held in DRAG_AND_DROP_HANDLERS)
+        with running_widgets(scene_class=DragGame) as stage:
+            scene = stage.scene
             assert isinstance(scene, DragGame)
-            press(manager, OVER_THE_DRAGGED_SPRITE, button=button)
+            stage.mouse_down(OVER_THE_DRAGGED_SPRITE, button=button)
 
-            move(manager, dragged_to, buttons_held=buttons_held)
-            release(manager, dragged_to, button=button)
+            stage.move_mouse(dragged_to, buttons=(left, middle, right))
+            stage.mouse_up(dragged_to, button=button)
 
             assert scene.dragged.noted == [
                 ('on_mouse_drag_event', dragged_to),
@@ -950,25 +944,25 @@ class TestAClickWithNoDragLeavesNoNote:
         sprite too.
         """
         caplog.set_level(logging.CRITICAL, logger='game')
-        with golden_game(scene_class=DragGame, random_seed=1) as manager:
-            scene = manager.active_scene
+        with running_widgets(scene_class=DragGame) as stage:
+            scene = stage.scene
             assert isinstance(scene, DragGame)
             clicked = DragRecordingSprite(
                 *DRAGGED_SPRITE_RECT, name='Clicked', groups=scene.all_sprites
             )
             clicked_reference = weakref.ref(clicked)
-            press(manager, OVER_THE_DRAGGED_SPRITE, button=button)
-            release(manager, OVER_THE_DRAGGED_SPRITE, button=button)
+            stage.mouse_down(OVER_THE_DRAGGED_SPRITE, button=button)
+            stage.mouse_up(OVER_THE_DRAGGED_SPRITE, button=button)
             # No drag came, so no drop either
             assert clicked.noted == []
             clicked.kill()
             del clicked
 
             # Held, not yet let go of: its release would replace the note anyway
-            press(manager, BESIDE_THE_DRAGGED_SPRITE, button=button)
+            stage.mouse_down(BESIDE_THE_DRAGGED_SPRITE, button=button)
             gc.collect()
             still_kept = clicked_reference() is not None
-            release(manager, BESIDE_THE_DRAGGED_SPRITE, button=button)
+            stage.mouse_up(BESIDE_THE_DRAGGED_SPRITE, button=button)
 
         assert still_kept is False
 
