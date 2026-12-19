@@ -39,14 +39,7 @@ from tests.fonts.font_fixtures import (
 )
 from tests.running_game_support import UndeliveredInputError, key_event
 from tests.ui.key_repeat_support import BUSY_GAME, QUIET_GAME, watch_game_input
-from tests.ui.mouse_capture_support import (
-    EMPTY_PLACE,
-    WidgetsGame,
-    move,
-    press,
-    release,
-    scrollbar_thumb_center,
-)
+from tests.ui.mouse_capture_support import EMPTY_PLACE, WidgetsGame, scrollbar_thumb_center
 from tests.ui.running_widgets_support import RunningWidgets, hold_modifiers, running_widgets
 
 # Test constants
@@ -4001,23 +3994,25 @@ class TestAScrollbarLetGoOfOutsideTheBox:
     """
 
     @pytest.mark.parametrize('let_go_over', ['an empty place', 'the slider'])
-    def test_a_later_move_over_the_box_scrolls_nothing(self, let_go_over):
-        with golden_game(scene_class=WidgetsGame, random_seed=1) as manager:
-            scene = manager.active_scene
+    def test_a_later_move_over_the_box_scrolls_nothing(self, let_go_over, mocker):
+        with running_widgets(scene_class=WidgetsGame) as stage:
+            scene = stage.scene
             assert isinstance(scene, WidgetsGame)
             notes = scene.notes
-            manager.run_frame()
+            stage.run_frame()
             assert notes.scrollbar.is_visible
             thumb = scrollbar_thumb_center(notes)
-            press(manager, thumb)
+            stage.mouse_down(thumb)
             assert notes.scrollbar.is_dragging
             offset = notes.scroll_offset
 
-            release(
-                manager,
-                EMPTY_PLACE if let_go_over == 'an empty place' else scene.slider.rect.center,
+            stage.mouse_up(
+                EMPTY_PLACE if let_go_over == 'an empty place' else scene.slider.rect.center
             )
-            move(manager, (thumb[0], notes.rect.top + 2))
+            moved = mocker.spy(notes, 'on_mouse_motion_event')
+            stage.move_mouse((thumb[0], notes.rect.top + 2))
+
+            assert moved.call_count == 1
 
             assert notes.scrollbar.is_dragging is False
             assert notes.scroll_offset == offset > 0

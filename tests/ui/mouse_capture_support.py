@@ -1,22 +1,18 @@
-"""A plain game with one of every pressable widget, and real mouse input for it, frame by frame.
+"""Plain games with one of every pressable widget, and with a menu bar, for the running stage.
 
 For the pointer-capture tests: a widget that got a press gets its release wherever the pointer
 is then, once, and a widget under the release that did not get the press gets none
 (bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md).
 
-Every event is posted to pygame's queue and taken by the engine in a frame of its own
-(``SceneManager.run_frame``), as a player's is.
+Each game is a ``WidgetStage``, run with ``running_widgets(scene_class=...)``
+(tests/ui/running_widgets_support.py), so its input is posted as a player's is and a frame
+whose input the engine did not deliver fails.
 """
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, ClassVar, Final, Literal
+from typing import TYPE_CHECKING, ClassVar, Final, Literal
 
-import pygame
-
-from glitchygames.recording import post_input_event
-from glitchygames.scenes import Scene
-from glitchygames.sprites import Sprite
 from glitchygames.ui import (
     ButtonSprite,
     CheckboxSprite,
@@ -26,10 +22,10 @@ from glitchygames.ui import (
     SliderSprite,
     TextBoxSprite,
 )
+from tests.ui.running_widgets_support import WidgetStage
 
 if TYPE_CHECKING:
-    from glitchygames.events import HashableEvent, MouseMotionEvent
-    from glitchygames.replay.tools.golden_traces import GoldenTraceSceneManager
+    from glitchygames.events import HashableEvent
 
 # A place over no widget
 EMPTY_PLACE: Final = (600, 400)
@@ -39,11 +35,12 @@ NOTES_TEXT: Final = '\n'.join(f'line {number}' for number in range(40))
 MOUSE_BUTTONS: Final = (1, 2, 3)
 
 
-class WidgetsGame(Scene):
+class WidgetsGame(WidgetStage):
     """A game outside Bitmappy: a plain Scene with a slider, a button, a checkbox and text boxes.
 
-    Every click the button reports is noted in ``clicks``. A backdrop under them all takes every
-    press over no widget, so no release is ever over nothing (the scene's stub would report it).
+    Every click the button reports is noted in ``clicks``. The stage's backdrop under them all
+    takes every press over no widget, so no release is ever over nothing (the scene's stub would
+    report it).
     """
 
     NAME = 'Widgets'
@@ -52,9 +49,6 @@ class WidgetsGame(Scene):
         """Make the widgets."""
         super().setup()
         self.clicks: list[str] = []
-        self.backdrop = Sprite(
-            0, 0, self.screen_width, self.screen_height, name='Backdrop', groups=self.all_sprites
-        )
         self.slider = SliderSprite(20, 20, name='R', groups=self.all_sprites)
         self.button = ButtonSprite(20, 60, 80, 20, name='Go', groups=self.all_sprites)
         self.button.callbacks = {
@@ -65,14 +59,6 @@ class WidgetsGame(Scene):
         self.notes = MultiLineTextBox(
             20, 120, 200, 60, name='Notes', text=NOTES_TEXT, groups=self.all_sprites
         )
-
-    def on_mouse_motion_event(self, event: MouseMotionEvent) -> None:
-        """Ignore it: the mouse manager hands the motion to the widget under the pointer."""
-
-    def cleanup(self) -> None:
-        """Let go of the focus, as a scene with a text box does."""
-        self.notes.deactivate()
-        super().cleanup()
 
     def widgets_held(self) -> list[str]:
         """Name every widget still dragging or drawn pressed.
@@ -100,12 +86,12 @@ MENU_ITEM_WIDTH: Final = 50
 MENU_BAR_HEIGHT: Final = 24
 
 
-class MenusGame(Scene):
+class MenusGame(WidgetStage):
     """A plain Scene with a menu bar of three items, made in the order ``ORDER`` names.
 
     The order is the sprite group's, so it is the order a release reaches the bar and its items
     in: a game may make its items before its bar. Every choice the menu posts is noted in
-    ``chosen``, by the item's name. A backdrop takes every press over nothing.
+    ``chosen``, by the item's name. The stage's backdrop takes every press over nothing.
     """
 
     NAME = 'Menus'
@@ -115,9 +101,6 @@ class MenusGame(Scene):
         """Make the bar and its items, in the game's order."""
         super().setup()
         self.chosen: list[str | None] = []
-        self.backdrop = Sprite(
-            0, 0, self.screen_width, self.screen_height, name='Backdrop', groups=self.all_sprites
-        )
         self.items: list[MenuItem] = []
         if self.ORDER == 'bar first':
             self._make_bar()
@@ -150,7 +133,8 @@ class MenusGame(Scene):
         )
 
     def on_menu_item_event(self, event: HashableEvent) -> None:
-        """Note the item chosen."""
+        """Note the item chosen (and the choice, as the stage does)."""
+        super().on_menu_item_event(event)
         self.chosen.append(event.menu.name)
 
 
@@ -164,56 +148,6 @@ class MenusMadeBarBetweenItemsGame(MenusGame):
     """The menu game, its bar made between its first and second items."""
 
     ORDER: ClassVar[MenuOrder] = 'bar between items'
-
-
-def post_mouse(
-    manager: GoldenTraceSceneManager,
-    event_type: int,
-    position: tuple[float, float],
-    *,
-    button: int = 1,
-    buttons_held: tuple[int, ...] = (0, 0, 0),
-) -> None:
-    """Post one mouse event and run the frame that takes it.
-
-    Args:
-        manager: The game's scene manager.
-        event_type: ``MOUSEBUTTONDOWN``, ``MOUSEBUTTONUP`` or ``MOUSEMOTION``.
-        position: Where the pointer is.
-        button: The button pressed or let go of.
-        buttons_held: For a motion, which of buttons 1 to 3 are down.
-    """
-    attributes: dict[str, Any] = {'pos': position}
-    if event_type == pygame.MOUSEMOTION:
-        attributes |= {'rel': (0, 0), 'buttons': buttons_held}
-    else:
-        attributes['button'] = button
-    post_input_event(pygame.event.Event(event_type, attributes))
-    manager.run_frame()
-
-
-def press(
-    manager: GoldenTraceSceneManager, position: tuple[float, float], *, button: int = 1
-) -> None:
-    """Press a button at a position, in a frame of its own."""
-    post_mouse(manager, pygame.MOUSEBUTTONDOWN, position, button=button)
-
-
-def release(
-    manager: GoldenTraceSceneManager, position: tuple[float, float], *, button: int = 1
-) -> None:
-    """Let go of a button at a position, in a frame of its own."""
-    post_mouse(manager, pygame.MOUSEBUTTONUP, position, button=button)
-
-
-def move(
-    manager: GoldenTraceSceneManager,
-    position: tuple[float, float],
-    *,
-    buttons_held: tuple[int, ...] = (0, 0, 0),
-) -> None:
-    """Move the pointer to a position, in a frame of its own."""
-    post_mouse(manager, pygame.MOUSEMOTION, position, buttons_held=buttons_held)
 
 
 def scrollbar_thumb_center(notes: MultiLineTextBox) -> tuple[int, int]:
