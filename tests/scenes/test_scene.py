@@ -2,6 +2,7 @@
 
 import contextlib
 import gc
+import logging
 import re
 import weakref
 from typing import TYPE_CHECKING
@@ -18,6 +19,8 @@ from glitchygames.checks import MissingValueError, required
 from glitchygames.color import BLUE, RED
 from glitchygames.engine_context import EngineContext
 from glitchygames.events import ALL_EVENTS, FPSEVENT, JOYBATTERYUPDATED, SDL_ONLY_EVENT_TYPE_NAMES
+from glitchygames.events.base import event_type_name
+from glitchygames.input.input_devices import InputMode
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.interfaces import SceneInterface
 from glitchygames.lighting.lights import DEFAULT_LIGHT_SET
@@ -25,21 +28,37 @@ from glitchygames.lighting.scene import SceneLighting
 from glitchygames.opacity import OPAQUE, has_per_pixel_alpha
 from glitchygames.performance import AdaptiveClamping
 from glitchygames.performance import adaptive_clamping as adaptive_clamping_module
+from glitchygames.recording import post_input_event
 from glitchygames.scenes import Scene, SceneManager
-from glitchygames.scenes.scene import JITTER_SAMPLE_BUFFER_MAX_SIZE
+from glitchygames.scenes.scene import ACTIVE_SCENE, JITTER_SAMPLE_BUFFER_MAX_SIZE
 from glitchygames.sources import advance_frame_clock
 from glitchygames.sprites.animated import AnimatedSprite
 from glitchygames.sprites.frame import SpriteFrame
+from glitchygames.transitions.fade import FadeTransition
 from glitchygames.ui.input_settings import (
     gain_input_focus,
     input_focus_holds_begun,
     release_input_focus,
 )
 from tests.display_canvas import CANVAS_PATTERN
+from tests.input.stand_in_devices import STAND_IN_PAD, STAND_IN_STICK
 from tests.logged_messages import logged_message
+from tests.running_game_support import (
+    ExpectedDiscards,
+    RunningGame,
+    controller_button,
+    joystick_button,
+    key_event,
+    running_game,
+)
+from tests.ui.running_widgets_support import held_buttons, running_widgets
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Generator, Sequence
+
+    from pytest_mock import MockType
+
+    from glitchygames.events import KeyEvent
 
 
 def _install_frame_input(*, mouse_position: tuple[int, int], mouse_focused: bool) -> None:
@@ -103,7 +122,7 @@ class RecordingSprite(pygame.sprite.DirtySprite):
         self.dirty = dirty
         self.is_active = is_active
         self.name = name
-        self.key_down_events: list[object] = []
+        self.key_down_events: list[KeyEvent] = []
         self.update_count = 0
         self.nested_update_count = 0
         self.focus_lost_count = 0
@@ -116,13 +135,374 @@ class RecordingSprite(pygame.sprite.DirtySprite):
         """Note that the scene updated it."""
         self.update_count += 1
 
-    def on_key_down_event(self, event: object) -> None:
+    def on_key_down_event(self, event: KeyEvent) -> None:
         """Note a key-down the scene gave it."""
         self.key_down_events.append(event)
 
     def on_focus_lost(self) -> None:
         """Note that the scene took its focus away."""
         self.focus_lost_count += 1
+
+
+class PlainGame(Scene):
+    """A plain Scene with nothing of its own, run as a game: the ``Scene()`` the tests made by hand.
+
+    No sprite and no handler of its own, so each input reaches Scene's own handler (or the stub it
+    falls through to), and a press or release is over nothing, as it was by hand.
+    """
+
+    NAME = 'Plain game'
+
+
+@contextlib.contextmanager
+def _running_plain_game() -> Generator[tuple[RunningGame, PlainGame]]:
+    """Run the plain game, the stand-in stick and pad plugged in, the pad on its controller layer.
+
+    Yields:
+        The running game and its scene.
+
+    """
+    with running_game(
+        scene_class=PlainGame,
+        input_mode=InputMode.AUTO,
+        stand_in_devices=(STAND_IN_STICK, STAND_IN_PAD),
+    ) as running:
+        yield running
+
+
+def _take_quit_events() -> list[pygame.event.Event]:
+    """Remove and return the QUIT events waiting in pygame's real event queue.
+
+    Returns:
+        The QUIT events.
+
+    """
+    return pygame.event.get(eventtype=pygame.QUIT)
+
+
+def _types_and_keys(key_events: list[KeyEvent]) -> list[tuple[int, int]]:
+    """Return the type and key of each key event a sprite noted, in order.
+
+    The engine hands a sprite its own copy of the posted event, so the event cannot be compared
+    by identity, as a hand call's could: its type and key are.
+
+    Returns:
+        The (type, key) of each event.
+
+    """
+    return [(key_event.type, key_event.key) for key_event in key_events]
+
+
+# Where the tests point and press: the position the hand calls gave their events
+POINTER = (100, 100)
+# A key no scene acts on
+PLAIN_KEY = pygame.K_a
+
+
+def _press(button: int) -> pygame.event.Event:
+    return pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=POINTER, button=button)
+
+
+def _release(button: int) -> pygame.event.Event:
+    return pygame.event.Event(pygame.MOUSEBUTTONUP, pos=POINTER, button=button)
+
+
+def _touchpad(event_type: int) -> pygame.event.Event:
+    return pygame.event.Event(
+        event_type,
+        instance_id=STAND_IN_PAD.instance_id,
+        touchpad=0,
+        finger=0,
+        x=0.5,
+        y=0.5,
+        pressure=1.0,
+    )
+
+
+def _finger(event_type: int) -> pygame.event.Event:
+    return pygame.event.Event(
+        event_type, touch_id=0, finger_id=0, x=0.5, y=0.5, dx=0.0, dy=0.0, pressure=1.0
+    )
+
+
+def _unplugged(*, instance_id: int, mapped: bool) -> tuple[pygame.event.Event, ...]:
+    """Return what SDL posts when a device is unplugged (a mapped pad: both layers)."""
+    removed = pygame.event.Event(pygame.JOYDEVICEREMOVED, instance_id=instance_id)
+    if not mapped:
+        return (removed,)
+    return (removed, pygame.event.Event(pygame.CONTROLLERDEVICEREMOVED, instance_id=instance_id))
+
+
+# Each input handler of a plain Scene, and the frames of input a player sends that reach it: the
+# hand calls' Mock events made real (a key no scene acts on; a press or release over nothing, at
+# the hand calls' position; the stand-in stick's or pad's). A release is a lone one, as the hand
+# call's was; a device is unplugged before it is plugged in again
+PLAIN_SCENE_INPUT: dict[str, tuple[tuple[pygame.event.Event, ...], ...]] = {
+    'on_key_down_event': ((key_event(event_type=pygame.KEYDOWN, key=PLAIN_KEY),),),
+    'on_key_up_event': ((key_event(event_type=pygame.KEYUP, key=PLAIN_KEY),),),
+    'on_mouse_button_down_event': ((_press(1),),),
+    'on_mouse_button_up_event': ((_release(1),),),
+    'on_left_mouse_button_down_event': ((_press(1),),),
+    'on_middle_mouse_button_down_event': ((_press(2),),),
+    'on_right_mouse_button_down_event': ((_press(3),),),
+    'on_left_mouse_button_up_event': ((_release(1),),),
+    'on_middle_mouse_button_up_event': ((_release(2),),),
+    'on_right_mouse_button_up_event': ((_release(3),),),
+    'on_mouse_motion_event': (
+        (pygame.event.Event(pygame.MOUSEMOTION, pos=POINTER, rel=POINTER, buttons=(0, 0, 0)),),
+    ),
+    'on_mouse_wheel_event': (
+        (pygame.event.Event(pygame.MOUSEWHEEL, x=0, y=1, flipped=False, which=0),),
+    ),
+    'on_joy_axis_motion_event': (
+        (
+            pygame.event.Event(
+                pygame.JOYAXISMOTION, instance_id=STAND_IN_STICK.instance_id, axis=0, value=0.5
+            ),
+        ),
+    ),
+    'on_joy_button_down_event': (
+        (joystick_button(instance_id=STAND_IN_STICK.instance_id, button=0, pressed=True),),
+    ),
+    'on_joy_button_up_event': (
+        (joystick_button(instance_id=STAND_IN_STICK.instance_id, button=0, pressed=False),),
+    ),
+    'on_joy_hat_motion_event': (
+        (
+            pygame.event.Event(
+                pygame.JOYHATMOTION, instance_id=STAND_IN_STICK.instance_id, hat=0, value=(1, 0)
+            ),
+        ),
+    ),
+    'on_joy_ball_motion_event': (
+        (
+            pygame.event.Event(
+                pygame.JOYBALLMOTION, instance_id=STAND_IN_STICK.instance_id, ball=0, rel=(1, 0)
+            ),
+        ),
+    ),
+    'on_joy_device_added_event': (
+        _unplugged(instance_id=STAND_IN_STICK.instance_id, mapped=False),
+        (
+            pygame.event.Event(
+                pygame.JOYDEVICEADDED,
+                device_index=STAND_IN_STICK.device_index,
+                guid=STAND_IN_STICK.guid,
+            ),
+        ),
+    ),
+    'on_joy_device_removed_event': (
+        _unplugged(instance_id=STAND_IN_STICK.instance_id, mapped=False),
+    ),
+    'on_controller_axis_motion_event': (
+        (
+            pygame.event.Event(
+                pygame.CONTROLLERAXISMOTION,
+                instance_id=STAND_IN_PAD.instance_id,
+                axis=pygame.CONTROLLER_AXIS_LEFTX,
+                value=16384,
+            ),
+        ),
+    ),
+    'on_controller_button_down_event': (
+        (controller_button(instance_id=STAND_IN_PAD.instance_id, button=0, pressed=True),),
+    ),
+    'on_controller_button_up_event': (
+        (controller_button(instance_id=STAND_IN_PAD.instance_id, button=0, pressed=False),),
+    ),
+    'on_controller_device_added_event': (
+        _unplugged(instance_id=STAND_IN_PAD.instance_id, mapped=True),
+        (
+            pygame.event.Event(
+                pygame.CONTROLLERDEVICEADDED,
+                device_index=STAND_IN_PAD.device_index,
+                guid=STAND_IN_PAD.guid,
+            ),
+        ),
+    ),
+    'on_controller_device_removed_event': (
+        _unplugged(instance_id=STAND_IN_PAD.instance_id, mapped=True),
+    ),
+    'on_controller_device_remapped_event': (
+        (
+            pygame.event.Event(
+                pygame.CONTROLLERDEVICEREMAPPED, instance_id=STAND_IN_PAD.instance_id
+            ),
+        ),
+    ),
+    'on_controller_touchpad_down_event': ((_touchpad(pygame.CONTROLLERTOUCHPADDOWN),),),
+    'on_controller_touchpad_motion_event': ((_touchpad(pygame.CONTROLLERTOUCHPADMOTION),),),
+    'on_controller_touchpad_up_event': ((_touchpad(pygame.CONTROLLERTOUCHPADUP),),),
+    'on_touch_down_event': ((_finger(pygame.FINGERDOWN),),),
+    'on_touch_motion_event': ((_finger(pygame.FINGERMOTION),),),
+    'on_touch_up_event': ((_finger(pygame.FINGERUP),),),
+    'on_drop_begin_event': ((pygame.event.Event(pygame.DROPBEGIN),),),
+    'on_drop_file_event': (
+        (pygame.event.Event(pygame.DROPFILE, file='/nonexistent/dropped.toml'),),
+    ),
+    'on_drop_text_event': ((pygame.event.Event(pygame.DROPTEXT, text='dropped'),),),
+    'on_drop_complete_event': ((pygame.event.Event(pygame.DROPCOMPLETE),),),
+    'on_text_input_event': ((pygame.event.Event(pygame.TEXTINPUT, text='a'),),),
+}
+
+# The handlers a plain Scene falls through to a stub for (glitchygames/events/
+# input_event_interfaces.py), which reports the event: it raises under --no-unhandled-events,
+# which the harness gives every game, and logs on a player's run (with --debug-events). The hand
+# calls made the scene with a player's options, so these cases run as a player's game does: without
+# the flag, with the log on, and each checks the stub logged the event it was sent
+REPORTED_BY_A_STUB = frozenset({
+    'on_mouse_motion_event',
+    'on_mouse_wheel_event',
+    'on_joy_axis_motion_event',
+    'on_joy_hat_motion_event',
+    'on_joy_ball_motion_event',
+    'on_controller_axis_motion_event',
+    'on_controller_touchpad_down_event',
+    'on_controller_touchpad_motion_event',
+    'on_controller_touchpad_up_event',
+    'on_drop_begin_event',
+    'on_drop_file_event',
+    'on_drop_text_event',
+    'on_drop_complete_event',
+})
+PLAYERS_RUN = pytest.mark.unhandled_events_allowed(
+    reason=(
+        "a plain Scene's stub on a player's run, as the scene the test made by hand had it: it "
+        'logs the event and raises nothing'
+    )
+)
+
+
+def _marks_of_a_stub(*, handler_name: str, debug_events: bool) -> list[pytest.MarkDecorator]:
+    """Return the marks of a stub's case: a player's run, and the warning it logs if any.
+
+    A plain run (no --debug-events) logs nothing. A run with --debug-events logs one warning,
+    declared (glitchygames.testing.expected_logs) by the event's name, so a stub logging another
+    event, or none, fails.
+
+    Returns:
+        The marks.
+
+    """
+    if not debug_events:
+        return [PLAYERS_RUN]
+    event_name = event_type_name(PLAIN_SCENE_INPUT[handler_name][-1][-1].type)
+    return [
+        PLAYERS_RUN,
+        pytest.mark.expected_log('WARNING', 'game.events', f'Unhandled Event: {event_name} '),
+    ]
+
+
+def plain_scene_cases(handler_names: Sequence[str]) -> list[object]:
+    """Return the cases of each handler: a stub's two player runs (``REPORTED_BY_A_STUB``).
+
+    A stub runs plain (``debug_events`` False) and with --debug-events (True); any other handler
+    runs once, plain.
+
+    Returns:
+        The ``pytest.param`` cases of (handler name, debug_events), with readable ids.
+
+    """
+    return [
+        pytest.param(
+            handler_name,
+            debug_events,
+            id=f'{handler_name}-{"debug-events" if debug_events else "plain"}'
+            if handler_name in REPORTED_BY_A_STUB
+            else handler_name,
+            marks=_marks_of_a_stub(handler_name=handler_name, debug_events=debug_events)
+            if handler_name in REPORTED_BY_A_STUB
+            else [],
+        )
+        for handler_name in handler_names
+        for debug_events in ((False, True) if handler_name in REPORTED_BY_A_STUB else (False,))
+    ]
+
+
+# A scene's mouse button handlers: the generic press and release, then each button's own
+BUTTON_HANDLERS = (
+    'on_mouse_button_down_event',
+    'on_mouse_button_up_event',
+    'on_left_mouse_button_down_event',
+    'on_middle_mouse_button_down_event',
+    'on_right_mouse_button_down_event',
+    'on_left_mouse_button_up_event',
+    'on_middle_mouse_button_up_event',
+    'on_right_mouse_button_up_event',
+)
+BUTTON_SIDES = {1: 'left', 2: 'middle', 3: 'right'}
+
+
+def _button_record(event: pygame.event.Event) -> dict[str, int]:
+    """Return the counts a press or release of a button gives the scene's button handlers.
+
+    The generic handler and the button's own, once each; the others none.
+
+    Returns:
+        The counts, by handler name.
+
+    """
+    half = 'down' if event.type == pygame.MOUSEBUTTONDOWN else 'up'
+    acting = {
+        f'on_mouse_button_{half}_event',
+        f'on_{BUTTON_SIDES[event.button]}_mouse_button_{half}_event',
+    }
+    return {handler_name: int(handler_name in acting) for handler_name in BUTTON_HANDLERS}
+
+
+def logged_unhandled_events(*, caplog, event: pygame.event.Event) -> list[str]:
+    """Return the messages the stub logged for an event, by the event's name.
+
+    Returns:
+        The messages (``Unhandled Event: NAME ...``) of that event type.
+
+    """
+    prefix = f'Unhandled Event: {event_type_name(event.type)} '
+    return [
+        record.getMessage() for record in caplog.records if record.getMessage().startswith(prefix)
+    ]
+
+
+def check_a_plain_scene_takes_its_input(
+    *, handler_name: str, debug_events: bool, mocker, caplog
+) -> None:
+    """Post a handler's input to the running plain game: it reaches the handler, and raises nothing.
+
+    The handler gets exactly one event, of the type posted last; every posted event is delivered
+    (``RunningGame.run_frame``). A press or release of a mouse button is checked against the whole
+    record of the scene's button handlers, so one handed to a wrong handler too fails. A handler
+    that is a stub (``REPORTED_BY_A_STUB``) runs as each player's run: plain (``debug_events``
+    False: no error, and no log record of the event) and with ``--debug-events`` (the event is
+    posted twice, the handler gets both, and the stub logs the event by name once).
+    """
+    frames = PLAIN_SCENE_INPUT[handler_name]
+    last_event = frames[-1][-1]
+    is_a_stub = handler_name in REPORTED_BY_A_STUB
+    with _running_plain_game() as (game, scene):
+        if is_a_stub:
+            assert scene.options['no_unhandled_events'] is False
+            assert scene.options['debug_events'] is False
+            scene.options['debug_events'] = debug_events
+            caplog.set_level(logging.WARNING)
+        button_handlers = (
+            _spy_on_each(mocker, scene=scene, handler_names=BUTTON_HANDLERS)
+            if handler_name in BUTTON_HANDLERS
+            else {}
+        )
+        handler = button_handlers.get(handler_name) or mocker.spy(scene, handler_name)
+
+        posts = 2 if debug_events else 1
+        for _ in range(posts):
+            for frame in frames:
+                game.run_frame(*frame)
+
+        assert handler.call_count == posts
+        assert handler.call_args.args[0].type == last_event.type
+        if button_handlers:
+            assert _counts(button_handlers) == _button_record(last_event)
+        if is_a_stub:
+            logged = logged_unhandled_events(caplog=caplog, event=last_event)
+            assert len(logged) == (1 if debug_events else 0)
 
 
 class TestScene:
@@ -281,55 +661,25 @@ class TestScene:
         # Test game event handling
         scene.on_game_event(mock_event)
 
-    def test_scene_on_key_down_event(self, mocker):
-        """Test Scene on_key_down_event method."""
-        scene = Scene()
-        mock_event = mocker.Mock()
-
-        # Test key down event handling
-        scene.on_key_down_event(mock_event)
-
-    def test_scene_on_key_up_event(self, mocker):
-        """Test Scene on_key_up_event method."""
-        scene = Scene()
-        mock_event = mocker.Mock()
-
-        # Test key up event handling
-        scene.on_key_up_event(mock_event)
-
-    def test_scene_on_mouse_button_down_event(self, mocker):
-        """Test Scene on_mouse_button_down_event method."""
-        scene = Scene()
-        mock_event = mocker.Mock()
-        mock_event.pos = (100, 100)  # Provide proper position
-
-        # Test mouse button down event handling
-        scene.on_mouse_button_down_event(mock_event)
-
-    def test_scene_on_mouse_button_up_event(self, mocker):
-        """Test Scene on_mouse_button_up_event method."""
-        scene = Scene()
-        mock_event = mocker.Mock()
-        mock_event.pos = (100, 100)  # Provide proper position
-
-        # Test mouse button up event handling
-        scene.on_mouse_button_up_event(mock_event)
-
-    def test_scene_on_mouse_motion_event(self, mocker):
-        """Test Scene on_mouse_motion_event method."""
-        scene = Scene()
-        mock_event = mocker.Mock()
-
-        # Test mouse motion event handling
-        scene.on_mouse_motion_event(mock_event)
-
-    def test_scene_on_mouse_wheel_event(self, mocker):
-        """Test Scene on_mouse_wheel_event method."""
-        scene = Scene()
-        mock_event = mocker.Mock()
-
-        # Test mouse wheel event handling
-        scene.on_mouse_wheel_event(mock_event)
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('handler_name', 'debug_events'),
+        plain_scene_cases([
+            'on_key_down_event',
+            'on_key_up_event',
+            'on_mouse_button_down_event',
+            'on_mouse_button_up_event',
+            'on_mouse_motion_event',
+            'on_mouse_wheel_event',
+        ]),
+    )
+    def test_a_plain_scene_takes_a_key_or_the_mouse(
+        self, mocker, caplog, handler_name, debug_events
+    ):
+        """A key, a press, a release, a motion or a wheel turn a player sends raises nothing."""
+        check_a_plain_scene_takes_its_input(
+            handler_name=handler_name, debug_events=debug_events, mocker=mocker, caplog=caplog
+        )
 
 
 class TestSceneLifetime:
@@ -355,133 +705,40 @@ class TestSceneLifetime:
 class TestSceneJoystickControllerEvents:
     """Test Scene joystick and controller event methods."""
 
-    def test_scene_on_joy_axis_motion_event(self, mocker):
-        """Test Scene on_joy_axis_motion_event method."""
-        scene = Scene()
-        mock_event = mocker.Mock()
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('handler_name', 'debug_events'),
+        plain_scene_cases([
+            'on_joy_axis_motion_event',
+            'on_joy_button_down_event',
+            'on_joy_button_up_event',
+            'on_joy_hat_motion_event',
+            'on_joy_ball_motion_event',
+            'on_joy_device_added_event',
+            'on_joy_device_removed_event',
+            'on_controller_axis_motion_event',
+            'on_controller_button_down_event',
+            'on_controller_button_up_event',
+            'on_controller_device_added_event',
+            'on_controller_device_removed_event',
+            'on_controller_device_remapped_event',
+            'on_controller_touchpad_down_event',
+            'on_controller_touchpad_motion_event',
+            'on_controller_touchpad_up_event',
+        ]),
+    )
+    def test_a_plain_scene_takes_a_joystick_or_controller_event(
+        self, mocker, caplog, handler_name, debug_events
+    ):
+        """The stand-in stick's or pad's buttons, plugging and unplugging raise nothing.
 
-        # Test joystick axis motion event handling
-        scene.on_joy_axis_motion_event(mock_event)
-
-    def test_scene_on_joy_button_down_event(self, mocker):
-        """Test Scene on_joy_button_down_event method."""
-        scene = Scene()
-        mock_event = mocker.Mock()
-
-        # Test joystick button down event handling
-        scene.on_joy_button_down_event(mock_event)
-
-    def test_scene_on_joy_button_up_event(self, mocker):
-        """Test Scene on_joy_button_up_event method."""
-        scene = Scene()
-        mock_event = mocker.Mock()
-
-        # Test joystick button up event handling
-        scene.on_joy_button_up_event(mock_event)
-
-    def test_scene_on_joy_hat_motion_event(self, mocker):
-        """Test Scene on_joy_hat_motion_event method."""
-        scene = Scene()
-        mock_event = mocker.Mock()
-
-        # Test joystick hat motion event handling
-        scene.on_joy_hat_motion_event(mock_event)
-
-    def test_scene_on_joy_ball_motion_event(self, mocker):
-        """Test Scene on_joy_ball_motion_event method."""
-        scene = Scene()
-        mock_event = mocker.Mock()
-
-        # Test joystick ball motion event handling
-        scene.on_joy_ball_motion_event(mock_event)
-
-    def test_scene_on_joy_device_added_event(self, mocker):
-        """Test Scene on_joy_device_added_event method."""
-        scene = Scene()
-        mock_event = mocker.Mock()
-
-        # Test joystick device added event handling
-        scene.on_joy_device_added_event(mock_event)
-
-    def test_scene_on_joy_device_removed_event(self, mocker):
-        """Test Scene on_joy_device_removed_event method."""
-        scene = Scene()
-        mock_event = mocker.Mock()
-
-        # Test joystick device removed event handling
-        scene.on_joy_device_removed_event(mock_event)
-
-    def test_scene_on_controller_axis_motion_event(self, mocker):
-        """Test Scene on_controller_axis_motion_event method."""
-        scene = Scene()
-        mock_event = mocker.Mock()
-
-        # Test controller axis motion event handling
-        scene.on_controller_axis_motion_event(mock_event)
-
-    def test_scene_on_controller_button_down_event(self, mocker):
-        """Test Scene on_controller_button_down_event method."""
-        scene = Scene()
-        mock_event = mocker.Mock()
-
-        # Test controller button down event handling
-        scene.on_controller_button_down_event(mock_event)
-
-    def test_scene_on_controller_button_up_event(self, mocker):
-        """Test Scene on_controller_button_up_event method."""
-        scene = Scene()
-        mock_event = mocker.Mock()
-
-        # Test controller button up event handling
-        scene.on_controller_button_up_event(mock_event)
-
-    def test_scene_on_controller_device_added_event(self, mocker):
-        """Test Scene on_controller_device_added_event method."""
-        scene = Scene()
-        mock_event = mocker.Mock()
-
-        # Test controller device added event handling
-        scene.on_controller_device_added_event(mock_event)
-
-    def test_scene_on_controller_device_removed_event(self, mocker):
-        """Test Scene on_controller_device_removed_event method."""
-        scene = Scene()
-        mock_event = mocker.Mock()
-
-        # Test controller device removed event handling
-        scene.on_controller_device_removed_event(mock_event)
-
-    def test_scene_on_controller_device_remapped_event(self, mocker):
-        """Test Scene on_controller_device_remapped_event method."""
-        scene = Scene()
-        mock_event = mocker.Mock()
-
-        # Test controller device remapped event handling
-        scene.on_controller_device_remapped_event(mock_event)
-
-    def test_scene_on_controller_touchpad_down_event(self, mocker):
-        """Test Scene on_controller_touchpad_down_event method."""
-        scene = Scene()
-        mock_event = mocker.Mock()
-
-        # Test controller touchpad down event handling
-        scene.on_controller_touchpad_down_event(mock_event)
-
-    def test_scene_on_controller_touchpad_motion_event(self, mocker):
-        """Test Scene on_controller_touchpad_motion_event method."""
-        scene = Scene()
-        mock_event = mocker.Mock()
-
-        # Test controller touchpad motion event handling
-        scene.on_controller_touchpad_motion_event(mock_event)
-
-    def test_scene_on_controller_touchpad_up_event(self, mocker):
-        """Test Scene on_controller_touchpad_up_event method."""
-        scene = Scene()
-        mock_event = mocker.Mock()
-
-        # Test controller touchpad up event handling
-        scene.on_controller_touchpad_up_event(mock_event)
+        A device is unplugged before it is plugged in again, as a player does: the engine drops
+        an add for a device it already has, and the stand-in stick is plugged in from the start,
+        so its add without the unplug never reaches the scene.
+        """
+        check_a_plain_scene_takes_its_input(
+            handler_name=handler_name, debug_events=debug_events, mocker=mocker, caplog=caplog
+        )
 
 
 class TestSceneWindowEvents:
@@ -635,29 +892,27 @@ class TestSceneWindowEvents:
 class TestSceneInputEvents:
     """Test Scene touch, drop, text, MIDI, and font event methods."""
 
-    def test_scene_on_touch_down_event(self, mocker):
-        """Test Scene on_touch_down_event method."""
-        scene = Scene()
-        mock_event = mocker.Mock()
-
-        # Test touch down event handling
-        scene.on_touch_down_event(mock_event)
-
-    def test_scene_on_touch_motion_event(self, mocker):
-        """Test Scene on_touch_motion_event method."""
-        scene = Scene()
-        mock_event = mocker.Mock()
-
-        # Test touch motion event handling
-        scene.on_touch_motion_event(mock_event)
-
-    def test_scene_on_touch_up_event(self, mocker):
-        """Test Scene on_touch_up_event method."""
-        scene = Scene()
-        mock_event = mocker.Mock()
-
-        # Test touch up event handling
-        scene.on_touch_up_event(mock_event)
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('handler_name', 'debug_events'),
+        plain_scene_cases([
+            'on_touch_down_event',
+            'on_touch_motion_event',
+            'on_touch_up_event',
+            'on_drop_begin_event',
+            'on_drop_file_event',
+            'on_drop_text_event',
+            'on_drop_complete_event',
+            'on_text_input_event',
+        ]),
+    )
+    def test_a_plain_scene_takes_a_touch_drop_or_text_event(
+        self, mocker, caplog, handler_name, debug_events
+    ):
+        """A finger on the screen, a drop or typed text a player sends raises nothing."""
+        check_a_plain_scene_takes_its_input(
+            handler_name=handler_name, debug_events=debug_events, mocker=mocker, caplog=caplog
+        )
 
     def test_scene_on_multi_touch_down_event(self, mocker):
         """Test Scene on_multi_touch_down_event method."""
@@ -682,46 +937,6 @@ class TestSceneInputEvents:
 
         # Test multi touch up event handling
         scene.on_multi_touch_up_event(mock_event)
-
-    def test_scene_on_drop_begin_event(self, mocker):
-        """Test Scene on_drop_begin_event method."""
-        scene = Scene()
-        mock_event = mocker.Mock()
-
-        # Test drop begin event handling
-        scene.on_drop_begin_event(mock_event)
-
-    def test_scene_on_drop_file_event(self, mocker):
-        """Test Scene on_drop_file_event method."""
-        scene = Scene()
-        mock_event = mocker.Mock()
-
-        # Test drop file event handling
-        scene.on_drop_file_event(mock_event)
-
-    def test_scene_on_drop_text_event(self, mocker):
-        """Test Scene on_drop_text_event method."""
-        scene = Scene()
-        mock_event = mocker.Mock()
-
-        # Test drop text event handling
-        scene.on_drop_text_event(mock_event)
-
-    def test_scene_on_drop_complete_event(self, mocker):
-        """Test Scene on_drop_complete_event method."""
-        scene = Scene()
-        mock_event = mocker.Mock()
-
-        # Test drop complete event handling
-        scene.on_drop_complete_event(mock_event)
-
-    def test_scene_on_text_input_event(self, mocker):
-        """Test Scene on_text_input_event method."""
-        scene = Scene()
-        mock_event = mocker.Mock()
-
-        # Test text input event handling
-        scene.on_text_input_event(mock_event)
 
     def test_scene_on_text_editing_event(self, mocker):
         """Test Scene on_text_editing_event method."""
@@ -1005,110 +1220,122 @@ class TestSceneHandleQuitKeyPress:
 class TestSceneKeyUpEvent:
     """Test Scene.on_key_up_event() method."""
 
-    def test_key_up_q_quits_when_no_focused_sprites(self, mocker):
-        """Test 'q' key up triggers quit when no sprites are focused."""
-        scene = Scene()
-        pygame.event.clear()  # the real queue: only this test's posts
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('key', [pygame.K_q, pygame.K_ESCAPE], ids=['q', 'escape'])
+    def test_a_quit_key_quits_on_its_release_when_no_sprite_is_focused(self, key):
+        """Q or Escape, pressed and let go of with no sprite focused, quits once, at its release."""
+        with _running_plain_game() as (game, _scene):
+            _take_quit_events()
+            game.key_down(key)
+            assert _take_quit_events() == []
 
-        scene.record_key_press(key=pygame.K_q)
-        event = mocker.Mock()
-        event.key = pygame.K_q
+            game.key_up(key)
 
-        scene.on_key_up_event(event)
+            assert len(_take_quit_events()) == 1
 
-        assert len(pygame.event.get(eventtype=pygame.QUIT)) == 1
-
-    def test_key_up_escape_quits_when_no_focused_sprites(self, mocker):
-        """Test escape key up triggers quit when no sprites are focused."""
-        scene = Scene()
-        pygame.event.clear()  # the real queue: only this test's posts
-
-        scene.record_key_press(key=pygame.K_ESCAPE)
-        event = mocker.Mock()
-        event.key = pygame.K_ESCAPE
-
-        scene.on_key_up_event(event)
-
-        assert len(pygame.event.get(eventtype=pygame.QUIT)) == 1
-
+    @pytest.mark.draws_frames
     def test_key_up_q_does_not_quit_without_a_press_in_this_scene(self, mocker):
         """A Q release whose press this scene never received does not quit.
 
         For example, a Q pressed during a transition or in the previous scene.
         """
-        scene = Scene()
-        pygame.event.clear()  # the real queue: only this test's posts
+        with _running_plain_game() as (game, scene):
+            _take_quit_events()
+            release = mocker.spy(scene, 'on_key_up_event')
 
-        event = mocker.Mock()
-        event.key = pygame.K_q
+            game.key_up(pygame.K_q)
 
-        scene.on_key_up_event(event)
+            assert release.call_count == 1
+            assert _take_quit_events() == []
 
-        assert pygame.event.get(eventtype=pygame.QUIT) == []
-
+    @pytest.mark.draws_frames
     def test_each_quit_key_press_allows_one_quit_release(self, mocker):
-        """A recorded press is consumed by its release."""
-        scene = Scene()
-        pygame.event.clear()  # the real queue: only this test's posts
-        scene.record_key_press(key=pygame.K_ESCAPE)
-        event = mocker.Mock()
-        event.key = pygame.K_ESCAPE
+        """A recorded press is consumed by its release: a second release of it quits no more."""
+        with _running_plain_game() as (game, scene):
+            _take_quit_events()
+            release = mocker.spy(scene, 'on_key_up_event')
+            game.key_down(pygame.K_ESCAPE)
+            game.key_up(pygame.K_ESCAPE)
+            assert len(_take_quit_events()) == 1
 
-        scene.on_key_up_event(event)
-        scene.on_key_up_event(event)
+            game.key_up(pygame.K_ESCAPE)
 
-        assert len(pygame.event.get(eventtype=pygame.QUIT)) == 1
+            assert release.call_count == 2
+            assert _take_quit_events() == []
 
+    @pytest.mark.draws_frames
     def test_key_up_does_not_quit_when_sprites_focused(self, mocker):
-        """Test key up does not quit when sprites are focused."""
-        scene = Scene()
-        pygame.event.clear()  # the real queue: only this test's posts
+        """A quit key's release does not quit while a sprite has the focus.
 
-        # Add a focused sprite
-        scene.all_sprites.add(RecordingSprite(is_active=True))
-        scene.record_key_press(key=pygame.K_q)
+        Q is pressed with nothing focused, so the scene records it; a sprite then takes the
+        focus (its owner gives it, as a game opening a text box does) while Q is held.
+        """
+        with _running_plain_game() as (game, scene):
+            _take_quit_events()
+            focused_sprite = RecordingSprite()
+            scene.all_sprites.add(focused_sprite)
+            game.key_down(pygame.K_q)
+            focused_sprite.is_active = True
+            release = mocker.spy(scene, 'on_key_up_event')
 
-        event = mocker.Mock()
-        event.key = pygame.K_q
+            game.key_up(pygame.K_q)
 
-        scene.on_key_up_event(event)
-
-        assert pygame.event.get(eventtype=pygame.QUIT) == []
+            assert release.call_count == 1
+            assert _take_quit_events() == []
 
 
 class TestSceneKeyDownEvent:
     """Test Scene.on_key_down_event() method."""
 
+    @pytest.mark.draws_frames
     def test_key_down_q_does_not_quit_on_the_press(self, mocker):
         """Q's press posts no QUIT and sets no flag: Q quits on its release (BUGS.md #203)."""
-        scene = Scene()
-        pygame.event.clear(eventtype=pygame.QUIT)
+        with _running_plain_game() as (game, scene):
+            _take_quit_events()
+            press = mocker.spy(scene, 'on_key_down_event')
 
-        event = mocker.Mock()
-        event.key = pygame.K_q
+            game.key_down(pygame.K_q)
 
-        scene.on_key_down_event(event)
+            assert press.call_count == 1
+            assert _take_quit_events() == []
+            assert not hasattr(scene, 'quit_requested')
 
-        assert pygame.event.get(eventtype=pygame.QUIT) == []
-        assert not hasattr(scene, 'quit_requested')
-
-    def test_key_down_handled_by_focused_sprite(self, mocker):
+    @pytest.mark.draws_frames
+    def test_key_down_handled_by_focused_sprite(self):
         """Test key down is handled by focused sprite first."""
-        scene = Scene()
+        with _running_plain_game() as (game, scene):
+            focused_sprite = RecordingSprite(is_active=True)
+            scene.all_sprites.add(focused_sprite)
 
-        focused_sprite = RecordingSprite(is_active=True)
-        scene.all_sprites.add(focused_sprite)
+            game.key_down(pygame.K_a)
 
-        event = mocker.Mock()
-        event.key = pygame.K_a
-
-        scene.on_key_down_event(event)
-
-        assert focused_sprite.key_down_events == [event]
+            assert _types_and_keys(focused_sprite.key_down_events) == [(pygame.KEYDOWN, pygame.K_a)]
 
 
 class TestSceneEventHandlers:
     """Test various Scene event handler stubs."""
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('handler_name', 'debug_events'),
+        plain_scene_cases([
+            'on_controller_button_down_event',
+            'on_controller_button_up_event',
+            'on_joy_button_down_event',
+            'on_joy_button_up_event',
+            'on_text_input_event',
+            'on_touch_down_event',
+            'on_touch_motion_event',
+            'on_touch_up_event',
+        ]),
+    )
+    def test_a_plain_scene_takes_a_button_text_or_touch(
+        self, mocker, caplog, handler_name, debug_events
+    ):
+        """A pad's or a stick's button, typed text or a finger a player sends raises nothing."""
+        check_a_plain_scene_takes_its_input(
+            handler_name=handler_name, debug_events=debug_events, mocker=mocker, caplog=caplog
+        )
 
     def test_on_audio_device_added_event(self, mocker):
         """Test audio device added event handler."""
@@ -1121,30 +1348,6 @@ class TestSceneEventHandlers:
         scene = Scene()
         event = mocker.Mock()
         scene.on_audio_device_removed_event(event)
-
-    def test_on_controller_button_down_event(self, mocker):
-        """Test controller button down event handler."""
-        scene = Scene()
-        event = mocker.Mock()
-        scene.on_controller_button_down_event(event)
-
-    def test_on_controller_button_up_event(self, mocker):
-        """Test controller button up event handler."""
-        scene = Scene()
-        event = mocker.Mock()
-        scene.on_controller_button_up_event(event)
-
-    def test_on_joy_button_down_event(self, mocker):
-        """Test joy button down event handler."""
-        scene = Scene()
-        event = mocker.Mock()
-        scene.on_joy_button_down_event(event)
-
-    def test_on_joy_button_up_event(self, mocker):
-        """Test joy button up event handler."""
-        scene = Scene()
-        event = mocker.Mock()
-        scene.on_joy_button_up_event(event)
 
     def test_on_menu_item_event(self, mocker):
         """Test menu item event handler."""
@@ -1163,30 +1366,6 @@ class TestSceneEventHandlers:
         scene = Scene()
         event = mocker.Mock()
         scene.on_text_editing_event(event)
-
-    def test_on_text_input_event(self, mocker):
-        """Test text input event handler."""
-        scene = Scene()
-        event = mocker.Mock()
-        scene.on_text_input_event(event)
-
-    def test_on_touch_down_event(self, mocker):
-        """Test touch down event handler."""
-        scene = Scene()
-        event = mocker.Mock()
-        scene.on_touch_down_event(event)
-
-    def test_on_touch_motion_event(self, mocker):
-        """Test touch motion event handler."""
-        scene = Scene()
-        event = mocker.Mock()
-        scene.on_touch_motion_event(event)
-
-    def test_on_touch_up_event(self, mocker):
-        """Test touch up event handler."""
-        scene = Scene()
-        event = mocker.Mock()
-        scene.on_touch_up_event(event)
 
     def test_on_user_event(self, mocker):
         """Test user event handler."""
@@ -1234,118 +1413,148 @@ class TestSceneEventHandlers:
 class TestSceneMouseEventHandlers:
     """Test mouse-related event handlers on Scene."""
 
-    def test_on_mouse_button_down_event(self, mocker):
-        """Test mouse button down event handler."""
-        scene = Scene()
-        event = mocker.Mock()
-        event.pos = (100, 100)
-        scene.on_mouse_button_down_event(event)
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('handler_name', 'debug_events'),
+        plain_scene_cases([
+            'on_mouse_button_down_event',
+            'on_left_mouse_button_up_event',
+            'on_middle_mouse_button_up_event',
+            'on_right_mouse_button_up_event',
+            'on_left_mouse_button_down_event',
+            'on_middle_mouse_button_down_event',
+            'on_right_mouse_button_down_event',
+        ]),
+    )
+    def test_a_press_or_release_over_nothing(self, mocker, caplog, handler_name, debug_events):
+        """A press, or a release whose press the scene never got, over no sprite raises nothing."""
+        check_a_plain_scene_takes_its_input(
+            handler_name=handler_name, debug_events=debug_events, mocker=mocker, caplog=caplog
+        )
 
-    def test_on_mouse_drag_event(self, mocker):
-        """Test mouse drag event handler."""
-        scene = Scene()
-        event = mocker.Mock()
-        event.pos = (100, 100)
-        trigger = mocker.Mock()
-        scene.on_mouse_drag_event(event, trigger)
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('handler_name', 'button'),
+        [
+            ('on_mouse_drag_event', 1),
+            ('on_left_mouse_drag_event', 1),
+            ('on_middle_mouse_drag_event', 2),
+            ('on_right_mouse_drag_event', 3),
+        ],
+    )
+    def test_a_drag(self, mocker, handler_name, button):
+        """A button pressed and the mouse moved with it held: the scene's drag handler gets it.
 
-    def test_on_mouse_drop_event(self, mocker):
-        """Test mouse drop event handler."""
-        scene = Scene()
-        event = mocker.Mock()
-        event.pos = (100, 100)
-        trigger = mocker.Mock()
-        scene.on_mouse_drop_event(event, trigger)
+        On the widget stage, whose backdrop takes the press, so the drag follows it there: a
+        plain Scene with nothing under the press reports the motion and the release itself.
+        """
+        with running_widgets() as stage:
+            drags = _spy_on_each(mocker, scene=stage.scene, handler_names=DRAG_HANDLERS)
+            _press_beside_the_pointer(game=stage, button=button)
+            assert _counts(drags) == dict.fromkeys(DRAG_HANDLERS, 0)
 
-    def test_on_left_mouse_drag_event(self, mocker):
-        """Test left mouse drag event handler."""
-        scene = Scene()
-        event = mocker.Mock()
-        event.pos = (100, 100)
-        trigger = mocker.Mock()
-        scene.on_left_mouse_drag_event(event, trigger)
+            stage.move_mouse(POINTER, buttons=held_buttons(button))
 
-    def test_on_left_mouse_drop_event(self, mocker):
-        """Test left mouse drop event handler."""
-        scene = Scene()
-        event = mocker.Mock()
-        event.pos = (100, 100)
-        trigger = mocker.Mock()
-        scene.on_left_mouse_drop_event(event, trigger)
+            # The whole drag: the generic handler and the button's own, once each
+            assert _counts(drags) == _the_generic_and_the_buttons_own(
+                handler_names=DRAG_HANDLERS, button=button
+            )
+            event, trigger = drags[handler_name].call_args.args
+            assert (event.type, event.pos) == (pygame.MOUSEMOTION, POINTER)
+            assert (trigger.type, trigger.button) == (pygame.MOUSEBUTTONDOWN, button)
 
-    def test_on_middle_mouse_drag_event(self, mocker):
-        """Test middle mouse drag event handler."""
-        scene = Scene()
-        event = mocker.Mock()
-        event.pos = (100, 100)
-        trigger = mocker.Mock()
-        scene.on_middle_mouse_drag_event(event, trigger)
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('handler_name', 'button'),
+        [
+            ('on_mouse_drop_event', 1),
+            ('on_left_mouse_drop_event', 1),
+            ('on_middle_mouse_drop_event', 2),
+            ('on_right_mouse_drop_event', 3),
+        ],
+    )
+    def test_a_drop(self, mocker, handler_name, button):
+        """A drag let go of: the scene's drop handler gets the release, and only then.
 
-    def test_on_middle_mouse_drop_event(self, mocker):
-        """Test middle mouse drop event handler."""
-        scene = Scene()
-        event = mocker.Mock()
-        event.pos = (100, 100)
-        trigger = mocker.Mock()
-        scene.on_middle_mouse_drop_event(event, trigger)
+        On the widget stage, as the drag test says.
+        """
+        with running_widgets() as stage:
+            drops = _spy_on_each(mocker, scene=stage.scene, handler_names=DROP_HANDLERS)
+            _press_beside_the_pointer(game=stage, button=button)
+            stage.move_mouse(POINTER, buttons=held_buttons(button))
+            assert _counts(drops) == dict.fromkeys(DROP_HANDLERS, 0)
 
-    def test_on_right_mouse_drag_event(self, mocker):
-        """Test right mouse drag event handler."""
-        scene = Scene()
-        event = mocker.Mock()
-        event.pos = (100, 100)
-        trigger = mocker.Mock()
-        scene.on_right_mouse_drag_event(event, trigger)
+            stage.mouse_up(POINTER, button=button)
 
-    def test_on_right_mouse_drop_event(self, mocker):
-        """Test right mouse drop event handler."""
-        scene = Scene()
-        event = mocker.Mock()
-        event.pos = (100, 100)
-        trigger = mocker.Mock()
-        scene.on_right_mouse_drop_event(event, trigger)
+            # The whole drop: the generic handler and the button's own, once each
+            assert _counts(drops) == _the_generic_and_the_buttons_own(
+                handler_names=DROP_HANDLERS, button=button
+            )
+            event, trigger = drops[handler_name].call_args.args
+            assert (event.type, event.pos, event.button) == (pygame.MOUSEBUTTONUP, POINTER, button)
+            assert (trigger.type, trigger.button) == (pygame.MOUSEBUTTONUP, button)
 
-    def test_on_left_mouse_button_up_event(self, mocker):
-        """Test left mouse button up event handler."""
-        scene = Scene()
-        event = mocker.Mock()
-        event.pos = (100, 100)
-        scene.on_left_mouse_button_up_event(event)
 
-    def test_on_middle_mouse_button_up_event(self, mocker):
-        """Test middle mouse button up event handler."""
-        scene = Scene()
-        event = mocker.Mock()
-        event.pos = (100, 100)
-        scene.on_middle_mouse_button_up_event(event)
+# A scene's drag and drop handlers: the generic one, then the left, middle and right button's
+DRAG_HANDLERS = (
+    'on_mouse_drag_event',
+    'on_left_mouse_drag_event',
+    'on_middle_mouse_drag_event',
+    'on_right_mouse_drag_event',
+)
+DROP_HANDLERS = (
+    'on_mouse_drop_event',
+    'on_left_mouse_drop_event',
+    'on_middle_mouse_drop_event',
+    'on_right_mouse_drop_event',
+)
 
-    def test_on_right_mouse_button_up_event(self, mocker):
-        """Test right mouse button up event handler."""
-        scene = Scene()
-        event = mocker.Mock()
-        event.pos = (100, 100)
-        scene.on_right_mouse_button_up_event(event)
 
-    def test_on_left_mouse_button_down_event(self, mocker):
-        """Test left mouse button down event handler."""
-        scene = Scene()
-        event = mocker.Mock()
-        event.pos = (100, 100)
-        scene.on_left_mouse_button_down_event(event)
+def _spy_on_each(mocker, *, scene: Scene, handler_names: Sequence[str]) -> dict[str, MockType]:
+    """Spy on each of a scene's handlers.
 
-    def test_on_middle_mouse_button_down_event(self, mocker):
-        """Test middle mouse button down event handler."""
-        scene = Scene()
-        event = mocker.Mock()
-        event.pos = (100, 100)
-        scene.on_middle_mouse_button_down_event(event)
+    Returns:
+        The spies, by handler name.
 
-    def test_on_right_mouse_button_down_event(self, mocker):
-        """Test right mouse button down event handler."""
-        scene = Scene()
-        event = mocker.Mock()
-        event.pos = (100, 100)
-        scene.on_right_mouse_button_down_event(event)
+    """
+    return {handler_name: mocker.spy(scene, handler_name) for handler_name in handler_names}
+
+
+def _counts(spies: dict[str, MockType]) -> dict[str, int]:
+    """Return how many times each spied handler was called.
+
+    Returns:
+        The counts, by handler name.
+
+    """
+    return {handler_name: spy.call_count for handler_name, spy in spies.items()}
+
+
+def _the_generic_and_the_buttons_own(
+    *, handler_names: Sequence[str], button: int
+) -> dict[str, int]:
+    """Return the counts a gesture of a button gives: the generic handler's and its own, once.
+
+    Args:
+        handler_names: The generic handler, then the left, middle and right button's.
+        button: The button (1 left, 2 middle, 3 right).
+
+    Returns:
+        The counts, by handler name.
+
+    """
+    generic, *by_button = handler_names
+    return {generic: 1} | {
+        handler_name: int(number == button)
+        for number, handler_name in enumerate(by_button, start=1)
+    }
+
+
+def _press_beside_the_pointer(*, game: RunningGame, button: int) -> None:
+    """Move the mouse beside the tests' position and press a button there, a frame each."""
+    beside = (POINTER[0] - 10, POINTER[1])
+    game.run_frame(game.motion_to(beside))
+    game.run_frame(pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=beside, button=button))
 
 
 class TestScenePauseAndResume:
@@ -2123,21 +2332,94 @@ class TestSceneManagerOnFpsEvent:
 
 
 class TestSceneManagerMouseButtonsWithNoScene:
-    """With no active scene, a press and its release go to the game engine, and nothing is noted."""
+    """With no active scene, a release goes to the game engine and a press is thrown away.
 
-    @pytest.mark.parametrize(
-        'handler_name', ['on_mouse_button_down_event', 'on_mouse_button_up_event']
-    )
-    def test_the_game_engine_gets_the_event(self, mocker, handler_name):
-        manager = SceneManager()
-        manager.active_scene = None
-        mock_engine = mocker.Mock()
-        manager._game_engine = mock_engine
-        event = mocker.Mock(button=1)
+    A press that reached the manager with no active scene would raise: its press handler requires
+    one, as no frame can deliver a press without it.
+    """
 
-        getattr(manager, handler_name)(event)
+    @pytest.mark.draws_frames
+    def test_a_press_during_a_transition_to_no_scene_is_thrown_away(self, mocker):
+        """A press posted while no scene is active reaches neither a scene nor the game engine.
 
-        getattr(mock_engine, handler_name).assert_called_once_with(event)
+        The scene ends the run with ``transition_to(None, ...)``, which makes the active scene None
+        for the transition's frames; they throw away presses
+        (``TRANSITION_DISCARDED_EVENT_TYPES``), so no frame hands one to the manager, whose press
+        handler requires an active scene. The game engine's ``missing_event`` is what it would
+        answer with, and the scene that ended the run gets nothing either.
+        """
+        with _running_plain_game() as (game, scene):
+            scene.transition_to(None, FadeTransition(duration=5.0))
+            game.run_frame()
+            assert game.manager.active_scene is None
+            engine = required(game.manager.game_engine, what="the running game's engine")
+            missing_event = mocker.spy(engine, 'missing_event')
+            scene_presses = _spy_on_each(
+                mocker,
+                scene=scene,
+                handler_names=('on_mouse_button_down_event', 'on_left_mouse_button_down_event'),
+            )
+
+            game.run_frame(
+                _press(1),
+                expected_discards=ExpectedDiscards(
+                    events=(_press(1),),
+                    reason='a press during a transition to no scene is thrown away',
+                ),
+            )
+
+            assert missing_event.call_count == 0
+            assert _counts(scene_presses) == {
+                'on_mouse_button_down_event': 0,
+                'on_left_mouse_button_down_event': 0,
+            }
+
+    def test_a_press_with_no_active_scene_outside_a_transition_raises(self):
+        """The manager's press handler needs an active scene: a press with none is a bug.
+
+        No frame reaches it so: a press during a transition to no scene is thrown away, and a
+        frame with no scene stops before its events. So the scene is taken away outside a
+        transition and the engine is asked to deliver the posted press itself
+        (``GameEngine.process_events``), as a frame does.
+        """
+        with _running_plain_game() as (game, _scene):
+            engine = required(game.manager.game_engine, what="the running game's engine")
+            game.manager.active_scene = None
+            post_input_event(_press(1))
+
+            with pytest.raises(MissingValueError, match=f'^{re.escape(ACTIVE_SCENE)} is missing$'):
+                engine.process_events()
+
+    @pytest.mark.draws_frames
+    def test_a_release_during_a_transition_to_no_scene_goes_to_the_game_engine(self, mocker):
+        """A button held into a transition to no scene: its release goes to the game engine.
+
+        The scene ends the run with ``transition_to(None, ...)``, which makes the active scene None
+        for the transition's frames; they deliver the releases of what was held before
+        (``SceneManager._process_transition_events``). The game engine answers both halves of the
+        release (the left button's handler, then the generic one) with its ``missing_event``.
+        """
+        with _running_plain_game() as (game, scene):
+            game.run_frame(_press(1))
+            scene.transition_to(None, FadeTransition(duration=5.0))
+            game.run_frame()
+            assert game.manager.active_scene is None
+            engine = required(game.manager.game_engine, what="the running game's engine")
+            missing_event = engine.missing_event
+            handed_to_the_engine: list[tuple[str | None, int, int]] = []
+
+            def noting_the_handler(event: pygame.event.Event) -> None:
+                handed_to_the_engine.append((engine.last_event_miss, event.type, event.button))
+                missing_event(event)
+
+            mocker.patch.object(engine, 'missing_event', side_effect=noting_the_handler)
+
+            game.run_frame(_release(1))
+
+            assert handed_to_the_engine == [
+                ('on_left_mouse_button_up_event', pygame.MOUSEBUTTONUP, 1),
+                ('on_mouse_button_up_event', pygame.MOUSEBUTTONUP, 1),
+            ]
 
 
 class TestSceneManagerOnGameEvent:
@@ -2220,15 +2502,34 @@ class TestSceneManagerHandleEvent:
 class TestSceneManagerGetattr:
     """Test SceneManager.__getattr__() proxy method."""
 
-    def test_getattr_proxies_event_to_active_scene(self, mocker):
-        """Test __getattr__ proxies on_*_event calls to active scene."""
-        manager = SceneManager()
-        scene = Scene()
-        manager.active_scene = scene
+    @pytest.mark.draws_frames
+    def test_the_manager_hands_a_key_down_to_the_active_scene(self, mocker):
+        """A key-down the engine hands the scene manager reaches the active scene's handler.
 
-        # This should resolve to the scene's method
-        method = manager.on_key_down_event
-        assert callable(method)
+        The manager defines on_key_down_event itself (it hands the key on "as the proxy would",
+        after the debug overlay's keys), so a key-down does not go through ``__getattr__``.
+        """
+        with _running_plain_game() as (game, scene):
+            press = mocker.spy(scene, 'on_key_down_event')
+
+            game.key_down(pygame.K_a)
+
+            assert press.call_count == 1
+            assert press.call_args.args[0].key == pygame.K_a
+
+    @pytest.mark.draws_frames
+    def test_getattr_proxies_event_to_active_scene(self, mocker):
+        """A key-up, which the manager has no handler of its own for, reaches the active scene.
+
+        Through ``__getattr__``, as every event the manager does not define a handler for.
+        """
+        with _running_plain_game() as (game, scene):
+            release = mocker.spy(scene, 'on_key_up_event')
+
+            game.key_up(pygame.K_a)
+
+            assert release.call_count == 1
+            assert release.call_args.args[0].key == pygame.K_a
 
     def test_getattr_raises_for_non_event_attrs(self, mocker):
         """Test __getattr__ raises AttributeError for non-event attributes."""
@@ -2735,37 +3036,64 @@ class TestSceneRender:
 class TestSceneOnKeyDownEventDeeper:
     """Test Scene.on_key_down_event with non-quit keys."""
 
+    @pytest.mark.draws_frames
     def test_key_down_q_posts_no_quit(self, mocker):
         """Q's press with no focused sprite posts no QUIT (it quits on release)."""
-        scene = Scene()
-        pygame.event.clear(eventtype=pygame.QUIT)
-        event = mocker.Mock()
-        event.key = pygame.K_q
+        with _running_plain_game() as (game, scene):
+            _take_quit_events()
+            press = mocker.spy(scene, 'on_key_down_event')
 
-        scene.on_key_down_event(event)
-        assert pygame.event.get(eventtype=pygame.QUIT) == []
+            game.key_down(pygame.K_q)
 
+            assert press.call_count == 1
+            assert _take_quit_events() == []
+
+    @pytest.mark.draws_frames
     def test_key_down_non_quit_key(self, mocker):
         """Test non-quit key does not set quit_requested when no focused sprites."""
-        scene = Scene()
-        event = mocker.Mock()
-        event.key = pygame.K_a
+        with _running_plain_game() as (game, scene):
+            _take_quit_events()
+            press = mocker.spy(scene, 'on_key_down_event')
 
-        scene.on_key_down_event(event)
+            game.key_down(pygame.K_a)
+
+            assert press.call_count == 1
+            assert not hasattr(scene, 'quit_requested')
+            assert _take_quit_events() == []
 
 
 class TestSceneOnKeyUpEventDeeper:
     """Test Scene.on_key_up_event with non-quit keys."""
 
+    @pytest.mark.draws_frames
     def test_key_up_non_quit_key_no_effect(self, mocker):
         """Test non-quit key up has no quit effect."""
-        scene = Scene()
-        pygame.event.clear()  # the real queue: only this test's posts
-        event = mocker.Mock()
-        event.key = pygame.K_a
+        with _running_plain_game() as (game, scene):
+            _take_quit_events()
+            release = mocker.spy(scene, 'on_key_up_event')
 
-        scene.on_key_up_event(event)
-        assert pygame.event.get(eventtype=pygame.QUIT) == []
+            game.key_up(pygame.K_a)
+
+            assert release.call_count == 1
+            assert _take_quit_events() == []
+
+    @pytest.mark.draws_frames
+    def test_the_release_of_a_non_quit_key_pressed_in_this_scene_does_not_quit(self, mocker):
+        """A pressed and let go of with nothing focused: its press is recorded, and still no quit.
+
+        Beside the lone release above, whose press the scene never got, so its release could
+        not quit whatever the key.
+        """
+        with _running_plain_game() as (game, scene):
+            _take_quit_events()
+            release = mocker.spy(scene, 'on_key_up_event')
+            game.key_down(pygame.K_a)
+            assert _take_quit_events() == []
+
+            game.key_up(pygame.K_a)
+
+            assert release.call_count == 1
+            assert _take_quit_events() == []
 
 
 class TestSceneHandleFocusManagementWithFocusable:
@@ -2792,14 +3120,16 @@ class TestSceneHandleFocusManagementWithFocusable:
 class TestSceneOnMouseButtonDownEventDeeper:
     """Test Scene.on_mouse_button_down_event with sprite collisions."""
 
+    @pytest.mark.draws_frames
     def test_mouse_button_down_logs_collision_info(self, mocker):
         """Test mouse button down logs collision info."""
-        scene = Scene()
-        event = mocker.Mock()
-        event.pos = (50, 50)
+        with _running_plain_game() as (game, scene):
+            press = mocker.spy(scene, 'on_mouse_button_down_event')
 
-        # Should not raise even with no sprites
-        scene.on_mouse_button_down_event(event)
+            # Should not raise even with no sprites
+            game.run_frame(pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=(50, 50), button=1))
+
+            assert press.call_count == 1
 
 
 class TestSceneManagerAllSprites:
@@ -3220,37 +3550,42 @@ class TestSceneManagerUpdateScreen:
 class TestSceneOnKeyDownWithFocusedSprites:
     """Test Scene.on_key_down_event with focused sprites for non-quit keys."""
 
+    @pytest.mark.draws_frames
     def test_key_down_q_with_no_focused_sprite_posts_no_quit(self, mocker):
         """Q's press posts no QUIT: Scene acts on no key press (BUGS.md #203)."""
-        scene = Scene()
-        pygame.event.clear(eventtype=pygame.QUIT)
-        event = mocker.Mock()
-        event.key = pygame.K_q
+        with _running_plain_game() as (game, scene):
+            _take_quit_events()
+            press = mocker.spy(scene, 'on_key_down_event')
 
-        scene.on_key_down_event(event)
-        assert pygame.event.get(eventtype=pygame.QUIT) == []
+            game.key_down(pygame.K_q)
 
-    def test_key_down_non_quit_with_focused_sprite(self, mocker):
+            assert press.call_count == 1
+            assert _take_quit_events() == []
+
+    @pytest.mark.draws_frames
+    def test_key_down_non_quit_with_focused_sprite(self):
         """Test non-quit key is dispatched to focused sprite."""
-        scene = Scene()
-        focused_sprite = RecordingSprite(is_active=True)
-        scene.all_sprites.add(focused_sprite)
+        with _running_plain_game() as (game, scene):
+            focused_sprite = RecordingSprite(is_active=True)
+            scene.all_sprites.add(focused_sprite)
 
-        event = mocker.Mock()
-        event.key = pygame.K_a
+            game.key_down(pygame.K_a)
 
-        scene.on_key_down_event(event)
-        assert focused_sprite.key_down_events == [event]
+            assert _types_and_keys(focused_sprite.key_down_events) == [(pygame.KEYDOWN, pygame.K_a)]
 
+    @pytest.mark.draws_frames
     def test_key_down_non_quit_no_focused_sprites(self, mocker):
         """Test non-quit key with no focused sprites does not quit."""
-        scene = Scene()
-        event = mocker.Mock()
-        event.key = pygame.K_a
+        with _running_plain_game() as (game, scene):
+            _take_quit_events()
+            press = mocker.spy(scene, 'on_key_down_event')
 
-        scene.on_key_down_event(event)
-        # No quit state on the scene (BUGS.md #203: Scene has no quit_requested)
-        assert not hasattr(scene, 'quit_requested')
+            game.key_down(pygame.K_a)
+
+            assert press.call_count == 1
+            assert _take_quit_events() == []
+            # No quit state on the scene (BUGS.md #203: Scene has no quit_requested)
+            assert not hasattr(scene, 'quit_requested')
 
 
 class TestSceneUpdateWithFilmStrip:
