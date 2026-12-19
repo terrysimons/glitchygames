@@ -1,11 +1,13 @@
 """Tests for the Clockwork Keep example game."""
 
 import argparse
+import contextlib
 import logging
 import math
 import os
 import types
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pygame
 import pytest
@@ -61,15 +63,13 @@ from glitchygames.collision.layers import collision_rect_offset, get_sprite_coll
 from glitchygames.display_mode import set_display_mode
 from glitchygames.effects.shake import Shake, ShakeStyle, ShakeTarget
 from glitchygames.events import (
-    ControllerButtonEvent,
-    JoyAxisEvent,
-    JoyButtonEvent,
     KeyEvent,
     WindowEvent,
 )
 from glitchygames.exit_codes import ExitCode
 from glitchygames.fonts import FontManager
 from glitchygames.fonts.font_manager import bundled_font, bundled_font_path
+from glitchygames.input.input_devices import InputMode
 from glitchygames.pixel_snap import PixelSnapMode, snap_to_pixel
 from glitchygames.recording import post_input_event
 from glitchygames.replay.tools.golden_traces import (
@@ -87,7 +87,17 @@ from glitchygames.state import DiskSaveManager
 from glitchygames.testing.keys import qwerty_scancode
 from glitchygames.transitions import FadeTransition
 from glitchygames.world import CoordinateSpace, position_world_sprites
+from tests.input.stand_in_devices import STAND_IN_PAD
+from tests.running_game_support import (
+    RunningGame,
+    look_after_each_logic,
+    pad_button,
+    running_game,
+)
 from tests.state.recording_saves import saves_holding
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
 
 FRAME_TIME = 1.0 / 60.0
 SCREEN_SIZE = (800, 480)
@@ -121,27 +131,73 @@ def _stand_on_first_elevator(scene):
         scene.dt_tick(FRAME_TIME)
 
 
-def _press_key(scene, key):
-    scene.on_key_down_event(
-        KeyEvent(pygame.KEYDOWN, key=key, mod=0, unicode='', scancode=qwerty_scancode(key=key))
+@contextlib.contextmanager
+def _running_floor(
+    *, input_mode: InputMode = InputMode.JOYSTICK
+) -> Generator[tuple[RunningGame, ClockworkKeepScene]]:
+    """Run floor 0 in the engine's frame harness (1/60 frames), a stand-in pad plugged in.
+
+    Yields:
+        The running game and its floor; its live voices are released after.
+
+    """
+    with running_game(
+        scene_class=ClockworkKeepScene,
+        input_mode=input_mode,
+        stand_in_devices=(STAND_IN_PAD,),
+        frame_seconds=FRAME_TIME,
+    ) as game:
+        scene = game.scene
+        assert isinstance(scene, ClockworkKeepScene)
+        try:
+            yield game, scene
+        finally:
+            # The harness ends the run without terminate, which releases them in a real run
+            scene.scene_manager.release_live_voices()
+
+
+def _stand_on_the_first_elevator(game, scene):
+    """Put the player on the first elevator, then let it settle there for five frames."""
+    elevator = scene.elevator_sprites[0]
+    scene.player.world_x = elevator.world_x + 5
+    scene.player.world_y = elevator.world_y - scene.player.rect.height
+    game.settle(frames=5)
+
+
+def _pad_button(*, input_mode: InputMode, button: int, pressed: bool) -> pygame.event.Event:
+    """Return the stand-in pad's button press or release on the input mode's layer.
+
+    Returns:
+        The event.
+
+    """
+    return pad_button(
+        input_mode=input_mode, instance_id=STAND_IN_PAD.instance_id, button=button, pressed=pressed
     )
 
 
 class TestElevatorActivation:
     """BUGS.md #24: interact rides the elevator, jump always jumps."""
 
-    def test_interact_rides(self, clockwork_scene):
-        _stand_on_first_elevator(clockwork_scene)
-        _press_key(clockwork_scene, pygame.K_w)
-        clockwork_scene.dt_tick(FRAME_TIME)
-        clockwork_scene.transition_to.assert_called_once()
+    @pytest.mark.draws_frames
+    def test_interact_rides(self, mocker):
+        with _running_floor() as (game, scene):
+            transition_to = mocker.spy(scene, 'transition_to')
+            _stand_on_the_first_elevator(game, scene)
+            game.key_down(pygame.K_w)
+            transition_to.assert_not_called()
+            game.settle(frames=1)
+            transition_to.assert_called_once()
 
-    def test_jump_jumps_and_does_not_ride(self, clockwork_scene):
-        _stand_on_first_elevator(clockwork_scene)
-        _press_key(clockwork_scene, pygame.K_SPACE)
-        clockwork_scene.dt_tick(FRAME_TIME)
-        assert clockwork_scene.player.velocity_y < 0
-        clockwork_scene.transition_to.assert_not_called()
+    @pytest.mark.draws_frames
+    def test_jump_jumps_and_does_not_ride(self, mocker):
+        with _running_floor() as (game, scene):
+            transition_to = mocker.spy(scene, 'transition_to')
+            _stand_on_the_first_elevator(game, scene)
+            game.key_down(pygame.K_SPACE)
+            game.settle(frames=1)
+            assert scene.player.velocity_y < 0
+            transition_to.assert_not_called()
 
     def test_jump_while_held_never_rides(self, clockwork_scene):
         """Even if on_ground is restored before the check, jump alone never rides."""
@@ -178,11 +234,16 @@ class TestRecipes:
 class TestGameplaySounds:
     """Gameplay events play their sounds exactly when they should."""
 
-    def test_jump_plays_once_when_jump_happens(self, clockwork_scene, played):
-        _stand_on_first_elevator(clockwork_scene)
-        _press_key(clockwork_scene, pygame.K_SPACE)
-        _press_key(clockwork_scene, pygame.K_SPACE)  # Airborne now: no second jump
-        assert [call.args[0] for call in played.call_args_list].count('jump') == 1
+    @pytest.mark.draws_frames
+    def test_jump_plays_once_when_jump_happens(self, mocker):
+        with _running_floor() as (game, scene):
+            _stand_on_the_first_elevator(game, scene)
+            played = mocker.patch.object(scene, 'play_sound')
+            pressed = mocker.spy(scene, 'on_key_down_event')
+            game.key_down(pygame.K_SPACE)
+            game.key_down(pygame.K_SPACE)  # Airborne now: no second jump
+            assert pressed.call_count == 2
+            assert [call.args[0] for call in played.call_args_list].count('jump') == 1
 
     def test_land_plays_once_on_landing(self, clockwork_scene, played):
         _stand_on_first_elevator(clockwork_scene)
@@ -267,22 +328,47 @@ class TestGameplaySounds:
         play.assert_called_once_with()
 
 
+def _ride_the_first_elevator(game, scene):
+    """Hold interact on the first elevator, then run the logic that asks for the ride.
+
+    The key goes through the engine; the logic step that asks for the ride runs by hand,
+    with transition_to recorded, so the test alone drives the ride it is handed (a frame
+    would end it: the voice pool stops the motor of a ride no frame runs).
+
+    Returns:
+        The ride's transition.
+
+    """
+    _stand_on_the_first_elevator(game, scene)
+    game.key_down(pygame.K_w)
+    scene.dt_tick(FRAME_TIME)
+    return scene.transition_to.call_args.args[1]
+
+
+@pytest.fixture
+def riding_floor(mocker):
+    """Floor 0 running, its transition_to recorded instead of performed.
+
+    Yields:
+        The running game and its floor.
+
+    """
+    with _running_floor() as (game, scene):
+        mocker.patch.object(scene, 'transition_to')
+        yield game, scene
+
+
 class TestElevatorRide:
     """The elevator motor, arrival shake and camera hook."""
 
-    def _ride(self, clockwork_scene):
-        _stand_on_first_elevator(clockwork_scene)
-        _press_key(clockwork_scene, pygame.K_w)
-        clockwork_scene.dt_tick(FRAME_TIME)
-        return clockwork_scene.transition_to.call_args.args[1]
-
-    def test_motor_follows_car_speed_then_arrival_shakes_and_stops(
-        self, clockwork_scene, played, mocker
-    ):
+    @pytest.mark.draws_frames
+    def test_motor_follows_car_speed_then_arrival_shakes_and_stops(self, riding_floor, mocker):
+        game, clockwork_scene = riding_floor
+        played = mocker.patch.object(clockwork_scene, 'play_sound')
         pool = LiveAudio(channel_indices=(0,))
         clockwork_scene.scene_manager._live_audio = pool
         screen_shake = mocker.patch.object(clockwork_scene.scene_manager.screen_shake, 'add')
-        transition = self._ride(clockwork_scene)
+        transition = _ride_the_first_elevator(game, clockwork_scene)
         motor = clockwork_scene._elevator_motor
         assert motor is not None
         assert motor.is_playing
@@ -305,18 +391,24 @@ class TestElevatorRide:
         assert styles == [ShakeStyle.BOUNCE, ShakeStyle.NOISE]
         assert all(call.args[0].rumble is not None for call in screen_shake.call_args_list)
 
-    def test_ride_without_free_voice_is_silent_not_fatal(self, clockwork_scene, played):
+    @pytest.mark.draws_frames
+    def test_ride_without_free_voice_is_silent_not_fatal(self, riding_floor, mocker):
+        game, clockwork_scene = riding_floor
+        played = mocker.patch.object(clockwork_scene, 'play_sound')
         """Review focus 2: --live-voice-pool 0 or a full pool still rides."""
         clockwork_scene.scene_manager._live_audio = LiveAudio(channel_indices=())
-        transition = self._ride(clockwork_scene)
+        transition = _ride_the_first_elevator(game, clockwork_scene)
         transition.start(pygame.Surface((800, 480)), pygame.Surface((800, 480)))
         assert transition.update(5.0) is True
         played.assert_any_call('elevator_clank')
 
-    def test_ride_with_unavailable_audio_is_silent_not_fatal(self, clockwork_scene, played, mocker):
+    @pytest.mark.draws_frames
+    def test_ride_with_unavailable_audio_is_silent_not_fatal(self, riding_floor, mocker):
+        game, clockwork_scene = riding_floor
+        played = mocker.patch.object(clockwork_scene, 'play_sound')
         clockwork_scene.scene_manager._live_audio = LiveAudio(channel_indices=(0,))
         mocker.patch.object(LiveStream, 'start', side_effect=AudioUnavailableError('no mixer'))
-        transition = self._ride(clockwork_scene)
+        transition = _ride_the_first_elevator(game, clockwork_scene)
         transition.start(pygame.Surface((800, 480)), pygame.Surface((800, 480)))
         assert transition.update(5.0) is True
         played.assert_any_call('elevator_clank')
@@ -337,11 +429,11 @@ class TestElevatorRide:
 class TestElevatorRumble:
     """Sustained ascent rumble and the stronger, absolute stop rumble."""
 
-    _ride = TestElevatorRide._ride
-
-    def test_sustained_low_level_rises_with_speed_and_is_capped(self, clockwork_scene):
+    @pytest.mark.draws_frames
+    def test_sustained_low_level_rises_with_speed_and_is_capped(self, riding_floor):
+        game, clockwork_scene = riding_floor
         clockwork_scene.scene_manager._live_audio = LiveAudio(channel_indices=(0,))
-        transition = self._ride(clockwork_scene)
+        transition = _ride_the_first_elevator(game, clockwork_scene)
         rumble = clockwork_scene.scene_manager.rumble
         transition.start(pygame.Surface((800, 480)), pygame.Surface((800, 480)))
         transition.update(0.5)
@@ -350,17 +442,22 @@ class TestElevatorRumble:
         late_level = rumble.sustained_levels[0]
         assert 0.0 < early_level < late_level <= ELEVATOR_ASCENT_RUMBLE_LOW
 
-    def test_arrival_clears_sustained_rumble(self, clockwork_scene, played):
-        transition = self._ride(clockwork_scene)
+    @pytest.mark.draws_frames
+    def test_arrival_clears_sustained_rumble(self, riding_floor, mocker):
+        game, clockwork_scene = riding_floor
+        mocker.patch.object(clockwork_scene, 'play_sound')
+        transition = _ride_the_first_elevator(game, clockwork_scene)
         transition.start(pygame.Surface((800, 480)), pygame.Surface((800, 480)))
         transition.update(3.0)
         assert clockwork_scene.scene_manager.rumble.sustained_levels[0] > 0.0
         transition.update(2.0)  # Arrives
         assert clockwork_scene.scene_manager.rumble.sustained_levels == (0.0, 0.0)
 
-    def test_ride_without_free_voice_still_rumbles(self, clockwork_scene):
+    @pytest.mark.draws_frames
+    def test_ride_without_free_voice_still_rumbles(self, riding_floor):
+        game, clockwork_scene = riding_floor
         clockwork_scene.scene_manager._live_audio = LiveAudio(channel_indices=())
-        transition = self._ride(clockwork_scene)
+        transition = _ride_the_first_elevator(game, clockwork_scene)
         transition.start(pygame.Surface((800, 480)), pygame.Surface((800, 480)))
         transition.update(3.0)
         assert clockwork_scene.scene_manager.rumble.sustained_levels[0] > 0.0
@@ -732,7 +829,7 @@ class TestPoseBeforeCollision:
     """
 
     @staticmethod
-    def _stand_flush_against_wall(scene, *, wall, facing_right):
+    def _stand_flush_against_wall(game, scene, *, wall, facing_right):
         """Stand the player on the floor with its hitbox flush against a side wall.
 
         Returns:
@@ -740,9 +837,7 @@ class TestPoseBeforeCollision:
 
         """
         player = scene.player
-        for _ in range(30):  # settle onto the floor
-            scene.dt_tick(FRAME_TIME)
-            player.update()
+        game.settle(frames=30)  # settle onto the floor
         player.facing_right = facing_right
         player.dt_tick(0.0)
         player.update()
@@ -752,8 +847,7 @@ class TestPoseBeforeCollision:
             player.world_x = float(PLAYFIELD_LEFT - offset_x)
         else:
             player.world_x = float(PLAYFIELD_RIGHT - (offset_x + hitbox_width))
-        scene.dt_tick(FRAME_TIME)
-        player.update()
+        game.settle(frames=1)
         hitbox = get_sprite_collision_rect(player)
         if wall == 'left':
             assert hitbox.left == PLAYFIELD_LEFT
@@ -767,43 +861,56 @@ class TestPoseBeforeCollision:
         hitbox = get_sprite_collision_rect(player)
         return hitbox.left < PLAYFIELD_LEFT or hitbox.right > PLAYFIELD_RIGHT
 
+    @pytest.mark.draws_frames
     @pytest.mark.parametrize('wall', ['left', 'right'])
     @pytest.mark.parametrize('facing_right', [True, False], ids=['facing_right', 'facing_left'])
     @pytest.mark.parametrize('move_key', [pygame.K_LEFT, pygame.K_RIGHT], ids=['left', 'right'])
     def test_turning_and_jumping_at_a_wall_never_puts_the_hitbox_in_it(
-        self, clockwork_scene, wall, facing_right, move_key
+        self, mocker, wall, facing_right, move_key
     ):
-        scene = clockwork_scene
-        player = self._stand_flush_against_wall(scene, wall=wall, facing_right=facing_right)
-        _press_key(scene, move_key)
-        overlapping_frames = []
-        on_ground_by_frame = []
-        for frame_number in range(20):
-            scene.dt_tick(FRAME_TIME)
-            on_ground_by_frame.append(player.on_ground)
-            if self._hitbox_overlaps_a_wall(player):
-                overlapping_frames.append((frame_number, 'collision'))
-            if frame_number == 0:
-                _press_key(scene, pygame.K_SPACE)
-            player.update()
-            if self._hitbox_overlaps_a_wall(player):
-                overlapping_frames.append((frame_number, 'drawn'))
-        # Jump pressed during frame 0's events: airborne from frame 1's logic on
-        assert on_ground_by_frame[0]
-        assert not on_ground_by_frame[1]
-        assert overlapping_frames == []
+        with _running_floor() as (game, scene):
+            player = self._stand_flush_against_wall(
+                game, scene, wall=wall, facing_right=facing_right
+            )
+            game.key_down(move_key)
+            overlapping_frames = []
+            on_ground_by_frame = []
 
-    def test_dt_tick_draws_the_pose_collision_uses(self, clockwork_scene):
+            def after_logic():
+                on_ground_by_frame.append(player.on_ground)
+                if self._hitbox_overlaps_a_wall(player):
+                    overlapping_frames.append((len(on_ground_by_frame) - 1, 'collision'))
+
+            look_after_each_logic(scene=scene, mocker=mocker, look=after_logic)
+            for frame_number in range(20):
+                if frame_number == 0:
+                    game.key_down(pygame.K_SPACE)
+                else:
+                    game.settle(frames=1)
+                if self._hitbox_overlaps_a_wall(player):
+                    overlapping_frames.append((frame_number, 'drawn'))
+            # Jump pressed during frame 0's events: airborne from frame 1's logic on
+            assert on_ground_by_frame[0]
+            assert not on_ground_by_frame[1]
+            assert overlapping_frames == []
+
+    @pytest.mark.draws_frames
+    def test_dt_tick_draws_the_pose_collision_uses(self, mocker):
         """The image after dt_tick already shows this frame's facing; update() keeps it."""
-        scene = clockwork_scene
-        player = self._stand_flush_against_wall(scene, wall='left', facing_right=True)
-        _press_key(scene, pygame.K_LEFT)
-        scene.dt_tick(FRAME_TIME)
-        bounds_after_logic = player.image.get_bounding_rect()
-        player.update()
-        assert not player.facing_right
-        assert player.image.get_bounding_rect() == bounds_after_logic
-        assert bounds_after_logic.left == 0  # facing left: the transparent margin is on the right
+        with _running_floor() as (game, scene):
+            player = self._stand_flush_against_wall(game, scene, wall='left', facing_right=True)
+            game.key_down(pygame.K_LEFT)
+            bounds_after_logic = []
+            look_after_each_logic(
+                scene=scene,
+                mocker=mocker,
+                look=lambda: bounds_after_logic.append(player.image.get_bounding_rect()),
+            )
+            game.settle(frames=1)
+            assert not player.facing_right
+            assert player.image.get_bounding_rect() == bounds_after_logic[0]
+            # Facing left: the transparent margin is on the right
+            assert bounds_after_logic[0].left == 0
 
 
 def test_world_shake_on_a_set_up_floor_does_not_warn(clockwork_scene, mocker, caplog):
@@ -913,12 +1020,6 @@ def _jump_height(*, jump_velocity):
     return jump_velocity**2 / (2.0 * GRAVITY)
 
 
-def _release_key(scene, key):
-    scene.on_key_up_event(
-        KeyEvent(pygame.KEYUP, key=key, mod=0, unicode='', scancode=qwerty_scancode(key=key))
-    )
-
-
 class TestClockFaceMovingGear:
     """The Clock Face's final approach rides a moving gear platform from the centre step."""
 
@@ -941,6 +1042,25 @@ class TestClockFaceMovingGear:
     def clock_face_played(self, clock_face_scene, mocker):
         """Record the Clock Face's sound-bank plays without rendering audio."""
         return mocker.patch.object(clock_face_scene, 'play_sound')
+
+    @pytest.fixture
+    def running_clock_face(self, mocker):
+        """The Clock Face running (floor 0's run switched to it), transition_to recorded.
+
+        Yields:
+            The running game and the Clock Face, its sound-bank plays recorded.
+
+        """
+        with _running_floor() as (game, floor):
+            scene = ClockworkKeepScene(floor_index=2, options=floor.options)
+            game.manager.switch_to_scene(scene)
+            assert game.manager.active_scene is scene
+            mocker.patch.object(scene, 'transition_to')
+            mocker.patch.object(scene, 'play_sound')
+            try:
+                yield game, scene
+            finally:
+                scene.scene_manager.release_live_voices()
 
     @staticmethod
     def _platform_at(scene, position):
@@ -1036,18 +1156,21 @@ class TestClockFaceMovingGear:
         # Never left it, so never landed again
         assert [call.args for call in clock_face_played.call_args_list] == []
 
-    def test_jumping_off_leaves_the_gear_behind(self, clock_face_scene):
-        scene = clock_face_scene
+    @pytest.mark.draws_frames
+    def test_jumping_off_leaves_the_gear_behind(self, running_clock_face):
+        game, scene = running_clock_face
         (gear,) = scene.moving_gear_sprites
         player = self._stand_player(
             scene, hitbox_left=round(gear.world_x) + 20, surface_top=gear.world_y
         )
         scene._resolve_ground_collision()
-        scene.dt_tick(FRAME_TIME)
-        player_x_at_takeoff = player.world_x
+        game.settle(frames=1)
+        assert scene.riding_gear is gear
 
-        _press_key(scene, pygame.K_UP)
-        scene.dt_tick(FRAME_TIME)
+        # The press frame's logic carries the rider once more: it takes off from there
+        game.key_down(pygame.K_UP)
+        player_x_at_takeoff = player.world_x
+        game.settle(frames=1)
 
         assert not player.on_ground
         assert scene.riding_gear is None
@@ -1068,9 +1191,10 @@ class TestClockFaceMovingGear:
         assert scene.riding_gear is None
         assert not scene.player.is_respawning
 
-    def test_climbing_the_final_approach_on_the_gear(self, clock_face_scene, clock_face_played):
+    @pytest.mark.draws_frames
+    def test_climbing_the_final_approach_on_the_gear(self, running_clock_face):
         """Centre step, hop onto the gear, ride its sweep (the silver cog), hop to the last step."""
-        scene = clock_face_scene
+        game, scene = running_clock_face
         (gear,) = scene.moving_gear_sprites
         centre_step = self._platform_at(scene, self.CENTRE_STEP)
         last_step = self._platform_at(scene, self.LAST_STEP)
@@ -1081,7 +1205,7 @@ class TestClockFaceMovingGear:
 
         def run_until(condition, *, most_frames):
             for _ in range(most_frames):
-                scene.dt_tick(FRAME_TIME)
+                game.settle(frames=1)
                 if condition():
                     return
             pytest.fail('the condition never held')
@@ -1089,8 +1213,7 @@ class TestClockFaceMovingGear:
         # Wait for the gear to turn back at the right end of its sweep, then hop up onto it
         run_until(lambda: gear.moved_x < 0.0, most_frames=120)
         assert self._feet(player) == round(centre_step.world_y)
-        _press_key(scene, pygame.K_UP)
-        _release_key(scene, pygame.K_UP)
+        game.press_key(pygame.K_UP)
         run_until(lambda: scene.riding_gear is gear, most_frames=60)
 
         # Ride it to the left end and back to the right end: the silver cog is on the way
@@ -1100,12 +1223,10 @@ class TestClockFaceMovingGear:
         assert player.score == score_before + COG_SILVER_POINTS
 
         # Hop right onto the last step as the gear pauses
-        _press_key(scene, pygame.K_RIGHT)
-        _press_key(scene, pygame.K_UP)
-        _release_key(scene, pygame.K_UP)
+        game.run_frame(press(pygame.K_RIGHT), press(pygame.K_UP), release(pygame.K_UP))
         run_until(lambda: not player.on_ground, most_frames=5)
         run_until(lambda: player.on_ground, most_frames=60)
-        _release_key(scene, pygame.K_RIGHT)
+        game.key_up(pygame.K_RIGHT)
 
         assert scene.riding_gear is None
         assert self._feet(player) == round(last_step.world_y)
@@ -1406,11 +1527,15 @@ class TestFloorInput:
         clockwork_scene.on_window_focus_lost_event(WindowEvent(pygame.WINDOWFOCUSLOST))
         assert clockwork_scene.next_scene is None
 
-    def test_the_pause_key_pauses_through_scene_pause(self, clockwork_scene, mocker):
-        pause = mocker.spy(clockwork_scene, 'pause')
-        _press_key(clockwork_scene, pygame.K_ESCAPE)
-        pause.assert_called_once_with()
-        assert isinstance(clockwork_scene.next_scene, PauseScene)
+    @pytest.mark.draws_frames
+    def test_the_pause_key_pauses_through_scene_pause(self, mocker):
+        with _running_floor() as (game, scene):
+            pause = mocker.spy(scene, 'pause')
+            game.key_down(pygame.K_ESCAPE)
+            pause.assert_called_once_with()
+            assert isinstance(game.manager.active_scene, PauseScene)
+            # The pause screen draws its first frame
+            game.settle(frames=1)
 
     @pytest.mark.draws_frames
     def test_the_quit_key_ends_the_run(self):
@@ -1423,82 +1548,74 @@ class TestFloorInput:
                 manager.run_frame()
             assert manager.quit_requested
 
-    def test_an_unbound_key_goes_to_the_scene_and_changes_nothing(self, clockwork_scene):
-        _press_key(clockwork_scene, pygame.K_F13)
-        assert clockwork_scene.next_scene is None
-        assert clockwork_scene.player.velocity_y == pytest.approx(0.0)
+    @pytest.mark.draws_frames
+    def test_an_unbound_key_goes_to_the_scene_and_changes_nothing(self, mocker):
+        with _running_floor() as (game, scene):
+            game.settle(frames=5)  # standing at the spawn
+            pressed = mocker.spy(scene, 'on_key_down_event')
+            game.key_down(pygame.K_F13)
+            assert pressed.call_count == 1
+            assert game.manager.active_scene is scene
+            assert scene.next_scene is None
+            assert scene.player.velocity_y == pytest.approx(0.0)
 
-    def test_joystick_interact_button_is_held_and_does_not_jump(self, clockwork_scene):
-        _stand_on_first_elevator(clockwork_scene)
-        clockwork_scene.on_joy_button_down_event(
-            JoyButtonEvent(
-                pygame.JOYBUTTONDOWN, button=pygame.CONTROLLER_BUTTON_Y, joy=0, instance_id=0
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('input_mode', [InputMode.JOYSTICK, InputMode.CONTROLLER])
+    def test_the_interact_button_is_held_and_does_not_jump(self, input_mode):
+        with _running_floor(input_mode=input_mode) as (game, scene):
+            _stand_on_the_first_elevator(game, scene)
+            game.run_frame(
+                _pad_button(input_mode=input_mode, button=pygame.CONTROLLER_BUTTON_Y, pressed=True)
             )
-        )
-        assert clockwork_scene.actions.is_held('interact')
-        assert clockwork_scene.player.velocity_y >= 0
+            assert scene.actions.is_held('interact')
+            assert scene.player.velocity_y >= 0
 
-    def test_controller_interact_button_is_held_and_does_not_jump(self):
-        scene = ClockworkKeepScene(options={'input_mode': 'controller'})
-        _stand_on_first_elevator(scene)
-        scene.on_controller_button_down_event(
-            ControllerButtonEvent(
-                pygame.CONTROLLERBUTTONDOWN, button=pygame.CONTROLLER_BUTTON_Y, instance_id=0
-            )
-        )
-        assert scene.actions.is_held('interact')
-        assert scene.player.velocity_y >= 0
+    @pytest.mark.draws_frames
+    def test_interact_away_from_the_elevators_does_not_ride(self, mocker):
+        with _running_floor() as (game, scene):
+            transition_to = mocker.spy(scene, 'transition_to')
+            game.settle(frames=5)  # Standing at the spawn, far from any elevator
+            assert scene.player.on_ground
+            game.key_down(pygame.K_w)
+            game.settle(frames=1)
+            assert scene.actions.is_held('interact')
+            transition_to.assert_not_called()
 
-    def test_interact_away_from_the_elevators_does_not_ride(self, clockwork_scene):
-        for _ in range(5):
-            clockwork_scene.dt_tick(FRAME_TIME)  # Standing at the spawn, far from any elevator
-        assert clockwork_scene.player.on_ground
-        _press_key(clockwork_scene, pygame.K_w)
-        clockwork_scene.dt_tick(FRAME_TIME)
-        clockwork_scene.transition_to.assert_not_called()
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('input_mode', [InputMode.JOYSTICK, InputMode.CONTROLLER])
+    def test_button_a_jumps_and_its_release_lets_go(self, input_mode, mocker):
+        with _running_floor(input_mode=input_mode) as (game, scene):
+            played = mocker.patch.object(scene, 'play_sound')
+            _stand_on_the_first_elevator(game, scene)
+            button = pygame.CONTROLLER_BUTTON_A
 
-    def test_joystick_button_a_jumps_and_its_release_lets_go(self, clockwork_scene, played):
-        _stand_on_first_elevator(clockwork_scene)
-        button = pygame.CONTROLLER_BUTTON_A
+            game.run_frame(_pad_button(input_mode=input_mode, button=button, pressed=True))
+            assert scene.player.velocity_y < 0
+            assert scene.actions.is_held('jump')
+            played.assert_any_call('jump')
 
-        clockwork_scene.on_joy_button_down_event(
-            JoyButtonEvent(pygame.JOYBUTTONDOWN, button=button, joy=0, instance_id=0)
-        )
-        assert clockwork_scene.player.velocity_y < 0
-        assert clockwork_scene.actions.is_held('jump')
-        played.assert_any_call('jump')
+            game.run_frame(_pad_button(input_mode=input_mode, button=button, pressed=False))
+            assert not scene.actions.is_held('jump')
 
-        clockwork_scene.on_joy_button_up_event(
-            JoyButtonEvent(pygame.JOYBUTTONUP, button=button, joy=0, instance_id=0)
-        )
-        assert not clockwork_scene.actions.is_held('jump')
-
-    def test_joystick_axis_motion_moves_nothing(self, clockwork_scene):
+    @pytest.mark.draws_frames
+    def test_joystick_axis_motion_moves_nothing(self, mocker):
         """The floor binds no stick axis: the D-pad and keys move the Tinker."""
-        clockwork_scene.on_joy_axis_motion_event(
-            JoyAxisEvent(pygame.JOYAXISMOTION, axis=0, value=1.0, joy=0, instance_id=0)
-        )
-        clockwork_scene.dt_tick(FRAME_TIME)
-        assert not clockwork_scene.actions.is_held('move_right')
-        assert clockwork_scene.player.velocity_x == pytest.approx(0.0)
-
-    def test_controller_button_a_jumps_and_its_release_lets_go(self, mocker):
-        scene = ClockworkKeepScene(options={'input_mode': 'controller'})
-        played = mocker.patch.object(scene, 'play_sound')
-        _stand_on_first_elevator(scene)
-        button = pygame.CONTROLLER_BUTTON_A
-
-        scene.on_controller_button_down_event(
-            ControllerButtonEvent(pygame.CONTROLLERBUTTONDOWN, button=button, instance_id=0)
-        )
-        assert scene.player.velocity_y < 0
-        assert scene.actions.is_held('jump')
-        played.assert_any_call('jump')
-
-        scene.on_controller_button_up_event(
-            ControllerButtonEvent(pygame.CONTROLLERBUTTONUP, button=button, instance_id=0)
-        )
-        assert not scene.actions.is_held('jump')
+        with _running_floor() as (game, scene):
+            game.settle(frames=5)  # standing at the spawn
+            tilted = mocker.spy(scene, 'on_joy_axis_motion_event')
+            game.run_frame(
+                pygame.event.Event(
+                    pygame.JOYAXISMOTION,
+                    axis=0,
+                    value=1.0,
+                    joy=STAND_IN_PAD.instance_id,
+                    instance_id=STAND_IN_PAD.instance_id,
+                )
+            )
+            game.settle(frames=1)
+            assert tilted.call_count == 1
+            assert not scene.actions.is_held('move_right')
+            assert scene.player.velocity_x == pytest.approx(0.0)
 
 
 class TestFloorRendering:

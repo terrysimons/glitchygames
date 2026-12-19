@@ -1,5 +1,7 @@
 """Brave Adventurer, the classic edition: what only its drawn sprites and voice assistant do."""
 
+import contextlib
+import dataclasses
 import os
 from pathlib import Path
 
@@ -18,10 +20,13 @@ from glitchygames.audio import VoiceAssistant
 from glitchygames.display_mode import set_display_mode
 from glitchygames.events.base import HashableEvent
 from glitchygames.exit_codes import ExitCode
+from glitchygames.input.input_devices import InputMode
 from glitchygames.replay.tools.golden_traces import GoldenTraceEngine, command_line
 from glitchygames.scenes import SceneManager
 from glitchygames.world import CoordinateSpace, position_world_sprites
 from tests.display_canvas import show_canvas_on_new_display
+from tests.input.stand_in_devices import STAND_IN_PAD
+from tests.running_game_support import controller_button, joystick_button, running_game
 
 FRAME_SECONDS = 1 / 60
 # The member's golden replays: golden-classic.jsonl.gz, golden-papyrus.jsonl.gz
@@ -54,6 +59,13 @@ def _joystick_button_event(event_type, button):
 
 def _controller_button_event(event_type, button):
     return HashableEvent(event_type, instance_id=0, button=button)
+
+
+# A stand-in pad with the mic button: a raw button numbered MIC_BUTTON_JOYSTICK (SDL reports a
+# button only on a device that has it)
+MIC_PAD = dataclasses.replace(
+    STAND_IN_PAD, name='Stand-in Game Pad with a mic', button_count=MIC_BUTTON_JOYSTICK + 1
+)
 
 
 @pytest.fixture
@@ -156,9 +168,39 @@ class TestVoiceAssistantMicButton:
         return mocker.create_autospec(VoiceAssistant, instance=True)
 
     @staticmethod
-    def _controller_scene():
-        _start_display()
-        return BraveAdventurerScene(options={'input_mode': 'controller'})
+    @contextlib.contextmanager
+    def _running_with_a_mic_pad(*, input_mode):
+        """Run the game in the engine's frame harness with a stand-in pad that has a mic button.
+
+        Yields:
+            The running game and its scene.
+
+        """
+        with running_game(
+            scene_class=BraveAdventurerScene,
+            input_mode=input_mode,
+            stand_in_devices=(MIC_PAD,),
+            frame_seconds=FRAME_SECONDS,
+        ) as game:
+            scene = game.scene
+            assert isinstance(scene, BraveAdventurerScene)
+            yield game, scene
+
+    @staticmethod
+    def _mic_button(*, input_mode, pressed):
+        """Return the mic pad's mic button pressed or released, on the input mode's layer.
+
+        Returns:
+            The controller-layer event in controller mode, else the joystick-layer one.
+
+        """
+        if input_mode is InputMode.CONTROLLER:
+            return controller_button(
+                instance_id=MIC_PAD.instance_id, button=MIC_BUTTON_CONTROLLER, pressed=pressed
+            )
+        return joystick_button(
+            instance_id=MIC_PAD.instance_id, button=MIC_BUTTON_JOYSTICK, pressed=pressed
+        )
 
     def test_each_frame_collects_finished_responses(self, brave_scene, voice_assistant):
         brave_scene.voice_assistant = voice_assistant
@@ -167,32 +209,19 @@ class TestVoiceAssistantMicButton:
 
         voice_assistant.update.assert_called_once_with()
 
-    def test_controller_mic_button_listens_and_answers(self, brave_scene, voice_assistant):
-        scene = self._controller_scene()
-        scene.voice_assistant = voice_assistant
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('input_mode', [InputMode.CONTROLLER, InputMode.JOYSTICK])
+    def test_the_mic_button_listens_and_answers(self, voice_assistant, input_mode):
+        with self._running_with_a_mic_pad(input_mode=input_mode) as (game, scene):
+            scene.voice_assistant = voice_assistant
 
-        scene.on_controller_button_down_event(
-            _controller_button_event(pygame.CONTROLLERBUTTONDOWN, MIC_BUTTON_CONTROLLER)
-        )
-        voice_assistant.start_listening.assert_called_once_with()
-        scene.on_controller_button_up_event(
-            _controller_button_event(pygame.CONTROLLERBUTTONUP, MIC_BUTTON_CONTROLLER)
-        )
+            game.run_frame(self._mic_button(input_mode=input_mode, pressed=True))
+            voice_assistant.start_listening.assert_called_once_with()
+            voice_assistant.stop_listening_and_respond.assert_not_called()
+            game.run_frame(self._mic_button(input_mode=input_mode, pressed=False))
 
-        voice_assistant.stop_listening_and_respond.assert_called_once_with()
-
-    def test_joystick_mic_button_listens_and_answers(self, brave_scene, voice_assistant):
-        brave_scene.voice_assistant = voice_assistant
-
-        brave_scene.on_joy_button_down_event(
-            _joystick_button_event(pygame.JOYBUTTONDOWN, MIC_BUTTON_JOYSTICK)
-        )
-        voice_assistant.start_listening.assert_called_once_with()
-        brave_scene.on_joy_button_up_event(
-            _joystick_button_event(pygame.JOYBUTTONUP, MIC_BUTTON_JOYSTICK)
-        )
-
-        voice_assistant.stop_listening_and_respond.assert_called_once_with()
+            voice_assistant.stop_listening_and_respond.assert_called_once_with()
+            voice_assistant.start_listening.assert_called_once_with()
 
     @pytest.mark.parametrize('input_mode', ['auto', 'joystick', 'controller'])
     def test_the_mic_is_each_layers_own_button_only(self, input_mode):
@@ -214,27 +243,36 @@ class TestVoiceAssistantMicButton:
             _joystick_button_event(pygame.JOYBUTTONDOWN, MIC_BUTTON_CONTROLLER)
         )
 
-    def test_mic_button_without_an_assistant_does_nothing(self, brave_scene):
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('input_mode', 'pressed_handler', 'released_handler'),
+        [
+            (
+                InputMode.CONTROLLER,
+                'on_controller_button_down_event',
+                'on_controller_button_up_event',
+            ),
+            (InputMode.JOYSTICK, 'on_joy_button_down_event', 'on_joy_button_up_event'),
+        ],
+    )
+    def test_mic_button_without_an_assistant_does_nothing(
+        self, mocker, input_mode, pressed_handler, released_handler
+    ):
         """No controller with a microphone was found: the mic button is ignored."""
-        controller_scene = self._controller_scene()
-        for scene in (brave_scene, controller_scene):
+        with self._running_with_a_mic_pad(input_mode=input_mode) as (game, scene):
             scene.voice_assistant = None
-            scene.dt_tick(FRAME_SECONDS)
-        controller_scene.on_controller_button_down_event(
-            _controller_button_event(pygame.CONTROLLERBUTTONDOWN, MIC_BUTTON_CONTROLLER)
-        )
-        controller_scene.on_controller_button_up_event(
-            _controller_button_event(pygame.CONTROLLERBUTTONUP, MIC_BUTTON_CONTROLLER)
-        )
-        brave_scene.on_joy_button_down_event(
-            _joystick_button_event(pygame.JOYBUTTONDOWN, MIC_BUTTON_JOYSTICK)
-        )
-        brave_scene.on_joy_button_up_event(
-            _joystick_button_event(pygame.JOYBUTTONUP, MIC_BUTTON_JOYSTICK)
-        )
+            game.settle(frames=1)
+            pressed = mocker.spy(scene, pressed_handler)
+            released = mocker.spy(scene, released_handler)
 
-        assert brave_scene.voice_assistant is None
-        assert controller_scene.voice_assistant is None
+            game.run_frame(self._mic_button(input_mode=input_mode, pressed=True))
+            game.run_frame(self._mic_button(input_mode=input_mode, pressed=False))
+
+            assert pressed.call_count == 1
+            assert released.call_count == 1
+            assert scene.voice_assistant is None
+            assert game.manager.active_scene is scene
+            assert not game.manager.quit_requested
 
 
 class TestVoiceAssistantNeverStartsInAReplay:

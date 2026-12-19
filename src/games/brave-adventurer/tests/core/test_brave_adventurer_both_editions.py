@@ -5,11 +5,13 @@ Each test runs on the classic edition (BraveAdventurerScene) and the Papyrus Edi
 hitboxes, world space, input, saves, the HUD, each game's main() and its level manager.
 """
 
+import contextlib
 import itertools
 import math
 import os
 import types
 from pathlib import Path
+from typing import TYPE_CHECKING, ClassVar
 
 import pygame
 import pytest
@@ -41,6 +43,7 @@ from brave_adventurer_core.constants import (
 )
 from brave_adventurer_core.fonts import game_font
 from brave_adventurer_core.levels import LEVEL_1, ScreenData
+from brave_adventurer_core.scene import BraveAdventurerSceneBase
 from brave_adventurer_core.terrain import GroundSegment, StoneWall
 from brave_adventurer_papyrus import game as papyrus_game
 from brave_adventurer_papyrus.constants import PAPYRUS_PLAYER_HEIGHT
@@ -52,11 +55,11 @@ from glitchygames.collision.layers import collision_rect_offset, get_sprite_coll
 from glitchygames.display_mode import set_display_mode
 from glitchygames.engine.game_engine import CURRENT_ENGINE_SLOT
 from glitchygames.engine_context import current_context
-from glitchygames.events import JoyAxisEvent, KeyEvent
-from glitchygames.events.base import HashableEvent
+from glitchygames.events import KeyEvent
 from glitchygames.exit_codes import ExitCode
 from glitchygames.fonts import FontManager
 from glitchygames.fonts.font_manager import render_line
+from glitchygames.input.input_devices import InputMode
 from glitchygames.pixel_snap import PixelSnapMode, set_active_default_snap_mode
 from glitchygames.recording import post_input_event
 from glitchygames.replay.tools.golden_traces import (
@@ -72,15 +75,25 @@ from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
 from glitchygames.sprites import AnimatedSprite
 from glitchygames.sprites.hud_label import HudLabel
 from glitchygames.state import DiskSaveManager
-from glitchygames.testing.keys import qwerty_scancode
 from glitchygames.world import position_world_sprites
 from tests.display_canvas import show_canvas_on_new_display
+from tests.input.stand_in_devices import STAND_IN_PAD
+from tests.running_game_support import (
+    RunningGame,
+    look_after_each_logic,
+    pad_button,
+    running_game,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
 
 FRAME_SECONDS = 1 / 60
 # Frames a screen runs before a test reads its pixels
 IDLE_FRAMES = 30
 # The member's golden replays: golden-classic.jsonl.gz, golden-papyrus.jsonl.gz
 REPLAY_FIXTURES_DIRECTORY = Path(__file__).parents[1] / 'fixtures' / 'replays'
+GAME_SCENE_CLASSES = [BraveAdventurerScene, PapyrusBraveAdventurerScene]
 SCREEN_SIZE = (800, 480)
 
 
@@ -513,9 +526,36 @@ class TestOneDeathPerHit:
         scene._respawn_player.assert_called_once()
 
 
-def _press_key(scene, key):
-    scene.on_key_down_event(
-        KeyEvent(pygame.KEYDOWN, key=key, mod=0, unicode='', scancode=qwerty_scancode(key=key))
+@contextlib.contextmanager
+def _running_adventurer(
+    scene_class: type[BraveAdventurerSceneBase], *, input_mode: InputMode = InputMode.JOYSTICK
+) -> Generator[tuple[RunningGame, BraveAdventurerSceneBase]]:
+    """Run an edition's game in the engine's frame harness (1/60 frames), a stand-in pad in.
+
+    Yields:
+        The running game and its scene.
+
+    """
+    with running_game(
+        scene_class=scene_class,
+        input_mode=input_mode,
+        stand_in_devices=(STAND_IN_PAD,),
+        frame_seconds=FRAME_SECONDS,
+    ) as game:
+        scene = game.scene
+        assert isinstance(scene, BraveAdventurerSceneBase)
+        yield game, scene
+
+
+def _pad_button(*, input_mode: InputMode, button: int, pressed: bool) -> pygame.event.Event:
+    """Return the stand-in pad's button press or release on the input mode's layer.
+
+    Returns:
+        The event.
+
+    """
+    return pad_button(
+        input_mode=input_mode, instance_id=STAND_IN_PAD.instance_id, button=button, pressed=pressed
     )
 
 
@@ -617,25 +657,28 @@ class TestPoseBeforeCollision:
     WALL_X = 400.0
     WALL_HEIGHT = 64
 
-    @pytest.fixture
-    def walled_scene(self, adventurer_scene, mocker):
-        """Each edition's scene with one long ground segment, one real stone wall, no enemies.
+    @pytest.fixture(params=GAME_SCENE_CLASSES, ids=lambda cls: cls.__name__)
+    def walled_game(self, request, mocker):
+        """Each edition's running game: one long ground segment, one real stone wall, no enemies.
 
-        Returns:
-            The scene.
+        Yields:
+            The running game and its scene.
 
         """
-        wall = StoneWall(
-            world_x=self.WALL_X, wall_height=self.WALL_HEIGHT, groups=pygame.sprite.LayeredDirty()
-        )
-        adventurer_scene.wall_sprites[:] = [wall]
-        adventurer_scene.ground_sprites[:] = [
-            GroundSegment(world_x=0.0, segment_width=2000, groups=pygame.sprite.LayeredDirty())
-        ]
-        mocker.patch.object(adventurer_scene, '_check_enemy_collisions')
-        return adventurer_scene
+        with _running_adventurer(request.param) as (game, scene):
+            wall = StoneWall(
+                world_x=self.WALL_X,
+                wall_height=self.WALL_HEIGHT,
+                groups=pygame.sprite.LayeredDirty(),
+            )
+            scene.wall_sprites[:] = [wall]
+            scene.ground_sprites[:] = [
+                GroundSegment(world_x=0.0, segment_width=2000, groups=pygame.sprite.LayeredDirty())
+            ]
+            mocker.patch.object(scene, '_check_enemy_collisions')
+            yield game, scene
 
-    def _stand_flush_against_wall(self, scene, *, side, facing_right):
+    def _stand_flush_against_wall(self, game, scene, *, side, facing_right):
         """Stand the player on the ground with its hitbox flush against a side of the wall.
 
         Returns:
@@ -644,9 +687,7 @@ class TestPoseBeforeCollision:
         """
         player = scene.player
         player.world_x = self.WALL_X - 200.0
-        for _ in range(30):  # settle onto the ground
-            scene.dt_tick(FRAME_SECONDS)
-            player.update()
+        game.settle(frames=30)  # settle onto the ground
         player.facing_right = facing_right
         player.dt_tick(0.0)
         player.update()
@@ -658,8 +699,7 @@ class TestPoseBeforeCollision:
             player.world_x = float(wall_left - (offset_x + hitbox_width))
         else:
             player.world_x = float(wall_right - offset_x)
-        scene.dt_tick(FRAME_SECONDS)
-        player.update()
+        game.settle(frames=1)
         hitbox = get_sprite_collision_rect(player)
         if side == 'left':
             assert hitbox.right == wall_left
@@ -678,25 +718,30 @@ class TestPoseBeforeCollision:
         )
         return hitbox.colliderect(wall_rect)
 
+    @pytest.mark.draws_frames
     @pytest.mark.parametrize('side', ['left', 'right'])
     @pytest.mark.parametrize('facing_right', [True, False], ids=['facing_right', 'facing_left'])
     @pytest.mark.parametrize('move_key', [pygame.K_LEFT, pygame.K_RIGHT], ids=['left', 'right'])
     def test_turning_and_jumping_at_a_wall_never_puts_the_hitbox_in_it(
-        self, walled_scene, side, facing_right, move_key
+        self, walled_game, mocker, side, facing_right, move_key
     ):
-        scene = walled_scene
-        player = self._stand_flush_against_wall(scene, side=side, facing_right=facing_right)
-        _press_key(scene, move_key)
+        game, scene = walled_game
+        player = self._stand_flush_against_wall(game, scene, side=side, facing_right=facing_right)
+        game.key_down(move_key)
         overlapping_frames = []
         on_ground_by_frame = []
-        for frame_number in range(20):
-            scene.dt_tick(FRAME_SECONDS)
+
+        def after_logic():
             on_ground_by_frame.append(player.on_ground)
             if self._hitbox_overlaps_the_wall(player):
-                overlapping_frames.append((frame_number, 'collision'))
+                overlapping_frames.append((len(on_ground_by_frame) - 1, 'collision'))
+
+        look_after_each_logic(scene=scene, mocker=mocker, look=after_logic)
+        for frame_number in range(20):
             if frame_number == 0:
-                _press_key(scene, pygame.K_SPACE)
-            player.update()
+                game.key_down(pygame.K_SPACE)
+            else:
+                game.settle(frames=1)
             if self._hitbox_overlaps_the_wall(player):
                 overlapping_frames.append((frame_number, 'drawn'))
         # Jump pressed during frame 0's events: airborne from frame 1's logic on
@@ -704,23 +749,28 @@ class TestPoseBeforeCollision:
         assert not on_ground_by_frame[1]
         assert overlapping_frames == []
 
-    @pytest.mark.parametrize('adventurer_scene', [BraveAdventurerScene], indirect=True)
-    def test_dt_tick_draws_the_pose_collision_uses(self, walled_scene):
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('walled_game', [BraveAdventurerScene], indirect=True)
+    def test_dt_tick_draws_the_pose_collision_uses(self, walled_game, mocker):
         """The image after dt_tick already shows this frame's facing; update() keeps it."""
-        scene = walled_scene
-        player = self._stand_flush_against_wall(scene, side='left', facing_right=True)
-        _press_key(scene, pygame.K_LEFT)
-        scene.dt_tick(FRAME_SECONDS)
-        bounds_after_logic = player.image.get_bounding_rect()
-        player.update()
+        game, scene = walled_game
+        player = self._stand_flush_against_wall(game, scene, side='left', facing_right=True)
+        game.key_down(pygame.K_LEFT)
+        bounds_after_logic = []
+        look_after_each_logic(
+            scene=scene,
+            mocker=mocker,
+            look=lambda: bounds_after_logic.append(player.image.get_bounding_rect()),
+        )
+        game.settle(frames=1)
         assert not player.facing_right
-        assert player.image.get_bounding_rect() == bounds_after_logic
+        assert player.image.get_bounding_rect() == bounds_after_logic[0]
         facing_left = player.image.copy()
         facing_left.fill((0, 0, 0, 0))
         draw_player(
             facing_left, player.state, facing_right=False, animation_timer=player.animation_timer
         )
-        assert bounds_after_logic == facing_left.get_bounding_rect()
+        assert bounds_after_logic[0] == facing_left.get_bounding_rect()
 
 
 class TestPitGapsMatchTheGround:
@@ -793,16 +843,20 @@ class TestPositionalKeys:
 class TestPausing:
     """The pause key pauses through the engine's Scene.pause (both editions)."""
 
-    def test_the_pause_key_pauses_through_scene_pause(self, adventurer_scene, mocker):
-        pause = mocker.spy(adventurer_scene, 'pause')
-        _press_key(adventurer_scene, pygame.K_ESCAPE)
-        pause.assert_called_once_with()
-        assert isinstance(adventurer_scene.next_scene, PauseScene)
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('scene_class', GAME_SCENE_CLASSES, ids=lambda cls: cls.__name__)
+    def test_the_pause_key_pauses_through_scene_pause(self, scene_class, mocker):
+        with _running_adventurer(scene_class) as (game, scene):
+            pause = mocker.spy(scene, 'pause')
+            game.key_down(pygame.K_ESCAPE)
+            pause.assert_called_once_with()
+            assert isinstance(game.manager.active_scene, PauseScene)
+            # The pause screen draws its first frame
+            game.settle(frames=1)
 
 
 # --- Scene behaviour the golden replays never reach (both editions unless noted) ---
 
-GAME_SCENE_CLASSES = [BraveAdventurerScene, PapyrusBraveAdventurerScene]
 BACKGROUND_COLOR = (1, 2, 3)
 
 
@@ -838,14 +892,6 @@ def _filled_surface():
     surface = pygame.Surface(SCREEN_SIZE)
     surface.fill(BACKGROUND_COLOR)
     return surface
-
-
-def _joystick_button_event(event_type, button):
-    return HashableEvent(event_type, joy=0, instance_id=0, button=button)
-
-
-def _controller_button_event(event_type, button):
-    return HashableEvent(event_type, instance_id=0, button=button)
 
 
 def _player_in_the_air(scene):
@@ -1104,77 +1150,98 @@ class TestHighScores:
 class TestJumpInput:
     """Jump from the keyboard, a controller or a joystick: only from the ground, with a sound."""
 
+    # Each jump source's input mode (the controller binds CONTROLLERBUTTON events)
+    INPUT_MODES: ClassVar = {
+        'keyboard': InputMode.JOYSTICK,
+        'controller': InputMode.CONTROLLER,
+        'joystick': InputMode.JOYSTICK,
+    }
+
     @staticmethod
-    def _press_jump(scene, source):
+    def _press(game, source, *, button=pygame.CONTROLLER_BUTTON_A):
+        """Press the jump source's button (Space on the keyboard) in a frame, held."""
         if source == 'keyboard':
-            _press_key(scene, pygame.K_SPACE)
-        elif source == 'controller':
-            scene.on_controller_button_down_event(
-                _controller_button_event(pygame.CONTROLLERBUTTONDOWN, pygame.CONTROLLER_BUTTON_A)
-            )
+            game.key_down(pygame.K_SPACE)
         else:
-            scene.on_joy_button_down_event(
-                _joystick_button_event(pygame.JOYBUTTONDOWN, pygame.CONTROLLER_BUTTON_A)
-            )
+            input_mode = TestJumpInput.INPUT_MODES[source]
+            game.run_frame(_pad_button(input_mode=input_mode, button=button, pressed=True))
 
     @pytest.fixture(params=['keyboard', 'controller', 'joystick'])
     def jump_source(self, request):
         return request.param
 
-    @pytest.fixture
-    def jump_scene(self, adventurer_scene, jump_source):
-        """The scene bound for the jump source (the controller binds CONTROLLERBUTTON events).
+    @pytest.fixture(params=GAME_SCENE_CLASSES, ids=lambda cls: cls.__name__)
+    def jump_game(self, request, jump_source, mocker):
+        """Each edition's running game, in the jump source's input mode, standing on the ground.
 
-        Returns:
-            The scene.
+        Yields:
+            The running game and its scene (its sounds a stand-in for the speakers).
 
         """
-        if jump_source != 'controller':
-            return adventurer_scene
-        scene = type(adventurer_scene)(options={'input_mode': 'controller'})
-        scene.sounds = adventurer_scene.sounds  # the fixture's stand-in for the speakers
-        return scene
+        input_mode = self.INPUT_MODES[jump_source]
+        with _running_adventurer(request.param, input_mode=input_mode) as (game, scene):
+            mocker.patch.object(scene, 'sounds')
+            game.settle(frames=5)
+            assert scene.player.on_ground
+            assert scene.player.velocity_y == 0.0
+            yield game, scene
 
-    def test_jump_from_the_ground_plays_the_jump_sound(self, jump_scene, jump_source):
-        player = _drawn_player(jump_scene)
-        player.on_ground = True
-        player.velocity_y = 0.0
+    @pytest.mark.draws_frames
+    def test_jump_from_the_ground_plays_the_jump_sound(self, jump_game, jump_source):
+        game, scene = jump_game
+        player = scene.player
 
-        self._press_jump(jump_scene, jump_source)
+        self._press(game, jump_source)
 
         assert player.velocity_y < 0
         assert not player.on_ground
-        jump_scene.sounds.jump.play.assert_called_once_with()
+        scene.sounds.jump.play.assert_called_once_with()
 
-    def test_jump_in_the_air_does_nothing(self, jump_scene, jump_source):
-        player = _player_in_the_air(jump_scene)
+    @pytest.mark.draws_frames
+    def test_jump_in_the_air_does_nothing(self, jump_game, jump_source):
+        game, scene = jump_game
+        player = scene.player
+        # Up in the air and falling, in a frame that passes no time: its logic (before the
+        # press) leaves the fall as it is, so the press meets exactly this
+        player.world_y -= 100.0
+        player.on_ground = False
+        player.velocity_y = 120.0
+        game.manager.dt = 0.0
 
-        self._press_jump(jump_scene, jump_source)
+        self._press(game, jump_source)
 
+        assert not player.on_ground
         assert player.velocity_y == 120.0
-        jump_scene.sounds.jump.play.assert_not_called()
+        scene.sounds.jump.play.assert_not_called()
 
-    def test_an_unbound_button_does_nothing(self, jump_scene, jump_source):
-        player = _drawn_player(jump_scene)
-        player.on_ground = True
-        player.velocity_y = 0.0
-        unbound_button = pygame.CONTROLLER_BUTTON_X
+    @pytest.mark.draws_frames
+    def test_an_unbound_button_does_nothing(self, jump_game, jump_source, mocker):
+        game, scene = jump_game
+        player = scene.player
         if jump_source == 'keyboard':
-            jump_scene.on_key_down_event(key_at(key=pygame.K_F13, scancode=pygame.KSCAN_F13))
-        elif jump_source == 'controller':
-            jump_scene.on_controller_button_down_event(
-                _controller_button_event(pygame.CONTROLLERBUTTONDOWN, unbound_button)
+            pressed = mocker.spy(scene, 'on_key_down_event')
+            game.run_frame(
+                pygame.event.Event(
+                    pygame.KEYDOWN, key=pygame.K_F13, scancode=pygame.KSCAN_F13, mod=0, unicode=''
+                )
             )
         else:
-            jump_scene.on_joy_button_down_event(
-                _joystick_button_event(pygame.JOYBUTTONDOWN, unbound_button)
+            handler = (
+                'on_controller_button_down_event'
+                if jump_source == 'controller'
+                else 'on_joy_button_down_event'
             )
+            pressed = mocker.spy(scene, handler)
+            self._press(game, jump_source, button=pygame.CONTROLLER_BUTTON_X)
 
+        assert pressed.call_count == 1
         assert player.on_ground
         assert player.velocity_y == 0.0
-        assert jump_scene.next_scene is None
+        assert game.manager.active_scene is scene
+        assert scene.next_scene is None
         # No quit either (the scene manager's flag: Scene has none, BUGS.md #203)
-        assert not jump_scene.scene_manager.quit_requested
+        assert not game.manager.quit_requested
+        scene.sounds.jump.play.assert_not_called()
 
 
 class TestQuitKey:
@@ -1200,48 +1267,61 @@ class TestQuitKey:
 class TestButtonsAndAxesHoldMovement:
     """A D-pad button held moves the player until released; joystick axes move nothing."""
 
-    def test_holding_the_dpad_walks_right_until_released(self, real_scene):
-        scene = real_scene
-        player = scene.player
-        start_x = player.world_x
-        scene.on_joy_button_down_event(
-            _joystick_button_event(pygame.JOYBUTTONDOWN, pygame.CONTROLLER_BUTTON_DPAD_RIGHT)
-        )
-        for _ in range(10):
-            scene.dt_tick(FRAME_SECONDS)
-        assert scene.actions.is_held('move_right')
-        assert player.world_x > start_x
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('scene_class', GAME_SCENE_CLASSES, ids=lambda cls: cls.__name__)
+    def test_holding_the_dpad_walks_right_until_released(self, scene_class):
+        dpad_right = pygame.CONTROLLER_BUTTON_DPAD_RIGHT
+        with _running_adventurer(scene_class) as (game, scene):
+            player = scene.player
+            start_x = player.world_x
+            game.run_frame(
+                _pad_button(input_mode=InputMode.JOYSTICK, button=dpad_right, pressed=True)
+            )
+            game.settle(frames=10)
+            assert scene.actions.is_held('move_right')
+            assert player.world_x > start_x
 
-        scene.on_joy_button_up_event(
-            _joystick_button_event(pygame.JOYBUTTONUP, pygame.CONTROLLER_BUTTON_DPAD_RIGHT)
-        )
+            game.run_frame(
+                _pad_button(input_mode=InputMode.JOYSTICK, button=dpad_right, pressed=False)
+            )
 
-        assert not scene.actions.is_held('move_right')
+            assert not scene.actions.is_held('move_right')
 
+    @pytest.mark.draws_frames
     @pytest.mark.parametrize('scene_class', GAME_SCENE_CLASSES, ids=lambda cls: cls.__name__)
     def test_releasing_a_controller_dpad_button_stops_holding(self, scene_class):
-        _start_display()
-        scene = scene_class(options={'input_mode': 'controller'})
         dpad_right = pygame.CONTROLLER_BUTTON_DPAD_RIGHT
-        scene.on_controller_button_down_event(
-            _controller_button_event(pygame.CONTROLLERBUTTONDOWN, dpad_right)
-        )
-        assert scene.actions.is_held('move_right')
+        with _running_adventurer(scene_class, input_mode=InputMode.CONTROLLER) as (game, scene):
+            game.run_frame(
+                _pad_button(input_mode=InputMode.CONTROLLER, button=dpad_right, pressed=True)
+            )
+            assert scene.actions.is_held('move_right')
 
-        scene.on_controller_button_up_event(
-            _controller_button_event(pygame.CONTROLLERBUTTONUP, dpad_right)
-        )
+            game.run_frame(
+                _pad_button(input_mode=InputMode.CONTROLLER, button=dpad_right, pressed=False)
+            )
 
-        assert not scene.actions.is_held('move_right')
+            assert not scene.actions.is_held('move_right')
 
-    def test_a_joystick_axis_moves_nothing(self, real_scene):
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('scene_class', GAME_SCENE_CLASSES, ids=lambda cls: cls.__name__)
+    def test_a_joystick_axis_moves_nothing(self, scene_class, mocker):
         """No action is bound to an axis: tilting the stick holds no action."""
-        real_scene.on_joy_axis_motion_event(
-            JoyAxisEvent(pygame.JOYAXISMOTION, joy=0, instance_id=0, axis=0, value=1.0)
-        )
+        with _running_adventurer(scene_class) as (game, scene):
+            tilted = mocker.spy(scene, 'on_joy_axis_motion_event')
+            game.run_frame(
+                pygame.event.Event(
+                    pygame.JOYAXISMOTION,
+                    joy=STAND_IN_PAD.instance_id,
+                    instance_id=STAND_IN_PAD.instance_id,
+                    axis=0,
+                    value=1.0,
+                )
+            )
 
-        for action in ('move_right', 'move_left', 'jump'):
-            assert not real_scene.actions.is_held(action)
+            assert tilted.call_count == 1
+            for action in ('move_right', 'move_left', 'jump'):
+                assert not scene.actions.is_held(action)
 
 
 class TestHud:
@@ -1785,16 +1865,15 @@ class TestScarabInAPitIsDrawn:
 class TestRunningOffALedgeFalls:
     """Running off a ledge shows the falling pose in both editions (#209.7)."""
 
+    @pytest.mark.draws_frames
     @pytest.mark.parametrize('scene_class', GAME_SCENE_CLASSES, ids=lambda cls: cls.__name__)
     def test_running_on_the_ground_stays_running(self, scene_class):
-        _start_display()
-        scene = scene_class(options={'input_mode': 'joystick'})
-        _press_key(scene, pygame.K_RIGHT)
+        with _running_adventurer(scene_class) as (game, scene):
+            game.key_down(pygame.K_RIGHT)
 
-        for _ in range(30):
-            scene.dt_tick(FRAME_SECONDS)
+            game.settle(frames=30)
 
-        assert scene.player.state_machine.current_state == 'running'
+            assert scene.player.state_machine.current_state == 'running'
 
 
 class TestBraveVersionFlag:

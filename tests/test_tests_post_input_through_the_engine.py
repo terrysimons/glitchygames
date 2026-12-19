@@ -965,13 +965,6 @@ ALLOWED_HANDLER_CALLS_BY_FILE: dict[str, tuple[int, str]] = {
     'src/demos/mascot-demo/tests/test_mascot_demo_lighting_modes.py': (14, TO_MOVE),
     'src/demos/sound-board-demo/tests/test_sound_board_demo.py': (16, TO_MOVE),
     'src/demos/text-input-demo/tests/test_text_input_demo.py': (12, TO_MOVE),
-    'src/games/brave-adventurer/tests/classic/test_brave_adventurer_classic.py': (8, TO_MOVE),
-    'src/games/brave-adventurer/tests/core/test_brave_adventurer_both_editions.py': (11, TO_MOVE),
-    'src/games/brave-adventurer/tests/test_brave_adventurer_modes.py': (8, TO_MOVE),
-    'src/games/clockwork-keep/tests/test_clockwork_keep.py': (9, TO_MOVE),
-    'src/games/drawing-fire/tests/test_drawing_fire_game.py': (2, TO_MOVE),
-    'src/games/mr-muncher/tests/test_mr_muncher.py': (12, TO_MOVE),
-    'src/games/paddleslap/tests/test_paddleslap.py': (8, TO_MOVE),
     'src/games/zombies-aint-my-neighbors/tests/screen_support.py': (3, TO_MOVE),
     'src/games/zombies-aint-my-neighbors/tests/test_zombies_aint_my_neighbors_attract.py': (
         11,
