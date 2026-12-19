@@ -643,6 +643,11 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
     `required(...)` for optional values (display surface, frame, rumble, filter, tremolo, engine),
     `isinstance` narrowing of the manager's active scene, real `GroundSegment`s and a real
     `Tinker` in place of `SimpleNamespace` stand-ins, a face-name helper over the engine's font
-    wrapper, and the abstract-class test building through a `type[LevelManager]` parameter.
-  - ty's exclude names the three members left: `zombies-aint-my-neighbors/tests` (32 findings),
-    `joystick-demo/tests` (4), `sound-board-demo/tests` (0, ready to leave on the owner's yes).
+    wrapper, and the abstract-class test checking `inspect.isabstract(LevelManager)` and its exact
+    `__abstractmethods__` instead of building it (the owner: no suppression, no helper).
+  - Every fixture in both folders, and every test parameter that receives one, is typed, so a
+    wrong argument through a fixture fails the gate (planted through `clockwork_scene`,
+    `brave_scene` and `real_scene`).
+  - `sound-board-demo/tests` (0 findings) left the list too (the owner's yes, 2026-12-19).
+  - ty's exclude names the two members left: `zombies-aint-my-neighbors/tests` (32 findings)
+    and `joystick-demo/tests` (4).
