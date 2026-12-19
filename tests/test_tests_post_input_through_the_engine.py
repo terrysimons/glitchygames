@@ -574,6 +574,12 @@ MOUSE_UP_FROM_THE_OWNER = "on_mouse_up_event, which only the widget's owner call
 # A named item's label covers it, so motions go to the label; no dispatcher calls a menu's
 # enter or exit handlers; the bar ignores the wheel
 NEVER_HANDED_TO_A_MENU_ITEM = 'a menu input the engine never hands an item (or a bar, the wheel)'
+# A sprite handler's default that no dispatch calls on any sprite: the joystick events, enter and
+# exit, mouse and key chords and the scroll stubs (UNREACHED_HANDLERS in
+# tests/test_sprite_input_handlers_are_reachable.py fails when one becomes reachable)
+NEVER_HANDED_TO_A_SPRITE = (
+    "a sprite handler's default that no dispatch calls: joystick, enter and exit, chords, scroll"
+)
 # A motion outside the widget, the pygame 1.9 wheel (a button press) or a wheel turned away: the
 # mouse manager hands motion and the wheel only to the widget under the pointer
 POINTER_ELSEWHERE = 'a motion or wheel turn away from the widget, or the pygame 1.9 wheel'
@@ -948,6 +954,66 @@ ALLOWED_HANDLER_CALLS: dict[tuple[str, str], tuple[int, str]] = {
         'tests/sprites/test_animated_sprite.py',
         'test_every_input_handler_of_an_animated_sprite_is_silent',
     ): (1, TO_MOVE),
+    (
+        'tests/sprites/test_sprite_core.py',
+        'TestSpriteEventHandlerStubs.test_on_joy_axis_motion_event',
+    ): (1, NEVER_HANDED_TO_A_SPRITE),
+    (
+        'tests/sprites/test_sprite_core.py',
+        'TestSpriteEventHandlerStubs.test_on_joy_button_down_event',
+    ): (1, NEVER_HANDED_TO_A_SPRITE),
+    (
+        'tests/sprites/test_sprite_core.py',
+        'TestSpriteEventHandlerStubs.test_on_joy_button_up_event',
+    ): (1, NEVER_HANDED_TO_A_SPRITE),
+    (
+        'tests/sprites/test_sprite_core.py',
+        'TestSpriteEventHandlerStubs.test_on_joy_hat_motion_event',
+    ): (1, NEVER_HANDED_TO_A_SPRITE),
+    (
+        'tests/sprites/test_sprite_core.py',
+        'TestSpriteEventHandlerStubs.test_on_joy_ball_motion_event',
+    ): (1, NEVER_HANDED_TO_A_SPRITE),
+    (
+        'tests/sprites/test_sprite_core.py',
+        'TestSpriteEventHandlerStubs.test_on_mouse_enter_event',
+    ): (1, NEVER_HANDED_TO_A_SPRITE),
+    (
+        'tests/sprites/test_sprite_core.py',
+        'TestSpriteEventHandlerStubs.test_on_mouse_exit_event',
+    ): (1, NEVER_HANDED_TO_A_SPRITE),
+    (
+        'tests/sprites/test_sprite_core.py',
+        'TestSpriteEventHandlerStubsExtended.test_on_mouse_scroll_down_event',
+    ): (1, NEVER_HANDED_TO_A_SPRITE),
+    (
+        'tests/sprites/test_sprite_core.py',
+        'TestSpriteEventHandlerStubsExtended.test_on_mouse_scroll_up_event',
+    ): (1, NEVER_HANDED_TO_A_SPRITE),
+    (
+        'tests/sprites/test_sprite_core.py',
+        'TestSpriteEventHandlerStubsExtended.test_on_mouse_chord_up_event',
+    ): (1, NEVER_HANDED_TO_A_SPRITE),
+    (
+        'tests/sprites/test_sprite_core.py',
+        'TestSpriteEventHandlerStubsExtended.test_on_mouse_chord_down_event',
+    ): (1, NEVER_HANDED_TO_A_SPRITE),
+    (
+        'tests/sprites/test_sprite_core.py',
+        'TestSpriteEventHandlerStubsExtended.test_on_key_chord_down_event',
+    ): (1, NEVER_HANDED_TO_A_SPRITE),
+    (
+        'tests/sprites/test_sprite_core.py',
+        'TestSpriteEventHandlerStubsExtended.test_on_key_chord_up_event',
+    ): (1, NEVER_HANDED_TO_A_SPRITE),
+    (
+        'tests/sprites/test_sprite_core.py',
+        'TestBitmappySpriteEventHandlers.test_bitmappy_on_mouse_chord_down_event',
+    ): (1, NEVER_HANDED_TO_A_SPRITE),
+    (
+        'tests/sprites/test_sprite_core.py',
+        'TestBitmappySpriteEventHandlers.test_bitmappy_on_mouse_chord_up_event',
+    ): (1, NEVER_HANDED_TO_A_SPRITE),
 }
 
 # Every file outside Bitmappy that calls input handlers by hand, with how many it uses today.
@@ -1018,9 +1084,6 @@ ALLOWED_HANDLER_CALLS_BY_FILE: dict[str, tuple[int, str]] = {
     # releases it does not take: a game scene's own dispatch, which stays when the 10 move
     'tests/scenes/test_scene_focus.py': (11, TO_MOVE),
     'tests/scenes/test_scene_mouse_events.py': (64, TO_MOVE),
-    # 36 moved onto the stage; the 17 left are handlers no dispatch hands a sprite (tests/
-    # test_sprite_input_handlers_are_reachable.py's UNREACHED_HANDLERS), their reason the owner's
-    'tests/sprites/test_sprite_core.py': (17, TO_MOVE),
     'tests/sprites/test_sprite_events.py': (6, TO_MOVE),
     'tests/stand_in_harness_games.py': (4, TO_MOVE),
     'tests/test_record_bundled_demos.py': (1, TO_MOVE),
