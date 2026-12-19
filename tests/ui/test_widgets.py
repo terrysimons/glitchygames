@@ -12,7 +12,6 @@ Every widget here is built on the real display, with real surfaces and the real 
 display's pixel format (per-pixel alpha or not) depends on the video driver.
 """
 
-import contextlib
 import functools
 import importlib
 import pkgutil
@@ -83,15 +82,8 @@ from tests.fonts.font_fixtures import (
     surface_pixels,
 )
 from tests.running_game_support import key_event
-from tests.ui.mouse_capture_support import (
-    EMPTY_PLACE,
-    WidgetsGame,
-    move,
-    press,
-    release,
-    scrollbar_thumb_center,
-)
-from tests.ui.running_widgets_support import hold_modifiers, running_widgets
+from tests.ui.mouse_capture_support import EMPTY_PLACE, WidgetsGame, scrollbar_thumb_center
+from tests.ui.running_widgets_support import focused_input_box, hold_modifiers, running_widgets
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -1683,34 +1675,6 @@ def _stage_text_sprite(stage):
     )
 
 
-@contextlib.contextmanager
-def _focused_input_box(*, text, on_confirm=None, on_cancel=None, on_submit=None):
-    """Run an InputBox at (10, 20), 200 by 30, on the stage, with the focus.
-
-    The box is given the focus by its owner's call (``activate``), as its owners do: a plain
-    scene never activates a bare box on a click (``test_inputbox_on_mouse_up_activates``).
-
-    Yields:
-        tuple: The running stage and the box.
-    """
-    with running_widgets() as stage:
-        inputbox = stage.place(
-            InputBox(
-                x=10,
-                y=20,
-                width=200,
-                height=30,
-                text=text,
-                on_confirm=on_confirm,
-                on_cancel=on_cancel,
-                on_submit=on_submit,
-                groups=stage.groups,
-            )
-        )
-        inputbox.activate()
-        yield stage, inputbox
-
-
 class TestCheckboxSpriteCoverage:
     """Coverage tests for CheckboxSprite."""
 
@@ -1857,7 +1821,7 @@ class TestInputBoxCoverage:
     @pytest.mark.draws_frames
     def test_inputbox_key_down_backspace(self):
         """Test InputBox on_key_down_event with backspace removes character."""
-        with _focused_input_box(text='hello') as (stage, inputbox):
+        with focused_input_box(text='hello') as (stage, inputbox):
             stage.type_key(pygame.K_BACKSPACE)
 
             assert inputbox.text == 'hell'
@@ -1866,7 +1830,7 @@ class TestInputBoxCoverage:
     @pytest.mark.draws_frames
     def test_inputbox_key_down_unicode_input(self):
         """Test InputBox on_key_down_event with unicode character input."""
-        with _focused_input_box(text='') as (stage, inputbox):
+        with focused_input_box(text='') as (stage, inputbox):
             stage.type_key(pygame.K_a, unicode='a')
 
             assert inputbox.text == 'a'
@@ -1876,7 +1840,7 @@ class TestInputBoxCoverage:
     def test_inputbox_key_down_return_triggers_confirm(self):
         """Test InputBox on_key_down_event with Return calls on_confirm."""
         owner = _InputBoxOwner()
-        with _focused_input_box(text='test', on_confirm=owner.confirmed) as (stage, inputbox):
+        with focused_input_box(text='test', on_confirm=owner.confirmed) as (stage, inputbox):
             stage.type_key(pygame.K_RETURN, unicode='\r')
 
             assert [(event.key, box) for event, box in owner.confirms] == [
@@ -1887,7 +1851,7 @@ class TestInputBoxCoverage:
     @pytest.mark.draws_frames
     def test_inputbox_key_down_colon_via_shift_semicolon(self):
         """Test InputBox on_key_down_event with Shift+semicolon produces colon."""
-        with _focused_input_box(text='') as (stage, inputbox):
+        with focused_input_box(text='') as (stage, inputbox):
             stage.type_key(pygame.K_SEMICOLON, modifiers=pygame.KMOD_SHIFT)
 
             assert inputbox.text == ':'
@@ -3392,7 +3356,7 @@ class TestInputBoxKeyHandling:
     def test_on_key_down_return_triggers_confirm(self):
         """Test Return key calls on_confirm."""
         owner = _InputBoxOwner()
-        with _focused_input_box(text='', on_confirm=owner.confirmed) as (stage, input_box):
+        with focused_input_box(text='', on_confirm=owner.confirmed) as (stage, input_box):
             stage.type_key(pygame.K_RETURN, unicode='\r')
             assert [(event.key, box) for event, box in owner.confirms] == [
                 (pygame.K_RETURN, input_box)
@@ -3401,7 +3365,7 @@ class TestInputBoxKeyHandling:
     @pytest.mark.draws_frames
     def test_on_key_down_return_without_on_confirm_changes_nothing(self, mocker):
         """Return in a box with no on_confirm leaves the text as it is."""
-        with _focused_input_box(text='keep') as (stage, input_box):
+        with focused_input_box(text='keep') as (stage, input_box):
             pressed = mocker.spy(input_box, 'on_key_down_event')
             stage.type_key(pygame.K_RETURN, unicode='\r')
             assert pressed.call_count == 1
@@ -3410,21 +3374,21 @@ class TestInputBoxKeyHandling:
     @pytest.mark.draws_frames
     def test_on_key_down_backspace_removes_last_char(self):
         """Test Backspace removes last character."""
-        with _focused_input_box(text='hello') as (stage, input_box):
+        with focused_input_box(text='hello') as (stage, input_box):
             stage.type_key(pygame.K_BACKSPACE)
             assert input_box.text == 'hell'
 
     @pytest.mark.draws_frames
     def test_on_key_down_unicode_appends_char(self):
         """Test unicode input appends character."""
-        with _focused_input_box(text='hi') as (stage, input_box):
+        with focused_input_box(text='hi') as (stage, input_box):
             stage.type_key(pygame.K_a, unicode='a')
             assert input_box.text == 'hia'
 
     @pytest.mark.draws_frames
     def test_on_key_down_without_text_adds_nothing(self, mocker):
         """A key with no character (a bare Shift) adds nothing to the text."""
-        with _focused_input_box(text='hi') as (stage, input_box):
+        with focused_input_box(text='hi') as (stage, input_box):
             pressed = mocker.spy(input_box, 'on_key_down_event')
             stage.type_key(pygame.K_LSHIFT)
             assert pressed.call_count == 1
@@ -3433,7 +3397,7 @@ class TestInputBoxKeyHandling:
     @pytest.mark.draws_frames
     def test_on_key_down_shift_semicolon_adds_colon(self):
         """Test Shift+semicolon adds colon character."""
-        with _focused_input_box(text='example') as (stage, input_box):
+        with focused_input_box(text='example') as (stage, input_box):
             stage.type_key(pygame.K_SEMICOLON, unicode=':', modifiers=pygame.KMOD_SHIFT)
             assert input_box.text == 'example:'
 
@@ -4906,9 +4870,9 @@ class TestMultiLineTextBoxHoverExit:
 
         Called by hand: the engine never hands a sprite a motion outside it (the mouse manager
         sends the motion to the sprite under the pointer), so this branch is reached only from
-        an owner. The handler's own contract; the pointer leaving the box on a running stage is
-        ``test_the_pointer_leaving_the_box_clears_its_hover``, which shows the box stays drawn
-        hovered.
+        an owner that hands every motion to every sprite (Bitmappy's editor). The handler's own
+        contract; the pointer leaving the box on a running stage is
+        ``test_the_pointer_leaving_the_box_clears_its_hover``.
         """
         textbox = _small_multiline_text_box(text='')
         textbox.is_hovered = True
@@ -4921,15 +4885,13 @@ class TestMultiLineTextBoxMouseWheel:
     """Test MultiLineTextBox mouse wheel scrolling."""
 
     @pytest.mark.draws_frames
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            'a bug: the box clears its hover only on a motion outside itself, which the engine '
-            'never hands it, so it stays drawn hovered after the pointer leaves'
-        ),
-    )
     def test_the_pointer_leaving_the_box_clears_its_hover(self):
-        """The pointer moved over the box and away again: the box is drawn as not hovered."""
+        """The pointer moved over the box and away again: the box is drawn as not hovered.
+
+        It stayed hovered: it cleared its hover only on a motion outside itself, which the engine
+        never hands it. It now clears it when the mouse manager unfocuses it
+        (bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md).
+        """
         with running_widgets() as stage:
             textbox = stage.place(_stage_small_text_box(stage, text='Hello'))
             stage.move_mouse((TEST_X + 50, TEST_Y + 30))
@@ -5294,17 +5256,14 @@ class TestSliderSpriteOnTheRealDisplay:
         assert slider.value == 9
 
     @pytest.mark.draws_frames
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason=(
-            'a bug: a slider dragged past its end gets no motion once the pointer leaves it (the '
-            'mouse manager hands a motion only to the sprite under the pointer), so its value '
-            'stops short of 0 or 255'
-        ),
-    )
     def test_click_and_drag_set_the_value_and_call_on_change(self):
-        """A click at the right end gives 255, a drag past the left end gives 0."""
+        """A click at the right end gives 255, a drag past the left end gives 0.
+
+        The drag stopped short of 0 once the pointer left the slider: the slider followed the
+        motion, which only the sprite under the pointer gets. It now follows the drag, which the
+        scene hands to it wherever the pointer is
+        (bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md).
+        """
         owner = _SliderOwner()
         with running_widgets() as stage:
             slider = stage.place(self._slider(owner=owner, groups=stage.groups))
@@ -5338,6 +5297,34 @@ class TestSliderSpriteOnTheRealDisplay:
             assert owner.changes == [('R', 255), ('R', 0)]
             assert slider.value == 0
             assert slider.slider_knob.rect.x == slider.min_x
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(('other_button', 'held'), [(2, (1, 1, 0)), (3, (1, 0, 1))])
+    def test_each_drag_step_calls_on_change_once_with_another_button_held(self, other_button, held):
+        """Left and another button both pressed on the slider: each step of the drag, one change.
+
+        The mouse manager hands a drag of each held button, and the scene hands both to the
+        slider, as both presses went to it. The slider follows the left one only
+        (bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md), so on_change is
+        called once a step, as it was when the slider followed the motion.
+        """
+        owner = _SliderOwner()
+        with running_widgets() as stage:
+            slider = stage.place(self._slider(owner=owner, groups=stage.groups))
+            right_end = (slider.rect.right - 1, 24)
+            stage.move_mouse(right_end)
+            stage.mouse_down(right_end)
+            stage.mouse_down(right_end, button=other_button)
+            assert owner.changes == [('R', 255)]
+
+            for step_x in (200, 120, 0):
+                stage.move_mouse((step_x, 24), buttons=held)
+            stage.mouse_up((0, 24), button=other_button)
+            stage.mouse_up((0, 24))
+
+            assert len(owner.changes) == 1 + 3
+            assert owner.changes[-1] == ('R', 0)
+            assert slider.value == 0
 
     def test_click_off_the_slider_changes_nothing(self):
         """A click outside the slider's rect leaves its value and sends no event.
@@ -5804,7 +5791,7 @@ class TestEveryWidgetTakesTheWholeMouse:
         But for a widget that takes the wheel (``TAKES_MOUSE_WHEEL``): a notch's press and release
         are its turn's, so they reach nobody.
         """
-        from glitchygames.replay.tools.golden_traces import FRAME_SECONDS, golden_game
+        from glitchygames.replay.tools.golden_traces import FRAME_SECONDS
 
         # The pointer is where the events are, as on a real display
         mocker.patch('pygame.mouse.get_pos', return_value=POINT_OVER_EVERY_WIDGET)
@@ -5867,32 +5854,31 @@ class TestAWidgetPressedAndLetGoOfElsewhere:
     @pytest.mark.parametrize('widget_name', ['button', 'text_box'])
     @pytest.mark.parametrize('let_go_over', ['an empty place', 'the checkbox'])
     def test_it_is_drawn_unpressed_again(self, widget_name, let_go_over):
-        with golden_game(scene_class=WidgetsGame, random_seed=1) as manager:
-            scene = manager.active_scene
+        with running_widgets(scene_class=WidgetsGame) as stage:
+            scene = stage.scene
             assert isinstance(scene, WidgetsGame)
             widget = getattr(scene, widget_name)
-            manager.run_frame()
+            stage.run_frame()
             unpressed = _rgb_on_screen(_inside(widget))
-            press(manager, widget.rect.center)
+            stage.mouse_down(widget.rect.center)
             assert _rgb_on_screen(_inside(widget)) != unpressed
 
-            release(
-                manager,
-                EMPTY_PLACE if let_go_over == 'an empty place' else scene.checkbox.rect.center,
+            stage.mouse_up(
+                EMPTY_PLACE if let_go_over == 'an empty place' else scene.checkbox.rect.center
             )
-            manager.run_frame()
+            stage.run_frame()
 
             assert _rgb_on_screen(_inside(widget)) == unpressed
             assert scene.widgets_held() == []
             assert (scene.clicks, scene.checkbox.checked) == ([], False)
 
     def test_a_button_let_go_of_over_itself_is_a_click(self):
-        with golden_game(scene_class=WidgetsGame, random_seed=1) as manager:
-            scene = manager.active_scene
+        with running_widgets(scene_class=WidgetsGame) as stage:
+            scene = stage.scene
             assert isinstance(scene, WidgetsGame)
 
-            press(manager, scene.button.rect.center)
-            release(manager, (scene.button.rect.right - 2, scene.button.rect.centery))
+            stage.mouse_down(scene.button.rect.center)
+            stage.mouse_up((scene.button.rect.right - 2, scene.button.rect.centery))
 
             assert scene.clicks == ['button']
             assert scene.widgets_held() == []
@@ -5909,8 +5895,8 @@ class TestAWidgetPressedAndLetGoOfElsewhere:
     def test_a_checkbox_ticks_only_when_pressed_and_let_go_of_over_it(
         self, pressed_on, let_go_over, ticked
     ):
-        with golden_game(scene_class=WidgetsGame, random_seed=1) as manager:
-            scene = manager.active_scene
+        with running_widgets(scene_class=WidgetsGame) as stage:
+            scene = stage.scene
             assert isinstance(scene, WidgetsGame)
             places = {
                 'checkbox': scene.checkbox.rect.center,
@@ -5918,8 +5904,8 @@ class TestAWidgetPressedAndLetGoOfElsewhere:
                 'an empty place': EMPTY_PLACE,
             }
 
-            press(manager, places[pressed_on])
-            release(manager, places[let_go_over])
+            stage.mouse_down(places[pressed_on])
+            stage.mouse_up(places[let_go_over])
 
             assert scene.checkbox.checked is ticked
             assert scene.clicks == []
@@ -5935,6 +5921,17 @@ RELEASE_HANDLERS = {
     1: 'on_left_mouse_button_up_event',
     2: 'on_middle_mouse_button_up_event',
     3: 'on_right_mouse_button_up_event',
+}
+# Each mouse button with its own drag and drop handlers' names
+DRAG_HANDLERS = {
+    1: 'on_left_mouse_drag_event',
+    2: 'on_middle_mouse_drag_event',
+    3: 'on_right_mouse_drag_event',
+}
+DROP_HANDLERS = {
+    1: 'on_left_mouse_drop_event',
+    2: 'on_middle_mouse_drop_event',
+    3: 'on_right_mouse_drop_event',
 }
 POINTER_CAPTURE_STEPS = 60
 
@@ -5958,14 +5955,29 @@ def _run_the_pointer_capture_invariant(*, seed, mocker):
     handler and the generic one, and no other sprite gets one; once every button is up, no widget
     is dragging or drawn pressed. A click is a left press and its release both over a widget: the
     button reports each, and the checkbox ticks or unticks on each, and on nothing else.
+
+    Drags and drops are captured too
+    (bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md): each move with
+    buttons held hands each held button's press sprites one generic drag and one of the button's
+    own, wherever the pointer is, and no other sprite any; a release after a drag hands its
+    press's sprites one generic drop and one of the button's own. The slider's value is always
+    what its left press and the last left drag since, held to its ends, give. Once the pointer
+    is over no widget, none is drawn hovered.
     """
     generator = random.Random(seed)
-    with golden_game(scene_class=WidgetsGame, random_seed=1) as manager:
-        scene = manager.active_scene
+    with running_widgets(scene_class=WidgetsGame) as stage:
+        scene = stage.scene
         assert isinstance(scene, WidgetsGame)
-        manager.run_frame()
+        stage.run_frame()
         places = _places_over_the_widgets(scene)
-        handler_names = [*RELEASE_HANDLERS.values(), 'on_mouse_button_up_event']
+        handler_names = [
+            *RELEASE_HANDLERS.values(),
+            'on_mouse_button_up_event',
+            *DRAG_HANDLERS.values(),
+            'on_mouse_drag_event',
+            *DROP_HANDLERS.values(),
+            'on_mouse_drop_event',
+        ]
         spies = {
             (sprite, name): mocker.spy(sprite, name)
             for sprite in scene.all_sprites.sprites()
@@ -5979,43 +5991,84 @@ def _run_the_pointer_capture_invariant(*, seed, mocker):
             if action == 'press' and len(held) < len(RELEASE_HANDLERS):
                 button = generator.choice([b for b in RELEASE_HANDLERS if b not in held])
                 held[button] = (scene.sprites_at_position(pos=place), place)
-                press(manager, place, button=button)
+                expected.count_press(button=button, pressed_at=place)
+                stage.mouse_down(place, button=button)
             elif action == 'release' and held:
                 button = generator.choice(sorted(held))
                 expected.count_release(button=button, pressed=held.pop(button), let_go_at=place)
-                release(manager, place, button=button)
+                stage.mouse_up(place, button=button)
             else:
-                buttons_held = tuple(int(b in held) for b in RELEASE_HANDLERS)
-                move(manager, place, buttons_held=buttons_held)
+                expected.count_move(held=held, moved_to=place)
+                left, middle, right = (int(b in held) for b in RELEASE_HANDLERS)
+                stage.move_mouse(place, buttons=(left, middle, right))
+            assert scene.slider.value == expected.slider_value
         for button in sorted(held):
             place = generator.choice(places)
             expected.count_release(button=button, pressed=held.pop(button), let_go_at=place)
-            release(manager, place, button=button)
-        manager.run_frame()
+            stage.mouse_up(place, button=button)
+        stage.move_mouse(EMPTY_PLACE)
+        stage.run_frame()
 
         received = {key: spy.call_count for key, spy in spies.items()}
         assert received == expected.handler_calls
         assert scene.widgets_held() == []
         assert len(scene.clicks) == expected.clicks['button']
         assert scene.checkbox.checked is (expected.clicks['checkbox'] % 2 == 1)
+        assert scene.slider.value == expected.slider_value
+        assert scene.notes.is_hovered is False
+        assert scene.notes.scrollbar.is_hovering is False
 
 
 class _ExpectedReleases:
-    """What the invariant's releases should reach: each handler's calls, and the clicks."""
+    """What the invariant's input should reach: each handler's calls, the clicks, the slider."""
 
     def __init__(self, *, scene, handler_calls):
         self.scene = scene
         self.handler_calls = handler_calls
         self.clicks = {'button': 0, 'checkbox': 0}
+        self.slider_value = scene.slider.value
+        self.slider_dragging = False
+        # A drop ends a drag: the mouse manager drops at the next release after any held move
+        self.dragging = False
+
+    def _slider_value_at(self, x):
+        """Return the slider's value for a pointer at x: proportional, held to its ends."""
+        slider = self.scene.slider
+        x = max(slider.min_x, min(x, slider.max_x))
+        return (x - slider.min_x) * 255 // (slider.max_x - slider.min_x)
+
+    def count_press(self, *, button, pressed_at):
+        """Count a press: a left one on the slider sets its value and starts its drag."""
+        if button == pygame.BUTTON_LEFT and self.scene.slider.rect.collidepoint(pressed_at):
+            self.slider_dragging = True
+            self.slider_value = self._slider_value_at(pressed_at[0])
+
+    def count_move(self, *, held, moved_to):
+        """Count a move: each held button's press sprites get a drag of it, wherever it is."""
+        for button, (sprites_pressed, _pressed_at) in held.items():
+            self.dragging = True
+            for sprite in sprites_pressed:
+                self.handler_calls[sprite, DRAG_HANDLERS[button]] += 1
+                self.handler_calls[sprite, 'on_mouse_drag_event'] += 1
+            if button == pygame.BUTTON_LEFT and self.slider_dragging:
+                self.slider_value = self._slider_value_at(moved_to[0])
 
     def count_release(self, *, button, pressed, let_go_at):
-        """Count a release: its press's sprites get it, and it is a click if both are over one."""
+        """Count a release: its press's sprites get it, and it is a click if both are over one.
+
+        After a drag, they get the drop too.
+        """
         sprites_pressed, pressed_at = pressed
         for sprite in sprites_pressed:
             self.handler_calls[sprite, RELEASE_HANDLERS[button]] += 1
             self.handler_calls[sprite, 'on_mouse_button_up_event'] += 1
+            if self.dragging:
+                self.handler_calls[sprite, DROP_HANDLERS[button]] += 1
+                self.handler_calls[sprite, 'on_mouse_drop_event'] += 1
+        self.dragging = False
         if button != pygame.BUTTON_LEFT:
             return
+        self.slider_dragging = False
         for name in self.clicks:
             widget = getattr(self.scene, name)
             if widget.rect.collidepoint(pressed_at) and widget.rect.collidepoint(let_go_at):
@@ -6027,7 +6080,8 @@ class _ExpectedReleases:
 class TestEveryPressGetsItsReleaseOnce:
     """Over seeded random presses, moves and releases of buttons 1 to 3, capture holds.
 
-    bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md.
+    bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md (releases) and
+    bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md (drags, drops, hover).
     """
 
     @pytest.mark.parametrize(

@@ -16,7 +16,7 @@ from tests.ui.key_repeat_support import (
     QUIET_GAME,
     watch_game_input,
 )
-from tests.ui.running_widgets_support import running_widgets
+from tests.ui.running_widgets_support import focused_input_box, hold_modifiers, running_widgets
 
 # Test constants to avoid magic values
 TEST_INPUT_X_POS = 10
@@ -83,10 +83,15 @@ def _key_down(key, *, unicode='', mod=pygame.KMOD_NONE):
     return KeyEvent(pygame.KEYDOWN, key=key, mod=mod, unicode=unicode)
 
 
-def _type_text(box, text):
-    """Type each character of a text into an input box."""
+def _type_text(stage, box, text):
+    """Type each character of a text into the focused input box on a running stage.
+
+    The box's text growing by each character shows each key reached it.
+    """
     for character in text:
-        box.on_key_down_event(_key_down(ord(character), unicode=character))
+        text_before = box.text
+        stage.type_key(ord(character.lower()), unicode=character)
+        assert box.text == text_before + character
 
 
 def _interior_text_pixel_count(box):
@@ -118,39 +123,52 @@ class TestInputBoxFunctionality:
         assert input_box.image.get_size() == (TEST_INPUT_WIDTH, TEST_INPUT_HEIGHT)
         assert input_box.dirty == 2
 
-    def test_inputbox_text_input(self, input_box):
+    @pytest.mark.draws_frames
+    def test_inputbox_text_input(self):
         """Typing into an active input box appends the characters and draws them."""
-        input_box.activate()
-        input_box.update()
-        assert _interior_text_pixel_count(input_box) == 0
+        with focused_input_box(name='TestInputBox') as (stage, input_box):
+            stage.run_frame()
+            assert _interior_text_pixel_count(input_box) == 0
 
-        _type_text(input_box, 'hello')
-        input_box.update()
+            _type_text(stage, input_box, 'hello')
 
-        assert input_box.text == 'hello'
-        assert _interior_text_pixel_count(input_box) > 0
+            assert input_box.text == 'hello'
+            assert _interior_text_pixel_count(input_box) > 0
 
     def test_inputbox_ignores_typing_while_inactive(self, input_box):
-        """Keys typed while the box is inactive are dropped."""
-        _type_text(input_box, 'hello')
+        """Keys typed while the box is inactive are dropped.
+
+        Called by hand: the engine never delivers a key to a box without the focus (a scene
+        hands keys only to its focused sprites). The handler's own contract.
+        """
+        for character in 'hello':
+            input_box.on_key_down_event(_key_down(ord(character), unicode=character))
 
         assert not input_box.text
 
-    def test_inputbox_enter_key_submission(self, input_box):
+    @pytest.mark.draws_frames
+    def test_inputbox_enter_key_submission(self):
         """Return calls on_confirm with the key event and the box, and adds no text."""
         confirmations = []
-        input_box.on_confirm = lambda event, box: confirmations.append((event, box))
-        input_box.activate()
-        input_box.text = 'sprite.toml'
-        return_event = _key_down(pygame.K_RETURN, unicode='\r')
+        with focused_input_box(
+            name='TestInputBox', on_confirm=lambda event, box: confirmations.append((event, box))
+        ) as (stage, input_box):
+            input_box.text = 'sprite.toml'
 
-        input_box.on_key_down_event(return_event)
+            stage.type_key(pygame.K_RETURN, unicode='\r')
 
-        assert confirmations == [(return_event, input_box)]
-        assert input_box.text == 'sprite.toml'
+            # Once, with the box and the engine's own event for the key
+            assert [(event.type, event.key, box) for event, box in confirmations] == [
+                (pygame.KEYDOWN, pygame.K_RETURN, input_box)
+            ]
+            assert input_box.text == 'sprite.toml'
 
     def test_inputbox_escape_key_cancellation(self, input_box, key_repeat_off):
-        """Releasing Escape deactivates the box and stops it redrawing."""
+        """Releasing Escape deactivates the box and stops it redrawing.
+
+        Called by hand: a plain scene hands a focused box its key presses, never its releases;
+        only the box's owner hands it a release. The handler's own contract.
+        """
         input_box.activate()
 
         input_box.on_key_up_event(KeyEvent(pygame.KEYUP, key=pygame.K_ESCAPE))
@@ -159,7 +177,11 @@ class TestInputBoxFunctionality:
         assert input_box.dirty == 0
 
     def test_inputbox_focus_handling(self, input_box):
-        """A mouse up activates the box; deactivate clears it."""
+        """A mouse up activates the box; deactivate clears it.
+
+        Called by hand: no dispatcher calls ``on_mouse_up_event``; only the box's owner does.
+        The handler's own contract.
+        """
         input_box.on_mouse_up_event(
             MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=input_box.rect.center, button=1)
         )
@@ -170,22 +192,26 @@ class TestInputBoxFunctionality:
         assert input_box.is_active is False
         assert input_box.dirty == 0
 
-    def test_inputbox_shift_semicolon_types_a_colon(self, input_box):
+    @pytest.mark.draws_frames
+    def test_inputbox_shift_semicolon_types_a_colon(self, mocker):
         """Shift+; types a colon even when the event carries no unicode text."""
-        input_box.activate()
+        with focused_input_box(name='TestInputBox') as (stage, input_box):
+            hold_modifiers(mocker, modifiers=pygame.KMOD_LSHIFT)
 
-        input_box.on_key_down_event(_key_down(pygame.K_SEMICOLON, mod=pygame.KMOD_LSHIFT))
+            stage.type_key(pygame.K_SEMICOLON, modifiers=pygame.KMOD_LSHIFT)
 
-        assert input_box.text == ':'
+            assert input_box.text == ':'
 
-    def test_inputbox_key_without_text_adds_nothing(self, input_box):
+    @pytest.mark.draws_frames
+    def test_inputbox_key_without_text_adds_nothing(self, mocker):
         """A key with no unicode text (an arrow) leaves the text unchanged."""
-        input_box.activate()
-        input_box.text = 'abc'
+        with focused_input_box(name='TestInputBox', text='abc') as (stage, input_box):
+            typed = mocker.spy(input_box, 'on_key_down_event')
 
-        input_box.on_key_down_event(_key_down(pygame.K_LEFT))
+            stage.type_key(pygame.K_LEFT)
 
-        assert input_box.text == 'abc'
+            assert typed.call_count == 1
+            assert input_box.text == 'abc'
 
     def test_inputbox_initial_text_is_drawn(self):
         """Text given to the constructor is drawn by the first update."""
@@ -221,29 +247,33 @@ class TestInputBoxFunctionality:
         )
         assert box.parent is parent
 
-    def test_inputbox_has_no_length_limit(self, input_box):
+    @pytest.mark.draws_frames
+    def test_inputbox_has_no_length_limit(self):
         """The box keeps every character typed (it has no maximum length)."""
-        input_box.activate()
-        long_text = 'x' * 100
+        with focused_input_box(name='TestInputBox') as (stage, input_box):
+            long_text = 'x' * 100
 
-        _type_text(input_box, long_text)
+            _type_text(stage, input_box, long_text)
 
-        assert input_box.text == long_text
+            assert input_box.text == long_text
 
-    def test_inputbox_clear_functionality(self, input_box):
+    @pytest.mark.draws_frames
+    def test_inputbox_clear_functionality(self, mocker):
         """Backspace removes the last character, and does nothing on an empty box."""
-        input_box.activate()
-        _type_text(input_box, 'ab')
+        with focused_input_box(name='TestInputBox') as (stage, input_box):
+            _type_text(stage, input_box, 'ab')
 
-        input_box.on_key_down_event(_key_down(pygame.K_BACKSPACE, unicode='\b'))
-        assert input_box.text == 'a'
+            stage.type_key(pygame.K_BACKSPACE, unicode='\b')
+            assert input_box.text == 'a'
 
-        input_box.on_key_down_event(_key_down(pygame.K_BACKSPACE, unicode='\b'))
-        input_box.on_key_down_event(_key_down(pygame.K_BACKSPACE, unicode='\b'))
-        assert not input_box.text
+            stage.type_key(pygame.K_BACKSPACE, unicode='\b')
+            typed = mocker.spy(input_box, 'on_key_down_event')
+            stage.type_key(pygame.K_BACKSPACE, unicode='\b')
+            # The second Backspace emptied the box; the third reached it and did nothing
+            assert (typed.call_count, input_box.text) == (1, '')
 
-        input_box.update()
-        assert _interior_text_pixel_count(input_box) == 0
+            stage.run_frame()
+            assert _interior_text_pixel_count(input_box) == 0
 
 
 @pytest.mark.usefixtures('widgets_let_go_of_the_focus')
@@ -382,32 +412,33 @@ class TestInputBoxLongText:
         assert changed_columns.min() > text_columns.max()
         assert changed_columns.max() < TEST_INPUT_WIDTH - 1
 
-    def test_typing_past_the_edge_keeps_showing_the_end(self, input_box):
+    @pytest.mark.draws_frames
+    def test_typing_past_the_edge_keeps_showing_the_end(self):
         """Each letter typed on a full box is visible: the box shows the new end."""
-        input_box.activate()
-        _type_text(input_box, LONG_TEXT)
-        input_box.update()
-        before = pygame.surfarray.array3d(input_box.image)
+        with focused_input_box(name='TestInputBox') as (stage, input_box):
+            _type_text(stage, input_box, LONG_TEXT)
+            before = pygame.surfarray.array3d(input_box.image)
 
-        _type_text(input_box, 'Z')
-        input_box.update()
-        after = pygame.surfarray.array3d(input_box.image)
+            _type_text(stage, input_box, 'Z')
+            after = pygame.surfarray.array3d(input_box.image)
 
-        assert (after != before).any()
-        assert _ink_columns(input_box).max() < TEST_INPUT_WIDTH - 1
+            assert (after != before).any()
+            assert _ink_columns(input_box).max() < TEST_INPUT_WIDTH - 1
 
-    def test_deleting_scrolls_back_to_the_start_of_short_text(self, input_box):
+    @pytest.mark.draws_frames
+    def test_deleting_scrolls_back_to_the_start_of_short_text(self):
         """Backspacing a long text down to a short one draws it from the margin, as ever."""
-        input_box.activate()
-        _type_text(input_box, LONG_TEXT)
-        for _ in LONG_TEXT[3:]:
-            input_box.on_key_down_event(_key_down(pygame.K_BACKSPACE, unicode='\b'))
-        input_box.update()
-        short_box = _box_showing(LONG_TEXT[:3])
+        with focused_input_box(name='TestInputBox') as (stage, input_box):
+            _type_text(stage, input_box, LONG_TEXT)
+            for _ in LONG_TEXT[3:]:
+                stage.type_key(pygame.K_BACKSPACE, unicode='\b')
+            assert input_box.text == LONG_TEXT[:3]
+            short_box = _box_showing(LONG_TEXT[:3])
 
-        assert (
-            pygame.surfarray.array3d(input_box.image) == pygame.surfarray.array3d(short_box.image)
-        ).all()
+            assert (
+                pygame.surfarray.array3d(input_box.image)
+                == pygame.surfarray.array3d(short_box.image)
+            ).all()
 
     def test_text_that_fits_is_drawn_from_the_margin_unchanged(self):
         """Short text starts at the margin: the same pixels the box drew before it scrolled."""
@@ -510,12 +541,22 @@ class TestInputBoxKeyHandling:
     """InputBox key events while active and inactive."""
 
     def test_key_up_while_inactive_changes_nothing(self, input_box, key_repeat_off):
+        """A key release while the box is inactive turns no key repeat on and leaves it inactive.
+
+        Called by hand: a plain scene hands a focused box its key presses, never its releases;
+        only the box's owner hands it a release. The handler's own contract.
+        """
         input_box.on_key_up_event(KeyEvent(pygame.KEYUP, key=pygame.K_TAB))
 
         assert pygame.key.get_repeat() == (0, 0)
         assert input_box.is_active is False
 
     def test_key_up_of_an_ordinary_key_keeps_the_box_active(self, input_box, key_repeat_off):
+        """The release of an ordinary key keeps the box active, with its key repeat on.
+
+        Called by hand: a plain scene hands a focused box its key presses, never its releases;
+        only the box's owner hands it a release. The handler's own contract.
+        """
         input_box.activate()
 
         input_box.on_key_up_event(KeyEvent(pygame.KEYUP, key=pygame.K_a))
@@ -524,23 +565,28 @@ class TestInputBoxKeyHandling:
         assert input_box.is_active is True
 
     def test_key_up_of_tab_deactivates_the_box(self, input_box, key_repeat_off):
+        """The release of Tab deactivates the box.
+
+        Called by hand: a plain scene hands a focused box its key presses, never its releases;
+        only the box's owner hands it a release. The handler's own contract.
+        """
         input_box.activate()
 
         input_box.on_key_up_event(KeyEvent(pygame.KEYUP, key=pygame.K_TAB))
 
         assert input_box.is_active is False
 
-    def test_return_without_on_confirm_does_nothing(self, input_box):
+    @pytest.mark.draws_frames
+    def test_return_without_on_confirm_does_nothing(self, mocker):
         """Return calls on_confirm; a box without one keeps its text."""
-        input_box.activate()
-        input_box.text = 'sprite.toml'
+        with focused_input_box(name='TestInputBox', text='sprite.toml') as (stage, input_box):
+            typed = mocker.spy(input_box, 'on_key_down_event')
 
-        input_box.on_key_down_event(
-            KeyEvent(pygame.KEYDOWN, key=pygame.K_RETURN, mod=0, unicode='\r')
-        )
+            stage.type_key(pygame.K_RETURN, unicode='\r')
 
-        assert input_box.text == 'sprite.toml'
-        assert input_box.is_active is True
+            assert typed.call_count == 1
+            assert input_box.text == 'sprite.toml'
+            assert input_box.is_active is True
 
 
 @pytest.fixture(params=[QUIET_GAME, BUSY_GAME], ids=['quiet-game', 'busy-game'])
@@ -558,6 +604,11 @@ class TestInputBoxHandsBackTheGamesInputSettings:
     """After the box loses the focus, key repeat and text input are what the game had."""
 
     def test_deactivate_after_a_key_was_let_go(self, input_box, game_input):
+        """Deactivated after a key was let go, the box gives back the game's settings.
+
+        Called by hand: a plain scene hands a focused box its key presses, never its releases;
+        only the box's owner hands it a release. The handler's own contract.
+        """
         input_box.activate()
         input_box.on_key_up_event(KeyEvent(pygame.KEYUP, key=pygame.K_a))
 
@@ -568,6 +619,11 @@ class TestInputBoxHandsBackTheGamesInputSettings:
 
     @pytest.mark.parametrize('key', [pygame.K_TAB, pygame.K_ESCAPE], ids=['tab', 'escape'])
     def test_key_up_that_deactivates_the_box(self, input_box, game_input, key):
+        """A release that deactivates the box gives back the game's settings.
+
+        Called by hand: a plain scene hands a focused box its key presses, never its releases;
+        only the box's owner hands it a release. The handler's own contract.
+        """
         input_box.activate()
 
         input_box.on_key_up_event(KeyEvent(pygame.KEYUP, key=key))

@@ -31,14 +31,15 @@ from glitchygames.replay.tools.golden_traces import golden_game
 from glitchygames.replay.tools.scripted_sessions import PostedPolledInput, polled_input_follows
 from glitchygames.scenes import Scene
 from glitchygames.sprites import Sprite
+from glitchygames.ui.inputs import InputBox
 from tests.running_game_support import RunningGame, key_event
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Callable, Generator
 
     from pytest_mock import MockType
 
-    from glitchygames.events import HashableEvent, MouseMotionEvent
+    from glitchygames.events import HashableEvent, KeyEvent, MouseMotionEvent
     from glitchygames.sprites.root_sprite import RootSprite
 
 # A position on the screen: a widget's rect may be a pygame.FRect, so its points may be floats
@@ -52,9 +53,9 @@ class WidgetStage(Scene):
 
     It ignores a motion itself, as a plain game does: the mouse manager hands the motion to the
     widget under the pointer. It notes each menu choice (``menu_choices``). A backdrop under
-    every widget takes each press over no widget, as in the pointer-capture game
-    (tests/ui/mouse_capture_support.py): a release over nothing would reach the scene's own
-    stub, which reports it under ``--no-unhandled-events``.
+    every widget takes each press over no widget: a release over nothing would reach the scene's
+    own stub, which reports it under ``--no-unhandled-events``. The pointer-capture games
+    (tests/ui/mouse_capture_support.py) are stages with widgets of their own.
     """
 
     NAME = 'Widget stage'
@@ -225,6 +226,50 @@ def running_widgets(*, scene_class: type[WidgetStage] = WidgetStage) -> Generato
             # The harness ends the run without the scene's cleanup: a widget left holding the
             # focus (and the key repeat it set) lets go of it here
             stage.scene.let_go_of_the_focus()
+
+
+@contextlib.contextmanager
+def focused_input_box(
+    *,
+    text: str = '',
+    name: str | None = None,
+    on_submit: Callable[[InputBox], None] | None = None,
+    on_confirm: Callable[[KeyEvent, InputBox], None] | None = None,
+    on_cancel: Callable[[KeyEvent, InputBox], None] | None = None,
+) -> Generator[tuple[RunningWidgets, InputBox]]:
+    """Run an InputBox at (10, 20), 200 by 30, on the stage, with the focus.
+
+    The box is given the focus by its owner's call (``activate``), as its owners do. A click on
+    a bare box also gives it the focus (tests/ui/test_ui_input.py,
+    ``TestABareInputBoxOnAPlainScene``); these tests start from a box that already has it.
+
+    Args:
+        text: The box's text.
+        name: The box's name.
+        on_submit: Called when its owner submits the box.
+        on_confirm: Called on Return while the box has the focus.
+        on_cancel: Called on Escape while the box has the focus.
+
+    Yields:
+        The running stage and the box.
+    """
+    with running_widgets() as stage:
+        input_box = stage.place(
+            InputBox(
+                x=10,
+                y=20,
+                width=200,
+                height=30,
+                text=text,
+                name=name,
+                groups=stage.groups,
+                on_submit=on_submit,
+                on_confirm=on_confirm,
+                on_cancel=on_cancel,
+            )
+        )
+        input_box.activate()
+        yield stage, input_box
 
 
 def hold_modifiers(mocker, *, modifiers: int) -> MockType:

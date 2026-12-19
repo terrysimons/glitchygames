@@ -385,7 +385,26 @@ local branches are deleted. The decisions made on the way, for the record:
     Fixed 2026-12-17 (bugs/2026-12-17-a-confirmation-dialog-chooses-the-button-under-any-release.md).
   - Bitmappy's right release samples a color or toggles onion skin on the film strip under it,
     wherever its press was; its editor's own `on_mouse_button_up_event` still hit-tests.
-  - Motion is not captured: a slider dragged off its track stops following until the pointer is back.
+  - ~~Motion is not captured: a slider dragged off its track stops following until the pointer is
+    back.~~ Fixed 2026-12-18: every button's drags and the drop go where the press went, and a text
+    box's hover ends at its unfocus (bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md).
+    Motion itself still goes only to the sprite under the pointer (the owner's option 1).
+  - Bitmappy's editor hands every motion and every generic drag to every visible sprite
+    (`BitmapEditorScene.on_mouse_motion_event`, `on_mouse_drag_event`) and its left drag to the
+    sprites under the pointer (`on_left_mouse_drag_event`). With drags captured in `Scene`, those
+    broadcasts could go: kept unchanged on purpose (2026-12-18); a cleanup candidate.
+  - The mouse manager keeps one `mouse_dragging` flag for every button (`events/mouse.py`): with
+    the left button held and moved, a right click with no motion gets the drop, and the later
+    left release gets none. Keep one per button (review of
+    bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md, Minor 5). (The scene's
+    note of where each release went is cleared at the button's next press, which needs no such
+    flag: Minor 1, fixed.)
+  - Owner's call: a drag of a press the active scene never got (after a switch, on a takeover)
+    still goes to the sprites under the pointer, while its release and drop go nowhere. Make it
+    strict? The reviewer recommends it (Minor 2).
+  - `MultiLineTextBox.on_mouse_motion_event` writes `dirty = 1` on a hover change, which unpins a
+    box at dirty 2: use `mark_dirty_for_redraw`, as its unfocus handler does (Minor 3,
+    pre-existing).
 - ~~**A mouse release or drag over a replay's ghost raises `AttributeError`**~~ Fixed 2026-12-16: the
   same as "A mouse release, drag or drop over a replay's ghost crashes the game" below
   (bugs/2026-12-16-a-mouse-release-over-a-replays-ghost-crashes.md).

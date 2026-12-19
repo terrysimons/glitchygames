@@ -39,14 +39,7 @@ from tests.fonts.font_fixtures import (
 )
 from tests.running_game_support import UndeliveredInputError, key_event
 from tests.ui.key_repeat_support import BUSY_GAME, QUIET_GAME, watch_game_input
-from tests.ui.mouse_capture_support import (
-    EMPTY_PLACE,
-    WidgetsGame,
-    move,
-    press,
-    release,
-    scrollbar_thumb_center,
-)
+from tests.ui.mouse_capture_support import EMPTY_PLACE, WidgetsGame, scrollbar_thumb_center
 from tests.ui.running_widgets_support import RunningWidgets, hold_modifiers, running_widgets
 
 # Test constants
@@ -3993,6 +3986,44 @@ class TestTheBoxAgreesWithAPlainTextEditor:
 
 @pytest.mark.draws_frames
 @pytest.mark.usefixtures('widgets_let_go_of_the_focus')
+class TestAScrollbarDraggedOutOfTheBox:
+    """The thumb dragged to the top, in the box or above it, scrolls to the top of the text.
+
+    bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md: the box got no motion
+    once the pointer was outside it, so dragged above the box the thumb stopped where the pointer
+    left the box. The thumb now follows the drag, which the scene hands to the box wherever the
+    pointer is.
+    """
+
+    @pytest.mark.parametrize(
+        'rows_above_the_box',
+        [
+            pytest.param(-1, id='the top row of the box'),
+            pytest.param(20, id='above the box'),
+        ],
+    )
+    def test_the_thumb_dragged_to_the_top_scrolls_to_the_top(self, rows_above_the_box):
+        with running_widgets(scene_class=WidgetsGame) as stage:
+            scene = stage.scene
+            assert isinstance(scene, WidgetsGame)
+            notes = scene.notes
+            stage.run_frame()
+            thumb = scrollbar_thumb_center(notes)
+            stage.mouse_down(thumb)
+            assert notes.scrollbar.is_dragging
+            # The box opens scrolled to its last line
+            assert notes.scroll_offset > 0
+
+            # Above the box the pointer is over the backdrop
+            above = (thumb[0], notes.rect.top - rows_above_the_box)
+            stage.move_mouse(above, buttons=(1, 0, 0))
+
+            assert notes.scroll_offset == 0
+            stage.mouse_up(above)
+
+
+@pytest.mark.draws_frames
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestAScrollbarLetGoOfOutsideTheBox:
     """The thumb dragged out of the box and let go of there stops dragging (pointer capture).
 
@@ -4001,23 +4032,25 @@ class TestAScrollbarLetGoOfOutsideTheBox:
     """
 
     @pytest.mark.parametrize('let_go_over', ['an empty place', 'the slider'])
-    def test_a_later_move_over_the_box_scrolls_nothing(self, let_go_over):
-        with golden_game(scene_class=WidgetsGame, random_seed=1) as manager:
-            scene = manager.active_scene
+    def test_a_later_move_over_the_box_scrolls_nothing(self, let_go_over, mocker):
+        with running_widgets(scene_class=WidgetsGame) as stage:
+            scene = stage.scene
             assert isinstance(scene, WidgetsGame)
             notes = scene.notes
-            manager.run_frame()
+            stage.run_frame()
             assert notes.scrollbar.is_visible
             thumb = scrollbar_thumb_center(notes)
-            press(manager, thumb)
+            stage.mouse_down(thumb)
             assert notes.scrollbar.is_dragging
             offset = notes.scroll_offset
 
-            release(
-                manager,
-                EMPTY_PLACE if let_go_over == 'an empty place' else scene.slider.rect.center,
+            stage.mouse_up(
+                EMPTY_PLACE if let_go_over == 'an empty place' else scene.slider.rect.center
             )
-            move(manager, (thumb[0], notes.rect.top + 2))
+            moved = mocker.spy(notes, 'on_mouse_motion_event')
+            stage.move_mouse((thumb[0], notes.rect.top + 2))
+
+            assert moved.call_count == 1
 
             assert notes.scrollbar.is_dragging is False
             assert notes.scroll_offset == offset > 0
