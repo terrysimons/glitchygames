@@ -60,6 +60,7 @@ from clockwork_keep.terrain import Elevator, MovingGear, Platform
 from glitchygames.audio.exceptions import AudioUnavailableError
 from glitchygames.audio.live import LiveAudio, LiveStream
 from glitchygames.camera import FollowAxes, ParallaxLayer
+from glitchygames.checks import required
 from glitchygames.collision.layers import collision_rect_offset, get_sprite_collision_rect
 from glitchygames.display_mode import set_display_mode
 from glitchygames.effects.shake import Shake, ShakeStyle, ShakeTarget
@@ -479,7 +480,8 @@ class TestElevatorRumble:
         for stop_shake in (ELEVATOR_STOP_BOUNCE, ELEVATOR_STOP_RATTLE):
             assert stop_shake.rumble is not None
             assert stop_shake.rumble.scale_with_strength is False
-        assert ELEVATOR_STOP_BOUNCE.rumble.low_frequency == 1.0
+        bounce_rumble = required(ELEVATOR_STOP_BOUNCE.rumble, what="the bounce's rumble")
+        assert bounce_rumble.low_frequency == 1.0
 
 
 class TestFloorThreeClock:
@@ -511,7 +513,9 @@ class TestFloorThreeClock:
 
     def test_floor_caps_its_frame_time_through_the_engine(self):
         """The engine hands dt_tick (and the camera aim) at most 50 ms after a hitch."""
-        assert math.isclose(ClockworkKeepScene.MAX_FRAME_SECONDS, 0.05)
+        assert math.isclose(
+            required(ClockworkKeepScene.MAX_FRAME_SECONDS, what="the scene's frame cap"), 0.05
+        )
 
     def test_floor_three_scene_renders_a_frame(self, mocker):
         if not pygame.get_init():
@@ -1510,7 +1514,9 @@ class TestPausingAsTheElevatorLeaves:
             motor = floor._elevator_motor
             assert motor is not None
             assert isinstance(manager.active_scene, PauseScene)
-            _next_floor, ride = floor.change_after_takeover
+            _next_floor, ride = required(
+                floor.change_after_takeover, what='the change kept for after the takeover'
+            )
             for _ in range(10):
                 self._run_frame_with(manager)
             assert isinstance(manager.active_scene, PauseScene)
@@ -1952,8 +1958,10 @@ def test_the_elevator_motor_is_a_live_instrument_the_game_declares():
     heard = [end * left for end in motor.routes[1].output]
     assert heard == pytest.approx([0.15, 0.6])
     assert right == pytest.approx(left)
-    assert (motor.filter.kind, motor.filter.cutoff_hz) == ('low_pass', 600.0)
-    assert (motor.tremolo.rate_hz, motor.tremolo.depth) == (8.0, 0.4)
+    motor_filter = required(motor.filter, what="the motor's filter")
+    motor_tremolo = required(motor.tremolo, what="the motor's tremolo")
+    assert (motor_filter.kind, motor_filter.cutoff_hz) == ('low_pass', 600.0)
+    assert (motor_tremolo.rate_hz, motor_tremolo.depth) == (8.0, 0.4)
 
 
 def test_a_refused_high_score_table_still_shows_this_climb_and_saves_nothing(caplog):
@@ -1961,7 +1969,8 @@ def test_a_refused_high_score_table_still_shows_this_climb_and_saves_nothing(cap
     saves = saves_holding({'scores': [{'score': 50, 'floor': 1}, {'score': 9}]})
     scene = object.__new__(clockwork_game.ClockworkKeepScene)
     scene.saves, scene.options, scene.floor_index = saves, {}, 4
-    scene.player = types.SimpleNamespace(score=70)
+    scene.player = Tinker(world_x=0.0, world_y=0.0, groups=pygame.sprite.LayeredDirty())
+    scene.player.score = 70
 
     with caplog.at_level(logging.ERROR, logger='glitchygames.state.high_scores'):
         scene._save_high_score()

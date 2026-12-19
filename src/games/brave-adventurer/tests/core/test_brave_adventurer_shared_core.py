@@ -151,7 +151,12 @@ def test_each_level_manager_builds_its_own_gold_scarab(manager_class, collectibl
     assert '_build' not in vars(manager_class)
 
 
+def _build_level_manager(*, manager_class: type[LevelManager]) -> LevelManager:
+    """Build a level manager of any class, as the game's scene does."""
+    return manager_class(level_data=LEVEL_1, groups=pygame.sprite.LayeredDirty())
+
+
 def test_the_shared_level_manager_needs_a_game():
     """The core knows no game's sprites: only a game's level manager can be built."""
     with pytest.raises(TypeError, match='abstract'):
-        LevelManager(level_data=LEVEL_1, groups=pygame.sprite.LayeredDirty())  # type: ignore[abstract]
+        _build_level_manager(manager_class=LevelManager)

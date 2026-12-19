@@ -49,6 +49,7 @@ from brave_adventurer_papyrus.enemies import PapyrusScarab
 from brave_adventurer_papyrus.game import PapyrusBraveAdventurerScene
 from brave_adventurer_papyrus.levels import PapyrusLevelManager
 from glitchygames.camera import FollowAxes
+from glitchygames.checks import required
 from glitchygames.collision.layers import collision_rect_offset, get_sprite_collision_rect
 from glitchygames.display_mode import set_display_mode
 from glitchygames.engine.game_engine import CURRENT_ENGINE_SLOT
@@ -1392,7 +1393,7 @@ class TestHud:
             for _ in range(IDLE_FRAMES):
                 manager.dt = FRAME_SECONDS
                 manager.run_frame()
-            screen = pygame.display.get_surface()
+            screen = required(pygame.display.get_surface(), what='the display')
             assert scene.score_label is not None
             assert scene.lives_label is not None
             labels = (scene.score_label, scene.lives_label)
@@ -1563,6 +1564,7 @@ class TestPausingAsTheGameEnds:
         with golden_game(scene_class=scene_class, random_seed=1) as manager:
             _run_idle_frames(manager)
             scene = manager.active_scene
+            assert isinstance(scene, scene_class)
             # The last life, at the bottom of a pit: the next frame's logic ends the game
             scene.player.lives = 1
             ground = sorted(scene.ground_sprites, key=lambda segment: segment.world_x)
@@ -1607,10 +1609,12 @@ class TestTheEngineScreens:
         """By screen pixels: PAUSED at 48 (45 to the grid's nearest multiple), centered, whole."""
         with golden_game(scene_class=scene_class, random_seed=1) as manager:
             _run_idle_frames(manager)
-            manager.active_scene.pause()
+            scene = manager.active_scene
+            assert isinstance(scene, scene_class)
+            scene.pause()
             _run_idle_frames(manager)
             assert isinstance(manager.active_scene, PauseScene)
-            screen = pygame.display.get_surface()
+            screen = required(pygame.display.get_surface(), what='the display')
             message = render_line(font=game_font(size=48), text='PAUSED', color=(255, 255, 255))
             rect = message.get_rect(center=(SCREEN_SIZE[0] // 2, SCREEN_SIZE[1] // 2))
 
@@ -1631,12 +1635,13 @@ class TestTheEngineScreens:
         with golden_game(scene_class=scene_class, random_seed=1) as manager:
             _run_idle_frames(manager)
             scene = manager.active_scene
+            assert isinstance(scene, scene_class)
             scene.player.lives = 1
             scene._player_die()
             _run_idle_frames(manager)
             game_over = manager.active_scene
             assert isinstance(game_over, GameOverScene)
-            screen = pygame.display.get_surface()
+            screen = required(pygame.display.get_surface(), what='the display')
             score = game_over.final_score
             lines = [s for s in game_over.all_sprites if isinstance(s, CenteredLineSprite)]
             expected = [

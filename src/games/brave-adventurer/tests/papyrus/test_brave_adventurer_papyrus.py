@@ -15,6 +15,7 @@ from brave_adventurer_core.constants import (
     GROUND_Y,
     STONE_WALL_WIDTH,
 )
+from brave_adventurer_core.terrain import GroundSegment
 from brave_adventurer_papyrus.constants import (
     FALLING_VELOCITY_THRESHOLD as PAPYRUS_FALLING_VELOCITY_THRESHOLD,
 )
@@ -33,6 +34,7 @@ from brave_adventurer_papyrus.sprite_utils import prepare_papyrus_sprite
 from brave_adventurer_papyrus.terrain import PapyrusGoldScarab
 from glitchygames.ai_introspection import ReadOptions, read_object
 from glitchygames.animation.state_machine import AnimationStateMachine
+from glitchygames.checks import required
 from glitchygames.collision.layers import collision_rect_offset, get_sprite_collision_rect
 from glitchygames.display_mode import set_display_mode
 from glitchygames.pixel_snap import PixelSnapMode, set_active_default_snap_mode, snap_to_pixel
@@ -65,6 +67,13 @@ def _start_display():
         show_canvas_on_new_display(size=SCREEN_SIZE)
 
 
+def _ground_segment(*, segment_width):
+    """Return a real ground segment from the left edge of the world, outside every scene group."""
+    return GroundSegment(
+        world_x=0.0, segment_width=segment_width, groups=pygame.sprite.LayeredDirty()
+    )
+
+
 def _surface_bytes(surface):
     return pygame.image.tobytes(surface, 'RGBA')
 
@@ -86,7 +95,7 @@ class TestPapyrusFacingLeftHitbox:
             set_display_mode(size=(800, 480))
         scene = PapyrusBraveAdventurerScene(options={'input_mode': 'joystick'})
         mocker.patch.object(scene, 'sounds')
-        scene.ground_sprites[:] = [types.SimpleNamespace(world_x=0.0, segment_width=2000)]  # pyright: ignore[reportCallIssue] - a ground stand-in
+        scene.ground_sprites[:] = [_ground_segment(segment_width=2000)]
         scene.wall_sprites[:] = []
         return scene
 
@@ -171,7 +180,7 @@ class TestPapyrusFeetAnchoring:
             set_display_mode(size=(800, 480))
         scene = PapyrusBraveAdventurerScene(options={'input_mode': 'joystick'})
         mocker.patch.object(scene, 'sounds')
-        scene.ground_sprites[:] = [types.SimpleNamespace(world_x=0.0, segment_width=4000)]  # pyright: ignore[reportCallIssue] - a ground stand-in
+        scene.ground_sprites[:] = [_ground_segment(segment_width=4000)]
         scene.wall_sprites[:] = []
         player = scene.player
         player.world_x = 200.0
@@ -381,9 +390,7 @@ class TestPapyrusEngineWorldSpace:
             set_display_mode(size=SCREEN_SIZE)
         scene = PapyrusBraveAdventurerScene(options={'input_mode': 'joystick'})
         mocker.patch.object(scene, 'sounds')
-        scene.ground_sprites[:] = [  # pyright: ignore[reportCallIssue] - a ground stand-in
-            types.SimpleNamespace(world_x=0.0, world_y=float(GROUND_Y), segment_width=2000)
-        ]
+        scene.ground_sprites[:] = [_ground_segment(segment_width=2000)]
         scene.wall_sprites[:] = []
         set_active_default_snap_mode(PixelSnapMode.FLOOR)
         player = scene.player
@@ -470,7 +477,12 @@ class TestPapyrusSpriteUtilities:
         prepare_papyrus_sprite(sprite, scale_factor=1)
 
         assert sprite.image is sprite.unlit_frame_surface()
-        assert sprite.image.get_size() == sprite.get_current_frame().image.get_size()
+        assert (
+            sprite.image.get_size()
+            == required(
+                sprite.get_current_frame(), what="the cobra's current frame"
+            ).image.get_size()
+        )
         assert sprite.scale == 1
 
     @pytest.mark.parametrize(
@@ -571,7 +583,9 @@ class TestPapyrusSpriteUtilities:
         """
         _start_display()
         sprite = make_sprite(pygame.sprite.LayeredDirty())
-        native_size = sprite.get_current_frame().image.get_size()
+        native_size = required(
+            sprite.get_current_frame(), what="the cobra's current frame"
+        ).image.get_size()
 
         assert sprite.image.get_size() == (
             native_size[0] * SPRITE_SCALE,
