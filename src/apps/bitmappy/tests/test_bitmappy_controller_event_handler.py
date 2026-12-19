@@ -36,7 +36,7 @@ from glitchygames.input.input_devices import InputDevices, InputMode
 from glitchygames.input.state import InputSnapshot, current_input, set_current_input
 from glitchygames.sources import advance_frame_clock, frame_clock_seconds
 from tests.input.stand_in_devices import STAND_IN_PAD, STAND_IN_STICK
-from tests.running_game_support import controller_button
+from tests.running_game_support import ExpectedDiscards, controller_button
 
 if TYPE_CHECKING:
     from bitmappy.controllers.event_handler import ControllerEventHandler
@@ -1005,8 +1005,23 @@ class TestHotPlugIsFollowedAtOnce:
 
             editor.unplug(instance_id=first_pad.instance_id)
             # A press SDL queued before the removal arrives in the same frame
-            editor.controller_press(
-                instance_id=first_pad.instance_id, button=pygame.CONTROLLER_BUTTON_A
+            late_press = (
+                controller_button(
+                    instance_id=first_pad.instance_id,
+                    button=pygame.CONTROLLER_BUTTON_A,
+                    pressed=True,
+                ),
+                controller_button(
+                    instance_id=first_pad.instance_id,
+                    button=pygame.CONTROLLER_BUTTON_A,
+                    pressed=False,
+                ),
+            )
+            editor.run_frame(
+                *late_press,
+                expected_discards=ExpectedDiscards(
+                    events=late_press, reason='the pad is unplugged: the game no longer sees it'
+                ),
             )
 
             manager = editor.scene.multi_controller_manager
@@ -2151,9 +2166,13 @@ class TestTriggersOnTheControllerLayer:
             slot = _assign_pad(editor)
             pad = STAND_IN_PAD.instance_id
             # The joystick-layer copies, dropped at dispatch in auto mode, but in the snapshot
-            editor.run_frame(
+            copies = (
                 pygame.event.Event(pygame.JOYAXISMOTION, instance_id=pad, axis=4, value=1.0),
                 pygame.event.Event(pygame.JOYAXISMOTION, instance_id=pad, axis=5, value=1.0),
+            )
+            editor.run_frame(
+                *copies,
+                expected_discards=ExpectedDiscards(events=copies, reason=JOYSTICK_LAYER_COPY),
             )
             editor.controller_axis(
                 instance_id=pad,
@@ -2173,6 +2192,10 @@ class TestTriggersOnTheControllerLayer:
             )
 
 
+# Why a mapped pad's joystick-layer event is dropped in auto mode (input_devices.py, rule 1)
+JOYSTICK_LAYER_COPY = "a mapped pad's joystick-layer copy: auto mode dispatches its controller"
+
+
 @runs_the_editor_on_devices
 class TestOneDeviceOnBothLayers:
     """A mapped pad's joystick-layer copy is dropped (rule 1): one slot, one action per press."""
@@ -2181,11 +2204,15 @@ class TestOneDeviceOnBothLayers:
         with running_editor_with_devices(descriptors=[STAND_IN_PAD]) as editor:
             pad = STAND_IN_PAD.instance_id
             # One physical A press, as SDL sends it: on both layers
+            joystick_press = pygame.event.Event(
+                pygame.JOYBUTTONDOWN, instance_id=pad, joy=STAND_IN_PAD.device_index, button=0
+            )
             editor.run_frame(
-                pygame.event.Event(
-                    pygame.JOYBUTTONDOWN, instance_id=pad, joy=STAND_IN_PAD.device_index, button=0
-                ),
+                joystick_press,
                 controller_button(instance_id=pad, button=pygame.CONTROLLER_BUTTON_A, pressed=True),
+                expected_discards=ExpectedDiscards(
+                    events=(joystick_press,), reason=JOYSTICK_LAYER_COPY
+                ),
             )
             slot = required(
                 editor.scene.multi_controller_manager.get_controller_id(pad), what='the pad slot'
@@ -2193,32 +2220,40 @@ class TestOneDeviceOnBothLayers:
             editor.scene.mode_switcher.register_controller(slot, ControllerMode.CANVAS)
 
             # A full L2 pull, on both layers in one frame: the mode steps once
+            joystick_pull = pygame.event.Event(
+                pygame.JOYAXISMOTION,
+                instance_id=pad,
+                joy=STAND_IN_PAD.device_index,
+                axis=4,
+                value=1.0,
+            )
             editor.run_frame(
-                pygame.event.Event(
-                    pygame.JOYAXISMOTION,
-                    instance_id=pad,
-                    joy=STAND_IN_PAD.device_index,
-                    axis=4,
-                    value=1.0,
-                ),
+                joystick_pull,
                 pygame.event.Event(
                     pygame.CONTROLLERAXISMOTION,
                     instance_id=pad,
                     axis=pygame.CONTROLLER_AXIS_TRIGGERLEFT,
                     value=TRIGGER_FULLY_PULLED,
                 ),
+                expected_discards=ExpectedDiscards(
+                    events=(joystick_pull,), reason=JOYSTICK_LAYER_COPY
+                ),
             )
             advance_frame_clock(seconds=PAST_THE_DEBOUNCE_SECONDS)
             # The joystick-layer copy alone (its release and another pull) steps nothing
             for value in (-1.0, 1.0):
+                joystick_move = pygame.event.Event(
+                    pygame.JOYAXISMOTION,
+                    instance_id=pad,
+                    joy=STAND_IN_PAD.device_index,
+                    axis=4,
+                    value=value,
+                )
                 editor.run_frame(
-                    pygame.event.Event(
-                        pygame.JOYAXISMOTION,
-                        instance_id=pad,
-                        joy=STAND_IN_PAD.device_index,
-                        axis=4,
-                        value=value,
-                    )
+                    joystick_move,
+                    expected_discards=ExpectedDiscards(
+                        events=(joystick_move,), reason=JOYSTICK_LAYER_COPY
+                    ),
                 )
 
             assert _slots(editor) == {pad: slot}
@@ -2245,16 +2280,18 @@ class TestButtonsHeldOnTheControllerLayer:
             pad = STAND_IN_PAD.instance_id
             handler = editor.scene.controller_handler
             # The pad's raw buttons are another numbering (dropped at dispatch, in the snapshot)
-            editor.run_frame(
-                *(
-                    pygame.event.Event(
-                        pygame.JOYBUTTONDOWN,
-                        instance_id=pad,
-                        joy=STAND_IN_PAD.device_index,
-                        button=raw_button,
-                    )
-                    for raw_button in range(3)
+            raw_presses = tuple(
+                pygame.event.Event(
+                    pygame.JOYBUTTONDOWN,
+                    instance_id=pad,
+                    joy=STAND_IN_PAD.device_index,
+                    button=raw_button,
                 )
+                for raw_button in range(3)
+            )
+            editor.run_frame(
+                *raw_presses,
+                expected_discards=ExpectedDiscards(events=raw_presses, reason=JOYSTICK_LAYER_COPY),
             )
 
             assert handler.is_controller_button_held(
