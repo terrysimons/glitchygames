@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from glitchygames.checks import required
 from glitchygames.events.mouse import MOUSE_WHEEL_BUTTONS
 from glitchygames.input.devices import CONTROLLER_KIND
-from glitchygames.input.input_devices import InputMode
+from glitchygames.input.input_devices import DeviceLayer, InputMode, dispatched_layer
 from glitchygames.recording import post_input_event
 from glitchygames.replay.tools.golden_traces import golden_game
 from glitchygames.replay.tools.scripted_sessions import PostedPolledInput, polled_input_follows
@@ -193,17 +193,22 @@ def pad_button(
         pad: The pad (the usual mapped stand-in pad by default).
 
     Returns:
-        The controller-layer event in controller mode, the joystick-layer one in joystick mode
-        (a mapped pad's buttons are on the joystick layer there), and in auto mode the pad's own
-        layer, as the engine dispatches it (glitchygames/input/input_devices.py, rule 2): the
-        controller layer for a mapped pad, the joystick layer for an unmapped one.
+        The event on the layer the engine's own rule dispatches for the pad in this mode
+        (``input_devices.dispatched_layer``, rules 1 and 2): in auto mode the controller layer
+        for a mapped pad and the joystick layer for an unmapped one, in joystick mode the
+        joystick layer, in controller mode the controller layer. A stand-in pad is mapped when
+        its descriptor is a ``CONTROLLER_KIND`` one, as the stand-in devices door answers.
+
+    Raises:
+        ValueError: The mode hides the pad (an unmapped one in controller mode), so the engine
+            would dispatch none of its input.
 
     """
-    if input_mode is InputMode.AUTO:
-        on_controller_layer = pad.kind == CONTROLLER_KIND
-    else:
-        on_controller_layer = input_mode is InputMode.CONTROLLER
-    layer_button = controller_button if on_controller_layer else joystick_button
+    layer = dispatched_layer(input_mode=input_mode, mapped=pad.kind == CONTROLLER_KIND)
+    if layer is None:
+        message = f'--input-mode {input_mode} hides {pad.name}: no layer of it is dispatched'
+        raise ValueError(message)
+    layer_button = controller_button if layer is DeviceLayer.CONTROLLER else joystick_button
     return layer_button(instance_id=pad.instance_id, button=button, pressed=pressed)
 
 

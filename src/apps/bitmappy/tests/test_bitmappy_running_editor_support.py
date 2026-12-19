@@ -341,6 +341,11 @@ class TestPadButton:
 
         assert (event.type, event.instance_id) == (expected_type, pad.instance_id)
 
+    def test_a_pad_the_mode_hides_is_refused(self):
+        """Controller mode hides an unmapped device: no layer of it is dispatched."""
+        with pytest.raises(ValueError, match='hides Stand-in Flight Stick'):
+            pad_button(input_mode=InputMode.CONTROLLER, pad=STAND_IN_STICK, button=0, pressed=True)
+
     @pytest.mark.draws_frames
     def test_an_auto_mode_press_on_a_mapped_pad_reaches_the_scene(self, mocker):
         """In auto mode a mapped pad's press reaches the scene's controller-button handler."""
