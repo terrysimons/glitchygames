@@ -1058,25 +1058,16 @@ ALLOWED_HANDLER_CALLS_BY_FILE: dict[str, tuple[int, str]] = {
     'src/demos/mascot-demo/tests/test_mascot_demo_lighting_modes.py': (14, TO_MOVE),
     'src/demos/sound-board-demo/tests/test_sound_board_demo.py': (16, TO_MOVE),
     'src/demos/text-input-demo/tests/test_text_input_demo.py': (12, TO_MOVE),
-    'src/games/zombies-aint-my-neighbors/tests/screen_support.py': (3, TO_MOVE),
-    'src/games/zombies-aint-my-neighbors/tests/test_zombies_aint_my_neighbors_attract.py': (
-        11,
-        TO_MOVE,
-    ),
     'src/games/zombies-aint-my-neighbors/tests/test_zombies_aint_my_neighbors_feature_card.py': (
-        2,
+        1,
         TO_MOVE,
     ),
     'src/games/zombies-aint-my-neighbors/tests/test_zombies_aint_my_neighbors_intro.py': (
-        14,
-        TO_MOVE,
-    ),
-    'src/games/zombies-aint-my-neighbors/tests/test_zombies_aint_my_neighbors_neighborhood.py': (
-        4,
+        2,
         TO_MOVE,
     ),
     'src/games/zombies-aint-my-neighbors/tests/test_zombies_aint_my_neighbors_title.py': (
-        14,
+        2,
         TO_MOVE,
     ),
     'tests/debug/test_manager_overlay.py': (9, TO_MOVE),

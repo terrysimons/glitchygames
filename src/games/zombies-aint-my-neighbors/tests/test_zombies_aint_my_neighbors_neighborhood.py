@@ -6,6 +6,7 @@ engine's own ``InputSnapshot`` set as the frame's polled input, as the engine se
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import json
 import random
@@ -16,12 +17,6 @@ import pygame
 import pytest
 
 from glitchygames.effects.shake import ShakeTarget
-from glitchygames.events import (
-    ControllerAxisEvent,
-    ControllerButtonEvent,
-    JoyButtonEvent,
-    JoyHatEvent,
-)
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.randomness import capture_stream_states, reset_streams
 from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
@@ -29,6 +24,7 @@ from glitchygames.sprites import AnimatedSprite
 from glitchygames.testing import regressed_seeds
 from glitchygames.tracing import StableSpriteIds
 from tests.input.stand_in_devices import STAND_IN_PAD
+from tests.running_game_support import controller_button, joystick_button
 from zombies_aint_my_neighbors import groans as groans_module
 from zombies_aint_my_neighbors import music
 from zombies_aint_my_neighbors.demo_neighborhood import (
@@ -94,6 +90,10 @@ from zombies_aint_my_neighbors.zap import Zap
 from zombies_aint_my_neighbors.zombie import Zombie
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
+    from contextlib import AbstractContextManager
+
+    from tests.running_game_support import RunningGame
     from zombies_aint_my_neighbors.sprite_kit import SpriteKit
 
 support = importlib.import_module('src.games.zombies-aint-my-neighbors.tests.screen_support')
@@ -106,6 +106,10 @@ resolve_seed = SEED_FIXTURES.resolve
 failure_note = SEED_FIXTURES.failure_note
 KEYBOARD = support.KEYBOARD
 gamepad = support.gamepad
+StartTap = support.StartTap
+# The stand-in pads' identities, as a join records them
+PAD = gamepad(STAND_IN_PAD.instance_id)
+JOYSTICK_PAD = gamepad(support.JOYSTICK_PAD.instance_id)
 OPTIONS = {'input_mode': 'auto', 'no_unhandled_events': True}
 FRAME_SECONDS = 1.0 / 60.0
 SCREEN_WIDTH, SCREEN_HEIGHT = support.SCREEN_SIZE
@@ -412,32 +416,70 @@ def test_unplugging_the_last_player_returns_to_the_title():
         assert not scene.next_scene.opening
 
 
+def running_neighborhood() -> AbstractContextManager[tuple[RunningGame, NeighborhoodScene]]:
+    """Run the neighborhood for the keyboard alone (its own default) in the frame harness.
+
+    Returns:
+        The running game and the neighborhood, for the context's length (``running_screen``).
+
+    """
+    return support.running_screen(scene_class=NeighborhoodScene)
+
+
+@contextlib.contextmanager
+def riding_to_the_yard(*starts: StartTap) -> Generator[tuple[RunningGame, NeighborhoodScene]]:
+    """Ride from the title to the neighborhood: each device joins, and the first's start goes on.
+
+    Its start begins the feature, then skips the card.
+
+    Yields:
+        The running game and the neighborhood, its first frame drawn.
+
+    """
+    with support.running_screen(scene_class=TitleScene) as (game, _title):
+        support.begin_the_feature(game, *starts)
+        support.tap(game, starts[0])
+        yard = game.manager.active_scene
+        assert isinstance(yard, NeighborhoodScene)
+        yield game, yard
+
+
+@pytest.mark.draws_frames
 @pytest.mark.parametrize('key', [pygame.K_p, pygame.K_RETURN])
 def test_p_or_start_pauses(key):
     """P pauses, and so does start (Enter, or a pad's START)."""
-    scene = neighborhood()
+    with running_neighborhood() as (game, _scene):
+        game.key_down(key)
 
-    support.press_key(scene, key)
+        assert isinstance(game.manager.active_scene, PauseScene)
+        # Draw it: the switch left the screen black
+        game.run_frame()
 
-    assert isinstance(scene.next_scene, PauseScene)
 
-
+@pytest.mark.draws_frames
 def test_a_pads_start_pauses():
     """A joined pad's START pauses the game too."""
-    scene = neighborhood(JoinRoster.empty().join(device=gamepad(5)))
+    with riding_to_the_yard(support.PAD_START) as (game, scene):
+        assert support.joined_devices(scene) == [PAD, None, None, None]
 
-    support.controller_start(scene, instance_id=5)
+        game.run_frame(support.pad_start())
 
-    assert isinstance(scene.next_scene, PauseScene)
+        assert isinstance(game.manager.active_scene, PauseScene)
+        # Draw it: the switch left the screen black
+        game.run_frame()
 
 
+@pytest.mark.draws_frames
 def test_a_pads_start_on_the_joystick_layer_pauses():
     """On the joystick layer too: a button other than Y goes on to every screen's handling."""
-    scene = neighborhood(JoinRoster.empty().join(device=gamepad(5)))
+    with riding_to_the_yard(support.JOYSTICK_START) as (game, scene):
+        assert support.joined_devices(scene) == [JOYSTICK_PAD, None, None, None]
 
-    support.joystick_start(scene, instance_id=5)
+        game.run_frame(support.joystick_start())
 
-    assert isinstance(scene.next_scene, PauseScene)
+        assert isinstance(game.manager.active_scene, PauseScene)
+        # Draw it: the switch left the screen black
+        game.run_frame()
 
 
 @pytest.mark.draws_frames
@@ -463,16 +505,25 @@ def test_replay_arguments_rebuild_the_neighborhood_through_json():
     assert rebuilt.roster == roster
 
 
-def test_unused_pad_events_are_handled():
+@pytest.mark.draws_frames
+def test_unused_pad_events_are_handled(mocker):
     """Sticks and hats on the neighborhood raise nothing, even with unhandled events on."""
-    scene = neighborhood()
+    with running_neighborhood() as (game, scene):
+        heard = [
+            mocker.spy(scene, name)
+            for name in ('on_controller_axis_motion_event', 'on_joy_hat_motion_event')
+        ]
 
-    scene.on_controller_axis_motion_event(
-        ControllerAxisEvent(pygame.CONTROLLERAXISMOTION, instance_id=2, axis=0, value=1000)
-    )
-    scene.on_joy_hat_motion_event(
-        JoyHatEvent(pygame.JOYHATMOTION, instance_id=1, joy=1, hat=0, value=(1, 0))
-    )
+        game.run_frame(
+            pygame.event.Event(
+                pygame.CONTROLLERAXISMOTION, instance_id=PAD.instance_id, axis=0, value=1000
+            ),
+            pygame.event.Event(
+                pygame.JOYHATMOTION, instance_id=JOYSTICK_PAD.instance_id, hat=0, value=(1, 0)
+            ),
+        )
+
+        assert [spy.call_count for spy in heard] == [1, 1]
 
 
 def test_the_yard_is_a_checkerboard_with_a_hedge_round_its_edge():
@@ -1427,53 +1478,67 @@ def test_a_kid_waiting_at_the_gate_leaves_only_once_it_has_swung_open():
 # Switching weapons (feature plan 8): K on the keyboard, Y on a pad (both layers, Y's number)
 
 
-def pad_button(scene: NeighborhoodScene, *, instance_id: int, button: int, joystick: bool) -> None:
-    """Press a pad button on the controller layer, or the joystick layer."""
-    if joystick:
-        scene.on_joy_button_down_event(
-            JoyButtonEvent(
-                pygame.JOYBUTTONDOWN, instance_id=instance_id, joy=instance_id, button=button
-            )
-        )
-    else:
-        scene.on_controller_button_down_event(
-            ControllerButtonEvent(
-                pygame.CONTROLLERBUTTONDOWN, instance_id=instance_id, button=button
-            )
-        )
-
-
+@pytest.mark.draws_frames
 def test_k_switches_the_keyboard_players_weapon_and_back():
     """The Channel Changer to the laser pointer, and back."""
-    scene = neighborhood()
-    dex = scene.kids[0]
-    assert dex.weapon is Weapon.CHANNEL_CHANGER
+    with running_neighborhood() as (game, scene):
+        dex = scene.kids[0]
+        assert dex.weapon is Weapon.CHANNEL_CHANGER
 
-    support.press_key(scene, pygame.K_k)
-    assert dex.weapon is Weapon.LASER_POINTER
-    support.press_key(scene, pygame.K_k)
-    assert dex.weapon is Weapon.CHANNEL_CHANGER
-
-
-@pytest.mark.parametrize('joystick', [False, True])
-def test_a_pads_y_switches_its_own_kids_weapon_only(joystick):
-    """Y on pad 1 switches Marisol's weapon; Dex keeps his."""
-    roster = JoinRoster.empty().join(device=KEYBOARD).join(device=gamepad(1))
-    scene = neighborhood(roster)
-
-    pad_button(scene, instance_id=1, button=pygame.CONTROLLER_BUTTON_Y, joystick=joystick)
-
-    assert scene.kids[1].weapon is Weapon.LASER_POINTER
-    assert scene.kids[0].weapon is Weapon.CHANNEL_CHANGER
+        game.key_down(pygame.K_k)
+        assert dex.weapon is Weapon.LASER_POINTER
+        game.key_up(pygame.K_k)
+        assert dex.weapon is Weapon.LASER_POINTER
+        game.key_down(pygame.K_k)
+        assert dex.weapon is Weapon.CHANNEL_CHANGER
 
 
-def test_a_pad_nobody_holds_switches_nothing():
+@pytest.mark.draws_frames
+@pytest.mark.parametrize(
+    ('start', 'switch'),
+    [
+        (
+            support.PAD_START,
+            controller_button(
+                instance_id=PAD.instance_id, button=pygame.CONTROLLER_BUTTON_Y, pressed=True
+            ),
+        ),
+        (
+            support.JOYSTICK_START,
+            joystick_button(
+                instance_id=JOYSTICK_PAD.instance_id,
+                button=pygame.CONTROLLER_BUTTON_Y,
+                pressed=True,
+            ),
+        ),
+    ],
+    ids=['controller', 'joystick'],
+)
+def test_a_pads_y_switches_its_own_kids_weapon_only(start, switch):
+    """Y on the second player's pad switches Marisol's weapon; Dex keeps his."""
+    with riding_to_the_yard(support.KEYBOARD_START, start) as (game, scene):
+        assert scene.kids[1].weapon is Weapon.CHANNEL_CHANGER
+
+        game.run_frame(switch)
+
+        assert scene.kids[1].weapon is Weapon.LASER_POINTER
+        assert scene.kids[0].weapon is Weapon.CHANNEL_CHANGER
+
+
+@pytest.mark.draws_frames
+def test_a_pad_nobody_holds_switches_nothing(mocker):
     """A pad not joined has no kid to switch."""
-    scene = neighborhood()
+    with running_neighborhood() as (game, scene):
+        pressed = mocker.spy(scene, 'on_controller_button_down_event')
 
-    pad_button(scene, instance_id=7, button=pygame.CONTROLLER_BUTTON_Y, joystick=False)
+        game.run_frame(
+            controller_button(
+                instance_id=PAD.instance_id, button=pygame.CONTROLLER_BUTTON_Y, pressed=True
+            )
+        )
 
-    assert scene.kids[0].weapon is Weapon.CHANNEL_CHANGER
+        assert pressed.call_count == 1
+        assert scene.kids[0].weapon is Weapon.CHANNEL_CHANGER
 
 
 # The lure in the yard (feature plan 8)
@@ -1540,17 +1605,18 @@ def test_a_lured_zombie_still_knocks_out_a_kid_in_its_way():
 # The laser on the heads-up display (feature plan 8)
 
 
+@pytest.mark.draws_frames
 def test_the_hud_shows_each_players_weapon():
     """ZAP to begin; LASER after a switch; free slots show nothing."""
-    scene = neighbors_stage()
-    assert scene.hud.weapon_text(slot_index=0) == 'ZAP'
-    assert scene.hud.weapon_picture(slot_index=0).visible
-    assert not scene.hud.weapon_picture(slot_index=1).visible
+    with running_neighborhood() as (game, scene):
+        assert scene.hud.weapon_text(slot_index=0) == 'ZAP'
+        assert scene.hud.weapon_picture(slot_index=0).visible
+        assert not scene.hud.weapon_picture(slot_index=1).visible
 
-    support.press_key(scene, pygame.K_k)
-    run(scene, seconds=FRAME_SECONDS)
+        game.key_down(pygame.K_k)
+        game.run_frame()
 
-    assert scene.hud.weapon_text(slot_index=0) == 'LASER'
+        assert scene.hud.weapon_text(slot_index=0) == 'LASER'
 
 
 def test_the_hud_battery_bar_follows_the_charge_and_greys_when_dead():

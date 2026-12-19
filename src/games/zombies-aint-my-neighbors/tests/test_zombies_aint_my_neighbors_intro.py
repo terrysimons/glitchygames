@@ -14,13 +14,12 @@ import pytest
 from pydantic import ValidationError
 
 from glitchygames.effects.shake import ShakeTarget
-from glitchygames.events import (
-    ControllerAxisEvent,
-    ControllerButtonEvent,
-    ControllerDeviceAddedEvent,
-    ControllerDeviceEvent,
-    JoyButtonEvent,
-    JoyHatEvent,
+from tests.input.stand_in_devices import STAND_IN_PAD
+from tests.running_game_support import (
+    controller_button,
+    joystick_button,
+    key_event,
+    look_after_each_logic,
 )
 from zombies_aint_my_neighbors.art import intro_rig
 from zombies_aint_my_neighbors.intro import (
@@ -41,7 +40,12 @@ from zombies_aint_my_neighbors.intro_timeline import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
+
+    from pytest_mock import MockerFixture
+
     from glitchygames.events.base import KeyEvent
+    from tests.running_game_support import RunningGame
 
 support = importlib.import_module('src.games.zombies-aint-my-neighbors.tests.screen_support')
 FRAME_SECONDS = support.FRAME_SECONDS
@@ -161,6 +165,18 @@ def run(scene: IntroScene, *, seconds: float) -> None:
     support.tick_to(scene, seconds=scene.game_time + seconds)
 
 
+@pytest.fixture
+def running_intro() -> Generator[tuple[RunningGame, IntroScene]]:
+    """The idle loop's intro, running in the engine's frame harness (``running_screen``).
+
+    Yields:
+        The running game and its intro.
+
+    """
+    with support.running_screen(scene_class=IntroScene) as (game, scene):
+        yield game, scene
+
+
 def connected_pads(mocker, count: int) -> list:
     """Stand two (or ``count``) pads in for the devices the scene sees.
 
@@ -206,17 +222,22 @@ def test_the_loop_intro_ends_into_a_title_that_shows_the_demo_next():
     assert scene.next_scene.next_attraction is Attraction.DEMO
 
 
-def test_a_skip_from_the_loop_intro_goes_to_the_title_not_the_demo():
+@pytest.mark.draws_frames
+def test_a_skip_from_the_loop_intro_goes_to_the_title_not_the_demo(running_intro):
     """A press during the loop's intro is someone wanting to play: straight to the title."""
     from zombies_aint_my_neighbors.title import TitleScene
 
-    scene = intro(IntroShowing.LOOP)
-    run(scene, seconds=1.0)
+    game, scene = running_intro
+    assert scene.showing is IntroShowing.LOOP
+    support.run_to(game, scene, seconds=1.0)
 
-    scene.on_key_down_event(key_down(pygame.K_SPACE))
+    game.key_down(pygame.K_SPACE)
 
-    assert isinstance(scene.next_scene, TitleScene)
-    assert scene.next_scene.replay_arguments().get('awaiting_release') is True
+    title = game.manager.active_scene
+    assert isinstance(title, TitleScene)
+    assert title.replay_arguments().get('awaiting_release') is True
+    # Draw it: the switch left the screen black
+    game.run_frame()
 
 
 def test_at_six_seconds_the_tv_bursts_the_kids_start_and_the_screen_shakes(mocker):
@@ -291,37 +312,48 @@ def key_down(key: int) -> KeyEvent:
     return support.key_event(pygame.KEYDOWN, key)
 
 
+# A press of each kind that skips: a key, the mapped pad's A and START (the controller layer), and
+# the unmapped pad's button 3 (the joystick layer)
 SKIPS = {
-    'key': lambda scene: scene.on_key_down_event(key_down(pygame.K_SPACE)),
-    'pad-a': lambda scene: scene.on_controller_button_down_event(
-        ControllerButtonEvent(
-            pygame.CONTROLLERBUTTONDOWN, instance_id=1, button=pygame.CONTROLLER_BUTTON_A
-        )
+    'key': key_event(event_type=pygame.KEYDOWN, key=pygame.K_SPACE),
+    'pad-a': controller_button(
+        instance_id=STAND_IN_PAD.instance_id, button=pygame.CONTROLLER_BUTTON_A, pressed=True
     ),
-    'pad-start': lambda scene: support.controller_start(scene, instance_id=1),
-    'joystick-button': lambda scene: scene.on_joy_button_down_event(
-        JoyButtonEvent(pygame.JOYBUTTONDOWN, instance_id=1, joy=1, button=3)
+    'pad-start': support.pad_start(),
+    'joystick-button': joystick_button(
+        instance_id=support.JOYSTICK_PAD.instance_id, button=3, pressed=True
     ),
 }
 
 
+@pytest.mark.draws_frames
 @pytest.mark.parametrize('press', SKIPS.values(), ids=SKIPS.keys())
 @pytest.mark.parametrize('at_seconds', [0.0, 4.5, 7.9])
-def test_a_key_or_button_skips_at_any_moment(press, at_seconds):
-    """Any key or pad button ends the intro on that frame, to the title."""
+def test_a_key_or_button_skips_at_any_moment(running_intro, press, at_seconds):
+    """Any key or pad button ends the intro on that frame, to the title.
+
+    The press comes in the frame whose logic reaches ``at_seconds`` (at 0 s, the first frame).
+    """
     from zombies_aint_my_neighbors.title import TitleScene
 
-    scene = intro()
-    run(scene, seconds=at_seconds)
+    game, scene = running_intro
+    support.run_to(game, scene, seconds=at_seconds - FRAME_SECONDS)
+    assert game.manager.active_scene is scene
 
-    press(scene)
+    game.run_frame(press)
 
-    assert isinstance(scene.next_scene, TitleScene)
-    assert not scene.next_scene.opening
+    title = game.manager.active_scene
+    assert isinstance(title, TitleScene)
+    assert not title.opening
+    # Draw it: the switch left the screen black
+    game.run_frame()
 
 
+@pytest.mark.draws_frames
 @pytest.mark.parametrize('press', SKIPS.values(), ids=SKIPS.keys())
-def test_a_press_on_the_hand_over_frame_still_returns_to_the_title(press):
+def test_a_press_on_the_hand_over_frame_still_returns_to_the_title(
+    running_intro, press, mocker: MockerFixture
+):
     """A press on the frame the loop's intro ends gets a title that waits for its release.
 
     The intro hands over in a frame's logic; the frame's events come after it, so the title
@@ -329,19 +361,31 @@ def test_a_press_on_the_hand_over_frame_still_returns_to_the_title(press):
     """
     from zombies_aint_my_neighbors.title import TitleScene
 
-    scene = intro(IntroShowing.LOOP)
-    run(scene, seconds=INTRO_SECONDS + 0.01)
-    title = scene.next_scene
+    game, scene = running_intro
+    support.run_to(game, scene, seconds=INTRO_SECONDS)
+    assert scene.next_scene is None
+    chosen_by_the_logic: list[object] = []
+    look_after_each_logic(
+        scene=scene, mocker=mocker, look=lambda: chosen_by_the_logic.append(scene.next_scene)
+    )
 
-    press(scene)
+    game.run_frame(press)
 
+    title = chosen_by_the_logic[-1]
     assert isinstance(title, TitleScene)
-    assert scene.next_scene is title
+    assert game.manager.active_scene is title
     assert title.replay_arguments().get('awaiting_release') is True
+    # Draw it: the switch left the screen black
+    game.run_frame()
 
 
 def test_the_loop_intros_end_never_replaces_a_skip():
-    """A skip chose the title: the intro's end, reached before the switch, leaves it chosen."""
+    """A skip chose the title: the intro's end, reached before the switch, leaves it chosen.
+
+    The intro's own logic after a skip, which the engine never runs (it switches at the skip's
+    frame's end): the skip is handed to the intro by hand, to move or to keep (an owner's
+    decision, round 2 of the moves).
+    """
     from zombies_aint_my_neighbors.title import TitleScene
 
     scene = intro(IntroShowing.LOOP)
@@ -355,38 +399,54 @@ def test_the_loop_intros_end_never_replaces_a_skip():
     assert scene.next_scene is title
 
 
-def test_the_pause_key_skips_like_any_other():
+@pytest.mark.draws_frames
+def test_the_pause_key_skips_like_any_other(running_intro):
     """P pauses a stage, but the intro has no pause: it skips, as every key does."""
     from zombies_aint_my_neighbors.title import TitleScene
 
-    scene = intro()
-    run(scene, seconds=1.0)
+    game, scene = running_intro
+    support.run_to(game, scene, seconds=1.0)
 
-    scene.on_key_down_event(key_down(pygame.K_p))
+    game.key_down(pygame.K_p)
 
-    assert isinstance(scene.next_scene, TitleScene)
-    assert not scene.next_scene.opening
+    title = game.manager.active_scene
+    assert isinstance(title, TitleScene)
+    assert not title.opening
+    # Draw it: the switch left the screen black
+    game.run_frame()
 
 
-def test_key_releases_and_stick_moves_do_not_skip():
+# A release of each kind, and a stick and a hat moving, by the intro's handler that hears it.
+# The releases come alone: nothing was pressed
+NOT_SKIPS = {
+    'on_key_up_event': key_event(event_type=pygame.KEYUP, key=pygame.K_SPACE),
+    'on_controller_button_up_event': controller_button(
+        instance_id=STAND_IN_PAD.instance_id, button=pygame.CONTROLLER_BUTTON_A, pressed=False
+    ),
+    'on_joy_button_up_event': joystick_button(
+        instance_id=support.JOYSTICK_PAD.instance_id, button=3, pressed=False
+    ),
+    'on_controller_axis_motion_event': pygame.event.Event(
+        pygame.CONTROLLERAXISMOTION, instance_id=STAND_IN_PAD.instance_id, axis=0, value=20000
+    ),
+    'on_joy_hat_motion_event': pygame.event.Event(
+        pygame.JOYHATMOTION, instance_id=support.JOYSTICK_PAD.instance_id, hat=0, value=(1, 0)
+    ),
+}
+
+
+@pytest.mark.draws_frames
+def test_key_releases_and_stick_moves_do_not_skip(running_intro, mocker: MockerFixture):
     """Only a press skips: a release, a stick or a hat moving leaves the intro playing."""
-    scene = intro()
-    run(scene, seconds=1.0)
+    game, scene = running_intro
+    support.run_to(game, scene, seconds=1.0)
+    heard = {name: mocker.spy(scene, name) for name in NOT_SKIPS}
 
-    scene.on_key_up_event(support.key_event(pygame.KEYUP, pygame.K_SPACE))
-    scene.on_controller_button_up_event(
-        ControllerButtonEvent(
-            pygame.CONTROLLERBUTTONUP, instance_id=1, button=pygame.CONTROLLER_BUTTON_A
-        )
-    )
-    scene.on_joy_button_up_event(JoyButtonEvent(pygame.JOYBUTTONUP, instance_id=1, joy=1, button=3))
-    scene.on_controller_axis_motion_event(
-        ControllerAxisEvent(pygame.CONTROLLERAXISMOTION, instance_id=1, axis=0, value=20000)
-    )
-    scene.on_joy_hat_motion_event(
-        JoyHatEvent(pygame.JOYHATMOTION, instance_id=1, joy=1, hat=0, value=(1, 0))
-    )
+    game.run_frame(*NOT_SKIPS.values())
 
+    # Each arrived, and none skipped
+    assert {name: spy.call_count for name, spy in heard.items()} == dict.fromkeys(NOT_SKIPS, 1)
+    assert game.manager.active_scene is scene
     assert scene.next_scene is None
 
 
@@ -409,22 +469,30 @@ def test_a_hitch_across_the_burst_fires_each_cue_once_and_hands_over_once(mocker
     assert not scene.next_scene.opening
 
 
-def test_a_pad_plugged_in_or_out_during_the_intro_changes_nothing(mocker):
-    """A pad arriving or leaving mid-intro is no press: the intro plays on, nothing raises."""
-    scene = intro()
-    run(scene, seconds=1.0)
-    pad = mocker.Mock(instance_id=7)
+@pytest.mark.draws_frames
+def test_a_pad_plugged_in_or_out_during_the_intro_changes_nothing(running_intro, mocker):
+    """A pad arriving or leaving mid-intro is no press: the intro plays on, nothing raises.
 
-    scene.on_input_device_added(device=pad)
-    scene.on_controller_device_added_event(
-        ControllerDeviceAddedEvent(pygame.CONTROLLERDEVICEADDED, device_index=0, instance_id=7)
-    )
-    scene.on_input_device_removed(device=pad)
-    scene.on_controller_device_removed_event(
-        ControllerDeviceEvent(pygame.CONTROLLERDEVICEREMOVED, instance_id=7)
-    )
-    run(scene, seconds=1.0)
+    The mapped pad leaves, then comes back, as SDL announces it: on both layers each time.
+    """
+    game, scene = running_intro
+    support.run_to(game, scene, seconds=1.0)
+    heard = {
+        name: mocker.spy(scene, name)
+        for name in (
+            'on_input_device_removed',
+            'on_controller_device_removed_event',
+            'on_input_device_added',
+            'on_controller_device_added_event',
+        )
+    }
 
+    game.run_frame(*support.the_pad_unplugged())
+    game.run_frame(*support.the_pad_plugged_in())
+    support.run_to(game, scene, seconds=2.0)
+
+    assert {name: spy.call_count for name, spy in heard.items()} == dict.fromkeys(heard, 1)
+    assert game.manager.active_scene is scene
     assert scene.next_scene is None
 
 
@@ -477,7 +545,13 @@ def test_a_zero_length_first_frame_fires_nothing_and_shows_no_oval():
 
 
 def test_a_press_after_the_hand_over_builds_no_second_title():
-    """The launch intro has ended: a press then keeps the title it already handed over to."""
+    """The launch intro has ended: a press then keeps the title it already handed over to.
+
+    A press 0.1 s after the hand-over, which the engine hands the title, never the intro (the
+    loop's intro meets a press in the hand-over's own frame on the engine, in
+    test_a_press_on_the_hand_over_frame_still_returns_to_the_title): handed over by hand, to
+    move or to keep (an owner's decision, round 2 of the moves).
+    """
     scene = intro(IntroShowing.LAUNCH)
     run(scene, seconds=INTRO_SECONDS + 0.1)
     title = scene.next_scene
