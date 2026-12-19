@@ -1100,7 +1100,13 @@ ALLOWED_HANDLER_CALLS_BY_FILE: dict[str, tuple[int, str]] = {
     # reading on_mouse_button_up_event off two classes, never calling it: the scan counts a
     # fixed-name attribute read whether or not it is called
     'tests/scenes/test_builtin_scene.py': (2, TO_MOVE),
-    'tests/scenes/test_scene.py': (70, TO_MOVE),
+    # 56 moved (2026-12-19); 14 wait for the owner, no accepted reason fitting them:
+    # - 13 hand Scene()'s stubs (motion, wheel, stick axis, hat and ball, pad axis and touchpad,
+    #   drops) a Mock: posted, each raises under the --no-unhandled-events every test game runs
+    #   with, where the hand call's scene had a player's options and raised nothing;
+    # - 1, TestSceneManagerMouseButtonsWithNoScene's press and release with no active scene,
+    #   which the engine never delivers (a scene frame always has one)
+    'tests/scenes/test_scene.py': (14, TO_MOVE),
     'tests/stand_in_harness_games.py': (4, TO_MOVE),
     'tests/test_record_bundled_demos.py': (1, TO_MOVE),
     'tests/world/test_transition_input.py': (7, TO_MOVE),
