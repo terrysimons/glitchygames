@@ -148,10 +148,15 @@ meant to test.
   frame, then a motion back, so it needs an editor whose snapshots follow the posted input.
 - `RunningGame.run_frame` (the editor's and the stage's too) fails a frame whose posted input
   the engine did not deliver (`UndeliveredInputError`). It watches the engine's
-  `deliver_pygame_event` and `process_events`' discards for the frame only and calls straight
-  through. A discard fails too, but for the
-  release of a wheel notch whose press the same editor posted, and the ones a call declares
-  with its reason (`expected_discards=ExpectedDiscards(events=..., reason=...)`). So a test whose
+  `deliver_pygame_event`, the device dispatch's answers during it (`InputDevices.dispatches`)
+  and `process_events`' discards, for the frame only, and calls straight through. An event
+  counts as delivered only if the device dispatch lets it through: one on a layer or device the
+  game does not see (a mapped pad's joystick-layer copy in auto mode, an unplugged pad) fails as
+  dropped. A discard or a drop fails too, but for the release of a wheel notch whose press the
+  same editor posted, and the ones a call declares with its reason
+  (`expected_discards=ExpectedDiscards(events=..., reason=...)`). Make a pad's button with
+  `pad_button`, which picks the layer the engine's own rule (`dispatched_layer`) dispatches for
+  the run's input mode, and refuses a pad the mode hides. So a test whose
   input never arrives fails, even if it only asserts that nothing happened. Such a test also
   checks first that its input had its effect: a positive precondition.
 - `RunningEditor.mouse_position` is where the frame shows the pointer. Only a motion moves it,
