@@ -448,6 +448,11 @@ local branches are deleted. The decisions made on the way, for the record:
   (`src/glitchygames/replay/ghosts.py`) has no `dt_tick`, and its docstring tells a game to add it to
   `all_sprites`, so none of these games can show a ghost today. None adds one. The engine's own paths ask first
   (`src/glitchygames/sprite_calls.py`); a game could use the same helper.
+- **No dispatcher hands a menu an enter or exit** (found 2026-12-19, by the review of the plain-sprite fix):
+  `MenuBar.on_mouse_enter_event`, `MenuBar.on_mouse_exit_event` and `MenuItem`'s own (`src/glitchygames/ui/menus.py`)
+  are called only by the menus themselves on their sub-items, and by tests by hand; no engine input reaches the
+  bar's. Either wire them to the mouse manager's focus (`on_mouse_focus_event`, `on_mouse_unfocus_event`) or
+  retire them.
 - **A key held since a pause screen ends a demo early** (found 2026-12-16, reproduced, a strict xfail:
   `test_one_pressed_on_a_pause_screen_left_for_the_scene_is_let_go_unseen` in
   `tests/replay/test_instant_replay.py`): pressed on a pause screen that is left for a new scene, and let go on a

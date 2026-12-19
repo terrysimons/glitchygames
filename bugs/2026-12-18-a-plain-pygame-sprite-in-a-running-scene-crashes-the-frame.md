@@ -85,17 +85,23 @@
     too) reaches the caller.
 - **Invariant**: `tests/test_sprite_calls_ask_first.py` scans the engine's source and fails on a call of an
   engine sprite method (every `on_*_event` the engine's sprite classes have and pygame's `DirtySprite`
-  lacks, `update_nested_sprites`, `on_focus_lost`, `debug_draw`, `dt_tick`) on a local name or on an item
-  (`self._sprite_given_key_press[key].on_...`) not asked by type, on `getattr(...)(...)`, on a `getattr` or
-  `hasattr` naming one of those methods, and on a name written in a `call_sprite_handler` or
-  `sprite_method` call that is no such method (a misspelled one). Asked by type means a whole-test
-  `isinstance`, or a term of a top-level `and`, never under `not` or `or` (fix round 1: the first version
-  took any `isinstance` anywhere in the test). Its allowlist (the game event proxies, the joystick
-  manager's per-device proxies, an example, the active scene's `dt_tick`) keeps exact counts and only
-  shrinks. On the source before the fix it found the 29 calls above; the review's plants (`not
-  isinstance`, `or`, a call on key capture's dict, a misspelled handler name) each fail it. A static scan
-  rather than only a running check: it fails a new call site that no test drives; the running test above
-  catches a path the scan cannot read (a call on an attribute or an item).
+  lacks, `update_nested_sprites`, `on_focus_lost`, `debug_draw`, `dt_tick`) on a local name not asked by
+  type or on any item (`self._sprite_given_key_press[key].on_...`), on `getattr(...)(...)`, on a `getattr`
+  or `hasattr` naming one of those methods, and on a name written in a `call_sprite_handler` or
+  `sprite_method` call (bare or through its module, by position or keyword) that is no such method (a
+  misspelled one). Asked by type means the receiver itself is the name of a whole-test `isinstance`, or of
+  a term of a top-level `and`, never under `not` or `or` (fix round 1: the first version took any
+  `isinstance` anywhere in the test). Asking a name's type says nothing of its parts (fix round 2: round 1
+  let a loop over, or an item of, a narrowed name's attributes pass, and a `MenuItem` keeps the scene's
+  whole group as `all_sprites`). Its allowlist keeps exact counts and only shrinks: the game event proxies,
+  the joystick manager's per-device proxies, an example, the active scene's `dt_tick`, and the menus' 7
+  calls on a menu item's own sub-items (`menu_items` is typed `dict[str | None, MenuItem]` and written only
+  by the two `add_menu` methods, which take a `MenuItem`). On the source before the fix it found the 29
+  calls above; the reviews' plants (`not isinstance`, `or`, a call on key capture's dict, a misspelled
+  handler name, a loop over and an item of a narrowed menu item's group) each fail it. A static scan
+  rather than only a running check: it fails a new call site that no test drives; the running tests
+  above catch a path the scan cannot read (a call on an attribute chain or on a call's result, a method
+  bound to a name first).
 - **Test gap**: the scene's mouse tests ran on a scene that never ran a frame, so nothing put a plain
   pygame sprite through `Scene.update`; later the stage's test sprites each carried a no-op
   `update_nested_sprites`, and no test held a sprite with only some of the handlers through a drag, a drop,
