@@ -98,9 +98,6 @@ class MouseSprite(pygame.sprite.DirtySprite):
         self.focusable = False
         self.received: list[tuple[str, tuple[events.HashableEvent, ...]]] = []
 
-    def update_nested_sprites(self):
-        """Do nothing: a running scene's update calls it on every sprite, and this has none."""
-
 
 def _make_recorder(handler_name: str):
     """Return a MouseSprite method that records calls to handler_name.
@@ -139,9 +136,6 @@ class FocusedSprite(pygame.sprite.DirtySprite):
         """Count the focus loss."""
         self.focus_lost_count += 1
 
-    def update_nested_sprites(self):
-        """Do nothing: a running scene's update calls it on every sprite, and this has none."""
-
 
 class SpriteWithoutHandlers(pygame.sprite.DirtySprite):
     """A real sprite with no mouse handlers at all."""
@@ -151,9 +145,6 @@ class SpriteWithoutHandlers(pygame.sprite.DirtySprite):
         super().__init__()
         self.image = pygame.Surface(rect[2:])
         self.rect = pygame.Rect(rect)
-
-    def update_nested_sprites(self):
-        """Do nothing: a running scene's update calls it on every sprite, and this has none."""
 
 
 def _seen(event: events.HashableEvent) -> Seen:
@@ -1130,25 +1121,6 @@ SPRITE_MAKERS = {
     'AnimatedSprite': _animated_sprite,
 }
 
-# The same, for the running stage: pygame's own sprite fails the frame that draws it, before any
-# input (bugs/2026-12-18-a-plain-pygame-sprite-in-a-running-scene-crashes-the-frame.md)
-SPRITE_MAKERS_ON_THE_STAGE = [
-    pytest.param(
-        make_sprite,
-        id=name,
-        marks=pytest.mark.xfail(
-            strict=True,
-            raises=AttributeError,
-            # The bug record without its extension: this file reads no Markdown
-            # (noxfile.MARKDOWN_TEST_FILES lists the test files that name one)
-            reason='bugs/2026-12-18-a-plain-pygame-sprite-in-a-running-scene-crashes-the-frame',
-        )
-        if name == 'pygame DirtySprite'
-        else (),
-    )
-    for name, make_sprite in SPRITE_MAKERS.items()
-]
-
 
 class TestAnySpriteUnderThePointer:
     """Whatever is in a scene's group, no mouse event over it raises for a handler it lacks.
@@ -1158,7 +1130,7 @@ class TestAnySpriteUnderThePointer:
 
     @pytest.mark.draws_frames
     @pytest.mark.parametrize('button', EVERY_MOUSE_BUTTON)
-    @pytest.mark.parametrize('make_sprite', SPRITE_MAKERS_ON_THE_STAGE)
+    @pytest.mark.parametrize('make_sprite', SPRITE_MAKERS.values(), ids=SPRITE_MAKERS.keys())
     def test_every_mouse_event_over_it_is_taken_or_ignored(self, make_sprite, button):
         """Move on, press, drag, let go (the release and the drop), turn the wheel, move off."""
         with running_widgets(scene_class=QuietStage) as stage:
@@ -1336,3 +1308,54 @@ def test_a_release_skips_a_pressed_sprite_that_handles_only_other_mouse_events(m
         assert release.call_count == 1
         # The left release and the generic one were each handed to the pressed sprite
         assert [motion_sprite in noted for noted in handed_out.spy_return_list] == [True, True]
+
+
+@pytest.mark.draws_frames
+@pytest.mark.parametrize('button', [1, 2, 3])
+def test_a_drag_and_drop_skip_a_pressed_sprite_that_handles_only_other_mouse_events(button):
+    """A drag and drop of each button over a sprite with only a motion handler raises nothing.
+
+    The press notes the sprite (it has a mouse handler, so it is under the pointer), so the drag
+    and the drop go to it (pointer capture): the scene calls only the handlers it has
+    (bugs/2026-12-18-a-plain-pygame-sprite-in-a-running-scene-crashes-the-frame.md). The sprite
+    below, with every handler, gets them all.
+    """
+
+    class MotionOnlySprite(SpriteWithoutHandlers):
+        """Handles the motion, and no press, drag, drop or release."""
+
+        def on_mouse_motion_event(self, event):
+            """Take the motion."""
+
+    with running_widgets() as stage:
+        sprite_below = _sprite_around(OVER_THE_SPRITE, layer=-1)
+        _add(stage, MotionOnlySprite(rect=SPRITE_RECT), sprite_below)
+
+        _drag_and_drop(stage, OVER_THE_SPRITE, button=button)
+
+        assert _record(sprite_below) == _whole_drag_and_drop(OVER_THE_SPRITE, button=button)
+
+
+class WheelClaimingSprite(SpriteWithoutHandlers):
+    """pygame's own sprite that says it scrolls, with a motion handler and no wheel handler."""
+
+    TAKES_MOUSE_WHEEL = True
+
+    def on_mouse_motion_event(self, event):
+        """Take the motion."""
+
+
+@pytest.mark.draws_frames
+def test_a_wheel_turn_over_a_sprite_that_claims_it_but_has_no_handler_raises_nothing():
+    """The wheel goes to the topmost sprite that scrolls; one without the handler is passed over.
+
+    The mouse manager asks the sprite before calling it (glitchygames/sprite_calls.py), as for
+    every other handler; the scene is handed no turn, as the wheel went to a sprite.
+    """
+    with running_widgets(scene_class=QuietStage) as stage:
+        claiming_sprite = WheelClaimingSprite(rect=SPRITE_RECT)
+        _add(stage, claiming_sprite)
+
+        stage.turn_wheel(notches=1, at=OVER_THE_SPRITE)
+
+        assert claiming_sprite in stage.scene.sprites_at_position(pos=OVER_THE_SPRITE)

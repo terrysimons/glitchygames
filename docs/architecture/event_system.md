@@ -1254,6 +1254,18 @@ A sprite with no mouse handlers at all, such as a replay's ghost, is not there f
 `Scene.sprites_at_position()` and of the menus, leaves it out, and what is below gets the event and
 the focus.
 
+**Every engine path asks a sprite for a method before calling it.** A scene's group may hold any
+sprite pygame's groups take: the engine's own (each a `RootSprite`, with every handler and hook), a
+replay's ghost, and pygame's own sprites, which have none of them. So the scene's frame
+(`update_nested_sprites` on each sprite), the presses, releases, drags and drops, the wheel, the
+focus (`on_focus_lost`), key capture, the menus and the debug overlay (`debug_draw`) all call
+through one helper, `call_sprite_handler()` (or `sprite_method()`, for a caller that must know
+first), in `src/glitchygames/sprite_calls.py`: a sprite without the method is passed over, and one
+with only some handlers gets only the calls it has (the owner, 2026-12-19:
+bugs/2026-12-18-a-plain-pygame-sprite-in-a-running-scene-crashes-the-frame.md).
+`tests/test_sprite_calls_ask_first.py` fails an engine module that calls one of those methods on a
+sprite itself.
+
 ## Keyboard Chord Detection
 
 The `KeyboardEventManager` tracks all currently pressed keys and emits
@@ -1328,6 +1340,9 @@ capture does, whether or not it still has the focus
   that loses the focus may never get the release of a key held then, so `HeldPresses` forgets the
   keys held at `WINDOWFOCUSLOST`: the key's next press is a new one, which goes to the sprite
   focused then (and, with nothing focused, may quit).
+- A sprite that took the press but has no release handler (pygame's own sprite with only
+  `on_key_down_event`) is passed over at the release, which then goes to no sprite
+  (`src/glitchygames/sprite_calls.py`).
 - A press that ends the focus (Esc in a `MultiLineTextBox`) still hands its release to the box,
   and an `InputBox` lets go of the focus on a Tab or Esc release, so either works straight on a
   plain scene with no owner forwarding keys.

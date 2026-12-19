@@ -14,6 +14,7 @@ from glitchygames import events
 from glitchygames.color import WHITE
 from glitchygames.events.mouse import MousePointer, sprites_under_pointer
 from glitchygames.recording import post_event
+from glitchygames.sprite_calls import call_sprite_handler
 from glitchygames.sprites import (
     BitmappySprite,
     FocusableSingletonBitmappySprite,
@@ -259,7 +260,7 @@ class MenuBar(FocusableSingletonBitmappySprite):
                 self.log.debug(
                     '%s %s Mouse enter on %s at %s', type(self), self.name, self.name, mouse
                 )
-                collided_sprite.on_mouse_enter_event(event)
+                call_sprite_handler(collided_sprite, 'on_mouse_enter_event', event)
 
                 for menu_item in collided_sprite.menu_items:
                     collided_sprite.menu_items[menu_item].on_mouse_enter_event(event)
@@ -287,7 +288,7 @@ class MenuBar(FocusableSingletonBitmappySprite):
                 self.log.debug(
                     '%s %s Mouse exit on %s at %s', type(self), self.name, self.name, mouse
                 )
-                collided_sprite.on_mouse_exit_event(event)
+                call_sprite_handler(collided_sprite, 'on_mouse_exit_event', event)
 
                 for menu_item in collided_sprite.menu_items:
                     collided_sprite.menu_items[menu_item].on_mouse_exit_event(event)
@@ -723,12 +724,12 @@ class MenuItem(BitmappySprite):
                     collided_sprite.rect,
                     mouse.rect,
                 )
-                collided_sprite.on_mouse_motion_event(event)
+                call_sprite_handler(collided_sprite, 'on_mouse_motion_event', event)
 
                 # menu_items maps names to items: iterate the items (iterating the dict gave
                 # the names, strings without handlers)
                 for submenu in collided_sprite.menu_items.values():
-                    submenu.on_mouse_motion_event(event)
+                    call_sprite_handler(submenu, 'on_mouse_motion_event', event)
 
         self.has_focus = False
 
@@ -757,10 +758,10 @@ class MenuItem(BitmappySprite):
                     collided_sprite.rect,
                     mouse.rect,
                 )
-                collided_sprite.on_mouse_enter_event(event)
+                call_sprite_handler(collided_sprite, 'on_mouse_enter_event', event)
 
                 for submenu in collided_sprite.menu_items.values():
-                    submenu.on_mouse_enter_event(event)
+                    call_sprite_handler(submenu, 'on_mouse_enter_event', event)
 
         self.has_focus = True
 
@@ -788,11 +789,11 @@ class MenuItem(BitmappySprite):
                     collided_sprite.rect,
                     mouse,
                 )
-                collided_sprite.on_mouse_exit_event(event)
+                call_sprite_handler(collided_sprite, 'on_mouse_exit_event', event)
 
                 # Leaving the item leaves its sub-items too (this sent them an enter event)
                 for submenu in collided_sprite.menu_items.values():
-                    submenu.on_mouse_exit_event(event)
+                    call_sprite_handler(submenu, 'on_mouse_exit_event', event)
 
         self.has_focus = False
         self.dirty = 1
@@ -912,7 +913,7 @@ class MenuItem(BitmappySprite):
                     collided_sprite.name,
                     mouse.rect,
                 )
-                collided_sprite.on_left_mouse_button_down_event(event)
+                call_sprite_handler(collided_sprite, 'on_left_mouse_button_down_event', event)
 
     @override
     def on_right_mouse_drag_event(
