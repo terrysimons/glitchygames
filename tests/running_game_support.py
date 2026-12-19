@@ -550,7 +550,7 @@ class GameStart(BaseModel):
 
     """
 
-    model_config = ConfigDict(frozen=True, extra='forbid', arbitrary_types_allowed=True)
+    model_config = ConfigDict(frozen=True, extra='forbid')
 
     random_seed: int = 1
     input_mode: InputMode = InputMode.JOYSTICK

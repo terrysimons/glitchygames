@@ -232,8 +232,10 @@ def running_on(size: tuple[int, int]) -> Generator[tuple[RunningGame, mascot_dem
             '--firefly-flight',
         ),
     )
-    with running_game_from(scene_class=mascot_demo.Game, start=start) as running:
-        yield running
+    with running_game_from(scene_class=mascot_demo.Game, start=start) as (game, scene):
+        # The window asked for, checked: a case named for one window must never run on another
+        assert (scene.screen_width, scene.screen_height) == (width, height)
+        yield game, scene
 
 
 def run_frame_at_level(game: RunningGame, mocker: MockerFixture, *, level: int) -> None:

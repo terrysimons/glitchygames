@@ -177,8 +177,10 @@ def running_on(
     start = GameStart(
         random_seed=TEST_SEED, extra_arguments=('--resolution', f'{width}x{height}', *count)
     )
-    with running_game_from(scene_class=mascot_demo.Game, start=start) as running:
-        yield running
+    with running_game_from(scene_class=mascot_demo.Game, start=start) as (game, scene):
+        # The window asked for, checked: a case named for one window must never run on another
+        assert (scene.screen_width, scene.screen_height) == (width, height)
+        yield game, scene
 
 
 def fly_running(game: RunningGame, *, frames: int) -> list[list[tuple[float, float]]]:

@@ -179,8 +179,10 @@ def running_on(
     if floor_light_option is not None:
         arguments.extend(['--forest-floor-light', floor_light_option])
     start = GameStart(random_seed=TEST_SEED, extra_arguments=tuple(arguments))
-    with running_game_from(scene_class=mascot_demo.Game, start=start) as running:
-        yield running
+    with running_game_from(scene_class=mascot_demo.Game, start=start) as (game, scene):
+        # The window asked for, checked: a case named for one window must never run on another
+        assert (scene.screen_width, scene.screen_height) == (width, height)
+        yield game, scene
 
 
 def tap(key: int) -> tuple[pygame.event.Event, pygame.event.Event]:

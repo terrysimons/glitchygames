@@ -184,10 +184,15 @@ def owl_feet_y(scene: mascot_demo.Game) -> float:
     return scene.active_owl.rect.centery + FIGURE_NATIVE_SIZE * scene.owl_scale / 2
 
 
-def place_owl_feet(scene: mascot_demo.Game, *, center_x: float, feet_y: float) -> None:
-    """Put the owl with its feet at a point, through the demo's own position, and run a frame."""
+def put_owl_feet(scene: mascot_demo.Game, *, center_x: float, feet_y: float) -> None:
+    """Put the owl with its feet at a point, through the demo's own position (no frame run)."""
     scene.position_x = center_x
     scene.position_y = feet_y - FIGURE_NATIVE_SIZE * scene.owl_scale / 2
+
+
+def place_owl_feet(scene: mascot_demo.Game, *, center_x: float, feet_y: float) -> None:
+    """Put the owl with its feet at a point (``put_owl_feet``), and run a frame."""
+    put_owl_feet(scene, center_x=center_x, feet_y=feet_y)
     frame(scene)
 
 
@@ -333,13 +338,17 @@ def test_tab_keeps_the_owl_in_the_forest_and_in_place() -> None:
 
     Tab's release changes nothing.
     """
-    start = GameStart(extra_arguments=('--resolution', '1728x972'))
+    width, height = DEMO_DISPLAY_SIZE
+    start = GameStart(extra_arguments=('--resolution', f'{width}x{height}'))
     with running_game_from(scene_class=mascot_demo.Game, start=start) as (game, scene):
+        # The window asked for, checked: the test is about the default window's layout
+        assert (scene.screen_width, scene.screen_height) == DEMO_DISPLAY_SIZE
         (trunk,) = pieces_named(scene, 'near_trunk')
-        # Put there through the demo's own position, as place_owl_feet does, then a frame
-        feet_y = trunk.base_world_y - DEPTH_TEST_NATIVE_OFFSET * scene.owl_scale
-        scene.position_x = trunk.world_x + trunk.rect.width / 2
-        scene.position_y = feet_y - FIGURE_NATIVE_SIZE * scene.owl_scale / 2
+        put_owl_feet(
+            scene,
+            center_x=trunk.world_x + trunk.rect.width / 2,
+            feet_y=trunk.base_world_y - DEPTH_TEST_NATIVE_OFFSET * scene.owl_scale,
+        )
         game.run_frame_taking(FRAME_SECONDS)
         feet_before = owl_feet_y(scene)
         layer_before = layer_of(scene, scene.active_owl)

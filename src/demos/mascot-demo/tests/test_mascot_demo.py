@@ -237,8 +237,10 @@ KEY_AT_SCANCODE = {scancode: key for key, scancode in QWERTY_SCANCODES.items()}
 def running_demo(size: tuple[int, int]) -> Generator[tuple[RunningGame, mascot_demo.Game]]:
     """Run the demo in the engine's frame harness on a window of this size, nothing held.
 
-    The size is asked for as a player asks (``--resolution``). A frame takes no game time unless
-    the test runs it with ``run_frame_taking``, so a key's own frame moves and plays nothing.
+    The size is asked for as a player asks (``--resolution``), and the window is checked to be
+    that size before the test starts: a case named for one window must never run on another. A
+    frame takes no game time unless the test runs it with ``run_frame_taking``, so a key's own
+    frame moves and plays nothing.
 
     Yields:
         The running game and the demo's scene.
@@ -246,8 +248,9 @@ def running_demo(size: tuple[int, int]) -> Generator[tuple[RunningGame, mascot_d
     """
     width, height = size
     start = GameStart(extra_arguments=('--resolution', f'{width}x{height}'))
-    with running_game_from(scene_class=mascot_demo.Game, start=start) as running:
-        yield running
+    with running_game_from(scene_class=mascot_demo.Game, start=start) as (game, scene):
+        assert (scene.screen_width, scene.screen_height) == size
+        yield game, scene
 
 
 @pytest.fixture
@@ -305,6 +308,28 @@ def hold_down(game: RunningGame, *scancodes: int, fly: bool = False) -> None:
             for scancode in sorted(wanted - held)
         ),
     )
+
+
+def release_once_it_plays(game: RunningGame, scene: mascot_demo.Game, scancode: int) -> None:
+    """Hold an emote's key until its emote is past its first frame, then release it: no change.
+
+    Released on the emote's first frame, a release that played the emote again would restart
+    it where it already is, and no check could see it; held until the emote has moved on, such a
+    restart would put it back on frame 0. The key is held for at most five frames.
+    """
+    emote = scene.active_owl.current_animation
+    for _ in range(5):
+        if scene.active_owl.current_frame > 0:
+            break
+        game.run_frame_taking(FRAME_SECONDS)
+    playing_frame = scene.active_owl.current_frame
+    assert playing_frame > 0
+    assert scene.active_owl.current_animation == emote
+
+    release(game, scancode)
+
+    assert scene.active_owl.current_animation == emote
+    assert scene.active_owl.current_frame == playing_frame
 
 
 def owls_in_the_scene(scene: mascot_demo.Game) -> list[AnimatedSprite]:
@@ -736,11 +761,7 @@ def test_each_number_key_plays_its_emote_facing_the_viewer(
     assert scene.active_owl.current_animation == emote
     assert scene.active_owl.current_frame == 0
     assert scene.active_owl.is_playing
-    release(game, scancode)
-    assert scene.active_owl.current_animation == emote
-    assert scene.active_owl.current_frame == 0
-    game.run_frame_taking(FRAME_SECONDS)
-    assert scene.active_owl.current_animation == emote
+    release_once_it_plays(game, scene, scancode)
 
 
 @pytest.mark.draws_frames
@@ -780,18 +801,14 @@ def test_an_emote_key_pressed_again_restarts_the_emote(
     """
     game, scene = running
     press(game, pygame.KSCAN_1)
-    release(game, pygame.KSCAN_1)
-    for _ in range(5):
-        game.run_frame_taking(FRAME_SECONDS)
-    playing_frame = scene.active_owl.current_frame
-    assert playing_frame > 0
+    release_once_it_plays(game, scene, pygame.KSCAN_1)
+    assert scene.active_owl.current_frame > 0
 
     press(game, pygame.KSCAN_1)
 
     assert scene.active_owl.current_animation == 'emote_happy'
     assert scene.active_owl.current_frame == 0
-    release(game, pygame.KSCAN_1)
-    assert scene.active_owl.current_frame == 0
+    release_once_it_plays(game, scene, pygame.KSCAN_1)
 
 
 @pytest.mark.draws_frames
@@ -801,15 +818,14 @@ def test_a_new_emote_replaces_the_one_playing(
     """A different emote key switches straight to that emote; its release changes nothing."""
     game, scene = running
     press(game, pygame.KSCAN_1)
-    release(game, pygame.KSCAN_1)
-    game.run_frame_taking(FRAME_SECONDS)
+    release_once_it_plays(game, scene, pygame.KSCAN_1)
     assert scene.active_owl.current_animation == 'emote_happy'
 
     press(game, pygame.KSCAN_2)
 
     assert scene.active_owl.current_animation == 'emote_laugh'
-    release(game, pygame.KSCAN_2)
-    assert scene.active_owl.current_animation == 'emote_laugh'
+    assert scene.active_owl.current_frame == 0
+    release_once_it_plays(game, scene, pygame.KSCAN_2)
 
 
 @pytest.mark.draws_frames
@@ -817,8 +833,7 @@ def test_moving_cancels_an_emote(running: tuple[RunningGame, mascot_demo.Game]) 
     """A direction key held while an emote plays turns it into a walk."""
     game, scene = running
     press(game, pygame.KSCAN_4)
-    release(game, pygame.KSCAN_4)
-    game.run_frame_taking(FRAME_SECONDS)
+    release_once_it_plays(game, scene, pygame.KSCAN_4)
     assert scene.active_owl.current_animation == 'emote_surprised'
 
     hold_down(game, pygame.KSCAN_D)
@@ -878,8 +893,7 @@ def test_space_cancels_an_emote(running: tuple[RunningGame, mascot_demo.Game]) -
     """Pressing Space mid-emote takes off: the owl hovers instead of finishing the emote."""
     game, scene = running
     press(game, pygame.KSCAN_1)
-    release(game, pygame.KSCAN_1)
-    game.run_frame_taking(FRAME_SECONDS)
+    release_once_it_plays(game, scene, pygame.KSCAN_1)
     assert scene.active_owl.current_animation == 'emote_happy'
 
     hold_down(game, fly=True)
@@ -1110,8 +1124,7 @@ def test_tab_during_an_emote_plays_that_emote_on_the_other_owl(
     """The state is the emote: Grimwire plays it, and then idles."""
     game, scene = running
     press(game, pygame.KSCAN_7)
-    release(game, pygame.KSCAN_7)
-    game.run_frame_taking(FRAME_SECONDS)
+    release_once_it_plays(game, scene, pygame.KSCAN_7)
 
     press(game, pygame.KSCAN_TAB)
 

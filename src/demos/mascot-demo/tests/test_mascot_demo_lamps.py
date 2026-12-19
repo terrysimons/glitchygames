@@ -48,14 +48,11 @@ from mascot_demo.lamps import (
 )
 from mascot_demo.light_combine import LightCombine
 from mascot_demo.lighting_modes import ForestLighting
-from tests.running_game_support import GameStart, look_after_each_logic, running_game_from
+from tests.running_game_support import GameStart, running_game_from
 
 if TYPE_CHECKING:
     from collections.abc import Generator
 
-    from pytest_mock import MockerFixture
-
-    from glitchygames.lighting.lights import LightSet
     from tests.running_game_support import RunningGame
 
 DEMO_DISPLAY_SIZE = (1728, 972)
@@ -151,8 +148,10 @@ def running_on(
     if mode is not None:
         arguments.extend(['--forest-lighting', mode])
     start = GameStart(random_seed=TEST_SEED, extra_arguments=tuple(arguments))
-    with running_game_from(scene_class=mascot_demo.Game, start=start) as running:
-        yield running
+    with running_game_from(scene_class=mascot_demo.Game, start=start) as (game, scene):
+        # The window asked for, checked: a case named for one window must never run on another
+        assert (scene.screen_width, scene.screen_height) == (width, height)
+        yield game, scene
 
 
 def frame(scene: mascot_demo.Game) -> None:
@@ -401,22 +400,21 @@ def test_the_lamps_are_lit_and_their_glowing_pixels_show_as_drawn(mode: str) -> 
 
 
 @pytest.mark.draws_frames
-def test_tab_keeps_the_choice(mocker: MockerFixture) -> None:
+def test_tab_keeps_the_choice() -> None:
     """The next owl comes in under the same way of combining, its lights unchanged.
 
-    The lights are the ones the press's own frame's logic left (a frame's logic runs before its
-    input), and Tab's release changes nothing.
+    The press's frame takes no game time, so its logic keeps the scene's light set (one is kept
+    per throb levels and choice) and the set read before the press is the one Tab must leave.
+    Tab's release changes nothing.
     """
     with running_on(combine='patch-average') as (game, scene):
-        after_logic: list[LightSet | None] = []
-        look_after_each_logic(
-            scene=scene, mocker=mocker, look=lambda: after_logic.append(scene.lighting.lights)
-        )
+        before = scene.lighting.lights
+        assert before is not None
         game.key_down(pygame.K_TAB)
 
         assert scene.active_owl.name == 'Grimwire'
         assert scene.light_combine is LightCombine.PATCH_AVERAGE
-        assert scene.lighting.lights is after_logic[-1]
+        assert scene.lighting.lights is before
         game.key_up(pygame.K_TAB)
         assert scene.active_owl.name == 'Grimwire'
         assert scene.light_combine is LightCombine.PATCH_AVERAGE
