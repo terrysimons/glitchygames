@@ -2023,7 +2023,12 @@ class MultiLineTextBox(BitmappySprite):
 
     @override
     def on_mouse_motion_event(self, event: MouseMotionEvent) -> None:
-        """Handle mouse motion events for hover effects and scrollbar."""
+        """Show the hover, of the box and of the scrollbar's thumb, while the pointer is over it.
+
+        The thumb being dragged follows the drag (``on_mouse_drag_event``), not the motion: the
+        scene hands the drag to the box wherever the pointer is, and the motion only while the
+        pointer is over it. The hover ends at ``on_mouse_unfocus_event``.
+        """
         self._lay_out_again_if_changed()
         # Convert absolute mouse position to widget-relative coordinates
         relative_pos = (int(event.pos[0] - self.rect.x), int(event.pos[1] - self.rect.y))
@@ -2031,10 +2036,10 @@ class MultiLineTextBox(BitmappySprite):
         # A thumb let go of outside the box: the release went elsewhere, and no button is down now
         if not event.buttons[0]:
             self.scrollbar.is_dragging = False
-        # Check if scrollbar handled the event
-        if self.scrollbar.handle_mouse_motion(relative_pos):
-            self._take_the_scrollbars_place()
+        if self.scrollbar.is_dragging:
             return
+        # Not dragging, the scrollbar only follows the hover over its thumb
+        self.scrollbar.handle_mouse_motion(relative_pos)
 
         if self.rect.collidepoint(event.pos):
             # Mouse is over the textbox - set hover state
@@ -2045,6 +2050,34 @@ class MultiLineTextBox(BitmappySprite):
         elif self.is_hovered:
             self.is_hovered = False
             self.dirty = 1  # Mark for redraw to remove hover effects
+
+    @override
+    def on_mouse_drag_event(self, event: MouseMotionEvent, trigger: MouseButtonEvent) -> None:
+        """Move the scrollbar's thumb with a drag of the left press that took it, wherever it is.
+
+        The scene hands the drag to the sprites its press went to (pointer capture,
+        ``Scene.sprites_holding_the_press``), so a thumb dragged out of the box goes on following
+        the pointer (bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md). The
+        generic drag, not the left one, as ``SliderSprite`` says.
+        """
+        if trigger.button != pygame.BUTTON_LEFT or not self.scrollbar.is_dragging:
+            return
+        self._lay_out_again_if_changed()
+        relative_pos = (int(event.pos[0] - self.rect.x), int(event.pos[1] - self.rect.y))
+        self.scrollbar.handle_mouse_motion(relative_pos)
+        self._take_the_scrollbars_place()
+
+    @override
+    def on_mouse_unfocus_event(self, event: HashableEvent, leaving_focus: object = None) -> None:
+        """The pointer has left the box (the mouse manager says so): it is no longer hovered.
+
+        The box hears no motion once the pointer is off it, so the hover ends here
+        (bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md). Redrawn once,
+        without unpinning a box whose thumb is being dragged (``mark_dirty_for_redraw``).
+        """
+        self.is_hovered = False
+        self.scrollbar.is_hovering = False
+        mark_dirty_for_redraw(self)
 
     @override
     def on_left_mouse_button_up_event(self, event: MouseButtonEvent) -> None:

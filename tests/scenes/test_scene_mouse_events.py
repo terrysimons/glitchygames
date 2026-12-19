@@ -5,6 +5,10 @@ pointer: real sprites in the scene's real sprite group, found by the scene's rea
 check (sprites_at_position), receiving real mouse events.
 """
 
+import gc
+import logging
+import weakref
+
 import pygame
 import pytest
 
@@ -15,6 +19,7 @@ from glitchygames.replay.ghosts import GhostSample, GhostSprite, GhostTrack
 from glitchygames.scenes import Scene
 from glitchygames.sprites import AnimatedSprite, Sprite
 from glitchygames.sprites.root_sprite import RootSprite
+from tests.ui.running_widgets_support import WidgetStage, running_widgets
 
 # Every scene mouse handler that hands the event on to sprites
 SPRITE_MOUSE_HANDLERS = (
@@ -237,8 +242,14 @@ class TestOnLeftMouseDragEvent:
         assert under_sprite.received == [('on_left_mouse_drag_event', (event, trigger))]
         assert elsewhere_sprite.received == []
 
-    def test_delegates_to_top_sprite_only(self):
-        """Only the top sprite under the pointer (highest layer) receives it."""
+    def test_delegates_to_every_sprite_under_the_pointer(self):
+        """Every sprite under the pointer receives it, as every other button's drag does.
+
+        It went to the topmost sprite only, from a refactor in 2021 that left no reason; the
+        owner made every button's drags follow one rule (2026-12-18,
+        bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md). With no press
+        noted, a drag goes to the sprites under the pointer.
+        """
         scene = Scene()
         top_sprite = _sprite_around((50, 50), layer=2)
         bottom_sprite = _sprite_around((50, 50), layer=1)
@@ -249,7 +260,7 @@ class TestOnLeftMouseDragEvent:
         scene.on_left_mouse_drag_event(event, trigger)
 
         assert top_sprite.received == [('on_left_mouse_drag_event', (event, trigger))]
-        assert bottom_sprite.received == []
+        assert bottom_sprite.received == [('on_left_mouse_drag_event', (event, trigger))]
 
     def test_no_error_with_no_collided_sprites(self):
         """Nothing under the pointer: nobody receives the event, and nothing raises."""
@@ -805,6 +816,157 @@ def _releases(sprite: MouseSprite) -> list[str]:
     return [name for name, _arguments in sprite.received if name.endswith('_up_event')]
 
 
+class DragRecordingSprite(Sprite):
+    """A real sprite that notes every drag and drop it is handed: the handler, and where."""
+
+    def __init__(self, *args, **kwargs):
+        """Make the sprite, with nothing noted yet."""
+        super().__init__(*args, **kwargs)
+        self.noted: list[tuple[str, tuple[int, int]]] = []
+
+
+def _make_drag_recorder(handler_name: str):
+    """Return a DragRecordingSprite method that notes calls to handler_name and where.
+
+    Returns:
+        Callable: The method.
+
+    """
+
+    def record(self, event, trigger):
+        self.noted.append((handler_name, tuple(event.pos)))
+
+    record.__name__ = handler_name
+    record.__doc__ = f'Note the {handler_name} call and where it is.'
+    return record
+
+
+# Each mouse button with its own drag and drop handlers
+DRAG_AND_DROP_HANDLERS = {
+    1: ('on_left_mouse_drag_event', 'on_left_mouse_drop_event'),
+    2: ('on_middle_mouse_drag_event', 'on_middle_mouse_drop_event'),
+    3: ('on_right_mouse_drag_event', 'on_right_mouse_drop_event'),
+}
+for _handler_names in [
+    *DRAG_AND_DROP_HANDLERS.values(),
+    ('on_mouse_drag_event', 'on_mouse_drop_event'),
+]:
+    for _handler_name in _handler_names:
+        setattr(DragRecordingSprite, _handler_name, _make_drag_recorder(_handler_name))
+
+# Where the pressed sprite is, and the places a drag of it goes to
+DRAGGED_SPRITE_RECT = (100, 100, 40, 40)
+OVER_THE_DRAGGED_SPRITE = (130, 130)
+BESIDE_THE_DRAGGED_SPRITE = (400, 300)
+
+
+class DragGame(WidgetStage):
+    """A plain stage: the sprite dragged, and a sprite beside it where a drag goes.
+
+    The stage's backdrop takes every press over nothing, and the stage ignores a motion itself;
+    both sprites note what they are handed.
+    """
+
+    NAME = 'Drag'
+
+    def setup(self) -> None:
+        """Make the sprites (the stage lays the backdrop)."""
+        super().setup()
+        self.dragged = DragRecordingSprite(
+            *DRAGGED_SPRITE_RECT, name='Dragged', groups=self.all_sprites
+        )
+        self.beside = DragRecordingSprite(
+            BESIDE_THE_DRAGGED_SPRITE[0] - 10,
+            BESIDE_THE_DRAGGED_SPRITE[1] - 10,
+            20,
+            20,
+            name='Beside',
+            groups=self.all_sprites,
+        )
+        # Drawn light, so the frame is not all black (tests/display_canvas.py)
+        self.dragged.image.fill((200, 200, 200))
+
+
+@pytest.mark.draws_frames
+class TestADragFollowsItsPress:
+    """The sprites a press was handed to get the drags and the drop of that press; none other.
+
+    Every button and the generic handlers follow one rule (the owner, 2026-12-18).
+    bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md: through the real frame
+    loop, the drags and the drop went to the sprite under the pointer instead, so a sprite dragged
+    off itself heard nothing more of the drag, and the sprite under it got a drag it never began.
+    """
+
+    @pytest.mark.parametrize('button', DRAG_AND_DROP_HANDLERS)
+    @pytest.mark.parametrize(
+        'dragged_to',
+        [
+            pytest.param(OVER_THE_DRAGGED_SPRITE, id='over the sprite'),
+            pytest.param(BESIDE_THE_DRAGGED_SPRITE, id='over another sprite'),
+        ],
+    )
+    def test_the_pressed_sprite_gets_the_drag_and_the_drop(self, dragged_to, button):
+        drag_handler, drop_handler = DRAG_AND_DROP_HANDLERS[button]
+        left, middle, right = (int(held == button) for held in DRAG_AND_DROP_HANDLERS)
+        with running_widgets(scene_class=DragGame) as stage:
+            scene = stage.scene
+            assert isinstance(scene, DragGame)
+            stage.mouse_down(OVER_THE_DRAGGED_SPRITE, button=button)
+
+            stage.move_mouse(dragged_to, buttons=(left, middle, right))
+            stage.mouse_up(dragged_to, button=button)
+
+            assert scene.dragged.noted == [
+                ('on_mouse_drag_event', dragged_to),
+                (drag_handler, dragged_to),
+                ('on_mouse_drop_event', dragged_to),
+                (drop_handler, dragged_to),
+            ]
+            assert scene.beside.noted == []
+
+
+@pytest.mark.draws_frames
+class TestAClickWithNoDragLeavesNoNote:
+    """A click with no drag brings no drop: the scene keeps no note of its release past it.
+
+    The scene notes where each release went, for the drop that may follow it in the same release
+    (``Scene.sprites_given_the_release``). A click with no motion brings none, and its note kept
+    its sprites alive until that button's next release (the review of
+    bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md, Minor A). The next press
+    of the button ends it.
+    """
+
+    @pytest.mark.parametrize('button', DRAG_AND_DROP_HANDLERS)
+    def test_a_clicked_sprite_removed_since_is_not_kept_after_the_next_press(self, button, caplog):
+        """Clicked, removed, and the button pressed again elsewhere: nothing keeps the sprite.
+
+        The engine's logging is quiet for the test: a captured log record's arguments hold the
+        sprite too.
+        """
+        caplog.set_level(logging.CRITICAL, logger='game')
+        with running_widgets(scene_class=DragGame) as stage:
+            scene = stage.scene
+            assert isinstance(scene, DragGame)
+            clicked = DragRecordingSprite(
+                *DRAGGED_SPRITE_RECT, name='Clicked', groups=scene.all_sprites
+            )
+            clicked_reference = weakref.ref(clicked)
+            stage.mouse_down(OVER_THE_DRAGGED_SPRITE, button=button)
+            stage.mouse_up(OVER_THE_DRAGGED_SPRITE, button=button)
+            # No drag came, so no drop either
+            assert clicked.noted == []
+            clicked.kill()
+            del clicked
+
+            # Held, not yet let go of: its release would replace the note anyway
+            stage.mouse_down(BESIDE_THE_DRAGGED_SPRITE, button=button)
+            gc.collect()
+            still_kept = clicked_reference() is not None
+            stage.mouse_up(BESIDE_THE_DRAGGED_SPRITE, button=button)
+
+        assert still_kept is False
+
+
 class TestPointerCapture:
     """The sprites a press was handed to get its release, wherever it is; no other sprite does.
 
@@ -1079,7 +1241,7 @@ class TestAnySpriteUnderThePointer:
         assert clicked_sprite.received == [(handler_name, (event,))]
 
     def test_a_ghost_over_a_sprite_takes_nothing_from_it(self):
-        """The left drag goes to the topmost sprite only: one below a ghost still gets it."""
+        """The left drag goes to the sprites under the pointer: one below a ghost still gets it."""
         scene = Scene()
         dragged_sprite = _sprite_around(OVER_THE_SPRITE)
         ghost = _ghost()

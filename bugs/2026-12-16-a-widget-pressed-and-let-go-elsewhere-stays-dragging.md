@@ -140,3 +140,5 @@
     phrase the click test through its rule.
   - Not captured, by the ruling's scope: motion and drags go to the sprites under the pointer, so a
     slider dragged off its track stops following until the pointer is back.
+    Drags and drops are captured since 2026-12-18
+    (bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md); motion is not.
