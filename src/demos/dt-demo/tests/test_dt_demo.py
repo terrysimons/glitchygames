@@ -200,6 +200,27 @@ def test_crossing_the_screen_shows_the_time_it_took(running) -> None:
 
 
 @pytest.mark.draws_frames
+def test_a_frame_given_its_own_time_leaves_the_runs_frame_time_as_it_was(running) -> None:
+    """After ``run_frame_taking`` (the shared stage's), a plain frame takes the run's own time.
+
+    The run's frames take no time here (``running_game``'s ``frame_seconds``): the long frame
+    moves the square, and the plain frame after it leaves it, and the clock, where they were.
+    """
+    game, scene = running
+    _start_the_square(game)
+
+    game.run_frame_taking(0.25)
+    assert scene.rect_pos == pytest.approx(SQUARE_SPEED * 0.25)
+    position_after_the_long_frame = scene.rect_pos
+    time_after_the_long_frame = scene.game_time
+
+    game.run_frame()
+
+    assert scene.rect_pos == position_after_the_long_frame
+    assert scene.game_time == time_after_the_long_frame
+
+
+@pytest.mark.draws_frames
 def test_the_square_is_a_sprite_that_follows_its_position(running) -> None:
     """The square is a sprite of the scene's group, at the whole pixel of its position."""
     game, scene = running
