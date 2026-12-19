@@ -5,11 +5,18 @@ from typing import ClassVar, TypedDict, Unpack
 
 import numpy as np
 import pygame
+from pydantic import BaseModel, ConfigDict
 
 from glitchygames.audio.buses import BusTree
 from glitchygames.audio.library import Sound
 from glitchygames.audio.spec import PlaybackDefaults
-from glitchygames.audio.voices import ChannelPartition, SoundHandle, VoiceTable, reserve_channels
+from glitchygames.audio.voices import (
+    SILENT_UNTIL_THE_GAINS,
+    ChannelPartition,
+    SoundHandle,
+    VoiceTable,
+    reserve_channels,
+)
 from tests.audio.library_support import start_mixer
 
 SAMPLE_RATE = 44100
@@ -187,24 +194,95 @@ class RecordingChannel(pygame.mixer.Channel):
         return super().unpause()
 
 
+class ChannelAtAPlay(BaseModel):
+    """What a channel held around one ``Channel.play`` (``StartWatchingChannel``).
+
+    A chunk the mixer thread mixes between the play and the gains plays at no more than the
+    one-argument volume (pygame-ce's two-argument gains are a pan effect a play may drop, and the
+    volume bounds it), so ``volume_after`` bounds that chunk's gain on both sides.
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    channel: int
+    busy_before: bool
+    volume_before: float
+    volume_after: float
+
+
+class StartWatchingChannel(RecordingChannel):
+    """A recording channel that also notes its state just before and just after each play."""
+
+    plays: ClassVar[list[ChannelAtAPlay]] = []
+
+    def play(self, *args, **kwargs):
+        """Note the state around the play, recording it as ``RecordingChannel`` does.
+
+        Returns:
+            What pygame's play returns.
+        """
+        busy_before = self.get_busy()
+        volume_before = self.get_volume()
+        result = super().play(*args, **kwargs)
+        StartWatchingChannel.plays.append(
+            ChannelAtAPlay(
+                channel=self.id,
+                busy_before=busy_before,
+                volume_before=volume_before,
+                volume_after=self.get_volume(),
+            )
+        )
+        return result
+
+
+# The calls ``start_at_gains`` makes on a channel, in order
+START_CALLS = ('stop', 'set_volume', 'play', 'set_volume')
+
+
+def start_calls(index: int) -> list[tuple[int, str]]:
+    """The (channel index, call) pairs of one start on a channel (``start_at_gains``).
+
+    Returns:
+        The pairs, in order.
+    """
+    return [(index, kind) for kind in START_CALLS]
+
+
 def volumes_set(calls) -> list[tuple[int, tuple[float, float]]]:
-    """The recorded set_volume calls, as (channel index, (left, right)).
+    """The recorded set_volume calls that set gains, as (channel index, (left, right)).
+
+    A start's hold at silence (``start_at_gains``: the one-argument
+    ``SILENT_UNTIL_THE_GAINS`` straight before the channel's play) sets no gains and is left out.
 
     Returns:
         The calls, oldest first.
 
     Raises:
-        TypeError: A recorded call's arguments are not two floats.
+        TypeError: Any other recorded call's arguments are not two floats.
 
     """
     volumes: list[tuple[int, tuple[float, float]]] = []
-    for index, arguments in calls_named(calls, 'set_volume'):
-        left, right = arguments
-        if not isinstance(left, float) or not isinstance(right, float):
+    for position, (index, kind, arguments) in enumerate(calls):
+        if kind != 'set_volume':
+            continue
+        if arguments == (SILENT_UNTIL_THE_GAINS,) and _next_call_on(calls, position) == 'play':
+            continue
+        if len(arguments) != 2 or not all(isinstance(side, float) for side in arguments):
             msg = f'set_volume on channel {index} was not given two floats: {arguments}'
             raise TypeError(msg)
+        left, right = arguments
         volumes.append((index, (left, right)))
     return volumes
+
+
+def _next_call_on(calls, position: int) -> str | None:
+    """The kind of the first call after ``position`` on the same channel, if any.
+
+    Returns:
+        The call's kind, or None.
+    """
+    index = calls[position][0]
+    return next((kind for other, kind, _ in calls[position + 1 :] if other == index), None)
 
 
 def calls_named(calls, name: str) -> list[tuple[int, tuple[object, ...]]]:
