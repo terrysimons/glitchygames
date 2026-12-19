@@ -333,6 +333,7 @@ class TestSynchronize:
 
     def test_joystick_mode_sees_every_device_on_its_joystick_layer_only(self, caplog):
         """Joystick mode ignores the controllers and never asks the door about mappings."""
+        caplog.set_level('DEBUG', logger='game.input.input_devices')
         registry = _install()
         stick, pad = _opened(registry)
         devices = InputDevices(input_mode=InputMode.JOYSTICK)
@@ -411,6 +412,7 @@ class TestSynchronize:
     )
     def test_auto_mode_reads_a_device_without_a_descriptor_as_not_waiting(self, caplog):
         """In auto mode the mapping question needs the descriptor; without one it is skipped."""
+        caplog.set_level('DEBUG', logger='game.input.input_devices')
         _install()
         outside_the_door = ReplayJoystick(descriptor=STICK)
         devices = InputDevices(input_mode=InputMode.AUTO)

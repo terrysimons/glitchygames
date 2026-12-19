@@ -3294,6 +3294,7 @@ class TestHeadless:
 
     def test_headless_leaves_a_display_and_mixer_already_on_dummy_drivers(self, mocker, caplog):
         # --headless sets the SDL driver variables; the test's own values come back afterwards
+        caplog.set_level('WARNING', logger='game.engine')
         mocker.patch.dict(os.environ)
         mocker.patch.object(pygame.display, 'get_init', return_value=True)
         mocker.patch.object(pygame.display, 'get_driver', return_value='dummy')
@@ -6365,6 +6366,7 @@ class TestAuditOption:
         self, mocker, tmp_path, caplog
     ):
         """An audit needs the whole recording: its children would only replay to the cut-off."""
+        caplog.set_level('INFO', logger='game.replay')
         recording_path = record_session(tmp_path=tmp_path, mocker=mocker)
         cut_off_after_frame(recording_path=recording_path, frame_number=2)
         audit_spy = mocker.patch.object(game_engine_module, 'audit_recording')

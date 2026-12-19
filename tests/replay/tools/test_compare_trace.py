@@ -894,6 +894,7 @@ def test_the_child_streams_one_frame_per_frame_in_order(  # ruff: ignore[too-man
     Restarted at a pause frame N, it writes from the frame a watched restart shows paused there
     (N - 1): the frames before it are rebuilt by the watched replay unshown.
     """
+    caplog.set_level('WARNING', logger='game.replay')
     listener = frame_stream_listeners()
 
     replay = replay_through_engine(
@@ -1508,6 +1509,7 @@ def test_without_a_replay_or_old_the_compare_options_are_ignored_with_a_warning(
 
     (``--compare-trace OLD`` itself plays live against OLD: the live-play tests below.)
     """
+    caplog.set_level('WARNING', logger='game.engine')
     with engine_environment(mocker):
         GoldenTraceSceneManager.install()
         try:
@@ -1517,8 +1519,11 @@ def test_without_a_replay_or_old_the_compare_options_are_ignored_with_a_warning(
             GoldenTraceSceneManager.uninstall()
 
     assert engine.onion_skin is None
-    assert message in caplog.text
-    assert '--compare-trace is ignored' not in caplog.text
+    # The one option given is the one said to be ignored, once (nothing logs '--compare-trace
+    # is ignored': this once checked a message no source has)
+    assert [
+        record.getMessage() for record in caplog.records if 'is ignored' in record.getMessage()
+    ] == [message]
 
 
 @pytest.mark.expected_log(

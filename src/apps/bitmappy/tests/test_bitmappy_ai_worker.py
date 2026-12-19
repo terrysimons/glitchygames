@@ -232,6 +232,7 @@ class TestMakeAiApiCall:
     @pytest.mark.expected_log('WARNING', 'test.ai_worker', 'AI API call failed: TimeoutError: slow')
     def test_a_failed_call_logs_the_seed_and_parameters_not_the_whole_request(self, caplog):
         """A call that raises logs the failure, the seed and the parameters (no reply came)."""
+        caplog.set_level('WARNING', logger='test.ai_worker')
         completions = FakeCompletions(error=TimeoutError('slow'))
         request = _request()
         request.seed = 31337

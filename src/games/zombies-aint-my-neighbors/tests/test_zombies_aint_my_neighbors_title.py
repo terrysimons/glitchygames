@@ -919,6 +919,7 @@ def test_a_recorded_run_that_idles_into_the_demo_replays(tmp_path, mocker, caplo
     The idle wait, the intro and the demo are shortened (patched) so the round trip takes about
     a hundred frames: 0.3 s idle, an intro of 0.2 s, and the shipped demo's first 40 frames.
     """
+    caplog.set_level('WARNING', logger='game.zombies_aint_my_neighbors.attract')
     import gzip
 
     from glitchygames.inner_game import InnerGame, InnerGameState
