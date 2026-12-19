@@ -966,22 +966,28 @@ class TestSpriteCallbackHandlers:
         """A sprite with callbacks, but none for this button event, calls none and logs nothing.
 
         Read by exclusion: the same click also reaches the sprite's any-button handlers, which log
-        every press and release, so their records alone are allowed. Any other record on the
-        sprite's logger fails, the handler's own or a helper's it calls.
+        every press and release, so their records alone appear (and do appear: the read is not
+        blind). Any other record on the sprite's logger fails, the handler's own or a helper's it
+        calls. The any-button handlers are spied too: the scene hands them the press and the
+        release once each, so a handler calling one of them itself fails as well.
         """
         with _sprite_on_the_stage(_SpriteWithItsOwnLog) as (stage, sprite):
             other_callback = mocker.Mock()
             sprite.callbacks['on_mouse_motion_event'] = other_callback
             handler = mocker.spy(sprite, handler_name)
+            any_button_press = mocker.spy(sprite, 'on_mouse_button_down_event')
+            any_button_release = mocker.spy(sprite, 'on_mouse_button_up_event')
             with caplog.at_level(logging.DEBUG, logger=sprite.log.name):
                 stage.mouse_down(OVER_THE_SPRITE, button=button)
                 assert handler.call_count == calls_after_the_press
+                assert (any_button_press.call_count, any_button_release.call_count) == (1, 0)
                 stage.mouse_up(OVER_THE_SPRITE, button=button)
         assert handler.call_count == 1
+        assert (any_button_press.call_count, any_button_release.call_count) == (1, 1)
         other_callback.assert_not_called()
         assert {
             record.funcName for record in caplog.records if record.name == sprite.log.name
-        } <= ANY_BUTTON_HANDLERS
+        } == ANY_BUTTON_HANDLERS
 
     @pytest.mark.draws_frames
     def test_on_left_mouse_button_up_with_empty_callbacks(self, mocker):
