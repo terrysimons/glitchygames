@@ -61,6 +61,7 @@ from glitchygames.randomness import reset_streams
 from glitchygames.recording import post_input_event
 from tests.input.stand_in_devices import STAND_IN_PAD, install_stand_in_devices
 from tests.replay.playback_fixtures import step_finishing
+from tests.running_game_support import running_game
 from tests.world.frame_harness import running_scene
 
 SCREEN_SIZE = (800, 480)
@@ -702,21 +703,22 @@ def test_the_seat_texts_are_rendered_once(scene, mocker):
     assert rendered.call_count == 0
 
 
-def test_releasing_escape_never_quits_but_q_does(scene):
+@pytest.mark.draws_frames
+def test_releasing_escape_never_quits_but_q_does(mocker):
     """Escape is the keyboard's Back (held to leave a seat): its release must not quit; Q quits."""
-    pygame.event.clear()  # the real queue: only this test's posts
-    scene.record_key_press(key=pygame.K_ESCAPE)
-    scene.on_key_up_event(
-        pygame.event.Event(pygame.KEYUP, key=pygame.K_ESCAPE, scancode=pygame.KSCAN_ESCAPE, mod=0)
-    )
-    assert pygame.event.get(eventtype=pygame.QUIT) == []
-    # The release still consumes its press, as every other key's does
-    assert pygame.K_ESCAPE not in scene._keys_pressed_in_scene
-    scene.record_key_press(key=pygame.K_q)
-    scene.on_key_up_event(
-        pygame.event.Event(pygame.KEYUP, key=pygame.K_q, scancode=pygame.KSCAN_Q, mod=0)
-    )
-    assert len(pygame.event.get(eventtype=pygame.QUIT)) == 1
+    with running_game(scene_class=DrawingFireScene, frame_seconds=1 / 60) as (game, scene):
+        released = mocker.spy(scene, 'on_key_up_event')
+        game.key_down(pygame.K_ESCAPE)
+        assert pygame.K_ESCAPE in scene._keys_pressed_in_scene
+        game.key_up(pygame.K_ESCAPE)
+        assert released.call_count == 1
+        # A QUIT the release posted would wait in the queue for the next frame's events
+        assert pygame.event.get(eventtype=pygame.QUIT) == []
+        # The release still consumes its press, as every other key's does
+        assert pygame.K_ESCAPE not in scene._keys_pressed_in_scene
+        game.key_down(pygame.K_q)
+        game.key_up(pygame.K_q)
+        assert len(pygame.event.get(eventtype=pygame.QUIT)) == 1
 
 
 # The debug overlay's pink, the colour of the seat tags' outline and the panel's

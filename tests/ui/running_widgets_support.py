@@ -170,10 +170,9 @@ class RunningWidgets(RunningGame):
 
     def drag(self, start: ScreenPoint, end: ScreenPoint, *, button: int = 1) -> None:
         """Press at ``start``, move to ``end`` with the button held, let go there; a frame each."""
-        held = tuple(int(number == button) for number in (1, 2, 3))
         self.move_mouse(start)
         self.mouse_down(start, button=button)
-        self.move_mouse(end, buttons=(held[0], held[1], held[2]))
+        self.move_mouse(end, buttons=held_buttons(button))
         self.mouse_up(end, button=button)
 
     def turn_wheel(self, *, notches: int, at: ScreenPoint) -> None:
@@ -210,6 +209,16 @@ class RunningWidgets(RunningGame):
         screen = required(pygame.display.get_surface(), what='the display surface')
         red, green, blue, *_ = screen.get_at(screen_pixel(position))
         return (red, green, blue)
+
+
+def held_buttons(button: int) -> tuple[int, int, int]:
+    """Return a motion's ``buttons`` with one mouse button held (1 left, 2 middle, 3 right).
+
+    Returns:
+        The (left, middle, right) states.
+    """
+    left, middle, right = (int(number == button) for number in (1, 2, 3))
+    return (left, middle, right)
 
 
 def screen_pixel(position: ScreenPoint) -> tuple[int, int]:
