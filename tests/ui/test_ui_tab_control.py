@@ -5,10 +5,11 @@ format changes, and integration with slider input formatting.
 """
 
 import pygame
+import pytest
 
-from glitchygames.events import MouseButtonEvent
 from glitchygames.fonts.font_manager import bundled_font
 from glitchygames.ui import TabControlSprite
+from tests.ui.running_widgets_support import running_widgets
 
 # Test constants to avoid magic values
 TEST_X_POS = 10
@@ -52,6 +53,45 @@ def _tab_control(*, parent=None):
     return TabControlSprite(
         x=10, y=20, width=100, height=30, parent=parent, on_tab_change=parent.tab_changed
     )
+
+
+def _staged_tab_control(stage, *, parent=None):
+    """Make the tab control under test on a running stage, and draw a frame with it.
+
+    Returns:
+        TabControlSprite: The tab control.
+    """
+    parent = parent or _TabParent()
+    return stage.place(
+        TabControlSprite(
+            x=10,
+            y=20,
+            width=100,
+            height=30,
+            parent=parent,
+            on_tab_change=parent.tab_changed,
+            groups=stage.groups,
+        )
+    )
+
+
+def _marks_each_frame_finds(mocker, tab_control):
+    """Record the dirty mark each frame's update finds on the tab control.
+
+    The frame's draw then clears a mark of 1, so this is where a frame shows the handler's mark.
+
+    Returns:
+        list[int]: The marks, one per frame from now on.
+    """
+    marks = []
+    draw_the_tabs = tab_control.update
+
+    def update_recording_the_mark(*args, **kwargs):
+        marks.append(tab_control.dirty)
+        draw_the_tabs(*args, **kwargs)
+
+    mocker.patch.object(tab_control, 'update', side_effect=update_recording_the_mark)
+    return marks
 
 
 def _mouse_down_event(position):
@@ -109,43 +149,42 @@ class TestTabControlSpriteFunctionality:
         # Dirty flag is set to 1 by default in DirtySprite
         assert tab_control.dirty == 1
 
-    def test_tab_control_click_handling(self):
+    @pytest.mark.draws_frames
+    def test_tab_control_click_handling(self, mocker):
         """Test TabControlSprite click handling."""
-        # Arrange
-        parent = _TabParent()
+        with running_widgets() as stage:
+            parent = _TabParent()
+            tab_control = _staged_tab_control(stage, parent=parent)
+            marks = _marks_each_frame_finds(mocker, tab_control)
 
-        tab_control = _tab_control(parent=parent)
+            stage.mouse_down((60, 35))  # Click on second tab (hex)
 
-        event = _mouse_down_event((60, 35))  # Click on second tab (hex)
+            assert tab_control.active_tab == 1
+            assert marks == [1]  # Redrawn once (BUGS.md #155 item 2)
+            assert parent.tab_changes == ['%X']
+            stage.mouse_up((60, 35))
 
-        # Act
-        tab_control.on_left_mouse_button_down_event(event)
-
-        # Assert
-        assert tab_control.active_tab == 1
-        assert tab_control.dirty == 1  # Redrawn once (BUGS.md #155 item 2)
-        assert parent.tab_changes == ['%X']
-
-    def test_tab_control_click_first_tab(self):
+    @pytest.mark.draws_frames
+    def test_tab_control_click_first_tab(self, mocker):
         """Test TabControlSprite click on first tab."""
-        # Arrange
-        parent = _TabParent()
+        with running_widgets() as stage:
+            parent = _TabParent()
+            tab_control = _staged_tab_control(stage, parent=parent)
+            tab_control.active_tab = 1  # Start on second tab
+            marks = _marks_each_frame_finds(mocker, tab_control)
 
-        tab_control = _tab_control(parent=parent)
-        tab_control.active_tab = 1  # Start on second tab
+            stage.mouse_down((35, 35))  # Click on first tab (decimal)
 
-        event = _mouse_down_event((35, 35))  # Click on first tab (decimal)
-
-        # Act
-        tab_control.on_left_mouse_button_down_event(event)
-
-        # Assert
-        assert tab_control.active_tab == 0
-        assert tab_control.dirty == 1  # Redrawn once (BUGS.md #155 item 2)
-        assert parent.tab_changes == ['%d']
+            assert tab_control.active_tab == 0
+            assert marks == [1]  # Redrawn once (BUGS.md #155 item 2)
+            assert parent.tab_changes == ['%d']
+            stage.mouse_up((35, 35))
 
     def test_tab_control_click_outside_bounds(self):
-        """Test TabControlSprite click outside bounds."""
+        """Test TabControlSprite click outside bounds.
+
+        The handler's own bounds check: a scene hands a press only to the sprites under it.
+        """
         # Arrange
         parent = _TabParent()
 
@@ -191,17 +230,17 @@ class TestTabControlSpriteFunctionality:
 
         assert tab_control._tab_font is bundled_font(bold=True, size=10, relative=True)
 
+    @pytest.mark.draws_frames
     def test_tab_control_update_highlights_the_newly_active_tab(self):
         """Test clicking the second tab redraws it as the active one."""
-        parent = _TabParent()
-        tab_control = _tab_control(parent=parent)
-        tab_control.update()
+        with running_widgets() as stage:
+            tab_control = _staged_tab_control(stage)
 
-        tab_control.on_left_mouse_button_down_event(_mouse_down_event((60, 35)))
-        tab_control.update()
+            stage.mouse_down((60, 35))
 
-        assert _rgb_at(tab_control.image, (2, 2)) == tab_control.inactive_color
-        assert _rgb_at(tab_control.image, (TAB_WIDTH + 2, 2)) == tab_control.active_color
+            assert _rgb_at(tab_control.image, (2, 2)) == tab_control.inactive_color
+            assert _rgb_at(tab_control.image, (TAB_WIDTH + 2, 2)) == tab_control.active_color
+            stage.mouse_up((60, 35))
 
     def test_tab_control_tab_calculation(self):
         """Test TabControlSprite tab position calculation."""
@@ -232,19 +271,18 @@ class TestTabControlSpriteFunctionality:
         assert tab_control.active_tab == 1
         assert tab_control.tabs[tab_control.active_tab] == '%X'
 
+    @pytest.mark.draws_frames
     def test_tab_control_parent_integration(self):
         """Test TabControlSprite tells its parent through on_tab_change."""
-        # Arrange
-        parent = _TabParent()
+        with running_widgets() as stage:
+            parent = _TabParent()
+            tab_control = _staged_tab_control(stage, parent=parent)
+            tab_control.active_tab = 1
 
-        tab_control = _tab_control(parent=parent)
+            stage.mouse_down((60, 35))
 
-        # Act - simulate tab change
-        tab_control.active_tab = 1
-        tab_control.on_left_mouse_button_down_event(_mouse_down_event((60, 35)))
-
-        # Assert
-        assert parent.tab_changes == ['%X']
+            assert parent.tab_changes == ['%X']
+            stage.mouse_up((60, 35))
 
     def test_tab_control_dirty_flag_management(self):
         """Test TabControlSprite dirty flag management."""
@@ -291,28 +329,26 @@ class TestTabControlSpriteFunctionality:
         assert tab_control.rect.width == TEST_WIDTH
         assert tab_control.rect.height == TEST_HEIGHT
 
+    @pytest.mark.draws_frames
     def test_tab_control_click_boundary_conditions(self):
         """Test TabControlSprite click boundary conditions."""
-        # Arrange
-        parent = _TabParent()
+        with running_widgets() as stage:
+            parent = _TabParent()
+            tab_control = _staged_tab_control(stage, parent=parent)
 
-        tab_control = _tab_control(parent=parent)
+            stage.mouse_down((60, 35))  # Right on the boundary between tabs
 
-        # Test click on exact boundary
-        event = _mouse_down_event((60, 35))  # Right on the boundary between tabs
-
-        # Act
-        tab_control.on_left_mouse_button_down_event(event)
-
-        # Assert - should select second tab
-        assert tab_control.active_tab == 1
-        assert parent.tab_changes == ['%X']
+            # Should select second tab
+            assert tab_control.active_tab == 1
+            assert parent.tab_changes == ['%X']
+            stage.mouse_up((60, 35))
 
 
 class TestTabControlSpriteWithRealSurfaces:
     """TabControlSprite redraw rules on real pygame surfaces."""
 
     def test_click_outside_the_tabs_changes_nothing(self):
+        """The handler's own bounds check: a scene hands a press only to the sprites under it."""
         parent = _TabParent()
         tab_control = _tab_control(parent=parent)
         tab_control.dirty = 0
@@ -345,16 +381,18 @@ class TestTabControlSpriteWithRealSurfaces:
 
         assert (pygame.surfarray.array_alpha(tab_control.image) == 255).all()
 
+    @pytest.mark.draws_frames
     def test_a_click_redraws_once_with_one_font(self, mocker):
         """A tab click redraws the tabs once; every draw reuses one font (BUGS.md #155 item 2)."""
-        tab_control = _tab_control()
-        font_constructor = mocker.spy(pygame.font, 'Font')
-        click = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, button=1, pos=(10 + 75, 20 + 10))
+        with running_widgets() as stage:
+            font_constructor = mocker.spy(pygame.font, 'Font')
+            tab_control = _staged_tab_control(stage)
+            marks = _marks_each_frame_finds(mocker, tab_control)
+            tab = (10 + 75, 20 + 10)
 
-        tab_control.on_left_mouse_button_down_event(click)
-        tab_control.update()
-        tab_control.on_left_mouse_button_down_event(click)
-        tab_control.update()
+            stage.mouse_down(tab)
+            stage.mouse_up(tab)
+            stage.mouse_down(tab)
 
-        assert tab_control.dirty == 1
-        assert font_constructor.call_count == 1
+            assert marks[-1] == 1
+            assert font_constructor.call_count == 1

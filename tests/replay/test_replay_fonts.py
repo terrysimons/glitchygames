@@ -654,6 +654,7 @@ class TestARebaselineResolvesAnUnobtainableFontAgain:
         self, game_package, cache_root, tmp_path, mocker, caplog
     ):
         """Today's answer must be a file: NEW never pins a fallback face by accident (N2)."""
+        caplog.set_level('WARNING', logger='game.replay')
         path = tmp_path / 'golden.jsonl.gz'
         game = game_package.FontReplayGame
         cache_the_font(root=cache_root)
@@ -723,6 +724,7 @@ class TestARebaselineResolvesAnUnobtainableFontAgain:
         self, game_package, cache_root, tmp_path, mocker, caplog
     ):
         """A face a catalog upgrade removed, that the game stopped declaring: no crash (N1)."""
+        caplog.set_level('WARNING', logger='game.replay')
         path = tmp_path / 'golden.jsonl.gz'
         game = game_package.FontReplayGame
         cache_the_font(root=cache_root)

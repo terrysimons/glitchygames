@@ -633,6 +633,7 @@ class TestFilmStripSpriteColorSampling:
         caplog,
     ):
         """Only reading the pixel is guarded: a ValueError setting the sliders propagates."""
+        caplog.set_level('ERROR', logger='game.tools.bitmappy')
         sprite = real_film_strip_sprite
         parent_scene = RecordingParentScene()
         sprite.parent_scene = parent_scene  # type: ignore[assignment]

@@ -4604,6 +4604,7 @@ class TestCanvasRedrawInTheRealEditor:
 
         It used to be logged as an invalid dimensions format, hiding the real error.
         """
+        caplog.set_level('WARNING', logger='game.tools.bitmappy')
         mocker.patch.object(
             bitmap_editor,
             '_create_fresh_animated_sprite',

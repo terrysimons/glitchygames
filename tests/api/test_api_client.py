@@ -1573,6 +1573,7 @@ class TestWithoutAServer:
     )
     def test_an_ai_service_not_installed_is_unavailable_and_named(self, mocker, caplog):
         """Review focus 1: the address it needs is in what it says."""
+        caplog.set_level('INFO', logger='glitchygames.api.client')
         from glitchygames.ai.local_service import LocalAIServiceNotInstalledError
 
         mocker.patch(
@@ -1598,6 +1599,7 @@ class TestWithoutAServer:
     )
     def test_the_ai_services_own_error_is_unavailable_with_its_message(self, ai_answering, caplog):
         """Review focus 2: an unknown model, as the service says it."""
+        caplog.set_level('INFO', logger='glitchygames.api.client')
         from glitchygames.ai.local_service import LocalAIServiceError
 
         ai_answering(LocalAIServiceError('unknown model bonsai-99', status_code=400))
@@ -1670,6 +1672,7 @@ class TestWithoutAServer:
     )
     def test_extracting_a_toml_that_is_not_a_sprite_is_rejected(self, tmp_path, caplog):
         """Review focus 5: a .toml with no sprite in it, said in one line."""
+        caplog.set_level('INFO', logger='glitchygames.api.client')
         not_a_sprite = tmp_path / 'settings.toml'
         not_a_sprite.write_text('title = "not a sprite"\n', encoding='utf-8')
 

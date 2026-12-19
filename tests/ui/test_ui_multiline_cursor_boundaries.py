@@ -12,8 +12,8 @@ import pytest
 
 from glitchygames.fonts import FontManager
 from glitchygames.fonts.font_manager import ink_extent
-from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.ui import MultiLineTextBox
+from tests.ui.running_widgets_support import hold_modifiers, running_widgets
 
 # Test constants to avoid magic values
 TEST_TEXTBOX_X = 10
@@ -32,94 +32,56 @@ TEST_MULTILINE_TEXT = 'Line 1\nLine 2\nLine 3'
 TEST_EMPTY_LINES_TEXT = 'Line 1\n\n\nLine 4'
 
 
-def _key_down_event(key, unicode_char=''):
-    """Build a real KEYDOWN event.
+@pytest.fixture
+def stage():
+    """A running stage the tests' text boxes are made on, so the engine delivers their input.
+
+    Yields:
+        RunningWidgets: The stage.
+    """
+    with running_widgets() as running_stage:
+        yield running_stage
+
+
+def _staged_textbox(stage, *, width):
+    """Make the tests' text box on the stage, at its place, and draw a frame with it.
 
     Returns:
-        pygame.event.Event: The event.
+        MultiLineTextBox: The text box.
     """
-    return pygame.event.Event(pygame.KEYDOWN, key=key, unicode=unicode_char, mod=0, scancode=0)
-
-
-def _mouse_down_event(position):
-    """Build a real left mouse button down event at a screen position.
-
-    Returns:
-        pygame.event.Event: The event.
-    """
-    return pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=position, button=1)
-
-
-def _install_frame_modifiers(modifiers):
-    """Make this frame's polled input hold the given modifier keys (what the text box reads).
-
-    The autouse reset_engine_sources fixture (tests/harness.py) resets it after the test.
-    """
-    set_current_input(
-        snapshot=InputSnapshot(
-            pressed_scancodes=frozenset(),
-            modifiers=modifiers,
-            mouse_position=(0, 0),
-            mouse_buttons=(False, False, False),
-            mouse_focused=True,
-        )
-    )
-
-
-@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
-class TestMultiLineTextBoxCursorBoundaries:
-    """Test MultiLineTextBox cursor behavior at boundaries."""
-
-    def _create_textbox(self, mocker, width=TEST_TEXTBOX_WIDTH_MEDIUM, text=''):
-        """Create a test textbox drawn with the default FontManager font.
-
-        Args:
-            mocker: pytest-mock mocker fixture
-            width: Width of the textbox (affects wrapping)
-            text: Initial text content
-
-        Returns:
-            Configured MultiLineTextBox instance
-
-        """
-        textbox = MultiLineTextBox(
+    return stage.place(
+        MultiLineTextBox(
             x=TEST_TEXTBOX_X,
             y=TEST_TEXTBOX_Y,
             width=width,
             height=TEST_TEXTBOX_HEIGHT,
             name='TestTextBox',
+            groups=stage.groups,
         )
-        if text:
-            textbox.text = text
-        textbox.is_active = True
-        return textbox
+    )
 
-    def _simulate_key_press(self, mocker, textbox, key, unicode_char=''):
-        """Simulate a key press event.
 
-        Args:
-            mocker: pytest-mock mocker fixture
-            textbox: The textbox to send the event to
-            key: pygame key constant (e.g., pygame.K_RIGHT)
-            unicode_char: Unicode character for text input events
+def _press_key(mocker, stage, textbox, key, unicode_char=''):
+    """Press and let go of a key on the stage, and check the box's key-down handler had it."""
+    key_down = mocker.spy(textbox, 'on_key_down_event')
 
-        """
-        textbox.on_key_down_event(_key_down_event(key, unicode_char))
+    stage.press_key(key, unicode=unicode_char)
 
-    def _simulate_mouse_click(self, mocker, textbox, x_offset, y_offset):
-        """Simulate mouse click at offset from textbox origin.
+    assert key_down.call_count == 1
 
-        Args:
-            mocker: pytest-mock mocker fixture
-            textbox: The textbox to click on
-            x_offset: X offset from textbox left edge
-            y_offset: Y offset from textbox top edge
 
-        """
-        assert textbox.rect is not None
-        textbox.on_left_mouse_button_down_event(
-            _mouse_down_event((textbox.rect.x + x_offset, textbox.rect.y + y_offset))
-        )
+def _press_mouse(mocker, stage, textbox, x_offset, y_offset):
+    """Press the left button at an offset from the box's top-left, and check the box had it."""
+    pressed = mocker.spy(textbox, 'on_left_mouse_button_down_event')
+
+    stage.mouse_down((textbox.rect.x + x_offset, textbox.rect.y + y_offset))
+
+    assert pressed.call_count == 1
+
+
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
+class TestMultiLineTextBoxCursorBoundaries:
+    """Test MultiLineTextBox cursor behavior at boundaries."""
 
     # =========================================================================
     # Section 1: End-of-Line Cursor Positioning Tests
@@ -223,103 +185,78 @@ class TestMultiLineTextBoxCursorBoundaries:
     # Section 2: Keyboard Navigation Boundary Tests
     # =========================================================================
 
-    def test_right_arrow_at_end_of_line_moves_to_next_line(self, mocker):
+    @pytest.mark.draws_frames
+    def test_right_arrow_at_end_of_line_moves_to_next_line(self, mocker, stage):
         """Test right arrow at end of line moves cursor to start of next line."""
-        textbox = MultiLineTextBox(
-            x=TEST_TEXTBOX_X,
-            y=TEST_TEXTBOX_Y,
-            width=TEST_TEXTBOX_WIDTH_WIDE,
-            height=TEST_TEXTBOX_HEIGHT,
-            name='TestTextBox',
-        )
+        textbox = _staged_textbox(stage, width=TEST_TEXTBOX_WIDTH_WIDE)
         textbox.text = 'AB\nCD'
         textbox.is_active = True
 
         # Position at end of line 1 (position 2, before newline)
         textbox.cursor_pos = 2
-        self._simulate_key_press(mocker, textbox, pygame.K_RIGHT)
+        _press_key(mocker, stage, textbox, pygame.K_RIGHT)
 
         # Should now be at position 3 (the newline character position)
         assert textbox.cursor_pos == 3, (
             f'Right arrow should move to position 3, got {textbox.cursor_pos}'
         )
 
-    def test_left_arrow_at_start_of_line_moves_to_prev_line_end(self, mocker):
+    @pytest.mark.draws_frames
+    def test_left_arrow_at_start_of_line_moves_to_prev_line_end(self, mocker, stage):
         """Test left arrow at position 0 of line moves to end of previous line."""
-        textbox = MultiLineTextBox(
-            x=TEST_TEXTBOX_X,
-            y=TEST_TEXTBOX_Y,
-            width=TEST_TEXTBOX_WIDTH_WIDE,
-            height=TEST_TEXTBOX_HEIGHT,
-            name='TestTextBox',
-        )
+        textbox = _staged_textbox(stage, width=TEST_TEXTBOX_WIDTH_WIDE)
         textbox.text = 'AB\nCD'
         textbox.is_active = True
 
         # Position at start of line 2 (position 3, right after newline)
         textbox.cursor_pos = 3
-        self._simulate_key_press(mocker, textbox, pygame.K_LEFT)
+        _press_key(mocker, stage, textbox, pygame.K_LEFT)
 
         # Should now be at position 2 (end of "AB")
         assert textbox.cursor_pos == 2, (
             f'Left arrow should move to position 2, got {textbox.cursor_pos}'
         )
 
-    def test_right_arrow_at_absolute_end(self, mocker):
+    @pytest.mark.draws_frames
+    def test_right_arrow_at_absolute_end(self, mocker, stage):
         """Test right arrow at very end of text does not crash or move past end."""
-        textbox = MultiLineTextBox(
-            x=TEST_TEXTBOX_X,
-            y=TEST_TEXTBOX_Y,
-            width=TEST_TEXTBOX_WIDTH_WIDE,
-            height=TEST_TEXTBOX_HEIGHT,
-            name='TestTextBox',
-        )
+        textbox = _staged_textbox(stage, width=TEST_TEXTBOX_WIDTH_WIDE)
         textbox.text = TEST_SHORT_TEXT
         textbox.is_active = True
 
         # Position at absolute end
         textbox.cursor_pos = len(TEST_SHORT_TEXT)
-        self._simulate_key_press(mocker, textbox, pygame.K_RIGHT)
+        _press_key(mocker, stage, textbox, pygame.K_RIGHT)
 
         # Should still be at end, not beyond
         assert textbox.cursor_pos == len(TEST_SHORT_TEXT), (
             f'Cursor should stay at end, got {textbox.cursor_pos}'
         )
 
-    def test_left_arrow_at_absolute_start(self, mocker):
+    @pytest.mark.draws_frames
+    def test_left_arrow_at_absolute_start(self, mocker, stage):
         """Test left arrow at position 0 does not crash or go negative."""
-        textbox = MultiLineTextBox(
-            x=TEST_TEXTBOX_X,
-            y=TEST_TEXTBOX_Y,
-            width=TEST_TEXTBOX_WIDTH_WIDE,
-            height=TEST_TEXTBOX_HEIGHT,
-            name='TestTextBox',
-        )
+        textbox = _staged_textbox(stage, width=TEST_TEXTBOX_WIDTH_WIDE)
         textbox.text = TEST_SHORT_TEXT
         textbox.is_active = True
 
         # Position at start
         textbox.cursor_pos = 0
-        self._simulate_key_press(mocker, textbox, pygame.K_LEFT)
+        _press_key(mocker, stage, textbox, pygame.K_LEFT)
 
         # Should still be at 0, not negative
         assert textbox.cursor_pos == 0, f'Cursor should stay at 0, got {textbox.cursor_pos}'
 
-    def test_down_arrow_preserves_column_when_possible(self, mocker):
+    @pytest.mark.draws_frames
+    def test_down_arrow_preserves_column_when_possible(self, mocker, stage):
         """Test down arrow maintains column position when next line is long enough."""
-        textbox = MultiLineTextBox(
-            x=TEST_TEXTBOX_X,
-            y=TEST_TEXTBOX_Y,
-            width=TEST_TEXTBOX_WIDTH_WIDE,
-            height=TEST_TEXTBOX_HEIGHT,
-            name='TestTextBox',
-        )
+        textbox = _staged_textbox(stage, width=TEST_TEXTBOX_WIDTH_WIDE)
         textbox.text = 'ABCDEF\nGHIJKL'
         textbox.is_active = True
 
         # Position at column 3 on line 1
         textbox.cursor_pos = 3
-        self._simulate_key_press(mocker, textbox, pygame.K_DOWN)
+        _press_key(mocker, stage, textbox, pygame.K_DOWN)
 
         # Should be at column 3 on line 2 (position 10: 7 for line1+newline + 3)
         # "ABCDEF\n" = 7 chars, position 10 = 'J'
@@ -327,21 +264,16 @@ class TestMultiLineTextBoxCursorBoundaries:
             f'Down arrow should move to position 10, got {textbox.cursor_pos}'
         )
 
-    def test_up_arrow_preserves_column_when_possible(self, mocker):
+    @pytest.mark.draws_frames
+    def test_up_arrow_preserves_column_when_possible(self, mocker, stage):
         """Test up arrow maintains column position when previous line is long enough."""
-        textbox = MultiLineTextBox(
-            x=TEST_TEXTBOX_X,
-            y=TEST_TEXTBOX_Y,
-            width=TEST_TEXTBOX_WIDTH_WIDE,
-            height=TEST_TEXTBOX_HEIGHT,
-            name='TestTextBox',
-        )
+        textbox = _staged_textbox(stage, width=TEST_TEXTBOX_WIDTH_WIDE)
         textbox.text = 'ABCDEF\nGHIJKL'
         textbox.is_active = True
 
         # Position at column 3 on line 2 (position 10)
         textbox.cursor_pos = 10
-        self._simulate_key_press(mocker, textbox, pygame.K_UP)
+        _press_key(mocker, stage, textbox, pygame.K_UP)
 
         # Should be at column 3 on line 1 (position 3)
         assert textbox.cursor_pos == 3, (
@@ -352,54 +284,39 @@ class TestMultiLineTextBoxCursorBoundaries:
     # Section 3: Mouse Click Positioning Tests
     # =========================================================================
 
-    def test_mouse_click_at_exact_character_boundary(self, mocker):
+    @pytest.mark.draws_frames
+    def test_mouse_click_at_exact_character_boundary(self, mocker, stage):
         """Test mouse click exactly at character boundary positions cursor correctly."""
-        textbox = MultiLineTextBox(
-            x=TEST_TEXTBOX_X,
-            y=TEST_TEXTBOX_Y,
-            width=TEST_TEXTBOX_WIDTH_WIDE,
-            height=TEST_TEXTBOX_HEIGHT,
-            name='TestTextBox',
-        )
+        textbox = _staged_textbox(stage, width=TEST_TEXTBOX_WIDTH_WIDE)
         textbox.text = 'ABCD'
         textbox.is_active = True
 
         # Click at position (5 + padding, 5 + padding) - should be near start
-        self._simulate_mouse_click(mocker, textbox, TEST_PADDING, TEST_PADDING)
+        _press_mouse(mocker, stage, textbox, TEST_PADDING, TEST_PADDING)
 
         # Cursor should be at or near position 0
         assert textbox.cursor_pos >= 0, 'Cursor position should be non-negative'
         assert textbox.cursor_pos <= len('ABCD'), 'Cursor should not exceed text length'
 
-    def test_mouse_click_past_end_of_line(self, mocker):
+    @pytest.mark.draws_frames
+    def test_mouse_click_past_end_of_line(self, mocker, stage):
         """Test clicking past the last character positions cursor at end of line."""
-        textbox = MultiLineTextBox(
-            x=TEST_TEXTBOX_X,
-            y=TEST_TEXTBOX_Y,
-            width=TEST_TEXTBOX_WIDTH_WIDE,
-            height=TEST_TEXTBOX_HEIGHT,
-            name='TestTextBox',
-        )
+        textbox = _staged_textbox(stage, width=TEST_TEXTBOX_WIDTH_WIDE)
         textbox.text = 'Short'
         textbox.is_active = True
 
         # Click far to the right of the text (past all characters)
-        self._simulate_mouse_click(mocker, textbox, TEST_TEXTBOX_WIDTH_WIDE - 20, TEST_PADDING + 5)
+        _press_mouse(mocker, stage, textbox, TEST_TEXTBOX_WIDTH_WIDE - 20, TEST_PADDING + 5)
 
         # Cursor should be at position 5 (end of "Short")
         assert textbox.cursor_pos == 5, (
             f'Click past end should position cursor at 5, got {textbox.cursor_pos}'
         )
 
-    def test_mouse_click_on_wrapped_second_line(self, mocker):
+    @pytest.mark.draws_frames
+    def test_mouse_click_on_wrapped_second_line(self, mocker, stage):
         """Test mouse click on automatically wrapped line maps to correct position."""
-        textbox = MultiLineTextBox(
-            x=TEST_TEXTBOX_X,
-            y=TEST_TEXTBOX_Y,
-            width=TEST_TEXTBOX_WIDTH_NARROW,  # Force wrapping
-            height=TEST_TEXTBOX_HEIGHT,
-            name='TestTextBox',
-        )
+        textbox = _staged_textbox(stage, width=TEST_TEXTBOX_WIDTH_NARROW)
         textbox.text = TEST_LONG_TEXT
         textbox.is_active = True
 
@@ -407,7 +324,7 @@ class TestMultiLineTextBoxCursorBoundaries:
         line_height = textbox._get_line_height()
 
         # Click on the second line (y = padding + line_height + some offset)
-        self._simulate_mouse_click(mocker, textbox, 50, TEST_PADDING + line_height + 5)
+        _press_mouse(mocker, stage, textbox, 50, TEST_PADDING + line_height + 5)
 
         # The text really wraps, and the cursor lands on the second (wrapped) line
         wrapped_lines = textbox._text.split('\n')
@@ -418,15 +335,10 @@ class TestMultiLineTextBoxCursorBoundaries:
         line, _column = textbox._get_cursor_line_and_column_in_wrapped_text(textbox.cursor_pos)
         assert line == 1
 
-    def test_mouse_click_on_empty_line(self, mocker):
+    @pytest.mark.draws_frames
+    def test_mouse_click_on_empty_line(self, mocker, stage):
         """Test mouse click on empty line (just newline) positions cursor correctly."""
-        textbox = MultiLineTextBox(
-            x=TEST_TEXTBOX_X,
-            y=TEST_TEXTBOX_Y,
-            width=TEST_TEXTBOX_WIDTH_WIDE,
-            height=TEST_TEXTBOX_HEIGHT,
-            name='TestTextBox',
-        )
+        textbox = _staged_textbox(stage, width=TEST_TEXTBOX_WIDTH_WIDE)
         textbox.text = 'Line 1\n\nLine 3'  # Empty line in middle
         textbox.is_active = True
 
@@ -434,7 +346,7 @@ class TestMultiLineTextBoxCursorBoundaries:
         line_height = textbox._get_line_height()
 
         # Click on the empty second line
-        self._simulate_mouse_click(mocker, textbox, 50, TEST_PADDING + line_height + 5)
+        _press_mouse(mocker, stage, textbox, 50, TEST_PADDING + line_height + 5)
 
         # Cursor should be at position 7 (right after first newline)
         assert textbox.cursor_pos == 7, (
@@ -560,57 +472,6 @@ class TestMultiLineTextBoxCursorBoundaries:
 class TestMultiLineTextBoxCursorEditing:
     """Test MultiLineTextBox editing and selection at cursor boundaries."""
 
-    def _create_textbox(self, mocker, width=TEST_TEXTBOX_WIDTH_MEDIUM, text=''):
-        """Create a test textbox drawn with the default FontManager font.
-
-        Args:
-            mocker: pytest-mock mocker fixture
-            width: Width of the textbox (affects wrapping)
-            text: Initial text content
-
-        Returns:
-            Configured MultiLineTextBox instance
-
-        """
-        textbox = MultiLineTextBox(
-            x=TEST_TEXTBOX_X,
-            y=TEST_TEXTBOX_Y,
-            width=width,
-            height=TEST_TEXTBOX_HEIGHT,
-            name='TestTextBox',
-        )
-        if text:
-            textbox.text = text
-        textbox.is_active = True
-        return textbox
-
-    def _simulate_key_press(self, mocker, textbox, key, unicode_char=''):
-        """Simulate a key press event.
-
-        Args:
-            mocker: pytest-mock mocker fixture
-            textbox: The textbox to send the event to
-            key: pygame key constant (e.g., pygame.K_RIGHT)
-            unicode_char: Unicode character for text input events
-
-        """
-        textbox.on_key_down_event(_key_down_event(key, unicode_char))
-
-    def _simulate_mouse_click(self, mocker, textbox, x_offset, y_offset):
-        """Simulate mouse click at offset from textbox origin.
-
-        Args:
-            mocker: pytest-mock mocker fixture
-            textbox: The textbox to click on
-            x_offset: X offset from textbox left edge
-            y_offset: Y offset from textbox top edge
-
-        """
-        assert textbox.rect is not None
-        textbox.on_left_mouse_button_down_event(
-            _mouse_down_event((textbox.rect.x + x_offset, textbox.rect.y + y_offset))
-        )
-
     # =========================================================================
     # Section 5b: Wrapped Line with Explicit Newline
     # =========================================================================
@@ -638,21 +499,16 @@ class TestMultiLineTextBoxCursorEditing:
     # Section 6: Backspace/Delete at Boundaries Tests
     # =========================================================================
 
-    def test_backspace_at_end_of_line(self, mocker):
+    @pytest.mark.draws_frames
+    def test_backspace_at_end_of_line(self, mocker, stage):
         """Test backspace at end of line deletes correct character."""
-        textbox = MultiLineTextBox(
-            x=TEST_TEXTBOX_X,
-            y=TEST_TEXTBOX_Y,
-            width=TEST_TEXTBOX_WIDTH_WIDE,
-            height=TEST_TEXTBOX_HEIGHT,
-            name='TestTextBox',
-        )
+        textbox = _staged_textbox(stage, width=TEST_TEXTBOX_WIDTH_WIDE)
         textbox.text = 'Hello'
         textbox.is_active = True
 
         # Position cursor at end
         textbox.cursor_pos = 5
-        self._simulate_key_press(mocker, textbox, pygame.K_BACKSPACE)
+        _press_key(mocker, stage, textbox, pygame.K_BACKSPACE)
 
         # Should delete 'o', leaving "Hell"
         assert textbox._original_text == 'Hell', (
@@ -660,21 +516,16 @@ class TestMultiLineTextBoxCursorEditing:
         )
         assert textbox.cursor_pos == 4, f'Cursor should be at 4, got {textbox.cursor_pos}'
 
-    def test_backspace_at_start_of_line_joins_lines(self, mocker):
+    @pytest.mark.draws_frames
+    def test_backspace_at_start_of_line_joins_lines(self, mocker, stage):
         """Test backspace at start of line joins with previous line."""
-        textbox = MultiLineTextBox(
-            x=TEST_TEXTBOX_X,
-            y=TEST_TEXTBOX_Y,
-            width=TEST_TEXTBOX_WIDTH_WIDE,
-            height=TEST_TEXTBOX_HEIGHT,
-            name='TestTextBox',
-        )
+        textbox = _staged_textbox(stage, width=TEST_TEXTBOX_WIDTH_WIDE)
         textbox.text = 'AB\nCD'
         textbox.is_active = True
 
         # Position cursor at start of line 2 (position 3)
         textbox.cursor_pos = 3
-        self._simulate_key_press(mocker, textbox, pygame.K_BACKSPACE)
+        _press_key(mocker, stage, textbox, pygame.K_BACKSPACE)
 
         # Should delete newline, resulting in "ABCD"
         assert textbox._original_text == 'ABCD', (
@@ -682,21 +533,16 @@ class TestMultiLineTextBoxCursorEditing:
         )
         assert textbox.cursor_pos == 2, f'Cursor should be at 2, got {textbox.cursor_pos}'
 
-    def test_delete_at_end_of_line_joins_lines(self, mocker):
+    @pytest.mark.draws_frames
+    def test_delete_at_end_of_line_joins_lines(self, mocker, stage):
         """Test delete at end of line joins with next line."""
-        textbox = MultiLineTextBox(
-            x=TEST_TEXTBOX_X,
-            y=TEST_TEXTBOX_Y,
-            width=TEST_TEXTBOX_WIDTH_WIDE,
-            height=TEST_TEXTBOX_HEIGHT,
-            name='TestTextBox',
-        )
+        textbox = _staged_textbox(stage, width=TEST_TEXTBOX_WIDTH_WIDE)
         textbox.text = 'AB\nCD'
         textbox.is_active = True
 
         # Position cursor at end of line 1 (position 2, before newline)
         textbox.cursor_pos = 2
-        self._simulate_key_press(mocker, textbox, pygame.K_DELETE)
+        _press_key(mocker, stage, textbox, pygame.K_DELETE)
 
         # Should delete newline, resulting in "ABCD"
         assert textbox._original_text == 'ABCD', (
@@ -704,21 +550,16 @@ class TestMultiLineTextBoxCursorEditing:
         )
         assert textbox.cursor_pos == 2, f'Cursor should remain at 2, got {textbox.cursor_pos}'
 
-    def test_delete_at_very_end_of_text(self, mocker):
+    @pytest.mark.draws_frames
+    def test_delete_at_very_end_of_text(self, mocker, stage):
         """Test delete at absolute end does nothing and doesn't crash."""
-        textbox = MultiLineTextBox(
-            x=TEST_TEXTBOX_X,
-            y=TEST_TEXTBOX_Y,
-            width=TEST_TEXTBOX_WIDTH_WIDE,
-            height=TEST_TEXTBOX_HEIGHT,
-            name='TestTextBox',
-        )
+        textbox = _staged_textbox(stage, width=TEST_TEXTBOX_WIDTH_WIDE)
         textbox.text = 'Test'
         textbox.is_active = True
 
         # Position cursor at very end
         textbox.cursor_pos = 4
-        self._simulate_key_press(mocker, textbox, pygame.K_DELETE)
+        _press_key(mocker, stage, textbox, pygame.K_DELETE)
 
         # Text should be unchanged
         assert textbox._original_text == 'Test', (
@@ -730,15 +571,10 @@ class TestMultiLineTextBoxCursorEditing:
     # Section 7: Text Insertion at Boundaries Tests
     # =========================================================================
 
-    def test_insert_at_end_of_line(self, mocker):
+    @pytest.mark.draws_frames
+    def test_insert_at_end_of_line(self, mocker, stage):
         """Test inserting character at end of line works correctly."""
-        textbox = MultiLineTextBox(
-            x=TEST_TEXTBOX_X,
-            y=TEST_TEXTBOX_Y,
-            width=TEST_TEXTBOX_WIDTH_WIDE,
-            height=TEST_TEXTBOX_HEIGHT,
-            name='TestTextBox',
-        )
+        textbox = _staged_textbox(stage, width=TEST_TEXTBOX_WIDTH_WIDE)
         textbox.text = 'AB\nCD'
         textbox.is_active = True
 
@@ -746,7 +582,7 @@ class TestMultiLineTextBoxCursorEditing:
         textbox.cursor_pos = 2
 
         # Simulate text input via key event with unicode
-        self._simulate_key_press(mocker, textbox, 0, 'X')
+        _press_key(mocker, stage, textbox, 0, 'X')
 
         # Should result in "ABX\nCD"
         assert textbox._original_text == 'ABX\nCD', (
@@ -754,15 +590,10 @@ class TestMultiLineTextBoxCursorEditing:
         )
         assert textbox.cursor_pos == 3, f'Cursor should be at 3, got {textbox.cursor_pos}'
 
-    def test_insert_at_very_end_of_text(self, mocker):
+    @pytest.mark.draws_frames
+    def test_insert_at_very_end_of_text(self, mocker, stage):
         """Test inserting at absolute end of text appends correctly."""
-        textbox = MultiLineTextBox(
-            x=TEST_TEXTBOX_X,
-            y=TEST_TEXTBOX_Y,
-            width=TEST_TEXTBOX_WIDTH_WIDE,
-            height=TEST_TEXTBOX_HEIGHT,
-            name='TestTextBox',
-        )
+        textbox = _staged_textbox(stage, width=TEST_TEXTBOX_WIDTH_WIDE)
         textbox.text = 'Test'
         textbox.is_active = True
 
@@ -770,7 +601,7 @@ class TestMultiLineTextBoxCursorEditing:
         textbox.cursor_pos = 4
 
         # Simulate text input via key event with unicode
-        self._simulate_key_press(mocker, textbox, 0, '!')
+        _press_key(mocker, stage, textbox, 0, '!')
 
         # Should result in "Test!"
         assert textbox._original_text == 'Test!', (
@@ -778,21 +609,16 @@ class TestMultiLineTextBoxCursorEditing:
         )
         assert textbox.cursor_pos == 5, f'Cursor should be at 5, got {textbox.cursor_pos}'
 
-    def test_insert_newline_in_middle_of_line(self, mocker):
+    @pytest.mark.draws_frames
+    def test_insert_newline_in_middle_of_line(self, mocker, stage):
         """Test inserting newline splits line correctly."""
-        textbox = MultiLineTextBox(
-            x=TEST_TEXTBOX_X,
-            y=TEST_TEXTBOX_Y,
-            width=TEST_TEXTBOX_WIDTH_WIDE,
-            height=TEST_TEXTBOX_HEIGHT,
-            name='TestTextBox',
-        )
+        textbox = _staged_textbox(stage, width=TEST_TEXTBOX_WIDTH_WIDE)
         textbox.text = 'ABCD'
         textbox.is_active = True
 
         # Position cursor in middle
         textbox.cursor_pos = 2
-        self._simulate_key_press(mocker, textbox, pygame.K_RETURN)
+        _press_key(mocker, stage, textbox, pygame.K_RETURN)
 
         # Should result in "AB\nCD"
         assert textbox._original_text == 'AB\nCD', (
@@ -804,15 +630,10 @@ class TestMultiLineTextBoxCursorEditing:
     # Section 8: Selection at Boundaries Tests
     # =========================================================================
 
-    def test_selection_to_end_of_line(self, mocker):
+    @pytest.mark.draws_frames
+    def test_selection_to_end_of_line(self, mocker, stage):
         """Test shift+right selects to end of line correctly."""
-        textbox = MultiLineTextBox(
-            x=TEST_TEXTBOX_X,
-            y=TEST_TEXTBOX_Y,
-            width=TEST_TEXTBOX_WIDTH_WIDE,
-            height=TEST_TEXTBOX_HEIGHT,
-            name='TestTextBox',
-        )
+        textbox = _staged_textbox(stage, width=TEST_TEXTBOX_WIDTH_WIDE)
         textbox.text = 'Hello'
         textbox.is_active = True
 
@@ -823,9 +644,11 @@ class TestMultiLineTextBoxCursorEditing:
 
         # Simulate Shift+Right to select "llo"
         # Shift is held in this frame's polled input
-        _install_frame_modifiers(pygame.KMOD_SHIFT)
+        hold_modifiers(mocker, modifiers=pygame.KMOD_SHIFT)
+        key_down = mocker.spy(textbox, 'on_key_down_event')
         for _ in range(3):
-            textbox.on_key_down_event(_key_down_event(pygame.K_RIGHT, ''))
+            stage.press_key(pygame.K_RIGHT, unicode='')
+        assert key_down.call_count == 3
 
         # Selection should be from 2 to 5
         assert textbox.selection_start == 2, (
@@ -834,15 +657,10 @@ class TestMultiLineTextBoxCursorEditing:
         assert textbox.selection_end == 5, f'Selection end should be 5, got {textbox.selection_end}'
         assert textbox.cursor_pos == 5, f'Cursor should be at 5, got {textbox.cursor_pos}'
 
-    def test_selection_from_end_of_line_backwards(self, mocker):
+    @pytest.mark.draws_frames
+    def test_selection_from_end_of_line_backwards(self, mocker, stage):
         """Test selection starting at end going backwards."""
-        textbox = MultiLineTextBox(
-            x=TEST_TEXTBOX_X,
-            y=TEST_TEXTBOX_Y,
-            width=TEST_TEXTBOX_WIDTH_WIDE,
-            height=TEST_TEXTBOX_HEIGHT,
-            name='TestTextBox',
-        )
+        textbox = _staged_textbox(stage, width=TEST_TEXTBOX_WIDTH_WIDE)
         textbox.text = 'Hello'
         textbox.is_active = True
 
@@ -853,9 +671,11 @@ class TestMultiLineTextBoxCursorEditing:
 
         # Simulate Shift+Left to select backwards
         # Shift is held in this frame's polled input
-        _install_frame_modifiers(pygame.KMOD_SHIFT)
+        hold_modifiers(mocker, modifiers=pygame.KMOD_SHIFT)
+        key_down = mocker.spy(textbox, 'on_key_down_event')
         for _ in range(3):
-            textbox.on_key_down_event(_key_down_event(pygame.K_LEFT, ''))
+            stage.press_key(pygame.K_LEFT, unicode='')
+        assert key_down.call_count == 3
 
         # Selection should span from 5 to 2
         assert textbox.selection_start == 5, (
@@ -864,15 +684,10 @@ class TestMultiLineTextBoxCursorEditing:
         assert textbox.selection_end == 2, f'Selection end should be 2, got {textbox.selection_end}'
         assert textbox.cursor_pos == 2, f'Cursor should be at 2, got {textbox.cursor_pos}'
 
-    def test_selection_across_wrapped_line_boundary(self, mocker):
+    @pytest.mark.draws_frames
+    def test_selection_across_wrapped_line_boundary(self, mocker, stage):
         """Test selection spanning auto-wrapped line boundary."""
-        textbox = MultiLineTextBox(
-            x=TEST_TEXTBOX_X,
-            y=TEST_TEXTBOX_Y,
-            width=TEST_TEXTBOX_WIDTH_NARROW,  # Force wrapping
-            height=TEST_TEXTBOX_HEIGHT,
-            name='TestTextBox',
-        )
+        textbox = _staged_textbox(stage, width=TEST_TEXTBOX_WIDTH_NARROW)
         textbox.text = TEST_LONG_TEXT
         textbox.is_active = True
 
@@ -883,9 +698,11 @@ class TestMultiLineTextBoxCursorEditing:
 
         # Simulate Shift+Right to select across potential wrap boundary
         # Shift is held in this frame's polled input
-        _install_frame_modifiers(pygame.KMOD_SHIFT)
+        hold_modifiers(mocker, modifiers=pygame.KMOD_SHIFT)
+        key_down = mocker.spy(textbox, 'on_key_down_event')
         for _ in range(20):  # Select 20 characters
-            textbox.on_key_down_event(_key_down_event(pygame.K_RIGHT, ''))
+            stage.press_key(pygame.K_RIGHT, unicode='')
+        assert key_down.call_count == 20
 
         # Selection should span from 10 to 30
         assert textbox.selection_start == 10, (
@@ -900,15 +717,10 @@ class TestMultiLineTextBoxCursorEditing:
 class TestMultiLineTextBoxWithThePygameFontSystem:
     """The same cursor rules with FontManager's pygame.font font (it has get_linesize/size)."""
 
-    def test_wrapping_and_clicks_use_the_pygame_font_metrics(self, mocker):
+    @pytest.mark.draws_frames
+    def test_wrapping_and_clicks_use_the_pygame_font_metrics(self, mocker, stage):
         mocker.patch.dict(FontManager.OPTIONS, {'font_system': 'pygame'})
-        textbox = MultiLineTextBox(
-            x=TEST_TEXTBOX_X,
-            y=TEST_TEXTBOX_Y,
-            width=TEST_TEXTBOX_WIDTH_NARROW,
-            height=TEST_TEXTBOX_HEIGHT,
-            name='TestTextBox',
-        )
+        textbox = _staged_textbox(stage, width=TEST_TEXTBOX_WIDTH_NARROW)
         assert isinstance(textbox.font, pygame.font.Font)
         textbox.text = TEST_LONG_TEXT
         textbox.is_active = True
@@ -922,9 +734,7 @@ class TestMultiLineTextBoxWithThePygameFontSystem:
         )
 
         # A click at the left edge of the second line puts the cursor at that line's start
-        textbox.on_left_mouse_button_down_event(
-            _mouse_down_event((textbox.rect.x + 1, textbox.rect.y + TEST_PADDING + line_height + 2))
-        )
+        _press_mouse(mocker, stage, textbox, 1, TEST_PADDING + line_height + 2)
         line, column = textbox._get_cursor_line_and_column_in_wrapped_text(textbox.cursor_pos)
         assert (line, column) == (1, 0)
         assert textbox.cursor_pos == len(wrapped_lines[0]) + 1
