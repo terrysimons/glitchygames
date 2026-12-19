@@ -42,18 +42,27 @@ Where the rule stops:
   imports, aliases and ``getattr`` chains with a constant name. The poster scan cannot find one
   reached only at run time: ``vars(pygame.event)['post']``, ``pygame.event.__dict__['post']``,
   ``importlib.import_module('pygame.event').post``, or ``getattr`` with a computed name.
-- The handler scan also follows ``getattr(scene, name)`` with a computed name (2026-12-18):
-  ``ComputedNames`` reads the name from what the source writes (a loop over a literal, a module
-  constant or one imported from a repository module, a dict, a parametrize value, a class
-  attribute, a record's field set by keyword, an f-string or ``+``, a helper's argument), and a
-  name it cannot read counts when the fetched attribute is called, at once or through a name its
-  function calls, on anything but a module. It still misses a handler reached by
-  ``vars(scene)[name]``, ``type(scene).__dict__[name]``, ``operator.methodcaller(name)``,
-  ``functools.partial``, an unread name fetched and handed on (``callbacks.append(getattr(scene,
-  name))``) or kept in an attribute, a list or a name called in another function, and a name
-  whose value comes from a fixture or a run-time list (``dir()``, ``__abstractmethods__``) when
-  the fetch is not called. Static scans' limit, accepted (2026-12-17): the scans guard against
-  the usual forms, not a boundary.
+- The handler scan also follows a fetch by a computed name (2026-12-18): ``getattr(scene,
+  name)``, ``builtins.getattr``, a name bound to getattr (``fetch = getattr``) and
+  ``scene.__getattribute__(name)``. ``ComputedNames`` reads the name from what the source writes
+  (a loop over a literal, ``zip`` or ``enumerate``, a module constant or one imported by an
+  absolute import from a repository module, a dict, a parametrize value, a class attribute, the
+  field of a record built with that keyword when the owner traces to it, an f-string or ``+``, a
+  helper's argument). A name it cannot read counts when the fetched attribute is called (at
+  once, through ``.__call__``, or kept in a name, plainly, annotated or by ``:=``, that its
+  function calls), unless the owner is a module: a chain of attributes from a name a plain
+  ``import`` binds (``signal``, ``pytest.mark``) or what ``importlib.import_module(...)`` returns.
+  A call on a module (``factories.make_scene()``) may make a scene, so its result counts. A
+  mock's record (``getattr(mock, name).assert_called()``) is no call, by a constant name or a
+  computed one. It still misses a handler reached by ``vars(scene)[name]``,
+  ``type(scene).__dict__[name]``, ``operator.methodcaller(name)``, ``operator.attrgetter(name)``,
+  ``functools.partial``, a getattr reached any other way (``fetch = builtins.getattr``,
+  ``getattr(builtins, 'getattr')``), an unread name fetched and handed on
+  (``callbacks.append(getattr(scene, name))``) or kept in an attribute, a list, or a name called
+  in another function or through its ``.__call__``, and, when the fetch is not called, a name
+  from a relative import, a member package, a fixture or a run-time list (``dir()``,
+  ``__abstractmethods__``). Static scans' limit, accepted
+  (2026-12-17): the scans guard against the usual forms, not a boundary.
 """
 
 from __future__ import annotations
@@ -1050,23 +1059,33 @@ ALLOWED_HANDLER_CALLS_BY_FILE: dict[str, tuple[int, str]] = {
 HANDLER_CALLING_ATTRIBUTES = frozenset({'__call__', '__func__', '__get__'})
 
 
-def handler_calls(*, source: str) -> list[tuple[str, int]]:
+def handler_calls(
+    *, source: str, imported: dict[Path, ComputedNames] | None = None
+) -> list[tuple[str, int]]:
     """Return each use of an input handler in source, with the function or class it is in.
 
     A use is the handler's attribute read anywhere but as a definition: a call
     (``scene.on_key_down_event(event)``), a bound method kept or handed on (``press =
-    scene.on_key_down_event``), or ``getattr(scene, 'on_key_down_event')``. A ``getattr`` whose
-    name is computed counts as well when ``ComputedNames`` shows the name may be a handler's, and
-    when it cannot tell but the fetched attribute is called on what may be a sprite or scene: at
-    once (``getattr(scene, name)(event)``) or kept in a name its function calls, the owner's
-    name chain starting at no imported module.
+    scene.on_key_down_event``), or a fetch by its name (``getattr(scene, 'on_key_down_event')``,
+    ``builtins.getattr``, a name bound to getattr, ``scene.__getattribute__(...)``). A fetch by
+    a computed name counts as well when ``ComputedNames`` shows the name may be a handler's, and
+    when it cannot tell but the fetched attribute is called (at once, through ``.__call__``, or
+    kept in a name its function calls) on an owner that is not a module (``ComputedNames.
+    fetches_a_handler`` says which owners are). A mock's record of either is not a use.
+
+    Args:
+        source: The module's source.
+        imported: The repository modules already read, shared across one scan; None to read
+            them for this module alone.
 
     Returns:
         (where: ``Class.function`` or ``function``, or ``<module>``, line), in line order.
 
     """
     tree = ast.parse(source)
-    computed_names = ComputedNames(tree=tree)
+    # Every fetch the scan reads (getattr, a name bound to it, __getattribute__) spells getattr:
+    # a module that never does needs no index
+    computed_names = ComputedNames(tree=tree, imported=imported) if 'getattr' in source else None
     uses: list[tuple[str, int]] = []
 
     def visit(node: ast.AST, where: list[str]) -> None:
@@ -1080,21 +1099,27 @@ def handler_calls(*, source: str) -> list[tuple[str, int]]:
                 and not isinstance(child.ctx, ast.Store)
                 and not _only_looks_at_the_handler(parent=node)
             )
+            fetched = (
+                computed_names.fetch_parts(call=child)
+                if computed_names is not None and isinstance(child, ast.Call)
+                else None
+            )
             is_fetched = (
-                isinstance(child, ast.Call)
-                and isinstance(child.func, ast.Name)
-                and child.func.id == 'getattr'
-                and len(child.args) > 1
-                and isinstance(child.args[1], ast.Constant)
-                and isinstance(child.args[1].value, str)
-                and INPUT_HANDLER.fullmatch(child.args[1].value)
+                fetched is not None
+                and isinstance(fetched[1], ast.Constant)
+                and isinstance(fetched[1].value, str)
+                and INPUT_HANDLER.fullmatch(fetched[1].value) is not None
+                and not _only_looks_at_the_handler(parent=node)
             )
             is_fetched_by_a_computed_name = (
-                isinstance(child, ast.Call)
+                computed_names is not None
+                and isinstance(child, ast.Call)
                 and computed_names.fetches_a_handler(call=child, parent=node)
                 and not _only_looks_at_the_handler(parent=node)
             )
-            if is_read or is_fetched or is_fetched_by_a_computed_name:
+            if isinstance(child, ast.Attribute | ast.Call) and (
+                is_read or is_fetched or is_fetched_by_a_computed_name
+            ):
                 uses.append(('.'.join(where) or '<module>', child.lineno))
             visit(child, where)
 
@@ -1135,7 +1160,7 @@ UNKNOWN = UnknownValue.UNKNOWN
 class StringShape(BaseModel):
     """A string built from parts the scan cannot all read: its known start and end."""
 
-    model_config = ConfigDict(frozen=True, extra='forbid')
+    model_config = ConfigDict(frozen=True, extra='forbid', strict=True)
 
     prefix: str
     suffix: str
@@ -1144,7 +1169,7 @@ class StringShape(BaseModel):
 class SequenceValue(BaseModel):
     """A tuple, list or set written in the source: each item's possible values, in order."""
 
-    model_config = ConfigDict(frozen=True, extra='forbid')
+    model_config = ConfigDict(frozen=True, extra='forbid', strict=True)
 
     items: tuple[tuple[object, ...], ...]
 
@@ -1152,10 +1177,22 @@ class SequenceValue(BaseModel):
 class MappingValue(BaseModel):
     """A dict written in the source: its keys' and its values' possible values."""
 
-    model_config = ConfigDict(frozen=True, extra='forbid')
+    model_config = ConfigDict(frozen=True, extra='forbid', strict=True)
 
     keys: tuple[object, ...]
     values: tuple[object, ...]
+
+
+class RecordValue(BaseModel):
+    """What a call with keyword arguments built (``Run(press='on_key_down_event')``).
+
+    Only the call is kept: a field read from it (``run.press``) reads that call's keyword of the
+    field's name, when asked.
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid', strict=True)
+
+    call_identity: int
 
 
 # How deep one name may lead to another before the scan stops following (a cycle, or a long chain)
@@ -1179,73 +1216,176 @@ class ComputedNames:
     NAME``, ``Class.NAME``); assignments in the function and the ones around it;
     ``pytest.mark.parametrize`` values on the function or its classes (``pytest.param`` too);
     f-strings and ``+`` (spelled out when every part is known, else kept as their known start and
-    end); and a helper's parameter, through every call of it in the module (and its default).
+    end); ``zip`` and ``enumerate``; a record's field (``run.press``) when the owner traces to a
+    call built with that keyword (``Run(press=...)``); a helper's parameter, through every call
+    of it in the module (and its default, a staticmethod's and a call through the class handled);
+    and constants imported by an absolute import from a module of the repository, read from its
+    source.
 
-    Anything else (a fixture's value, another module's constant, an attribute set at run time,
-    ``str.format``) is unknown.
+    Anything else (a fixture's value, a relative import or a member package's constant, an
+    attribute set at run time, a field of an owner that traces to no record, ``str.format``) is
+    unknown.
     """
 
-    def __init__(self, *, tree: ast.Module) -> None:
-        """Index the module: each node's parent, and the names its plain imports bind."""
+    def __init__(
+        self, *, tree: ast.Module, imported: dict[Path, ComputedNames] | None = None
+    ) -> None:
+        """Index the module: each node's parent, the names its imports bind, getattr's aliases.
+
+        Args:
+            tree: The parsed module.
+            imported: The repository modules already read, by file, shared between the modules
+                one scan reads; None for a scan of its own.
+
+        """
         self.tree = tree
-        self.parents = {
-            child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)
-        }
-        self.imported_modules = {
-            alias.asname or alias.name.split('.')[0]
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Import)
-            for alias in node.names
-        }
+        self.parents: dict[ast.AST, ast.AST] = {}
+        # The names plain imports bind, and those of builtins in particular
+        self.imported_modules: set[str] = set()
+        self.builtins_modules: set[str] = set()
+        # getattr, and the names bound to it: ``fetch = getattr``, ``from builtins import
+        # getattr as fetch``
+        self.getattr_names = {'getattr'}
+        # importlib.import_module, as the module names it: its result is a module
+        self.module_importers: set[str] = set()
+        # Each call with keyword arguments, a record whose fields may be read
+        self.records: dict[int, ast.Call] = {}
+        # One walk of the tree indexes all of it: the scan builds one of these per file
+        for node in ast.walk(tree):
+            for child in ast.iter_child_nodes(node):
+                self.parents[child] = node
+            self._index(node)
         self.following: set[tuple[int, str]] = set()
-        self.imported: dict[Path, ComputedNames] = {}
+        self.imported: dict[Path, ComputedNames] = {} if imported is None else imported
+
+    def _index(self, node: ast.AST) -> None:
+        """Note what one node binds or builds that the reading needs: imports, aliases, records."""
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                bound = alias.asname or alias.name.split('.')[0]
+                self.imported_modules.add(bound)
+                if alias.name == 'builtins':
+                    self.builtins_modules.add(bound)
+                if alias.name == 'importlib':
+                    self.module_importers.add(f'{bound}.import_module')
+        elif isinstance(node, ast.ImportFrom) and node.module in {'builtins', 'importlib'}:
+            wanted = 'getattr' if node.module == 'builtins' else 'import_module'
+            names = self.getattr_names if node.module == 'builtins' else self.module_importers
+            names.update(alias.asname or alias.name for alias in node.names if alias.name == wanted)
+        elif (
+            isinstance(node, ast.Assign)
+            and isinstance(node.value, ast.Name)
+            and node.value.id == 'getattr'
+        ):
+            self.getattr_names.update(
+                target.id for target in node.targets if isinstance(target, ast.Name)
+            )
+        elif isinstance(node, ast.Call) and node.keywords:
+            self.records[id(node)] = node
+
+    def fetch_parts(self, *, call: ast.Call) -> tuple[ast.expr, ast.expr] | None:
+        """Return the owner and the name a call fetches an attribute by, if it fetches one.
+
+        ``getattr(owner, name)`` (``builtins.getattr`` and a name bound to getattr too) and
+        ``owner.__getattribute__(name)``.
+
+        Returns:
+            (owner, name), or None for any other call.
+
+        """
+        function = call.func
+        is_getattr = (isinstance(function, ast.Name) and function.id in self.getattr_names) or (
+            isinstance(function, ast.Attribute)
+            and function.attr == 'getattr'
+            and _dotted_name(function.value) in self.builtins_modules
+        )
+        if is_getattr and len(call.args) > 1:
+            return call.args[0], call.args[1]
+        if (
+            isinstance(function, ast.Attribute)
+            and function.attr == '__getattribute__'
+            and len(call.args) == 1
+        ):
+            return function.value, call.args[0]
+        return None
 
     def fetches_a_handler(self, *, call: ast.Call, parent: ast.AST) -> bool:
         """Say whether a call is ``getattr`` with a computed name that may fetch an input handler.
 
         Returns:
             True when a name it may be is a handler's, or when no name can be read and the
-            attribute fetched is called (at once, or kept in a name its function calls) on what
-            may be a sprite or scene: an owner whose name chain starts at no imported module.
+            attribute fetched is called (at once, through ``.__call__``, or kept in a name its
+            function calls) on an owner that is not a module (``_is_a_module``).
 
         """
-        if not (
-            isinstance(call.func, ast.Name)
-            and call.func.id == 'getattr'
-            and len(call.args) > 1
-            and not isinstance(call.args[1], ast.Constant)
-        ):
+        fetched = self.fetch_parts(call=call)
+        if fetched is None or isinstance(fetched[1], ast.Constant):
             return False
-        names = self.values(node=call.args[1], depth=0)
+        owner, name = fetched
+        names = self.values(node=name, depth=0)
         if any(_may_be_an_input_handler(name) for name in names):
             return True
         if all(isinstance(name, str) or _is_a_known_shape(name) for name in names):
             return False
-        owner = call.args[0]
-        # The name the owner's chain starts at, through attributes and calls: for pytest.mark
-        # it is pytest, for a module importlib imports it is importlib
-        while isinstance(owner, ast.Attribute | ast.Call):
-            owner = owner.value if isinstance(owner, ast.Attribute) else owner.func
-        called_at_once = isinstance(parent, ast.Call) and parent.func is call
-        on_a_module = isinstance(owner, ast.Name) and owner.id in self.imported_modules
-        return (called_at_once or self._kept_and_called(parent=parent)) and not on_a_module
+        called = self._called_at_once(call=call, parent=parent) or self._kept_and_called(
+            parent=parent
+        )
+        return called and not self._is_a_module(owner=owner)
+
+    def _called_at_once(self, *, call: ast.Call, parent: ast.AST) -> bool:
+        """Say whether a fetched attribute is called where it is fetched.
+
+        ``getattr(scene, name)(event)``, and ``getattr(scene, name).__call__(event)``.
+
+        Returns:
+            True for either call.
+
+        """
+        if isinstance(parent, ast.Call) and parent.func is call:
+            return True
+        grandparent = self.parents.get(parent)
+        return (
+            isinstance(parent, ast.Attribute)
+            and parent.attr == '__call__'
+            and isinstance(grandparent, ast.Call)
+            and grandparent.func is parent
+        )
+
+    def _is_a_module(self, *, owner: ast.expr) -> bool:
+        """Say whether an owner is a module: a chain of attributes from an imported module.
+
+        ``signal``, ``pytest.mark`` and ``importlib.import_module(...)`` are; a call on a module
+        (``factories.make_scene()``) hands back what may be a scene, so it is not.
+
+        Returns:
+            True for a module, or an attribute of one.
+
+        """
+        while isinstance(owner, ast.Attribute):
+            owner = owner.value
+        if isinstance(owner, ast.Call):
+            return _dotted_name(owner.func) in self.module_importers
+        return isinstance(owner, ast.Name) and owner.id in self.imported_modules
 
     def _kept_and_called(self, *, parent: ast.AST) -> bool:
         """Say whether a fetched attribute is kept in a name its function (or module) calls.
 
-        ``handler = getattr(sprite, name)`` followed by ``handler(event)`` in the same function.
+        ``handler = getattr(sprite, name)`` (annotated, or ``(handler := getattr(...))``)
+        followed by ``handler(event)`` in the same function.
 
         Returns:
             True for an assignment to one name that is called in the same scope.
 
         """
-        if not (
-            isinstance(parent, ast.Assign)
-            and len(parent.targets) == 1
-            and isinstance(parent.targets[0], ast.Name)
-        ):
+        if isinstance(parent, ast.Assign) and len(parent.targets) == 1:
+            target: ast.expr = parent.targets[0]
+        elif isinstance(parent, ast.AnnAssign | ast.NamedExpr):
+            target = parent.target
+        else:
             return False
-        kept_as = parent.targets[0].id
+        if not isinstance(target, ast.Name):
+            return False
+        kept_as = target.id
         scope = next(
             (
                 scope
@@ -1373,13 +1513,7 @@ class ComputedNames:
         """
         function = call.func
         if isinstance(function, ast.Attribute) and function.attr == 'param':
-            if len(call.args) == 1:
-                return self.values(node=call.args[0], depth=depth)
-            return (
-                SequenceValue(
-                    items=tuple(self.values(node=argument, depth=depth) for argument in call.args)
-                ),
-            )
+            return self._parametrize_case_values(call=call, depth=depth)
         if isinstance(function, ast.Attribute) and not call.args:
             views = {'items': _items_of, 'keys': _keys_of, 'values': _values_of}
             view = views.get(function.attr)
@@ -1393,7 +1527,49 @@ class ComputedNames:
             and len(call.args) == 1
         ):
             return self.values(node=call.args[0], depth=depth)
+        if isinstance(function, ast.Name) and function.id in {'zip', 'enumerate'}:
+            return self._zipped(call=call, depth=depth)
+        if call.keywords:
+            return (RecordValue(call_identity=id(call)),)
         return (UNKNOWN,)
+
+    def _parametrize_case_values(self, *, call: ast.Call, depth: int) -> tuple[object, ...]:
+        """Return a ``pytest.param``'s value: its one argument, or the tuple of its arguments.
+
+        Returns:
+            The values.
+
+        """
+        if len(call.args) == 1:
+            return self.values(node=call.args[0], depth=depth)
+        return (
+            SequenceValue(
+                items=tuple(self.values(node=argument, depth=depth) for argument in call.args)
+            ),
+        )
+
+    def _zipped(self, *, call: ast.Call, depth: int) -> tuple[object, ...]:
+        """Return what ``zip(...)`` or ``enumerate(...)`` iterates: tuples of their items.
+
+        Returns:
+            One sequence of tuples, each position holding what its argument iterates (an
+            enumerate's count is unknown).
+
+        """
+        if any(isinstance(argument, ast.Starred) for argument in call.args):
+            return (UNKNOWN,)
+        positions = [
+            tuple(
+                item
+                for iterated in self.values(node=argument, depth=depth)
+                for item in _iterated(iterated)
+            )
+            for argument in call.args
+        ]
+        if isinstance(call.func, ast.Name) and call.func.id == 'enumerate':
+            positions = [(UNKNOWN,), *positions[:1]]
+        one_tuple = SequenceValue(items=tuple(positions))
+        return (SequenceValue(items=((one_tuple,),)),)
 
     def _name_values(self, *, node: ast.Name, depth: int) -> tuple[object, ...]:
         """Return what a name may hold where it is read, from the scopes around it outward.
@@ -1629,7 +1805,17 @@ class ComputedNames:
         """
         positional = [*function.args.posonlyargs, *function.args.args]
         names = [argument.arg for argument in positional]
-        is_a_method = isinstance(self.parents.get(function), ast.ClassDef) and bool(names)
+        owning_class = self.parents.get(function)
+        decorators = {_dotted_name(decorator) for decorator in function.decorator_list}
+        # self or cls comes first and is not passed, except to a staticmethod, and to a method
+        # reached through its class (``Class.helper(self, ...)``), which is handed self
+        is_a_method = (
+            isinstance(owning_class, ast.ClassDef)
+            and bool(names)
+            and 'staticmethod' not in decorators
+        )
+        class_name = owning_class.name if isinstance(owning_class, ast.ClassDef) else None
+        is_a_class_method = 'classmethod' in decorators
         default = _default_of(function=function, name=name)
         found: list[object] = []
         for call in ast.walk(self.tree):
@@ -1644,7 +1830,18 @@ class ComputedNames:
             ):
                 continue
             keyword = next((keyword for keyword in call.keywords if keyword.arg == name), None)
-            offset = 1 if is_a_method and through_an_attribute else 0
+            through_the_class = (
+                isinstance(call.func, ast.Attribute)
+                and isinstance(call.func.value, ast.Name)
+                and call.func.value.id == class_name
+            )
+            offset = (
+                1
+                if is_a_method
+                and through_an_attribute
+                and (is_a_class_method or not through_the_class)
+                else 0
+            )
             position = names.index(name) - offset if name in names else -1
             if keyword is not None:
                 found.extend(self.values(node=keyword.value, depth=depth))
@@ -1687,26 +1884,49 @@ class ComputedNames:
             return self._bindings(scope=class_definition, name=node.attr, depth=depth) or (UNKNOWN,)
         if isinstance(owner, ast.Name) and owner.id in {'self', 'cls'}:
             return (UNKNOWN,)
-        return self._keyword_values(keyword_name=node.attr, depth=depth)
-
-    def _keyword_values(self, *, keyword_name: str, depth: int) -> tuple[object, ...]:
-        """Return what the module's calls hand a keyword argument of a field's name.
-
-        ``run.missing_handler`` is read as every ``missing_handler=...`` the module passes: the
-        field of a record the module builds.
-
-        Returns:
-            The values, or ``UNKNOWN`` when no call passes one.
-
-        """
         return tuple(
             value
-            for call in ast.walk(self.tree)
-            if isinstance(call, ast.Call)
-            for keyword in call.keywords
-            if keyword.arg == keyword_name
-            for value in self.values(node=keyword.value, depth=depth)
-        ) or (UNKNOWN,)
+            for record in self.values(node=owner, depth=depth)
+            for value in self._field_values(record=record, field=node.attr, depth=depth)
+        )
+
+    def _field_values(self, *, record: object, field: str, depth: int) -> tuple[object, ...]:
+        """Return a field of a record the owner traces to: that call's keyword of its name.
+
+        ``run.missing_handler``, where ``run`` is ``StandInRun(missing_handler=...)`` (through
+        assignments, loops, ``zip``, parametrize values and helpers' arguments).
+
+        Returns:
+            The keyword's values; ``UNKNOWN`` for anything but such a record, or a record
+            built without that keyword.
+
+        """
+        if not isinstance(record, RecordValue):
+            return (UNKNOWN,)
+        keyword = next(
+            (
+                keyword
+                for keyword in self.records[record.call_identity].keywords
+                if keyword.arg == field
+            ),
+            None,
+        )
+        return (UNKNOWN,) if keyword is None else self.values(node=keyword.value, depth=depth)
+
+
+def _dotted_name(node: ast.AST) -> str:
+    """Return a name or attribute chain as written (``importlib.import_module``).
+
+    Returns:
+        The dotted name, or an empty string for anything else.
+
+    """
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        owner = _dotted_name(node.value)
+        return f'{owner}.{node.attr}' if owner else ''
+    return ''
 
 
 def _walk_own_scope(scope: ast.AST) -> list[ast.AST]:
@@ -2023,11 +2243,26 @@ def _handler_calls_by_test() -> dict[tuple[str, str], list[int]]:
 
     """
     found: dict[tuple[str, str], list[int]] = {}
+    # The repository modules the files import constants from are read once for the whole scan
+    imported: dict[Path, ComputedNames] = {}
     for path in files_under_the_test_trees(project_root=PROJECT_ROOT):
         name = path.relative_to(PROJECT_ROOT).as_posix()
-        for where, line in handler_calls(source=path.read_text(encoding='utf-8')):
+        for where, line in handler_calls(
+            source=path.read_text(encoding='utf-8'), imported=imported
+        ):
             found.setdefault((name, where), []).append(line)
     return found
+
+
+@pytest.fixture(scope='module')
+def handler_calls_found() -> dict[tuple[str, str], list[int]]:
+    """Scan the test trees for handler uses once, for both tests that read the scan.
+
+    Returns:
+        (file from the repository root, where) -> the lines of its uses.
+
+    """
+    return _handler_calls_by_test()
 
 
 def _handler_uses_by_file(*, found: dict[tuple[str, str], list[int]]) -> dict[str, int]:
@@ -2099,10 +2334,10 @@ def _stale_handler_entries(
     return stale
 
 
-def test_no_test_calls_an_input_handler_itself():
+def test_no_test_calls_an_input_handler_itself(handler_calls_found):
     """Only the listed tests and files call an input handler, each no more than listed."""
     unlisted, grown = _unlisted_and_grown_handler_calls(
-        found=_handler_calls_by_test(),
+        found=handler_calls_found,
         allowed_by_test=ALLOWED_HANDLER_CALLS,
         allowed_by_file=ALLOWED_HANDLER_CALLS_BY_FILE,
     )
@@ -2116,10 +2351,10 @@ def test_no_test_calls_an_input_handler_itself():
     assert grown == {}, f'{message} (more calls than the entry allows): {grown}'
 
 
-def test_the_allowed_handler_calls_only_shrink():
+def test_the_allowed_handler_calls_only_shrink(handler_calls_found):
     """An entry naming more calls than its test or file makes is lowered, or removed at none."""
     stale = _stale_handler_entries(
-        found=_handler_calls_by_test(),
+        found=handler_calls_found,
         allowed_by_test=ALLOWED_HANDLER_CALLS,
         allowed_by_file=ALLOWED_HANDLER_CALLS_BY_FILE,
     )
@@ -2202,6 +2437,26 @@ def test_a_stale_handler_entry_is_reported():
             [('test_a', 2)],
         ),
         ('def test_a(sprite):\n    assert sprite.on_key_down_event.call_count == 1\n', []),
+        ("def test_a(mock):\n    getattr(mock, 'on_key_down_event').assert_called_once()\n", []),
+        (
+            (
+                'def test_a(scene, e):\n'
+                '    fetch = getattr\n'
+                "    fetch(scene, 'on_key_down_event')(e)\n"
+            ),
+            [('test_a', 3)],
+        ),
+        (
+            (
+                'import builtins\n\n\ndef test_a(scene, e):\n'
+                "    builtins.getattr(scene, 'on_key_up_event')(e)\n"
+            ),
+            [('test_a', 5)],
+        ),
+        (
+            "def test_a(scene, e):\n    scene.__getattribute__('on_mouse_motion_event')(e)\n",
+            [('test_a', 2)],
+        ),
     ],
     ids=[
         'a-call',
@@ -2219,6 +2474,10 @@ def test_a_stale_handler_entry_is_reported():
         'dunder-call',
         'dunder-func',
         'a-mocks-call-count',
+        'a-mocks-record-by-getattr',
+        'a-getattr-alias',
+        'builtins-getattr',
+        'dunder-getattribute',
     ],
 )
 def test_the_handler_scan_finds_every_use(source, expected):
@@ -2489,6 +2748,113 @@ def test_the_handler_scan_finds_every_use(source, expected):
             ),
             [],
             id='a-mocks-record-by-a-computed-name',
+        ),
+        pytest.param(
+            (
+                'def test_a(scene, event, case, mocker):\n'
+                "    mocker.Mock(name='player')\n"
+                '    getattr(scene, case.name)(event)\n'
+            ),
+            [('test_a', 3)],
+            id='a-field-of-an-untraced-owner-whose-name-another-call-passes',
+        ),
+        pytest.param(
+            (
+                'def test_a(engine, other):\n'
+                "    Thing(press='on_key_down_event')\n"
+                '    value = getattr(engine, other.press)\n'
+            ),
+            [],
+            id='a-keyword-of-an-unrelated-call-gives-no-field',
+        ),
+        pytest.param(
+            (
+                'def play(engine, run):\n'
+                '    getattr(engine, run.missing_handler)()\n\n\n'
+                'def run_all(runs, engines):\n'
+                '    for run, engine in zip(runs, engines, strict=True):\n'
+                '        play(engine=engine, run=run)\n\n\n'
+                'def test_a(engines):\n'
+                "    runs = [Run(missing_handler='on_quit_event')]\n"
+                '    run_all(runs=runs, engines=engines)\n'
+            ),
+            [],
+            id='a-records-field-traced-through-zip',
+        ),
+        pytest.param(
+            (
+                'class TestA:\n'
+                '    @staticmethod\n'
+                '    def _fire(kind, handler_name, scene):\n'
+                '        getattr(scene, handler_name)(kind)\n\n'
+                '    def test_b(self, scene):\n'
+                "        self._fire('mouse', 'on_mouse_motion_event', scene)\n"
+            ),
+            [('TestA._fire', 4)],
+            id='a-staticmethod-called-through-self',
+        ),
+        pytest.param(
+            (
+                'class TestA:\n'
+                '    def _fire(self, kind, handler_name):\n'
+                '        getattr(self.scene, handler_name)(kind)\n\n'
+                '    def test_b(self):\n'
+                "        TestA._fire(self, 'mouse', 'on_mouse_motion_event')\n"
+            ),
+            [('TestA._fire', 3)],
+            id='a-method-called-through-its-class',
+        ),
+        pytest.param(
+            ('def test_a(scene, e, name):\n    fetch = getattr\n    fetch(scene, name)(e)\n'),
+            [('test_a', 3)],
+            id='a-getattr-alias-with-an-unknown-name',
+        ),
+        pytest.param(
+            (
+                'from builtins import getattr as fetch\n\n\n'
+                'def test_a(scene, e):\n'
+                "    for name in ('on_key_down_event',):\n"
+                '        fetch(scene, name)(e)\n'
+            ),
+            [('test_a', 6)],
+            id='getattr-imported-from-builtins',
+        ),
+        pytest.param(
+            'def test_a(scene, e, name):\n    scene.__getattribute__(name)(e)\n',
+            [('test_a', 2)],
+            id='dunder-getattribute-with-an-unknown-name',
+        ),
+        pytest.param(
+            (
+                'def test_a(scene, e, name):\n'
+                '    handler: object = getattr(scene, name)\n'
+                '    handler(e)\n'
+            ),
+            [('test_a', 2)],
+            id='an-unknown-name-kept-with-an-annotation-and-called',
+        ),
+        pytest.param(
+            (
+                'def test_a(scene, e, name):\n'
+                '    if handler := getattr(scene, name):\n'
+                '        handler(e)\n'
+            ),
+            [('test_a', 2)],
+            id='an-unknown-name-kept-by-a-walrus-and-called',
+        ),
+        pytest.param(
+            'def test_a(scene, e, name):\n    getattr(scene, name).__call__(e)\n',
+            [('test_a', 2)],
+            id='an-unknown-name-called-through-dunder-call',
+        ),
+        pytest.param(
+            (
+                'import tests.scene_factories as factories\n\n\n'
+                'def test_a(e, name):\n'
+                '    getattr(factories.make_scene(), name)(e)\n'
+            ),
+            [('test_a', 5)],
+            id='an-unknown-name-on-what-a-modules-factory-makes',
         ),
     ],
 )

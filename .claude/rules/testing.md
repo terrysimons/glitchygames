@@ -137,7 +137,9 @@ meant to test.
   sprite's bounds) may still call it, and says why in its docstring. The same guard fails any
   other test that calls a mouse, keyboard, controller, joystick or drop handler (by name, or by
   a name computed for `getattr`: a loop, a parametrize value, an f-string, a helper's
-  argument, and an unread name called on anything but a module): the ones that
+  argument; a name it cannot read counts when the fetch is called, unless the owner is a chain
+  of attributes from an imported module or what `importlib.import_module` returns; the
+  guard's docstring lists the forms it misses): the ones that
   may are in its `ALLOWED_HANDLER_CALLS`, each with its reason, and the list only shrinks
   (`ALLOWED_HANDLER_CALLS_BY_FILE` counts the files still to move).
 - A drop carries no position: `drop_file_at` posts a motion to the position and the drop in one
