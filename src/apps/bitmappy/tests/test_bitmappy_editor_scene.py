@@ -1083,13 +1083,23 @@ class _FramedEditor(UndoingEditor):
         for _ in range(count):
             self.post_frame()
 
-    def key_down(self, key: int) -> None:
-        """Press a key (held until ``key_up``), then run a frame."""
-        self.post_frame(_held_key_event(event_type=pygame.KEYDOWN, key=key))
+    def key_down(self, key: int, *, unicode: str | None = None) -> None:
+        """Press a key (held until ``key_up``), then run a frame.
 
-    def key_up(self, key: int) -> None:
-        """Release a key, then run a frame."""
-        self.post_frame(_held_key_event(event_type=pygame.KEYUP, key=key))
+        Args:
+            key: The key.
+            unicode: The text the key types; None types nothing, as these strokes' keys do.
+        """
+        self.post_frame(_held_key_event(event_type=pygame.KEYDOWN, key=key, unicode=unicode or ''))
+
+    def key_up(self, key: int, *, unicode: str | None = None) -> None:
+        """Release a key, then run a frame.
+
+        Args:
+            key: The key.
+            unicode: The text the key typed; None types nothing, as these strokes' keys do.
+        """
+        self.post_frame(_held_key_event(event_type=pygame.KEYUP, key=key, unicode=unicode or ''))
 
     def tap_key(self, key: int) -> None:
         """Press a key, then release it in the next frame."""
@@ -1193,7 +1203,9 @@ class _FramedEditor(UndoingEditor):
         return (red, green, blue)
 
 
-def _held_key_event(*, event_type: int, key: int, control: bool = False) -> pygame.event.Event:
+def _held_key_event(
+    *, event_type: int, key: int, control: bool = False, unicode: str = ''
+) -> pygame.event.Event:
     """A key's press or release, as SDL reports it (Ctrl's, or one with Ctrl held, has its flag).
 
     Returns:
@@ -1202,7 +1214,7 @@ def _held_key_event(*, event_type: int, key: int, control: bool = False) -> pyga
     """
     modifiers = pygame.KMOD_LCTRL if control or key == pygame.K_LCTRL else 0
     return pygame.event.Event(
-        event_type, key=key, mod=modifiers, unicode='', scancode=_KEY_SCANCODES[key]
+        event_type, key=key, mod=modifiers, unicode=unicode, scancode=_KEY_SCANCODES[key]
     )
 
 

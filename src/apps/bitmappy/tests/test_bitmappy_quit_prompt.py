@@ -22,7 +22,6 @@ import pytest
 from src.apps.bitmappy.tests.running_editor_support import (
     RunningEditor,
     UndoingEditor,
-    controller_button,
     running_editor_with_devices,
     running_editor_with_posted_input,
 )
@@ -42,6 +41,7 @@ from glitchygames.ui.dialogs import (
 from glitchygames.ui.input_settings import holds_input_focus
 from glitchygames.user_files import install_user_files
 from tests.input.stand_in_devices import STAND_IN_PAD
+from tests.running_game_support import controller_button
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator

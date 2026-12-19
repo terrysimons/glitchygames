@@ -228,23 +228,37 @@ class TestSliderSpriteFunctionality:
 
     @pytest.mark.draws_frames
     def test_slider_mouse_drag_handling(self, mocker):
-        """Dragging the slider with the button held sets the value where the pointer is."""
+        """A drag of the left press that began on the slider sets its value.
+
+        Through the generic drag handler, which the scene hands the drag to wherever the pointer
+        is (bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md); the slider
+        followed the motion before. Past its end, where only the drag reaches it, the value is
+        held at the maximum.
+        """
         with running_widgets() as stage:
             slider = _stage_slider(stage, name='TestSlider')
             start = (TEST_X_POS + 10, TEST_Y_POS + 10)
             stage.move_mouse(start)
             stage.mouse_down(start)
             assert slider.dragging is True
-            moved = mocker.spy(slider, 'on_mouse_motion_event')
+            dragged = mocker.spy(slider, 'on_mouse_drag_event')
 
             # Drag to 75% of the way along
             stage.move_mouse((TEST_X_POS + 150, TEST_Y_POS + 10), buttons=(1, 0, 0))
 
             # The knob's 150 px of its 195 px travel is about 75% of the maximum
-            assert moved.call_count == 1
+            assert dragged.call_count == 1
             assert slider.value == 150 * TEST_MAX_VALUE // (slider.max_x - slider.min_x)
             assert TEST_VALUE_180 <= slider.value <= TEST_VALUE_200
-            stage.mouse_up((TEST_X_POS + 150, TEST_Y_POS + 10))
+
+            # Dragged on past the slider's right end, where it gets no motion: the drag still
+            # reaches it and holds the value at the maximum
+            past_the_end = (TEST_X_POS + TEST_WIDTH + 190, TEST_Y_POS + 10)
+            stage.move_mouse(past_the_end, buttons=(1, 0, 0))
+
+            assert dragged.call_count == 2
+            assert slider.value == TEST_MAX_VALUE
+            stage.mouse_up(past_the_end)
 
     @pytest.mark.draws_frames
     def test_slider_mouse_motion_without_a_drag_changes_nothing(self, mocker):
@@ -1151,4 +1165,6 @@ class TestASliderLetGoOfBesideItself:
 
             assert moved.call_count == 1
 
+            # dragging is what catches a stuck drag: the slider follows drags, not motion, so
+            # its value stays 13 after this move even if the drag never ended
             assert (slider.dragging, slider.value) == (False, 13)
