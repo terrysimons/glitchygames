@@ -120,15 +120,16 @@
     `test_a_start_stalled_on_a_channel_still_fading_is_never_louder_than_its_gains`
     (`channel_fade_probe.record_stalled_start`: a start on a channel 0 ms into a 500 ms fadeout, held
     30 ms after the mute and after the play). Without the stop it failed three runs out of three
-    (4 or 5 chunks at 1.315 to 1.392 of the gains); with it, three passes. A play replaces a playing sound at once anyway, so the stop cuts nothing
-    the play would have kept, and pygame's end callback runs for the old sound either way.
+    (4 or 5 chunks at 1.315 to 1.392 of the gains); with it, three passes. A play replaces a
+    playing sound at once anyway, so the stop cuts nothing the play would have kept, and pygame's
+    end callback runs for the old sound either way.
   - Effect: a start the mixer thread runs into the middle of is late by those chunks and silent in
     them, never loud. With every probe case held 30 ms after each play
     (`hold_after_every_play.py`), all four recordings pass the grid, whole-chunks, trial and
     loudness checks (before the fix the same stall gave job 8588's message exactly).
-  - Docs: the impl spec's 7.2 (which said pygame resets volume on play), `docs/architecture/sound.md`
-    ("Voices, channels and buses") and the probe's and `_start`'s docstrings now give the order and
-    why.
+  - Docs: the impl spec's 7.2 (which said pygame resets volume on play),
+    `docs/architecture/sound.md` ("Voices, channels and buses") and the probe's and `_start`'s
+    docstrings now give the order and why.
 - **Invariant** (the class's conservation check): no chunk is louder than its tone's gains.
   `check_no_chunk_louder_than_its_gains` (tests/audio/channel_fade_analysis.py) fails a recording
   with any chunk's peak above a centered tone's full level (plus `LEVEL_TOLERANCE`), naming each
