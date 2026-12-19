@@ -882,11 +882,8 @@ include = [
 # Every test is checked (plans/2026-11-26-ty-checks-the-tests.md) but these members', outside
 # feature/mascot-demo: each comes off this list once its tests reach zero findings.
 exclude = [
-  "src/games/brave-adventurer/tests",
-  "src/games/clockwork-keep/tests",
   "src/games/zombies-aint-my-neighbors/tests",
   "src/demos/joystick-demo/tests",
-  "src/demos/sound-board-demo/tests",
   # One top-level await (PyScript's), invalid syntax to ty; all it runs is browser_boot.py, checked
   "browser/boot.py",
   ".venv",
