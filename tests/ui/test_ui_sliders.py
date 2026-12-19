@@ -1165,4 +1165,6 @@ class TestASliderLetGoOfBesideItself:
 
             assert moved.call_count == 1
 
+            # dragging is what catches a stuck drag: the slider follows drags, not motion, so
+            # its value stays 13 after this move even if the drag never ended
             assert (slider.dragging, slider.value) == (False, 13)
