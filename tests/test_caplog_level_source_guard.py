@@ -4,22 +4,26 @@ The suite runs at ``--log-cli-level=WARNING`` (pyproject.toml's addopts, as CI a
 pre-push run), and pytest lowers the root logger only to that level, so a record below WARNING
 is never made unless the test asks for it. A test asserting such a message absent
 (``'Auditing ' not in caplog.text``, ``caplog.records == []``) then passes whatever the code does:
-four did, for INFO and DEBUG messages, until the review of the WARNING default found them
-(.ledger review, 2026-12-18). A positive assertion needs no guard: at WARNING it fails at once.
+four did, for INFO and DEBUG messages, and three more through a helper, until the review of the
+WARNING default found them (2026-12-18). A positive assertion needs no guard: at WARNING it fails
+at once.
 
 So this scans every test file and conftest of the repository (``repository_test_files``) for an
 ``assert`` that reads caplog (``caplog.text``, ``.records``, ``.messages``, ``.record_tuples``,
-``.get_records(...)``, or a name assigned from one of them in the same function) and is negative
+``.get_records(...)``, a call given ``caplog`` itself, such as a helper filtering its records, or
+a name assigned from one of them in the same function) and is negative
 (``not ...``, ``... not in ...``, ``== []``, ``== ()``, ``== ''``, ``== 0``), in a function that
-never calls ``caplog.at_level`` or ``caplog.set_level``. Every such test names its level, even for
-a WARNING message, so the level a check relies on is written beside it, not borrowed from the
-command line.
+never calls ``caplog.at_level`` or ``caplog.set_level``, itself or through a helper of the same
+file that it gives caplog to. Every such test names its level, even for a WARNING message, so
+the level a check relies on is written beside it, not borrowed from the command line.
 
 What it cannot see: a level too high for the message (``at_level('WARNING')`` around an INFO
 check; the reader sees the level and the message side by side), a level set where the act is not
 (after the act, or in a fixture: no fixture sets one today), the fixture under another name than
-``caplog``, a negative check that is not an ``assert`` (``if ...: pytest.fail(...)``), and a
-name derived from caplog through another function's return or an attribute.
+``caplog``, a negative check that is not an ``assert`` (``if ...: pytest.fail(...)``), a name
+derived from caplog through an attribute or another object holding it, and a helper's level
+when the helper is in another file (it is then taken to set none: the test names its own) or
+shares its name with one that sets a level.
 """
 
 from __future__ import annotations
@@ -38,9 +42,9 @@ CAPLOG_READS = frozenset({'text', 'records', 'messages', 'record_tuples', 'get_r
 # What sets the level the records are captured at
 CAPLOG_LEVEL_SETTERS = frozenset({'at_level', 'set_level'})
 MESSAGE = (
-    'a negative caplog assertion needs caplog.at_level(<the message level>, logger=<its logger>) '
-    'around the act: the suite runs at WARNING, so a lower record is never made and the check '
-    'passes whatever happens'
+    'a negative caplog assertion needs caplog.set_level(<the message level>, logger=<its '
+    'logger>) for the test, or caplog.at_level(...) around the act: the suite runs at WARNING, '
+    'so a lower record is never made and the check passes whatever happens'
 )
 
 FUNCTION_TYPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
@@ -83,7 +87,37 @@ def _reads_caplog(*, node: ast.AST, derived_names: set[str]) -> bool:
             return True
         if isinstance(child, ast.Name) and child.id in derived_names:
             return True
+        # A helper given caplog reads it: _tracebacks_shown(caplog)
+        if isinstance(child, ast.Call) and _gives_caplog(child):
+            return True
     return False
+
+
+def _gives_caplog(call: ast.Call) -> bool:
+    """Tell whether a call is given the caplog fixture itself, by position or keyword.
+
+    Returns:
+        True when it is.
+
+    """
+    return any(
+        isinstance(argument, ast.Name) and argument.id == CAPLOG_NAME
+        for argument in (*call.args, *(keyword.value for keyword in call.keywords))
+    )
+
+
+def _called_name(call: ast.Call) -> str | None:
+    """Return the name a call is made through: ``helper(...)`` or ``self.helper(...)``.
+
+    Returns:
+        The name, or None for any other callee.
+
+    """
+    if isinstance(call.func, ast.Name):
+        return call.func.id
+    if isinstance(call.func, ast.Attribute):
+        return call.func.attr
+    return None
 
 
 def _is_empty(node: ast.expr) -> bool:
@@ -136,20 +170,53 @@ def _assignment(node: ast.AST) -> tuple[set[str], ast.expr | None]:
     return names, value
 
 
-def _sets_the_level(nodes: list[ast.AST]) -> bool:
-    """Tell whether a function calls caplog.at_level or caplog.set_level.
+def _sets_the_level(*, nodes: list[ast.AST], level_setting_helpers: frozenset[str]) -> bool:
+    """Tell whether a function sets caplog's level, itself or through a helper of its file.
+
+    Args:
+        nodes: The function's own nodes.
+        level_setting_helpers: The names of the file's functions that set the level.
 
     Returns:
-        True when it does.
+        True when it calls caplog.at_level or caplog.set_level, or gives caplog to one of the
+        helpers.
 
     """
     return any(
-        isinstance(node, ast.Attribute)
-        and node.attr in CAPLOG_LEVEL_SETTERS
-        and isinstance(node.value, ast.Name)
-        and node.value.id == CAPLOG_NAME
+        (
+            isinstance(node, ast.Attribute)
+            and node.attr in CAPLOG_LEVEL_SETTERS
+            and isinstance(node.value, ast.Name)
+            and node.value.id == CAPLOG_NAME
+        )
+        or (
+            isinstance(node, ast.Call)
+            and _gives_caplog(node)
+            and _called_name(node) in level_setting_helpers
+        )
         for node in nodes
     )
+
+
+def _level_setting_helpers(
+    functions: list[ast.FunctionDef | ast.AsyncFunctionDef],
+) -> frozenset[str]:
+    """Return the names of a file's functions that set caplog's level, through helpers too.
+
+    Returns:
+        The names, followed through helpers calling helpers until nothing changes.
+
+    """
+    helpers: frozenset[str] = frozenset()
+    while True:
+        more = frozenset(
+            function.name
+            for function in functions
+            if _sets_the_level(nodes=_own_nodes(function), level_setting_helpers=helpers)
+        )
+        if more <= helpers:
+            return helpers
+        helpers |= more
 
 
 def negative_assertions_without_a_level(*, source: str) -> list[int]:
@@ -160,11 +227,15 @@ def negative_assertions_without_a_level(*, source: str) -> list[int]:
 
     """
     lines: list[int] = []
-    for function in ast.walk(ast.parse(source)):
-        if not isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
+    functions = [
+        node
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    ]
+    level_setting_helpers = _level_setting_helpers(functions)
+    for function in functions:
         nodes = _own_nodes(function)
-        if _sets_the_level(nodes):
+        if _sets_the_level(nodes=nodes, level_setting_helpers=level_setting_helpers):
             continue
         # Names assigned from caplog's records, followed through chains until nothing changes
         derived_names: set[str] = set()
@@ -249,6 +320,23 @@ def test_a_positive_assertion(caplog):
     assert 'Cannot audit' in caplog.text
 
 
+def test_a_helper_given_caplog(caplog):
+    act()
+    assert not tracebacks_shown(caplog)
+    assert warnings(records=caplog) == []
+
+
+def logged_info(caplog):
+    with caplog.at_level('INFO', logger='game.engine'):
+        act()
+    return [record.getMessage() for record in caplog.records]
+
+
+def test_a_helper_that_sets_the_level(caplog):
+    messages = logged_info(caplog)
+    assert not any('x' in message for message in messages)
+
+
 def test_a_level_set_only_in_a_nested_function(caplog):
     def helper():
         caplog.set_level('DEBUG')
@@ -260,4 +348,13 @@ def test_a_level_set_only_in_a_nested_function(caplog):
 
 def test_the_scan_finds_every_negative_assertion_without_a_level():
     """The guard can fail: each negative form is found, a set level or a positive check is not."""
-    assert negative_assertions_without_a_level(source=PLANTED_SOURCE) == [3, 8, 13, 20, 25, 50]
+    assert negative_assertions_without_a_level(source=PLANTED_SOURCE) == [
+        3,
+        8,
+        13,
+        20,
+        25,
+        47,
+        48,
+        67,
+    ]
