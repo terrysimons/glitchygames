@@ -22,8 +22,14 @@ check; the reader sees the level and the message side by side), a level set wher
 (after the act, or in a fixture: no fixture sets one today), the fixture under another name than
 ``caplog``, a negative check that is not an ``assert`` (``if ...: pytest.fail(...)``), a name
 derived from caplog through an attribute or another object holding it, and a helper's level
-when the helper is in another file (it is then taken to set none: the test names its own) or
-shares its name with one that sets a level.
+when the helper is in another file (it is then taken to set none: the test names its own).
+
+A same-file helper given caplog that sets a level anywhere is accepted as setting it for the
+test's check, even when it sets it only on some paths, on another logger, or around its own
+block rather than the test's act, and so is any function sharing its name (a method and a module
+function alike). The helper must set the level around the act whose records the test checks;
+the scan trusts that it does. ``KNOWN_GAPS_SOURCE`` holds one vacuous test of each kind, which
+the scan does not flag.
 """
 
 from __future__ import annotations
@@ -358,3 +364,66 @@ def test_the_scan_finds_every_negative_assertion_without_a_level():
         48,
         67,
     ]
+
+
+# Known gaps (re-review 2): a same-file helper given caplog is trusted to set the level for the
+# test's check, whatever it really does. Each test below is vacuous at WARNING (its INFO message
+# is never captured), and the scan accepts it. Written down so the limit is seen; the guard was
+# deliberately not tightened (review of the WARNING default, 2026-12-18).
+KNOWN_GAPS_SOURCE = """\
+import logging
+
+LOG = logging.getLogger('game.engine')
+
+
+def level_on_one_path(caplog, *, quiet):
+    if not quiet:
+        caplog.set_level('INFO', logger='game.engine')
+
+
+def test_a_helper_that_sets_the_level_only_on_another_path(caplog):
+    level_on_one_path(caplog, quiet=True)
+    LOG.info('Auditing x')
+    assert 'Auditing ' not in caplog.text
+
+
+def level_on_another_logger(caplog):
+    caplog.set_level('INFO', logger='game.replay')
+
+
+def test_a_helper_that_sets_the_level_on_another_logger(caplog):
+    level_on_another_logger(caplog)
+    LOG.info('Auditing x')
+    assert 'Auditing ' not in caplog.text
+
+
+def level_around_its_own_block(caplog):
+    with caplog.at_level('INFO', logger='game.engine'):
+        pass
+
+
+def test_a_helper_whose_level_covers_only_its_own_block(caplog):
+    level_around_its_own_block(caplog)
+    LOG.info('Auditing x')
+    assert 'Auditing ' not in caplog.text
+
+
+class Quiet:
+    def quiet(self, caplog):
+        caplog.set_level('INFO', logger='game.engine')
+
+
+def quiet(caplog):
+    return caplog
+
+
+def test_a_helper_named_like_one_that_sets_the_level(caplog):
+    quiet(caplog)
+    LOG.info('Auditing x')
+    assert 'Auditing ' not in caplog.text
+"""
+
+
+def test_the_scan_accepts_a_helpers_level_on_any_path_logger_or_block():
+    """Documented misses: a helper's level is trusted on every path, logger and scope, by name."""
+    assert negative_assertions_without_a_level(source=KNOWN_GAPS_SOURCE) == []

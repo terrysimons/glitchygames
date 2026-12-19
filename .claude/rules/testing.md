@@ -90,6 +90,10 @@ A test asserting a message absent (`not in caplog.text`, `caplog.records == []`)
 level that way even for a WARNING message: below the run's level no record is made and the check
 passes whatever happens. `tests/test_caplog_level_source_guard.py` fails one that doesn't; it
 cannot tell whether the level named is low enough for the message, so name the message's own.
+A helper of the same file given caplog counts as setting the level if it sets one anywhere: the
+guard accepts it even when it sets it only on some paths, on another logger, or around its own
+block rather than the test's act (and any function sharing its name). Such a helper must set the
+message's level around the act whose records the test checks.
 
 ## Seeded tests take their seeds from the helper
 
