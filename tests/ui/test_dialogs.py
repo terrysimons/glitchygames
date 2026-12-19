@@ -65,6 +65,7 @@ from glitchygames.ui.dialogs import (
 from glitchygames.ui.input_settings import held_input_focus_names
 from glitchygames.user_files import install_user_files, installed_user_files
 from tests.input.stand_in_devices import STAND_IN_PAD
+from tests.running_game_support import key_event
 from tests.ui.key_repeat_support import (
     BUSY_GAME,
     QUIET_GAME,
@@ -758,6 +759,29 @@ class TestDialogSceneSetupCleanupDismiss:
 
             assert released.call_count == 1
             assert scene.dialog.input_box.is_active is True
+
+    @pytest.mark.draws_frames
+    def test_a_click_on_cancel_hands_back_with_no_focus_and_no_leak(
+        self, mocker, game_input_scenario
+    ):
+        """A click on Cancel: the game is back, the box has let go and the settings are the game's.
+
+        The click's release reaches the dialog while it is still the active scene (scenes change
+        at the frame's end), so its box takes the keys back and the dialog's cleanup lets go of
+        them; the kept test below covers the release reaching a dialog already left.
+        """
+        with _dialog_over_a_game_with_its_input_settings(
+            _input_confirmation_dialog, mocker=mocker, scenario=game_input_scenario
+        ) as (stage, scene, game_input):
+            released = mocker.spy(scene, 'on_mouse_button_up_event')
+
+            stage.click(scene.dialog.cancel_button.rect.center)
+
+            assert released.call_count == 1
+            assert stage.manager.active_scene is stage.scene
+            assert scene.dialog.input_box.is_active is False
+            assert held_input_focus_names() == []
+            assert game_input.current_scenario() == game_input.scenario
 
     def test_the_mouse_up_after_the_hand_back_does_not_focus_the_box_again(
         self, previous_scene, game_input
@@ -1780,6 +1804,24 @@ class TestConfirmationDialogScene:
             assert stage.manager.active_scene is stage.scene
             assert stage.scene.next_scene is None
 
+    def test_a_choice_clears_the_request_of_the_scene_below(self, previous_scene):
+        """Choosing clears the scene below's request for the dialog, or it would come straight back.
+
+        ``choose`` is not an input handler: it is called directly, with the request still
+        standing, as it does when the dialog was opened without the scene manager consuming it.
+        On the running stage (the test above) the scene manager has already cleared the request
+        as it switched to the dialog, so only this test can see the clear.
+        """
+        dialog, recording = _confirmation_dialog(previous_scene)
+        previous_scene.next_scene = dialog
+        assert previous_scene.next_scene is dialog
+
+        dialog.choose(index=1)
+
+        assert recording.chosen == ['Quit without saving']
+        assert previous_scene.next_scene is None
+        assert dialog.next_scene is previous_scene
+
     @pytest.mark.draws_frames
     def test_escape_chooses_the_cancel_button_wherever_the_focus_is(self):
         """Esc is the cancel choice, not the focused one."""
@@ -1824,12 +1866,18 @@ class TestConfirmationDialogScene:
     def test_no_key_release_quits_from_the_dialog(self, key, mocker):
         """Only a choice ends the dialog: releasing Esc or Q there posts no QUIT.
 
-        The press is noted as the scene manager notes one the dialog was given
-        (``record_key_press``), without its choice: Esc's press would cancel the dialog first.
+        Q is pressed in the dialog, which ignores the press; the scene manager notes it. Esc's
+        press would cancel the dialog first, so its press is noted as the scene manager notes one
+        the dialog was given (``record_key_press``), without its choice.
         """
-        with _confirmation_dialog_on_the_stage() as (stage, dialog, _):
+        with _confirmation_dialog_on_the_stage() as (stage, dialog, recording):
             pygame.event.get(eventtype=pygame.QUIT)
-            dialog.record_key_press(key=key)
+            if key == pygame.K_q:
+                stage.key_down(key)
+                assert recording.chosen == []
+            else:
+                dialog.record_key_press(key=key)
+            assert key in dialog._keys_pressed_in_scene
             released = mocker.spy(dialog, 'on_key_up_event')
 
             stage.key_up(key)
@@ -1888,7 +1936,9 @@ class TestConfirmationDialogScene:
     def test_clicking_off_the_buttons_chooses_nothing(self, mocker):
         """A release on the panel between buttons, or off the panel, does nothing.
 
-        Lone releases, as before: their presses were made before the dialog came up.
+        Lone releases, as before: their presses were made before the dialog came up, so they stop
+        at the scene (pointer capture) and never reach the panel. The panel's own choice between
+        buttons is ``TestConfirmationDialogButtonsTakeOnlyTheirOwnClick``'s.
         """
         with _confirmation_dialog_on_the_stage() as (stage, dialog, recording):
             released = mocker.spy(dialog, 'on_left_mouse_button_up_event')
@@ -2614,17 +2664,25 @@ class TestInputDialogMouseButtonUpEvent:
         with running_widgets() as stage:
             dialog = stage.place(_create_input_dialog(groups=stage.groups))
             dialog.input_box.deactivate()
-            released = mocker.spy(dialog, 'on_mouse_button_up_event')
+            # Who activates the box: the qualified name of each caller of its activate()
+            activated_by = []
+            activate = dialog.input_box.activate
+
+            def watched_activate():
+                activated_by.append(inspect.stack(context=0)[1].frame.f_code.co_qualname)
+                activate()
+
+            mocker.patch.object(dialog.input_box, 'activate', new=watched_activate)
 
             # Position within the input box rect
             stage.mouse_down(dialog.input_box.rect.center)
-            # The scene's press gives a bare box no focus
-            # (bugs/2026-12-18-a-bare-input-box-takes-no-click-and-no-key-release.md): the
-            # release is what activates it
             assert dialog.input_box.is_active is False
             stage.mouse_up(dialog.input_box.rect.center)
 
-            assert released.call_count == 1
+            # The dialog's own handler activates the box. The box may also activate itself on a
+            # left release over it, outside the dialog's handler, which is not counted here
+            # (bugs/2026-12-18-a-bare-input-box-takes-no-click-and-no-key-release.md)
+            assert activated_by.count('InputDialog.on_mouse_button_up_event') == 1
             assert dialog.input_box.is_active is True
 
     @pytest.mark.draws_frames
@@ -2718,6 +2776,25 @@ class TestInputDialogKeyDownEvent:
         assert not dialog.input_box.text
 
     @pytest.mark.draws_frames
+    def test_tab_pressed_in_the_box_types_no_tab(self, mocker):
+        """Tab pressed with the box active reaches the dialog's Tab branch, and types no tab.
+
+        The box keeps the focus: the deliverable half of the kept test above.
+        """
+        with _dialog_on_the_stage(_input_confirmation_dialog) as (stage, scene):
+            dialog = scene.dialog
+            pressed = mocker.spy(dialog, 'on_key_down_event')
+            typed = mocker.spy(dialog.input_box, 'on_key_down_event')
+
+            # Pressed only: Tab's release takes the focus from the box (InputBox.on_key_up_event)
+            stage.run_frame(key_event(event_type=pygame.KEYDOWN, key=pygame.K_TAB, unicode='\t'))
+
+            assert pressed.call_count == 1
+            assert typed.call_count == 0
+            assert dialog.input_box.is_active is True
+            assert not dialog.input_box.text
+
+    @pytest.mark.draws_frames
     def test_key_down_routes_to_input_box(self, mocker):
         """A non-Tab key-down types into the input box, which redraws its text.
 
@@ -2791,6 +2868,10 @@ def _dialog_over_a_game_with_its_input_settings(make_dialog, *, mocker, scenario
     ):
         dialog = make_dialog(stage.scene)
         stage.open_scene(dialog)
+        # The dialog took the keys: its box holds the input focus, so a hand-back has something
+        # to give back
+        assert dialog.dialog.input_box.is_active is True
+        assert len(held_input_focus_names()) == 1
         yield stage, dialog, watch
 
 
