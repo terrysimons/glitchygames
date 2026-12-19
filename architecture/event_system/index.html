@@ -5473,8 +5473,16 @@ bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md):</p>
   widget's hover ends (a <code>MultiLineTextBox</code> and its scrollbar's thumb), as it hears no motion
   once the pointer is off it.</li>
 </ul>
-<p>A game with widgets still declares the motion and the wheel itself.
-A game learns of devices from <code>on_input_device_added</code> and
+<p>A game with widgets still declares the motion and the wheel itself.</p>
+<p>Every <code>on_*_event</code> an engine sprite or widget defines is reached by this dispatch from a player's
+input, or is listed with its reason (an interface stub, a handler only an owner calls, a callback,
+or dead and awaiting a decision): <code>tests/test_sprite_input_handlers_are_reachable.py</code> drives a
+probe sprite on a running scene and fails on any other, and on a listed one that is reached now.
+It checks handler names, not classes, and only the engine package (<code>src/glitchygames</code>): a handler
+whose name some sprite's dispatch reaches counts as reached for every class (a <code>MenuBar</code> key
+handler, though a menu bar is never focused), and Bitmappy's and the games' sprites are not
+scanned (plans/future-work.md, "The unreached-handler guard checks names").</p>
+<p>A game learns of devices from <code>on_input_device_added</code> and
 <code>on_input_device_removed</code> (<code>Scene.input_devices</code>); one that overrides a raw handler still
 receives the event.</p>
 <p><strong>Built-in scenes.</strong> The engine's own scenes (<code>PauseScene</code>, <code>GameOverScene</code> and the dialog
@@ -5829,9 +5837,39 @@ player pressed last. (In a scene with <code>WHEEL_NOTCHES_ARE_CLICKS = False</co
   <code>on_mouse_button_down_event</code> (Bitmappy's film strip, whose rename box is the name drawn on it:
   <code>FilmStripSprite</code>).</li>
 </ul>
+<p><strong>A key's release goes to the sprite that took its press (key capture).</strong> <code>Scene.on_key_down_event</code>
+hands a press to the first sprite with <code>is_active</code> and notes it, and <code>Scene.on_key_up_event</code> hands
+the release to that sprite (<code>Scene.hand_key_release_to_pressed_sprite</code>), as the mouse's pointer
+capture does, whether or not it still has the focus
+(bugs/2026-12-18-a-bare-input-box-takes-no-click-and-no-key-release.md):</p>
+<ul>
+<li>The key's repeats go to that sprite too, focused or not: <abbr title="Simple DirectMedia Layer: the library under pygame-ce that opens windows, plays sound and reads input">SDL</abbr>'s repeat is no new press
+  (<code>SceneManager.is_key_repeat</code>, from <code>HeldPresses</code>), so a held Esc that ended a text box's typing
+  never reaches the scene's own key actions (<code>_handle_scene_key_events</code>), and the scene never
+  records it as its own press, so its release never quits. A new press of the key ends any capture
+  left over (one whose release a scene's own <code>on_key_up_event</code> took without the base's). A window
+  that loses the focus may never get the release of a key held then, so <code>HeldPresses</code> forgets the
+  keys held at <code>WINDOWFOCUSLOST</code>: the key's next press is a new one, which goes to the sprite
+  focused then (and, with nothing focused, may quit).</li>
+<li>A press that ends the focus (Esc in a <code>MultiLineTextBox</code>) still hands its release to the box,
+  and an <code>InputBox</code> lets go of the focus on a Tab or Esc release, so either works straight on a
+  plain scene with no owner forwarding keys.</li>
+<li>A sprite that has the focus at the release but did not take the press gets nothing from it.</li>
+<li>A sprite removed before the release gets none; a release whose press no focused sprite took
+  goes to no sprite. Each release goes once. The capture holds its sprite weakly, so a killed sprite
+  is not kept alive by a held key.</li>
+<li>A scene left for good forgets its captures (<code>Scene.forget_key_captures</code>, at its cleanup). One
+  waiting behind a takeover keeps them, so a release kept while a pause screen was up reaches the
+  sprite that took its press (unlike a kept mouse release: a key has no position that belonged to
+  the takeover's screen).</li>
+<li>A scene that overrides <code>on_key_down_event</code> and hands keys out itself (the dialog scenes, the
+  text-input demo) notes no capture, and handles the release in its own <code>on_key_up_event</code>.</li>
+</ul>
 <p><strong>A key pressed while a sprite has the focus never quits.</strong> Esc and Q quit on their release, and
 only if <code>Scene.record_key_press</code> noted the press. It does not while <code>Scene.has_keyboard_focus()</code> is
-True, so the Esc that ends the typing is the box's alone, and the next one quits. The same goes for
+True, nor for a repeat of a key already down, so the Esc that ends the typing is the box's alone
+(also when the game's key repeat repeats it after the box let go of the focus), and the next press
+quits. The same goes for
 a menu item while the mouse button is held on it. A scene that takes keys in something that is no
 sprite with <code>is_active</code> overrides <code>has_keyboard_focus</code>.</p>
 <h2 id="a-widget-restores-what-it-changes">A widget restores what it changes<a class="headerlink" href="#a-widget-restores-what-it-changes" title="Permanent link">#</a></h2>
@@ -7383,7 +7421,8 @@ scene has none (or there is no active scene), with the game engine's, which logs
 suppresses it (<code>src/glitchygames/scenes/scene.py</code>). Four it defines itself:</p>
 <ul>
 <li><code>on_key_down_event</code> takes F3 and F4 for the debug overlay (unless a sprite has keyboard focus),
-  and forwards every other key to the active scene.</li>
+  and forwards every other key to the active scene. A repeat of F3 or F4 goes where its press
+  went: the overlay's does nothing (a held F3 toggles once), a sprite's goes to that sprite.</li>
 <li><code>on_fps_event</code> forwards to the active scene.</li>
 <li><code>on_game_event</code> is not forwarded: it calls the callback registered for the event's subtype
   (see <a href="#extending-gameevent-in-your-game">Extending GAMEEVENT</a>).</li>
@@ -7619,7 +7658,7 @@ the type and returns whether it handled it.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 19, 2026 08:07:58 UTC">December 19, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 19, 2026 08:34:46 UTC">December 19, 2026</span>
   </span>
 
     
