@@ -16,7 +16,6 @@ import pygame
 import pytest
 from src.apps.bitmappy.tests.running_editor_support import (
     DeviceDrivenEditor,
-    controller_button,
     editor_sees_stand_in_pads,
     running_editor_with_devices,
 )
@@ -37,6 +36,7 @@ from glitchygames.input.input_devices import InputDevices, InputMode
 from glitchygames.input.state import InputSnapshot, current_input, set_current_input
 from glitchygames.sources import advance_frame_clock, frame_clock_seconds
 from tests.input.stand_in_devices import STAND_IN_PAD, STAND_IN_STICK
+from tests.running_game_support import controller_button
 
 if TYPE_CHECKING:
     from bitmappy.controllers.event_handler import ControllerEventHandler

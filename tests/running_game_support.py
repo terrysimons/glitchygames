@@ -119,6 +119,20 @@ def key_event(
     )
 
 
+def controller_button(*, instance_id: int, button: int, pressed: bool) -> pygame.event.Event:
+    """Return a controller-layer button press or release, as SDL reports one.
+
+    Returns:
+        The CONTROLLERBUTTONDOWN (pressed) or CONTROLLERBUTTONUP event.
+
+    """
+    return pygame.event.Event(
+        pygame.CONTROLLERBUTTONDOWN if pressed else pygame.CONTROLLERBUTTONUP,
+        instance_id=instance_id,
+        button=button,
+    )
+
+
 class RunningGame:
     """A running game: its frame manager and active scene, and posting input to a frame."""
 
@@ -319,6 +333,13 @@ class RunningGame:
         )
         self.mouse_position = position
         return motion
+
+    def controller_press(self, *, instance_id: int, button: int) -> None:
+        """Press and release a controller-layer button in one frame."""
+        self.run_frame(
+            controller_button(instance_id=instance_id, button=button, pressed=True),
+            controller_button(instance_id=instance_id, button=button, pressed=False),
+        )
 
     def key_down_with(self, key: int, *, modifiers: int) -> None:
         """Press a key with modifiers held (held until ``key_up_with``), then run a frame."""
