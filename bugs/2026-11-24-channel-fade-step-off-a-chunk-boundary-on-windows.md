@@ -18,8 +18,10 @@
   frame 134230: chunk 262 + 86, ...) of 465 steps, 0 spikes. The recording is 278528 frames, 544
   whole chunks`. The recording was kept (`test-results/channel-fade-failed/channel-fade-bus-fade.raw`
   in the job's artifacts); it is analysed below.
-- **Status**: Open; cause found for job 8588 (below), fix not chosen. Three sightings (jobs 5594,
-  6450, 8588). Job 6450's off-grid spike is not explained by this cause.
+- **Status**: Fixed for the cause found in job 8588 (branch
+  `fix/bus-fade-off-the-chunk-grid-on-windows`; the owner chose the root-cause fix, 2026-12-18).
+  Three sightings (jobs 5594, 6450, 8588). Job 6450's off-grid spike is not explained by this
+  cause and stays open: a further sighting of a spike, with steps on the grid, is a new bug record.
 - **Priority**: Medium (it fails a split Windows job and costs a run).
 - **What the test checks**: the module docstring says the recordings (made in a child process on
   SDL's disk audio driver, which sleeps a buffer's length per chunk) assert "only what holds
@@ -29,12 +31,12 @@
   starts each tone with two calls, `Channel.play` and then `Channel.set_volume(left, right)`
   (`channel_fade_probe.start`, the same order as the engine's `VoiceTable._start`). The
   two-argument gains do not survive a play, so every chunk the mixer thread mixes between the two
-  calls plays at gain 1.0 on both sides, sqrt(2) (+3 dB) above the centred gains. In job 8588 the
+  calls plays at gain 1.0 on both sides, sqrt(2) (+3 dB) above the centered gains. In job 8588 the
   probe's main thread was held between the calls across three mixer chunks (at least about 23 ms):
-  trial 4's chunks 261 to 263 have levels 0.296, 1.323 and 1.414 of the centred full level, where
+  trial 4's chunks 261 to 263 have levels 0.296, 1.323 and 1.414 of the centered full level, where
   every other trial has 0.209, 0.934, 0.998; the gains land at chunk 264, on the grid. The "448
   off-grid steps" are not level steps: they are the louder tone's own sample-to-sample slope,
-  which exceeds `own_largest_step` (computed at the centred gain: 0.0222; the loud chunks reach
+  which exceeds `own_largest_step` (computed at the centered gain: 0.0222; the loud chunks reach
   1027/32768 = 0.0313) on 448 frames of chunks 262 (198) and 263 (250), in runs around each zero crossing. The recording itself is
   healthy: whole chunks (544, remainder 0), six trials split where the probe starts them, no
   off-grid spike, every level after the fade one of the frame gains. So the disk driver lost or
@@ -69,7 +71,7 @@
   the cause exist (2026-12-18): no check covers a chunk louder than its voice's gains. The level
   test (`test_a_bus_fade_reaches_the_channel_as_per_chunk_gain_steps`) reads only the chunks after
   the action, and passes on job 8588's recording; the grid check measures steps against a
-  threshold made at the centred gain, so a louder tone trips it as hundreds of "steps" and the
+  threshold made at the centered gain, so a louder tone trips it as hundreds of "steps" and the
   message reads as a mixer fault. Nothing in the probe or in `tests/audio/test_voices.py` holds the
   thread between play and gains, so the order was never tested against a late caller, and
   `test_voices.py` (lines 119, 321, 692 and 1023 at the 2026-11-24 triage) pins the play-then-gains
@@ -93,23 +95,40 @@
   offset 509 and "500 chunks and 509 frames (not whole...)": a lost partial chunk shows as one
   offset shared by everything after it. `test_every_recording_is_whole_mixer_chunks` checks the
   premise every chunk-counting check here rests on, so a shifted recording fails as a recording.
-- **Solution**: Not chosen (the owner's). The recording was whole chunks, so the 2026-11-28
-  reading (a disk driver losing part of a chunk) is ruled out for job 8588. Options, from the
-  2026-12-18 triage (`.ledger/briefs/item-bus-fade-off-grid-triage-report.md` in the main
-  checkout):
-  - Recommended: one start-at-gains helper for the engine and the probe that can never be loud:
-    a one-argument `set_volume(0.0)` before `play` (it survives the play, measured), then the
-    two-argument gains (they replace it: measured, the tone then plays at exactly the two-argument
-    gain). A stall between the calls then delays the start by silent chunks instead of playing
-    them at full gain; measured with a 30 ms hold (`silent_until_gains.py`): the first sounding
-    chunk comes two chunks later than with no hold and is already at 8159 (gain 0.5); none louder. `VoiceTable._start` and `channel_fade_probe.start` both use it; the docstrings' "pygame
-    resets volume on play" is corrected; the invariant "no chunk louder than its voice's gains"
-    becomes a check on every recording (each trial's chunks at most the centred full level) and a
-    `test_voices.py` regression with the thread held between the calls, proven to fail first.
-  - Smaller: only the probe made race-free. Removes the flake but leaves the engine's start
-    audible: the 2026-11-24 triage measured +23 dB on a held engine start.
-  - Not recommended: a test-side tolerance (ignore a trial's first chunks, or measure steps
-    against the observed level). It hides the engine bug and the next real off-grid step.
+- **Solution** (the owner chose the root-cause fix, 2026-12-18; the triage's options were this,
+  making only the probe race-free, or a test-side tolerance): one start for the engine and the
+  probe, `glitchygames.audio.voices.start_at_gains(channel, sound, loops=..., gains=...)`:
+  `Channel.stop()`, the one-argument `set_volume(SILENT_UNTIL_THE_GAINS)` (0.0), `Channel.play`,
+  then the two-argument gains. `VoiceTable._start` (with `_gains`, shared with `_apply_gains`) and
+  `channel_fade_probe.start` call it.
+  - Why each step (measured, pygame-ce 2.5.8 and SDL_mixer 2.8.2, sources read at those tags):
+    pygame-ce's two-argument `set_volume` is `Mix_SetPanning` plus `Mix_Volume(128)`, and
+    SDL_mixer removes a channel's effects when a play replaces or follows its sound; the
+    one-argument volume survives a `Channel.play` (0.0 before, 0.0 after), while `Sound.play`
+    sets it to full (0.0 before, 1.0 after: `pgSound_Play` calls `Mix_Volume(channel, 128)`), so
+    `replay/silence.py`'s note holds for `Sound.play`. The two-argument gains after the mute play
+    at exactly their gain (8159 for 0.5).
+  - Why the stop: SDL_mixer puts a fading channel's volume back to its pre-fade level when the fade
+    ends (`Mix_Volume(i, fade_volume_reset)` in `mix_channels`). Measured
+    (`fade_finishing_before_the_play.py`): a 50 ms fadeout, then the mute, a 100 ms hold, the play
+    and a 30 ms hold played three chunks at 16383 (gain 1.0) where the gains were 0.5; with the stop
+    first, none above 8159. A play replaces a playing sound at once anyway, so the stop cuts nothing
+    the play would have kept, and pygame's end callback runs for the old sound either way.
+  - Effect: a start the mixer thread runs into the middle of is late by those chunks and silent in
+    them, never loud. With every probe case held 30 ms after each play
+    (`hold_after_every_play.py`), all four recordings pass the grid, whole-chunks, trial and
+    loudness checks (before the fix the same stall gave job 8588's message exactly).
+  - Docs: the impl spec's 7.2 (which said pygame resets volume on play), `docs/architecture/sound.md`
+    ("Voices, channels and buses") and the probe's and `_start`'s docstrings now give the order and
+    why.
+- **Invariant** (the class's conservation check): no chunk is louder than its tone's gains.
+  `check_no_chunk_louder_than_its_gains` (tests/audio/channel_fade_analysis.py) fails a recording
+  with any chunk's peak above a centered tone's full level (plus `LEVEL_TOLERANCE`), naming each
+  and keeping the recording; it runs on all four real recordings. On job 8588's recording it fails
+  with `2 chunks louder than their tone's gains ...: chunk 262 at 1.414, chunk 263 at 1.414`. At
+  the voice table, every start is checked at the play itself: the channel idle and at volume 0
+  before it and at 0 after it (`StartWatchingChannel`), for an idle channel, one the device still
+  plays, one the device still fades and a delayed steal.
 - **Sweep** (2026-11-28): all four cases share the test and now the check. The level and plateau
   tests read levels per chunk from the file's start (`chunk_levels`, `trial_chunks`), so a shifted
   recording blurs them too: the whole-chunks test covers that premise for all of them. Outside
@@ -118,20 +137,30 @@
   between play at the gains the play left": `channel_fade_probe.start` (every case: bus-fade and
   crt-skip once per trial, both steal cases twice; uncovered, the cause here);
   `VoiceTable._start` in `src/glitchygames/audio/voices.py` (product, uncovered: the play, then
-  `_apply_gains`); `audio/live.py` `_play_chunk` sets full gains before its play, and a play leaves
-  full gains, so it is right by construction (covered); `live_pan_probe`'s `NEXT_USER` play wants
-  full gains (covered). Not checked: `replay/silence.py`'s claim that `Sound.play()` gives a channel
-  full volume again (the one-argument volume survived `Channel.play` here; `Sound.play` was not
-  measured).
+  `_apply_gains`; now `start_at_gains`); `audio/live.py` `_play_chunk` sets full gains before its
+  play, and its chunks carry their own gains, so nothing it plays can pass full: not in the class,
+  not routed through the helper (its mute would put a silent gap into a live stream whenever the
+  mixer ran between the calls, and its chunk-holding order is the module docstring's contract);
+  `live.py`'s stranded-chunk play is muted by the chunk's own volume and stopped at once;
+  `live_pan_probe`'s `NEXT_USER` play wants full gains. No other `play` near a `set_volume` in
+  src/, tests/ or scripts/ (searched both orders, three lines either side).
 - **Kept evidence** (outside the repository, gitignored): job 8588's recording, step output,
   junit and artifact list, and the hold reproductions, in the main checkout's
   `.ledger/triage-tools/bus-fade/job8588/`; the triage tools beside it.
 - **Tests**: `test_a_recording_on_the_chunk_grid_passes_and_keeps_nothing`,
   `test_an_off_grid_step_is_named_with_its_chunk_and_offset_and_the_recording_kept`,
   `test_a_recording_of_part_chunks_is_named_as_one` (made-up recordings, no audio), and
-  `test_every_recording_is_whole_mixer_chunks`.
+  `test_every_recording_is_whole_mixer_chunks`. The fix (2026-12-18):
+  `test_a_starting_voice_is_silent_on_its_channel_until_its_gains_are_set` (tests/audio/test_voices.py,
+  four starts; failed first on all four: `(False, 1.0, 1.0)` for the idle channel, `(True, 1.0,
+  1.0)` for the others, against `(False, 0.0, 0.0)`),
+  `test_no_chunk_of_a_recording_is_louder_than_its_tones_gains` (all four cases),
+  `test_a_recording_at_its_tones_gains_passes_the_loudness_check_and_keeps_nothing` and
+  `test_chunks_played_before_their_gains_are_named_louder_and_the_recording_kept` (made-up).
 - **Reporter**: The coordinator (Ledger), from CircleCI job 5594.
 - **Date Reported**: 2026-11-24
-- **Files**: `tests/audio/test_channel_fades.py`, `tests/audio/channel_fade_analysis.py`,
-  `tests/audio/channel_fade_probe.py`, `src/glitchygames/audio/diagnostics.py`
+- **Files**: `src/glitchygames/audio/voices.py` (`start_at_gains`, `VoiceTable._start`),
+  `tests/audio/test_voices.py`, `tests/audio/voice_support.py`, `tests/audio/test_channel_fades.py`,
+  `tests/audio/channel_fade_analysis.py`, `tests/audio/channel_fade_probe.py`,
+  `src/glitchygames/audio/diagnostics.py`
   (`DEFAULT_BUFFER_SAMPLES`, `find_discontinuities`).
