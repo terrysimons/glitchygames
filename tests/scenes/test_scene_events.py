@@ -18,13 +18,15 @@ import pytest
 
 from glitchygames import events
 from glitchygames.events.base import FPSEVENT, GAMEEVENT
+from glitchygames.input.input_devices import InputMode
 from glitchygames.replay.tools.golden_traces import (
     GoldenTraceEngine,
     GoldenTraceSceneManager,
     command_line,
 )
 from glitchygames.scenes import Scene, SceneManager
-from tests.ui.running_widgets_support import WidgetStage, running_widgets
+from tests.input.stand_in_devices import STAND_IN_PAD, STAND_IN_STICK
+from tests.ui.running_widgets_support import WidgetStage, held_buttons, running_widgets
 
 if TYPE_CHECKING:
     from pytest_mock import MockType
@@ -248,6 +250,144 @@ class TestSceneEventsOnARunningGame:
 
             assert release.call_count == 1
             assert _take_quit_events() == []
+
+
+# Where the plain sprites lie, and a point over them
+PLAIN_SPRITE_RECT = (80, 80, 40, 40)
+OVER_THE_PLAIN_SPRITES = (100, 100)
+# The plain sprites' color: neither the backdrop's nor black
+PLAIN_SPRITE_COLOR = (200, 120, 40)
+
+
+class PlainSpriteStage(WidgetStage):
+    """The widget stage, ignoring the input it is handed that a plain scene leaves unhandled.
+
+    Each is the scene's, not a sprite's: what this stage is for is the sprites beside it.
+    """
+
+    def on_mouse_button_up_event(self, event):
+        """Ignore the generic release: a release over the backdrop alone ends here."""
+
+    def on_mouse_scroll_up_event(self, event):
+        """Ignore the wheel's button 4."""
+
+    def on_mouse_scroll_down_event(self, event):
+        """Ignore the wheel's button 5."""
+
+    def on_mouse_wheel_event(self, event):
+        """Ignore the wheel."""
+
+    def on_joy_axis_motion_event(self, event):
+        """Ignore a stick's axis."""
+
+    def on_joy_hat_motion_event(self, event):
+        """Ignore a stick's hat."""
+
+    def on_drop_file_event(self, event):
+        """Ignore a dropped file."""
+
+
+def _plain_sprite_image() -> pygame.Surface:
+    """Return a plain sprite's image: its size, in its color.
+
+    Returns:
+        The image.
+
+    """
+    image = pygame.Surface(PLAIN_SPRITE_RECT[2:])
+    image.fill(PLAIN_SPRITE_COLOR)
+    return image
+
+
+class KeyPressOnlySprite(pygame.sprite.DirtySprite):
+    """pygame's own sprite holding the keyboard focus, with a key press handler and no release."""
+
+    def __init__(self) -> None:
+        """Make it focused, beside the other plain sprite, with no press taken."""
+        super().__init__()
+        self.image = _plain_sprite_image()
+        self.rect = pygame.Rect(PLAIN_SPRITE_RECT).move(200, 0)
+        self.is_active = True
+        self.keys_pressed: list[int] = []
+
+    def on_key_down_event(self, event: events.KeyEvent) -> None:
+        """Note the key: the press is captured, so its release comes back to this sprite."""
+        self.keys_pressed.append(event.key)
+
+
+def _plain_pygame_sprite() -> pygame.sprite.DirtySprite:
+    """Return pygame's own sprite with an image and a place, and none of the engine's methods.
+
+    Returns:
+        The sprite.
+
+    """
+    sprite = pygame.sprite.DirtySprite()
+    sprite.image = _plain_sprite_image()
+    sprite.rect = pygame.Rect(PLAIN_SPRITE_RECT)
+    return sprite
+
+
+@pytest.mark.draws_frames
+def test_plain_pygame_sprites_in_a_running_scene_survive_every_kind_of_input():
+    """A scene's group may hold pygame's own sprites: no frame and no input raises for them.
+
+    Every engine path asks a sprite for a method before calling it (the owner, 2026-12-19:
+    bugs/2026-12-18-a-plain-pygame-sprite-in-a-running-scene-crashes-the-frame). One plain sprite
+    has nothing of the engine's; the other holds the keyboard focus and takes key presses, but
+    has no release handler, so the key capture that hands it the release must ask first.
+    """
+    with running_widgets(
+        scene_class=PlainSpriteStage,
+        input_mode=InputMode.AUTO,
+        stand_in_devices=(STAND_IN_STICK, STAND_IN_PAD),
+    ) as stage:
+        plain_sprite = _plain_pygame_sprite()
+        focused_sprite = KeyPressOnlySprite()
+        stage.scene.all_sprites.add(plain_sprite, focused_sprite)
+        stage.run_frame()
+
+        # Keys first, while the focused sprite has the focus: a press elsewhere takes it away
+        stage.type_key(pygame.K_a, unicode='a')
+        stage.run_frame(
+            pygame.event.Event(pygame.TEXTINPUT, text='a', window=None),
+            pygame.event.Event(pygame.TEXTEDITING, text='a', start=0, length=1, window=None),
+        )
+        for button in range(1, 9):
+            stage.move_mouse(OVER_THE_PLAIN_SPRITES)
+            stage.mouse_down(OVER_THE_PLAIN_SPRITES, button=button)
+            stage.move_mouse((105, 105), buttons=held_buttons(button))
+            stage.mouse_up((105, 105), button=button)
+        stage.turn_wheel(notches=1, at=OVER_THE_PLAIN_SPRITES)
+        stage.run_frame(pygame.event.Event(pygame.DROPFILE, file='plain.toml', window=None))
+        stage.run_frame(
+            pygame.event.Event(
+                pygame.JOYBUTTONDOWN, instance_id=STAND_IN_STICK.instance_id, button=0
+            ),
+            pygame.event.Event(
+                pygame.JOYBUTTONUP, instance_id=STAND_IN_STICK.instance_id, button=0
+            ),
+            pygame.event.Event(
+                pygame.JOYAXISMOTION, instance_id=STAND_IN_STICK.instance_id, axis=0, value=0.5
+            ),
+            pygame.event.Event(
+                pygame.JOYHATMOTION, instance_id=STAND_IN_STICK.instance_id, hat=0, value=(1, 0)
+            ),
+        )
+        stage.controller_press(
+            instance_id=STAND_IN_PAD.instance_id, button=pygame.CONTROLLER_BUTTON_A
+        )
+        touch = {'touch_id': 1, 'finger_id': 0, 'pressure': 1.0, 'window': None}
+        stage.run_frame(
+            pygame.event.Event(pygame.FINGERDOWN, x=0.125, y=0.125, dx=0.0, dy=0.0, **touch),
+            pygame.event.Event(pygame.FINGERMOTION, x=0.13, y=0.13, dx=0.005, dy=0.005, **touch),
+            pygame.event.Event(pygame.FINGERUP, x=0.13, y=0.13, dx=0.0, dy=0.0, **touch),
+        )
+        stage.settle()
+
+        assert focused_sprite.keys_pressed == [pygame.K_a]
+        assert plain_sprite in stage.scene.all_sprites
+        assert stage.screen_rgb(OVER_THE_PLAIN_SPRITES) == PLAIN_SPRITE_COLOR
 
 
 def _handed(spy: MockType) -> list[events.HashableEvent]:

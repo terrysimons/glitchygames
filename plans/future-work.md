@@ -441,6 +441,18 @@ local branches are deleted. The decisions made on the way, for the record:
   `on_mouse_button_up_event`, `on_mouse_drag_event` and `on_mouse_motion_event`
   (`src/apps/bitmappy/src/bitmappy/editor.py`) loop over all visible sprites without
   `sprites_under_pointer`, so a sprite with no handlers, such as a ghost, would raise. The editor adds none.
+- **Games call `dt_tick` on every sprite of their scene unasked** (found 2026-12-19, by reading, in the sweep of
+  bugs/2026-12-18-a-plain-pygame-sprite-in-a-running-scene-crashes-the-frame.md): Paddle Slap, Brave Adventurer
+  and Clockwork Keep loop over `all_sprites` calling `sprite.dt_tick(dt)`, so a ghost or a plain pygame sprite
+  added to one of those scenes would raise. The engine's `GhostSprite`
+  (`src/glitchygames/replay/ghosts.py`) has no `dt_tick`, and its docstring tells a game to add it to
+  `all_sprites`, so none of these games can show a ghost today. None adds one. The engine's own paths ask first
+  (`src/glitchygames/sprite_calls.py`); a game could use the same helper.
+- **No dispatcher hands a menu an enter or exit** (found 2026-12-19, by the review of the plain-sprite fix):
+  `MenuBar.on_mouse_enter_event`, `MenuBar.on_mouse_exit_event` and `MenuItem`'s own (`src/glitchygames/ui/menus.py`)
+  are called only by the menus themselves on their sub-items, and by tests by hand; no engine input reaches the
+  bar's. Either wire them to the mouse manager's focus (`on_mouse_focus_event`, `on_mouse_unfocus_event`) or
+  retire them.
 - **A key held since a pause screen ends a demo early** (found 2026-12-16, reproduced, a strict xfail:
   `test_one_pressed_on_a_pause_screen_left_for_the_scene_is_let_go_unseen` in
   `tests/replay/test_instant_replay.py`): pressed on a pause screen that is left for a new scene, and let go on a
