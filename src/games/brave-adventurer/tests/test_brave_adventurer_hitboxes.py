@@ -16,7 +16,7 @@ class TestRedrawnGameSprites:
     """Games that redraw into the same image each update get up-to-date hitboxes."""
 
     @pytest.fixture(autouse=True)
-    def real_display(self):
+    def real_display(self) -> None:
         """Brave Adventurer's sprites convert against a real display."""
         pygame.init()
         if pygame.display.get_surface() is None:
@@ -48,7 +48,7 @@ class TestPapyrusHitboxScale:
     """Papyrus draws sprites at SPRITE_SCALE, so its TOML hitboxes must scale with them."""
 
     @pytest.fixture(autouse=True)
-    def real_display(self):
+    def real_display(self) -> None:
         """Papyrus sprites load TOML art and convert against a real display."""
         pygame.init()
         if pygame.display.get_surface() is None:

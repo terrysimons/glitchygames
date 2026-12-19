@@ -3,7 +3,6 @@
 import json
 import re
 import tomllib
-import types
 from pathlib import Path
 
 import pygame
@@ -15,7 +14,7 @@ from brave_adventurer_core.constants import (
     GROUND_Y,
     STONE_WALL_WIDTH,
 )
-from brave_adventurer_core.terrain import GroundSegment
+from brave_adventurer_core.terrain import GroundSegment, StoneWall
 from brave_adventurer_papyrus.constants import (
     FALLING_VELOCITY_THRESHOLD as PAPYRUS_FALLING_VELOCITY_THRESHOLD,
 )
@@ -82,7 +81,7 @@ class TestPapyrusFacingLeftHitbox:
     """Papyrus flips its image when facing left; the hitbox must be mirrored with it."""
 
     @pytest.fixture
-    def papyrus_scene(self, mocker):
+    def papyrus_scene(self, mocker) -> PapyrusBraveAdventurerScene:
         """A Papyrus scene with a long flat floor and no walls.
 
         Returns:
@@ -107,7 +106,9 @@ class TestPapyrusFacingLeftHitbox:
         player.dt_tick(0.0)
         return player
 
-    def test_facing_left_hitbox_matches_the_flipped_figure(self, papyrus_scene):
+    def test_facing_left_hitbox_matches_the_flipped_figure(
+        self, papyrus_scene: PapyrusBraveAdventurerScene
+    ):
         """Hitbox == the flipped image's visible pixels (Papyrus hitboxes match its art)."""
         player = self._face_left(papyrus_scene)
         visible = player.image.get_bounding_rect()
@@ -116,7 +117,7 @@ class TestPapyrusFacingLeftHitbox:
         assert hitbox.x - round(player.world_x) == visible.x + player.draw_offset[0]
         assert hitbox.width == visible.width
 
-    def test_facing_right_is_unchanged(self, papyrus_scene):
+    def test_facing_right_is_unchanged(self, papyrus_scene: PapyrusBraveAdventurerScene):
         """Facing right the hitbox is the TOML hitbox, unmirrored."""
         player = papyrus_scene.player
         player.dt_tick(0.0)
@@ -125,12 +126,12 @@ class TestPapyrusFacingLeftHitbox:
         drawn_left = visible.x + player.draw_offset[0]
         assert get_sprite_collision_rect(player).x - round(player.world_x) == drawn_left
 
-    def test_walking_left_into_a_wall_touches_it(self, papyrus_scene):
+    def test_walking_left_into_a_wall_touches_it(self, papyrus_scene: PapyrusBraveAdventurerScene):
         """Hitbox left edge and the flipped figure's visible left edge both meet the wall."""
         scene = papyrus_scene
         wall_x = 300.0
         scene.wall_sprites[:] = [
-            types.SimpleNamespace(world_x=wall_x, world_y=GROUND_Y - 64.0, wall_height=64)
+            StoneWall(world_x=wall_x, wall_height=64, groups=pygame.sprite.LayeredDirty())
         ]
         wall_right = round(wall_x) + STONE_WALL_WIDTH
         player = self._face_left(scene)
@@ -145,7 +146,7 @@ class TestPapyrusFacingLeftHitbox:
         drawn_left = round(player.world_x) + player.draw_offset[0]
         assert drawn_left + player.image.get_bounding_rect().left == wall_right
 
-    def test_world_left_edge_facing_left(self, papyrus_scene):
+    def test_world_left_edge_facing_left(self, papyrus_scene: PapyrusBraveAdventurerScene):
         """Facing left, the mirrored hitbox stops at the world's left edge."""
         player = self._face_left(papyrus_scene)
         player.world_x = -50.0
@@ -167,7 +168,7 @@ class TestPapyrusFeetAnchoring:
     """
 
     @pytest.fixture
-    def standing_player(self, mocker):
+    def standing_player(self, mocker) -> tuple[PapyrusBraveAdventurerScene, PapyrusPlayer]:
         """A Papyrus player standing on a long flat floor, facing right.
 
         Returns:
@@ -195,7 +196,9 @@ class TestPapyrusFeetAnchoring:
             for frame_index in range(len(frames))
         ]
 
-    def test_foot_row_is_the_sprite_hitbox_bottom_and_the_tallest_frame(self, standing_player):
+    def test_foot_row_is_the_sprite_hitbox_bottom_and_the_tallest_frame(
+        self, standing_player: tuple[PapyrusBraveAdventurerScene, PapyrusPlayer]
+    ):
         """The [sprite.hitbox] bottom and the tallest frame's hitbox bottom: the native foot row."""
         _, player = standing_player
         tallest_bottom = max(
@@ -209,7 +212,9 @@ class TestPapyrusFeetAnchoring:
         assert player.frame_anchor is FrameAnchor.BOTTOM
         assert player.scale * PLAYER_NATIVE_FOOT_ROW == PAPYRUS_PLAYER_HEIGHT
 
-    def test_every_frame_stands_its_visible_feet_on_the_ground(self, standing_player):
+    def test_every_frame_stands_its_visible_feet_on_the_ground(
+        self, standing_player: tuple[PapyrusBraveAdventurerScene, PapyrusPlayer]
+    ):
         """Lowest visible row on screen == ground line - 1 and hitbox bottom == ground line."""
         scene, player = standing_player
         misplaced = []
@@ -233,7 +238,9 @@ class TestPapyrusFeetAnchoring:
                 misplaced.append((animation_name, frame_index, lowest_visible_row, hitbox_bottom))
         assert misplaced == []
 
-    def test_head_bob_is_the_frame_anchor_offset(self, standing_player):
+    def test_head_bob_is_the_frame_anchor_offset(
+        self, standing_player: tuple[PapyrusBraveAdventurerScene, PapyrusPlayer]
+    ):
         """Each frame is drawn (foot row - its hitbox bottom) * SPRITE_SCALE px lower: idle 0."""
         _, player = standing_player
         offsets = {}
@@ -245,11 +252,14 @@ class TestPapyrusFeetAnchoring:
             # BOTTOM moves frames only vertically: no horizontal shift per frame
             assert player.draw_offset == (
                 0,
-                (PLAYER_NATIVE_FOOT_ROW - frame.hitbox.bottom) * SPRITE_SCALE,
+                (PLAYER_NATIVE_FOOT_ROW - required(frame, what='the current frame').hitbox.bottom)
+                * SPRITE_SCALE,
             )
         assert offsets['idle', 0] == (0, 0)
 
-    def test_running_cycle_never_leaves_the_ground(self, standing_player):
+    def test_running_cycle_never_leaves_the_ground(
+        self, standing_player: tuple[PapyrusBraveAdventurerScene, PapyrusPlayer]
+    ):
         """Running across flat ground through every run frame: on_ground stays True."""
         scene, player = standing_player
         scene._resolve_player_ground_collision()
@@ -277,11 +287,11 @@ class TestPapyrusFallingTransitions:
     """Papyrus declares its falling transitions in player.toml, not in code."""
 
     @pytest.fixture
-    def transitions(self):
+    def transitions(self) -> list[dict[str, str]]:
         with (SPRITES_DIR / 'player.toml').open('rb') as toml_file:
             return tomllib.load(toml_file)['transition']
 
-    def test_falling_transitions_are_declared_in_toml(self, transitions):
+    def test_falling_transitions_are_declared_in_toml(self, transitions: list[dict[str, str]]):
         expected_when = f'velocity_y > {PAPYRUS_FALLING_VELOCITY_THRESHOLD} and not on_ground'
         falling_sources = [
             transition['from'] for transition in transitions if transition['to'] == 'falling'
@@ -291,13 +301,15 @@ class TestPapyrusFallingTransitions:
             if transition['to'] == 'falling':
                 assert transition['when'] == expected_when
 
-    def test_toml_threshold_equals_constant(self, transitions):
+    def test_toml_threshold_equals_constant(self, transitions: list[dict[str, str]]):
         for transition in transitions:
             if transition['to'] == 'falling':
                 threshold_text = transition['when'].split()[2]
                 assert float(threshold_text) == pytest.approx(PAPYRUS_FALLING_VELOCITY_THRESHOLD)
 
-    def test_falling_comes_after_other_rules_from_same_state(self, transitions):
+    def test_falling_comes_after_other_rules_from_same_state(
+        self, transitions: list[dict[str, str]]
+    ):
         for source in ('idle', 'jumping', 'running'):
             targets = [
                 transition['to'] for transition in transitions if transition['from'] == source
@@ -321,7 +333,7 @@ class TestPapyrusFallingTransitions:
         for condition in falling_conditions:
             assert type(condition).__module__ == 'glitchygames.animation.expressions'
 
-    def test_state_machine_idle_to_falling(self, transitions):
+    def test_state_machine_idle_to_falling(self, transitions: list[dict[str, str]]):
         sprite = _RecordingSprite()
         state_machine = AnimationStateMachine(sprite)
         state_machine.load_from_toml(transitions)
@@ -329,7 +341,7 @@ class TestPapyrusFallingTransitions:
         state_machine.evaluate({'velocity_x': 0.0, 'velocity_y': 20.0, 'on_ground': False})
         assert state_machine.current_state == 'falling'
 
-    def test_state_machine_jumping_to_falling(self, transitions):
+    def test_state_machine_jumping_to_falling(self, transitions: list[dict[str, str]]):
         sprite = _RecordingSprite()
         state_machine = AnimationStateMachine(sprite)
         state_machine.load_from_toml(transitions)
@@ -337,7 +349,7 @@ class TestPapyrusFallingTransitions:
         state_machine.evaluate({'velocity_x': 0.0, 'velocity_y': 20.0, 'on_ground': False})
         assert state_machine.current_state == 'falling'
 
-    def test_standing_still_on_ground_stays_idle(self, transitions):
+    def test_standing_still_on_ground_stays_idle(self, transitions: list[dict[str, str]]):
         sprite = _RecordingSprite()
         state_machine = AnimationStateMachine(sprite)
         state_machine.load_from_toml(transitions)

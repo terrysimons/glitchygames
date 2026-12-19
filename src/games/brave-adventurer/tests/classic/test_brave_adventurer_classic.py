@@ -26,10 +26,13 @@ from glitchygames.scenes import SceneManager
 from glitchygames.world import CoordinateSpace, position_world_sprites
 from tests.display_canvas import show_canvas_on_new_display
 from tests.input.stand_in_devices import STAND_IN_PAD
+from tests.mock_support import recorded_mock
 from tests.running_game_support import RunningGame, pad_button, running_game
 
 if TYPE_CHECKING:
     import contextlib
+
+    from pytest_mock import MockType
 
 FRAME_SECONDS = 1 / 60
 # The member's golden replays: golden-classic.jsonl.gz, golden-papyrus.jsonl.gz
@@ -72,7 +75,7 @@ MIC_PAD = dataclasses.replace(
 
 
 @pytest.fixture
-def brave_scene(mocker):
+def brave_scene(mocker) -> BraveAdventurerScene:
     """A Brave Adventurer scene with sounds, rumble and saving mocked."""
     if not pygame.get_init():
         pygame.init()
@@ -134,7 +137,7 @@ class TestEngineCullingKeepsEnemiesAnimated:
             sprites=scene.all_sprites, camera=scene.camera, screen_size=self.SCREEN_SIZE
         )
 
-    def test_scarab_redraws_after_being_off_screen(self, brave_scene):
+    def test_scarab_redraws_after_being_off_screen(self, brave_scene: BraveAdventurerScene):
         scene = brave_scene
         scarab = Scarab(world_x=1000.0, groups=scene.all_sprites)
         scarab.roll_angle = 0.0
@@ -167,7 +170,7 @@ class TestVoiceAssistantMicButton:
     """
 
     @pytest.fixture
-    def voice_assistant(self, mocker):
+    def voice_assistant(self, mocker) -> MockType:
         return mocker.create_autospec(VoiceAssistant, instance=True)
 
     # Each input mode's mic button: the layer it dispatches numbers it differently (#178.26)
@@ -207,7 +210,9 @@ class TestVoiceAssistantMicButton:
             pressed=pressed,
         )
 
-    def test_each_frame_collects_finished_responses(self, brave_scene, voice_assistant):
+    def test_each_frame_collects_finished_responses(
+        self, brave_scene: BraveAdventurerScene, voice_assistant: MockType
+    ):
         brave_scene.voice_assistant = voice_assistant
 
         brave_scene.dt_tick(FRAME_SECONDS)
@@ -216,7 +221,7 @@ class TestVoiceAssistantMicButton:
 
     @pytest.mark.draws_frames
     @pytest.mark.parametrize('input_mode', [InputMode.CONTROLLER, InputMode.JOYSTICK])
-    def test_the_mic_button_listens_and_answers(self, voice_assistant, input_mode):
+    def test_the_mic_button_listens_and_answers(self, voice_assistant: MockType, input_mode):
         with self._running_with_a_mic_pad(input_mode=input_mode) as (game, scene):
             scene.voice_assistant = voice_assistant
 
@@ -426,9 +431,9 @@ class TestLandingSound:
             scene.dt_tick(FRAME_SECONDS)
         assert scene.player.on_ground
 
-    def test_landing_after_a_fall_plays_land_once(self, brave_scene):
+    def test_landing_after_a_fall_plays_land_once(self, brave_scene: BraveAdventurerScene):
         self._settle_on_the_ground(brave_scene)
-        brave_scene.sounds.reset_mock()
+        recorded_mock(brave_scene.sounds).reset_mock()
         brave_scene.player.velocity_y = 0.0
         brave_scene.player.world_y -= 40  # Lift into the air
 
@@ -436,13 +441,13 @@ class TestLandingSound:
             brave_scene.dt_tick(FRAME_SECONDS)
 
         assert brave_scene.player.on_ground
-        assert brave_scene.sounds.land.play.call_count == 1
+        assert recorded_mock(brave_scene.sounds.land.play).call_count == 1
 
-    def test_standing_still_never_plays_land(self, brave_scene):
+    def test_standing_still_never_plays_land(self, brave_scene: BraveAdventurerScene):
         self._settle_on_the_ground(brave_scene)
-        brave_scene.sounds.reset_mock()
+        recorded_mock(brave_scene.sounds).reset_mock()
 
         for _ in range(60):
             brave_scene.dt_tick(FRAME_SECONDS)
 
-        brave_scene.sounds.land.play.assert_not_called()
+        recorded_mock(brave_scene.sounds.land.play).assert_not_called()
