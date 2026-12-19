@@ -12,7 +12,6 @@ from src.apps.bitmappy.tests.film_strip_support import make_real_animated_sprite
 from src.apps.bitmappy.tests.real_editor_support import open_sprite
 from src.apps.bitmappy.tests.running_editor_support import (
     UndoingEditor,
-    controller_button,
     running_editor_manager,
     running_editor_with_devices,
     running_editor_with_posted_input,
@@ -31,6 +30,7 @@ from glitchygames.display_mode import set_display_mode
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 from glitchygames.ui.checkerboard import CHECKERBOARD_DARK, CHECKERBOARD_LIGHT
 from tests.input.stand_in_devices import STAND_IN_PAD
+from tests.running_game_support import controller_button
 
 # A stand-in controller's instance id (the manager is told about it; no real device)
 INDICATOR_INSTANCE = 12

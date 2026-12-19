@@ -105,8 +105,10 @@ meant to test.
   the input; observe with `mocker.spy` (its `spy_return` for a handler's answer) or on the screen.
 - UI widgets: put them on a running stage with `tests/ui/running_widgets_support.py`
   (`running_widgets`; make each widget with `groups=stage.groups`, then `stage.place`; `click`,
-  `mouse_down`, `move_mouse`, `turn_wheel`, `type_key`, `type_text`, `screen_rgb`). Polled
-  modifiers do not follow posted keys: `hold_modifiers` patches the hardware read. It and the
+  `mouse_down`, `move_mouse`, `turn_wheel`, `type_key`, `type_text`, `screen_rgb`). A dialog
+  scene runs over the stage with `stage.open_scene`; stand-in pads come with
+  `running_widgets(stand_in_devices=...)` and `controller_press`. Polled modifiers do not follow
+  posted keys: `hold_modifiers` patches the hardware read. It and the
   editor's helper both stand on `tests/running_game_support.py` (`RunningGame`, `run_frame`).
 - `tests/test_tests_post_input_through_the_engine.py` fails any use of `pygame.event.post` under
   a `tests/` folder (a call, a variable or callable bound to it, `getattr`, chains of `getattr`

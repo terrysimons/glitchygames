@@ -13,7 +13,6 @@ from typing import TYPE_CHECKING, Any
 import pytest
 from src.apps.bitmappy.tests.running_editor_support import (
     DeviceDrivenEditor,
-    controller_button,
     running_editor_with_devices,
     stand_in_pad,
 )
@@ -28,6 +27,7 @@ from bitmappy.history.operations import (
     ControllerPositionOperationTracker,
 )
 from glitchygames.sources import advance_frame_clock
+from tests.running_game_support import controller_button
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator

@@ -550,6 +550,9 @@ BUTTON_PRESS_TO_THE_WHEEL_HANDLER = (
 )
 # A defect planted in a widget wraps its handler: the code under test, not a stand-in for a press
 A_PLANTED_DEFECT = "a planted defect wrapping the widget's handler, which the engine then calls"
+# A release handed to a dialog scene already left: the engine hands input only to the active
+# scene, and the click that closes a dialog ends while it still is (scenes change between frames)
+A_SCENE_ALREADY_LEFT = 'a release handed to a scene already left, which the engine hands none'
 
 # (file from the repository root, test) -> (its handler calls, why it calls the handler itself)
 ALLOWED_HANDLER_CALLS: dict[tuple[str, str], tuple[int, str]] = {
@@ -907,6 +910,25 @@ ALLOWED_HANDLER_CALLS: dict[tuple[str, str], tuple[int, str]] = {
         'tests/ui/test_menubar_events.py',
         'TestMenuItemNestedSubMenus.test_exit_sends_exit_to_nested_sub_items',
     ): (1, NEVER_HANDED_TO_A_MENU_ITEM),
+    (
+        'tests/ui/test_dialogs.py',
+        (
+            'TestDialogSceneSetupCleanupDismiss.'
+            'test_the_mouse_up_after_the_hand_back_does_not_focus_the_box_again'
+        ),
+    ): (1, A_SCENE_ALREADY_LEFT),
+    ('tests/ui/test_dialogs.py', 'TestInputDialogKeyUpEvent.test_key_up_tab_activates_input_box'): (
+        1,
+        KEY_WITHOUT_THE_FOCUS,
+    ),
+    (
+        'tests/ui/test_dialogs.py',
+        'TestInputDialogKeyUpEvent.test_key_up_non_tab_when_inactive_calls_super',
+    ): (1, KEY_WITHOUT_THE_FOCUS),
+    (
+        'tests/ui/test_dialogs.py',
+        'TestInputDialogKeyDownEvent.test_key_down_tab_activates_input_box',
+    ): (1, KEY_WITHOUT_THE_FOCUS),
     ('tests/ui/test_widgets.py', '_SceneHandingOverTheWheel.on_mouse_scroll_up_event'): (
         1,
         A_SCENES_OWN_DISPATCH,
@@ -990,7 +1012,6 @@ ALLOWED_HANDLER_CALLS_BY_FILE: dict[str, tuple[int, str]] = {
     'tests/sprites/test_sprite_events.py': (6, TO_MOVE),
     'tests/stand_in_harness_games.py': (4, TO_MOVE),
     'tests/test_record_bundled_demos.py': (1, TO_MOVE),
-    'tests/ui/test_dialogs.py': (48, TO_MOVE),
     'tests/world/test_transition_input.py': (7, TO_MOVE),
 }
 

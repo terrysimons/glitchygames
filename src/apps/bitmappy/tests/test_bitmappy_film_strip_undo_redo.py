@@ -18,7 +18,6 @@ import pygame
 import pytest
 from src.apps.bitmappy.tests.running_editor_support import (
     UndoingEditor,
-    controller_button,
     running_editor_with_posted_input,
     stand_in_pad,
 )
@@ -27,6 +26,7 @@ from bitmappy.onion_skinning import get_onion_skinning_manager
 from glitchygames.checks import required
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.input.input_devices import InputMode
+from tests.running_game_support import controller_button
 
 if TYPE_CHECKING:
     from bitmappy.controllers.selection import ControllerSelection
