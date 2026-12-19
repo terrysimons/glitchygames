@@ -274,9 +274,9 @@ def focused_input_box(
 ) -> Generator[tuple[RunningWidgets, InputBox]]:
     """Run an InputBox at (10, 20), 200 by 30, on the stage, with the focus.
 
-    The box is given the focus by its owner's call (``activate``), as its owners do: a plain
-    scene never activates a bare box on a click (tests/ui/test_widgets.py,
-    ``test_inputbox_on_mouse_up_activates``).
+    The box is given the focus by its owner's call (``activate``), as its owners do. A click on
+    a bare box also gives it the focus (tests/ui/test_ui_input.py,
+    ``TestABareInputBoxOnAPlainScene``); these tests start from a box that already has it.
 
     Args:
         text: The box's text.

@@ -1006,6 +1006,16 @@ bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md):
   once the pointer is off it.
 
 A game with widgets still declares the motion and the wheel itself.
+
+Every `on_*_event` an engine sprite or widget defines is reached by this dispatch from a player's
+input, or is listed with its reason (an interface stub, a handler only an owner calls, a callback,
+or dead and awaiting a decision): `tests/test_sprite_input_handlers_are_reachable.py` drives a
+probe sprite on a running scene and fails on any other, and on a listed one that is reached now.
+It checks handler names, not classes, and only the engine package (`src/glitchygames`): a handler
+whose name some sprite's dispatch reaches counts as reached for every class (a `MenuBar` key
+handler, though a menu bar is never focused), and Bitmappy's and the games' sprites are not
+scanned (plans/future-work.md, "The unreached-handler guard checks names").
+
 A game learns of devices from `on_input_device_added` and
 `on_input_device_removed` (`Scene.input_devices`); one that overrides a raw handler still
 receives the event.
@@ -1304,9 +1314,39 @@ player pressed last. (In a scene with `WHEEL_NOTCHES_ARE_CLICKS = False` the whe
   `on_mouse_button_down_event` (Bitmappy's film strip, whose rename box is the name drawn on it:
   `FilmStripSprite`).
 
+**A key's release goes to the sprite that took its press (key capture).** `Scene.on_key_down_event`
+hands a press to the first sprite with `is_active` and notes it, and `Scene.on_key_up_event` hands
+the release to that sprite (`Scene.hand_key_release_to_pressed_sprite`), as the mouse's pointer
+capture does, whether or not it still has the focus
+(bugs/2026-12-18-a-bare-input-box-takes-no-click-and-no-key-release.md):
+
+- The key's repeats go to that sprite too, focused or not: SDL's repeat is no new press
+  (`SceneManager.is_key_repeat`, from `HeldPresses`), so a held Esc that ended a text box's typing
+  never reaches the scene's own key actions (`_handle_scene_key_events`), and the scene never
+  records it as its own press, so its release never quits. A new press of the key ends any capture
+  left over (one whose release a scene's own `on_key_up_event` took without the base's). A window
+  that loses the focus may never get the release of a key held then, so `HeldPresses` forgets the
+  keys held at `WINDOWFOCUSLOST`: the key's next press is a new one, which goes to the sprite
+  focused then (and, with nothing focused, may quit).
+- A press that ends the focus (Esc in a `MultiLineTextBox`) still hands its release to the box,
+  and an `InputBox` lets go of the focus on a Tab or Esc release, so either works straight on a
+  plain scene with no owner forwarding keys.
+- A sprite that has the focus at the release but did not take the press gets nothing from it.
+- A sprite removed before the release gets none; a release whose press no focused sprite took
+  goes to no sprite. Each release goes once. The capture holds its sprite weakly, so a killed sprite
+  is not kept alive by a held key.
+- A scene left for good forgets its captures (`Scene.forget_key_captures`, at its cleanup). One
+  waiting behind a takeover keeps them, so a release kept while a pause screen was up reaches the
+  sprite that took its press (unlike a kept mouse release: a key has no position that belonged to
+  the takeover's screen).
+- A scene that overrides `on_key_down_event` and hands keys out itself (the dialog scenes, the
+  text-input demo) notes no capture, and handles the release in its own `on_key_up_event`.
+
 **A key pressed while a sprite has the focus never quits.** Esc and Q quit on their release, and
 only if `Scene.record_key_press` noted the press. It does not while `Scene.has_keyboard_focus()` is
-True, so the Esc that ends the typing is the box's alone, and the next one quits. The same goes for
+True, nor for a repeat of a key already down, so the Esc that ends the typing is the box's alone
+(also when the game's key repeat repeats it after the box let go of the focus), and the next press
+quits. The same goes for
 a menu item while the mouse button is held on it. A scene that takes keys in something that is no
 sprite with `is_active` overrides `has_keyboard_focus`.
 
@@ -3294,7 +3334,8 @@ scene has none (or there is no active scene), with the game engine's, which logs
 suppresses it (`src/glitchygames/scenes/scene.py`). Four it defines itself:
 
 - `on_key_down_event` takes F3 and F4 for the debug overlay (unless a sprite has keyboard focus),
-  and forwards every other key to the active scene.
+  and forwards every other key to the active scene. A repeat of F3 or F4 goes where its press
+  went: the overlay's does nothing (a held F3 toggles once), a sprite's goes to that sprite.
 - `on_fps_event` forwards to the active scene.
 - `on_game_event` is not forwarded: it calls the callback registered for the event's subtype
   (see [Extending GAMEEVENT](#extending-gameevent-in-your-game)).

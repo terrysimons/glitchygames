@@ -18,8 +18,9 @@ from glitchygames.engine import GameEngine
 from glitchygames.events import KeyEvent
 from glitchygames.scenes import Scene, SceneManager
 from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
-from glitchygames.sprites import RootSprite
+from glitchygames.sprites import RootSprite, Sprite
 from tests.display_canvas import show_canvas_on_new_display
+from tests.ui.running_widgets_support import running_widgets
 
 # Wider than a window manager's smallest window: XQuartz's widens a 64-pixel window to 72, so a
 # real x11 display (nox -s compare-drivers' x11 configurations) would not be the size asked for
@@ -302,6 +303,66 @@ class TestOverlayKeys:
         manager.active_scene = None
         manager.on_key_down_event(key_down(pygame.K_F3))
         assert manager.debug_overlay.is_visible is True
+
+
+class F3TakingSprite(Sprite):
+    """A focused sprite whose focus ends on an F3 press; it notes each F3 press handed to it."""
+
+    def __init__(self: Self, *, groups: pygame.sprite.LayeredDirty) -> None:
+        """Make an 8x8 sprite, focused."""
+        super().__init__(0, 0, 8, 8, name='F3 taker', groups=groups)
+        self.is_active = True
+        self.f3_presses = 0
+
+    @override
+    def on_key_down_event(self: Self, event: KeyEvent) -> None:
+        """Note the press and let go of the focus."""
+        self.f3_presses += 1
+        self.is_active = False
+
+
+class TestOverlayKeysHeldWithKeyRepeat:
+    """A held F3 or F4 with the game's key repeat on: its repeats go where its press went."""
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        'key',
+        [
+            # F3 shows the overlay: its performance panel draws measured frame times
+            pytest.param(
+                pygame.K_F3,
+                marks=pytest.mark.frames_vary(reason='the debug overlay draws measured times'),
+                id='f3',
+            ),
+            pytest.param(pygame.K_F4, id='f4'),
+        ],
+    )
+    def test_holding_an_overlay_key_acts_once(self, key):
+        """F3 or F4 held: the press shows the overlay or moves to the next panel, repeats do not."""
+        with running_widgets() as stage:
+            overlay = stage.manager.debug_overlay
+            # The press and three repeats: an even count, so toggling on each leaves it hidden
+            for _ in range(4):
+                stage.key_down(key)
+            stage.key_up(key)
+
+            if key == pygame.K_F3:
+                assert overlay.is_visible is True
+            else:
+                assert overlay.panel is DebugPanel.COLLISION
+
+    @pytest.mark.draws_frames
+    def test_a_repeat_of_f3_a_sprite_took_stays_with_the_sprite(self):
+        """F3 pressed in a sprite that lets go of the focus on it: the repeat is the sprite's."""
+        with running_widgets() as stage:
+            sprite = F3TakingSprite(groups=stage.groups)
+            stage.place(sprite)
+            stage.key_down(pygame.K_F3)
+            stage.key_down(pygame.K_F3)
+            stage.key_up(pygame.K_F3)
+
+            assert sprite.f3_presses == 2
+            assert stage.manager.debug_overlay.is_visible is False
 
 
 class TestFrameHistory:
