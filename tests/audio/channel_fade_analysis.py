@@ -600,6 +600,50 @@ def check_on_the_chunk_grid(
     raise AssertionError(message)
 
 
+def check_no_chunk_louder_than_its_gains(
+    samples: np.ndarray,
+    *,
+    case: str,
+    recording: Path,
+    kept_directory: Path = FAILED_RECORDING_DIRECTORY,
+) -> None:
+    """Fail, keeping the recording and naming each one, if a chunk is louder than its tone's gains.
+
+    Every probe tone plays centered at full volume, so no chunk's peak may pass
+    ``CENTRED_FULL_LEVEL`` (by more than ``LEVEL_TOLERANCE``). A tone started by ``Channel.play``
+    and then its two-argument gains played at gain 1.0 on both sides in every chunk the mixer
+    thread mixed between the two calls, 1.414 of the centered level: CircleCI's Windows job 8588
+    recorded three (bugs/2026-11-24-channel-fade-step-off-a-chunk-boundary-on-windows.md), whose
+    tone then read as hundreds of off-grid steps. This holds however late the mixer thread or the
+    probe runs, once the start is ``start_at_gains``.
+
+    Args:
+        samples: The recording's left channel (``read_recording``).
+        case: The probe case.
+        recording: The recording's file, copied into ``kept_directory`` on a failure.
+        kept_directory: Where a failing recording is kept (``FAILED_RECORDING_DIRECTORY``).
+
+    Raises:
+        AssertionError: A chunk is louder than its gains; the message names each with its level
+            and where the recording was kept.
+
+    """
+    levels = chunk_levels(samples)
+    loud = np.flatnonzero(levels > 1.0 + LEVEL_TOLERANCE)
+    if loud.size == 0:
+        return
+    kept = keep_failed_recording(recording, case=case, kept_directory=kept_directory)
+    listed = ', '.join(
+        f'chunk {chunk} at {levels[chunk]:.3f}' for chunk in loud[:LISTED_OFF_GRID_POSITIONS]
+    )
+    more = ', ...' if loud.size > LISTED_OFF_GRID_POSITIONS else ''
+    message = (
+        f"{case}: {loud.size} chunks louder than their tone's gains (1.000 is a centered tone at "
+        f'full volume): {listed}{more}; kept at {kept}'
+    )
+    raise AssertionError(message)
+
+
 def off_grid_text(positions: list[int]) -> str:
     """Describe off-grid positions: how many, then the first few with their chunk and offset.
 
