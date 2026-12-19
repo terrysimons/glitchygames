@@ -18,6 +18,7 @@ moving (the fireflies held still), the lit-frame cache gains nothing.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import itertools
 import math
 import sys
@@ -28,7 +29,6 @@ import pygame
 import pytest
 
 import mascot_demo
-from glitchygames.events import KeyEvent
 from glitchygames.exit_codes import ExitCode
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.lighting.lights import LightSet, lights_for_sprite
@@ -68,12 +68,15 @@ from tests.demo_runs import (
 )
 from tests.display_canvas import show_canvas_on_new_display
 from tests.replay.replay_helpers import replay_through_engine
+from tests.running_game_support import GameStart, running_game_from
 
 if TYPE_CHECKING:
     from collections.abc import Generator
     from pathlib import Path
 
     from pytest_mock import MockerFixture
+
+    from tests.running_game_support import RunningGame
 
 DEMO_DISPLAY_SIZE = (1728, 972)
 SMALL_DISPLAY_SIZE = (800, 480)
@@ -107,7 +110,6 @@ OTHER_SEED = 20261126
 # Frames of flight the path tests compare: 20 seconds at 0.1 s
 FLIGHT_FRAMES = 200
 # The flight key, and its labels as the demo words them
-G_EVENT = KeyEvent(pygame.KEYDOWN, key=0, mod=0, unicode='', scancode=pygame.KSCAN_G)
 FLYING_LABEL = 'G: fireflies flying'
 STANDING_LABEL = 'G: fireflies still'
 # The recorded run with the flight key: G on frame 2, an emote on the last scripted frame
@@ -154,6 +156,45 @@ def scene_on(
     if flight is not None:
         options['firefly_flight'] = flight
     return mascot_demo.Game(options=options)
+
+
+@contextlib.contextmanager
+def running_on(
+    size: tuple[int, int], *, fireflies: int | None = None
+) -> Generator[tuple[RunningGame, mascot_demo.Game]]:
+    """Run the demo on a window of that size, its streams seeded, flight at its default.
+
+    The size and the count are asked for as a player asks (``--resolution``, ``--fireflies``;
+    None leaves the count at its default). A frame takes no game time unless the test runs it
+    with ``run_frame_taking``.
+
+    Yields:
+        The running game and the demo's scene.
+
+    """
+    width, height = size
+    count = () if fireflies is None else ('--fireflies', str(fireflies))
+    start = GameStart(
+        random_seed=TEST_SEED, extra_arguments=('--resolution', f'{width}x{height}', *count)
+    )
+    with running_game_from(scene_class=mascot_demo.Game, start=start) as running:
+        yield running
+
+
+def fly_running(game: RunningGame, *, frames: int) -> list[list[tuple[float, float]]]:
+    """Run frames of the running game and return each frame's firefly body positions.
+
+    Returns:
+        One list of (x, y) per frame, in index order.
+
+    """
+    scene = game.scene
+    assert isinstance(scene, mascot_demo.Game)
+    positions = []
+    for _ in range(frames):
+        game.run_frame_taking(FRAME_SECONDS)
+        positions.append([(each.body.world_x, each.body.world_y) for each in scene.fireflies])
+    return positions
 
 
 def hold_fireflies_still(scene: mascot_demo.Game) -> None:
@@ -969,59 +1010,73 @@ def test_a_standing_firefly_stays_at_the_pre_flight_home(size: tuple[int, int]) 
     assert (scene.firefly.world_y - origin_y) % scale == 0
 
 
+@pytest.mark.draws_frames
 def test_g_lets_the_fireflies_fly_and_stops_them_where_they_are() -> None:
     """G: every firefly flies and the label says so; G again: each stops where it is and holds.
 
-    Stopped, a firefly has no behavior and no velocity, and the label says so.
+    Stopped, a firefly has no behavior and no velocity, and the label says so. Each press acts;
+    its release changes nothing.
     """
-    scene = scene_on(DEMO_DISPLAY_SIZE, fireflies=None, flight=None)
-    starts = [(each.body.world_x, each.body.world_y) for each in scene.fireflies]
+    with running_on(DEMO_DISPLAY_SIZE) as (game, scene):
+        starts = [(each.body.world_x, each.body.world_y) for each in scene.fireflies]
+        assert scene.firefly_flight is False
 
-    scene.on_key_down_event(G_EVENT)
-    flown = fly(scene, frames=20)
+        game.key_down(pygame.K_g)
+        assert scene.firefly_flight is True
+        game.key_up(pygame.K_g)
+        flown = fly_running(game, frames=20)
 
-    assert scene.firefly_flight is True
-    assert scene.firefly_flight_label.text == FLYING_LABEL
-    assert all(each.flying for each in scene.fireflies)
-    assert flown[-1] != starts
+        assert scene.firefly_flight is True
+        assert scene.firefly_flight_label.text == FLYING_LABEL
+        assert all(each.flying for each in scene.fireflies)
+        assert flown[-1] != starts
 
-    scene.on_key_down_event(G_EVENT)
-    stopped_at = [(each.body.world_x, each.body.world_y) for each in scene.fireflies]
-    held = fly(scene, frames=20)
+        game.key_down(pygame.K_g)
+        assert scene.firefly_flight is False
+        stopped_at = [(each.body.world_x, each.body.world_y) for each in scene.fireflies]
+        game.key_up(pygame.K_g)
+        assert scene.firefly_flight is False
+        held = fly_running(game, frames=20)
 
-    assert scene.firefly_flight is False
-    assert scene.firefly_flight_label.text == STANDING_LABEL
-    assert all(
-        each.body.behaviors == [] and (each.body.velocity_x, each.body.velocity_y) == (0.0, 0.0)
-        for each in scene.fireflies
-    )
-    assert held[-1] == stopped_at
-    # A firefly told what it already does changes nothing
-    scene.firefly.set_flying(flying=False)
-    assert scene.firefly.body.behaviors == []
+        assert scene.firefly_flight is False
+        assert scene.firefly_flight_label.text == STANDING_LABEL
+        assert all(
+            each.body.behaviors == [] and (each.body.velocity_x, each.body.velocity_y) == (0.0, 0.0)
+            for each in scene.fireflies
+        )
+        assert held[-1] == stopped_at
+        # A firefly told what it already does changes nothing
+        scene.firefly.set_flying(flying=False)
+        assert scene.firefly.body.behaviors == []
 
 
+@pytest.mark.draws_frames
 def test_g_cuts_the_floor_light_again_in_the_same_sprite() -> None:
     """One firefly: standing, the circle around it; flying, the clearing's reach; then again.
 
     The patch stays one sprite (one id, one layer); its rect follows where the firefly can be:
     larger while it flies, and the circle around where it stopped once it stands.
     """
-    scene = scene_on(DEMO_DISPLAY_SIZE, flight=None)
-    patch = scene.floor_light
-    layer = scene.all_sprites.get_layer_of_sprite(patch)
-    standing_size = patch.rect.size
+    with running_on(DEMO_DISPLAY_SIZE, fireflies=1) as (game, scene):
+        patch = scene.floor_light
+        layer = scene.all_sprites.get_layer_of_sprite(patch)
+        standing_size = patch.rect.size
 
-    scene.on_key_down_event(G_EVENT)
-    flying_size = patch.rect.size
-    fly(scene, frames=20)
-    scene.on_key_down_event(G_EVENT)
+        game.key_down(pygame.K_g)
+        flying_size = patch.rect.size
+        game.key_up(pygame.K_g)
+        assert patch.rect.size == flying_size
+        fly_running(game, frames=20)
+        game.key_down(pygame.K_g)
+        stopped_size = patch.rect.size
+        game.key_up(pygame.K_g)
+        assert patch.rect.size == stopped_size
 
-    assert scene.floor_light is patch
-    assert scene.all_sprites.get_layer_of_sprite(patch) == layer
-    assert flying_size[0] > standing_size[0]
-    assert flying_size[1] > standing_size[1]
-    assert patch.rect.size[0] < flying_size[0]
+        assert scene.floor_light is patch
+        assert scene.all_sprites.get_layer_of_sprite(patch) == layer
+        assert flying_size[0] > standing_size[0]
+        assert flying_size[1] > standing_size[1]
+        assert patch.rect.size[0] < flying_size[0]
 
 
 def test_the_flight_label_keeps_one_size() -> None:

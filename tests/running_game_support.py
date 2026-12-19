@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from glitchygames.checks import required
 from glitchygames.events.mouse import MOUSE_WHEEL_BUTTONS
-from glitchygames.input.devices import CONTROLLER_KIND
+from glitchygames.input.devices import CONTROLLER_KIND, DeviceDescriptor
 from glitchygames.input.input_devices import InputMode
 from glitchygames.recording import post_input_event
 from glitchygames.replay.tools.golden_traces import golden_game
@@ -36,7 +36,6 @@ if TYPE_CHECKING:
 
     from pytest_mock import MockerFixture
 
-    from glitchygames.input.devices import DeviceDescriptor
     from glitchygames.scenes import Scene
 
 # Idle frames that leave a running game with nothing marked to redraw
@@ -537,6 +536,28 @@ def look_after_each_logic(*, scene: Scene, mocker: MockerFixture, look: Callable
     mocker.patch.object(scene, 'dt_tick', side_effect=logic_then_look)
 
 
+class GameStart(BaseModel):
+    """How a running game starts: the command line ``running_game_from`` gives the game.
+
+    Attributes:
+        random_seed: The run's master seed (``--random-seed``).
+        input_mode: The run's ``--input-mode`` (the golden harness's default, joystick).
+        stand_in_devices: Devices plugged in from the run's start (tests/input/
+            stand_in_devices.py names the usual ones), whose input the test may post.
+        extra_arguments: More command-line arguments, as a player gives them
+            (``--resolution 1728x972``, the game's own options), after the harness's own, so a
+            later one wins (the harness's own ``--resolution 800x480``).
+
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid', arbitrary_types_allowed=True)
+
+    random_seed: int = 1
+    input_mode: InputMode = InputMode.JOYSTICK
+    stand_in_devices: tuple[DeviceDescriptor, ...] = ()
+    extra_arguments: tuple[str, ...] = ()
+
+
 @contextlib.contextmanager
 def running_game[SceneT: Scene](
     *,
@@ -546,11 +567,7 @@ def running_game[SceneT: Scene](
     stand_in_devices: Sequence[DeviceDescriptor] = (),
     frame_seconds: float = 0.0,
 ) -> Generator[tuple[RunningGame, SceneT]]:
-    """Run a game's scene in the engine's frame harness, its snapshots following the posted input.
-
-    The game starts as ``golden_game`` starts it (temporary saves, the seed, the input mode and
-    the stand-in devices plugged in from the start), and each frame's snapshot shows the posted
-    input (``polled_input_follows``), so a key posted down is held, as a player's is.
+    """Run a game's scene in the engine's frame harness (``running_game_from``).
 
     Args:
         scene_class: The game's scene class.
@@ -564,17 +581,51 @@ def running_game[SceneT: Scene](
     Yields:
         The running game and its scene, an instance of ``scene_class``.
 
+    """
+    start = GameStart(
+        random_seed=random_seed, input_mode=input_mode, stand_in_devices=tuple(stand_in_devices)
+    )
+    with running_game_from(
+        scene_class=scene_class, start=start, frame_seconds=frame_seconds
+    ) as running:
+        yield running
+
+
+@contextlib.contextmanager
+def running_game_from[SceneT: Scene](
+    *,
+    scene_class: type[SceneT],
+    start: GameStart,
+    frame_seconds: float = 0.0,
+) -> Generator[tuple[RunningGame, SceneT]]:
+    """Run a game's scene in the engine's frame harness, its snapshots following the posted input.
+
+    The game starts as ``golden_game`` starts it (temporary saves, the seed, the input mode, the
+    stand-in devices plugged in from the start, and any more arguments ``start`` gives), and
+    each frame's snapshot shows the posted input (``polled_input_follows``), so a key posted
+    down is held, as a player's is.
+
+    Args:
+        scene_class: The game's scene class.
+        start: How the game starts (its command line).
+        frame_seconds: Each frame's dt (the harness keeps the one it is given; 0 runs frames
+            in which no game time passes).
+
+    Yields:
+        The running game and its scene, an instance of ``scene_class``.
+
     Raises:
         TypeError: The active scene the game started on is not a ``scene_class``.
 
     """
-    posted_input = PostedPolledInput(descriptors=stand_in_devices)
+    posted_input = PostedPolledInput(descriptors=start.stand_in_devices)
     with (
         golden_game(
             scene_class=scene_class,
-            random_seed=random_seed,
-            input_mode=input_mode,
-            stand_in_devices=stand_in_devices or None,
+            random_seed=start.random_seed,
+            input_mode=start.input_mode,
+            stand_in_devices=start.stand_in_devices or None,
+            extra_arguments=list(start.extra_arguments),
         ) as manager,
         polled_input_follows(posted_input),
     ):
