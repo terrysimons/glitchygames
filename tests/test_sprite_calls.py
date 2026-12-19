@@ -5,6 +5,7 @@ hold pygame's own sprites, which have none of the engine's methods, so the engin
 """
 
 import pygame
+import pytest
 
 from glitchygames.sprite_calls import call_sprite_handler, sprite_method
 from glitchygames.sprites.root_sprite import RootSprite
@@ -59,3 +60,25 @@ def test_an_engine_sprite_has_every_hook_the_scene_calls():
 
     assert method is not None
     assert method == sprite.update_nested_sprites
+
+
+class FailingHandlerSprite(pygame.sprite.DirtySprite):
+    """pygame's own sprite whose handler fails, as a game's handler with a bug would."""
+
+    def on_key_down_event(self, event: object) -> None:
+        """Fail with an AttributeError, the error asking would otherwise be mistaken for.
+
+        Raises:
+            AttributeError: Always.
+
+        """
+        message = f'the handler failed on {event!r}'
+        raise AttributeError(message)
+
+
+def test_an_error_inside_a_handler_reaches_the_caller():
+    """Asking catches nothing: a handler's own error, even an AttributeError, propagates."""
+    sprite = FailingHandlerSprite()
+
+    with pytest.raises(AttributeError, match='the handler failed'):
+        call_sprite_handler(sprite, 'on_key_down_event', 'the press')

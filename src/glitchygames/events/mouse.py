@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING, Any, ClassVar, Self, cast, override
 if TYPE_CHECKING:
     import argparse
 
-    from glitchygames.sprites.root_sprite import RootSprite
 
 import pygame
 
@@ -614,7 +613,9 @@ def sprites_under_pointer(
     return [sprite for sprite in touched if takes_mouse_events(sprite)]
 
 
-def sprite_taking_the_wheel(scene: object, *, position: tuple[int, int]) -> RootSprite | None:
+def sprite_taking_the_wheel(
+    scene: object, *, position: tuple[int, int]
+) -> pygame.sprite.Sprite | None:
     """Find the sprite a turn of the wheel belongs to: the topmost shown one that scrolls.
 
     A sprite says it scrolls with ``RootSprite.TAKES_MOUSE_WHEEL``. One that does not is looked
@@ -626,7 +627,9 @@ def sprite_taking_the_wheel(scene: object, *, position: tuple[int, int]) -> Root
         position: The pointer's position.
 
     Returns:
-        The sprite, or None when the turn is the scene's (or there is no scene).
+        The sprite, or None when the turn is the scene's (or there is no scene). Any kind of
+        sprite may set ``TAKES_MOUSE_WHEEL``, so it need not have ``on_mouse_wheel_event``: the
+        mouse manager asks before it calls (glitchygames/sprite_calls.py).
 
     """
     all_sprites = cast('Any', scene).all_sprites

@@ -895,3 +895,53 @@ class TestEveryMenuChoiceIsMadeOnce:
 
             assert scene.chosen == chosen
             assert [name for name, item in items.items() if item.is_active] == []
+
+
+class _NamelessMotionSprite(pygame.sprite.DirtySprite):
+    """pygame's own sprite with a mouse handler and no ``name``, so the pointer can be over it."""
+
+    def __init__(self, groups, rect):
+        """Make it cover rect, under the menu item (layer -1), with no motion taken."""
+        super().__init__()
+        self._layer = -1
+        covered = pygame.Rect(rect)
+        self.rect = covered
+        self.image = pygame.Surface(covered.size)
+        self.motions_taken = 0
+        # Added once it has its layer: the group places a sprite by its layer as it is added
+        self.add(groups)
+
+    def on_mouse_motion_event(self, event):
+        """Count the motion."""
+        self.motions_taken += 1
+
+
+class TestAPlainSpriteUnderAMenuItem:
+    """A pygame sprite with no ``name`` under an open menu item raises nothing.
+
+    The menus ask a sprite under the pointer whether it is a ``MenuItem`` before reading its
+    ``name`` (bugs/2026-12-18-a-plain-pygame-sprite-in-a-running-scene-crashes-the-frame.md).
+    """
+
+    @pytest.mark.draws_frames
+    def test_motion_press_and_release_over_both_reach_the_item_alone(self, mocker):
+        """The item takes the motion, press and release; the plain sprite below raises nothing.
+
+        An icon item (no name, so no label over it): the mouse manager hands the motion to the
+        item, the sprite on top, and the item looks for its own sub-items under the pointer.
+        """
+        with running_widgets() as stage:
+            menu_item = _create_menu_item(stage.groups, name=None)
+            plain_sprite = _NamelessMotionSprite(stage.groups, menu_item.rect)
+            stage.run_frame()
+            assert not hasattr(plain_sprite, 'name')
+            moved = mocker.spy(menu_item, 'on_mouse_motion_event')
+            pressed = mocker.spy(menu_item, 'on_left_mouse_button_down_event')
+            released = mocker.spy(menu_item, 'on_left_mouse_button_up_event')
+
+            stage.move_mouse(menu_item.rect.center)
+            stage.click(menu_item.rect.center)
+
+            assert (moved.call_count, pressed.call_count, released.call_count) == (1, 1, 1)
+            assert plain_sprite.motions_taken == 0
+            assert plain_sprite in stage.scene.all_sprites

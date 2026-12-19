@@ -10,24 +10,35 @@ So this scans the engine's source (``src/glitchygames``) and fails, naming the f
 
 - a call of an engine sprite method (``ENGINE_SPRITE_METHODS``: every ``on_*_event`` handler the
   engine's sprite classes have and pygame's ``DirtySprite`` lacks, and the hooks a scene or the
-  debug overlay calls on each sprite) on a local name (``sprite.on_key_up_event(event)``), unless
-  the call is inside an ``if isinstance(<that name>, ...)``, which asked by type;
+  debug overlay calls on each sprite) on a local name (``sprite.on_key_up_event(event)``) or on an
+  item (``self._sprite_given_key_press[key].on_key_up_event(event)``: key capture keeps its
+  sprites in a dict), unless it was asked by type. Asked by type means inside an
+  ``if isinstance(<name>, ...)`` that is the whole test or a term of a top-level ``and`` (never
+  under ``not`` or ``or``, and never in the ``else``), where ``<name>`` is the receiver or the name
+  an item starts from; a ``for`` over such a name's parts (``for part in item.menu_items.values()``)
+  passes the narrowing to its target;
 - a ``getattr(...)`` whose result is called at once (``getattr(sprite, name)(event)``): an ask
   of its own, beside the shared one;
 - a ``getattr`` or ``hasattr`` on a local name with an engine sprite method's name written in it
-  (``hasattr(sprite, 'on_focus_lost')``), outside ``sprite_calls.py``.
+  (``hasattr(sprite, 'on_focus_lost')``), outside ``sprite_calls.py``;
+- a name written in a call of ``call_sprite_handler`` or ``sprite_method`` that is no engine sprite
+  method (a misspelled one would be a call that never happens, silently). A name passed in a
+  variable (``press_handler``) is not read.
 
 A call kept for its reason is listed in ``ALLOWED_CALLS`` with its exact count: one more fails, and
 so does one fewer, so the list only shrinks.
 
-Where the rule stops (a static scan's limit): it reads calls on a local name only, so a call on an
-attribute or an item (``self.dialog.on_key_down_event``, ``self.joysticks[id].on_...``) is not
-read: those are objects the caller made or keeps (a widget's own parts, the event managers'
-proxies), not sprites of a group. A name bound to the method first (``handler = sprite.on_...``)
-is not read either. Members (games, demos, apps) choose their own sprites and are not scanned:
-their loops over their own groups are listed in the bug record. The running check of the same
-rule is ``test_plain_pygame_sprites_in_a_running_scene_survive_every_kind_of_input``
-(tests/scenes/test_scene_events.py).
+Where the rule stops (a static scan's limit): a call on an attribute chain
+(``self.dialog.on_key_down_event``) is not read: those are objects the caller made or keeps (a
+widget's own parts, the scene manager's active scene), not sprites of a group. Not read either: a
+call on a call's result (``self.sprite_at(position).on_...``), a method bound to a name first
+(``handler = sprite.on_...``), ``operator.methodcaller``, and a class asked by ``isinstance``
+that has none of the methods (``isinstance(sprite, pygame.sprite.Sprite)``). Members (games,
+demos, apps) choose their own sprites and are not scanned: their loops over their own groups are
+listed in the bug record and plans/future-work.md. The running checks of the same rule are
+``test_plain_pygame_sprites_in_a_running_scene_survive_every_kind_of_input``
+(tests/scenes/test_scene_events.py) and, for the menus,
+``TestAPlainSpriteUnderAMenuItem`` (tests/ui/test_menubar_events.py).
 """
 
 from __future__ import annotations
@@ -64,6 +75,8 @@ ENGINE_SPRITE_METHODS = (
     )
     - frozenset(dir(pygame.sprite.DirtySprite))
 ) | ENGINE_SPRITE_HOOKS
+# The shared way of asking (glitchygames.sprite_calls), whose second argument is the method's name
+SHARED_WAY = frozenset({'call_sprite_handler', 'sprite_method'})
 # A getattr or hasattr asking for a name: the object, then the name
 ASK_ARGUMENT_COUNT = 2
 # Names a method's owner is called by that are never a sprite of unknown kind
@@ -77,6 +90,12 @@ ALLOWED_CALLS: dict[tuple[str, str], int] = {
     ('events/game.py', 'proxy.on_user_event'): 1,
     ('events/game.py', 'proxy.on_video_expose_event'): 1,
     ('events/game.py', 'proxy.on_video_resize_event'): 1,
+    # The joystick manager's own per-device proxies (JoystickEventProxy), kept by instance id
+    ('events/joystick.py', 'self.joysticks[...].on_joy_axis_motion_event'): 1,
+    ('events/joystick.py', 'self.joysticks[...].on_joy_ball_motion_event'): 1,
+    ('events/joystick.py', 'self.joysticks[...].on_joy_button_down_event'): 1,
+    ('events/joystick.py', 'self.joysticks[...].on_joy_button_up_event'): 1,
+    ('events/joystick.py', 'self.joysticks[...].on_joy_hat_motion_event'): 1,
     # An example's own object, made beside the call
     ('performance/example_usage.py', 'obj.dt_tick'): 1,
     # The active scene's logic step: a Scene, which has it
@@ -85,21 +104,57 @@ ALLOWED_CALLS: dict[tuple[str, str], int] = {
 
 
 def _isinstance_names(test: ast.expr) -> set[str]:
-    """Return the names an ``if`` test asks the type of with ``isinstance``.
+    """Return the names an ``if`` test asks the type of with ``isinstance``, so its body may call.
+
+    Only an ``isinstance`` that is the whole test, or one of the terms of a top-level ``and``,
+    holds in the body: under ``not`` or ``or`` it says nothing of the name there.
 
     Returns:
-        The names: ``sprite`` for ``isinstance(sprite, MenuItem)``, alone or in a boolean.
+        The names: ``sprite`` for ``isinstance(sprite, MenuItem)`` or
+        ``isinstance(sprite, MenuItem) and sprite.name in items``.
 
     """
+    terms = test.values if isinstance(test, ast.BoolOp) and isinstance(test.op, ast.And) else [test]
     return {
-        node.args[0].id
-        for node in ast.walk(test)
-        if isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and node.func.id == 'isinstance'
-        and node.args
-        and isinstance(node.args[0], ast.Name)
+        term.args[0].id
+        for term in terms
+        if isinstance(term, ast.Call)
+        and isinstance(term.func, ast.Name)
+        and term.func.id == 'isinstance'
+        and term.args
+        and isinstance(term.args[0], ast.Name)
     }
+
+
+def _root_name(node: ast.expr) -> str | None:
+    """Return the name an expression starts from: ``item`` for ``item.menu_items.values()``.
+
+    Returns:
+        The name, or None when it starts from something else (a literal, ``super()``).
+
+    """
+    while isinstance(node, ast.Attribute | ast.Subscript | ast.Call):
+        node = node.func if isinstance(node, ast.Call) else node.value
+    return node.id if isinstance(node, ast.Name) else None
+
+
+def _receiver(*, receiver: ast.expr, narrowed: frozenset[str]) -> str | None:
+    """Return how a call's receiver is reported, or None when it is not of unknown kind.
+
+    A local name (not ``self`` or ``cls``) and an item (``noted[key]``, ``self.joysticks[id]``:
+    where key capture keeps its sprites) are read; an attribute chain is the caller's own part.
+    One asked by type (its name, or the name an item starts from) is not reported.
+
+    Returns:
+        ``sprite`` or ``self.joysticks[...]``, or None.
+
+    """
+    if isinstance(receiver, ast.Name):
+        unknown = receiver.id not in OWN_NAMES and receiver.id not in narrowed
+        return receiver.id if unknown else None
+    if isinstance(receiver, ast.Subscript) and _root_name(receiver) not in narrowed:
+        return f'{ast.unparse(receiver.value)}[...]'
+    return None
 
 
 def unasked_calls(*, source: str) -> list[tuple[int, str]]:
@@ -120,6 +175,14 @@ def unasked_calls(*, source: str) -> list[tuple[int, str]]:
             child_narrowed = narrowed
             if isinstance(node, ast.If) and child in node.body:
                 child_narrowed = narrowed | _isinstance_names(node.test)
+            if (
+                isinstance(node, ast.For)
+                and child in node.body
+                and isinstance(node.target, ast.Name)
+                and _root_name(node.iter) in narrowed
+            ):
+                # Each of a narrowed sprite's own parts (``item.menu_items.values()``)
+                child_narrowed = narrowed | {node.target.id}
             if isinstance(child, ast.Call):
                 found.extend(_unasked(call=child, narrowed=child_narrowed))
             visit(child, child_narrowed)
@@ -136,14 +199,9 @@ def _unasked(*, call: ast.Call, narrowed: frozenset[str]) -> list[tuple[int, str
 
     """
     function = call.func
-    if (
-        isinstance(function, ast.Attribute)
-        and function.attr in ENGINE_SPRITE_METHODS
-        and isinstance(function.value, ast.Name)
-        and function.value.id not in OWN_NAMES
-        and function.value.id not in narrowed
-    ):
-        return [(call.lineno, f'{function.value.id}.{function.attr}')]
+    if isinstance(function, ast.Attribute) and function.attr in ENGINE_SPRITE_METHODS:
+        receiver = _receiver(receiver=function.value, narrowed=narrowed)
+        return [] if receiver is None else [(call.lineno, f'{receiver}.{function.attr}')]
     if (
         isinstance(function, ast.Call)
         and isinstance(function.func, ast.Name)
@@ -253,6 +311,16 @@ def test_the_scan_finds_an_unasked_call(source, expected):
         'super().on_key_up_event(event)',
         'self.dialog.on_key_down_event(event)',
         'if isinstance(sprite, MenuItem):\n    sprite.on_left_mouse_button_down_event(event)',
+        (
+            'if isinstance(sprite, MenuItem) and sprite.name in items:\n'
+            '    sprite.on_mouse_exit_event(event)'
+        ),
+        'if isinstance(item, MenuItem):\n    item.menu_items[name].on_mouse_exit_event(event)',
+        (
+            'if isinstance(item, MenuItem):\n'
+            '    for part in item.menu_items.values():\n'
+            '        part.on_mouse_exit_event(event)'
+        ),
         "hasattr(sprite, 'is_active')",
         'sprite.update()',
     ],
@@ -262,6 +330,9 @@ def test_the_scan_finds_an_unasked_call(source, expected):
         'its base',
         'an attribute',
         'asked by type',
+        'asked by type, and more',
+        "a narrowed sprite's item",
+        "a narrowed sprite's parts",
         'not an engine method',
         "pygame's own",
     ],
@@ -276,6 +347,88 @@ def test_an_else_branch_is_not_asked_by_type():
     source = 'if isinstance(sprite, MenuItem):\n    pass\nelse:\n    sprite.on_key_up_event(event)'
 
     assert unasked_calls(source=source) == [(4, 'sprite.on_key_up_event')]
+
+
+@pytest.mark.parametrize(
+    ('test', 'line'),
+    [
+        ('not isinstance(sprite, MenuItem)', 2),
+        ('isinstance(sprite, MenuItem) or sprite.always', 2),
+        ('isinstance(sprite, MenuItem) is False', 2),
+        ('ready and (isinstance(sprite, MenuItem) or sprite.always)', 2),
+    ],
+    ids=['not', 'or', 'compared', 'or inside and'],
+)
+def test_an_isinstance_that_does_not_hold_in_the_body_is_not_asked_by_type(test, line):
+    """Only a whole-test isinstance, or a term of a top-level and, narrows: these do not."""
+    source = f'if {test}:\n    sprite.on_mouse_wheel_event(event)'
+
+    assert unasked_calls(source=source) == [(line, 'sprite.on_mouse_wheel_event')]
+
+
+def test_a_call_on_an_item_is_read():
+    """Key capture keeps its sprites in a dict: a direct call on one of them is found."""
+    source = 'self._sprite_given_key_press[event.key].on_key_up_event(event)'
+
+    assert unasked_calls(source=source) == [
+        (1, 'self._sprite_given_key_press[...].on_key_up_event')
+    ]
+
+
+def test_a_loop_over_an_unasked_sprites_parts_is_not_narrowed():
+    """A for over the parts of a name no isinstance asked about passes no narrowing."""
+    source = 'for part in item.menu_items.values():\n    part.on_mouse_exit_event(event)'
+
+    assert unasked_calls(source=source) == [(2, 'part.on_mouse_exit_event')]
+
+
+def misnamed_asks(*, source: str) -> list[tuple[int, str]]:
+    """Find every name written in a call of the shared way that is no engine sprite method.
+
+    Args:
+        source: A module's source.
+
+    Returns:
+        (line, name) for each.
+
+    """
+    return [
+        (node.lineno, node.args[1].value)
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id in SHARED_WAY
+        and len(node.args) >= ASK_ARGUMENT_COUNT
+        and isinstance(node.args[1], ast.Constant)
+        and isinstance(node.args[1].value, str)
+        and node.args[1].value not in ENGINE_SPRITE_METHODS
+    ]
+
+
+def test_every_name_handed_to_the_shared_way_is_an_engine_sprite_method():
+    """A misspelled handler name would be a call that never happens: none is in the engine."""
+    misnamed = [
+        f'src/glitchygames/{path.relative_to(ENGINE_SOURCE).as_posix()}:{line}: {name!r}'
+        for path in sorted(ENGINE_SOURCE.rglob('*.py'))
+        for line, name in misnamed_asks(source=path.read_text(encoding='utf-8'))
+    ]
+
+    assert misnamed == []
+
+
+@pytest.mark.parametrize(
+    ('source', 'expected'),
+    [
+        ("call_sprite_handler(sprite, 'on_mouse_wheel_evnt', event)", [(1, 'on_mouse_wheel_evnt')]),
+        ("sprite_method(sprite, 'update_nested_sprite')", [(1, 'update_nested_sprite')]),
+        ("call_sprite_handler(sprite, 'on_mouse_wheel_event', event)", []),
+        ('call_sprite_handler(sprite, press_handler, event)', []),
+    ],
+    ids=['a misspelled handler', 'a misspelled hook', 'a real one', 'a variable'],
+)
+def test_the_name_check_finds_a_misspelled_name(source, expected):
+    """A name no engine sprite has is found; a real one, and one in a variable, are not."""
+    assert misnamed_asks(source=source) == expected
 
 
 def test_the_allowed_calls_are_counted_exactly():

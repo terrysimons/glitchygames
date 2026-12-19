@@ -14,7 +14,6 @@ from glitchygames import events
 from glitchygames.color import WHITE
 from glitchygames.events.mouse import MousePointer, sprites_under_pointer
 from glitchygames.recording import post_event
-from glitchygames.sprite_calls import call_sprite_handler
 from glitchygames.sprites import (
     BitmappySprite,
     FocusableSingletonBitmappySprite,
@@ -256,11 +255,12 @@ class MenuBar(FocusableSingletonBitmappySprite):
             # Click the menu item.
             #
             # Don't click sub menus.
-            if collided_sprite.name in self.menu_items:
+            # Asked by type first: a sprite of pygame's own under the pointer may have no name
+            if isinstance(collided_sprite, MenuItem) and collided_sprite.name in self.menu_items:
                 self.log.debug(
                     '%s %s Mouse enter on %s at %s', type(self), self.name, self.name, mouse
                 )
-                call_sprite_handler(collided_sprite, 'on_mouse_enter_event', event)
+                collided_sprite.on_mouse_enter_event(event)
 
                 for menu_item in collided_sprite.menu_items:
                     collided_sprite.menu_items[menu_item].on_mouse_enter_event(event)
@@ -284,11 +284,12 @@ class MenuBar(FocusableSingletonBitmappySprite):
             # Click the menu item.
             #
             # Don't click sub menus.
-            if collided_sprite.name in self.menu_items:
+            # Asked by type first: a sprite of pygame's own under the pointer may have no name
+            if isinstance(collided_sprite, MenuItem) and collided_sprite.name in self.menu_items:
                 self.log.debug(
                     '%s %s Mouse exit on %s at %s', type(self), self.name, self.name, mouse
                 )
-                call_sprite_handler(collided_sprite, 'on_mouse_exit_event', event)
+                collided_sprite.on_mouse_exit_event(event)
 
                 for menu_item in collided_sprite.menu_items:
                     collided_sprite.menu_items[menu_item].on_mouse_exit_event(event)
@@ -717,19 +718,20 @@ class MenuItem(BitmappySprite):
         collided_sprites = sprites_under_pointer(group=self.all_sprites, pos=event.pos)
 
         for collided_sprite in collided_sprites:
-            if collided_sprite.name in self.menu_items:
+            # Asked by type first: a sprite of pygame's own under the pointer may have no name
+            if isinstance(collided_sprite, MenuItem) and collided_sprite.name in self.menu_items:
                 self.log.debug(
                     'Mouse enter on %s %s at %s',
                     collided_sprite.name,
                     collided_sprite.rect,
                     mouse.rect,
                 )
-                call_sprite_handler(collided_sprite, 'on_mouse_motion_event', event)
+                collided_sprite.on_mouse_motion_event(event)
 
                 # menu_items maps names to items: iterate the items (iterating the dict gave
                 # the names, strings without handlers)
                 for submenu in collided_sprite.menu_items.values():
-                    call_sprite_handler(submenu, 'on_mouse_motion_event', event)
+                    submenu.on_mouse_motion_event(event)
 
         self.has_focus = False
 
@@ -751,17 +753,18 @@ class MenuItem(BitmappySprite):
             # Click the menu item.
             #
             # Don't click sub menus.
-            if collided_sprite.name in self.menu_items:
+            # Asked by type first: a sprite of pygame's own under the pointer may have no name
+            if isinstance(collided_sprite, MenuItem) and collided_sprite.name in self.menu_items:
                 self.log.debug(
                     'Mouse enter on %s %s at %s',
                     collided_sprite.name,
                     collided_sprite.rect,
                     mouse.rect,
                 )
-                call_sprite_handler(collided_sprite, 'on_mouse_enter_event', event)
+                collided_sprite.on_mouse_enter_event(event)
 
                 for submenu in collided_sprite.menu_items.values():
-                    call_sprite_handler(submenu, 'on_mouse_enter_event', event)
+                    submenu.on_mouse_enter_event(event)
 
         self.has_focus = True
 
@@ -782,18 +785,19 @@ class MenuItem(BitmappySprite):
             # Click the menu item.
             #
             # Don't click sub menus.
-            if collided_sprite.name in self.menu_items:
+            # Asked by type first: a sprite of pygame's own under the pointer may have no name
+            if isinstance(collided_sprite, MenuItem) and collided_sprite.name in self.menu_items:
                 self.log.debug(
                     'Mouse exit on %s %s at %s',
                     collided_sprite.name,
                     collided_sprite.rect,
                     mouse,
                 )
-                call_sprite_handler(collided_sprite, 'on_mouse_exit_event', event)
+                collided_sprite.on_mouse_exit_event(event)
 
                 # Leaving the item leaves its sub-items too (this sent them an enter event)
                 for submenu in collided_sprite.menu_items.values():
-                    call_sprite_handler(submenu, 'on_mouse_exit_event', event)
+                    submenu.on_mouse_exit_event(event)
 
         self.has_focus = False
         self.dirty = 1
@@ -905,7 +909,8 @@ class MenuItem(BitmappySprite):
             # Click the menu item.
             #
             # Don't click sub menus.
-            if collided_sprite.name in self.menu_items:
+            # Asked by type first: a sprite of pygame's own under the pointer may have no name
+            if isinstance(collided_sprite, MenuItem) and collided_sprite.name in self.menu_items:
                 clicked_sprite: object = collided_sprite
                 self.log.debug(
                     '%s Mouse button down on %s at %s',
@@ -913,7 +918,7 @@ class MenuItem(BitmappySprite):
                     collided_sprite.name,
                     mouse.rect,
                 )
-                call_sprite_handler(collided_sprite, 'on_left_mouse_button_down_event', event)
+                collided_sprite.on_left_mouse_button_down_event(event)
 
     @override
     def on_right_mouse_drag_event(
