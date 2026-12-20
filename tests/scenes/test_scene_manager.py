@@ -861,6 +861,74 @@ class _SceneThatAsksToQuitFromItsLogic(_SceneThatKeepsRunning):
             self.scene_manager.quit()
 
 
+class _RepeatHandlerError(RuntimeError):
+    """What ``_SceneWhoseRepeatHandlerRaises`` raises for a key's repeat."""
+
+
+class _SceneWhoseRepeatHandlerRaises(_SceneThatIgnoresKeyReleases):
+    """A stand-in whose key-down handler raises for a key's repeat (its press does nothing)."""
+
+    NAME = 'RepeatHandlerRaises'
+
+    def on_key_down_event(self, event: events.KeyEvent) -> None:
+        """Raise for a repeat.
+
+        Raises:
+            _RepeatHandlerError: For a press of a key already down.
+
+        """
+        if self.scene_manager.is_key_repeat(event=event):
+            raise _RepeatHandlerError(event.key)
+
+
+# The key a nested delivery lets go of: no other key is pressed in that test
+NESTED_RELEASE_KEY = pygame.K_b
+
+
+class _SceneThatDeliversAnEventDuringARepeat(_SceneThatKeepsRunning):
+    """A stand-in that asks to quit for a press, and has a repeat's delivery hold another event.
+
+    For a repeat, the engine delivers a release of ``NESTED_RELEASE_KEY`` in the middle (its handler
+    asks to quit), then the scene asks to quit itself.
+    """
+
+    NAME = 'DeliversAnEventDuringARepeat'
+
+    def on_key_down_event(self, event: events.KeyEvent) -> None:
+        """Ask for a press; deliver the nested release, then ask, for a repeat."""
+        if self.scene_manager.is_key_repeat(event=event):
+            game_engine = required(self.scene_manager.game_engine, what='the game engine')
+            game_engine.deliver_pygame_event(
+                pygame_event=_key_event(event_type=pygame.KEYUP, key=NESTED_RELEASE_KEY)
+            )
+        self.scene_manager.quit()
+
+    def on_key_up_event(self, event: events.KeyEvent) -> None:
+        """Ask to quit for the nested release; nothing for the held key's own release."""
+        if event.key == NESTED_RELEASE_KEY:
+            self.scene_manager.quit()
+
+
+class _RawEventSceneThatAsksToQuitOnEveryKeyPress(_QuietScene):
+    """A raw-event scene (``process_event``) asking to quit for every key-down, repeats included.
+
+    It notes each QUIT, which comes to it rather than to the scene manager.
+    """
+
+    NAME = 'RawEventAsksToQuitOnEveryKeyPress'
+
+    def __init__(self, options=None, groups=None):
+        super().__init__(options=options, groups=groups)
+        self.quit_events_taken = 0
+
+    def process_event(self, event: pygame.event.Event) -> None:
+        """Ask to quit for a key-down; count a QUIT."""
+        if event.type == pygame.KEYDOWN:
+            self.scene_manager.quit()
+        elif event.type == pygame.QUIT:
+            self.quit_events_taken += 1
+
+
 def _key_event(*, event_type: int, key: int) -> pygame.event.Event:
     """A key's press or release, as SDL reports them, with no modifier held.
 
@@ -977,6 +1045,66 @@ class TestAHeldKeyAsksToQuitOncePerPress:
             scene = manager.active_scene
             assert isinstance(scene, _SceneThatIgnoresKeyReleases)
             assert scene.quit_requests_asked == [pygame.QUIT]
+
+    @pytest.mark.draws_frames
+    def test_a_quit_asked_after_a_repeats_handler_raised_is_posted(self):
+        """A repeat's handler raised, and the run went on: a later quit still posts.
+
+        The engine goes on after an error in a handler (``deliver_event`` leaves nothing of the
+        event for the next one), so the repeat's delivery ends with the error.
+        """
+        with golden_game(scene_class=_SceneWhoseRepeatHandlerRaises, random_seed=1) as manager:
+            press, repeat, _release = _held_presses(key=pygame.K_a, presses=1, repeats=1)
+            post_input_event(press)
+            manager.dt = FRAME_SECONDS
+            manager.run_frame()
+            post_input_event(repeat)
+            with pytest.raises(_RepeatHandlerError):
+                manager.run_frame()
+
+            manager.quit()
+            manager.run_frame()
+
+            scene = manager.active_scene
+            assert isinstance(scene, _SceneWhoseRepeatHandlerRaises)
+            assert scene.quit_requests_asked == [pygame.QUIT]
+
+    @pytest.mark.draws_frames
+    def test_an_event_delivered_during_a_repeat_is_judged_on_its_own(self):
+        """A release delivered inside a repeat's delivery is judged on its own.
+
+        Its quit posts; the repeat's own quit, asked after it, still posts nothing. Press: one
+        QUIT. Repeat: the nested release's QUIT, and none for the repeat. Two in all.
+        """
+        with golden_game(
+            scene_class=_SceneThatDeliversAnEventDuringARepeat, random_seed=1
+        ) as manager:
+            _run_with_each_event_in_a_frame_of_its_own(
+                manager,
+                frame_events=_held_presses(key=pygame.K_a, presses=1, repeats=1),
+                all_in_one_frame=False,
+            )
+
+            scene = manager.active_scene
+            assert isinstance(scene, _SceneThatDeliversAnEventDuringARepeat)
+            assert scene.quit_requests_asked == [pygame.QUIT, pygame.QUIT]
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('repeats', [0, 2])
+    def test_a_raw_event_scene_asks_once_per_press(self, repeats):
+        """A ``process_event`` scene's key-down asks once per press, whatever its repeats."""
+        with golden_game(
+            scene_class=_RawEventSceneThatAsksToQuitOnEveryKeyPress, random_seed=1
+        ) as manager:
+            _run_with_each_event_in_a_frame_of_its_own(
+                manager,
+                frame_events=_held_presses(key=pygame.K_a, presses=1, repeats=repeats),
+                all_in_one_frame=False,
+            )
+
+            scene = manager.active_scene
+            assert isinstance(scene, _RawEventSceneThatAsksToQuitOnEveryKeyPress)
+            assert scene.quit_events_taken == 1
 
 
 class TestSceneShake:

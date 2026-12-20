@@ -5152,10 +5152,14 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         self._keys_pressed_in_scene.clear()
 
     def _handle_quit_key_press(self) -> None:
-        """Handle quit key press when no sprites are focused."""
+        """Ask to quit for a Q or Esc release when no sprites are focused.
+
+        Through ``scene_manager.quit()``, the one place that posts a QUIT
+        (tests/test_quit_post_source_guard.py). A release is never a key's repeat, so it always
+        posts.
+        """
         self.log.info('Quit requested')
-        # Post a QUIT event to ensure proper cleanup
-        post_event(pygame.event.Event(pygame.QUIT))
+        self.scene_manager.quit()
 
     @override
     def on_audio_device_added_event(self: Self, event: events.AudioDeviceEvent) -> None:

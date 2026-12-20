@@ -4888,13 +4888,12 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
 
     @classmethod
     def quit_game(cls) -> None:
-        """Quit the game.
+        """Ask to end the run: the current context's ``scene_manager.quit()`` posts the QUIT.
 
-        Emits a events.HashableEvent(pygame.QUIT, {}) event.
-
+        That is the one place a QUIT is posted (tests/test_quit_post_source_guard.py), so a quit
+        asked for here while a key's repeat is delivered posts none, as there.
         """
-        # put a quit event in the event queue.
-        post_event(pygame.event.Event(pygame.QUIT, {}))
+        SceneManager().quit()
 
     def handle_event(self, event: events.HashableEvent) -> None:
         """Handle pygame events.

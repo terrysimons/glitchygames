@@ -37,6 +37,13 @@
   today's and any later one, asks once per press. A quit asked outside a repeat's delivery (a game's
   logic, a supervisor, a fresh press) posts as before. Documented in `docs/architecture/event_system.md`
   ("Scenes change between events") and the two methods' docstrings.
+  - The two other places that posted a QUIT themselves now ask `scene_manager.quit()`: the base
+    scene's Q and Esc release (`Scene._handle_quit_key_press`; a release is never a repeat, so it
+    posts as before) and `GameEngine.quit_game`. A guard keeps it so:
+    `tests/test_quit_post_source_guard.py` fails any engine or member function that builds a QUIT
+    event but `SceneManager.quit_game` and one named exception, `GameEngine._hand_back_power_on`
+    (the player's own window close during the CRT power-on sequence, posted again as the player's
+    recorded input; `quit()` would post it as the engine's own event).
 - **Tests**:
   - `test_a_held_escape_asks_to_quit_once` (pause screen; the strict xfail, now passing; it counts the
     QUITs that reach `on_quit_event` rather than the calls to `quit()`, which the fix still gets).
@@ -50,7 +57,10 @@
     included, and decline every QUIT so each is counted. Two presses of Esc, Q, SPACE or A, each held
     through 0, 1 or 4 repeats, a frame per event or all in one frame: two QUITs (48 cases). Two more:
     a quit asked by game logic in the frame after each key-down, repeats included, still posts (3
-    QUITs); a quit asked after a repeat's delivery is over still posts.
+    QUITs); a quit asked after a repeat's delivery is over still posts; a quit asked after a
+    repeat's handler raised still posts; an event the engine delivers inside a repeat's delivery
+    is judged on its own (its quit posts, the repeat's does not); a raw `process_event` scene asks
+    once per press.
 - **Siblings** (swept 2026-12-19: every `scene_manager.quit()`, `quit_game()` and posted QUIT in `src/`):
 
   | Site | Quits on | Covered by |
@@ -61,16 +71,22 @@
   | Brave Adventurer's title screen Q | press | the shared fix; its test |
   | Base `Scene` Q and Esc (`_handle_quit_key_press`) | release, once per press | not in the class |
   | Gamepad B / Back (pause, game-over, title, games), Bitmappy's controller Back | button press: SDL repeats keys only | not in the class |
-  | Bitmappy's menu Quit and quit prompt (`editor.py`) | a menu item or dialog answer | not a key's press |
+  | Bitmappy's menu Quit (`editor.py`) | a menu item event | not a key's press |
+  | Bitmappy's quit prompt (`ConfirmationDialogScene` in `ui/dialogs.py`, then `editor.py`'s `_remember_saved_then_quit` / `_quit_without_saving`) | Enter, Space or Esc key-down, repeats included | the shared fix: a choice made by a repeat asks no QUIT |
   | `engine/game_engine.py` signal and supervisor paths | `quit_requested` / a posted QUIT, no key | not in the class |
 
 - **Outside the quit path, the same class, not fixed (reported)**: the games' other press actions also
   fire on repeats, as `ActionMap.get_action` names the action for a repeat as for a press: Brave
   Adventurer's and Clockwork Keep's jump (a held jump key may jump again on a repeat once landed; not reproduced),
   and every game's P pause (harmless: the pause screen is active by the repeat).
+  - `ConfirmationDialogScene.on_key_down_event` chooses on Enter, Space or Esc without asking
+    `is_key_repeat`, so a key held since before the dialog opened (Space or Enter held as the
+    window is closed over Bitmappy's unsaved work) chooses on its first repeat there: a choice the
+    player never pressed on the dialog. Not reproduced, not fixed here.
 - **Invariant that catches the class (for quitting)**: `TestAHeldKeyAsksToQuitOncePerPress`: one press,
   held through any number of repeats, asks to quit as one press does.
 - **Reporter**: Claude (the review of the pause-screen round)
 - **Date Reported**: 2026-12-19
 - **Date Resolved**: 2026-12-19
-- **Files**: `src/glitchygames/scenes/scene.py`, `docs/architecture/event_system.md`
+- **Files**: `src/glitchygames/scenes/scene.py`, `src/glitchygames/engine/game_engine.py`,
+  `docs/architecture/event_system.md`, `tests/test_quit_post_source_guard.py`
