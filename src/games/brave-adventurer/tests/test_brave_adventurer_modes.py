@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Self
 
 import pygame
+import pygame.freetype
 import pytest
 from pydantic import BaseModel, ConfigDict
 
@@ -52,7 +53,7 @@ from glitchygames.fonts.font_cache import (
     FONT_CACHE_READ_ONLY_ROOT_VARIABLE,
     FONT_CACHE_ROOT_VARIABLE,
 )
-from glitchygames.fonts.font_manager import font_file_of, render_line
+from glitchygames.fonts.font_manager import TextFont, font_file_of, render_line
 from glitchygames.fonts.resolver import (
     declared_font_ids,
     game_catalog,
@@ -112,6 +113,26 @@ def _start_display():
         # The harness's canvas pattern on it: a new display is black, which its black-frame
         # guard fails
         show_canvas_on_new_display(size=SCREEN_SIZE)
+
+
+def _face_name(text_font: TextFont) -> str:
+    """Return the face name of a text font, which is a pygame.font or a pygame.freetype font.
+
+    Args:
+        text_font: The font.
+
+    Returns:
+        The face's name.
+
+    Raises:
+        TypeError: If the font is neither a pygame.font nor a pygame.freetype font.
+
+    """
+    face = text_font.font
+    if not isinstance(face, (pygame.font.Font, pygame.freetype.Font)):
+        message = f'the face is a stand-in with no name: {type(face).__name__}'
+        raise TypeError(message)
+    return face.name
 
 
 def _pixels_of_color(
@@ -467,7 +488,7 @@ class TestTheTitleScreen:
             for _ in range(IDLE_FRAMES):
                 manager.dt = FRAME_SECONDS
                 manager.run_frame()
-            screen = pygame.display.get_surface()
+            screen = required(pygame.display.get_surface(), what='the display')
             screen_rect = screen.get_rect()
             lines = [s for s in scene.all_sprites if isinstance(s, CenteredLineSprite)]
             cards = [s for s in scene.all_sprites if isinstance(s, GameChoiceCard)]
@@ -522,7 +543,10 @@ class TestTheTitleScreen:
             _run_frames(manager, release(choose_key))
 
             assert type(manager.active_scene) is scene_class
-            assert manager.active_scene.options is manager.game_engine.OPTIONS
+            assert (
+                manager.active_scene.options
+                is required(manager.game_engine, what="the manager's game engine").OPTIONS
+            )
 
     @pytest.mark.draws_frames
     def test_a_release_without_its_press_on_the_title_screen_chooses_nothing(self, tmp_path):
@@ -768,11 +792,11 @@ class TestTheGamesFonts:
         scene = TitleScene(options={})
 
         title_font = game_font(size=TITLE_SIZE)
-        assert (title_font.font.name, title_font.point_size) == ('Tiny5', TITLE_SIZE)
+        assert (_face_name(title_font), title_font.point_size) == ('Tiny5', TITLE_SIZE)
         assert scene.cards
         for card in scene.cards:
-            assert card._name_font.font.name == 'Tiny5'
-            assert card._description_font.font.name == 'Tiny5'
+            assert _face_name(card._name_font) == 'Tiny5'
+            assert _face_name(card._description_font) == 'Tiny5'
 
     def test_the_title_screen_names_tiny5_as_the_screen_font(self):
         """The launcher is the class the engine is given: its games' engine screens read it."""

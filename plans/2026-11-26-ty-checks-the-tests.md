@@ -636,3 +636,18 @@ strip undo fallback was), and turn the guard on for the folder in the same commi
   - Follow-up: `tests/test_workspace_config.py` pinned the old layer globs in ty's exclude (for
     pre-flight C12's mocker.patch reason, gone); restated as "a member's tests are checked as
     `tests/` is", plus a new check that exclude names only member test folders (nothing stale).
+
+### Brave Adventurer and Clockwork Keep tests leave ty's exclude list (the owner's yes, 2026-12-19)
+
+  - Findings: Brave Adventurer 24, Clockwork Keep 8, all fixed in the tests with no suppression:
+    `required(...)` for optional values (display surface, frame, rumble, filter, tremolo, engine),
+    `isinstance` narrowing of the manager's active scene, real `GroundSegment`s and a real
+    `Tinker` in place of `SimpleNamespace` stand-ins, a face-name helper over the engine's font
+    wrapper, and the abstract-class test checking `inspect.isabstract(LevelManager)` and its exact
+    `__abstractmethods__` instead of building it (the owner: no suppression, no helper).
+  - Every fixture in both folders, and every test parameter that receives one, is typed, so a
+    wrong argument through a fixture fails the gate (planted through `clockwork_scene`,
+    `brave_scene` and `real_scene`).
+  - `sound-board-demo/tests` (0 findings) left the list too (the owner's yes, 2026-12-19).
+  - ty's exclude names the two members left: `zombies-aint-my-neighbors/tests` (32 findings)
+    and `joystick-demo/tests` (4).
