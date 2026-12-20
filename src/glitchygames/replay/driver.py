@@ -53,11 +53,12 @@ session again, and every frame's sprites are compared with the recorded frame. T
    flags (rule 4 of glitchygames/feature_flags.py) are served back once the recorded options are
    in place (``serve_recorded_gameplay_flags``): each answers the recording's value, or its
    ``value_when_unrecorded`` when the recording holds none, whatever the replay's command line
-   says (a typed opposite value gets one WARNING naming the flag); a recorded value that is not
-   a bool is a malformed header (``UNUSABLE_INPUT``). A recording holding a removed gameplay
-   flag's other value than the one kept (``feature_flags.RETIRED_GAMEPLAY_FLAGS``) is refused
-   before anything runs (``ReplayRefusedError``, ``UNUSABLE_INPUT``), naming the flag. Like the
-   pins, the served values are the context's alone.
+   says (a typed opposite value gets one WARNING naming the flag). Before anything changes, a
+   recorded gameplay value that is not a bool is a malformed header (``TraceFormatError``,
+   ``UNUSABLE_INPUT``), and a recording holding a removed gameplay flag's other value than the
+   one kept (``feature_flags.RETIRED_GAMEPLAY_FLAGS``) is refused (``ReplayRefusedError``,
+   ``UNUSABLE_INPUT``), each naming the flag. Like the pins, the served values are the context's
+   alone.
    The engine
    installs the sources before the first frame; while installed they own the internal-post
    tracker (glitchygames/recording.py).
@@ -306,7 +307,7 @@ from glitchygames.exit_codes import ExitCode
 from glitchygames.feature_flags import (
     FEATURE_FLAG_CATALOG,
     FlagCatalog,
-    FlagOptionError,
+    malformed_gameplay_value,
     option_name,
     retired_gameplay_flag_refusal,
     run_local_option_names,
@@ -3685,6 +3686,57 @@ def display_size_refusal(*, header: Mapping[str, Any], display_size: tuple[int, 
     )
 
 
+def refuse_recorded_flags(*, recorded: Mapping[str, Any], flag_catalog: FlagCatalog) -> None:
+    """Refuse a recording whose feature flags cannot be replayed (rule 1).
+
+    Args:
+        recorded: The recording's options (its header's).
+        flag_catalog: The declared and the retired gameplay flags.
+
+    Raises:
+        TraceFormatError: If a gameplay flag's value is not a bool (a malformed header).
+        ReplayRefusedError: If it holds a removed gameplay flag's other value than the kept one.
+
+    """
+    malformed_value = malformed_gameplay_value(recorded=recorded, flags=flag_catalog.declared)
+    if malformed_value is not None:
+        raise TraceFormatError(malformed_value)
+    retired_refusal = retired_gameplay_flag_refusal(recorded=recorded, retired=flag_catalog.retired)
+    if retired_refusal is not None:
+        raise ReplayRefusedError(retired_refusal)
+
+
+def warn_of_options_from_another_build(
+    *, options: Mapping[str, Any], recorded: Mapping[str, Any], flag_catalog: FlagCatalog
+) -> None:
+    """Warn once when a recording holds options this game does not have (rule 1).
+
+    A recording made by another build (a branch, a newer release) may hold a gameplay flag, or
+    any option, that this build does not declare: nothing replays it, so the replay may diverge
+    with no other sign. The run's own options (``REPLAY_LOCAL_OPTIONS``) and the retired gameplay
+    flags are known.
+
+    Args:
+        options: The run's parsed options, before the recorded ones are applied.
+        recorded: The recording's options (its header's).
+        flag_catalog: The declared and the retired gameplay flags.
+
+    """
+    retired_options = {option_name(flag_name=retired) for retired in flag_catalog.retired}
+    unknown = sorted(
+        name
+        for name in recorded
+        if name not in options and name not in REPLAY_LOCAL_OPTIONS and name not in retired_options
+    )
+    if unknown:
+        LOG.warning(
+            'The recording holds options this game does not have (%s): it was made by another '
+            'build, and a gameplay flag or option among them is not replayed, so the replay may '
+            'diverge',
+            ', '.join(unknown),
+        )
+
+
 def start_replay(
     *,
     path: Path,
@@ -3697,10 +3749,12 @@ def start_replay(
 
     A recording of another game raises ReplayRefusedError (``check_recorded_game``), and so does
     a plain replay of one whose recorded font cannot be drawn as recorded
-    (``pin_recorded_fonts``; its fonts are pinned otherwise); an unreadable file, or a
-    malformed ``fonts``, raises TraceFormatError or OSError (``ReplaySources.from_path``,
-    ``recorded_fonts``). The engine exits with ``ExitCode.UNUSABLE_INPUT`` on each, or
-    ``ExitCode.MISSING_INPUT`` for a missing file.
+    (``pin_recorded_fonts``; its fonts are pinned otherwise), and one holding a removed gameplay
+    flag's other value (``refuse_recorded_flags``); an unreadable file, a malformed ``fonts``
+    or a gameplay flag's value that is not a bool raises TraceFormatError or OSError
+    (``ReplaySources.from_path``, ``recorded_fonts``, ``refuse_recorded_flags``). The engine
+    exits with ``ExitCode.UNUSABLE_INPUT`` on each, or ``ExitCode.MISSING_INPUT`` for a missing
+    file.
 
     Args:
         path: The recording.
@@ -3722,11 +3776,6 @@ def start_replay(
 
     Returns:
         The replay's sources, not yet installed.
-
-    Raises:
-        ReplayRefusedError: For a recording of another game, one whose font cannot be drawn as
-            recorded, or one holding a removed gameplay path (rule 1).
-        TraceFormatError: For a malformed recording, a gameplay flag's recorded value included.
 
 
     """
@@ -3775,12 +3824,8 @@ def start_replay(
     sources = ReplaySources.from_path(path=path, options=replay_options)
     check_recorded_game(header=sources.header, game_class=game_class, is_rebaseline=is_rebaseline)
     recorded_options = sources.header.get(OPTIONS_HEADER_FIELD, {})
-    # Before anything runs: a removed gameplay path cannot be replayed (rule 1)
-    retired_refusal = retired_gameplay_flag_refusal(
-        recorded=recorded_options, retired=flag_catalog.retired
-    )
-    if retired_refusal is not None:
-        raise ReplayRefusedError(retired_refusal)
+    # Before anything changes (rule 1)
+    refuse_recorded_flags(recorded=recorded_options, flag_catalog=flag_catalog)
     # Before anything runs: a recorded font that cannot be drawn as recorded refuses the replay
     # (a rebaseline draws one no catalog lists any more with today's file), and the rest are
     # pinned in this (the replay's) engine context (rule 1)
@@ -3798,6 +3843,9 @@ def start_replay(
             recorded_version,
             installed_version,
         )
+    warn_of_options_from_another_build(
+        options=options, recorded=recorded_options, flag_catalog=flag_catalog
+    )
     apply_recorded_options(
         options=options,
         recorded=recorded_options,
@@ -3806,13 +3854,11 @@ def start_replay(
     # A removed flag has no option: its recorded value (the kept one) is no option of this run
     for retired_name in flag_catalog.retired:
         options.pop(option_name(flag_name=retired_name), None)
-    # Once, before any scene is built: what the recorded game did is what it does (rule 1)
-    try:
-        overrides = serve_recorded_gameplay_flags(
-            options=options, recorded=recorded_options, flags=flag_catalog.declared
-        )
-    except FlagOptionError as error:
-        raise TraceFormatError(str(error)) from error
+    # Once, before any scene is built: what the recorded game did is what it does (rule 1); its
+    # values were checked above, before anything changed
+    overrides = serve_recorded_gameplay_flags(
+        options=options, recorded=recorded_options, flags=flag_catalog.declared
+    )
     for flag_override in overrides:
         LOG.warning(
             '--%s%s is overridden: the gameplay flag replays %s, as the recording says',

@@ -38,6 +38,7 @@ from glitchygames.feature_flags import (
     FlagState,
     UndeclaredFeatureFlagError,
     add_flag_arguments,
+    declare_catalog,
     declare_flags,
     flag_state,
     flag_state_lines,
@@ -47,6 +48,7 @@ from glitchygames.feature_flags import (
     serve_recorded_gameplay_flags,
     take_flag_options,
 )
+from glitchygames.replay import driver
 from glitchygames.replay.driver import (
     REPLAY_LOCAL_OPTIONS,
     ReplayRefusedError,
@@ -1030,7 +1032,9 @@ def test_a_planted_release_flag_fails_the_day_after_it_expires(today, expired):
 
 def test_no_flag_is_asked_in_a_context_left_alone():
     """The harness starts each test with nothing asked, as a fresh process would."""
-    current_context().value(slot=feature_flags.FLAG_OPTIONS_SLOT).asked = {'lucid_circuit': False}
+    current_context().value(
+        slot=feature_flags.FLAG_OPTIONS_SLOT
+    ).answers = feature_flags.FlagAnswers(asked={'lucid_circuit': False}, recorded={})
     assert not flag_state(name=LUCID_CIRCUIT).value
 
     harness._reset_all_singleton_instances()
@@ -1057,7 +1061,7 @@ def catalog(*declarations: FeatureFlag, retired: dict[str, bool] | None = None) 
         The catalog.
 
     """
-    return FlagCatalog(
+    return declare_catalog(
         declared=MappingProxyType(declare_flags(*declarations)),
         retired=MappingProxyType(retired or {}),
     )
@@ -1111,7 +1115,10 @@ def start_a_replay(
         The replay's options.
 
     """
-    options = parsed(*arguments, flags=flag_catalog.declared)
+    # Every option the game has, as its engine parses them, then the throwaway flags' own
+    with command_line([]):
+        options = GameEngine.initialize_arguments(game)
+    options.update(parsed(*arguments, flags=flag_catalog.declared))
     take_flag_options(options=options, flags=flag_catalog.declared)
     start_replay(path=recording, game_class=game, options=options, flag_catalog=flag_catalog)
     return options
@@ -1301,9 +1308,9 @@ def test_a_recording_of_a_removed_gameplay_path_is_refused_naming_the_flag(
         start_a_replay(recording=recording, game=quick_game, arguments=(), flag_catalog=flags)
 
     assert str(refusal.value) == (
-        f'it was recorded with the gameplay flag {GONE} {"off" if kept else "on"} '
-        f'({not kept!r}), but that flag was removed keeping its {"on" if kept else "off"} '
-        'behavior, so it would diverge; refusing to replay it'
+        f'it was recorded with the gameplay flag {GONE} {"off" if kept else "on"}, but that '
+        f'flag was removed keeping its {"on" if kept else "off"} behavior, so it would diverge; '
+        'refusing to replay it'
     )
 
 
@@ -1326,10 +1333,14 @@ def test_a_recording_of_a_removed_gameplay_flags_kept_value_replays(
 
 @pytest.mark.draws_frames
 @pytest.mark.parametrize('value', [True, False])
-def test_the_engine_refuses_a_recording_of_a_removed_gameplay_path(
+@pytest.mark.expected_log('WARNING', 'game.replay', 'options this game does not have (gone_rule)')
+def test_the_real_table_retires_nothing_so_a_recording_holding_the_name_replays(
     mocker, plain_recording, quick_game, value
 ):
-    """No flag is retired yet: the real table refuses nothing, and a real replay still matches."""
+    """No flag is retired yet: the real table refuses nothing, and a real replay still matches.
+
+    The name is then an option this build does not have, which the replay warns of once.
+    """
     assert dict(RETIRED_GAMEPLAY_FLAGS) == {}
     recording = recording_holding(plain_recording, {GONE_OPTION: value})
 
@@ -1340,7 +1351,7 @@ def test_the_engine_refuses_a_recording_of_a_removed_gameplay_path(
 
 def test_a_flag_both_declared_and_retired_is_refused():
     """It is one or the other: the real catalog was checked as the module was imported."""
-    with pytest.raises(ValidationError, match="'a' is declared and retired at once"):
+    with pytest.raises(FeatureFlagDeclarationError, match="'a' is declared and retired at once"):
         catalog(flag('a'), retired={'a': True})
     assert FEATURE_FLAG_CATALOG.declared is FEATURE_FLAGS
     assert FEATURE_FLAG_CATALOG.retired is RETIRED_GAMEPLAY_FLAGS
@@ -1405,7 +1416,7 @@ def test_every_gameplay_flag_is_served_back_whatever_the_command_line_says(
 ):
     """Guard 4: each value recorded replays as recorded, and none replays value_when_unrecorded."""
     guarded = gameplay_flags_to_guard(flags=FEATURE_FLAGS)
-    flags = FlagCatalog(
+    flags = declare_catalog(
         declared=MappingProxyType({
             **FEATURE_FLAGS,
             **declare_flags(*(flag for flag in guarded if flag.name not in FEATURE_FLAGS)),
@@ -1465,3 +1476,146 @@ def test_a_removed_flags_value_that_is_not_its_kept_bool_is_refused(kept, held):
 
     assert refusal is not None
     assert GONE in refusal
+
+
+# --- A failed engine leaves the context's whole flag state (rule 5; review I1) ---
+
+SERVED_EARLIER = declare_flags(gameplay(RULE, default=True))
+
+
+def serve_an_earlier_replays_values() -> list[str]:
+    """Stand for an earlier replay engine in the context: it served RULE off.
+
+    Returns:
+        The context's state lines then, the throwaway flag's and every declared flag's.
+
+    """
+    take_flag_options(options={'lucid_circuit': False}, flags=FEATURE_FLAGS)
+    serve_recorded_gameplay_flags(options={}, recorded={RULE_OPTION: False}, flags=SERVED_EARLIER)
+    return every_state_line()
+
+
+def every_state_line() -> list[str]:
+    """The context's state lines: every declared flag's, then the throwaway gameplay flag's.
+
+    Returns:
+        The lines.
+
+    """
+    return [*flag_state_lines(), *flag_state_lines(flags=SERVED_EARLIER)]
+
+
+@pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot replay')
+@pytest.mark.usefixtures('engine_run_environment')
+def test_an_engine_that_fails_to_build_leaves_an_earlier_replays_served_values(tmp_path):
+    """Every flag answers as before the failed engine, a served gameplay value included."""
+    before = serve_an_earlier_replays_values()
+    assert flag_state(name=RULE, flags=SERVED_EARLIER).reason is FlagReason.RECORDED
+
+    with (
+        command_line([*ENGINE_ARGUMENTS, '--replay-trace', str(tmp_path / 'missing.jsonl.gz')]),
+        pytest.raises(SystemExit),
+    ):
+        GoldenTraceEngine(game=FlaggedGame)
+
+    assert every_state_line() == before
+
+
+@pytest.mark.draws_frames
+@pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot write --replay-digest')
+def test_a_replay_that_fails_after_its_start_leaves_the_earlier_values(
+    plain_recording, quick_game, tmp_path
+):
+    """A replay that served its values, then refused, leaves none of them behind."""
+    before = serve_an_earlier_replays_values()
+
+    with (
+        command_line([
+            *ENGINE_ARGUMENTS,
+            '--replay-trace',
+            str(plain_recording),
+            # A directory: refused after start_replay put the recording's values in place
+            '--replay-digest',
+            str(tmp_path),
+        ]),
+        pytest.raises(SystemExit) as exit_information,
+    ):
+        GoldenTraceEngine(game=quick_game)
+
+    assert exit_information.value.code == ExitCode.CANNOT_WRITE_OUTPUT
+    assert every_state_line() == before
+
+
+@pytest.mark.parametrize(
+    ('declared', 'retired', 'said'),
+    [
+        ({'b': flag('a')}, {}, "'a' is declared under another name, 'b'"),
+        ({}, {'Gone': True}, "Retired gameplay flag 'Gone' is not a flag name"),
+        ({}, {'no-rule': True}, "Retired gameplay flag 'no-rule' is not a flag name"),
+        ({}, {'gone': 1}, "Retired gameplay flag 'gone' keeps 1, not True or False"),
+    ],
+)
+def test_a_wrong_catalog_is_refused_in_its_own_words(declared, retired, said):
+    """As ``declare_flags`` refuses a declaration: the declaration error itself, never wrapped."""
+    with pytest.raises(FeatureFlagDeclarationError) as refusal:
+        declare_catalog(declared=MappingProxyType(declared), retired=MappingProxyType(retired))
+
+    assert said in str(refusal.value)
+
+
+@pytest.mark.parametrize(
+    ('held', 'said'), [('false', "as 'false'"), (0, 'as 0'), (None, 'as None')]
+)
+def test_a_removed_flags_value_that_is_not_a_bool_is_named_as_held(held, said):
+    """Only a bool reads as on or off: ``'false'`` is not reported as on."""
+    refusal = feature_flags.retired_gameplay_flag_refusal(
+        recorded={GONE_OPTION: held}, retired={GONE: True}
+    )
+
+    assert refusal is not None
+    assert refusal.startswith(f'it was recorded with the gameplay flag {GONE} {said}, but')
+
+
+@pytest.mark.draws_frames
+def test_a_malformed_gameplay_value_is_refused_before_anything_changes(
+    plain_recording, quick_game, mocker
+):
+    """Neither the options, the flags nor the fonts are touched: refused with the retired check."""
+    recording = recording_holding(plain_recording, {RULE_OPTION: 'yes'})
+    pinned = mocker.spy(driver, 'pin_recorded_fonts')
+    with command_line([]):
+        options = GameEngine.initialize_arguments(quick_game)
+    with EngineContext(name='replay').active():
+        take_flag_options(options=options, flags=RULE_AND_LOOK.declared)
+        answers = current_context().value(slot=feature_flags.FLAG_OPTIONS_SLOT).answers
+        before = dict(options)
+        with pytest.raises(TraceFormatError, match="--new-rule: the recording holds 'yes'"):
+            start_replay(
+                path=recording, game_class=quick_game, options=options, flag_catalog=RULE_AND_LOOK
+            )
+        assert current_context().value(slot=feature_flags.FLAG_OPTIONS_SLOT).answers is answers
+
+    assert options == before
+    pinned.assert_not_called()
+
+
+@pytest.mark.draws_frames
+@pytest.mark.expected_log('WARNING', 'game.replay', 'options this game does not have (newer_rule)')
+def test_an_option_from_another_build_is_warned_of_once(plain_recording, quick_game):
+    """A gameplay flag declared by a newer build is no option here: one WARNING names it."""
+    recording = recording_holding(plain_recording, {'newer_rule': True})
+    with EngineContext(name='replay').active():
+        options = start_a_replay(
+            recording=recording, game=quick_game, arguments=(), flag_catalog=RULE_AND_LOOK
+        )
+
+    assert options['newer_rule'] is True
+
+
+@pytest.mark.draws_frames
+def test_a_recording_of_this_build_warns_of_no_option(plain_recording, quick_game):
+    """Every option a recording of this game holds is one it has, or the run's own."""
+    with EngineContext(name='replay').active():
+        start_a_replay(
+            recording=plain_recording, game=quick_game, arguments=(), flag_catalog=RULE_AND_LOOK
+        )

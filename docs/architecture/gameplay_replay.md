@@ -324,9 +324,13 @@ the recording holds, or its declared `value_when_unrecorded` when the recording 
 made before the flag existed), whatever the replay's command line says. Its state's reason is
 `RECORDED`, and a value typed on the replay's command line that differs gets one WARNING
 (`--no-NAME is overridden: the gameplay flag replays on, as the recording says`). A restarted
-replay and an Arcade tile playing a recording are replays of their own, in their own engine
-context, served the same way; a live game in the same process keeps its own value. No gameplay
-flag is declared yet.
+replay is a replay of its own, in its own process, and an Arcade tile playing a recording is one
+in its own engine context: each is served the same way, and a live game in the same process keeps
+its own value. A playback inside a live run (an in-game demo; In-game playback, below) is not
+served: it keeps the live run's gameplay values, so a demo recorded with another value diverges
+(an open item). A recording holding options this build does not have, such as a gameplay flag a
+newer build declares, replays with one WARNING naming them (`The recording holds options this
+game does not have (...)`), as nothing replays them. No gameplay flag is declared yet.
 
 It refuses, logging the reason and exiting with one of the [exit codes](#exit-codes), when:
 

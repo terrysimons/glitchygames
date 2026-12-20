@@ -46,11 +46,16 @@ plans/2026-12-19-feature-flags.md (kinds and effects). Rules:
    flag's answer in the replay's context, once, by the recording's: the value it holds, or the
    flag's ``value_when_unrecorded`` when it holds none (a recording made before the flag). The
    answer's reason is then ``RECORDED``; a value typed on the replay's command line is overridden
-   (the replay logs it at WARNING). A restarted replay (the viewer stepped back) and an Arcade
-   tile playing a recording each start a replay of their own, in their own context, so each is
-   served the same way. When a gameplay flag is removed, ``RETIRED_GAMEPLAY_FLAGS`` keeps its
-   name and the value whose behavior was kept: a recording that holds the other value is refused
-   with the flag named (``retired_gameplay_flag_refusal``), never replayed into a divergence.
+   (the replay logs it at WARNING). A restarted replay (the viewer stepped back) is a replay of
+   its own, in its own process, and an Arcade tile playing a recording is one in its own engine
+   context, so each is served the same way. A playback inside a live run (an in-game demo,
+   ``replay.playback``) is not: it plays in the live run's context, whose gameplay values it
+   keeps (an open item, with the owner). When a gameplay flag is removed,
+   ``RETIRED_GAMEPLAY_FLAGS`` keeps its name and the value whose behavior was kept
+   (``declare_catalog`` checks both tables together): a recording that holds the other value is
+   refused with the flag named (``retired_gameplay_flag_refusal``), never replayed into a
+   divergence. A recording that holds an option this build does not have (a gameplay flag
+   declared by a newer build among them) replays with one WARNING naming them.
 5. What a context was asked is only what was typed: a flag left at its default was not asked.
 
    - **Before any engine is made in it**, and with options that do not hold the flag (an older
@@ -62,7 +67,8 @@ plans/2026-12-19-feature-flags.md (kinds and effects). Rules:
    - **After a run** it stays as that run asked, until the next engine made in the context
      replaces it. The engine stops being current before its scenes clean up, and a clean-up must
      not find a feature on that the player turned off.
-   - **An engine that fails as it is made** never ran: what was asked before it is put back.
+   - **An engine that fails as it is made** never ran: the context's whole answers before it
+     (``FlagAnswers``: what was asked and what an earlier replay served) are put back.
    - **An inner game** (glitchygames/inner_game.py) has a context of its own, and its engine reads
      its own command line, which holds the outer game's arguments, then its host's: so
      ``--no-lucid-circuit`` on the outer game reaches each inner one, and a host's own wins.
@@ -496,7 +502,9 @@ RETIRED_GAMEPLAY_FLAGS: MappingProxyType[str, bool] = MappingProxyType({})
 class FlagCatalog(BaseModel):
     """The declared flags and the retired gameplay ones, which a replay reads together (rule 4).
 
-    Both are read-only mappings, kept as given (not copied).
+    Both are read-only mappings, kept as given (not copied). The model checks only their types:
+    make one with ``declare_catalog``, or check the tables with ``check_catalog`` first, as
+    ``FEATURE_FLAG_CATALOG`` is.
 
     Attributes:
         declared: The declared flags.
@@ -509,25 +517,65 @@ class FlagCatalog(BaseModel):
     declared: MappingProxyType[str, FeatureFlag]
     retired: MappingProxyType[str, bool]
 
-    @model_validator(mode='after')
-    def check_no_flag_is_declared_and_retired(self: Self) -> Self:
-        """Refuse a retired gameplay flag that is still declared: it is one or the other.
 
-        Returns:
-            The catalog.
+def check_catalog(
+    *, declared: Mapping[str, FeatureFlag], retired: Mapping[str, object]
+) -> dict[str, bool]:
+    """Check the declared and the retired flags together.
 
-        Raises:
-            FeatureFlagDeclarationError: If a name is both.
+    Args:
+        declared: The declared flags, by name (as ``declare_flags`` returns them).
+        retired: Each removed gameplay flag's name, with the value whose behavior was kept (any
+            value is checked, as a table written by hand may hold a number).
 
-        """
-        both = sorted(set(self.retired) & set(self.declared))
-        if both:
-            message = f'Feature flag {both[0]!r} is declared and retired at once'
+    Returns:
+        The retired table, checked.
+
+    Raises:
+        FeatureFlagDeclarationError: If a declared flag is filed under another name, a retired
+            name is not kebab case or starts with ``no-``, a kept value is not True or False, or
+            a name is both declared and retired.
+
+    """
+    for name, flag in declared.items():
+        if flag.name != name:
+            message = f'Feature flag {flag.name!r} is declared under another name, {name!r}'
             raise FeatureFlagDeclarationError(message)
-        return self
+    kept_values: dict[str, bool] = {}
+    for name, kept in retired.items():
+        if KEBAB_CASE_NAME.fullmatch(name) is None or name.startswith(OFF_PREFIX):
+            message = f'Retired gameplay flag {name!r} is not a flag name'
+            raise FeatureFlagDeclarationError(message)
+        if not isinstance(kept, bool):
+            message = f'Retired gameplay flag {name!r} keeps {kept!r}, not True or False'
+            raise FeatureFlagDeclarationError(message)
+        kept_values[name] = kept
+    both = sorted(set(kept_values) & set(declared))
+    if both:
+        message = f'Feature flag {both[0]!r} is declared and retired at once'
+        raise FeatureFlagDeclarationError(message)
+    return kept_values
+
+
+def declare_catalog(
+    *, declared: MappingProxyType[str, FeatureFlag], retired: Mapping[str, object]
+) -> FlagCatalog:
+    """Check the declared and the retired flags together (``check_catalog``), as one catalog.
+
+    Args:
+        declared: The declared flags, by name, read-only.
+        retired: Each removed gameplay flag's name, with the value whose behavior was kept.
+
+    Returns:
+        The catalog: ``declared`` as given, ``retired`` a read-only copy of the checked table.
+
+    """
+    kept_values = check_catalog(declared=declared, retired=retired)
+    return FlagCatalog(declared=declared, retired=MappingProxyType(kept_values))
 
 
 # Every flag a replay knows of (rule 4): checked as this module is imported
+check_catalog(declared=FEATURE_FLAGS, retired=RETIRED_GAMEPLAY_FLAGS)
 FEATURE_FLAG_CATALOG = FlagCatalog(declared=FEATURE_FLAGS, retired=RETIRED_GAMEPLAY_FLAGS)
 
 
@@ -547,22 +595,58 @@ class RecordedFlagValue(BaseModel):
     held: bool
 
 
-class FlagOptions:
-    """What a context's latest engine was asked (rule 5), by option name.
+class FlagAnswers(BaseModel):
+    """Everything a context's flags answer from besides their declarations (read-only).
 
-    A plain class, not a frozen model: it is changed in place.
+    One value, replaced whole: an engine that fails as it is made puts back the value it found
+    (rule 5), so every field the answers depend on belongs here, never beside it.
 
     Attributes:
-        asked: The options typed; empty before any engine. Replaced, never changed in place.
-        recorded: A replay's gameplay flags as its recording gives them (rule 4); empty in a
-            live run. Replaced, never changed in place.
+        asked: The options typed, by option name; empty before any engine.
+        recorded: A replay's gameplay flags as its recording gives them, by option name (rule
+            4); empty in a live run.
+
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid', strict=True)
+
+    asked: Mapping[str, bool]
+    recorded: Mapping[str, RecordedFlagValue]
+
+
+class FlagOptions:
+    """What a context's latest engine was asked (rule 5), and what its replay served (rule 4).
+
+    A plain class, not a frozen model: its ``answers`` is replaced, never changed in place.
+
+    Attributes:
+        answers: The context's answers, one immutable value.
 
     """
 
     def __init__(self: Self) -> None:
-        """Start with nothing asked."""
-        self.asked: Mapping[str, bool] = {}
-        self.recorded: Mapping[str, RecordedFlagValue] = {}
+        """Start with nothing asked and nothing served."""
+        self.answers = FlagAnswers(asked={}, recorded={})
+
+    @property
+    def asked(self: Self) -> Mapping[str, bool]:
+        """The options typed, by option name.
+
+        Returns:
+            The answers' ``asked``.
+
+        """
+        return self.answers.asked
+
+    @property
+    def recorded(self: Self) -> Mapping[str, RecordedFlagValue]:
+        """A replay's served gameplay values, by option name.
+
+        Returns:
+            The answers' ``recorded``.
+
+        """
+        return self.answers.recorded
 
 
 FLAG_OPTIONS_SLOT: ContextSlot[FlagOptions] = ContextSlot(
@@ -657,9 +741,7 @@ def take_flag_options(
             options[name] = flag.default
         else:
             asked[name] = options[name]
-    flag_options = current_context().value(slot=FLAG_OPTIONS_SLOT)
-    flag_options.asked = asked
-    flag_options.recorded = {}
+    current_context().value(slot=FLAG_OPTIONS_SLOT).answers = FlagAnswers(asked=asked, recorded={})
 
 
 class GameplayFlagOverride(BaseModel):
@@ -717,8 +799,7 @@ def serve_recorded_gameplay_flags(
             continue
         value = recorded[name]
         if not isinstance(value, bool):
-            message = f'--{flag.name}: the recording holds {value!r}, not True or False'
-            raise FlagOptionError(message)
+            raise FlagOptionError(_malformed_value_message(flag_name=flag.name, value=value))
         served[name] = RecordedFlagValue(value=value, held=True)
     flag_options = current_context().value(slot=FLAG_OPTIONS_SLOT)
     overrides: list[GameplayFlagOverride] = []
@@ -732,7 +813,7 @@ def serve_recorded_gameplay_flags(
                 GameplayFlagOverride(flag_name=flag.name, typed=typed, served=served[name].value)
             )
         options[name] = served[name].value
-    flag_options.recorded = served
+    flag_options.answers = FlagAnswers(asked=flag_options.asked, recorded=served)
     return overrides
 
 
@@ -773,13 +854,50 @@ def retired_gameplay_flag_refusal(
     for flag_name in sorted(retired):
         name = option_name(flag_name=flag_name)
         if name in recorded and recorded[name] is not retired[flag_name]:
+            held = recorded[name]
+            # Only a bool says on or off: anything else is named as it is held
+            said = ('on' if held else 'off') if isinstance(held, bool) else f'as {held!r}'
             return (
-                f'it was recorded with the gameplay flag {flag_name} '
-                f'{"on" if recorded[name] else "off"} ({recorded[name]!r}), but that flag was '
+                f'it was recorded with the gameplay flag {flag_name} {said}, but that flag was '
                 f'removed keeping its {"on" if retired[flag_name] else "off"} behavior, so it '
                 'would diverge; refusing to replay it'
             )
     return None
+
+
+def malformed_gameplay_value(
+    *, recorded: Mapping[str, Any], flags: FlagDeclarations = FEATURE_FLAGS
+) -> str | None:
+    """Say why a recording's gameplay flag value cannot be served: it is not True or False.
+
+    Asked as a replay starts, before anything changes; ``serve_recorded_gameplay_flags`` refuses
+    the same values again for any other caller.
+
+    Args:
+        recorded: The recording's options (its header's).
+        flags: The declared flags.
+
+    Returns:
+        The message naming the first such flag (in declaration order), or None.
+
+    """
+    for flag in flags.values():
+        name = option_name(flag_name=flag.name)
+        if flag.effect is FlagEffect.GAMEPLAY and name in recorded:
+            value = recorded[name]
+            if not isinstance(value, bool):
+                return _malformed_value_message(flag_name=flag.name, value=value)
+    return None
+
+
+def _malformed_value_message(*, flag_name: str, value: object) -> str:
+    """Say that a recording holds a gameplay flag's value that is not True or False.
+
+    Returns:
+        The message, naming the flag and the value.
+
+    """
+    return f'--{flag_name}: the recording holds {value!r}, not True or False'
 
 
 def flag_state(*, name: str, flags: FlagDeclarations = FEATURE_FLAGS) -> FlagState:

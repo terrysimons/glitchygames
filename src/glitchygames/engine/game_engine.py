@@ -973,7 +973,8 @@ def _clear_a_half_made_engine[EngineT: GameEngine, **InitParameters](
 
     ``__init__`` makes the engine current part way through (once its own state is set); a
     failure after that (SystemExit from a game flag tool included) must not leave it current, or
-    leave its feature flags as the context's (rule 5 of glitchygames/feature_flags.py).
+    leave its feature flags as the context's (rule 5 of glitchygames/feature_flags.py): the
+    context's whole flag answers (what was asked, and what an earlier replay served) are put back.
     A decorator, not a ``try`` in ``__init__``: basedpyright then still sees the instance
     variables the methods ``__init__`` calls set.
 
@@ -990,12 +991,14 @@ def _clear_a_half_made_engine[EngineT: GameEngine, **InitParameters](
         engine: EngineT, *args: InitParameters.args, **kwargs: InitParameters.kwargs
     ) -> None:
         context = current_context()
-        flags_asked_before = context.value(slot=FLAG_OPTIONS_SLOT).asked
+        # The whole of the context's flag answers, one immutable value: what was asked and what
+        # an earlier replay served alike (rule 5 of glitchygames/feature_flags.py)
+        flag_answers_before = context.value(slot=FLAG_OPTIONS_SLOT).answers
         try:
             initialize(engine, *args, **kwargs)
         except BaseException:
             _stop_being_the_current_engine(engine=engine)
-            context.value(slot=FLAG_OPTIONS_SLOT).asked = flags_asked_before
+            context.value(slot=FLAG_OPTIONS_SLOT).answers = flag_answers_before
             raise
 
     return initialize_or_clear
