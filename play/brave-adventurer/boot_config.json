@@ -27,10 +27,10 @@
       [
         {
           "label": "Pause",
-          "key_name": "Esc",
-          "code": "Escape",
-          "key": "Escape",
-          "key_code": 27
+          "key_name": "P",
+          "code": "KeyP",
+          "key": "p",
+          "key_code": 80
         }
       ]
     ],

@@ -3879,9 +3879,14 @@ tied to a key's physical position and works the same on every keyboard layout.</
 <td><code>on_joy_hat_motion_event</code> (no <code>ActionMap</code>)</td>
 </tr>
 <tr>
-<td>ESC, P, or gamepad Start</td>
+<td>P, or gamepad Start</td>
 <td>Pause (not after the game is over)</td>
 <td><code>ActionMap</code> (<code>pause</code>)</td>
+</tr>
+<tr>
+<td>ESC</td>
+<td>Nothing (it quits on the pause and game-over screens, so it never pauses)</td>
+<td><code>on_key_up_event</code> does not pass the release on to the base scene's quit</td>
 </tr>
 <tr>
 <td>Window loses focus</td>
@@ -3916,8 +3921,9 @@ tied to a key's physical position and works the same on every keyboard layout.</
 </tbody>
 </table>
 <div class="admonition warning">
-<p class="admonition-title">ESC pauses the game, but ESC on the pause screen quits</p>
-<p>The pause and game-over screens are engine scenes and check key codes (<code>event.key</code>), not
+<p class="admonition-title">P pauses the game; ESC on the pause screen quits</p>
+<p>ESC never pauses (the owner, 2026-12-19), so a player who presses it twice is not paused,
+then quit. The pause and game-over screens are engine scenes and check key codes (<code>event.key</code>), not
 scancodes. On the game-over screen gamepad B and Back do nothing: <code>MrMuncherGameOverScene</code>
 handles the gamepad buttons itself and does not pass them on to the engine's screen, which
 would quit on them.</p>
@@ -4028,7 +4034,7 @@ holds the game's own scenes (<code>MrMuncherGameOverScene</code> extends the eng
     state "Engine" as EngineScenes {
         Pause : PauseScene
     }
-    Reel --&gt; Pause : ESC, P, Start or focus lost&lt;br/&gt;next_scene = PauseScene
+    Reel --&gt; Pause : P, Start or focus lost&lt;br/&gt;next_scene = PauseScene
     Pause --&gt; Reel : SPACE, Start or A released&lt;br/&gt;unpause()
     Reel --&gt; NextReel : CUT! then flash&lt;br/&gt;next_scene = new scene
     NextReel --&gt; Reel : the same flow
@@ -4922,7 +4928,7 @@ four tiles in front of the bucket, or Nibbles' cross jumping to its corner when 
 <code>--record-trace</code> recording replays exactly with <code>--replay-trace</code>.</p>
 <p>The golden replay <code>src/games/mr-muncher/tests/fixtures/replays/golden.jsonl.gz</code> was recorded through the
 real engine loop by <code>scripts/record_scripted_session.py --game mr_muncher --frames 1950</code>. Its
-1,950 scripted frames cover the countdown, a pause with ESC at frame 600 and a resume with SPACE
+1,950 scripted frames cover the countdown, a pause with P at frame 600 and a resume with SPACE
 at frame 660, a snack, munchers and the bonus eaten, and a death at about frame 1650 followed by
 the next take's READY. The script is cut at 1,950 frames to keep the fixture under 100 KB.</p>
 <p>Then comes the <strong>controls tail</strong> (<code>mr_muncher_controls</code>), which presses the controls the script
@@ -5033,7 +5039,7 @@ generated for every workspace member's package (<code>scripts/gen_ref_pages.py</
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 16, 2026 12:44:49 UTC">December 16, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 20, 2026 03:14:01 UTC">December 20, 2026</span>
   </span>
 
     

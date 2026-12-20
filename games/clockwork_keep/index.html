@@ -3822,7 +3822,7 @@ on every keyboard layout. The names below are the US QWERTY keys at those positi
 </tr>
 <tr>
 <td><code>pause</code></td>
-<td>Esc</td>
+<td>P</td>
 <td>none</td>
 <td>On the press: switches to the pause screen</td>
 </tr>
@@ -3840,12 +3840,14 @@ B or Back (on the press) quits; on the game-over and victory screens the same bu
 and quit. The engine's screens answer both gamepad event layers (controller and joystick).
 Losing window focus pauses the game too.</p>
 <div class="admonition warning">
-<p class="admonition-title">Esc pauses a floor, but Esc on the pause screen quits</p>
+<p class="admonition-title">P pauses a floor; Esc on the pause screen quits</p>
 <p>The pause, game-over and victory screens are the engine's, and on each of them Esc (or a
-gamepad's B or Back) ends the run. Resume with Space, or Start or A.</p>
+gamepad's B or Back) ends the run. Resume with Space, or Start or A. So the game's own pause
+is P, never Esc (the owner, 2026-12-19): Esc does nothing on a floor, and a player who
+presses it twice is not paused, then quit.</p>
 </div>
 <p>In the browser build, on-screen touch buttons send the same keys: left and right arrows, Use
-(W), Jump (Space), Run (Left Shift) and pause (Esc), as listed in <code>TOUCH_LAYOUTS</code> in
+(W), Jump (Space), Run (Left Shift) and pause (P), as listed in <code>TOUCH_LAYOUTS</code> in
 <code>scripts/build_browser_bundle.py</code>.</p>
 <h2 id="scenes-and-how-they-switch">Scenes and how they switch<a class="headerlink" href="#scenes-and-how-they-switch" title="Permanent link">#</a></h2>
 <p>Each floor is its own <code>ClockworkKeepScene</code> instance. The engine builds the first one from options
@@ -3874,7 +3876,7 @@ the Engine box holds the engine's built-in scenes it switches to.</p>
         pause["PauseScene&lt;br/&gt;frozen screenshot of the floor"]
         gameOver["GameOverScene&lt;br/&gt;final score, high scores"]
     end
-    floors --&gt;|"Esc, or window focus lost&lt;br/&gt;next_scene = PauseScene"| pause
+    floors --&gt;|"P, or window focus lost&lt;br/&gt;next_scene = PauseScene"| pause
     pause --&gt;|"Space, Start or A released, or focus&lt;br/&gt;regained after 0.5 s"| floors
     floors --&gt;|"last life lost&lt;br/&gt;FadeTransition, 1 s"| gameOver
     floors --&gt;|"on the Clock Face's top platform&lt;br/&gt;FadeTransition, 1 s"| victory
@@ -4047,7 +4049,7 @@ holds. The scene owns everything on a floor. The five sprite classes all declare
     Sprite &lt;|-- Elevator
     Sprite &lt;|-- MovingGear
     Sprite &lt;|-- CogCollectible
-    PauseScene &lt;.. ClockworkKeepScene : next_scene on Esc or focus lost
+    PauseScene &lt;.. ClockworkKeepScene : next_scene on P or focus lost
     GameOverScene &lt;.. ClockworkKeepScene : after the last life
     ClockworkKeepVictoryScene &lt;.. ClockworkKeepScene : on the top platform
     PhysicsBody &lt;.. Tinker : physics
@@ -4661,7 +4663,7 @@ The game itself does not play it; see <a href="../../architecture/gameplay_repla
   during the ride).</li>
 <li><strong>Golden replay</strong> (<code>src/games/clockwork-keep/tests/fixtures/replays/golden.jsonl.gz</code>, 532 frames): the
   same script's first 330 frames plus a controls tail (run right with Left Shift, jump with Space,
-  interact away from an elevator, pause and resume with Esc / Space, quit with Q), recorded
+  interact away from an elevator, pause and resume with P / Space, quit with Q), recorded
   through the real engine loop by <code>scripts/record_scripted_session.py --game clockwork_keep
   --frames 330</code>. The replay plugin replays it in a child process
   (<code>clockwork-keep --replay-trace ... --headless</code>) and fails unless it exits <code>SUCCESS</code>.
@@ -4842,7 +4844,7 @@ the coverage gate; add <code>--dummy-only</code> to skip the native-driver compa
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 16, 2026 12:44:49 UTC">December 16, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 20, 2026 03:14:01 UTC">December 20, 2026</span>
   </span>
 
     

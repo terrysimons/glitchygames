@@ -3418,11 +3418,11 @@ adds layers 1 and 2, the Bitmappy box layer 3, and argparse's <code>ArgumentPars
 
     INIT-&gt;&gt;PARSER: ArgumentParser("Bitmappy version 1.0")
     INIT-&gt;&gt;ENGINE: GameEngine.args(parser)
-    Note over ENGINE: Layer 1&lt;br/&gt;Graphics Options (20)&lt;br/&gt;Diagnostics Options (62, 3 hidden)&lt;br/&gt;Feature Flags (1)
+    Note over ENGINE: Layer 1&lt;br/&gt;Graphics Options (19)&lt;br/&gt;Diagnostics Options (70, 4 hidden)&lt;br/&gt;Feature Flags (2)
     loop for each of the 12
         ENGINE-&gt;&gt;MANAGERS: manager.args(parser)
     end
-    Note over MANAGERS: Layer 2, in this order&lt;br/&gt;App, Audio, Controller (2), Drop,&lt;br/&gt;Font (7), Game (4), Joystick, Keyboard,&lt;br/&gt;Midi (2), Mouse, Touch, Window&lt;br/&gt;(the 8 without a count add empty groups)
+    Note over MANAGERS: Layer 2, in this order&lt;br/&gt;App, Sound Mixer, Controller (2), Drop,&lt;br/&gt;Font (7), Game (5), Joystick, Keyboard,&lt;br/&gt;Midi (2), Mouse, Touch, Window&lt;br/&gt;(the 8 without a count add empty groups)
     INIT-&gt;&gt;PARSER: add_argument_group("Bitmappy v1.0 Options")
     INIT-&gt;&gt;GAME: BitmapEditorScene.args(group)
     Note over GAME: Layer 3&lt;br/&gt;-v, -s
@@ -3443,8 +3443,8 @@ flowchart TB
         L3["&lt;b&gt;Layer 3: your game&lt;/b&gt; (its scene's args)&lt;br/&gt;GameName vX.Y Options"]
     end
     L1 --&gt; L2 --&gt; L3</code></pre>
-<p>In <code>--help</code> (Bitmappy's or Paddle Slap's) the groups hold 19 Graphics, 59 Diagnostics (3 more
-hidden), 1 Feature Flags, 2 Controller, 7 Font, 4 Game and 2 Midi options, then the game's own; the
+<p>In <code>--help</code> (Bitmappy's or Paddle Slap's) the groups hold 19 Graphics, 66 Diagnostics (4 more
+hidden), 2 Feature Flags, 2 Controller, 7 Font, 5 Game and 2 Midi options, then the game's own; the
 eight empty groups are left out. Most of the Diagnostics options are the recording, replay and
 measurement tools' (<a href="#tool-flags">Tool flags</a>). The
 <a href="#complete-flag-reference">Complete Flag Reference</a> lists them all.</p>
@@ -3645,7 +3645,9 @@ nested mapping is indented below its name. Path options (the tools' and the engi
 recording's header stores) are shown relative to the project root when inside it and absolute
 otherwise. An option whose name holds key, token, secret, password or credential, in any case,
 shows <code>&lt;redacted&gt;</code>. The environment is never read. A replay's options are the recorded run's.
-Below the options the same record lists each feature flag's state, and why it is off.
+Below the options the same record lists each feature flag's state with its kind and effect,
+and why it is off (<code>lucid-circuit (kill-switch, external) = off: turned off by
+--no-lucid-circuit</code>).
 <code>random_seed</code> is the seed the run uses, rolled or given (the owner, 2026-10-28: "The seed should
 definitely be in the options"), never None, so <code>--random-seed</code> with it plays the run again.</p>
 <h2 id="complete-flag-reference">Complete Flag Reference<a class="headerlink" href="#complete-flag-reference" title="Permanent link">#</a></h2>
@@ -3706,9 +3708,10 @@ each with its type and default, then its help text.</p>
 <h4 id="diagnostics-options">Diagnostics Options<a class="headerlink" href="#diagnostics-options" title="Permanent link">#</a></h4>
 <p>Added by <code>GameEngine.args()</code> right after the Graphics Options: how any run is watched,
 recorded, replayed or diagnosed, whatever the game; they change no game settings. Recording and
-replay are described in <a href="../gameplay_replay/">Gameplay Recording and Replay</a>. Three more are hidden
-from <code>--help</code>: <code>--replay-frame-stream</code> (<code>--compare-trace</code>'s child) and the watched replay's restart
-internals, <code>--replay-restart-handoff</code> and <code>--replay-viewer-state</code>.</p>
+replay are described in <a href="../gameplay_replay/">Gameplay Recording and Replay</a>. Four more are hidden
+from <code>--help</code>: <code>--replay-frame-stream</code> (<code>--compare-trace</code>'s child), <code>--declared-fonts</code> (with
+<code>--font-cache-list</code>, how a font-cache clear asks each other game which fonts it declares) and the watched replay's restart internals,
+<code>--replay-restart-handoff</code> and <code>--replay-viewer-state</code>.</p>
 <p>The list below is the engine's own options and the tools' most used; <a href="#tool-flags">Tool flags</a>
 says where the rest come from.</p>
 <ul>
@@ -3760,9 +3763,62 @@ read are <code>[tool.glitchygames]</code> in <code>pyproject.toml</code> (its <c
 contract), one per flag declared in <code>FEATURE_FLAGS</code>. <code>flag_state(name=...)</code> says whether a flag is
 on in the current engine context and, when it is off, why. Each is local to the run: a recording
 never sets one.</p>
+<p>Every declaration says its kind and its effect (plans/2026-12-19-feature-flags.md, section 4),
+and what removing it takes:</p>
+<table>
+<thead>
+<tr>
+<th>Kind</th>
+<th>Lives</th>
+<th>Dates</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>release</code></td>
+<td>A new path held back while it is finished</td>
+<td><code>created</code> and <code>expires</code> required; the suite fails once the UTC date is past <code>expires</code> (UTC on every machine and in <abbr title="Continuous integration: CircleCI's jobs and GitHub Actions, run for every push">CI</abbr>)</td>
+</tr>
+<tr>
+<td><code>kill-switch</code></td>
+<td>Permanent: refuses a feature that reaches outside the run</td>
+<td>none</td>
+</tr>
+</tbody>
+</table>
+<table>
+<thead>
+<tr>
+<th>Effect</th>
+<th>Changes</th>
+<th>Its rules</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>external</code></td>
+<td>Reaches outside the run: a process, the network; what it brings in enters through a recorded door</td>
+<td></td>
+</tr>
+<tr>
+<td><code>presentation</code></td>
+<td>Pixels and sound only: never a rect, a visibility, an id or a value the game reads</td>
+<td></td>
+</tr>
+<tr>
+<td><code>gameplay</code></td>
+<td>What the game does</td>
+<td>Available everywhere, its parent gameplay too, and <code>value_when_unrecorded</code> required (the value a recording made before it replays with). Serving it back in a replay is not built yet, so none may be declared</td>
+</tr>
+</tbody>
+</table>
+<p>Both flags below are kill switches with an external effect. A wrong declaration is refused as
+<code>glitchygames.feature_flags</code> is imported. Every flag is read somewhere in the engine's or a
+member's source by a declared name, and none is read by the doors, the recorder, the random
+streams, the clocks or the replay (<code>tests/test_feature_flag_source_guard.py</code>).</p>
 <ul>
-<li><code>--lucid-circuit, --no-lucid-circuit</code> (<code>bool</code>, default on): Lucid Circuit, the local <abbr title="Artificial intelligence: here, the local AI service's language models">AI</abbr>: it needs the <abbr title="Artificial intelligence: here, the local AI service's language models">AI</abbr> service installed, and is never used with --headless or in a replay; unavailable in the browser, which cannot start processes</li>
-<li><code>--font-downloads, --no-font-downloads</code> (<code>bool</code>, default on): Downloading fonts a game needs that are not cached yet: never used with --headless or in a replay, and GLITCHYGAMES_FONT_DOWNLOADS=never forbids it; in the browser too, where the page's player is asked first (Download / Play without) and the fonts are kept in IndexedDB</li>
+<li><code>--lucid-circuit, --no-lucid-circuit</code> (<code>bool</code>, default on; <code>kill-switch</code>, <code>external</code>): Lucid Circuit, the local <abbr title="Artificial intelligence: here, the local AI service's language models">AI</abbr>: it needs the <abbr title="Artificial intelligence: here, the local AI service's language models">AI</abbr> service installed, and is never used with --headless or in a replay; unavailable in the browser, which cannot start processes</li>
+<li><code>--font-downloads, --no-font-downloads</code> (<code>bool</code>, default on; <code>kill-switch</code>, <code>external</code>): Downloading fonts a game needs that are not cached yet: never used with --headless or in a replay, and GLITCHYGAMES_FONT_DOWNLOADS=never forbids it; in the browser too, where the page's player is asked first (Download / Play without) and the fonts are kept in IndexedDB</li>
 </ul>
 <div class="admonition note">
 <p class="admonition-title">Wanted and possible, no more</p>
@@ -4050,7 +4106,7 @@ the <code>--help</code> output, separate from all engine-level flags.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 16, 2026 04:04:14 UTC">December 16, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 20, 2026 03:14:01 UTC">December 20, 2026</span>
   </span>
 
     
