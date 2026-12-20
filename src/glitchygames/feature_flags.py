@@ -8,9 +8,9 @@ plans/2026-12-19-feature-flags.md (kinds and effects). Rules:
    generated from its declaration (``add_flag_arguments``). Every declaration says:
 
    - its **kind**, how long it lives: ``release`` (a new path held back while it is finished:
-     ``created`` and ``expires`` are required, and the suite fails on the day after it expires,
-     tests/test_feature_flags.py) or ``kill-switch`` (a permanent switch to refuse a feature that
-     reaches outside the run: no ``created``, no ``expires``);
+     ``created`` and ``expires`` are required, and the suite fails once the UTC date is past
+     ``expires``, tests/test_feature_flags.py) or ``kill-switch`` (a permanent switch to refuse
+     a feature that reaches outside the run: no ``created``, no ``expires``);
    - its **effect**, what it changes: ``external`` (reaches outside the run, a process or the
      network; what it brings in enters through a recorded door), ``presentation`` (pixels and
      sound only, never a rect, a visibility, an id or a value the game reads) or ``gameplay``
@@ -19,7 +19,7 @@ plans/2026-12-19-feature-flags.md (kinds and effects). Rules:
      no other effect has one);
    - ``removal``: what deleting it takes.
 
-   A flag is only one of those two kinds: test harness settings, replay determinism, licence
+   A flag is only one of those two kinds: test harness settings, replay determinism, license
    rules, stored formats, player settings, tuning numbers, diagnostics and platform limits are
    not flags (section 3 of the 2026-12-19 plan says what each uses instead).
 2. ``flag_state(name=...)`` answers for the current engine context, at each call: read it where
@@ -155,7 +155,8 @@ class FeatureFlag(BaseModel):
         effect: What it changes (rule 1).
         removal: What deleting it takes.
         created: The day a release flag was declared; None for a kill switch.
-        expires: The last day a release flag may stay declared; None for a kill switch.
+        expires: The last day (a UTC date) a release flag may stay declared; None for a kill
+            switch.
         value_when_unrecorded: A gameplay flag's value for a recording that holds none (made
             before the flag existed): the behavior before it. None for any other effect.
 
@@ -221,9 +222,9 @@ def declare_flags(*declarations: FeatureFlag) -> dict[str, FeatureFlag]:
 
     Raises:
         FeatureFlagDeclarationError: If a name is not kebab case, starts with ``no-`` or is
-            declared twice, a parent is undeclared, a flag is its own ancestor, a removal is
-            blank, a kind's dates are wrong (``_kind_refusal``), or a gameplay flag is wrong
-            (``_gameplay_refusal``, ``_refuse_a_gameplay_flag_under_another_effect``).
+            declared twice, a parent is undeclared, a flag is its own ancestor, a summary or a
+            removal is blank, a kind's dates are wrong (``_kind_refusal``), or a gameplay flag
+            is wrong (``_gameplay_refusal``, ``_refuse_a_gameplay_flag_under_another_effect``).
 
     """
     flags: dict[str, FeatureFlag] = {}
@@ -255,6 +256,8 @@ def _declaration_refusal(*, flag: FeatureFlag) -> str | None:
             f'Feature flag {flag.name!r} starts with {OFF_PREFIX}, as the option that turns a '
             'flag off does'
         )
+    if not flag.summary.strip():
+        return f"Feature flag {flag.name!r} has no summary for its option's help"
     if not flag.removal.strip():
         return f'Feature flag {flag.name!r} says nothing of what removing it takes'
     return _kind_refusal(flag=flag) or _gameplay_refusal(flag=flag)

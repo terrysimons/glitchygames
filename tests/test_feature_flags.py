@@ -217,6 +217,8 @@ def test_lucid_circuit_is_unavailable_in_the_browser_whatever_was_asked(monkeypa
         ),
         ((flag('twice'), flag('twice', default=False)), "'twice' is declared twice"),
         ((flag('kept', removal=' '),), "'kept' says nothing of what removing it takes"),
+        ((flag('kept', summary=''),), "'kept' has no summary for its option's help"),
+        ((flag('kept', summary=' \n'),), "'kept' has no summary for its option's help"),
         # A kill switch is permanent
         (
             (flag('kept', expires=EXPIRES),),
@@ -928,7 +930,9 @@ def expired_release_flags(*, flags: FlagDeclarations, today: date) -> list[str]:
 def test_no_release_flag_is_declared_after_it_expires():
     """The suite fails on the day after a release flag's expires (decision 6): remove it.
 
-    Today is read as every date is (``clock.wall_clock_time``). Extending ``expires`` is the
+    Today is read as every date is (``clock.wall_clock_time``), which is UTC: ``expires`` is
+    compared with the UTC date, the same on every machine and in CI, so the suite turns red when
+    the UTC day after it begins (16:00 the same day in California). Extending ``expires`` is the
     other way out, as a reviewed change.
     """
     today = clock.wall_clock_time().date()

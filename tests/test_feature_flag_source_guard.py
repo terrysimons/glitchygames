@@ -491,6 +491,7 @@ def test_a_flag_read_where_it_is_used_passes(tmp_path, body):
 
 # The reader that takes a flag's name; the others are a feature's gate or every flag's lines
 NAMED_FLAG_READER = 'flag_state'
+FLAGS_MODULE = 'glitchygames.feature_flags'
 DECLARING_MODULE_PATH = PROJECT_ROOT / ENGINE_DIRECTORY / DECLARING_MODULE
 
 
@@ -518,24 +519,71 @@ def declared_name_constants(*, declaring_module: Path) -> dict[str, str]:
     return constants
 
 
+class FlagsModuleNames:
+    """The names a module reaches the flags' module's constants by.
+
+    Attributes:
+        constants: Each local name bound to a constant imported from it (``from
+            glitchygames.feature_flags import LUCID_CIRCUIT as LUCID``: ``LUCID`` to
+            ``LUCID_CIRCUIT``).
+        modules: Each spelling of the module itself (``feature_flags``, an alias,
+            ``glitchygames.feature_flags`` after ``import glitchygames.feature_flags``).
+
+    """
+
+    def __init__(self: Self, *, tree: ast.Module) -> None:
+        """Read the module's imports of the flags' module, less any name it binds itself."""
+        self.constants: dict[str, str] = {}
+        self.modules: set[str] = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.level == 0:
+                self._read_import_from(node)
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    if alias.name == FLAGS_MODULE:
+                        self.modules.add(alias.asname or FLAGS_MODULE)
+        # A name the module binds itself (its own constant of the same name) is not the import's
+        assigned = {
+            node.id
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store)
+        }
+        for name in assigned:
+            self.constants.pop(name, None)
+        self.modules -= assigned
+
+    def _read_import_from(self: Self, node: ast.ImportFrom) -> None:
+        for alias in node.names:
+            local_name = alias.asname or alias.name
+            if node.module == FLAGS_MODULE:
+                self.constants[local_name] = alias.name
+            elif f'{node.module}.{alias.name}' == FLAGS_MODULE:
+                self.modules.add(local_name)
+
+
 def named_flag_reads(
     source_path: Path, *, constants: Mapping[str, str]
 ) -> list[tuple[int, str | None]]:
     """Return each ``flag_state`` call's line and the flag name it passes, where it can be read.
 
-    The name is read from a string literal, or from a constant of the flags' module named
-    directly or as an attribute (``LUCID_CIRCUIT``, ``feature_flags.LUCID_CIRCUIT``). The call
-    is found under its own name, as an attribute so named, and as imported under another
-    (``from glitchygames.feature_flags import flag_state as read``).
+    The name is read from a string literal, or from a constant of the flags' module reached
+    through an import of it: imported by name (``from glitchygames.feature_flags import
+    LUCID_CIRCUIT``, or under another name), or read off the module (``feature_flags.LUCID_CIRCUIT``
+    after ``from glitchygames import feature_flags``, an alias of it, or
+    ``glitchygames.feature_flags.LUCID_CIRCUIT``). Another object's attribute of that name, or a
+    module's own constant of that name, is not resolved. The call is found under its own name,
+    as an attribute so named, and as imported under another (``from glitchygames.feature_flags
+    import flag_state as read``).
 
-    Not detected: a call through an alias made by an assignment (``read = flag_state``), and a
-    name a module keeps in a constant of its own.
+    Not detected: a call through an alias made by an assignment (``read = flag_state``). A
+    relative import of the flags' module is not followed, so its names count as unreadable.
 
     Returns:
         ``(line, name)`` for each call, the name None when it cannot be read so.
 
     """
     tree = ast.parse(source_path.read_text(encoding='utf-8'), filename=str(source_path))
+    imported = FlagsModuleNames(tree=tree)
     reader_names = {NAMED_FLAG_READER}
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom):
@@ -555,19 +603,24 @@ def named_flag_reads(
         ):
             continue
         name_arguments = [keyword.value for keyword in node.keywords if keyword.arg == 'name']
-        reads.append((node.lineno, _flag_name(name_arguments, constants=constants)))
+        reads.append((
+            node.lineno,
+            _flag_name(name_arguments, imported=imported, constants=constants),
+        ))
     return sorted(reads, key=operator.itemgetter(0))
 
 
-def _flag_name(name_arguments: list[ast.expr], *, constants: Mapping[str, str]) -> str | None:
+def _flag_name(
+    name_arguments: list[ast.expr], *, imported: FlagsModuleNames, constants: Mapping[str, str]
+) -> str | None:
     if len(name_arguments) != 1:
         return None
     (argument,) = name_arguments
     if isinstance(argument, ast.Constant) and isinstance(argument.value, str):
         return argument.value
-    if isinstance(argument, ast.Name):
-        return constants.get(argument.id)
-    if isinstance(argument, ast.Attribute):
+    if isinstance(argument, ast.Name) and argument.id in imported.constants:
+        return constants.get(imported.constants[argument.id])
+    if isinstance(argument, ast.Attribute) and ast.unparse(argument.value) in imported.modules:
         return constants.get(argument.attr)
     return None
 
@@ -642,6 +695,8 @@ def planted_sources(tmp_path: Path, *modules: str) -> list[tuple[str, Path]]:
 
 
 PLANTED_CONSTANTS = {'KEPT': 'kept', 'OTHER': 'other'}
+CONSTANTS_IMPORT = 'from glitchygames.feature_flags import KEPT, OTHER, flag_state\n'
+UNREADABLE = 'flag_state() with a name that is neither a literal nor a constant of feature_flags.py'
 
 
 @pytest.mark.parametrize(
@@ -649,7 +704,29 @@ PLANTED_CONSTANTS = {'KEPT': 'kept', 'OTHER': 'other'}
     [
         # Every way a declared name is read: nothing to report
         (f'{DIRECT_IMPORT}flag_state(name="kept")\nflag_state(name="other")', []),
-        (f'{DIRECT_IMPORT}flag_state(name=KEPT)\nflag_state(name=OTHER)', []),
+        (f'{CONSTANTS_IMPORT}flag_state(name=KEPT)\nflag_state(name=OTHER)', []),
+        (
+            (
+                'from glitchygames.feature_flags import KEPT as K, OTHER as O, flag_state\n'
+                'flag_state(name=K)\nflag_state(name=O)'
+            ),
+            [],
+        ),
+        (
+            (
+                'from glitchygames import feature_flags as flags\n'
+                'flags.flag_state(name=flags.KEPT)\nflags.flag_state(name=flags.OTHER)'
+            ),
+            [],
+        ),
+        (
+            (
+                'import glitchygames.feature_flags\n'
+                'glitchygames.feature_flags.flag_state(name=glitchygames.feature_flags.KEPT)\n'
+                'glitchygames.feature_flags.flag_state(name="other")'
+            ),
+            [],
+        ),
         (
             (
                 'from glitchygames import feature_flags\n'
@@ -660,7 +737,7 @@ PLANTED_CONSTANTS = {'KEPT': 'kept', 'OTHER': 'other'}
         ),
         (
             (
-                'from glitchygames.feature_flags import flag_state as read\n'
+                'from glitchygames.feature_flags import OTHER, flag_state as read\n'
                 'read(name="kept")\nread(name=OTHER)'
             ),
             [],
@@ -705,6 +782,26 @@ PLANTED_CONSTANTS = {'KEPT': 'kept', 'OTHER': 'other'}
                 )
             ],
         ),
+        # A constant of the same name that is not the flags' module's (M2 of the review)
+        *(
+            (
+                f'{CONSTANTS_IMPORT}flag_state(name="kept")\nflag_state(name="other")\n{read}',
+                [f'planted_0.py:{line} {UNREADABLE}'],
+            )
+            for read, line in (
+                # Another object's attribute
+                ('flag_state(name=settings.KEPT)', 4),
+                ('import glitchygames\nflag_state(name=glitchygames.KEPT)', 5),
+                # The module's own constant, never imported
+                ('MINE = "kept"\nflag_state(name=MINE)', 5),
+                # Its own constant shadowing the imported one
+                ('KEPT = "lucid-circus"\nflag_state(name=KEPT)', 5),
+                # A name it imported from elsewhere
+                ('from settings import KEPT as LOCAL\nflag_state(name=LOCAL)', 5),
+                # A relative import is not followed
+                ('from .feature_flags import KEPT as RELATIVE\nflag_state(name=RELATIVE)', 5),
+            )
+        ),
         # A declared flag nobody reads
         (f'{DIRECT_IMPORT}flag_state(name="kept")', ['other is declared but never read']),
         ('', ['kept is declared but never read', 'other is declared but never read']),
@@ -735,7 +832,7 @@ def test_reads_in_two_modules_together_read_every_flag(tmp_path):
     sources = planted_sources(
         tmp_path,
         f'{DIRECT_IMPORT}flag_state(name="kept")\n',
-        f'{DIRECT_IMPORT}flag_state(name=OTHER)\n',
+        f'{CONSTANTS_IMPORT}flag_state(name=OTHER)\n',
     )
 
     assert (
@@ -829,6 +926,24 @@ def test_no_flag_is_read_by_the_controls_that_must_hold():
     assert keys >= CONTROLS_THAT_MUST_HOLD
     assert any(key.startswith(CONTROLS_DIRECTORY_THAT_MUST_HOLD) for key in keys)
     assert set(FLAG_READS_ALLOWED_IN_CONTROLS) <= keys
+
+
+def test_the_controls_are_the_plans_five_files_and_the_replay():
+    """Pinned to section 7's guard 5 by name, so a file dropped from the list fails here.
+
+    The other tests read the list itself, so they would pass with one missing.
+    """
+    assert (
+        frozenset({
+            'sources.py',
+            'live_sources.py',
+            'recording.py',
+            'randomness.py',
+            'clock.py',
+        })
+        == CONTROLS_THAT_MUST_HOLD
+    )
+    assert CONTROLS_DIRECTORY_THAT_MUST_HOLD == 'replay/'
 
 
 @pytest.mark.parametrize('key', [*sorted(CONTROLS_THAT_MUST_HOLD), 'replay/driver.py'])

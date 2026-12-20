@@ -1,7 +1,10 @@
 # Feature flags for a game engine: kinds, effects, recordings
 
 - **Date:** 2026-12-19
-- **Status:** Approved by the owner, 2026-12-19, with the six recommendations in section 9. Nothing built.
+- **Status:** Approved by the owner, 2026-12-19, with the six recommendations in section 9. Branch
+  `feat/feature-flag-kinds` builds Task 1, Task 4 (guards 1, 5 and 6) and from Task 5 the two
+  `'emscripten'` defects and the docs of what it adds; Tasks 2 and 3, and Task 5's CLAUDE.md and
+  gameplay_replay.md lines, are not built.
 - **Builds on:** [2026-11-24-feature-flags-and-lucid-circuit-switch.md](2026-11-24-feature-flags-and-lucid-circuit-switch.md)
   (the model that exists, `src/glitchygames/feature_flags.py`; its status line still says "not merged
   yet", but it is on main). That plan stays as written; this one extends it.
@@ -194,8 +197,13 @@ module is small and no call site changes. Decision 1.
    Both of today's flags declared `kill-switch`, `external`. Behaviors: each new refusal of section 4
    at import; `recorded` is an unknown field; `flag_state_lines` shows kind and effect; the start log's
    options block lists them.
-2. **Gameplay flags in replays** (`replay/driver.py`, `engine/game_engine.py`, `tests/replay/`).
-   `REPLAY_LOCAL_OPTIONS` takes every non-gameplay flag (derived from the declarations, as now).
+2. **Gameplay flags in replays** (`replay/driver.py`, `engine/game_engine.py`, `feature_flags.py`,
+   `tests/replay/`). `REPLAY_LOCAL_OPTIONS` takes every non-gameplay flag (derived from the
+   declarations, as now). `FlagState` becomes the OpenFeature-shaped evaluation details of
+   decision 1 (section 6): flag name, value, reason and the reason's text, with reasons `DEFAULT`,
+   `STATIC` (typed), `DISABLED` (unavailable or parent off) and `RECORDED` (a replayed gameplay
+   value), so `flag_state_lines` and every caller read them; this task needs `RECORDED`, so it
+   lands here. Delete `test_no_gameplay_flag_is_declared_before_replays_serve_them_back`.
    Behaviors: a replay's context answers the recorded value with reason `RECORDED`, also after an
    instant-replay restart; a typed opposite value is overridden and logged once at WARNING; an
    unrecorded flag takes `value_when_unrecorded`; a recording holding a value of a removed gameplay
@@ -261,7 +269,9 @@ their rules with declarations made in tests (the `flags=` parameter) until a rea
 6. **An expired release flag fails the suite on main.** Problem: a flag expiring 2027-01-15 turns
    every unrelated pull request red on 2027-01-16 until someone removes it or extends `expires`.
    **Decided: accept it** (it is the forcing function), and have the Ledger's slot report list flags
-   expiring within 14 days so the removal is queued before the date. Rejected: check expiry only
+   expiring within 14 days so the removal is queued before the date (a coordinator to-do, not code
+   of this plan). The date compared is the UTC date (`clock.wall_clock_time()`), the same on every
+   machine and in CI. Rejected: check expiry only
    in a nox session, which is easy to stop running.
 
 Proposed, not open: the kind names `release` and `kill-switch` (full words, not PhraseForge's `ops`);
@@ -273,3 +283,5 @@ run, one set of values.
 - 2026-12-19: plan written from PhraseForge's plan and the coordinator's brief; OpenFeature 0.11.0
   checked (licence, Python versions and evaluation cost run; Pyodide behavior read from source, not run).
 - 2026-12-19: the owner accepted all six recommendations in section 9 as written.
+- 2026-12-19: Task 1, Task 4 and Task 5's defects built on `feat/feature-flag-kinds`; decision 1's
+  `FlagState` reshaping was assigned to no task, so it is written into Task 2 (review finding I2).

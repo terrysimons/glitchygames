@@ -12,8 +12,9 @@ from pathlib import Path
 
 import pytest
 
+from glitchygames.engine import GameEngine
 from glitchygames.events.game import GameEventManager
-from glitchygames.feature_flags import FEATURE_FLAGS
+from glitchygames.feature_flags import FEATURE_FLAG_GROUP_TITLE, FEATURE_FLAGS
 from glitchygames.replay.tools.registry import tool_flags
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
@@ -81,15 +82,34 @@ def feature_flags_section() -> str:
     return document.split('#### Feature Flags', 1)[1].split('\n#### ', 1)[0]
 
 
-def test_the_page_counts_the_feature_flags():
-    """The help's count and the diagram's are the declarations': both said 1 with 2 declared."""
+def engine_group_option_count(*, title: str) -> int:
+    """Return how many options the engine's parser holds in one group, as ``--help`` shows it.
+
+    Returns:
+        The group's options (``--NAME`` / ``--no-NAME`` is one).
+    """
+    parser = GameEngine.args(argparse.ArgumentParser(prog='game'))
+    (group,) = [group for group in parser._action_groups if group.title == title]
+    return len(group._group_actions)
+
+
+@pytest.mark.parametrize(
+    ('title', 'help_word'),
+    [(FEATURE_FLAG_GROUP_TITLE, 'Feature Flags'), ('Graphics Options', 'Graphics')],
+)
+def test_the_page_counts_a_groups_options_as_the_parser_holds_them(title, help_word):
+    """The help's count and the diagram's are the parser's group's.
+
+    Feature Flags said 1 with 2 declared, and the diagram's Graphics said 20 beside the text's 19.
+    """
     document = ' '.join(ARGUMENT_SYSTEM_PAGE.read_text(encoding='utf-8').split())
+    expected = str(engine_group_option_count(title=title))
 
-    help_counts = re.findall(r'(\d+) Feature Flags', document)
-    diagram_counts = re.findall(r'Feature Flags \((\d+)\)', document)
+    help_counts = re.findall(rf'(\d+) {help_word}[ ,]', document)
+    diagram_counts = re.findall(rf'{title} \((\d+)\)', document)
 
-    assert help_counts == [str(len(FEATURE_FLAGS))]
-    assert diagram_counts == [str(len(FEATURE_FLAGS))]
+    assert help_counts == [expected]
+    assert diagram_counts == [expected]
 
 
 @pytest.mark.parametrize('name', sorted(FEATURE_FLAGS))

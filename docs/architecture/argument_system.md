@@ -25,7 +25,7 @@ sequenceDiagram
 
     INIT->>PARSER: ArgumentParser("Bitmappy version 1.0")
     INIT->>ENGINE: GameEngine.args(parser)
-    Note over ENGINE: Layer 1<br/>Graphics Options (20)<br/>Diagnostics Options (62, 3 hidden)<br/>Feature Flags (2)
+    Note over ENGINE: Layer 1<br/>Graphics Options (19)<br/>Diagnostics Options (62, 3 hidden)<br/>Feature Flags (2)
     loop for each of the 12
         ENGINE->>MANAGERS: manager.args(parser)
     end
@@ -386,7 +386,7 @@ and what removing it takes:
 
 | Kind | Lives | Dates |
 |---|---|---|
-| `release` | A new path held back while it is finished | `created` and `expires` required; the suite fails on the day after `expires` |
+| `release` | A new path held back while it is finished | `created` and `expires` required; the suite fails once the UTC date is past `expires` (UTC on every machine and in CI) |
 | `kill-switch` | Permanent: refuses a feature that reaches outside the run | none |
 
 | Effect | Changes | Its rules |
