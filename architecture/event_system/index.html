@@ -5888,6 +5888,17 @@ True, nor for a repeat of a key already down, so the Esc that ends the typing is
 quits. The same goes for
 a menu item while the mouse button is held on it. A scene that takes keys in something that is no
 sprite with <code>is_active</code> overrides <code>has_keyboard_focus</code>.</p>
+<p><strong>One Esc asks to quit at most once.</strong> A scene that acts on Esc's press (the pause and game-over
+screens quit on it; Drawing Fire's Esc is a seat's Back) takes the release as its own: its
+<code>on_key_up_event</code> calls <code>Scene.consume_key_release(key=...)</code> for that key instead of the base
+handler. <code>consume_key_release</code> forgets the press <code>record_key_press</code> noted (the base handler forgets
+each release's press through it too), and the base handler's quit never runs for that release
+(bugs/2026-12-19-escape-on-the-pause-or-game-over-screen-asks-to-quit-twice.md). Skipping the base
+handler also skips its key capture: a scene whose press of that key reached a sprite that captured
+it must still hand the release to that sprite (<code>hand_key_release_to_pressed_sprite</code>). Every built-in
+scene's count is checked in <code>tests/scenes/builtin_scenes/test_pause_screen.py</code>, and every game
+scene with its own key handler in its member's tests
+(<code>tests/test_every_escape_handling_scene_is_checked.py</code>).</p>
 <h2 id="a-widget-restores-what-it-changes">A widget restores what it changes<a class="headerlink" href="#a-widget-restores-what-it-changes" title="Permanent link">#</a></h2>
 <p><abbr title="Simple DirectMedia Layer: the library under pygame-ce that opens windows, plays sound and reads input">SDL</abbr>'s key repeat and text input are one setting per process, and a game may set its own
 (<code>set_key_repeat(delay=350)</code>, <code>set_text_input(active=True)</code>). A widget that takes the focus needs
@@ -7674,7 +7685,7 @@ the type and returns whether it handled it.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 20, 2026 00:08:36 UTC">December 20, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 20, 2026 01:34:48 UTC">December 20, 2026</span>
   </span>
 
     
