@@ -37,6 +37,11 @@ if TYPE_CHECKING:
 # Hex digits of a screen digest: enough to tell two pictures apart in a test
 SCREEN_DIGEST_LENGTH = 16
 
+# The input mode of the editors that tests drive with mapped stand-in pads (auto: a mapped pad on
+# its controller layer). The editor fixture's default and the tests' ``pad_button`` presses both
+# take it, so a press is always posted on the layer the running editor dispatches.
+PAD_EDITOR_INPUT_MODE = InputMode.AUTO
+
 
 class RunningEditor(RunningGame):
     """The running editor (a running game whose active scene is the editor), and its own steps."""
@@ -555,7 +560,7 @@ def running_editor_with_posted_input[EditorT: RunningEditor](
 def running_editor_with_devices(
     *,
     descriptors: Sequence[DeviceDescriptor],
-    input_mode: InputMode = InputMode.AUTO,
+    input_mode: InputMode = PAD_EDITOR_INPUT_MODE,
 ) -> Generator[DeviceDrivenEditor]:
     """Run the real editor on stand-in devices, its snapshots following the posted events.
 
