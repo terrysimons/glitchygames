@@ -556,7 +556,7 @@ class ClockworkKeepScene(Scene):
 
     @staticmethod
     def _create_action_map(*, options: Mapping[str, Any]) -> ActionMap:
-        """Bind the controls: arrows, SPACE, W, left shift, ESC, Q by position; D-pad, A, Y, X.
+        """Bind the controls: arrows, SPACE, W, left shift, P, Q by position; D-pad, A, Y, X.
 
         Args:
             options: The engine's options: the map follows its input mode and axis deadzone
@@ -595,7 +595,8 @@ class ClockworkKeepScene(Scene):
             scancode=pygame.KSCAN_LSHIFT,
             controller_button=pygame.CONTROLLER_BUTTON_X,
         )
-        actions.bind('pause', scancode=pygame.KSCAN_ESCAPE)
+        # P, not Esc: the pause and game-over screens quit on Esc (CLAUDE.md, Browser)
+        actions.bind('pause', scancode=pygame.KSCAN_P)
         actions.bind('quit', scancode=pygame.KSCAN_Q)
         return actions
 

@@ -23,16 +23,24 @@ from tests.touch_controls import (
 
 # The touch codes the Brave Adventurer title screen deliberately ignores, each with why
 TITLE_SCREEN_IGNORED_TOUCH_CODES = {
-    'Escape': 'the Pause button: Escape does nothing on the title screen (the user, 2026-10-25)'
+    'KeyP': (
+        'the Pause button: it does nothing on the title screen (the user, 2026-10-25, when it '
+        'sent Escape; P since the games pause on P, the owner, 2026-12-19)'
+    )
 }
 
 
 def test_every_button_presses_a_key_its_game_reads():
-    """A button whose key nothing reads would do nothing (the keys drift with the games)."""
+    """A button whose key nothing reads would do nothing (the keys drift with the games).
+
+    The title screen counts as reading the codes it deliberately ignores
+    (TITLE_SCREEN_IGNORED_TOUCH_CODES: the next test holds them unbound there).
+    """
+    title_ignored_scancodes = {SCANCODE_BY_CODE[code] for code in TITLE_SCREEN_IGNORED_TOUCH_CODES}
     assert_every_button_presses_a_key_its_scenes_read(
         layout=TOUCH_LAYOUTS['brave-adventurer'],
         scene_scancodes=[
-            bound_scancodes(TitleScene._create_action_map(options={})),
+            bound_scancodes(TitleScene._create_action_map(options={})) | title_ignored_scancodes,
             bound_scancodes(BraveAdventurerScene._create_action_map(options={})),
             bound_scancodes(PapyrusBraveAdventurerScene._create_action_map(options={})),
         ],

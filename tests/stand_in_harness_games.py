@@ -62,7 +62,7 @@ if TYPE_CHECKING:
 # recording test ran it for, its former CLOCKWORK_KEEP_RECORDED_FRAMES in
 # tests/world/test_gameplay_recording.py): 900 frames; K_UP
 # tapped before frame 10 and K_RIGHT pressed before frame 70; the elevator called with K_w
-# before frame 350; ESC pauses before frame 740 and SPACE resumes before frame 790
+# before frame 350; P pauses before frame 740 and SPACE resumes before frame 790
 TOWER_RECORDED_FRAMES = 900
 TOWER_FIRST_HOP_FRAME = 10
 TOWER_WALK_RIGHT_FRAME = 70
@@ -110,9 +110,9 @@ class TowerFloorScene(Scene):
     """A stand-in for a Clockwork Keep floor: walk, hop, ride the elevator, pause.
 
     The arrows walk the climber; holding K_UP lifts it (only after a press this scene saw);
-    K_w on the ground floor rides the engine's ``ElevatorTransition`` to the upper floor; ESC
+    K_w on the ground floor rides the engine's ``ElevatorTransition`` to the upper floor; P
     pauses through the engine's ``PauseScene`` (``Scene.pause``), as Clockwork Keep does on the
-    ESC press.
+    P press, and ESC does nothing (the pause screen quits on it).
     """
 
     NAME = 'Tower Floor'
@@ -149,14 +149,14 @@ class TowerFloorScene(Scene):
             self.climber.dirty = 1
         elif event.key == pygame.K_w:
             self.call_elevator()
-        elif event.key == pygame.K_ESCAPE:
+        elif event.key == pygame.K_p:
             self.pause()
         else:
             super().on_key_down_event(event)
 
     @override
     def on_key_up_event(self: Self, event: KeyEvent) -> None:
-        """Stop walking or land; other releases go to the base scene (never ESC: it paused)."""
+        """Stop walking or land; other releases go to the base scene (never P or ESC)."""
         if event.key in {pygame.K_RIGHT, pygame.K_LEFT}:
             self.walk_direction = 0
         elif event.key == pygame.K_UP:
@@ -165,7 +165,7 @@ class TowerFloorScene(Scene):
                 self.is_hopping = False
                 self.climber.rect.y += HOP_HEIGHT
                 self.climber.dirty = 1
-        elif event.key not in {pygame.K_w, pygame.K_ESCAPE}:
+        elif event.key not in {pygame.K_w, pygame.K_p, pygame.K_ESCAPE}:
             super().on_key_up_event(event)
 
     def call_elevator(self: Self) -> None:
@@ -197,9 +197,9 @@ def tower_script() -> InputScript:
     script.at(TOWER_WALK_RIGHT_RELEASE_FRAME, release(pygame.K_RIGHT))
     script.tap(TOWER_ELEVATOR_CALL_FRAME, pygame.K_w, held_frames=ELEVATOR_CALL_HELD_FRAMES)
     script.at(TOWER_RIDE_HOP_FRAME, press(pygame.K_UP), release(pygame.K_UP))
-    # Pause with ESC (press and release together) and resume with SPACE, as the golden scripts'
+    # Pause with P (press and release together) and resume with SPACE, as the golden scripts'
     # _pause_and_resume does (scripts/golden_inputs.py)
-    script.at(TOWER_PAUSE_FRAME, press(pygame.K_ESCAPE), release(pygame.K_ESCAPE))
+    script.at(TOWER_PAUSE_FRAME, press(pygame.K_p), release(pygame.K_p))
     script.at(TOWER_RESUME_FRAME, press(pygame.K_SPACE))
     script.at(TOWER_RESUME_FRAME + 2, release(pygame.K_SPACE))
     return script

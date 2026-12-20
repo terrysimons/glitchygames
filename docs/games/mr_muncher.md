@@ -66,7 +66,8 @@ tied to a key's physical position and works the same on every keyboard layout.
 | Gamepad D-pad buttons | Steer | `ActionMap` (`CONTROLLER_BUTTON_DPAD_*`) |
 | Gamepad left stick, pushed past 0.5 | Steer | `ActionMap` (`CONTROLLER_AXIS_LEFTX/LEFTY`, `STICK_THRESHOLD`) |
 | Joystick hat (a pad whose D-pad is a hat) | Steer, in the direction pushed | `on_joy_hat_motion_event` (no `ActionMap`) |
-| ESC, P, or gamepad Start | Pause (not after the game is over) | `ActionMap` (`pause`) |
+| P, or gamepad Start | Pause (not after the game is over) | `ActionMap` (`pause`) |
+| ESC | Nothing (it quits on the pause and game-over screens, so it never pauses) | `on_key_up_event` does not pass the release on to the base scene's quit |
 | Window loses focus | Pause | `on_window_focus_lost_event` |
 | Q | Quit (on the press) | `ActionMap` (`quit`), then `scene_manager.quit()` |
 | On the pause screen: SPACE or gamepad Start or A / ESC or gamepad B or Back / Q | Resume (on release, after a press there) / quit (on the press) / quit (on release) | The engine's `PauseScene` (both gamepad event layers) |
@@ -74,8 +75,9 @@ tied to a key's physical position and works the same on every keyboard layout.
 | On the game-over screen: SPACE (on release) / gamepad A or Start (on the press) | New game | `GameOverScene` (SPACE), `MrMuncherGameOverScene` (gamepad) |
 | On the game-over screen: ESC (on the press) / Q (on release) | Quit | `GameOverScene` and `Scene` |
 
-!!! warning "ESC pauses the game, but ESC on the pause screen quits"
-    The pause and game-over screens are engine scenes and check key codes (`event.key`), not
+!!! warning "P pauses the game; ESC on the pause screen quits"
+    ESC never pauses (the owner, 2026-12-19), so a player who presses it twice is not paused,
+    then quit. The pause and game-over screens are engine scenes and check key codes (`event.key`), not
     scancodes. On the game-over screen gamepad B and Back do nothing: `MrMuncherGameOverScene`
     handles the gamepad buttons itself and does not pass them on to the engine's screen, which
     would quit on them.
@@ -136,7 +138,7 @@ stateDiagram-v2
     state "Engine" as EngineScenes {
         Pause : PauseScene
     }
-    Reel --> Pause : ESC, P, Start or focus lost<br/>next_scene = PauseScene
+    Reel --> Pause : P, Start or focus lost<br/>next_scene = PauseScene
     Pause --> Reel : SPACE, Start or A released<br/>unpause()
     Reel --> NextReel : CUT! then flash<br/>next_scene = new scene
     NextReel --> Reel : the same flow

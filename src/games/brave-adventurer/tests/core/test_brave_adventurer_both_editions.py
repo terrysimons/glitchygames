@@ -816,7 +816,7 @@ class TestPositionalKeys:
 
     @pytest.mark.parametrize(
         ('action', 'scancode', 'qwerty_key'),
-        [('pause', pygame.KSCAN_ESCAPE, pygame.K_ESCAPE), ('quit', pygame.KSCAN_Q, pygame.K_q)],
+        [('pause', pygame.KSCAN_P, pygame.K_p), ('quit', pygame.KSCAN_Q, pygame.K_q)],
     )
     def test_pause_and_quit_are_positions_too(self, adventurer_scene, action, scancode, qwerty_key):
         actions = adventurer_scene.actions
@@ -830,13 +830,30 @@ class TestPausing:
     @pytest.mark.draws_frames
     @pytest.mark.parametrize('scene_class', GAME_SCENE_CLASSES, ids=lambda cls: cls.__name__)
     def test_the_pause_key_pauses_through_scene_pause(self, scene_class, mocker):
+        """P pauses: the pause screen is active after the frame."""
         with _running_adventurer(scene_class) as (game, scene):
             pause = mocker.spy(scene, 'pause')
-            game.key_down(pygame.K_ESCAPE)
+            game.key_down(pygame.K_p)
             pause.assert_called_once_with()
             assert isinstance(game.manager.active_scene, PauseScene)
             # The pause screen draws its first frame
             game.settle(frames=1)
+
+    @pytest.mark.parametrize('scene_class', GAME_SCENE_CLASSES, ids=lambda cls: cls.__name__)
+    @pytest.mark.draws_frames
+    def test_escape_does_not_pause(self, scene_class, mocker):
+        """Esc neither pauses nor quits: the pause screen quits on Esc (the owner, 2026-12-19).
+
+        A player pressing Esc twice must not be paused, then quit. Esc's press and release each
+        run a frame through the engine; Esc does nothing on the road.
+        """
+        with _running_adventurer(scene_class) as (game, scene):
+            pause = mocker.spy(scene, 'pause')
+            game.key_down(pygame.K_ESCAPE)
+            game.key_up(pygame.K_ESCAPE)
+            pause.assert_not_called()
+            assert game.manager.active_scene is scene
+            assert not game.manager.quit_requested
 
 
 # --- Scene behaviour the golden replays never reach (both editions unless noted) ---
@@ -1551,7 +1568,7 @@ def _run_frame_with(manager, *posted):
 
 
 class TestPausingAsTheGameEnds:
-    """Esc in the frame of the last death: the game over follows the pause.
+    """The pause key (P) in the frame of the last death: the game over follows the pause.
 
     bugs/2026-12-16-a-pause-in-the-frame-the-game-ends-loses-the-game-over.md
     """
@@ -1575,7 +1592,7 @@ class TestPausingAsTheGameEnds:
             scene.player.on_ground = False
             scene.player.world_y = scene.screen_height + PIT_DEATH_THRESHOLD + 100
 
-            _run_frame_with(manager, press(pygame.K_ESCAPE), release(pygame.K_ESCAPE))
+            _run_frame_with(manager, press(pygame.K_p), release(pygame.K_p))
 
             assert scene.game_over_triggered
             assert isinstance(manager.active_scene, PauseScene)

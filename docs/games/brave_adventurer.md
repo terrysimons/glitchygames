@@ -59,7 +59,7 @@ as the games do:
 |---|---|---|---|
 | choose the other game (wraps round) | Up or Left, Down or Right | D-pad | press |
 | start the chosen game | Space or Return | A or Start | release, after a press on this screen (as the pause and game-over screens go on), so the game never gets that release |
-| quit | Q | B or Back | press (Esc does nothing here, on press or release: the browser's touch Pause button sends it) |
+| quit | Q | B or Back | press (Esc and P do nothing here, on press or release: the browser's touch Pause button sends P) |
 
 Its text, like the games' HUD, is drawn in the game's font (see [Font](#font)).
 
@@ -80,7 +80,7 @@ place on every keyboard layout.
 | `move_right` | Right arrow | D-pad right | held: `is_held()` in `dt_tick` |
 | `move_left` | Left arrow | D-pad left | held: `is_held()` in `dt_tick` |
 | `jump` | Space or Up arrow | A | press: `get_action()` in the handler |
-| `pause` | Esc | none | press |
+| `pause` | P | none | press (never Esc: the pause screen quits on Esc, so Esc does nothing in the game) |
 | `quit` | Q | none | press: `scene_manager.quit()` posts QUIT |
 | `mic_toggle` (primitives edition only) | none | DualSense mic button (controller button 15, joystick button 16) | press starts listening, release answers |
 
@@ -171,7 +171,7 @@ flowchart TB
     end
 
     start --> play
-    play -->|"Esc: _pause_game#40;#41; sets next_scene"| pause
+    play -->|"P: _pause_game#40;#41; sets next_scene"| pause
     pause -->|"Space, Start or A released, or focus regained:<br/>resume#40;#41; switches back to the same scene"| play
     play -->|"last life lost: _player_die#40;#41;<br/>saves the high score, sets next_scene"| over
     over -->|"Space, Start or A released: resume#40;#41;"| fresh
@@ -747,7 +747,7 @@ classDiagram
     LevelManager <|-- ClassicLevelManager
     LevelManager <|-- PapyrusLevelManager
 
-    PauseScene <.. BraveAdventurerSceneBase : Esc creates
+    PauseScene <.. BraveAdventurerSceneBase : P creates
     GameOverScene <.. BraveAdventurerSceneBase : creates at game over
     ClassicLevelManager <.. BraveAdventurerScene : LEVEL_MANAGER_CLASS
     PapyrusLevelManager <.. PapyrusBraveAdventurerScene : LEVEL_MANAGER_CLASS

@@ -71,18 +71,19 @@ PADDLESLAP_TRACKING_DEAD_ZONE_PIXELS = 12
 
 
 def _pause_and_resume(script: InputScript, *, pause_frame: int, resume_frame: int) -> None:
-    """Pause with ESC and resume from the pause screen with SPACE.
+    """Pause with P and resume from the pause screen with SPACE.
 
-    The ESC press and release go to the gameplay scene in the same frame; the pause scene
-    resumes on the release of a SPACE press it saw.
+    The games pause on P, never ESC: the pause screen quits on ESC (the owner, 2026-12-19). The
+    P press and release go to the gameplay scene in the same frame; the pause scene resumes on
+    the release of a SPACE press it saw.
 
     Args:
         script: The script to add to.
-        pause_frame: The frame ESC is tapped before.
+        pause_frame: The frame P is tapped before.
         resume_frame: The frame SPACE is tapped before.
 
     """
-    script.at(pause_frame, press(pygame.K_ESCAPE), release(pygame.K_ESCAPE))
+    script.at(pause_frame, press(pygame.K_p), release(pygame.K_p))
     script.at(resume_frame, press(pygame.K_SPACE))
     script.at(resume_frame + 2, release(pygame.K_SPACE))
 
@@ -713,7 +714,7 @@ def clockwork_keep_controls() -> InputScript:
     tail.tap(60, pygame.K_SPACE, held_frames=12)
     # Interact away from an elevator: the press is read, nothing rides
     tail.tap(90, pygame.K_w, held_frames=4)
-    _pause_with(tail, key=pygame.K_ESCAPE, pause_frame=110, resume_frame=160)
+    _pause_with(tail, key=pygame.K_p, pause_frame=110, resume_frame=160)
     tail.at(200, press(pygame.K_q))
     return tail
 
@@ -721,7 +722,7 @@ def clockwork_keep_controls() -> InputScript:
 def brave_adventurer_controls() -> InputScript:
     """Brave Adventurer (both editions): walk left, jump with SPACE, quit with Q.
 
-    The golden script already pauses (ESC) and resumes, inside the recorded frames.
+    The golden script already pauses (P) and resumes, inside the recorded frames.
 
     Returns:
         The controls tail (frames count from the tail's first frame).
@@ -756,7 +757,7 @@ def paddleslap_controls() -> InputScript:
 def mr_muncher_controls() -> InputScript:
     """Mr. Muncher: steer with WASD (the autopilot uses the arrows), pause with P, quit with Q.
 
-    The golden script already pauses with ESC and resumes. The tail is short: the fixture must
+    The golden script already pauses with P and resumes. The tail is short: the fixture must
     stay under 100 KB.
 
     Returns:
