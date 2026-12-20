@@ -65,7 +65,7 @@ from glitchygames.ui.dialogs import (
 from glitchygames.ui.input_settings import held_input_focus_names
 from glitchygames.user_files import install_user_files, installed_user_files
 from tests.input.stand_in_devices import STAND_IN_PAD
-from tests.running_game_support import key_event, pad_button_handlers
+from tests.running_game_support import key_event, pad_button, pad_button_handlers
 from tests.ui.key_repeat_support import (
     BUSY_GAME,
     QUIET_GAME,
@@ -1917,7 +1917,18 @@ class TestConfirmationDialogScene:
             pressed = mocker.spy(dialog, pressed_handler)
 
             for button in buttons:
-                stage.controller_press(instance_id=STAND_IN_PAD.instance_id, button=button)
+                # Pressed and let go of in one frame, on the layer the handler above hears
+                stage.run_frame(
+                    *(
+                        pad_button(
+                            input_mode=InputMode.AUTO,
+                            pad=STAND_IN_PAD,
+                            button=button,
+                            pressed=is_pressed,
+                        )
+                        for is_pressed in (True, False)
+                    )
+                )
 
             assert pressed.call_count == len(buttons)
             assert recording.chosen == chosen
