@@ -2908,6 +2908,38 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         else:
             self._run_scene_frame()
 
+    def _begin_playback_session(self: Self, *, request: PlaybackRequest, live_scene: Scene) -> None:
+        """Save what the scope's end restores, push the scoped doors and serve its flags.
+
+        From the session on, an error ends the scope and ``_exit_playback`` restores all of it.
+
+        Args:
+            request: The scope to enter.
+            live_scene: The active scene, stashed for the scope.
+
+        """
+        session = request.begin_session(
+            live_scene=live_scene,
+            previous_scene=self.previous_scene,
+            fps_event_seconds=self._previous_fps_event_seconds,
+        )
+        push_scoped_sources(sources=request.sources)
+        try:
+            # Events an earlier scope held and has not delivered yet (it ended into a scene
+            # that started this one) belong to the live game: held again, ahead of this scope's
+            # own
+            request.sources.held_live_events[:0] = take_redelivered_events()
+            # From here on an error ends the scope, and _exit_playback restores all of the above
+            self._playback_session = session
+        except BaseException:
+            # No session yet, so _exit_playback has nothing to end: pop the doors here, or they
+            # stay pushed over the live game
+            pop_scoped_sources()
+            raise
+        # The recording's gameplay flag values, before its scene is rebuilt (its setup() may
+        # read one); _exit_playback puts the live run's back (rule 9 of replay/playback.py)
+        session.serve_gameplay_flags()
+
     def _enter_playback(self: Self, *, request: PlaybackRequest) -> None:
         """Begin a playback scope, between frames (glitchygames/replay/playback.py).
 
@@ -2937,24 +2969,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         if live_scene is None:  # pragma: no cover - a guard for callers outside the frame loop
             message = f'A {request.kind} playback needs an active scene to return to'
             raise RuntimeError(message)
-        session = request.begin_session(
-            live_scene=live_scene,
-            previous_scene=self.previous_scene,
-            fps_event_seconds=self._previous_fps_event_seconds,
-        )
-        push_scoped_sources(sources=request.sources)
-        try:
-            # Events an earlier scope held and has not delivered yet (it ended into a scene
-            # that started this one) belong to the live game: held again, ahead of this scope's
-            # own
-            request.sources.held_live_events[:0] = take_redelivered_events()
-            # From here on an error ends the scope, and _exit_playback restores all of the above
-            self._playback_session = session
-        except BaseException:
-            # No session yet, so _exit_playback has nothing to end: pop the doors here, or they
-            # stay pushed over the live game
-            pop_scoped_sources()
-            raise
+        self._begin_playback_session(request=request, live_scene=live_scene)
         # The playback's rumble (its scene's pulses and shakes) goes to a controller of its own
         # that reaches no device (_update_frame_services), so the live game's waits untouched.
         # First of all: _exit_playback needs it back whatever fails below (the devices' opening)
@@ -3073,7 +3088,9 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             if game_engine is not None:
                 game_engine.exit_playback_devices()
             pop_scoped_sources()
-            restore_stream_states(states=session.saved_random_states)
+            # The random streams and the flag answers as the scope began (rule 9 of
+            # replay/playback.py)
+            session.restore_streams_and_flags()
             set_frame_clock_seconds(seconds=session.saved_frame_clock_seconds)
             self._previous_fps_event_seconds = session.saved_fps_event_seconds
             # The playback's own scene switches set it to playback scenes

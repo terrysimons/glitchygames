@@ -683,7 +683,7 @@ def test_options_without_an_answer_get_no_link(options, tmp_path, monkeypatch):
     install(root=tmp_path)
     monkeypatch.setenv(INSTALL_ROOT_ENVIRONMENT_VARIABLE, str(tmp_path))
 
-    assert flag_state(name='lucid-circuit').on
+    assert flag_state(name='lucid-circuit').value
     assert create_link(options=options) is None
 
 

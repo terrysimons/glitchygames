@@ -1783,6 +1783,14 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
   replays its inputs, not its tiles' progress (the owner's decision 5): if sub-plan 6 ever wants
   its golden replay to compare tile pixels, option B of that plan's audit (the frames each tile
   ran per tick recorded as an internal event) is what it needs.
+- **Playback scopes do not serve a recording's gameplay options** (found 2026-12-19, feature
+  flags Task 2, `plans/2026-12-19-feature-flags.md`). Since that task a demo serves its
+  recording's gameplay feature flags, but not its other recorded gameplay options: the scope
+  rebuilds its scene with the live run's options (`SceneManager._enter_playback` passes
+  `self.engine_options` to `rebuild_scene`), so a demo recorded with `--firefly-flight` plays in a
+  live run without it with still fireflies, and diverges. A `--replay-trace` replay applies them
+  (`apply_recorded_options`). To do: give the scope the recording's options (less
+  `REPLAY_LOCAL_OPTIONS`) for its scene, the way the flags are served, restored as it ends.
 - **The ten-tile set leaves one bundled demo out.** There are eleven bundled demos (Brave
   Adventurer has two, and Zombies Ain't My Neighbors' `neighborhood_four_kids` is one); the
   benchmark leaves out the text-input demo (its key repeat). Sub-plan 6 decides the real ten.

@@ -215,6 +215,17 @@ Demos and instant replays run inside a playback scope, not a new engine run
    the game behind a pause screen an instant replay began from) pause behind the scope and
    play on after it (``LiveAudio.update``'s ``paused_owners``), even when the playback's own
    scene switches change ``previous_scene``; the playback scene's own voices end with it.
+9. Gameplay feature flags (rule 4 of glitchygames/feature_flags.py; the owner's decision,
+   2026-12-19): a scope playing a recording (a demo) serves the recording's gameplay flag values
+   for its length, as a replay does: each answers the value the recording holds (reason
+   ``RECORDED``), or its ``value_when_unrecorded`` when it holds none. They are served as the
+   scope is entered, before its scene is rebuilt, and the context's answers as the scope began
+   are put back as it ends, however it ends (an error included: ``_exit_playback``). What the
+   run's command line asked stays the run's, and the run's other flags answer as before. A
+   recording holding a gameplay flag's value that is not a bool, or a removed gameplay flag's
+   other value than the one kept, starts nothing (logged at WARNING, False), as any recording
+   that cannot be replayed: a title screen's demo never ends the game. An instant replay keeps
+   the run's own values: its journal is the same run.
 
 Limits: a live supervisor that posts with ``post_event`` (the game's own posts, which a
 replay expects the replayed code to make again) during a scope makes a session that a
@@ -247,6 +258,7 @@ from __future__ import annotations
 
 import collections
 import logging
+from collections.abc import Mapping
 from fractions import Fraction
 from typing import TYPE_CHECKING, Any, Final, Literal, Protocol, Self
 
@@ -254,9 +266,20 @@ import pygame
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from glitchygames.events import APP_EVENTS, AUDIO_EVENTS, SDL_ONLY_EVENT_TYPE_NAMES, WINDOW_EVENTS
+from glitchygames.feature_flags import (
+    FEATURE_FLAG_CATALOG,
+    FlagAnswers,
+    FlagCatalog,
+    RecordedFlagValue,
+    current_flag_answers,
+    malformed_gameplay_value,
+    recorded_gameplay_values,
+    replace_flag_answers,
+    retired_gameplay_flag_refusal,
+)
 from glitchygames.input.state import current_input
 from glitchygames.logical_names import logical_module_name, logical_name
-from glitchygames.randomness import capture_stream_states
+from glitchygames.randomness import capture_stream_states, restore_stream_states
 from glitchygames.recording import (
     DT_FIELD,
     EXTERNAL_ORIGIN,
@@ -271,6 +294,7 @@ from glitchygames.recording import (
     take_matching_post,
 )
 from glitchygames.replay.driver import (
+    OPTIONS_HEADER_FIELD,
     SOURCE_TRUNCATED_HEADER_FIELD,
     is_cut_off,
     modules_not_compared,
@@ -285,7 +309,7 @@ from glitchygames.supervision import PLAYBACK_KIND
 from glitchygames.tracing import FRAMES_FIELD, TraceFormatError, read_trace_result
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Callable, Sequence
     from datetime import datetime
     from pathlib import Path
 
@@ -400,6 +424,8 @@ class PlaybackOptions(BaseModel):
         fast_forward_frames: How many frames, from ``start_frame``, run unpresented, unpaced
             and silent before the rest play as usual (rule 6; an instant replay's
             ``fast_forward_frame_count``).
+        flag_catalog: The declared and retired feature flags, whose gameplay ones the scope
+            serves (rule 9); a test's own declarations, never production code's.
 
     """
 
@@ -409,6 +435,9 @@ class PlaybackOptions(BaseModel):
     kind: PlaybackKind = DEMO_PLAYBACK
     start_frame: int = Field(default=0, ge=0)
     fast_forward_frames: int = Field(default=0, ge=0)
+    # A factory: pydantic would deep-copy the catalog as a default, and its read-only mappings
+    # cannot be copied
+    flag_catalog: FlagCatalog = Field(default_factory=lambda: FEATURE_FLAG_CATALOG)
 
 
 # A playback with no options: no exit on input, a demo, from the recording's first frame
@@ -1221,6 +1250,8 @@ class PlaybackRequest(BaseModel):
             frame to the recording's end); the ``playback`` control event's ``frames``.
         first_logic_frame: ``start.first_logic_frame``: the state the first played frame
             began in (glitchygames/scene_start.py, rule 7).
+        gameplay_flag_values: The gameplay flags' values the scope serves (rule 9), by option
+            name; None for an instant replay, which keeps the run's own.
 
     """
 
@@ -1234,6 +1265,7 @@ class PlaybackRequest(BaseModel):
     kind: PlaybackKind
     frame_count: int
     first_logic_frame: FirstLogicFrame
+    gameplay_flag_values: Mapping[str, RecordedFlagValue] | None
 
     def begin_session(
         self: Self, *, live_scene: Scene, previous_scene: Scene | None, fps_event_seconds: float
@@ -1259,6 +1291,8 @@ class PlaybackRequest(BaseModel):
             saved_random_states=capture_stream_states(),
             saved_frame_clock_seconds=frame_clock_seconds(),
             saved_fps_event_seconds=fps_event_seconds,
+            saved_flag_answers=current_flag_answers(),
+            gameplay_flag_values=self.gameplay_flag_values,
         )
 
 
@@ -1277,6 +1311,9 @@ class PlaybackSession(BaseModel):
         saved_frame_clock_seconds: The frame clock as the scope began.
         saved_fps_event_seconds: When the live game last posted an FPS event
             (``SceneManager._previous_fps_event_seconds``), on the live frame clock.
+        saved_flag_answers: The context's feature flag answers as the scope began (rule 9).
+        gameplay_flag_values: The gameplay flags' values the scope serves, or None to keep the
+            run's (an instant replay).
 
     """
 
@@ -1290,6 +1327,27 @@ class PlaybackSession(BaseModel):
     saved_random_states: dict[str, Any]
     saved_frame_clock_seconds: float
     saved_fps_event_seconds: float
+    saved_flag_answers: FlagAnswers
+    gameplay_flag_values: Mapping[str, RecordedFlagValue] | None
+
+    def serve_gameplay_flags(self: Self) -> None:
+        """Serve the recording's gameplay flag values for the scope, before its scene is rebuilt.
+
+        What was asked stays the run's; only the gameplay flags answer as recorded (rule 9).
+        Nothing changes for an instant replay.
+        """
+        if self.gameplay_flag_values is None:
+            return
+        replace_flag_answers(
+            answers=FlagAnswers(
+                asked=self.saved_flag_answers.asked, recorded=self.gameplay_flag_values
+            )
+        )
+
+    def restore_streams_and_flags(self: Self) -> None:
+        """Put back the random streams and the context's flag answers as the scope began."""
+        restore_stream_states(states=self.saved_random_states)
+        replace_flag_answers(answers=self.saved_flag_answers)
 
     def outcome(self: Self, *, reason: PlaybackEndReason) -> PlaybackOutcome:
         """Return how the scope ended (rule 4).
@@ -1554,6 +1612,19 @@ def _start_playback(
     except TraceFormatError as error:
         LOG.warning('No %s: the recording cannot be replayed: %s', kind, error)
         return False
+    gameplay_flag_values = None
+    if kind != INSTANT_PLAYBACK:
+        recorded_options = replay.header.get(OPTIONS_HEADER_FIELD, {})
+        flag_catalog = options.flag_catalog
+        flag_refusal = malformed_gameplay_value(
+            recorded=recorded_options, flags=flag_catalog.declared
+        ) or retired_gameplay_flag_refusal(recorded=recorded_options, retired=flag_catalog.retired)
+        if flag_refusal is not None:
+            LOG.warning('No %s: the recording cannot be replayed: %s', kind, flag_refusal)
+            return False
+        gameplay_flag_values = recorded_gameplay_values(
+            recorded=recorded_options, flags=flag_catalog.declared
+        )
     return manager.request_playback(
         request=PlaybackRequest(
             sources=PlaybackSources(
@@ -1568,6 +1639,7 @@ def _start_playback(
             kind=kind,
             frame_count=len(frames) - start_frame,
             first_logic_frame=start.first_logic_frame,
+            gameplay_flag_values=gameplay_flag_values,
         )
     )
 
