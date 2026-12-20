@@ -467,7 +467,7 @@ class DrawingFireScene(Scene):
 
         Escape is the keyboard's Back, held to leave a seat (``seats``), so the base scene's
         quit on its release would end the game for a player who only meant to leave. Like
-        Mr. Muncher's override (``mr_muncher/game.py``, where Escape pauses), this reads no
+        Mr. Muncher's override (``mr_muncher/game.py``, where Escape does nothing), this reads no
         gameplay input: the seats read Escape from the frame's snapshot.
 
         Args:

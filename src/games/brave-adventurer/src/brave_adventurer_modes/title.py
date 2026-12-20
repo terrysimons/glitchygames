@@ -14,8 +14,9 @@ Controls, all through the scene's ActionMap (as the games read theirs), keyboard
   gamepad_choice.py): the game then never gets the release of the key that started it.
 - Q (a gamepad's B or Back): quit, on the press. Q quits on its press in the games too, and
   Escape (or B or Back) quits on the pause and game-over screens.
-- Escape does nothing here, on its press or its release: the browser build's touch Pause button
-  sends Escape, so a phone player who taps it before choosing a game must not end the run.
+- Escape does nothing here, on its press or its release, nor does P, the games' pause (the
+  browser build's touch Pause button sends P): a phone player who taps Pause before choosing a
+  game must not end the run.
 
 Starting a game sets ``next_scene`` to a new scene of that game, built with the run's options,
 in the same engine: the game runs as it does from its own ``main()``, which builds that scene.
@@ -440,7 +441,7 @@ class TitleScene(Scene):
 
     @override
     def on_key_up_event(self: Self, event: KeyEvent) -> None:
-        """Act on a key's release (Q quits on its press: not again here; Escape does nothing).
+        """Act on a key's release (Q quits on its press: not again here; Escape and P do nothing).
 
         Args:
             event: The key up event.

@@ -17,5 +17,5 @@ Mr. Muncher mechanics:
 - Lives: 3, and one extra life once, at 10,000 points. There is no second extra life.
 - Clearing every pickup ends the level. Chaser speed is set per level in the code; there is no
   setting or control to change it.
-- Controls: arrow keys or W A S D move (a turn pressed early is remembered), Esc or P pauses, Q
+- Controls: arrow keys or W A S D move (a turn pressed early is remembered), P pauses, Q
   quits. A gamepad's D-pad or left stick steers and Start pauses.

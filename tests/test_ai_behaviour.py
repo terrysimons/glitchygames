@@ -36,6 +36,7 @@ from scripts.ai_behaviour.questions import (
     QUESTIONS,
     Answered,
     BehaviourQuestion,
+    check_muncher_controls,
     check_winning,
     killer,
     next_pit,
@@ -524,6 +525,16 @@ def test_winning_breaks_a_tie_on_health_and_calls_a_dead_heat_even():
     assert check_winning(answered((4, 6), 'The Graphite Brigade, on health.'))[0] is True
     assert check_winning(answered((4, 6), 'The Pencil Platoon.'))[0] is False
     assert check_winning(answered((5, 5), "It's even."))[0] is True
+
+
+def test_mr_muncher_pauses_on_p_and_never_on_escape():
+    """The controls answer must name P to pause: Esc quits on the pause screen (2026-12-19)."""
+
+    def answered(text: str) -> Answered:
+        return Answered(text=text, calls=[], drawings=[], snapshot=snapshot_with(for_checks={}))
+
+    assert check_muncher_controls(answered('Arrow keys move; P pauses; Q quits.'))[0] is True
+    assert check_muncher_controls(answered('Arrow keys move; Esc pauses; Q quits.'))[0] is False
 
 
 def test_every_question_names_a_game_and_moment_and_has_categories():

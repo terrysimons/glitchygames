@@ -9,8 +9,9 @@ one at 10,000 points. Each reel is faster than the last.
 
 Controls (every key by its position, ``ActionMap`` scancodes): the arrow keys or WASD steer, or
 a gamepad's D-pad, hat or left stick; a direction pressed before a junction is remembered and
-taken there. ESC or P (or the gamepad's Start) pauses; Q quits. The game pauses itself when its
-window loses focus.
+taken there. P (or the gamepad's Start) pauses; Q quits. Esc does nothing in the maze: it quits
+on the engine's pause and game-over screens, so it never pauses here (a player pressing it twice
+would pause, then quit). The game pauses itself when its window loses focus.
 
 The munchers (``actors.py``) take turns retreating to their corners and chasing, each in its
 own way: Chomper (purple) heads straight for you, Snapper (green) for the tiles in front of you,
@@ -206,7 +207,7 @@ THE_END_MESSAGE = 'THE END'
 # The controls, as (keys, what they do)
 CONTROL_HINTS: tuple[tuple[str, str], ...] = (
     ('ARROWS/WASD', 'move'),
-    ('ESC/P', 'pause'),
+    ('P', 'pause'),
     ('Q', 'quit'),
 )
 
@@ -539,7 +540,7 @@ class MrMuncherScene(Scene):
     def _create_action_map(*, options: Mapping[str, Any]) -> ActionMap:
         """Bind the controls (every key by its position, ActionMap module docstring).
 
-        Arrows and WASD, a gamepad's D-pad and left stick steer; ESC, P or Start pause; Q quits.
+        Arrows and WASD, a gamepad's D-pad and left stick steer; P or Start pauses; Q quits.
 
         Args:
             options: The engine's options: the map follows its input mode and axis deadzone
@@ -568,7 +569,7 @@ class MrMuncherScene(Scene):
         actions.bind('move_down', controller_axis=(pygame.CONTROLLER_AXIS_LEFTY, STICK_THRESHOLD))
         actions.bind('move_left', controller_axis=(pygame.CONTROLLER_AXIS_LEFTX, -STICK_THRESHOLD))
         actions.bind('move_right', controller_axis=(pygame.CONTROLLER_AXIS_LEFTX, STICK_THRESHOLD))
-        actions.bind('pause', scancode=pygame.KSCAN_ESCAPE)
+        # Not Esc: the pause and game-over screens quit on it (CLAUDE.md, Browser)
         actions.bind(
             'pause', scancode=pygame.KSCAN_P, controller_button=pygame.CONTROLLER_BUTTON_START
         )
@@ -1332,7 +1333,7 @@ class MrMuncherScene(Scene):
 
     @override
     def on_key_down_event(self: Self, event: KeyEvent) -> None:
-        """Steer; ESC or P pauses; Q quits; other keys go to the base scene.
+        """Steer; P pauses; Q quits; other keys (Esc among them) go to the base scene.
 
         Args:
             event: The key down event.
@@ -1351,7 +1352,7 @@ class MrMuncherScene(Scene):
 
     @override
     def on_key_up_event(self: Self, event: KeyEvent) -> None:
-        """Track released keys (never the base scene's quit on release: ESC pauses here).
+        """Track released keys (never the base scene's quit on release: Esc does nothing here).
 
         Args:
             event: The key up event.

@@ -55,6 +55,7 @@ from mr_muncher.game import (
     BONUS_POINTS_SHOW_SECONDS,
     BONUS_SECONDS,
     CAUGHT_SHAKE,
+    CONTROL_HINTS,
     DEATH_AFTER_SECONDS,
     DEATH_ANIMATION_SECONDS,
     DEATH_FREEZE_SECONDS,
@@ -425,7 +426,7 @@ class TestStartingALevel:
 
 
 class TestInput:
-    """Arrows, WASD, the D-pad, a hat and the stick steer; ESC or P pause; Q quits."""
+    """Arrows, WASD, the D-pad, a hat and the stick steer; P pauses (never ESC); Q quits."""
 
     def test_the_map_follows_the_engines_input_settings(self):
         """--input-mode and --axis-deadzone reach the map (ActionMap.from_engine_options)."""
@@ -491,16 +492,44 @@ class TestInput:
             assert released.call_count == 1
             assert scene.player.wanted_direction is Direction.UP
 
+    def test_the_panel_hint_names_the_pause_key_the_map_binds_and_never_esc(self):
+        """The hint for pause is P, the one key the map binds to pause (the owner, 2026-12-19).
+
+        ESC appears in no hint: it pauses nothing here and quits on the pause screen.
+        """
+        pause_keys = [keys for keys, meaning in CONTROL_HINTS if meaning == 'pause']
+        bindings = MrMuncherScene._create_action_map(options={}).to_dict()['pause']
+        pause_scancodes = {binding['scancode'] for binding in bindings if 'scancode' in binding}
+
+        assert pause_keys == ['P']
+        assert pause_scancodes == {pygame.KSCAN_P}
+        assert not [keys for keys, _ in CONTROL_HINTS if 'ESC' in keys.upper()]
+
     @pytest.mark.draws_frames
-    @pytest.mark.parametrize('key', [pygame.K_ESCAPE, pygame.K_p])
-    def test_escape_or_p_pauses_through_scene_pause(self, key, mocker):
+    def test_p_pauses_through_scene_pause(self, mocker):
+        """P pauses: the pause screen is active after the frame."""
         with _running_muncher() as (game, scene):
             pause = mocker.spy(scene, 'pause')
-            game.key_down(key)
+            game.key_down(pygame.K_p)
             pause.assert_called_once_with()
             assert isinstance(game.manager.active_scene, PauseScene)
             # The pause screen draws its first frame
             game.settle(frames=1)
+
+    @pytest.mark.draws_frames
+    def test_escape_does_not_pause(self, mocker):
+        """Esc neither pauses nor quits: the pause screen quits on Esc (the owner, 2026-12-19).
+
+        A player pressing Esc twice must not be paused, then quit. Esc's press and release each
+        run a frame through the engine; Esc does nothing on the maze.
+        """
+        with _running_muncher() as (game, scene):
+            pause = mocker.spy(scene, 'pause')
+            game.key_down(pygame.K_ESCAPE)
+            game.key_up(pygame.K_ESCAPE)
+            pause.assert_not_called()
+            assert game.manager.active_scene is scene
+            assert not game.manager.quit_requested
 
     @pytest.mark.draws_frames
     def test_q_quits(self):
@@ -883,7 +912,7 @@ class TestMunchers:
         with _running_muncher() as (game, scene):
             scene.phase = Phase.GAME_OVER
             pressed = mocker.spy(scene, 'on_key_down_event')
-            game.key_down(pygame.K_ESCAPE)
+            game.key_down(pygame.K_p)
             assert pressed.call_count == 1
             assert game.manager.active_scene is scene
             assert scene.next_scene is None

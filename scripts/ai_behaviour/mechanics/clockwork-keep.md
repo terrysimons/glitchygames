@@ -20,4 +20,4 @@ Clockwork Keep mechanics:
 - Each frame's game time is capped at 50 ms, so after a hitch the game slows rather than jumps
   ahead. The cap never changes jump height; it matters only during hitches longer than 50 ms.
 - Controls: Left and Right arrows move, Space or Up jumps, W rides the elevator, Left Shift runs,
-  Esc pauses, Q quits. Controller: D-pad, A jump, Y elevator, X run.
+  P pauses, Q quits. Controller: D-pad, A jump, Y elevator, X run.

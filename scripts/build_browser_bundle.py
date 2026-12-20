@@ -386,7 +386,8 @@ RIGHT = TouchButton('▶', 'ArrowRight')
 # The shared pause and game-over screens resume or restart with Space and quit with Esc, so a
 # button names its key as well as its action: their "Press SPACE" prompts then point at it
 JUMP = TouchButton('Jump', 'Space')
-PAUSE_ESCAPE = TouchButton('Pause', 'Escape')
+# Every game's own pause is P, never Esc: the pause screen quits on Esc
+PAUSE = TouchButton('Pause', 'KeyP')
 
 # Each game's touch controls (keys from its action maps; checked by
 # tests/test_browser_touch_controls.py). Bitmappy has none: the editor needs a pointer and a
@@ -398,20 +399,17 @@ TOUCH_LAYOUTS: dict[str, TouchLayout] = {
         center=((TouchButton('Pause', 'Space'),),),
         right=((UP,), (DOWN,)),
     ),
-    # Both games, and the title screen choosing between them: the arrows choose a game there
-    # and Jump (Space) starts it
-    'brave-adventurer': TouchLayout(
-        left=((LEFT, RIGHT),), center=((PAUSE_ESCAPE,),), right=((JUMP,),)
-    ),
+    # Both games, and the title screen choosing between them: the arrows choose a game there,
+    # Jump (Space) starts it and Pause (P) does nothing
+    'brave-adventurer': TouchLayout(left=((LEFT, RIGHT),), center=((PAUSE,),), right=((JUMP,),)),
     'clockwork-keep': TouchLayout(
         left=((LEFT, RIGHT),),
-        center=((PAUSE_ESCAPE,),),
+        center=((PAUSE,),),
         right=((TouchButton('Use', 'KeyW'), JUMP), (TouchButton('Run', 'ShiftLeft'),)),
     ),
-    # P pauses here (Esc too, but on the pause screen Esc quits)
     'mr-muncher': TouchLayout(
         left=((None, UP, None), (LEFT, None, RIGHT), (None, DOWN, None)),
-        center=((TouchButton('Pause', 'KeyP'),),),
+        center=((PAUSE,),),
         right=((TouchButton('Start', 'Space'),),),
     ),
     # Start (Enter) joins a player and begins; P pauses (Space and Esc belong to the pause screen).

@@ -20,7 +20,12 @@ from scripts.build_browser_bundle import (
     touch_controls_config,
 )
 
-from tests.touch_controls import SCANCODE_BY_CODE
+from tests.touch_controls import (
+    SCANCODE_BY_CODE,
+    SHARED_SCREEN_QUIT_CODE,
+    layout_buttons,
+    the_pause_button,
+)
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
@@ -39,6 +44,24 @@ def test_every_game_has_touch_controls_or_a_reason_not():
 def test_every_touch_key_has_its_scancode_here():
     """The test's table covers every key a button can press (a new one must be added to both)."""
     assert set(TOUCH_KEYS) == set(SCANCODE_BY_CODE)
+
+
+@pytest.mark.parametrize('game', sorted(TOUCH_LAYOUTS))
+def test_no_game_button_presses_the_shared_screens_quit_key(game):
+    """Escape is the shared pause and game-over screens' quit, never a game's button.
+
+    A game's own pause must not be on Esc (the owner, 2026-12-19): a Pause button sending it
+    would pause nothing in the game, and on the pause screen it quits. Each game's own touch
+    test checks that its Pause button presses a key its pause action binds.
+    """
+    for button in layout_buttons(TOUCH_LAYOUTS[game]):
+        assert button.code != SHARED_SCREEN_QUIT_CODE, button
+
+
+@pytest.mark.parametrize('game', sorted(TOUCH_LAYOUTS))
+def test_every_layout_has_one_pause_button(game):
+    """Every game with touch controls can pause from them, with one button."""
+    assert the_pause_button(TOUCH_LAYOUTS[game]).label == 'Pause'
 
 
 def test_boot_config_carries_the_layout_with_each_keys_event_fields():
