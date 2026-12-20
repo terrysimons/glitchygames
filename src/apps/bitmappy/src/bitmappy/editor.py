@@ -796,16 +796,8 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         # Only do expensive sprite iteration if not dragging on canvas
         self.canvas.on_left_mouse_drag_event(event, trigger)
 
-        # Only the lookup's failure is ignored, as the editor scene test
-        # test_drag_off_canvas_ignores_sprite_lookup_failure holds. The except once held the
-        # loop too, so it swallowed a handler's own AttributeError and skipped every sprite after
-        # it: each sprite is asked for the handler instead, as the bug record
-        # bugs/2026-12-19-games-tick-every-sprite-of-their-scene-unasked.md says.
-        try:
-            sprites = self.sprites_at_position(pos=event.pos)
-        except AttributeError:
-            return
-        for sprite in sprites:
+        # Each sprite there is asked for the handler first, as the press, release and motion do
+        for sprite in self.sprites_at_position(pos=event.pos):
             call_sprite_handler(sprite, 'on_left_mouse_drag_event', event, trigger)
 
     @override

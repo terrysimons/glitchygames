@@ -56,11 +56,14 @@
     - The left drag, drag, release and motion call through `call_sprite_handler`.
     - The right release uses `sprite_method`, because it reads the handler's answer (a film strip returns True
       when it took the release).
-    - The `try ... except AttributeError` around the left drag no longer holds the loop. It now holds only the
-      lookup, `sprites_at_position`, whose failure an existing test pins as ignored
-      (`test_drag_off_canvas_ignores_sprite_lookup_failure`, a coverage test of the old except, on a patched
-      lookup). Asking first now covers a sprite without the handler, and a handler's own error reaches the
-      caller.
+    - The `try ... except AttributeError` around the left drag is deleted, together with the test that pinned
+      it, `TestMouseRouting::test_drag_off_canvas_ignores_sprite_lookup_failure`. That test was written in #95
+      to cover the old except on a mock editor, on a patched lookup. Fix round 1 first narrowed the try to the
+      lookup alone to keep the test; the owner approved deleting both on 2026-12-19. The guard protected no
+      legitimate case. The press, release, right release and motion use the same `sprites_at_position` lookup
+      unguarded, and the only real `AttributeError` it could hide comes from a sprite whose rect is None
+      (`spritecollide` raises). The drag path now reads like the others: asking first covers a sprite without
+      the handler, and a handler's own error reaches the caller.
     - The comments that said "every sprite has the handler" are gone.
 - **Siblings** (a sweep of every member's own `src/`: games, demos and apps; every loop that calls an engine
   sprite method on the name it binds), 2026-12-19:
