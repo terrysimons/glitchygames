@@ -340,7 +340,8 @@ saved event, between frames) is a press. A binding that wants its key's repeats 
 `bind('next', scancode=pygame.KSCAN_DOWN, key_repeats=True)`: each repeat is then named, and sets
 `just_pressed`, as a press does (a menu that moves on while its key is held). No binding asks for
 them today. `tests/replay/test_held_keys_act_once_per_press.py` finds every scene of the games and
-demos that builds an ActionMap from their code, holds each of its key bindings with repeats, and
+demos that builds an ActionMap from their code (checked both ways against an `ast` scan of their
+source), holds each of its key bindings with repeats, and
 fails on an action named, or just pressed, for a repeat its binding did not ask for.
 
 `ActionMap.just_pressed` and `just_released` stay set until the scene's next `begin_frame()`

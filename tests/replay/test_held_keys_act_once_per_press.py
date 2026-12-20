@@ -22,6 +22,7 @@ and every ActionMap the run uses is watched:
 
 from __future__ import annotations
 
+import ast
 from typing import TYPE_CHECKING, Any
 
 import pygame
@@ -33,8 +34,11 @@ from glitchygames.logical_names import logical_name
 from glitchygames.testing.keys import QWERTY_SCANCODES
 from tests.replay.golden_replay_controls import (
     ACTION_MAP_FACTORY_NAMES,
+    action_map_class_names,
     action_map_scenes,
     action_maps_made_outside_factories,
+    scan_action_map_module,
+    scan_action_map_sources,
 )
 from tests.running_game_support import key_repeat_frames, running_game
 
@@ -61,6 +65,9 @@ HELD_THROUGH_A_SUBCLASS: dict[str, str] = {
 }
 # The pause screen opens on the press and takes the key's repeats: no game map sees them
 PAUSED_ON_THE_PRESS = 'the press opens the pause screen, which takes the repeats'
+# Owners of an ActionMap factory or of a map made in the source that are no scene, with why (the
+# engine's GamepadChoice builds its own, outside the games' and demos' packages scanned here)
+OWNERS_THAT_ARE_NO_SCENE: dict[str, str] = {}
 # Cases whose repeats reach no ActionMap, by case id, with the reason
 REPEATS_REACH_NO_MAP: dict[str, str] = {
     **{
@@ -139,6 +146,88 @@ def test_there_are_key_bindings_to_hold():
 def test_every_action_map_comes_from_a_factory():
     """A map made elsewhere would not be found, so its bindings would never be held here."""
     assert action_maps_made_outside_factories() == []
+
+
+def test_the_scenes_found_are_every_owner_of_a_map_in_the_source():
+    """Every class or function the source shows owning a factory or making a map is a scene found.
+
+    The other way from the check above: a scene ``action_map_scenes`` missed (an import that
+    failed, a class it skipped) has its factory in the source, so it is an owner here and fails.
+    An owner that is no scene is named in ``OWNERS_THAT_ARE_NO_SCENE`` with its reason.
+    """
+    owners = scan_action_map_sources().owners
+    scenes_found = {
+        f'{scene_class.__module__}:{scene_class.__qualname__}'
+        for scene_class in action_map_scenes()
+        if any(name in vars(scene_class) for name in ACTION_MAP_FACTORY_NAMES)
+    }
+    assert set(OWNERS_THAT_ARE_NO_SCENE) - owners == set()
+    assert owners - set(OWNERS_THAT_ARE_NO_SCENE) == scenes_found
+
+
+def test_the_source_scan_reads_every_spelling_of_action_map():
+    """An aliased import, a module's attribute, a relative import and a subclass all count."""
+    maps_source = (
+        'from glitchygames.input import ActionMap\n'
+        'class GameMap(ActionMap): ...\n'
+        'class DeeperMap(GameMap): ...\n'
+    )
+    scene_source = (
+        'import glitchygames.input as engine_input\n'
+        'import glitchygames.input.action_map\n'
+        'from glitchygames import input\n'
+        'from glitchygames.input.action_map import ActionMap as Map\n'
+        'from .maps import DeeperMap, GameMap\n'
+        'class Aliased:\n'
+        '    def build(self): return Map()\n'
+        'class ModuleAttribute:\n'
+        '    def build(self): return engine_input.ActionMap.from_dict({})\n'
+        'class PackageAttribute:\n'
+        '    def build(self): return input.ActionMap()\n'
+        'class DottedImport:\n'
+        '    def build(self):\n'
+        '        return glitchygames.input.action_map.ActionMap.from_engine_options(options={})\n'
+        'class Subclassed:\n'
+        '    def build(self): return GameMap()\n'
+        'class SubclassedTwice:\n'
+        '    def build(self): return DeeperMap()\n'
+        'class Factory:\n'
+        '    @staticmethod\n'
+        '    def _create_action_map(*, options): return Map()\n'
+        'class Outer:\n'
+        '    class Inner:\n'
+        '        def build(self): return Map()\n'
+        'def module_function(): return Map()\n'
+        'class NoMap:\n'
+        '    def build(self): return dict()\n'
+    )
+    trees = {
+        'some_game.maps': ast.parse(maps_source),
+        'some_game.scene': ast.parse(scene_source),
+    }
+    action_map_names = action_map_class_names(trees=trees)
+    assert {'some_game.maps.GameMap', 'some_game.maps.DeeperMap'} <= action_map_names
+
+    lines, owners = scan_action_map_module(
+        tree=trees['some_game.scene'], module='some_game.scene', action_map_names=action_map_names
+    )
+
+    assert owners == {
+        f'some_game.scene:{owner}'
+        for owner in (
+            'Aliased',
+            'ModuleAttribute',
+            'PackageAttribute',
+            'DottedImport',
+            'Subclassed',
+            'SubclassedTwice',
+            'Factory',
+            'Outer.Inner',
+            'module_function',
+        )
+    }
+    # Every map but the factory's is made outside a factory
+    assert len(lines) == len(owners) - 1
 
 
 def test_each_base_held_through_a_subclass_has_one():

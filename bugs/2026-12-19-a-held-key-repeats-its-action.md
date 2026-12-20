@@ -73,7 +73,10 @@
   - Invariant: `tests/replay/test_held_keys_act_once_per_press.py` finds every scene of the games and
     demos that builds ActionMaps from their code (`action_map_scenes` in
     `tests/replay/golden_replay_controls.py`: each scene class with a `_create_action_map(s)` factory, own
-    or inherited), checks that no game or demo makes a map anywhere else (an `ast` scan), and holds each
+    or inherited), checks both ways against the source (an `ast` scan that reads ActionMap however it is
+    spelled: an aliased or relative import, a module's attribute, a subclass): no game or demo makes a
+    map outside a factory, and every class or function that owns a factory or makes a map is a scene
+    found (owners that are no scene are named with their reason; none today). It holds each
     key binding (72, in 12 scenes: the gameplay maps, Brave Adventurer's title, Zombies' title, roster
     screens, feature card and game over, the sound-board demo) with SDL's repeats through the engine,
     watching every ActionMap: the action is named or just pressed on the press (the positive
