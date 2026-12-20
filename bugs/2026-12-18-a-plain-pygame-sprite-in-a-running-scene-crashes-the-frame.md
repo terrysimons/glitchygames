@@ -60,7 +60,8 @@
       unguarded"), and Paddle Slap (`paddleslap/__init__.py`), Brave Adventurer
       (`brave_adventurer_core/scene.py`) and Clockwork Keep (`clockwork_keep/game.py`) call `dt_tick` on
       every sprite of their scene, so a ghost (the engine's `GhostSprite` has no `dt_tick`) or a pygame
-      sprite added there would raise. Mascot Demo's
+      sprite added there would raise (fixed 2026-12-19:
+      bugs/2026-12-19-games-tick-every-sprite-of-their-scene-unasked.md). Mascot Demo's
       lighting loops ask by type.
 - **Tests**:
   - `test_plain_pygame_sprites_in_a_running_scene_survive_every_kind_of_input`

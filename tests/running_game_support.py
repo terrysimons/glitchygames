@@ -26,6 +26,7 @@ from glitchygames.events.mouse import MOUSE_WHEEL_BUTTONS
 from glitchygames.input.devices import CONTROLLER_KIND, DeviceDescriptor
 from glitchygames.input.input_devices import DeviceLayer, InputMode, dispatched_layer
 from glitchygames.recording import post_input_event
+from glitchygames.replay.ghosts import GhostSample, GhostSprite, GhostTrack
 from glitchygames.replay.tools.golden_traces import golden_game
 from glitchygames.replay.tools.scripted_sessions import PostedPolledInput, polled_input_follows
 from glitchygames.testing.keys import qwerty_scancode
@@ -40,6 +41,12 @@ if TYPE_CHECKING:
 
 # Idle frames that leave a running game with nothing marked to redraw
 IDLE_FRAMES = 5
+# The side of the ghost and plain sprite add_sprites_without_engine_hooks adds, and their offset
+FOREIGN_SPRITE_SIZE = 12
+# The game seconds after it is added at which that ghost's track moves on to its second sample
+GHOST_SECOND_SAMPLE_SECONDS = 2 / 60
+# The world X of that second sample (the first is at FOREIGN_SPRITE_SIZE)
+GHOST_SECOND_SAMPLE_WORLD_X = 2.0 * FOREIGN_SPRITE_SIZE
 
 
 class ExpectedDiscards(BaseModel):
@@ -582,6 +589,66 @@ def look_after_each_logic(*, scene: Scene, mocker: MockerFixture, look: Callable
         look()
 
     mocker.patch.object(scene, 'dt_tick', side_effect=logic_then_look)
+
+
+class SpritesWithoutEngineHooks(BaseModel):
+    """A replay's ghost and a plain pygame sprite, added to a running scene's group.
+
+    Attributes:
+        ghost: The engine's ``GhostSprite``, following the scene (glitchygames/replay/ghosts.py,
+            rule 5), with none of a ``RootSprite``'s hooks (no ``dt_tick``).
+        plain: A ``pygame.sprite.DirtySprite`` with an image: none of the engine's methods.
+
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid', arbitrary_types_allowed=True)
+
+    ghost: GhostSprite
+    plain: pygame.sprite.DirtySprite
+
+
+def add_sprites_without_engine_hooks(*, scene: Scene) -> SpritesWithoutEngineHooks:
+    """Add a ghost and a plain pygame sprite to a scene's ``all_sprites``, as a game may.
+
+    The ghost is added as its docstring tells a game to (``ghost.scene`` set, then added to
+    ``all_sprites``). Its track has two visible samples: at the scene's current game time, at
+    world (``FOREIGN_SPRITE_SIZE``, ``FOREIGN_SPRITE_SIZE``), and ``GHOST_SECOND_SAMPLE_SECONDS``
+    of game time later, at world X ``GHOST_SECOND_SAMPLE_WORLD_X``, so a test can see it follow the
+    scene's game time. A scene's group may hold any pygame sprite too
+    (glitchygames/sprite_calls.py). A game that ticks its group's sprites must ask each one first
+    (bugs/2026-12-19-games-tick-every-sprite-of-their-scene-unasked.md).
+
+    Args:
+        scene: The running scene.
+
+    Returns:
+        The two sprites added.
+
+    """
+    first_sample = GhostSample(
+        game_seconds=scene.game_time,
+        world_x=float(FOREIGN_SPRITE_SIZE),
+        world_y=float(FOREIGN_SPRITE_SIZE),
+        appearance={},
+        visible=True,
+    )
+    second_sample = first_sample.model_copy(
+        update={
+            'game_seconds': scene.game_time + GHOST_SECOND_SAMPLE_SECONDS,
+            'world_x': GHOST_SECOND_SAMPLE_WORLD_X,
+        }
+    )
+    ghost = GhostSprite(
+        track=GhostTrack(samples=(first_sample, second_sample)),
+        image_for=lambda _sample: pygame.Surface((FOREIGN_SPRITE_SIZE, FOREIGN_SPRITE_SIZE)),
+    )
+    ghost.scene = scene
+    plain = pygame.sprite.DirtySprite()
+    plain_image = pygame.Surface((FOREIGN_SPRITE_SIZE, FOREIGN_SPRITE_SIZE))
+    plain.image = plain_image
+    plain.rect = plain_image.get_rect(topleft=(FOREIGN_SPRITE_SIZE, FOREIGN_SPRITE_SIZE))
+    scene.all_sprites.add(ghost, plain)
+    return SpritesWithoutEngineHooks(ghost=ghost, plain=plain)
 
 
 class GameStart(BaseModel):

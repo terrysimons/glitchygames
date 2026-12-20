@@ -3640,21 +3640,6 @@ class TestMouseRouting:
         idle_editor.click(idle_editor.empty_place())
 
     @pytest.mark.draws_frames
-    def test_drag_off_canvas_ignores_sprite_lookup_failure(self, idle_editor, mocker):
-        """A failing sprite lookup during a drag is ignored."""
-        scene = idle_editor.scene
-        start = idle_editor.empty_place()
-        idle_editor.mouse_down(start)
-        mocker.patch.object(scene, 'sprites_at_position', side_effect=AttributeError('no groups'))
-        canvas_drag = mocker.spy(scene.canvas, 'on_left_mouse_drag_event')
-
-        idle_editor.move_mouse((start[0] + 2, start[1]), buttons=(1, 0, 0))
-
-        canvas_drag.assert_called_once()
-        mocker.stopall()
-        idle_editor.mouse_up((start[0] + 2, start[1]))
-
-    @pytest.mark.draws_frames
     def test_mouse_up_releases_dragging_sliders(self, idle_editor):
         """Every slider that is being dragged is released at the left button's release."""
         scene = idle_editor.scene

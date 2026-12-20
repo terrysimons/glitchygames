@@ -437,17 +437,12 @@ local branches are deleted. The decisions made on the way, for the record:
   (bugs/2026-12-16-a-mouse-release-over-a-replays-ghost-crashes.md).
 - ~~**A ghost takes the mouse focus from the widget below it**~~ Fixed 2026-12-16 (the owner): the mouse
   manager uses the same hit test (the bug record above).
-- **Bitmappy's editor calls every sprite's mouse handlers unguarded** (found 2026-12-16, by reading): its
-  `on_mouse_button_up_event`, `on_mouse_drag_event` and `on_mouse_motion_event`
-  (`src/apps/bitmappy/src/bitmappy/editor.py`) loop over all visible sprites without
-  `sprites_under_pointer`, so a sprite with no handlers, such as a ghost, would raise. The editor adds none.
-- **Games call `dt_tick` on every sprite of their scene unasked** (found 2026-12-19, by reading, in the sweep of
-  bugs/2026-12-18-a-plain-pygame-sprite-in-a-running-scene-crashes-the-frame.md): Paddle Slap, Brave Adventurer
-  and Clockwork Keep loop over `all_sprites` calling `sprite.dt_tick(dt)`, so a ghost or a plain pygame sprite
-  added to one of those scenes would raise. The engine's `GhostSprite`
-  (`src/glitchygames/replay/ghosts.py`) has no `dt_tick`, and its docstring tells a game to add it to
-  `all_sprites`, so none of these games can show a ghost today. None adds one. The engine's own paths ask first
-  (`src/glitchygames/sprite_calls.py`); a game could use the same helper.
+- ~~**Bitmappy's editor calls every sprite's mouse handlers unguarded**~~ Fixed 2026-12-19: its right release,
+  left drag, drag, release and motion ask each sprite first (`sprite_calls`), and the left drag no longer hides a
+  handler's own `AttributeError` (bugs/2026-12-19-games-tick-every-sprite-of-their-scene-unasked.md).
+- ~~**Games call `dt_tick` on every sprite of their scene unasked**~~ Fixed 2026-12-19: Paddle Slap, Brave
+  Adventurer and Clockwork Keep ask each sprite first (`sprite_calls.call_sprite_handler`), and a scan holds every
+  member's loops to it (bugs/2026-12-19-games-tick-every-sprite-of-their-scene-unasked.md).
 - **No dispatcher hands a menu an enter or exit** (found 2026-12-19, by the review of the plain-sprite fix):
   `MenuBar.on_mouse_enter_event`, `MenuBar.on_mouse_exit_event` and `MenuItem`'s own (`src/glitchygames/ui/menus.py`)
   are called only by the menus themselves on their sub-items, and by tests by hand; no engine input reaches the

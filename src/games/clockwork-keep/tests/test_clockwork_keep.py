@@ -92,7 +92,11 @@ from glitchygames.world import CoordinateSpace, position_world_sprites
 from tests.input.stand_in_devices import STAND_IN_PAD
 from tests.mock_support import recorded_mock
 from tests.running_game_support import (
+    FOREIGN_SPRITE_SIZE,
+    GHOST_SECOND_SAMPLE_SECONDS,
+    GHOST_SECOND_SAMPLE_WORLD_X,
     RunningGame,
+    add_sprites_without_engine_hooks,
     look_after_each_logic,
     pad_button,
     running_game,
@@ -2282,3 +2286,31 @@ def test_p_pauses_and_one_escape_asks_to_quit_once(mocker):
         assert isinstance(game.manager.active_scene, PauseScene)
 
         assert game.quits_asked_for_by(pygame.K_ESCAPE) == (1, 0)
+
+
+class TestSpritesWithoutEngineHooks:
+    """A scene's group may hold sprites the game did not make: its tick asks each one first.
+
+    bugs/2026-12-19-games-tick-every-sprite-of-their-scene-unasked.md: the scene's logic called
+    ``dt_tick`` on every sprite of ``all_sprites``, so a replay's ghost added as its docstring
+    says, or a plain pygame sprite, ended the game at the next frame.
+    """
+
+    @pytest.mark.draws_frames
+    def test_a_ghost_and_a_plain_pygame_sprite_in_the_scene_play_along(self):
+        """The frames run on, the ghost follows the scene's game time, the plain sprite stays."""
+        with _running_floor() as (game, scene):
+            sprites = add_sprites_without_engine_hooks(scene=scene)
+            game_time_before = scene.game_time
+
+            game.settle(frames=3)
+
+            assert scene.game_time >= game_time_before + GHOST_SECOND_SAMPLE_SECONDS
+            assert isinstance(game.manager.active_scene, ClockworkKeepScene)
+            assert sprites.ghost.alive()
+            assert sprites.ghost.world_x == GHOST_SECOND_SAMPLE_WORLD_X
+            ghost_rect = required(sprites.ghost.rect, what="the ghost's rect")
+            assert ghost_rect.size == (FOREIGN_SPRITE_SIZE, FOREIGN_SPRITE_SIZE)
+            assert sprites.plain in scene.all_sprites
+            plain_rect = required(sprites.plain.rect, what="the plain sprite's rect")
+            assert plain_rect.topleft == (FOREIGN_SPRITE_SIZE, FOREIGN_SPRITE_SIZE)
