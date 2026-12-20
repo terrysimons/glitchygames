@@ -751,24 +751,38 @@ commands:
 
   # The Pyodide toolchain (about 2 GB; pinned in the build script) and the wheel it built from
   # the submodule's commit (scripts/build_browser_bundle.py reuses it when
-  # dist-pyodide/build-info.json names that commit)
+  # dist-pyodide/build-info.json names that commit). Each cache-owner has its own keys: main's
+  # deploy (main) publishes the wheel to players, so it restores only what a main pipeline
+  # saved, never what a branch's pipeline (branch) built. A save never overwrites a key, so the
+  # first branch to build a commit's wheel would otherwise supply main's, and whether a forked
+  # pull request's build may write the project's caches is a project setting this repository
+  # cannot see (CircleCI: "PRs from different fork repositories have separate caches", but
+  # sharing environment variables with forks shares caches too). Ruled 2026-12-19
   restore-browser-build-caches:
+    parameters:
+      cache-owner:
+        type: enum
+        enum: [main, branch]
     steps:
       - restore_cache:
           keys:
-            - pyodide-toolchain-v1-{{ arch }}-{{ checksum "third_party/pygame-ce/buildconfig/glitchygames/build_pyodide_wheel.sh" }}
+            - << parameters.cache-owner >>-pyodide-toolchain-v1-{{ arch }}-{{ checksum "third_party/pygame-ce/buildconfig/glitchygames/build_pyodide_wheel.sh" }}
       - restore_cache:
           keys:
-            - pygame-ce-pyodide-wheel-v1-{{ checksum ".pygame-ce-commit" }}
+            - << parameters.cache-owner >>-pygame-ce-pyodide-wheel-v1-{{ checksum ".pygame-ce-commit" }}
 
   save-browser-build-caches:
+    parameters:
+      cache-owner:
+        type: enum
+        enum: [main, branch]
     steps:
       - save_cache:
-          key: pyodide-toolchain-v1-{{ arch }}-{{ checksum "third_party/pygame-ce/buildconfig/glitchygames/build_pyodide_wheel.sh" }}
+          key: << parameters.cache-owner >>-pyodide-toolchain-v1-{{ arch }}-{{ checksum "third_party/pygame-ce/buildconfig/glitchygames/build_pyodide_wheel.sh" }}
           paths:
             - ~/.cache/glitchygames-pyodide-build
       - save_cache:
-          key: pygame-ce-pyodide-wheel-v1-{{ checksum ".pygame-ce-commit" }}
+          key: << parameters.cache-owner >>-pygame-ce-pyodide-wheel-v1-{{ checksum ".pygame-ce-commit" }}
           paths:
             - third_party/pygame-ce/dist-pyodide
 
@@ -1184,7 +1198,8 @@ jobs:
           fingerprints:
             - "<< pipeline.parameters.DOCS_DEPLOY_KEY_FINGERPRINT >>"
       - restore-uv-cache-posix
-      - restore-browser-build-caches
+      - restore-browser-build-caches:
+          cache-owner: main
       # hidapi's source build (no Linux wheel for 3.15) and rsync (the wheel's build script)
       - install-linux-system-dependencies
       - install-deps-posix:
@@ -1225,28 +1240,31 @@ jobs:
           root: .
           paths:
             - build/browser/site
-      - save-browser-build-caches
+      - save-browser-build-caches:
+          cache-owner: main
       - save-uv-cache-posix
 
   # The browser games' load check in a branch's pipeline (the owner, 2026-12-19: "run the
   # browser load check in pull-request CI too", so it is proven on CircleCI before it can block
   # a deploy on main), when the change touches what a bundle or the check is built from
   # (pipeline parameter browser-load-check). The same machine and check as deploy-docs': the
-  # linux-browsers executor and the check-browser-games-load command. It saves the wheel it
-  # built on a cache miss (a submodule bump), so the deploy after the merge reuses it
+  # linux-browsers executor and the check-browser-games-load command. Its caches are the
+  # branches' own (cache-owner branch): main's deploy never restores what it built
   browser-load-check:
     executor: linux-browsers
     steps:
       - checkout
       - checkout-pygame-ce-submodule
       - restore-uv-cache-posix
-      - restore-browser-build-caches
+      - restore-browser-build-caches:
+          cache-owner: branch
       # hidapi's source build (no Linux wheel for 3.15) and rsync (the wheel's build script)
       - install-linux-system-dependencies
       - install-deps-posix:
           pythons: << pipeline.parameters.PYTHON_VERSION >>
       - check-browser-games-load
-      - save-browser-build-caches
+      - save-browser-build-caches:
+          cache-owner: branch
       - save-uv-cache-posix
 
   # A docs-only change's checks, in place of the test jobs and checks-linux (test-scope markdown):

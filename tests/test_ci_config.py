@@ -1125,9 +1125,11 @@ def test_pull_requests_run_the_deploys_browser_check_when_a_browser_input_change
     }
     assert job['executor'] == deploy['executor'] == 'linux-browsers'
     assert set(job) == {'executor', 'steps'}
+    job_steps = [step_name(step) for step in job['steps']]
+    deploy_steps = [step_name(step) for step in deploy['steps']]
     for name in shared:
-        assert job['steps'].count(name) == deploy['steps'].count(name) == 1, name
-    assert [step for step in job['steps'] if step in shared] == shared
+        assert job_steps.count(name) == deploy_steps.count(name) == 1, name
+    assert [step for step in job_steps if step in shared] == shared
     assert job['steps'][0] == 'checkout'
     assert 'install-linux-system-dependencies' in job['steps']
     assert {'install-deps-posix': {'pythons': '<< pipeline.parameters.PYTHON_VERSION >>'}} in job[
@@ -1141,6 +1143,71 @@ def test_pull_requests_run_the_deploys_browser_check_when_a_browser_input_change
     assert (
         CIRCLECI_CONFIG_PATH.read_text(encoding='utf-8').count('nox -s browser-load-check') == 2
     )  # the command's step name and its command line
+
+
+def step_name(step: str | dict[str, Any]) -> str:
+    """Return a job step's command or key: ``checkout``, or a command given parameters.
+
+    Returns:
+        The name.
+
+    """
+    if isinstance(step, str):
+        return step
+    ((name, _),) = step.items()
+    return name
+
+
+def test_mains_deploy_never_restores_a_browser_build_a_branch_saved():
+    """The deploy on main and the branches' check keep the browser build caches apart.
+
+    Ruled 2026-12-19, on the re-review.
+
+    The deploy publishes the pygame-ce wheel to players. A save never overwrites a key, so with
+    shared keys the first branch to build a commit's wheel would supply main's, and whether a
+    forked pull request may write the project's caches is a CircleCI project setting this
+    repository cannot see. Every key of both cache commands carries the cache owner, and the
+    deploy restores and saves ``main``'s, the pull requests' job ``branch``'s.
+    """
+    configuration = yaml.safe_load(CIRCLECI_CONFIG_PATH.read_text(encoding='utf-8'))
+    commands = configuration['commands']
+    owners = {
+        job: {
+            step_name(step): step[step_name(step)]['cache-owner']
+            for step in configuration['jobs'][job]['steps']
+            if step_name(step) in {'restore-browser-build-caches', 'save-browser-build-caches'}
+        }
+        for job in ('deploy-docs', 'browser-load-check')
+    }
+    keys = [
+        key
+        for name in ('restore-browser-build-caches', 'save-browser-build-caches')
+        for step in commands[name]['steps']
+        for key in (
+            *step.get('restore_cache', {}).get('keys', []),
+            step.get('save_cache', {}).get('key'),
+        )
+        if key
+    ]
+
+    assert owners == {
+        'deploy-docs': dict.fromkeys(
+            ('restore-browser-build-caches', 'save-browser-build-caches'), 'main'
+        ),
+        'browser-load-check': dict.fromkeys(
+            ('restore-browser-build-caches', 'save-browser-build-caches'), 'branch'
+        ),
+    }
+    assert len(keys) == 4
+    for key in keys:
+        assert key.startswith('<< parameters.cache-owner >>-'), key
+    for name in ('restore-browser-build-caches', 'save-browser-build-caches'):
+        assert commands[name]['parameters'] == {
+            'cache-owner': {'type': 'enum', 'enum': ['main', 'branch']}
+        }
+    # No other job touches these caches with a key of its own
+    text = CIRCLECI_CONFIG_PATH.read_text(encoding='utf-8')
+    assert text.count('pyodide-toolchain-v1-') == text.count('pygame-ce-pyodide-wheel-v1-') == 2
 
 
 def test_the_docs_deploy_publishes_mains_latest_commit_once():
