@@ -1267,7 +1267,9 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
   PyScript, and its 2.5x frame-rate claim is against pygbag's runtime, not Pyodide's).
   - Done (2026-12-19): a headless-browser check that every browser build loads and reaches its
     first frame, `nox -s browser-load-check` (`scripts/check_browser_games_load.py`, on the
-    measurement's own loading path), run by CircleCI's deploy-docs before it publishes.
+    measurement's own loading path), run by CircleCI's deploy-docs before it publishes and,
+    since 2026-12-19 (the owner), by the browser-load-check job in a branch's pipeline when
+    the change touches a browser bundle's input (`scripts/ci_change_scope.py`).
     Follow-ups: the page loads PyScript and Pyodide from their CDNs, so the check needs the
     network (offline it fails naming the address; vendoring them would make it, and the site,
     work offline); the check answers only a one-page font download prompt (a game whose

@@ -925,7 +925,8 @@ def browser_load_check(session: nox.Session) -> None:
     ``-- --wheel PATH``) and the network: the page loads PyScript and Pyodide from their CDNs, and
     offline each game fails naming what it could not fetch. CircleCI's deploy-docs runs it
     before ``docs-deploy``, so a game that no longer starts stops the deploy before anything is
-    published.
+    published, and the browser-load-check job runs it in a branch's pipeline when the change
+    touches a browser bundle's input (scripts/ci_change_scope.py).
 
     Usage:
         nox -s browser-load-check                                # Every game

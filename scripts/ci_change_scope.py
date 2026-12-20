@@ -1,5 +1,13 @@
 """Choose which tests a CircleCI pipeline runs: every test job, or only the Markdown checks.
 
+It also chooses whether a branch's pipeline runs the browser games' load check
+(``browser-load-check``: ``run`` or ``skip``; ``choose_browser_load_check``). The owner approved
+it in pull requests on 2026-12-19, so the check is proven on CircleCI before deploy-docs, which
+runs it before every publish on main, can block a deploy. It runs when the change touches
+anything a browser bundle or the check is built from (``BROWSER_PATH_PATTERNS``), and is skipped
+for the rest (tests, docs, plans, other scripts, the infrastructure, the AI service). Main skips
+the pull-request job, because deploy-docs checks there; so does a Markdown-only change.
+
 A change whose every path is Markdown (``MARKDOWN_PATTERN``, each local pre-commit hook's own
 ``exclude``: a Markdown-only change runs no hook but the large-file check) leaves out the test
 jobs and checks-linux and runs the Markdown checks instead: the strict docs build, the large-file
@@ -47,6 +55,32 @@ TEST_SCOPE_MARKDOWN: Final = 'markdown'
 TEST_SCOPES: Final = (TEST_SCOPE_ALL, TEST_SCOPE_MARKDOWN)
 # The branch whose every pipeline runs everything (merges, and the deploys after them)
 ALWAYS_TESTED_BRANCH: Final = 'main'
+# What a browser bundle or the load check is built from (scripts/build_browser_bundle.py's
+# inputs; tests/test_ci_change_scope.py holds every one of them to these): the engine package,
+# the games' and apps' members (the bundled packages and their pyproject.toml), the browser
+# shell, the pygame-ce submodule (its pointer, and .gitmodules), the lock (the download client's
+# wheels, every version), the project's settings, the bundle, measurement and check scripts, the
+# nox session, and the CI job itself
+BROWSER_PATH_PATTERNS: Final = (
+    r'^src/glitchygames/',
+    r'^src/games/',
+    r'^src/apps/',
+    r'^browser/',
+    r'^third_party/pygame-ce(/|$)',
+    r'^\.gitmodules$',
+    r'^uv\.lock$',
+    r'^pyproject\.toml$',
+    r'^noxfile\.py$',
+    r'^\.circleci/',
+    r'^scripts/build_browser_bundle\.py$',
+    r'^scripts/measure_browser_frames\.py$',
+    r'^scripts/frame_phase_probe\.py$',
+    r'^scripts/check_browser_games_load\.py$',
+)
+BROWSER_LOAD_CHECK_RUN: Final = 'run'
+BROWSER_LOAD_CHECK_SKIP: Final = 'skip'
+# continue_config.yml's browser-load-check values, in its enum's order
+BROWSER_LOAD_CHECKS: Final = (BROWSER_LOAD_CHECK_RUN, BROWSER_LOAD_CHECK_SKIP)
 
 
 def changes_only_markdown(*, paths: Sequence[str]) -> bool:
@@ -82,6 +116,42 @@ def choose_test_scope(*, branch: str | None, paths: Sequence[str] | None) -> str
     return TEST_SCOPE_MARKDOWN if changes_only_markdown(paths=paths) else TEST_SCOPE_ALL
 
 
+def changes_a_browser_build(*, paths: Sequence[str]) -> bool:
+    """Tell whether a change touches what a browser bundle or the load check is built from.
+
+    Args:
+        paths: The changed paths, as git names them.
+
+    Returns:
+        True when any path matches ``BROWSER_PATH_PATTERNS``.
+
+    """
+    return any(re.search(pattern, path) for path in paths for pattern in BROWSER_PATH_PATTERNS)
+
+
+def choose_browser_load_check(*, branch: str | None, paths: Sequence[str] | None) -> str:
+    """Choose whether the pipeline runs the pull-request job of the browser games' load check.
+
+    Args:
+        branch: The pipeline's branch (``CIRCLE_BRANCH``), or None or empty for a tag.
+        paths: The changed paths, or None when they couldn't be read.
+
+    Returns:
+        ``skip`` on main (deploy-docs runs the check before it publishes) and for a change
+        whose test scope is ``markdown``; otherwise ``run`` when the change touches a browser
+        build's input, or when there is no branch or no changed path to tell from, else
+        ``skip``.
+
+    """
+    if branch == ALWAYS_TESTED_BRANCH:
+        return BROWSER_LOAD_CHECK_SKIP
+    if choose_test_scope(branch=branch, paths=paths) == TEST_SCOPE_MARKDOWN:
+        return BROWSER_LOAD_CHECK_SKIP
+    if not branch or not paths or changes_a_browser_build(paths=paths):
+        return BROWSER_LOAD_CHECK_RUN
+    return BROWSER_LOAD_CHECK_SKIP
+
+
 def read_changed_paths(*, paths_file: Path) -> list[str] | None:
     """Read the change the setup step listed: one path a line.
 
@@ -104,7 +174,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         argv: The arguments (``--paths``, ``--output``), or None for the command line's.
 
     Returns:
-        0: the parameters are written whatever the choice.
+        0: the parameters are written whatever the choices.
 
     """
     parser = argparse.ArgumentParser(description='Choose which tests a CircleCI pipeline runs.')
@@ -114,12 +184,17 @@ def main(argv: Sequence[str] | None = None) -> int:
     branch = os.environ.get('CIRCLE_BRANCH')
     paths = read_changed_paths(paths_file=arguments.paths)
     scope = choose_test_scope(branch=branch, paths=paths)
-    arguments.output.write_text(json.dumps({'test-scope': scope}) + '\n', encoding='utf-8')
+    browser_load_check = choose_browser_load_check(branch=branch, paths=paths)
+    arguments.output.write_text(
+        json.dumps({'test-scope': scope, 'browser-load-check': browser_load_check}) + '\n',
+        encoding='utf-8',
+    )
     if paths is None:
         changed = f'no list of changed paths ({arguments.paths}): git could not tell'
     else:
         changed = f'{len(paths)} changed path(s): ' + ', '.join(paths)
     sys.stdout.write(f'Test scope: {scope} (branch {branch or "none"}; {changed})\n')
+    sys.stdout.write(f'Browser load check: {browser_load_check}\n')
     return 0
 
 

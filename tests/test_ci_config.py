@@ -1009,37 +1009,48 @@ def test_the_docs_deploy_runs_on_linux_and_leaves_the_macs_to_the_tests():
     ("cross-job contention for the mac"). It only builds the docs and the browser games, which
     need no Mac. Its image is the same one's -browsers variant, which adds Chrome for the browser
     games' load check: the owner approved the image and this changed expectation (it was the
-    plain cimg/python image) on 2026-12-19.
+    plain cimg/python image) on 2026-12-19. The image is the linux-browsers executor's, which the
+    pull requests' browser-load-check job shares (the owner, 2026-12-19).
     """
     linux_image = (
         '    docker:\n      - image: cimg/python:<< pipeline.parameters.PYTHON_VERSION >>\n'
     )
-    browsers_image = (
-        '    docker:\n'
-        '      - image: cimg/python:<< pipeline.parameters.PYTHON_VERSION >>-browsers\n'
-    )
+    configuration = yaml.safe_load(CIRCLECI_CONFIG_PATH.read_text(encoding='utf-8'))
     job = circleci_job_definition(name='deploy-docs')
 
     assert 'macos:' not in job
-    assert job.startswith(browsers_image)
+    assert job.startswith('    executor: linux-browsers\n')
+    assert configuration['executors']['linux-browsers']['docker'] == [
+        {'image': 'cimg/python:<< pipeline.parameters.PYTHON_VERSION >>-browsers'}
+    ]
     assert circleci_job_definition(name='deploy-site').startswith(linux_image)
 
 
 def test_every_browsers_image_runs_on_an_amd64_resource_class():
     """CircleCI's cimg -browsers images are published for amd64 only (2026-12-19, Docker Hub).
 
-    A job on one (deploy-docs) on an arm resource class would fail at the image pull, so every
-    such job names a resource class that is not an arm one (CircleCI's Docker classes are amd64
-    unless named arm.*).
+    A job on one (deploy-docs, browser-load-check) on an arm resource class would fail at the
+    image pull, so every such job names a resource class that is not an arm one (CircleCI's
+    Docker classes are amd64 unless named arm.*), itself or through its executor.
     """
     configuration = yaml.safe_load(CIRCLECI_CONFIG_PATH.read_text(encoding='utf-8'))
+    executors = configuration.get('executors', {})
+
+    def machine(job: dict[str, Any]) -> dict[str, Any]:
+        # An orb's executor (``executor: {name: win/default}``) is not one of this file's
+        executor = job.get('executor')
+        return {**(executors.get(executor, {}) if isinstance(executor, str) else {}), **job}
+
     browsers_jobs = {
-        name: job
+        name: machine(job)
         for name, job in configuration['jobs'].items()
-        if any(str(image.get('image', '')).endswith('-browsers') for image in job.get('docker', []))
+        if any(
+            str(image.get('image', '')).endswith('-browsers')
+            for image in machine(job).get('docker', [])
+        )
     }
 
-    assert set(browsers_jobs) == {'deploy-docs'}
+    assert set(browsers_jobs) == {'deploy-docs', 'browser-load-check'}
     for name, job in browsers_jobs.items():
         resource_class = str(job.get('resource_class', ''))
         assert resource_class, name
@@ -1053,7 +1064,8 @@ def test_the_docs_deploy_checks_every_browser_game_loads_before_publishing():
     publishes anything (scripts/check_browser_games_load.py). The check builds the pygame-ce
     wheel when its cache missed, so its step lets uv replace a stale venv as the deploy's does
     (``test_every_step_that_builds_the_browser_wheel_lets_uv_replace_a_stale_venv``), and runs
-    Chrome as a Docker container needs it (``--in-container``: no sandbox, no /dev/shm).
+    Chrome as a Docker container needs it (``--in-container``: no sandbox, no /dev/shm). The step
+    is the check-browser-games-load command, which the pull requests' job runs too.
     """
     configuration = yaml.safe_load(CIRCLECI_CONFIG_PATH.read_text(encoding='utf-8'))
     steps = configuration['jobs']['deploy-docs']['steps']
@@ -1061,7 +1073,6 @@ def test_the_docs_deploy_checks_every_browser_game_loads_before_publishing():
         step['run'].get('command', '') if isinstance(step, dict) and 'run' in step else ''
         for step in steps
     ]
-    checks = [index for index, command in enumerate(commands) if 'browser-load-check' in command]
     deploy = next(
         index for index, command in enumerate(commands) if 'nox -s docs-deploy' in command
     )
@@ -1070,15 +1081,65 @@ def test_the_docs_deploy_checks_every_browser_game_loads_before_publishing():
         for index, command in enumerate(commands)
         if 'git checkout --quiet --detach' in command
     )
-    submodule = next(
-        index for index, command in enumerate(commands) if 'git submodule update' in command
-    )
 
-    assert len(checks) == 1
-    assert move < submodule < checks[0] < deploy
-    check = steps[checks[0]]['run']
+    assert [step for step in steps if 'browser-load-check' in str(step)] == []
+    assert steps.count('check-browser-games-load') == 1
+    assert (
+        move
+        < steps.index('checkout-pygame-ce-submodule')
+        < steps.index('check-browser-games-load')
+        < deploy
+    )
+    (step,) = configuration['commands']['check-browser-games-load']['steps']
+    check = step['run']
     assert 'nox -s browser-load-check -- --in-container' in check['command']
     assert check.get('environment', {}).get('UV_VENV_CLEAR') == '1'
+
+
+def test_pull_requests_run_the_deploys_browser_check_when_a_browser_input_changes():
+    """browser-load-check: deploy-docs' machine and check, in a branch's pipeline (2026-12-19).
+
+    The owner: run the check in pull requests, so it is proven on CircleCI before it can block a
+    deploy on main. It runs where the setup configuration's ``browser-load-check`` says ``run``
+    (scripts/ci_change_scope.py: a change to a browser bundle's input, never main), beside the
+    tests, waiting for none. The machine, the caches and the check are the deploy's own
+    definitions (the linux-browsers executor, the shared commands), not copies.
+    """
+    from scripts import ci_change_scope
+
+    configuration = yaml.safe_load(CIRCLECI_CONFIG_PATH.read_text(encoding='utf-8'))
+    job = configuration['jobs']['browser-load-check']
+    deploy = configuration['jobs']['deploy-docs']
+    shared = [
+        'checkout-pygame-ce-submodule',
+        'restore-browser-build-caches',
+        'check-browser-games-load',
+        'save-browser-build-caches',
+    ]
+
+    assert configuration['parameters']['browser-load-check'] == {
+        'type': 'enum',
+        'enum': list(ci_change_scope.BROWSER_LOAD_CHECKS),
+        'default': 'run',
+    }
+    assert job['executor'] == deploy['executor'] == 'linux-browsers'
+    assert set(job) == {'executor', 'steps'}
+    for name in shared:
+        assert job['steps'].count(name) == deploy['steps'].count(name) == 1, name
+    assert [step for step in job['steps'] if step in shared] == shared
+    assert job['steps'][0] == 'checkout'
+    assert 'install-linux-system-dependencies' in job['steps']
+    assert {'install-deps-posix': {'pythons': '<< pipeline.parameters.PYTHON_VERSION >>'}} in job[
+        'steps'
+    ]
+    assert workflow_entries()['browser-load-check'] == {
+        'job': 'browser-load-check',
+        'filters': 'pipeline.parameters.browser-load-check == "run"',
+    }
+    # The check's command is written once, in the shared command
+    assert (
+        CIRCLECI_CONFIG_PATH.read_text(encoding='utf-8').count('nox -s browser-load-check') == 2
+    )  # the command's step name and its command line
 
 
 def test_the_docs_deploy_publishes_mains_latest_commit_once():
@@ -1092,11 +1153,15 @@ def test_the_docs_deploy_publishes_mains_latest_commit_once():
     job = configuration[configuration.index('\n  deploy-docs:\n') :]
     job = job[: job.index('\nworkflows:\n')]
 
+    submodule = job.index('      - checkout-pygame-ce-submodule\n')
     move = job.index('git checkout --quiet --detach origin/main')
     assert 'git fetch --quiet origin main gh-pages' in job[:move]
-    assert move < job.index('git submodule update --init third_party/pygame-ce')
+    assert move < submodule
     assert move < job.index('nox -s docs-deploy')
-    assert 'circleci-agent step halt' in job[move : job.index('git submodule update')]
+    assert 'circleci-agent step halt' in job[move:submodule]
+    assert 'git submodule update --init third_party/pygame-ce' in circleci_command_text(
+        name='checkout-pygame-ce-submodule'
+    )
 
 
 def test_the_docs_deploy_job_publishes_without_measuring():
@@ -4282,6 +4347,22 @@ def jobs_that_run_tests(*, platform_marker: str) -> dict[str, str]:
         for name, job in circleci_job_texts().items()
         if platform_marker in job and any(command in job for command in TEST_SESSION_COMMANDS)
     }
+
+
+def circleci_command_text(*, name: str) -> str:
+    """Return a reusable command's text under ``commands:``, from its name to the next's.
+
+    Returns:
+        The command's lines.
+
+    """
+    configuration = CIRCLECI_CONFIG_PATH.read_text(encoding='utf-8')
+    commands = configuration[
+        configuration.index('\ncommands:\n') : configuration.index('\njobs:\n')
+    ]
+    start = commands.index(f'\n  {name}:\n')
+    following = re.search(r'^  [a-z0-9-]+:$', commands[start + 2 :], flags=re.MULTILINE)
+    return commands[start : start + 2 + following.start()] if following else commands[start:]
 
 
 def circleci_job_texts() -> dict[str, str]:
