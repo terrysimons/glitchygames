@@ -40,10 +40,6 @@ if TYPE_CHECKING:
 
 # Idle frames that leave a running game with nothing marked to redraw
 IDLE_FRAMES = 5
-# SDL's key repeat as a game turns it on (``pygame.key.set_repeat(500, 30)``), in 60 FPS frames:
-# the first repeat 30 frames after the press, then one every 2 frames (``RunningGame.hold_key``)
-KEY_REPEAT_DELAY_FRAMES = 30
-KEY_REPEAT_INTERVAL_FRAMES = 2
 
 
 class ExpectedDiscards(BaseModel):
@@ -599,6 +595,12 @@ class RunningGame:
             self.run_frame(*frame_events)
             if after_each_frame is not None:
                 after_each_frame(frame)
+
+
+# SDL's key repeat as a game turns it on (``pygame.key.set_repeat(500, 30)``), in 60 FPS frames:
+# the first repeat 30 frames after the press, then one every 2 frames (``RunningGame.hold_key``)
+KEY_REPEAT_DELAY_FRAMES = 30
+KEY_REPEAT_INTERVAL_FRAMES = 2
 
 
 def key_repeat_frames(*, frames: int) -> list[int]:
