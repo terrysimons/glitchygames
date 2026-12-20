@@ -833,10 +833,11 @@ The Papyrus enemies and gold scarab
 `sprite_utils.py`
 :   `prepare_papyrus_sprite()` converts every loaded frame from the
     magenta color key to per-pixel alpha and sets the engine's `AnimatedSprite.scale` to
-    `SPRITE_SCALE`, which draws every frame, rect, hitbox and `draw_offset` at `SPRITE_SCALE` (1
-    since the 2026-11-23 sprite rework; 2 before, BUGS.md #144). The facing flip and the respawn
-    fade are the engine's look (`mirrored`, `alpha`), so they never stack or reach the engine's
-    cached surface (`refresh_drawn_image` is gone).
+    `SPRITE_SCALE`, which draws every frame, rect, hitbox and `draw_offset` at `SPRITE_SCALE` (2:
+    the original art is drawn at half its on-screen size, BUGS.md #144; #346's 8-bit+ redraws at
+    twice the size ran at 1 until the owner returned the original art on 2026-12-19). The facing
+    flip and the respawn fade are the engine's look (`mirrored`, `alpha`), so they never stack or
+    reach the engine's cached surface (`refresh_drawn_image` is gone).
 
 | Papyrus TOML sprite | Animations | Hitbox | State machine |
 |---|---|---|---|
