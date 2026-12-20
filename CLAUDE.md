@@ -337,7 +337,7 @@ Space and quit with Esc, so a game's own pause must not be on Esc (Mr. Muncher's
   tests dealt out, coverage off (`tests/circleci_test_split.py`; a new marked file joins its list).
 - Coverage is 100% (browser/ too) with one configured exclusion, browser/boot.py (pyproject.toml
   says why); a deliberate defensive line carries `# pragma: no cover` with its reason.
-- Run the linters after modifying files.
+- Run the linters after modifying files (a new file kind joins ruff's `include`: `tests/test_ruff_scope.py`).
 - A new autouse fixture that resets engine state must join a group in `tests/harness.py` (see
   `tests/test_engine_context.py`).
 - Check for real bugs before assuming a test failure is a test issue.

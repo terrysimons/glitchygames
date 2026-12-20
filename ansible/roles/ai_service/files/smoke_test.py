@@ -266,8 +266,9 @@ def stop_the_server_when_the_smoke_test_ends() -> None:
     """Wait for the smoke test to end, then stop this process's group: the server and itself.
 
     The smallest copy of glitchygames/child_watcher.py, whose docstring says why this is safe: the
-    engine is not installed here. tests/test_child_watcher.py runs the same tests on both. Standard input is a pipe only the smoke test writes, so it ends
-    when the smoke test does, whatever ended it.
+    engine is not installed here. tests/test_child_watcher.py runs the same tests on both. Standard
+    input is a pipe only the smoke test writes, so it ends when the smoke test does, whatever
+    ended it.
     """
     for number in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP, signal.SIGQUIT):
         signal.signal(number, signal.SIG_IGN)
@@ -286,9 +287,7 @@ def stop_the_server_when_the_smoke_test_ends() -> None:
 
 
 @contextlib.contextmanager
-def running_server(
-    *, command: list[str], log: IO[bytes]
-) -> Generator[subprocess.Popen[bytes]]:
+def running_server(*, command: list[str], log: IO[bytes]) -> Generator[subprocess.Popen[bytes]]:
     """Start a server, and stop it afterwards, even if this script is killed meanwhile.
 
     Its watcher starts first, and leads the process group the server is started in.

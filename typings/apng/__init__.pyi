@@ -1,4 +1,4 @@
-"""Type stubs for the apng library (https://pypi.org/project/apng/)."""
+# Type stubs for the apng library (https://pypi.org/project/apng/).
 
 from typing import IO, BinaryIO
 
