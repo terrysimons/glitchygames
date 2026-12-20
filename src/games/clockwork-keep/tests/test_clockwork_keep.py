@@ -110,6 +110,8 @@ ELEVATOR_RIDE_FRAME_LIMIT = round(ELEVATOR_RIDE_DURATION / FRAME_TIME) + 60
 ELEVATOR_EARLY_FRAME = 30
 ELEVATOR_LATE_FRAME = 210
 SCREEN_SIZE = (800, 480)
+# How long the held-key tests hold a key: 4 seconds, about 100 of SDL's repeats
+HELD_KEY_FRAMES = 240
 WORLD_SPRITE_CLASSES = (Tinker, Platform, Elevator, MovingGear, CogCollectible)
 
 
@@ -1629,6 +1631,49 @@ class TestFloorInput:
             assert isinstance(game.manager.active_scene, PauseScene)
             # The pause screen draws its first frame
             game.settle(frames=1)
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('with_repeats', [True, False], ids=['repeats', 'no repeats'])
+    def test_a_held_jump_key_jumps_once(self, with_repeats):
+        """Up held for 4 seconds jumps once, with SDL's key repeat on or off.
+
+        bugs/2026-12-19-a-held-key-repeats-its-action.md: each repeat was a new jump, so a held
+        Up took off again on every landing (6 takeoffs in 240 frames). The Tinker lands during
+        the hold, so a repeat could jump again.
+        """
+        with _running_floor() as (game, scene):
+            game.settle(frames=60)  # onto the ground at the spawn
+            player = scene.player
+            assert player.on_ground
+            takeoffs: list[int] = []
+            landings: list[int] = []
+            was_on_ground = player.on_ground
+
+            def note_takeoffs_and_landings(frame: int) -> None:
+                nonlocal was_on_ground
+                if was_on_ground and not player.on_ground:
+                    takeoffs.append(frame)
+                if not was_on_ground and player.on_ground:
+                    landings.append(frame)
+                was_on_ground = player.on_ground
+
+            game.hold_key(
+                pygame.K_UP,
+                frames=HELD_KEY_FRAMES,
+                with_repeats=with_repeats,
+                after_each_frame=note_takeoffs_and_landings,
+            )
+            assert takeoffs == [0]
+            assert landings, 'the Tinker never landed during the hold'
+
+    @pytest.mark.draws_frames
+    def test_a_held_pause_key_pauses_once(self, mocker):
+        """P held for 4 seconds with SDL's key repeat on: one pause (its repeats are no press)."""
+        with _running_floor() as (game, scene):
+            pause = mocker.spy(scene, 'pause')
+            game.hold_key(pygame.K_p, frames=HELD_KEY_FRAMES)
+            pause.assert_called_once_with()
+            assert isinstance(game.manager.active_scene, PauseScene)
 
     @pytest.mark.draws_frames
     def test_escape_does_not_pause(self, mocker):

@@ -37,6 +37,15 @@ positional controls, which land elsewhere on another layout (WASD is ZQSD's plac
 which is the same on every layout: use it for movement and other positional controls.
 Recordings hold every key event with its scancode, so a scancode binding also replays exactly
 on any layout.
+
+A held key's repeats are no new presses. With key repeat on (``set_key_repeat``, or a focused
+text box), SDL sends more key-downs for a key while it is held; the engine tells them from a
+press (``HeldPresses`` in glitchygames/scenes/scene.py). ``get_action`` and ``get_actions`` name
+no action for a repeat, and ``just_pressed`` is not set again by one, so a held jump key jumps
+once, not on every landing (bugs/2026-12-19-a-held-key-repeats-its-action.md). A key binding
+that wants its repeats (a menu that moves on while its key is held) says so:
+``bind('next', scancode=pygame.KSCAN_DOWN, key_repeats=True)``; then each repeat is named, and
+sets ``just_pressed``, as a press does. Only keys repeat: SDL repeats no gamepad button.
 """
 
 from __future__ import annotations
@@ -69,6 +78,27 @@ SETTINGS_KEY: str = '__settings__'
 # The settings it holds: the input mode the map was made in and its stick deadzone
 INPUT_MODE_SETTING: str = 'input_mode'
 DEADZONE_SETTING: str = 'deadzone'
+
+
+def _is_key_repeat(*, event: HashableEvent) -> bool:
+    """Report whether an event is a key's repeat, as the engine delivers it.
+
+    Asks the current context's scene manager (``HeldPresses``), imported when called: the scenes
+    import the input package, so a module-level import would be circular.
+
+    Args:
+        event: The event.
+
+    Returns:
+        True for a key-down of a key already down; False for anything else, and outside a
+        running game.
+
+    """
+    if event.type != pygame.KEYDOWN:
+        return False
+    from glitchygames.scenes.scene import is_key_repeat_in_the_current_context
+
+    return is_key_repeat_in_the_current_context(event=event)
 
 
 def normalized_axis_value(*, event_type: int, value: float, trigger: bool = False) -> float:
@@ -112,6 +142,9 @@ class Binding:
             against the event's ``scancode``; False for a key code, matched against ``key``.
         controller_layer_only: True for a ``bind(controller_layer_button=...)`` binding (the
             controller layer only, in every input mode; saved with its flag so it loads so).
+        key_repeats: True for a key binding that also acts on its key's repeats
+            (``bind(key_repeats=True)``; saved with its flag so it loads so). False, the
+            default: only the key's press acts.
 
     """
 
@@ -121,6 +154,7 @@ class Binding:
     instance_id: int | None = None
     is_scancode: bool = False
     controller_layer_only: bool = False
+    key_repeats: bool = False
 
 
 @dataclass(frozen=True)
@@ -243,17 +277,28 @@ class ActionMap:
 
     @staticmethod
     def _check_bind_arguments(
-        *, action: str, controller_axis: tuple[int, float] | None, trigger: bool
+        *,
+        action: str,
+        controller_axis: tuple[int, float] | None,
+        trigger: bool,
+        key_repeats: bool,
+        has_key: bool,
     ) -> None:
-        """Refuse an action named ``SETTINGS_KEY`` and an unusable ``trigger=True`` binding.
+        """Refuse an action named ``SETTINGS_KEY`` and an unusable ``trigger`` or ``key_repeats``.
 
         Raises:
-            ValueError: For the settings key as an action, or a trigger with no
-                ``controller_axis`` or a threshold of 0 or less (a trigger rests at 0.0).
+            ValueError: For the settings key as an action, a trigger with no
+                ``controller_axis`` or a threshold of 0 or less (a trigger rests at 0.0), or
+                ``key_repeats`` with no ``keyboard`` or ``scancode`` (only keys repeat).
 
         """
         if action == SETTINGS_KEY:
             message = f"{SETTINGS_KEY!r} names a saved map's settings, not an action"
+            raise ValueError(message)
+        if key_repeats and not has_key:
+            message = (
+                "key_repeats=True asks for a key's repeats, but no keyboard or scancode is bound"
+            )
             raise ValueError(message)
         if not trigger:
             return
@@ -279,13 +324,15 @@ class ActionMap:
         controller_layer_button: int | None = None,
         instance_id: int | None = None,
         trigger: bool = False,
+        key_repeats: bool = False,
     ) -> None:
         """Bind physical inputs to a named action.
 
         Multiple inputs can be bound to the same action by calling
         bind() multiple times or by passing multiple keyword arguments. A ValueError refuses an
-        action named ``SETTINGS_KEY`` (a saved map's settings), and ``trigger`` without
-        ``controller_axis`` or with a threshold of 0 or less.
+        action named ``SETTINGS_KEY`` (a saved map's settings), ``trigger`` without
+        ``controller_axis`` or with a threshold of 0 or less, and ``key_repeats`` without
+        ``keyboard`` or ``scancode``.
 
         Args:
             action: The game action name.
@@ -319,15 +366,27 @@ class ActionMap:
                 controller layer is already 0.0..1.0 and is unchanged. A trigger's threshold must be
                 positive (a fraction of its travel), and ``controller_axis`` is required
                 (BUGS.md #248).
+            key_repeats: The ``keyboard`` and ``scancode`` bindings also act on the key's
+                repeats (SDL's key-downs while it is held, with key repeat on): ``get_action``
+                names the action for each, and each sets ``just_pressed``. False, the default:
+                only the key's press acts, however long it is held (the module docstring).
+                Requires ``keyboard`` or ``scancode``.
 
         """
-        self._check_bind_arguments(action=action, controller_axis=controller_axis, trigger=trigger)
+        self._check_bind_arguments(
+            action=action,
+            controller_axis=controller_axis,
+            trigger=trigger,
+            key_repeats=key_repeats,
+            has_key=keyboard is not None or scancode is not None,
+        )
         if keyboard is not None:
             self._add_binding(
                 Binding(
                     action=action,
                     event_type=pygame.KEYDOWN,
                     input_code=keyboard,
+                    key_repeats=key_repeats,
                 )
             )
             self._add_binding(
@@ -346,6 +405,7 @@ class ActionMap:
                         event_type=event_type,
                         input_code=scancode,
                         is_scancode=True,
+                        key_repeats=key_repeats and event_type == pygame.KEYDOWN,
                     )
                 )
 
@@ -438,7 +498,8 @@ class ActionMap:
         """Get the action name for a raw input event.
 
         Pure lookup — does not modify state. Returns the first
-        matching action, or None if the event has no binding.
+        matching action, or None if the event has no binding. A key's repeat names only an
+        action bound with ``key_repeats=True`` (``get_actions``).
 
         Args:
             event: A HashableEvent from the event system.
@@ -453,6 +514,12 @@ class ActionMap:
     def get_actions(self, event: HashableEvent) -> list[str]:
         """Get all action names matching a raw input event.
 
+        A key's repeat (SDL's key-down for a key already down) is no new press: it names only
+        the actions bound with ``key_repeats=True``, so a held jump key jumps once
+        (bugs/2026-12-19-a-held-key-repeats-its-action.md). The engine says which key-down is a
+        repeat as it delivers it (``is_key_repeat_in_the_current_context``), so ask while the
+        event is delivered, in its handler, as games do.
+
         Args:
             event: A HashableEvent from the event system.
 
@@ -460,10 +527,12 @@ class ActionMap:
             List of matching action names (may be empty).
 
         """
+        is_repeat = _is_key_repeat(event=event)
         return [
             binding.action
             for binding in self._bindings_for_event(event)
             if self._instance_matches(binding.instance_id, event)
+            and (binding.key_repeats or not is_repeat)
         ]
 
     # --- State tracking ---
@@ -474,10 +543,15 @@ class ActionMap:
         Call this in every on_*_event handler to keep held/pressed/
         released state accurate.
 
+        A key's repeat holds its actions but sets ``just_pressed`` only for a binding with
+        ``key_repeats=True``, which it sets for each repeat (``get_actions``): a key held since a
+        takeover (a pause screen) had its press there, so its repeats here are no press either.
+
         Args:
             event: A HashableEvent from the event system.
 
         """
+        is_repeat = _is_key_repeat(event=event)
         # Handle digital inputs (keyboard + controller/joystick buttons)
         for binding in self._bindings_for_event(event):
             if not self._instance_matches(binding.instance_id, event):
@@ -489,7 +563,8 @@ class ActionMap:
                 pygame.JOYBUTTONDOWN,
             }
             if is_down:
-                if binding.action not in self._held:
+                is_press = binding.key_repeats if is_repeat else binding.action not in self._held
+                if is_press:
                     self._just_pressed.add(binding.action)
                 self._held.add(binding.action)
             else:
@@ -612,6 +687,8 @@ class ActionMap:
                     entry['instance_id'] = binding.instance_id
                 if binding.controller_layer_only:
                     entry['controller_layer_only'] = True
+                if binding.key_repeats:
+                    entry['key_repeats'] = True
                 result[binding.action].append(entry)
 
         # Axis bindings
@@ -793,15 +870,16 @@ class ActionMap:
 
         event_type = event_name_to_type.get(binding_type)
         scancode = entry.get('scancode')
+        key_repeats = entry.get('key_repeats') is True
         if event_type == pygame.KEYDOWN and scancode is not None:
-            action_map.bind(action_name, scancode=int(scancode))
+            action_map.bind(action_name, scancode=int(scancode), key_repeats=key_repeats)
             return
         code = entry.get('code')
         if event_type is None or code is None:
             return
 
         if event_type == pygame.KEYDOWN:
-            action_map.bind(action_name, keyboard=int(code))
+            action_map.bind(action_name, keyboard=int(code), key_repeats=key_repeats)
         elif (
             event_type == pygame.CONTROLLERBUTTONDOWN and entry.get('controller_layer_only') is True
         ):
