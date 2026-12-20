@@ -211,6 +211,28 @@ def pad_button(
     return layer_button(instance_id=pad.instance_id, button=button, pressed=pressed)
 
 
+def pad_button_handlers(
+    *, input_mode: InputMode, pad: DeviceDescriptor = STAND_IN_PAD
+) -> tuple[str, str]:
+    """Name a scene's press and release handlers for the layer ``pad_button`` posts a pad on.
+
+    For a test that spies on the scene to show a pad's button arrived: the layer is the one
+    ``pad_button`` picks, so the two never disagree.
+
+    Args:
+        input_mode: The run's ``--input-mode``.
+        pad: The pad (the usual mapped stand-in pad by default).
+
+    Returns:
+        The press handler's name, then the release handler's.
+
+    """
+    press = pad_button(input_mode=input_mode, button=0, pressed=True, pad=pad)
+    if press.type == pygame.CONTROLLERBUTTONDOWN:
+        return 'on_controller_button_down_event', 'on_controller_button_up_event'
+    return 'on_joy_button_down_event', 'on_joy_button_up_event'
+
+
 class RunningGame:
     """A running game: its frame manager and active scene, and posting input to a frame."""
 
@@ -494,6 +516,27 @@ class RunningGame:
             key_event(event_type=pygame.KEYDOWN, key=key, modifiers=modifiers, unicode=unicode),
             key_event(event_type=pygame.KEYUP, key=key, modifiers=modifiers, unicode=unicode),
         )
+
+    def quits_asked_for_by(self, key: int) -> tuple[int, int]:
+        """Press a key, let it go in the next frame, and count the QUITs each half asked for.
+
+        The QUIT events waiting before the press are dropped, and each frame's are taken from
+        pygame's queue once it ends, before the next frame runs: the run never ends on them, and
+        each is counted once, in the frame whose input posted it.
+
+        Args:
+            key: The key.
+
+        Returns:
+            The QUIT events the press's frame posted, then the release's.
+
+        """
+        pygame.event.clear(eventtype=pygame.QUIT)
+        self.key_down(key)
+        quits_on_the_press = len(pygame.event.get(eventtype=pygame.QUIT))
+        self.key_up(key)
+        quits_on_the_release = len(pygame.event.get(eventtype=pygame.QUIT))
+        return quits_on_the_press, quits_on_the_release
 
     def run_frame_taking(self, seconds: float, *frame_events: pygame.event.Event) -> None:
         """Run one frame (``run_frame``) whose dt is ``seconds``, then go back to the run's own.

@@ -1404,3 +1404,17 @@ class TestPaddleslapPauseAndResume:
 
             assert manager.active_scene is game
             assert not game.p1_actions.is_held('up')
+
+
+@pytest.mark.draws_frames
+def test_one_escape_asks_to_quit_once():
+    """One Esc, pressed then let go, asks to quit once: on its release, as every scene does.
+
+    Each half counts (``RunningGame.quits_asked_for_by``), so a press that quit as well would
+    show (bugs/2026-12-19-escape-on-the-pause-or-game-over-screen-asks-to-quit-twice.md).
+    """
+    with _running_paddleslap(input_mode=InputMode.JOYSTICK) as (game, _scene):
+        if not isinstance(game.manager.active_scene, Game):
+            pytest.fail(f'The game is not up: {game.manager.active_scene}')
+
+        assert game.quits_asked_for_by(pygame.K_ESCAPE) == (0, 1)

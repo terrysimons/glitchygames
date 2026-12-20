@@ -476,7 +476,7 @@ class DrawingFireScene(Scene):
         """
         if event.key == pygame.K_ESCAPE:
             # The release still consumes its press, as the base handler's does
-            self._keys_pressed_in_scene.discard(event.key)
+            self.consume_key_release(key=event.key)
             return
         super().on_key_up_event(event)
 

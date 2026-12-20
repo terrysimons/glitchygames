@@ -35,7 +35,7 @@ from mascot_demo.forest import ForestPieceSprite
 from mascot_demo.lamps import ForestLamp
 from tests.demo_runs import engine_run_environment, run_demo_main, serve_fixed_frame_time
 from tests.display_canvas import show_canvas_on_new_display
-from tests.running_game_support import GameStart, key_event, running_game_from
+from tests.running_game_support import GameStart, key_event, running_game, running_game_from
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -1484,3 +1484,14 @@ def test_main_runs_the_demo_through_the_engine(mocker: MockerFixture) -> None:
     assert isinstance(scenes[-1], mascot_demo.Game)
     assert scenes[-1].active_owl.name == 'Grimwire'
     assert scenes[-1].active_owl.current_animation == 'emote_love'
+
+
+@pytest.mark.draws_frames
+def test_one_escape_asks_to_quit_once() -> None:
+    """One Esc, pressed then let go, asks to quit once: on its release, as every scene does.
+
+    Each half counts (``RunningGame.quits_asked_for_by``), so a press that quit as well would
+    show (bugs/2026-12-19-escape-on-the-pause-or-game-over-screen-asks-to-quit-twice.md).
+    """
+    with running_game(scene_class=mascot_demo.Game) as (game, _scene):
+        assert game.quits_asked_for_by(pygame.K_ESCAPE) == (0, 1)

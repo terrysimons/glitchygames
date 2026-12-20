@@ -147,6 +147,9 @@ class PauseScene(BuiltInScene):
             self._space_pressed = False
             self.log.info('Resuming game...')
             self._unpause_game()
+        elif event.key == pygame.K_ESCAPE:
+            # ESC quit on its press: its release is this screen's, never a second quit
+            self.consume_key_release(key=event.key)
         else:
             super().on_key_up_event(event)
 

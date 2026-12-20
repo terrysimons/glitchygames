@@ -1350,6 +1350,18 @@ quits. The same goes for
 a menu item while the mouse button is held on it. A scene that takes keys in something that is no
 sprite with `is_active` overrides `has_keyboard_focus`.
 
+**One Esc asks to quit at most once.** A scene that acts on Esc's press (the pause and game-over
+screens quit on it; Drawing Fire's Esc is a seat's Back) takes the release as its own: its
+`on_key_up_event` calls `Scene.consume_key_release(key=...)` for that key instead of the base
+handler. `consume_key_release` forgets the press `record_key_press` noted (the base handler forgets
+each release's press through it too), and the base handler's quit never runs for that release
+(bugs/2026-12-19-escape-on-the-pause-or-game-over-screen-asks-to-quit-twice.md). Skipping the base
+handler also skips its key capture: a scene whose press of that key reached a sprite that captured
+it must still hand the release to that sprite (`hand_key_release_to_pressed_sprite`). Every built-in
+scene's count is checked in `tests/scenes/builtin_scenes/test_pause_screen.py`, and every game
+scene with its own key handler in its member's tests
+(`tests/test_every_escape_handling_scene_is_checked.py`).
+
 ## A widget restores what it changes
 
 SDL's key repeat and text input are one setting per process, and a game may set its own

@@ -981,6 +981,64 @@ ALLOWED_HANDLER_CALLS: dict[tuple[str, str], tuple[int, str]] = {
         'tests/scenes/test_one_event_one_scene.py',
         'TestUnpausingInAnEvent.test_a_switch_a_kept_release_asks_for_is_not_made',
     ): (1, AN_OVERRIDE_HANDING_ON),
+    # The pause screen's stand-in games' own overrides: each hands the event the engine handed it
+    # to its parent's handler (super()), and the two-call ones also to the base scene's (Scene's,
+    # by name), as a game whose parent skips the base does
+    ('tests/scenes/builtin_scenes/test_pause_screen.py', 'Game.on_key_up_event'): (
+        1,
+        AN_OVERRIDE_HANDING_ON,
+    ),
+    ('tests/scenes/builtin_scenes/test_pause_screen.py', 'HeldInputGame.on_key_down_event'): (
+        1,
+        AN_OVERRIDE_HANDING_ON,
+    ),
+    ('tests/scenes/builtin_scenes/test_pause_screen.py', 'HeldInputGame.on_key_up_event'): (
+        1,
+        AN_OVERRIDE_HANDING_ON,
+    ),
+    (
+        'tests/scenes/builtin_scenes/test_pause_screen.py',
+        (
+            'TestARideAroundAPause.test_a_game_that_pauses_on_the_rides_motion_is_not_given_it_again.'
+            'StickPausedGame.on_joy_axis_motion_event'
+        ),
+    ): (1, AN_OVERRIDE_HANDING_ON),
+    ('tests/scenes/builtin_scenes/test_pause_screen.py', 'PausesOnRightRelease.on_key_up_event'): (
+        1,
+        AN_OVERRIDE_HANDING_ON,
+    ),
+    (
+        'tests/scenes/builtin_scenes/test_pause_screen.py',
+        'ClickableGame.on_left_mouse_button_up_event',
+    ): (2, AN_OVERRIDE_HANDING_ON),
+    (
+        'tests/scenes/builtin_scenes/test_pause_screen.py',
+        'CapturingClickableGame.on_left_mouse_button_down_event',
+    ): (2, AN_OVERRIDE_HANDING_ON),
+    ('tests/scenes/builtin_scenes/test_pause_screen.py', 'FocusedSpriteGame.on_key_down_event'): (
+        2,
+        AN_OVERRIDE_HANDING_ON,
+    ),
+    (
+        'tests/scenes/builtin_scenes/test_pause_screen.py',
+        'EveryReleaseCapturingGame.on_mouse_button_down_event',
+    ): (2, AN_OVERRIDE_HANDING_ON),
+    (
+        'tests/scenes/builtin_scenes/test_pause_screen.py',
+        'EveryReleaseCapturingGame.on_left_mouse_button_down_event',
+    ): (2, AN_OVERRIDE_HANDING_ON),
+    (
+        'tests/scenes/builtin_scenes/test_pause_screen.py',
+        'EveryReleaseCapturingGame.on_mouse_button_up_event',
+    ): (2, AN_OVERRIDE_HANDING_ON),
+    (
+        'tests/scenes/builtin_scenes/test_pause_screen.py',
+        'EveryReleaseCapturingGame.on_left_mouse_button_up_event',
+    ): (2, AN_OVERRIDE_HANDING_ON),
+    (
+        'tests/scenes/builtin_scenes/test_pause_screen.py',
+        'AnyButtonClickableGame.on_mouse_button_up_event',
+    ): (2, AN_OVERRIDE_HANDING_ON),
     (
         'tests/sprites/test_sprite_core.py',
         'TestSpriteEventHandlerStubs.test_on_joy_axis_motion_event',
@@ -1059,13 +1117,9 @@ ALLOWED_HANDLER_CALLS_BY_FILE: dict[str, tuple[int, str]] = {
     'tests/events/test_mouse_events.py': (125, TO_MOVE),
     'tests/events/test_text_events.py': (7, TO_MOVE),
     'tests/events/test_touch_events.py': (22, TO_MOVE),
-    'tests/game_objects/test_game_over_scene.py': (10, TO_MOVE),
     'tests/replay/playback_fixtures.py': (1, TO_MOVE),
     'tests/replay/test_instant_replay.py': (7, TO_MOVE),
     'tests/replay/test_playback_scope.py': (2, TO_MOVE),
-    # 30 to move; 2 are FocusedSpriteGame's own on_key_down_event (its parent's, then the base
-    # scene's): a game scene's own dispatch, which stays when the 30 move
-    'tests/scenes/builtin_scenes/test_pause_screen.py': (32, TO_MOVE),
     # The joystick calls moved (2026-12-18); the 2 left are test_a_dialogs_own_mouse_release_is_kept
     # reading on_mouse_button_up_event off two classes, never calling it: the scan counts a
     # fixed-name attribute read whether or not it is called

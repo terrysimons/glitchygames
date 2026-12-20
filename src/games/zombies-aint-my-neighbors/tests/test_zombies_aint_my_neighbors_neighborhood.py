@@ -2413,3 +2413,17 @@ def test_the_demo_neighborhood_rebuilds_from_its_replay_arguments():
 
     assert rebuilt.roster == demo_roster()
     assert rebuilt.replay_arguments() == scene.replay_arguments()
+
+
+@pytest.mark.draws_frames
+def test_one_escape_asks_to_quit_once():
+    """One Esc, pressed then let go, asks to quit once: on its release, as every scene does.
+
+    Each half counts (``RunningGame.quits_asked_for_by``), so a press that quit as well would
+    show (bugs/2026-12-19-escape-on-the-pause-or-game-over-screen-asks-to-quit-twice.md).
+    """
+    with running_neighborhood() as (game, _street):
+        if not isinstance(game.manager.active_scene, NeighborhoodScene):
+            pytest.fail(f'The street is not up: {game.manager.active_scene}')
+
+        assert game.quits_asked_for_by(pygame.K_ESCAPE) == (0, 1)
