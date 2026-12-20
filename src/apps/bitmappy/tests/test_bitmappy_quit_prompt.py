@@ -29,6 +29,7 @@ from src.apps.bitmappy.tests.training_library_support import use_training_librar
 
 from bitmappy.editor import BitmapEditorScene
 from glitchygames.checks import required
+from glitchygames.input.input_devices import InputMode
 from glitchygames.ui.dialogs import (
     CONFIRMATION_BUTTON_COLOR,
     CONFIRMATION_FOCUSED_BUTTON_COLOR,
@@ -42,7 +43,7 @@ from glitchygames.ui.dialogs import (
 from glitchygames.ui.input_settings import holds_input_focus
 from glitchygames.user_files import install_user_files
 from tests.input.stand_in_devices import STAND_IN_PAD
-from tests.running_game_support import controller_button
+from tests.running_game_support import pad_button
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -893,7 +894,7 @@ def _press_pad(editor, button: int) -> None:
     """Press and release a button of the stand-in pad, then settle."""
     for pressed in (True, False):
         editor.run_frame(
-            controller_button(instance_id=STAND_IN_PAD.instance_id, button=button, pressed=pressed)
+            pad_button(input_mode=InputMode.AUTO, pad=STAND_IN_PAD, button=button, pressed=pressed)
         )
     editor.settle(SETTLE_FRAMES)
 

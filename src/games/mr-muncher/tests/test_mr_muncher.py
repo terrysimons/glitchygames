@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 import os
 from pathlib import Path
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING
 
 import pygame
 import pytest
@@ -81,9 +81,8 @@ from mr_muncher.maze import Direction, build_maze
 from tests.input.stand_in_devices import STAND_IN_PAD
 from tests.running_game_support import (
     RunningGame,
-    controller_button,
-    joystick_button,
     pad_button,
+    pad_button_handlers,
     running_game,
 )
 from tests.state.recording_saves import saves_holding
@@ -538,27 +537,33 @@ class TestInput:
 
     @pytest.mark.draws_frames
     def test_joystick_buttons_steer_and_start_pauses(self, mocker):
-        pad = STAND_IN_PAD.instance_id
         with _running_muncher() as (game, scene):
             scene.player.wanted_direction = None
             game.run_frame(
-                joystick_button(
-                    instance_id=pad, button=pygame.CONTROLLER_BUTTON_DPAD_UP, pressed=True
+                pad_button(
+                    input_mode=InputMode.JOYSTICK,
+                    button=pygame.CONTROLLER_BUTTON_DPAD_UP,
+                    pressed=True,
                 )
             )
             game.settle(frames=1)
             assert scene.player.wanted_direction is Direction.UP
-            released = mocker.spy(scene, 'on_joy_button_up_event')
+            _pressed_handler, released_handler = pad_button_handlers(input_mode=InputMode.JOYSTICK)
+            released = mocker.spy(scene, released_handler)
             game.run_frame(
-                joystick_button(
-                    instance_id=pad, button=pygame.CONTROLLER_BUTTON_DPAD_UP, pressed=False
+                pad_button(
+                    input_mode=InputMode.JOYSTICK,
+                    button=pygame.CONTROLLER_BUTTON_DPAD_UP,
+                    pressed=False,
                 )
             )
             assert released.call_count == 1
             assert game.manager.active_scene is scene
             game.run_frame(
-                joystick_button(
-                    instance_id=pad, button=pygame.CONTROLLER_BUTTON_START, pressed=True
+                pad_button(
+                    input_mode=InputMode.JOYSTICK,
+                    button=pygame.CONTROLLER_BUTTON_START,
+                    pressed=True,
                 )
             )
             assert isinstance(game.manager.active_scene, PauseScene)
@@ -613,16 +618,20 @@ class TestInput:
         pad = STAND_IN_PAD.instance_id
         with _running_muncher(input_mode=InputMode.CONTROLLER) as (game, scene):
             game.run_frame(
-                controller_button(
-                    instance_id=pad, button=pygame.CONTROLLER_BUTTON_DPAD_DOWN, pressed=True
+                pad_button(
+                    input_mode=InputMode.CONTROLLER,
+                    button=pygame.CONTROLLER_BUTTON_DPAD_DOWN,
+                    pressed=True,
                 )
             )
             game.settle(frames=1)
             assert scene.player.wanted_direction is Direction.DOWN
             assert scene.actions.is_held('move_down')
             game.run_frame(
-                controller_button(
-                    instance_id=pad, button=pygame.CONTROLLER_BUTTON_DPAD_DOWN, pressed=False
+                pad_button(
+                    input_mode=InputMode.CONTROLLER,
+                    button=pygame.CONTROLLER_BUTTON_DPAD_DOWN,
+                    pressed=False,
                 )
             )
             assert not scene.actions.is_held('move_down')
@@ -637,8 +646,10 @@ class TestInput:
             game.settle(frames=1)
             assert scene.player.wanted_direction is Direction.UP
             game.run_frame(
-                controller_button(
-                    instance_id=pad, button=pygame.CONTROLLER_BUTTON_START, pressed=True
+                pad_button(
+                    input_mode=InputMode.CONTROLLER,
+                    button=pygame.CONTROLLER_BUTTON_START,
+                    pressed=True,
                 )
             )
             assert isinstance(game.manager.active_scene, PauseScene)
@@ -979,12 +990,6 @@ class TestGameOverScreen:
             headlines[final_score] = headline.rect.width
         assert headlines[900] > headlines[500]  # NEW HIGH SCORE! is the longer line
 
-    # The screen's handler for a pad's press, on each input mode's layer
-    PRESS_HANDLERS: ClassVar = {
-        InputMode.JOYSTICK: 'on_joy_button_down_event',
-        InputMode.CONTROLLER: 'on_controller_button_down_event',
-    }
-
     @pytest.mark.draws_frames
     @pytest.mark.parametrize('input_mode', [InputMode.JOYSTICK, InputMode.CONTROLLER])
     @pytest.mark.parametrize(
@@ -996,7 +1001,7 @@ class TestGameOverScreen:
         ],
     )
     def test_a_gamepad_starts_a_new_game(self, input_mode, button, restarts, mocker):
-        handler = self.PRESS_HANDLERS[input_mode]
+        handler, _released_handler = pad_button_handlers(input_mode=input_mode)
         with _running_muncher(input_mode=input_mode) as (game, scene):
             screen = MrMuncherGameOverScene(
                 final_score=500,

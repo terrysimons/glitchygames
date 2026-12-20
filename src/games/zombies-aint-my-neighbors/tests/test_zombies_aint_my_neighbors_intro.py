@@ -16,8 +16,6 @@ from pydantic import ValidationError
 from glitchygames.effects.shake import ShakeTarget
 from tests.input.stand_in_devices import STAND_IN_PAD
 from tests.running_game_support import (
-    controller_button,
-    joystick_button,
     key_event,
     look_after_each_logic,
 )
@@ -306,13 +304,9 @@ def test_no_pad_no_rumble_and_nothing_raises(mocker):
 # the unmapped pad's button 3 (the joystick layer)
 SKIPS = {
     'key': key_event(event_type=pygame.KEYDOWN, key=pygame.K_SPACE),
-    'pad-a': controller_button(
-        instance_id=STAND_IN_PAD.instance_id, button=pygame.CONTROLLER_BUTTON_A, pressed=True
-    ),
+    'pad-a': support.screen_pad_button(pad=STAND_IN_PAD, button=pygame.CONTROLLER_BUTTON_A),
     'pad-start': support.pad_start(),
-    'joystick-button': joystick_button(
-        instance_id=support.JOYSTICK_PAD.instance_id, button=3, pressed=True
-    ),
+    'joystick-button': support.screen_pad_button(pad=support.JOYSTICK_PAD, button=3),
 }
 
 
@@ -390,11 +384,11 @@ def test_the_pause_key_skips_like_any_other(running_intro):
 # The releases come alone: nothing was pressed
 NOT_SKIPS = {
     'on_key_up_event': key_event(event_type=pygame.KEYUP, key=pygame.K_SPACE),
-    'on_controller_button_up_event': controller_button(
-        instance_id=STAND_IN_PAD.instance_id, button=pygame.CONTROLLER_BUTTON_A, pressed=False
+    support.screen_pad_handlers(pad=STAND_IN_PAD)[1]: support.screen_pad_button(
+        pad=STAND_IN_PAD, button=pygame.CONTROLLER_BUTTON_A, pressed=False
     ),
-    'on_joy_button_up_event': joystick_button(
-        instance_id=support.JOYSTICK_PAD.instance_id, button=3, pressed=False
+    support.screen_pad_handlers(pad=support.JOYSTICK_PAD)[1]: support.screen_pad_button(
+        pad=support.JOYSTICK_PAD, button=3, pressed=False
     ),
     'on_controller_axis_motion_event': pygame.event.Event(
         pygame.CONTROLLERAXISMOTION, instance_id=STAND_IN_PAD.instance_id, axis=0, value=20000

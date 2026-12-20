@@ -84,7 +84,12 @@ from tests.display_canvas import show_canvas_on_new_display
 from tests.fonts.catalog_checks import store_filled_engine_faces
 from tests.fonts.font_hosts import FontHosts
 from tests.input.stand_in_devices import STAND_IN_PAD
-from tests.running_game_support import RunningGame, pad_button, running_game
+from tests.running_game_support import (
+    RunningGame,
+    pad_button,
+    pad_button_handlers,
+    running_game,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -633,8 +638,9 @@ class TestTheTitleScreen:
     @pytest.mark.draws_frames
     def test_an_unbound_gamepad_button_does_nothing(self, mocker):
         with _running_title_screen(input_mode=InputMode.CONTROLLER) as (game, scene):
-            pressed = mocker.spy(scene, 'on_controller_button_down_event')
-            released = mocker.spy(scene, 'on_controller_button_up_event')
+            pressed_handler, released_handler = pad_button_handlers(input_mode=InputMode.CONTROLLER)
+            pressed = mocker.spy(scene, pressed_handler)
+            released = mocker.spy(scene, released_handler)
 
             for is_pressed in (True, False):
                 game.run_frame(

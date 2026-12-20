@@ -18,7 +18,6 @@ from glitchygames.fonts import font_manager
 from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
 from glitchygames.sprites import AnimatedSprite
 from tests.input.stand_in_devices import STAND_IN_PAD
-from tests.running_game_support import controller_button, joystick_button
 from zombies_aint_my_neighbors.feature_card import CARD_SECONDS, FeatureCardScene
 from zombies_aint_my_neighbors.neighborhood import NeighborhoodScene, stage_needs
 from zombies_aint_my_neighbors.roster import PLAYER_COLOURS, JoinRoster
@@ -172,18 +171,12 @@ def test_backspace_on_the_card_goes_back_to_the_title_with_everyone_joined(runni
     [
         (
             support.PAD_START,
-            controller_button(
-                instance_id=STAND_IN_PAD.instance_id,
-                button=pygame.CONTROLLER_BUTTON_BACK,
-                pressed=True,
-            ),
+            support.screen_pad_button(pad=STAND_IN_PAD, button=pygame.CONTROLLER_BUTTON_BACK),
         ),
         (
             support.JOYSTICK_START,
-            joystick_button(
-                instance_id=support.JOYSTICK_PAD.instance_id,
-                button=pygame.CONTROLLER_BUTTON_BACK,
-                pressed=True,
+            support.screen_pad_button(
+                pad=support.JOYSTICK_PAD, button=pygame.CONTROLLER_BUTTON_BACK
             ),
         ),
     ],
@@ -223,8 +216,8 @@ def test_an_unjoined_devices_start_on_the_card_does_nothing(running, mocker):
     game, _title = running
     card = support.begin_the_feature(game, support.KEYBOARD_START)
     heard = [
-        mocker.spy(card, name)
-        for name in ('on_controller_button_down_event', 'on_joy_button_down_event')
+        mocker.spy(card, support.screen_pad_handlers(pad=pad)[0])
+        for pad in (STAND_IN_PAD, support.JOYSTICK_PAD)
     ]
 
     game.run_frame(support.pad_start(), support.joystick_start())

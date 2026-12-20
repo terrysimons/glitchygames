@@ -82,6 +82,7 @@ from tests.running_game_support import (
     RunningGame,
     look_after_each_logic,
     pad_button,
+    pad_button_handlers,
     running_game,
 )
 
@@ -1310,12 +1311,10 @@ class TestJumpInput:
                 )
             )
         else:
-            handler = (
-                'on_controller_button_down_event'
-                if jump_source == 'controller'
-                else 'on_joy_button_down_event'
+            pressed_handler, _released_handler = pad_button_handlers(
+                input_mode=self.INPUT_MODES[jump_source]
             )
-            pressed = mocker.spy(scene, handler)
+            pressed = mocker.spy(scene, pressed_handler)
             self._press(game, jump_source, button=pygame.CONTROLLER_BUTTON_X)
 
         assert pressed.call_count == 1
