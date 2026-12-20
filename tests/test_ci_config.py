@@ -4400,44 +4400,67 @@ def test_taplo_leaves_the_worktrees_nested_in_this_checkout_alone():
     assert '.claude/**' in configuration['exclude']
 
 
+def taplo_check_exit_status(*, folder: Path, files: list[str]) -> int:
+    """Write badly formatted TOML files and the project's taplo settings in a folder, check it.
+
+    Only taplo's exit status is read, never its report: under load taplo has printed none of its
+    "not properly formatted" lines while still exiting 1
+    (bugs/2026-12-19-taplo-drops-its-report-under-load.md). The files are written in text mode,
+    so they take the platform's line ends, and taplo is told the same ending (its ``crlf``
+    option), so a line ending is never what it objects to.
+
+    Args:
+        folder: An empty folder.
+        files: The badly formatted files to write, relative to the folder.
+
+    Returns:
+        taplo's exit status: 0 when every file it checked is formatted.
+
+    """
+    taplo = shutil.which('taplo')
+    if taplo is None:
+        pytest.skip('taplo is not installed (it has no Linux ARM wheel)')
+    # Read and written as text, so the copy takes the platform's line ends whatever the checkout's
+    (folder / '.taplo.toml').write_text(
+        (PROJECT_ROOT / '.taplo.toml').read_text(encoding='utf-8'), encoding='utf-8'
+    )
+    for name in files:
+        path = folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('a   =   1\n', encoding='utf-8')
+    crlf = 'true' if os.linesep == '\r\n' else 'false'
+    completed = run_command(
+        command=[taplo, 'format', '--check', '--option', f'crlf={crlf}'],
+        environment=dict(os.environ),
+        timeout_seconds=60,
+        capture_output=OutputCapture.TOGETHER,
+        working_directory=folder,
+    )
+    return completed.returncode
+
+
+def test_taplo_checks_a_badly_formatted_file_outside_the_environments(tmp_path):
+    """The control: taplo does check this kind of folder, and fails a badly formatted file."""
+    assert taplo_check_exit_status(folder=tmp_path, files=['services/project/checked.toml']) != 0
+
+
 def test_taplo_leaves_a_nested_projects_environment_alone(tmp_path):
     """A badly formatted TOML file in a nested .venv or .nox is not checked.
 
     taplo does not follow .gitignore, and services/ai-service/.venv (made by nox -s
     lint-ai-service) holds installed packages' TOML that fails the check: the excludes must match
-    at any depth, not only at the root.
-
-    What is asserted is which files taplo reports, not its exit status: the files the test writes
-    (and the copied .taplo.toml) take the platform's line ends, and on Windows taplo may report
-    them too. A badly formatted file outside the environments is the positive control: taplo does
-    check this folder.
+    at any depth, not only at the root. The folder holds only those files (and the settings), so
+    exit status 0 means taplo skipped them; the control test above shows it checks others.
     """
-    taplo = shutil.which('taplo')
-    if taplo is None:
-        pytest.skip('taplo is not installed (it has no Linux ARM wheel)')
-    shutil.copy(PROJECT_ROOT / '.taplo.toml', tmp_path / '.taplo.toml')
-    badly_formatted = 'a   =   1\n'
-    checked = tmp_path / 'services' / 'project' / 'checked.toml'
-    environments = [
-        tmp_path / 'services' / 'project' / '.venv' / 'lib' / 'package' / 'hidden.toml',
-        tmp_path / 'services' / 'project' / '.nox' / 'session' / 'hidden.toml',
-    ]
-    for path in (checked, *environments):
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(badly_formatted, encoding='utf-8')
-
-    completed = run_command(
-        command=[taplo, 'format', '--check'],
-        environment=dict(os.environ),
-        timeout_seconds=60,
-        capture_output=OutputCapture.TOGETHER,
-        working_directory=tmp_path,
+    exit_status = taplo_check_exit_status(
+        folder=tmp_path,
+        files=[
+            'services/project/.venv/lib/package/hidden.toml',
+            'services/project/.nox/session/hidden.toml',
+        ],
     )
 
-    # taplo names each file it finds unformatted as: path="..."
-    reported = [Path(match).resolve() for match in re.findall(r'path="([^"]+)"', completed.stdout)]
-    assert checked.resolve() in reported, completed.stdout
-    assert not [path for path in reported if {'.venv', '.nox'} & set(path.parts)], reported
+    assert exit_status == 0
 
 
 SOUND_RENDER_FIXTURE = 'tests/audio/fixtures/engine_sound_renders.toml'
