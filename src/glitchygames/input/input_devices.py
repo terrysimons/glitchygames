@@ -219,8 +219,10 @@ def dispatched_layer(*, input_mode: InputMode, mapped: bool) -> DeviceLayer | No
 
     The one statement of the dispatch rule: ``InputDevices.synchronize`` gives a device its
     controller layer, or hides it, by this answer, and ``dispatches`` follows the layer it was
-    given. Whether the engine makes a controller manager at all (none in joystick mode, with SDL's
-    controller events blocked) is decided separately in ``game_engine``, by the same mode.
+    given. Which layers a mode dispatches from at all is ``dispatched_layers``, derived from this:
+    the engine makes a controller manager only when the controller layer is among them (none in
+    joystick mode, with SDL's controller events blocked), and an ``ActionMap`` binds the event
+    families of exactly those layers.
 
     Args:
         input_mode: The game's ``--input-mode``.
@@ -239,6 +241,23 @@ def dispatched_layer(*, input_mode: InputMode, mapped: bool) -> DeviceLayer | No
     if input_mode is InputMode.CONTROLLER:
         return None
     return DeviceLayer.JOYSTICK
+
+
+def dispatched_layers(*, input_mode: InputMode) -> frozenset[DeviceLayer]:
+    """Return every layer some device's input events reach handlers from in an input mode.
+
+    Derived from ``dispatched_layer``, mapped pad and unmapped device alike, so the two never
+    disagree: a layer is here exactly when a device of one kind or the other dispatches from it.
+
+    Args:
+        input_mode: The game's ``--input-mode``.
+
+    Returns:
+        Auto both layers, controller mode the controller layer, joystick mode the joystick layer.
+
+    """
+    layers = (dispatched_layer(input_mode=input_mode, mapped=mapped) for mapped in (True, False))
+    return frozenset(layer for layer in layers if layer is not None)
 
 
 class InputLayer(Protocol):

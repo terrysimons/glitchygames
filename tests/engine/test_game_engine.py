@@ -83,7 +83,13 @@ from glitchygames.input.devices import (
     ReplayMidiInput,
     ReplayMidiOutput,
 )
-from glitchygames.input.input_devices import InputMode, RecordedDevices, recorded_devices
+from glitchygames.input.input_devices import (
+    DeviceLayer,
+    InputMode,
+    RecordedDevices,
+    dispatched_layer,
+    recorded_devices,
+)
 from glitchygames.live_sources import LiveSources
 from glitchygames.performance import AdaptiveClamping
 from glitchygames.recording import json_safe_value, post_input_event
@@ -2195,6 +2201,30 @@ class TestInitializeEventManagers:
         assert [(device.instance_id, device.controller) for device in engine.input_devices] == [
             (STAND_IN_PAD.instance_id, None)
         ]
+
+    @pytest.mark.usefixtures('event_blocking_restored')
+    @pytest.mark.parametrize('input_mode', list(InputMode))
+    def test_a_controller_manager_exactly_when_the_mode_dispatches_controller_events(
+        self, mocker, input_mode
+    ):
+        """The engine's rule (input_devices.dispatched_layer) decides the controller manager.
+
+        Some device dispatches controller-layer events in the mode: a manager, and SDL's
+        controller events allowed. None does: no manager, and the events blocked.
+        """
+        engine = _make_engine(mocker, '--input-mode', input_mode.value)
+        engine.scene_manager.engine_options = engine.options
+        install_stand_in_devices(descriptors=[STAND_IN_PAD])
+        controller_layer_dispatched = DeviceLayer.CONTROLLER in {
+            dispatched_layer(input_mode=input_mode, mapped=mapped) for mapped in (True, False)
+        }
+
+        engine._initialize_event_managers()
+
+        assert (engine.controller_manager is not None) is controller_layer_dispatched
+        assert [
+            pygame.event.get_blocked(event_type) for event_type in events.CONTROLLER_EVENTS
+        ] == [not controller_layer_dispatched] * len(events.CONTROLLER_EVENTS)
 
 
 class TestStartMethod:
