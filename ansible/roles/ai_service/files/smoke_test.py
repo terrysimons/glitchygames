@@ -18,7 +18,7 @@ import os
 import re
 import signal
 import struct
-import subprocess
+import subprocess  # ruff: ignore[suspicious-subprocess-import] - starts the server and its watcher; a standalone script on the machine, no repository helper to use
 import sys
 import tempfile
 import time

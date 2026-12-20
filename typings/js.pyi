@@ -6,4 +6,4 @@
 
 from typing import Any
 
-def __getattr__(name: str) -> Any: ...
+def __getattr__(name: str) -> Any: ...  # ruff: ignore[any-type] - a JavaScript value: Pyodide converts it on the way in, so Any is the accurate type

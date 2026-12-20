@@ -10,12 +10,14 @@ to the same files here.
 
 from __future__ import annotations
 
+import os
 import shutil
-import subprocess  # ruff: ignore[suspicious-subprocess-import] - runs the interpreter's own ruff, fixed arguments, no shell
 import sys
 from pathlib import Path
 
 import noxfile
+
+from glitchygames.process import OutputCapture, run_command
 
 REPOSITORY_ROOT = Path(__file__).resolve().parent.parent
 CHECKED_SUFFIXES = ('.py', '.pyi', '.ipynb')
@@ -29,14 +31,14 @@ def ruff_file_list(*, root: Path) -> set[str]:
         Their paths, in POSIX form.
 
     """
-    completed = subprocess.run(
-        [sys.executable, '-m', 'ruff', 'check', '--show-files', '--no-cache', '.'],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=120,
+    completed = run_command(
+        command=[sys.executable, '-m', 'ruff', 'check', '--show-files', '--no-cache', '.'],
+        environment=dict(os.environ),
+        timeout_seconds=120,
+        capture_output=OutputCapture.APART,
+        working_directory=root,
     )
+    assert completed.returncode == 0, completed.stderr
     return {
         Path(line).resolve().relative_to(root.resolve()).as_posix()
         for line in completed.stdout.splitlines()
@@ -65,14 +67,17 @@ def test_no_tracked_file_is_outside_ruffs_include():
     """The repository's own settings leave out no tracked .py, .pyi or pyproject.toml."""
     git = shutil.which('git')
     assert git is not None
-    completed = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed git call
-        [git, 'ls-files', '-z'],
-        cwd=REPOSITORY_ROOT,
-        capture_output=True,
-        text=True,
-        check=True,
-        timeout=60,
+    completed = run_command(
+        command=[git, 'ls-files', '-z'],
+        # Without the hook's GIT_DIR and the like, which would point git at another repository
+        environment={
+            name: value for name, value in os.environ.items() if not name.startswith('GIT_')
+        },
+        timeout_seconds=60,
+        capture_output=OutputCapture.APART,
+        working_directory=REPOSITORY_ROOT,
     )
+    assert completed.returncode == 0, completed.stderr
     tracked = completed.stdout.split('\0')
 
     assert (

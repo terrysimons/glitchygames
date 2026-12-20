@@ -134,6 +134,11 @@ dev = [
   # by the engine (plans/2026-12-12-performance-data-in-s3-3-store.md)
   "boto3>=1.44.23",
   "botocore>=1.44.23",
+  # Type information only: the type checkers read micropip's own types (it ships py.typed;
+  # MPL-2.0, no dependencies) for browser/'s micropip imports. Never imported by the engine or
+  # shipped in a wheel: in the browser Pyodide provides the real one. pyodide-py is not used:
+  # its JsProxy has no dynamic attributes, so typings/pyodide/ffi.pyi stays (see its header)
+  "micropip>=0.12.0",
 ]
 api = []
 # Building a new game project from a template (glitchygames.templates, scripts/create.py):
@@ -556,8 +561,9 @@ target-version = "py314"
 # A workspace member's tests directory is not a package (pytest imports its files by name; a
 # package named tests would shadow the engine's tests/), so it is a namespace on purpose
 namespace-packages = [
-  # Not packages: Ansible loads its plugins and copies each role file by path (an __init__.py
-  # would change how Ansible finds them)
+  # Not packages: standalone scripts and plugins. Ansible loads its plugins by path and copies each
+  # role file to the machines (the Pis) to run on its own, with no package around it; an
+  # __init__.py would change how Ansible finds them
   "ansible",
   # Not a package: the bundle copies each file to the page's top level, imported by its own name
   "browser",
@@ -868,7 +874,8 @@ root = [
   "src/apps/bitmappy/src",
 ]
 # typings: the hand-written stubs basedpyright reads through stubPath (Pyodide's js, pyodide_js
-# and pyodide.ffi for browser/, which exist only in the page)
+# and pyodide.ffi for browser/, which exist only in the page; micropip's types come from the
+# micropip package in the dev extra)
 extra-paths = ["scripts", "typings"]
 
 [tool.ty.src]
@@ -1012,6 +1019,8 @@ DEP002 = [
   "pre-commit",
   "basedpyright",
   "ty",
+  # Read only by the type checkers (its own types for browser/'s imports)
+  "micropip",
   "pyinstaller",
   "vulture",
   "hypothesis",

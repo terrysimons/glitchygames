@@ -38,7 +38,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import subprocess
+import subprocess  # ruff: ignore[suspicious-subprocess-import] - runs pw-dump and wpctl; a standalone script on the Pi, no repository helper to use
 import sys
 import time
 from collections.abc import Callable
@@ -197,7 +197,9 @@ def run_command(argv: list[str]) -> str:
         What it printed.
 
     """
-    return subprocess.run(argv, check=True, capture_output=True, text=True, timeout=30).stdout
+    return subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed PipeWire commands, no shell
+        argv, check=True, capture_output=True, text=True, timeout=30
+    ).stdout
 
 
 def read_objects(run: Runner) -> list[PipeWireObject]:
