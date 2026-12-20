@@ -229,7 +229,7 @@ class BraveAdventurerSceneBase(Scene):
 
     @staticmethod
     def _create_action_map(*, options: Mapping[str, Any]) -> ActionMap:
-        """Bind the controls: arrows, SPACE, ESC and Q by position; a gamepad's D-pad and A.
+        """Bind the controls: arrows, SPACE, P and Q by position; a gamepad's D-pad and A.
 
         Args:
             options: The engine's options: the map follows its input mode and axis deadzone
@@ -258,7 +258,8 @@ class BraveAdventurerSceneBase(Scene):
             controller_button=pygame.CONTROLLER_BUTTON_A,
         )
         actions.bind('jump', scancode=pygame.KSCAN_UP)
-        actions.bind('pause', scancode=pygame.KSCAN_ESCAPE)
+        # P, not Esc: the pause and game-over screens quit on Esc (CLAUDE.md, Browser)
+        actions.bind('pause', scancode=pygame.KSCAN_P)
         actions.bind('quit', scancode=pygame.KSCAN_Q)
         return actions
 

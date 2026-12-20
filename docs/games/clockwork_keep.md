@@ -53,7 +53,7 @@ on every keyboard layout. The names below are the US QWERTY keys at those positi
 | `jump` | Space or Up arrow | A | On the press, in the event handler |
 | `run` | Left Shift | X | Held: run speed, and a higher jump |
 | `interact` | W | Y | Pressed this frame, at the top of `dt_tick` (rides the elevator) |
-| `pause` | Esc | none | On the press: switches to the pause screen |
+| `pause` | P | none | On the press: switches to the pause screen |
 | `quit` | Q | none | On the press: `scene_manager.quit()` ends the run |
 
 No stick axis is bound (`test_joystick_axis_motion_moves_nothing`). On the pause screen Space
@@ -62,12 +62,14 @@ B or Back (on the press) quits; on the game-over and victory screens the same bu
 and quit. The engine's screens answer both gamepad event layers (controller and joystick).
 Losing window focus pauses the game too.
 
-!!! warning "Esc pauses a floor, but Esc on the pause screen quits"
+!!! warning "P pauses a floor; Esc on the pause screen quits"
     The pause, game-over and victory screens are the engine's, and on each of them Esc (or a
-    gamepad's B or Back) ends the run. Resume with Space, or Start or A.
+    gamepad's B or Back) ends the run. Resume with Space, or Start or A. So the game's own pause
+    is P, never Esc (the owner, 2026-12-19): Esc does nothing on a floor, and a player who
+    presses it twice is not paused, then quit.
 
 In the browser build, on-screen touch buttons send the same keys: left and right arrows, Use
-(W), Jump (Space), Run (Left Shift) and pause (Esc), as listed in `TOUCH_LAYOUTS` in
+(W), Jump (Space), Run (Left Shift) and pause (P), as listed in `TOUCH_LAYOUTS` in
 `scripts/build_browser_bundle.py`.
 
 ## Scenes and how they switch
@@ -100,7 +102,7 @@ flowchart TB
         pause["PauseScene<br/>frozen screenshot of the floor"]
         gameOver["GameOverScene<br/>final score, high scores"]
     end
-    floors -->|"Esc, or window focus lost<br/>next_scene = PauseScene"| pause
+    floors -->|"P, or window focus lost<br/>next_scene = PauseScene"| pause
     pause -->|"Space, Start or A released, or focus<br/>regained after 0.5 s"| floors
     floors -->|"last life lost<br/>FadeTransition, 1 s"| gameOver
     floors -->|"on the Clock Face's top platform<br/>FadeTransition, 1 s"| victory
@@ -249,7 +251,7 @@ classDiagram
     Sprite <|-- Elevator
     Sprite <|-- MovingGear
     Sprite <|-- CogCollectible
-    PauseScene <.. ClockworkKeepScene : next_scene on Esc or focus lost
+    PauseScene <.. ClockworkKeepScene : next_scene on P or focus lost
     GameOverScene <.. ClockworkKeepScene : after the last life
     ClockworkKeepVictoryScene <.. ClockworkKeepScene : on the top platform
     PhysicsBody <.. Tinker : physics
@@ -713,7 +715,7 @@ Clockwork Keep has both of the engine's golden checks:
   during the ride).
 - **Golden replay** (`src/games/clockwork-keep/tests/fixtures/replays/golden.jsonl.gz`, 532 frames): the
   same script's first 330 frames plus a controls tail (run right with Left Shift, jump with Space,
-  interact away from an elevator, pause and resume with Esc / Space, quit with Q), recorded
+  interact away from an elevator, pause and resume with P / Space, quit with Q), recorded
   through the real engine loop by `scripts/record_scripted_session.py --game clockwork_keep
   --frames 330`. The replay plugin replays it in a child process
   (`clockwork-keep --replay-trace ... --headless`) and fails unless it exits `SUCCESS`.

@@ -96,10 +96,12 @@ from glitchygames.host import GameHost, HostSources
 from glitchygames.input.device_listing import list_input_devices
 from glitchygames.input.devices import LiveDeviceRegistry, ReplayController
 from glitchygames.input.input_devices import (
+    DeviceLayer,
     InputDeviceChanges,
     InputDevices,
     InputMode,
     RecordedDevices,
+    dispatched_layers,
 )
 from glitchygames.input.state import current_input, reset_current_input, set_current_input
 from glitchygames.live_sources import LiveSources
@@ -2431,10 +2433,11 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         # with CONTROLLERDEVICEADDED/REMOVED on macOS (they are dropped at dispatch instead)
         input_mode = InputMode(self.options.get('input_mode', InputMode.AUTO))
 
-        if input_mode is InputMode.JOYSTICK:
+        # A controller manager only for a mode some device dispatches controller events in
+        if DeviceLayer.CONTROLLER not in dispatched_layers(input_mode=input_mode):
             self.controller_manager = None
             events.set_event_types_allowed(event_types=events.CONTROLLER_EVENTS, allowed=False)
-            LOG.info('Input mode: joystick (controller events blocked)')
+            LOG.info('Input mode: %s (controller events blocked)', input_mode)
         else:
             self.controller_manager = ControllerEventManager(game=self.scene_manager)
             LOG.info('Input mode: %s (SDL Game Controller API)', input_mode)
@@ -2629,6 +2632,11 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             message = 'A playback scope already holds the devices'
             raise RuntimeError(message)
         input_mode = recorded.input_mode
+        # Whether the scope needs a controller manager: as the engine makes its own
+        # (_open_input_device_managers), only for a mode that dispatches controller events
+        controller_layer_dispatched = DeviceLayer.CONTROLLER in dispatched_layers(
+            input_mode=input_mode
+        )
         live_controller_manager = self.controller_manager
         self._live_devices_behind_scope = LiveDevicesBehindScope(
             joysticks=self.joystick_manager.joysticks,
@@ -2639,7 +2647,7 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             midi_ports=self.midi_manager.ports,
             input_devices=self.input_devices,
             scope_made_the_controller_manager=(
-                live_controller_manager is None and input_mode is not InputMode.JOYSTICK
+                live_controller_manager is None and controller_layer_dispatched
             ),
         )
         adopted = recorded.scene_start_devices
@@ -2650,7 +2658,7 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
                 if isinstance(device, ReplayController):
                     adopted_controllers[descriptor.device_index] = device
         # The controller layer first, as the engine makes its managers (_initialize_event_managers)
-        if input_mode is InputMode.JOYSTICK:
+        if not controller_layer_dispatched:
             self.controller_manager = None
         elif live_controller_manager is not None:
             live_controller_manager.controllers = (
@@ -4262,8 +4270,8 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
 
         OLD is replayed by a child process (glitchygames/replay/tools/compare.py, rule 2),
         which a browser page cannot start, as a watched replay's restarts cannot
-        (``RESTARTS_AVAILABLE``). Live play and a watched replay alike; the child was never
-        started (it starts on the first presented frame).
+        (``replay.controls.restarts_available``). Live play and a watched replay alike; the child
+        was never started (it starts on the first presented frame).
         """
         if self.onion_skin is None:
             return

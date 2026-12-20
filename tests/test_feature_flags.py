@@ -1,20 +1,23 @@
 """Feature flags: declared once, a parent wins, read where used, local to the run.
 
-plans/2026-11-24-feature-flags-and-lucid-circuit-switch.md (Task 1). Parents, cycles and
-availability are tested with throwaway declarations (``declare_flags``), passed as ``flags``.
+plans/2026-11-24-feature-flags-and-lucid-circuit-switch.md (Task 1), and the kinds, effects and
+expiry of plans/2026-12-19-feature-flags.md (Tasks 1 and 4). Parents, cycles, availability, kinds
+and effects are tested with throwaway declarations (``declare_flags``), passed as ``flags``.
 """
 
 from __future__ import annotations
 
 import argparse
 import logging
+import sys
+from datetime import date, timedelta
 from types import MappingProxyType
 from typing import Any
 
 import pytest
 from pydantic import ValidationError
 
-from glitchygames import feature_flags
+from glitchygames import clock, feature_flags
 from glitchygames.browser_platform import BROWSER_PLATFORM
 from glitchygames.engine import ExitCode, GameEngine
 from glitchygames.engine_context import EngineContext, current_context
@@ -23,6 +26,9 @@ from glitchygames.feature_flags import (
     FEATURE_FLAGS,
     FeatureFlag,
     FeatureFlagDeclarationError,
+    FlagDeclarations,
+    FlagEffect,
+    FlagKind,
     FlagOptionError,
     FlagState,
     UndeclaredFeatureFlagError,
@@ -48,30 +54,69 @@ FONT_DOWNLOADS = 'font-downloads'
 BROWSER = BROWSER_PLATFORM
 ENGINE_ARGUMENTS = ('--headless', '--resolution', '320x240', '--log-level', 'warning')
 MISSING_PART = 'the part is missing here'
+REMOVAL = 'delete the declaration and its read'
+# The fields every declaration must give, as a kill switch reaching outside the run
+REQUIRED_FIELDS: dict[str, Any] = {
+    'kind': FlagKind.KILL_SWITCH,
+    'effect': FlagEffect.EXTERNAL,
+    'removal': REMOVAL,
+}
+CREATED = date(2026, 12, 19)
+EXPIRES = date(2027, 1, 15)
 
 
-def flag(
-    name: str,
-    *,
-    default: bool = True,
-    parent: str | None = None,
-    unavailable: str | None = None,
-    recorded: bool = False,
-) -> FeatureFlag:
-    """A throwaway declaration.
+def flag(name: str, *, unavailable: str | None = None, **fields: Any) -> FeatureFlag:
+    """A throwaway declaration: a kill switch reaching outside the run, on by default.
+
+    Args:
+        name: The flag's name.
+        unavailable: The reason it cannot be on, or None for available.
+        fields: Any other field of the declaration, over the defaults.
 
     Returns:
-        The flag, unavailable with ``unavailable`` as the reason when given.
+        The flag. A gameplay flag that is available is given ``available_everywhere`` itself,
+        as its rule asks.
 
     """
-    return FeatureFlag(
-        name=name,
-        summary=f'the {name} feature',
-        default=default,
-        parent=parent,
-        availability=lambda: unavailable,
-        recorded=recorded,
+    available = (
+        feature_flags.available_everywhere
+        if fields.get('effect') is FlagEffect.GAMEPLAY and unavailable is None
+        else lambda: unavailable
     )
+    declared: dict[str, Any] = {
+        'name': name,
+        'summary': f'the {name} feature',
+        'default': True,
+        'availability': available,
+        **REQUIRED_FIELDS,
+        **fields,
+    }
+    return FeatureFlag(**declared)
+
+
+def release(name: str, **fields: Any) -> FeatureFlag:
+    """A throwaway release flag, made and expiring on the plan's example dates.
+
+    Returns:
+        The flag.
+
+    """
+    dates: dict[str, Any] = {'created': CREATED, 'expires': EXPIRES}
+    return flag(name, kind=FlagKind.RELEASE, **{**dates, **fields})
+
+
+def gameplay(name: str, **fields: Any) -> FeatureFlag:
+    """A throwaway gameplay flag: a release flag, off in recordings made before it.
+
+    Returns:
+        The flag.
+
+    """
+    gameplay_fields: dict[str, Any] = {
+        'effect': FlagEffect.GAMEPLAY,
+        'value_when_unrecorded': False,
+    }
+    return release(name, **{**gameplay_fields, **fields})
 
 
 def parsed(*arguments, flags):
@@ -101,11 +146,36 @@ def state(name, *arguments, flags):
 # --- What is declared ---
 
 
-def test_lucid_circuit_is_declared_on_by_default_and_local_to_the_run():
-    """The one flag today, as the owner decided it."""
+def test_lucid_circuit_is_declared_on_by_default_with_no_parent():
+    """As the owner decided it."""
     declared = FEATURE_FLAGS[LUCID_CIRCUIT]
 
-    assert (declared.default, declared.parent, declared.recorded) == (True, None, False)
+    assert (declared.default, declared.parent) == (True, None)
+
+
+@pytest.mark.parametrize('name', [LUCID_CIRCUIT, FONT_DOWNLOADS])
+def test_todays_flags_are_permanent_switches_for_features_reaching_outside_the_run(name):
+    """Both are kill switches with an external effect: no dates, no unrecorded value."""
+    declared = FEATURE_FLAGS[name]
+
+    assert (declared.kind, declared.effect) == (FlagKind.KILL_SWITCH, FlagEffect.EXTERNAL)
+    assert (declared.created, declared.expires, declared.value_when_unrecorded) == (
+        None,
+        None,
+        None,
+    )
+    assert declared.removal.strip()
+
+
+def test_no_gameplay_flag_is_declared_before_replays_serve_them_back():
+    """Rule 4: a gameplay flag is recorded and served back, which is not built yet.
+
+    Task 2 of plans/2026-12-19-feature-flags.md builds it and removes this test: until then a
+    gameplay flag would replay with the replay's own value and diverge.
+    """
+    assert [
+        name for name, declared in FEATURE_FLAGS.items() if declared.effect is FlagEffect.GAMEPLAY
+    ] == []
 
 
 def test_the_declared_flags_are_read_only():
@@ -118,7 +188,7 @@ def test_lucid_circuit_is_unavailable_in_the_browser_whatever_was_asked(monkeypa
     """The check runs at each read: the platform is never kept from import time."""
     assert state(LUCID_CIRCUIT, flags=FEATURE_FLAGS) == FlagState(on=True)
 
-    monkeypatch.setattr(feature_flags.sys, 'platform', BROWSER)
+    monkeypatch.setattr(sys, 'platform', BROWSER)
 
     for arguments in ((), ('--lucid-circuit',), ('--no-lucid-circuit',)):
         answer = state(LUCID_CIRCUIT, *arguments, flags=FEATURE_FLAGS)
@@ -146,7 +216,57 @@ def test_lucid_circuit_is_unavailable_in_the_browser_whatever_was_asked(monkeypa
             'is its own parent: b -> a -> b',
         ),
         ((flag('twice'), flag('twice', default=False)), "'twice' is declared twice"),
-        ((flag('kept', recorded=True),), "'kept' is declared recorded"),
+        ((flag('kept', removal=' '),), "'kept' says nothing of what removing it takes"),
+        ((flag('kept', summary=''),), "'kept' has no summary for its option's help"),
+        ((flag('kept', summary=' \n'),), "'kept' has no summary for its option's help"),
+        # A kill switch is permanent
+        (
+            (flag('kept', expires=EXPIRES),),
+            "'kept' is a kill switch, which is permanent: it has no expires",
+        ),
+        (
+            (flag('kept', created=CREATED, expires=EXPIRES),),
+            "'kept' is a kill switch, which is permanent: it has no created or expires",
+        ),
+        ((flag('kept', created=CREATED),), 'it has no created'),
+        # A release flag says when it was made and when it must be gone
+        ((release('new', expires=None),), "'new' is a release flag without expires"),
+        ((release('new', created=None),), "'new' is a release flag without created"),
+        (
+            (release('new', created=None, expires=None),),
+            "'new' is a release flag without created or expires",
+        ),
+        (
+            (release('new', created=EXPIRES, expires=CREATED),),
+            "'new' expires (2026-12-19) before it was created (2027-01-15)",
+        ),
+        # A gameplay flag
+        (
+            (release('rule', effect=FlagEffect.GAMEPLAY),),
+            "'rule' changes gameplay without a value_when_unrecorded",
+        ),
+        (
+            (gameplay('rule', unavailable=MISSING_PART),),
+            "'rule' changes gameplay, so it must be available everywhere",
+        ),
+        *(
+            (
+                (gameplay('rule', parent='parent'), flag('parent', effect=effect)),
+                f"'rule' changes gameplay, but its parent 'parent' is {effect}",
+            )
+            for effect in (FlagEffect.EXTERNAL, FlagEffect.PRESENTATION)
+        ),
+        *(
+            (
+                (flag('look', effect=effect, value_when_unrecorded=value),),
+                (
+                    f"'look' has a value_when_unrecorded, which only a gameplay flag has: its "
+                    f'effect is {effect}'
+                ),
+            )
+            for effect in (FlagEffect.EXTERNAL, FlagEffect.PRESENTATION)
+            for value in (True, False)
+        ),
         *(
             ((flag(name),), 'is not kebab case')
             for name in ('', 'Lucid', 'lucid_circuit', '-lucid', 'lucid-', 'a--b', '1st', 'a b')
@@ -163,6 +283,56 @@ def test_a_wrong_declaration_is_refused(declarations, said):
     assert said in str(refusal.value)
 
 
+@pytest.mark.parametrize(
+    'declarations',
+    [
+        (release('new', created=CREATED, expires=CREATED),),
+        (release('new', effect=FlagEffect.PRESENTATION),),
+        (gameplay('rule'), gameplay('child', parent='rule', value_when_unrecorded=True)),
+        # A flag of another effect may sit under a gameplay one: it is only off with it
+        (gameplay('rule'), flag('look', parent='rule', effect=FlagEffect.PRESENTATION)),
+    ],
+)
+def test_a_right_declaration_of_each_kind_and_effect_is_accepted(declarations):
+    """A release flag may expire the day it is made; a gameplay child of a gameplay parent."""
+    assert list(declare_flags(*declarations)) == [declared.name for declared in declarations]
+
+
+@pytest.mark.parametrize(
+    ('field', 'value'),
+    [
+        ('kind', 'ops'),
+        ('kind', 'release'),
+        ('effect', 'delivery'),
+        ('effect', 'gameplay'),
+        ('created', '2026-12-19'),
+        ('expires', 20270115),
+    ],
+)
+def test_a_kind_effect_or_date_is_its_own_type(field, value):
+    """Strict: a plain string is no kind or effect, and text or a number no date."""
+    declared = {'name': 'a', 'summary': 'a', 'default': True, **REQUIRED_FIELDS}
+
+    with pytest.raises(ValidationError, match=field):
+        FeatureFlag.model_validate({**declared, field: value})
+
+
+@pytest.mark.parametrize('missing', ['kind', 'effect', 'removal'])
+def test_kind_effect_and_removal_are_required(missing):
+    """Every declaration says how long it lives, what it changes and what removing it takes."""
+    declared = {'name': 'a', 'summary': 'a', 'default': True, **REQUIRED_FIELDS}
+    del declared[missing]
+
+    with pytest.raises(ValidationError, match=missing):
+        FeatureFlag.model_validate(declared)
+
+
+def test_the_kind_and_effect_names_are_the_plans():
+    """Full words: release and kill-switch; external, presentation and gameplay."""
+    assert [kind.value for kind in FlagKind] == ['release', 'kill-switch']
+    assert [effect.value for effect in FlagEffect] == ['external', 'presentation', 'gameplay']
+
+
 def test_a_grandchild_and_names_with_digits_and_hyphens_are_accepted():
     """Parents may be declared after their children."""
     flags = declare_flags(flag('c', parent='b'), flag('b', parent='a2-x'), flag('a2-x'))
@@ -170,14 +340,16 @@ def test_a_grandchild_and_names_with_digits_and_hyphens_are_accepted():
     assert list(flags) == ['c', 'b', 'a2-x']
 
 
-def test_an_unknown_field_is_refused():
-    """A misspelled field is an error, never ignored."""
-    with pytest.raises(ValidationError):
+@pytest.mark.parametrize(('field', 'value'), [('prent', 'b'), ('recorded', True)])
+def test_an_unknown_field_is_refused(field, value):
+    """A misspelled field is an error, never ignored; ``recorded`` is gone (effect replaced it)."""
+    with pytest.raises(ValidationError, match=field):
         FeatureFlag.model_validate({
             'name': 'a',
             'summary': 'a',
             'default': True,
-            'prent': 'b',
+            **REQUIRED_FIELDS,
+            field: value,
         })
 
 
@@ -266,7 +438,7 @@ def test_a_child_of_an_unavailable_parent_is_off():
 
 def test_a_flag_is_available_everywhere_unless_its_declaration_says_otherwise():
     """A declaration without an availability is never unavailable."""
-    flags = declare_flags(FeatureFlag(name='a', summary='a', default=True))
+    flags = declare_flags(FeatureFlag(name='a', summary='a', default=True, **REQUIRED_FIELDS))
 
     assert state('a', flags=flags) == FlagState(on=True)
 
@@ -275,7 +447,13 @@ def test_availability_is_asked_at_each_read():
     """A flag that stops being available is off at the next read."""
     answers = [None, MISSING_PART]
     flags = declare_flags(
-        FeatureFlag(name='a', summary='a', default=True, availability=lambda: answers.pop(0))
+        FeatureFlag(
+            name='a',
+            summary='a',
+            default=True,
+            availability=lambda: answers.pop(0),
+            **REQUIRED_FIELDS,
+        )
     )
 
     with EngineContext(name='flags').active():
@@ -307,11 +485,12 @@ def test_a_states_on_is_a_bool_and_nothing_read_as_one(on):
 
 
 @pytest.mark.parametrize(
-    ('field', 'value'), [('default', 1), ('default', 'off'), ('recorded', 0), ('name', b'a')]
+    ('field', 'value'),
+    [('default', 1), ('default', 'off'), ('value_when_unrecorded', 0), ('name', b'a')],
 )
 def test_a_declarations_values_are_their_own_types(field, value):
     """Strict: a value of another type is refused, never converted."""
-    declared: dict[str, Any] = {'name': 'a', 'summary': 'a', 'default': True}
+    declared: dict[str, Any] = {'name': 'a', 'summary': 'a', 'default': True, **REQUIRED_FIELDS}
 
     with pytest.raises(ValidationError, match=field):
         FeatureFlag.model_validate({**declared, field: value})
@@ -502,6 +681,7 @@ def test_a_summary_with_a_percent_sign_prints_as_written():
             summary='50% of the frames',
             default=False,
             parent='b',
+            **REQUIRED_FIELDS,
         ),
         flag('b'),
     )
@@ -667,12 +847,15 @@ def test_a_flag_stays_as_asked_after_the_run(quick_game):
 @pytest.mark.parametrize(
     ('arguments', 'line'),
     [
-        ((), 'lucid-circuit = on'),
-        (('--no-lucid-circuit',), 'lucid-circuit = off: turned off by --no-lucid-circuit'),
+        ((), 'lucid-circuit (kill-switch, external) = on'),
+        (
+            ('--no-lucid-circuit',),
+            'lucid-circuit (kill-switch, external) = off: turned off by --no-lucid-circuit',
+        ),
     ],
 )
 def test_a_start_logs_each_flag_once_with_the_options_block(quick_game, caplog, arguments, line):
-    """One record: the options, then each state and why."""
+    """One record: the options, then each state with its kind and effect, and why."""
     with command_line([*ENGINE_ARGUMENTS, *arguments]):
         engine = GoldenTraceEngine(game=quick_game)
     # What its build said (ai_link's INFO line) shows at whatever level the process was left
@@ -685,7 +868,7 @@ def test_a_start_logs_each_flag_once_with_the_options_block(quick_game, caplog, 
     lines = [text.strip() for text in record.getMessage().splitlines()]
     assert record.levelno == logging.CRITICAL
     assert lines[0] == 'Options for Quick Game (secrets redacted):'
-    assert lines[-3:] == ['Feature flags:', 'font-downloads = on', line]
+    assert lines[-3:] == ['Feature flags:', 'font-downloads (kill-switch, external) = on', line]
     (option_line,) = [text for text in lines if text.startswith('lucid_circuit ')]
     assert option_line.endswith(f'= {not arguments}')
 
@@ -704,19 +887,73 @@ def test_a_start_logs_its_own_engines_flags_not_a_later_ones(quick_game, caplog)
 
     (block,) = [text for text in caplog.messages if text.startswith('Options for')]
     assert block.splitlines()[-1].strip() == (
-        'lucid-circuit = off: turned off by --no-lucid-circuit'
+        'lucid-circuit (kill-switch, external) = off: turned off by --no-lucid-circuit'
     )
 
 
-def test_the_state_lines_are_sorted_and_say_why():
-    """On, off as asked and unavailable each read differently."""
-    flags = declare_flags(flag('b', default=False), flag('a'), flag('c', unavailable=MISSING_PART))
+def test_the_state_lines_are_sorted_and_say_kind_effect_and_why():
+    """On, off as asked and unavailable each read differently, each with its kind and effect."""
+    flags = declare_flags(
+        release('b', default=False, effect=FlagEffect.PRESENTATION),
+        flag('a'),
+        flag('c', unavailable=MISSING_PART),
+        gameplay('d'),
+    )
 
     assert flag_state_lines(flags=flags) == [
-        'a = on',
-        'b = off: off by default; --b turns it on',
-        f'c = off: {MISSING_PART}',
+        'a (kill-switch, external) = on',
+        'b (release, presentation) = off: off by default; --b turns it on',
+        f'c (kill-switch, external) = off: {MISSING_PART}',
+        'd (release, gameplay) = on',
     ]
+
+
+# --- Expiry (guard 1 of plans/2026-12-19-feature-flags.md) ---
+
+
+def expired_release_flags(*, flags: FlagDeclarations, today: date) -> list[str]:
+    """Return each release flag still declared after the day it expires.
+
+    Returns:
+        ``NAME expired on DAY`` for each, by name.
+
+    """
+    return [
+        f'{name} expired on {declared.expires}'
+        for name, declared in sorted(flags.items())
+        if declared.kind is FlagKind.RELEASE
+        and declared.expires is not None
+        and today > declared.expires
+    ]
+
+
+def test_no_release_flag_is_declared_after_it_expires():
+    """The suite fails once the UTC date is past a release flag's expires (decision 6): remove it.
+
+    Today is read as every date is (``clock.wall_clock_time``), which is UTC: ``expires`` is
+    compared with the UTC date, the same on every machine and in CI, so the suite turns red when
+    the UTC day after it begins (16:00 the same day in California). Extending ``expires`` is the
+    other way out, as a reviewed change.
+    """
+    today = clock.wall_clock_time().date()
+
+    assert expired_release_flags(flags=FEATURE_FLAGS, today=today) == []
+
+
+@pytest.mark.parametrize(
+    ('today', 'expired'),
+    [
+        (EXPIRES - timedelta(days=1), []),
+        # Still declared on its last day
+        (EXPIRES, []),
+        (EXPIRES + timedelta(days=1), ['old expired on 2027-01-15']),
+    ],
+)
+def test_a_planted_release_flag_fails_the_day_after_it_expires(today, expired):
+    """The check reports a release flag from the day after it expires, and no kill switch."""
+    flags = declare_flags(release('old'), flag('switch'))
+
+    assert expired_release_flags(flags=flags, today=today) == expired
 
 
 def test_no_flag_is_asked_in_a_context_left_alone():

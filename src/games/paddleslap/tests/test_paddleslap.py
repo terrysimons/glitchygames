@@ -55,10 +55,9 @@ from paddleslap import log as paddleslap_log
 from tests.input.stand_in_devices import STAND_IN_PAD
 from tests.running_game_support import (
     RunningGame,
-    controller_button,
-    joystick_button,
     key_event,
     pad_button,
+    pad_button_handlers,
     running_game,
 )
 from tests.world.frame_harness import running_scene
@@ -658,7 +657,7 @@ class TestPaddleslapGameOverDemo:
                 key_event(event_type=pygame.KEYDOWN, key=pygame.K_LSHIFT),
             ),
             (
-                'on_joy_button_down_event',
+                pad_button_handlers(input_mode=InputMode.JOYSTICK, pad=PLAYER_ONE_PAD)[0],
                 InputMode.JOYSTICK,
                 pad_button(
                     input_mode=InputMode.JOYSTICK,
@@ -668,7 +667,7 @@ class TestPaddleslapGameOverDemo:
                 ),
             ),
             (
-                'on_controller_button_down_event',
+                pad_button_handlers(input_mode=InputMode.CONTROLLER, pad=PLAYER_ONE_PAD)[0],
                 InputMode.CONTROLLER,
                 pad_button(
                     input_mode=InputMode.CONTROLLER,
@@ -1192,8 +1191,9 @@ class TestPaddleslapGamepads:
     def test_controller_dpad_and_stick_move_the_paddles(self):
         with _running_paddleslap(input_mode=InputMode.CONTROLLER) as (game, playing):
             game.run_frame(
-                controller_button(
-                    instance_id=PLAYER_ONE_PAD.instance_id,
+                pad_button(
+                    input_mode=InputMode.CONTROLLER,
+                    pad=PLAYER_ONE_PAD,
                     button=pygame.CONTROLLER_BUTTON_DPAD_UP,
                     pressed=True,
                 ),
@@ -1208,8 +1208,9 @@ class TestPaddleslapGamepads:
             assert playing.p2_actions.is_held('up')
 
             game.run_frame(
-                controller_button(
-                    instance_id=PLAYER_ONE_PAD.instance_id,
+                pad_button(
+                    input_mode=InputMode.CONTROLLER,
+                    pad=PLAYER_ONE_PAD,
                     button=pygame.CONTROLLER_BUTTON_DPAD_UP,
                     pressed=False,
                 )
@@ -1220,8 +1221,9 @@ class TestPaddleslapGamepads:
     def test_joystick_buttons_and_stick_move_the_paddles(self):
         with _running_paddleslap(input_mode=InputMode.JOYSTICK) as (game, playing):
             game.run_frame(
-                joystick_button(
-                    instance_id=PLAYER_ONE_PAD.instance_id,
+                pad_button(
+                    input_mode=InputMode.JOYSTICK,
+                    pad=PLAYER_ONE_PAD,
                     button=pygame.CONTROLLER_BUTTON_DPAD_UP,
                     pressed=True,
                 ),
@@ -1237,8 +1239,9 @@ class TestPaddleslapGamepads:
             assert playing.p2_actions.is_held('up')
 
             game.run_frame(
-                joystick_button(
-                    instance_id=PLAYER_ONE_PAD.instance_id,
+                pad_button(
+                    input_mode=InputMode.JOYSTICK,
+                    pad=PLAYER_ONE_PAD,
                     button=pygame.CONTROLLER_BUTTON_DPAD_UP,
                     pressed=False,
                 )

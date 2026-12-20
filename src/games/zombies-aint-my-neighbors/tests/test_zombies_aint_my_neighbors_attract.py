@@ -23,7 +23,7 @@ from glitchygames.audio.voices import reserve_channels
 from glitchygames.inner_game import InnerGame, InnerGameState
 from glitchygames.recording import post_input_event
 from tests.input.stand_in_devices import STAND_IN_PAD
-from tests.running_game_support import controller_button, joystick_button, key_event
+from tests.running_game_support import key_event
 from zombies_aint_my_neighbors import attract
 from zombies_aint_my_neighbors.attract import (
     DEMO_SIZE,
@@ -203,7 +203,7 @@ def test_a_press_after_the_hand_over_builds_no_second_title(running_attract, moc
     """
     game, scene = running_attract
     titles_built = mocker.spy(TitleScene, '__init__')
-    second_press = mocker.spy(scene, 'on_controller_button_down_event')
+    second_press = mocker.spy(scene, support.screen_pad_handlers(pad=STAND_IN_PAD)[0])
 
     game.run_frame(PRESSES['space'], PRESSES['pad-a'])
 
@@ -305,12 +305,8 @@ PRESSES = {
     'space': key_event(event_type=pygame.KEYDOWN, key=pygame.K_SPACE),
     'p': key_event(event_type=pygame.KEYDOWN, key=pygame.K_p),
     'escape': key_event(event_type=pygame.KEYDOWN, key=pygame.K_ESCAPE),
-    'pad-a': controller_button(
-        instance_id=STAND_IN_PAD.instance_id, button=pygame.CONTROLLER_BUTTON_A, pressed=True
-    ),
-    'joystick-button': joystick_button(
-        instance_id=support.JOYSTICK_PAD.instance_id, button=3, pressed=True
-    ),
+    'pad-a': support.screen_pad_button(pad=STAND_IN_PAD, button=pygame.CONTROLLER_BUTTON_A),
+    'joystick-button': support.screen_pad_button(pad=support.JOYSTICK_PAD, button=3),
 }
 
 
@@ -353,13 +349,13 @@ def test_any_key_or_pad_button_returns_to_the_title(running_attract, press, afte
 # attract scene's handler that hears it. The releases come alone: nothing was pressed
 NOT_PRESSES = {
     'on_key_up_event': (key_event(event_type=pygame.KEYUP, key=pygame.K_SPACE),),
-    'on_controller_button_up_event': (
-        controller_button(
-            instance_id=STAND_IN_PAD.instance_id, button=pygame.CONTROLLER_BUTTON_A, pressed=False
+    support.screen_pad_handlers(pad=STAND_IN_PAD)[1]: (
+        support.screen_pad_button(
+            pad=STAND_IN_PAD, button=pygame.CONTROLLER_BUTTON_A, pressed=False
         ),
     ),
-    'on_joy_button_up_event': (
-        joystick_button(instance_id=support.JOYSTICK_PAD.instance_id, button=3, pressed=False),
+    support.screen_pad_handlers(pad=support.JOYSTICK_PAD)[1]: (
+        support.screen_pad_button(pad=support.JOYSTICK_PAD, button=3, pressed=False),
     ),
     'on_joy_axis_motion_event': (
         pygame.event.Event(

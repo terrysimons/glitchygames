@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING
 import pygame
 import pytest
 
+from tests.input.stand_in_devices import STAND_IN_PAD
 from zombies_aint_my_neighbors import music
 from zombies_aint_my_neighbors.game_over import (
     GAME_OVER_SECONDS,
@@ -160,7 +161,7 @@ def test_setting_up_again_after_a_pause_keeps_one_set_of_pictures():
 def test_an_unjoined_pads_start_does_nothing(mocker):
     """Only a joined player's start leaves early."""
     with running_game_over() as (game, scene):
-        pressed = mocker.spy(scene, 'on_controller_button_down_event')
+        pressed = mocker.spy(scene, support.screen_pad_handlers(pad=STAND_IN_PAD)[0])
 
         game.run_frame(support.pad_start())
 

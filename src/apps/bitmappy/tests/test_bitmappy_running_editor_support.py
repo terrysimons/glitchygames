@@ -20,6 +20,7 @@ from src.apps.bitmappy.tests.running_editor_support import (
 )
 
 from glitchygames.input.input_devices import InputMode
+from glitchygames.scenes import Scene
 from tests.input.stand_in_devices import STAND_IN_PAD, STAND_IN_STICK
 from tests.running_game_support import (
     ExpectedDiscards,
@@ -27,6 +28,7 @@ from tests.running_game_support import (
     joystick_button,
     pad_button,
     pad_button_handlers,
+    running_game,
     undelivered_events,
 )
 
@@ -408,6 +410,48 @@ class TestPadButtonHandlers:
     ):
         """A press handler and a release handler of the same layer as the posted event."""
         assert pad_button_handlers(input_mode=input_mode, pad=pad) == expected_handlers
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('input_mode', 'pad'),
+        [
+            (InputMode.AUTO, STAND_IN_PAD),
+            (InputMode.AUTO, STAND_IN_STICK),
+            (InputMode.CONTROLLER, STAND_IN_PAD),
+            (InputMode.JOYSTICK, STAND_IN_PAD),
+            (InputMode.JOYSTICK, STAND_IN_STICK),
+        ],
+    )
+    def test_the_engine_calls_the_named_handlers_for_the_event_pad_button_builds(
+        self, mocker, input_mode, pad
+    ):
+        """For every mode and pad, the engine's dispatch calls exactly the handlers named.
+
+        The pad's press and release go in as ``pad_button`` builds them; the scene's four
+        button handlers are spied on, so a name that belongs to the other layer fails here
+        (a mode that hides the pad is refused by ``pad_button``: see the test above).
+        """
+        with running_game(scene_class=Scene, input_mode=input_mode, stand_in_devices=(pad,)) as (
+            game,
+            scene,
+        ):
+            named = pad_button_handlers(input_mode=input_mode, pad=pad)
+            every_handler = (
+                'on_controller_button_down_event',
+                'on_controller_button_up_event',
+                'on_joy_button_down_event',
+                'on_joy_button_up_event',
+            )
+            spies = {name: mocker.spy(scene, name) for name in every_handler}
+
+            for is_pressed in (True, False):
+                game.run_frame(
+                    pad_button(input_mode=input_mode, pad=pad, button=0, pressed=is_pressed)
+                )
+
+            assert {name: spy.call_count for name, spy in spies.items()} == {
+                name: int(name in named) for name in every_handler
+            }
 
     @pytest.mark.draws_frames
     @pytest.mark.parametrize(

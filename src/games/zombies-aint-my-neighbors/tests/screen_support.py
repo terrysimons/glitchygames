@@ -29,8 +29,8 @@ from glitchygames.replay.tools.golden_traces import (
 from tests.input.stand_in_devices import STAND_IN_PAD, STAND_IN_STICK, install_stand_in_devices
 from tests.running_game_support import (
     RunningGame,
-    controller_button,
-    joystick_button,
+    pad_button,
+    pad_button_handlers,
 )
 from tests.running_game_support import key_event as posted_key_event
 from tests.running_game_support import (
@@ -42,6 +42,7 @@ from zombies_aint_my_neighbors.roster import DeviceIdentity, DeviceKind
 if TYPE_CHECKING:
     from collections.abc import Generator
 
+    from glitchygames.input.devices import DeviceDescriptor
     from glitchygames.scenes import Scene
     from zombies_aint_my_neighbors.roster import JoinRoster
 
@@ -172,6 +173,31 @@ def hand_over_to[SceneT: Scene](game: RunningGame, scene: SceneT) -> SceneT:
     return scene
 
 
+def screen_pad_button(
+    *, pad: DeviceDescriptor, button: int, pressed: bool = True
+) -> pygame.event.Event:
+    """Return a screen pad's button pressed (or released), on the layer the engine dispatches.
+
+    The screens run in the game's default input mode (auto), so the mapped pad's button arrives on
+    the controller layer and the unmapped pad's on the joystick layer (``pad_button``).
+
+    Returns:
+        The event.
+
+    """
+    return pad_button(input_mode=InputMode.AUTO, button=button, pressed=pressed, pad=pad)
+
+
+def screen_pad_handlers(*, pad: DeviceDescriptor) -> tuple[str, str]:
+    """Name the screen's press and release handlers for the layer a screen pad's buttons arrive on.
+
+    Returns:
+        The press handler's name, then the release handler's (``pad_button_handlers``).
+
+    """
+    return pad_button_handlers(input_mode=InputMode.AUTO, pad=pad)
+
+
 def pad_start(*, pressed: bool = True) -> pygame.event.Event:
     """Return START pressed (or released) on the mapped pad (the controller layer).
 
@@ -179,10 +205,8 @@ def pad_start(*, pressed: bool = True) -> pygame.event.Event:
         The event.
 
     """
-    return controller_button(
-        instance_id=STAND_IN_PAD.instance_id,
-        button=pygame.CONTROLLER_BUTTON_START,
-        pressed=pressed,
+    return screen_pad_button(
+        pad=STAND_IN_PAD, button=pygame.CONTROLLER_BUTTON_START, pressed=pressed
     )
 
 
@@ -193,10 +217,8 @@ def joystick_start(*, pressed: bool = True) -> pygame.event.Event:
         The event.
 
     """
-    return joystick_button(
-        instance_id=JOYSTICK_PAD.instance_id,
-        button=pygame.CONTROLLER_BUTTON_START,
-        pressed=pressed,
+    return screen_pad_button(
+        pad=JOYSTICK_PAD, button=pygame.CONTROLLER_BUTTON_START, pressed=pressed
     )
 
 

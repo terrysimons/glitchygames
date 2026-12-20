@@ -11,6 +11,7 @@ import pytest
 from src.apps.bitmappy.tests.film_strip_support import make_real_animated_sprite
 from src.apps.bitmappy.tests.real_editor_support import open_sprite
 from src.apps.bitmappy.tests.running_editor_support import (
+    PAD_EDITOR_INPUT_MODE,
     UndoingEditor,
     running_editor_manager,
     running_editor_with_devices,
@@ -30,7 +31,7 @@ from glitchygames.display_mode import set_display_mode
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 from glitchygames.ui.checkerboard import CHECKERBOARD_DARK, CHECKERBOARD_LIGHT
 from tests.input.stand_in_devices import STAND_IN_PAD
-from tests.running_game_support import controller_button
+from tests.running_game_support import pad_button
 
 # A stand-in controller's instance id (the manager is told about it; no real device)
 INDICATOR_INSTANCE = 12
@@ -1613,7 +1614,12 @@ class TestOnControllerButtonUpEvent:
         button_up = mocker.spy(pad_editor.scene.controller_handler, 'on_controller_button_up_event')
 
         pad_editor.run_frame(
-            controller_button(instance_id=PAD, button=pygame.CONTROLLER_BUTTON_A, pressed=False)
+            pad_button(
+                input_mode=PAD_EDITOR_INPUT_MODE,
+                pad=STAND_IN_PAD,
+                button=pygame.CONTROLLER_BUTTON_A,
+                pressed=False,
+            )
         )
 
         button_up.assert_called_once()
@@ -1626,8 +1632,11 @@ class TestOnControllerButtonUpEvent:
         button_up = mocker.spy(strategy, 'handle_button_up')
 
         pad_editor.run_frame(
-            controller_button(
-                instance_id=PAD, button=pygame.CONTROLLER_BUTTON_DPAD_LEFT, pressed=False
+            pad_button(
+                input_mode=PAD_EDITOR_INPUT_MODE,
+                pad=STAND_IN_PAD,
+                button=pygame.CONTROLLER_BUTTON_DPAD_LEFT,
+                pressed=False,
             )
         )
 
@@ -1644,7 +1653,12 @@ class TestOnControllerButtonUpEvent:
         button_up = mocker.spy(strategy, 'handle_button_up')
 
         pad_editor.run_frame(
-            controller_button(instance_id=PAD, button=pygame.CONTROLLER_BUTTON_A, pressed=False)
+            pad_button(
+                input_mode=PAD_EDITOR_INPUT_MODE,
+                pad=STAND_IN_PAD,
+                button=pygame.CONTROLLER_BUTTON_A,
+                pressed=False,
+            )
         )
 
         button_up.assert_called_once_with(0, pygame.CONTROLLER_BUTTON_A)
@@ -1659,7 +1673,12 @@ class TestOnControllerButtonUpEvent:
         button_up = mocker.spy(scene.controller_handler, 'on_controller_button_up_event')
 
         pad_editor.run_frame(
-            controller_button(instance_id=PAD, button=pygame.CONTROLLER_BUTTON_A, pressed=False)
+            pad_button(
+                input_mode=PAD_EDITOR_INPUT_MODE,
+                pad=STAND_IN_PAD,
+                button=pygame.CONTROLLER_BUTTON_A,
+                pressed=False,
+            )
         )
 
         button_up.assert_called_once()

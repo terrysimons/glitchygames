@@ -12,12 +12,14 @@ from scripts.build_browser_bundle import TOUCH_LAYOUTS, TouchLayout
 from tests.touch_controls import (
     SCANCODE_BY_CODE,
     assert_every_button_presses_a_key_its_scenes_read,
+    assert_the_pause_button_presses_the_games_pause,
     bound_scancodes,
     layout_buttons,
+    scancodes_bound_to,
 )
 from zombies_aint_my_neighbors.controls import FIRE_SCANCODES, POLLED_SCANCODES
 from zombies_aint_my_neighbors.neighborhood import NeighborhoodScene
-from zombies_aint_my_neighbors.roster_scene import RosterScene
+from zombies_aint_my_neighbors.roster_scene import PAUSE_ACTION, RosterScene
 
 LAYOUT = TOUCH_LAYOUTS['zombies-aint-my-neighbors']
 
@@ -60,3 +62,16 @@ def test_a_switch_button_presses_the_key_the_neighborhood_binds_to_switch():
 
     assert len(switch) == 1
     assert SCANCODE_BY_CODE[switch[0].code] in bound
+
+
+def test_the_pause_button_presses_every_screens_pause():
+    """The Pause button pauses the title, the card and the neighborhood: their pause key."""
+    assert_the_pause_button_presses_the_games_pause(
+        layout=LAYOUT,
+        pause_scancodes=[
+            scancodes_bound_to(RosterScene._create_action_map(options={}), action=PAUSE_ACTION),
+            scancodes_bound_to(
+                NeighborhoodScene._create_action_map(options={}), action=PAUSE_ACTION
+            ),
+        ],
+    )
