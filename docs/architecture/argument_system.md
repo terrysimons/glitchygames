@@ -25,11 +25,11 @@ sequenceDiagram
 
     INIT->>PARSER: ArgumentParser("Bitmappy version 1.0")
     INIT->>ENGINE: GameEngine.args(parser)
-    Note over ENGINE: Layer 1<br/>Graphics Options (19)<br/>Diagnostics Options (62, 3 hidden)<br/>Feature Flags (2)
+    Note over ENGINE: Layer 1<br/>Graphics Options (19)<br/>Diagnostics Options (70, 4 hidden)<br/>Feature Flags (2)
     loop for each of the 12
         ENGINE->>MANAGERS: manager.args(parser)
     end
-    Note over MANAGERS: Layer 2, in this order<br/>App, Audio, Controller (2), Drop,<br/>Font (7), Game (4), Joystick, Keyboard,<br/>Midi (2), Mouse, Touch, Window<br/>(the 8 without a count add empty groups)
+    Note over MANAGERS: Layer 2, in this order<br/>App, Sound Mixer, Controller (2), Drop,<br/>Font (7), Game (5), Joystick, Keyboard,<br/>Midi (2), Mouse, Touch, Window<br/>(the 8 without a count add empty groups)
     INIT->>PARSER: add_argument_group("Bitmappy v1.0 Options")
     INIT->>GAME: BitmapEditorScene.args(group)
     Note over GAME: Layer 3<br/>-v, -s
@@ -58,8 +58,8 @@ flowchart TB
     L1 --> L2 --> L3
 ```
 
-In `--help` (Bitmappy's or Paddle Slap's) the groups hold 19 Graphics, 59 Diagnostics (3 more
-hidden), 2 Feature Flags, 2 Controller, 7 Font, 4 Game and 2 Midi options, then the game's own; the
+In `--help` (Bitmappy's or Paddle Slap's) the groups hold 19 Graphics, 66 Diagnostics (4 more
+hidden), 2 Feature Flags, 2 Controller, 7 Font, 5 Game and 2 Midi options, then the game's own; the
 eight empty groups are left out. Most of the Diagnostics options are the recording, replay and
 measurement tools' ([Tool flags](#tool-flags)). The
 [Complete Flag Reference](#complete-flag-reference) lists them all.
@@ -322,9 +322,10 @@ Added by `GameEngine.args()` in `src/glitchygames/engine/game_engine.py`.
 
 Added by `GameEngine.args()` right after the Graphics Options: how any run is watched,
 recorded, replayed or diagnosed, whatever the game; they change no game settings. Recording and
-replay are described in [Gameplay Recording and Replay](gameplay_replay.md). Three more are hidden
-from `--help`: `--replay-frame-stream` (`--compare-trace`'s child) and the watched replay's restart
-internals, `--replay-restart-handoff` and `--replay-viewer-state`.
+replay are described in [Gameplay Recording and Replay](gameplay_replay.md). Four more are hidden
+from `--help`: `--replay-frame-stream` (`--compare-trace`'s child), `--declared-fonts` (with
+`--font-cache-list`, how a font-cache clear asks each other game which fonts it declares) and the watched replay's restart internals,
+`--replay-restart-handoff` and `--replay-viewer-state`.
 
 The list below is the engine's own options and the tools' most used; [Tool flags](#tool-flags)
 says where the rest come from.
