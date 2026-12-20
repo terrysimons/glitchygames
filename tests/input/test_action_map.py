@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any, Self, override
+
 import pygame
 import pytest
 
+from glitchygames.engine_context import current_context
 from glitchygames.events import (
     ControllerAxisEvent,
     ControllerButtonEvent,
@@ -16,7 +19,15 @@ from glitchygames.events import (
 )
 from glitchygames.input.action_map import DEFAULT_DEADZONE, SETTINGS_KEY, ActionMap
 from glitchygames.input.input_devices import DeviceLayer, InputMode, dispatched_layer
+from glitchygames.scenes import Scene, SceneManager
+from glitchygames.scenes.scene import SCENE_MANAGERS_SLOT, is_key_repeat_in_the_current_context
 from glitchygames.testing.keys import qwerty_scancode
+from tests.running_game_support import key_repeat_frames, running_game
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
+
+    from tests.running_game_support import RunningGame
 
 
 def _key_down(key: int) -> KeyEvent:
@@ -1266,3 +1277,187 @@ class TestTriggerAxisBinding:
         })
         assert 'fire' not in restored.to_dict()
         assert 'not positive' in caplog.text
+
+
+# How long the key-repeat tests hold a key: the press, 5 of SDL's repeats, then the release
+HELD_FRAMES = 40
+
+
+class ActionNamingScene(Scene):
+    """A stand-in game scene that hands every key event to its ActionMap, as the games do.
+
+    Each frame's ``dt_tick`` notes the actions ``just_pressed`` then calls ``begin_frame`` (the
+    documented order), and each key press notes the actions ``get_actions`` names for it.
+    """
+
+    NAME = 'ActionNaming'
+    VERSION = '1.0'
+
+    def __init__(
+        self: Self,
+        options: dict[str, Any] | None = None,
+        groups: pygame.sprite.LayeredDirty[Any] | None = None,
+    ) -> None:
+        """Make the scene with an empty map (the test binds it) and nothing noted."""
+        super().__init__(options=options, groups=groups)
+        self.actions = ActionMap()
+        # (frame, action) for each action named for a key press, and each just_pressed seen
+        self.named: list[tuple[int, str]] = []
+        self.just_pressed_seen: list[tuple[int, str]] = []
+        self.frame = 0
+
+    @override
+    def dt_tick(self: Self, dt: float) -> None:
+        """Note what was just pressed (in the frame before), then start the next frame's."""
+        super().dt_tick(dt)
+        self.just_pressed_seen.extend(
+            (self.frame - 1, action)
+            for action in ('jump', 'next')
+            if self.actions.just_pressed(action)
+        )
+        self.actions.begin_frame()
+
+    @override
+    def on_key_down_event(self: Self, event: KeyEvent) -> None:
+        """Feed the press to the map, then note the actions it names."""
+        self.actions.handle_event(event)
+        self.named.extend((self.frame, action) for action in self.actions.get_actions(event))
+
+    @override
+    def on_key_up_event(self: Self, event: KeyEvent) -> None:
+        """Feed the release to the map (the base scene's quit keys are not bound here)."""
+        self.actions.handle_event(event)
+
+
+@pytest.fixture
+def naming_game() -> Generator[tuple[RunningGame, ActionNamingScene]]:
+    """The stand-in scene running in the engine's frame harness, 'jump' on Up and 'next' on Down.
+
+    'next' is bound with ``key_repeats=True``: it acts on its key's repeats too.
+
+    Yields:
+        The running game and its scene.
+
+    """
+    with running_game(scene_class=ActionNamingScene, frame_seconds=1 / 60) as (game, scene):
+        scene.actions.bind('jump', keyboard=pygame.K_UP)
+        scene.actions.bind('next', scancode=pygame.KSCAN_DOWN, key_repeats=True)
+        yield game, scene
+
+
+def _hold(game: RunningGame, scene: ActionNamingScene, key: int, *, with_repeats: bool) -> None:
+    """Hold a key through the engine (``RunningGame.hold_key``), the scene counting frames."""
+
+    def next_frame(frame: int) -> None:
+        scene.frame = frame + 1
+
+    game.hold_key(key, frames=HELD_FRAMES, with_repeats=with_repeats, after_each_frame=next_frame)
+
+
+class TestAHeldKeyActsOncePerPress:
+    """A key's repeats are no new presses, unless its binding asks for them.
+
+    bugs/2026-12-19-a-held-key-repeats-its-action.md: with key repeat on, a held jump key
+    jumped again on every landing, as ``get_action`` named the action for every repeat. The key
+    is held through the engine, which tells a repeat from a press (``HeldPresses``).
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('with_repeats', [True, False], ids=['repeats', 'no repeats'])
+    def test_a_held_key_names_its_action_once(
+        self, naming_game: tuple[RunningGame, ActionNamingScene], with_repeats
+    ) -> None:
+        """Up held: 'jump' is named for the press only, with SDL's repeats or without."""
+        game, scene = naming_game
+        _hold(game, scene, pygame.K_UP, with_repeats=with_repeats)
+        assert scene.named == [(0, 'jump')]
+
+    @pytest.mark.draws_frames
+    def test_a_held_key_is_just_pressed_once(
+        self, naming_game: tuple[RunningGame, ActionNamingScene]
+    ) -> None:
+        """Up held with repeats: just_pressed('jump') is True in one frame, and it stays held."""
+        game, scene = naming_game
+        held_frames: list[int] = []
+
+        def note_held(frame: int) -> None:
+            scene.frame = frame + 1
+            if scene.actions.is_held('jump'):
+                held_frames.append(frame)
+
+        game.hold_key(pygame.K_UP, frames=HELD_FRAMES, after_each_frame=note_held)
+        game.settle(frames=1)
+        assert scene.just_pressed_seen == [(0, 'jump')]
+        # Held from the press until the release's frame
+        assert held_frames == list(range(HELD_FRAMES - 1))
+
+    @pytest.mark.draws_frames
+    def test_a_binding_that_asks_for_repeats_acts_on_each(
+        self, naming_game: tuple[RunningGame, ActionNamingScene]
+    ) -> None:
+        """Down (bound with key_repeats=True) held: 'next' on the press and on every repeat."""
+        game, scene = naming_game
+        _hold(game, scene, pygame.K_DOWN, with_repeats=True)
+        game.settle(frames=1)
+        acting_frames = [0, *key_repeat_frames(frames=HELD_FRAMES)]
+        assert len(acting_frames) > 1
+        assert scene.named == [(frame, 'next') for frame in acting_frames]
+        assert scene.just_pressed_seen == [(frame, 'next') for frame in acting_frames]
+
+    @pytest.mark.draws_frames
+    def test_a_binding_that_asks_for_repeats_acts_once_without_them(
+        self, naming_game: tuple[RunningGame, ActionNamingScene]
+    ) -> None:
+        """Down held with key repeat off: 'next' on the press only."""
+        game, scene = naming_game
+        _hold(game, scene, pygame.K_DOWN, with_repeats=False)
+        assert scene.named == [(0, 'next')]
+
+    @pytest.mark.draws_frames
+    def test_each_new_press_acts(self, naming_game: tuple[RunningGame, ActionNamingScene]) -> None:
+        """Two holds of Up, each with repeats: 'jump' once for each press."""
+        game, scene = naming_game
+        _hold(game, scene, pygame.K_UP, with_repeats=True)
+        scene.frame = 0
+        _hold(game, scene, pygame.K_UP, with_repeats=True)
+        assert scene.named == [(0, 'jump'), (0, 'jump')]
+
+
+class TestKeyRepeatsBinding:
+    """``bind(key_repeats=True)``: refused without a key, kept by a save."""
+
+    def test_key_repeats_without_a_key_is_refused(self) -> None:
+        """Only keys repeat (SDL repeats no gamepad button)."""
+        with pytest.raises(ValueError, match='key_repeats=True'):
+            ActionMap().bind('next', controller_button=pygame.CONTROLLER_BUTTON_A, key_repeats=True)
+
+    def test_key_repeats_is_saved_and_loaded(self) -> None:
+        """A key code and a key position binding keep the flag through to_dict and from_dict."""
+        original = ActionMap()
+        original.bind('next', keyboard=pygame.K_DOWN, scancode=pygame.KSCAN_S, key_repeats=True)
+        original.bind('jump', keyboard=pygame.K_UP)
+        saved = original.to_dict()
+        assert saved['next'] == [
+            {'type': 'KeyDown', 'code': pygame.K_DOWN, 'key_repeats': True},
+            {'type': 'KeyDown', 'scancode': pygame.KSCAN_S, 'key_repeats': True},
+        ]
+        assert saved['jump'] == [{'type': 'KeyDown', 'code': pygame.K_UP}]
+        assert ActionMap.from_dict(saved).to_dict() == saved
+
+    def test_a_map_saved_before_the_flag_acts_on_presses_only(self) -> None:
+        """An entry without 'key_repeats' loads as a binding that ignores repeats."""
+        restored = ActionMap.from_dict({'jump': [{'type': 'KeyDown', 'code': pygame.K_UP}]})
+        assert 'key_repeats' not in restored.to_dict()['jump'][0]
+
+
+class TestIsKeyRepeatInTheCurrentContext:
+    """The engine's answer ActionMap asks for, outside a key press's delivery."""
+
+    def test_anything_but_a_key_press_is_no_repeat(self) -> None:
+        assert is_key_repeat_in_the_current_context(event=_key_up(pygame.K_UP)) is False
+        assert is_key_repeat_in_the_current_context(event=_button_down(0)) is False
+
+    def test_a_press_with_no_scene_manager_is_no_repeat(self) -> None:
+        """A map used outside a running game: every key press is a press."""
+        assert current_context().value(slot=SCENE_MANAGERS_SLOT).get(SceneManager) is None
+        assert is_key_repeat_in_the_current_context(event=_key_down(pygame.K_UP)) is False

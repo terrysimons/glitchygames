@@ -103,6 +103,8 @@ IDLE_FRAMES = 30
 REPLAY_FIXTURES_DIRECTORY = Path(__file__).parents[1] / 'fixtures' / 'replays'
 GAME_SCENE_CLASSES = [BraveAdventurerScene, PapyrusBraveAdventurerScene]
 SCREEN_SIZE = (800, 480)
+# How long the held-key tests hold a key: 4 seconds, about 100 of SDL's repeats
+HELD_KEY_FRAMES = 240
 
 
 @pytest.fixture(params=[BraveAdventurerScene, PapyrusBraveAdventurerScene])
@@ -906,6 +908,16 @@ class TestPausing:
             # The pause screen draws its first frame
             game.settle(frames=1)
 
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('scene_class', GAME_SCENE_CLASSES, ids=lambda cls: cls.__name__)
+    def test_a_held_pause_key_pauses_once(self, scene_class, mocker):
+        """P held for 4 seconds with SDL's key repeat on: one pause (its repeats are no press)."""
+        with _running_adventurer(scene_class) as (game, scene):
+            pause = mocker.spy(scene, 'pause')
+            game.hold_key(pygame.K_p, frames=HELD_KEY_FRAMES)
+            pause.assert_called_once_with()
+            assert isinstance(game.manager.active_scene, PauseScene)
+
     @pytest.mark.parametrize('scene_class', GAME_SCENE_CLASSES, ids=lambda cls: cls.__name__)
     @pytest.mark.draws_frames
     def test_escape_does_not_pause(self, scene_class, mocker):
@@ -1346,6 +1358,46 @@ class TestJumpInput:
         # No quit either (the scene manager's flag: Scene has none, BUGS.md #203)
         assert not game.manager.quit_requested
         recorded_mock(scene.sounds.jump.play).assert_not_called()
+
+
+class TestHeldJumpKey:
+    """A held jump key jumps once (both editions)."""
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('with_repeats', [True, False], ids=['repeats', 'no repeats'])
+    @pytest.mark.parametrize('scene_class', GAME_SCENE_CLASSES, ids=lambda cls: cls.__name__)
+    def test_a_held_jump_key_jumps_once(self, scene_class, with_repeats, mocker):
+        """Up held for 4 seconds jumps once, with SDL's key repeat on or off.
+
+        bugs/2026-12-19-a-held-key-repeats-its-action.md: each repeat was a new jump, so a held
+        Up took off again on every landing (5 takeoffs in 240 frames in the classic edition).
+        The adventurer lands during the hold, so a repeat could jump again.
+        """
+        with _running_adventurer(scene_class) as (game, scene):
+            mocker.patch.object(scene, 'sounds')
+            game.settle(frames=60)  # onto the ground
+            player = scene.player
+            assert player.on_ground
+            takeoffs: list[int] = []
+            landings: list[int] = []
+            was_on_ground = player.on_ground
+
+            def note_takeoffs_and_landings(frame: int) -> None:
+                nonlocal was_on_ground
+                if was_on_ground and not player.on_ground:
+                    takeoffs.append(frame)
+                if not was_on_ground and player.on_ground:
+                    landings.append(frame)
+                was_on_ground = player.on_ground
+
+            game.hold_key(
+                pygame.K_UP,
+                frames=HELD_KEY_FRAMES,
+                with_repeats=with_repeats,
+                after_each_frame=note_takeoffs_and_landings,
+            )
+            assert takeoffs == [0]
+            assert landings, 'the adventurer never landed during the hold'
 
 
 class TestQuitKey:

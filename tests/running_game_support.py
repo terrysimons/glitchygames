@@ -568,6 +568,61 @@ class RunningGame:
         for _ in range(frames):
             self.run_frame()
 
+    def hold_key(
+        self,
+        key: int,
+        *,
+        frames: int,
+        with_repeats: bool = True,
+        after_each_frame: Callable[[int], None] | None = None,
+    ) -> None:
+        """Hold a key for ``frames`` frames, as a player does with SDL's key repeat on.
+
+        The key's press is posted in the first frame and its release in the last. With
+        ``with_repeats``, SDL's repeats come between, as more presses of the key with no release
+        (the engine tells them from a press, ``HeldPresses``): the first ``KEY_REPEAT_DELAY_FRAMES``
+        after the press, then one every ``KEY_REPEAT_INTERVAL_FRAMES``. Without, the key is just
+        held: the press, then nothing until the release.
+
+        Args:
+            key: The key (its scancode is its US QWERTY position, ``key_event``).
+            frames: How many frames the hold lasts, the press's and the release's included (2
+                or more).
+            with_repeats: Post SDL's repeats while the key is held.
+            after_each_frame: Called with each frame's index (0 for the press's) after it ran.
+
+        """
+        repeat_frames = set(key_repeat_frames(frames=frames)) if with_repeats else set()
+        for frame in range(frames):
+            frame_events: list[pygame.event.Event] = []
+            if frame == 0 or frame in repeat_frames:
+                frame_events.append(key_event(event_type=pygame.KEYDOWN, key=key))
+            if frame == frames - 1:
+                frame_events.append(key_event(event_type=pygame.KEYUP, key=key))
+            self.run_frame(*frame_events)
+            if after_each_frame is not None:
+                after_each_frame(frame)
+
+
+# SDL's key repeat as a game turns it on (``pygame.key.set_repeat(500, 30)``), in 60 FPS frames:
+# the first repeat 30 frames after the press, then one every 2 frames (``RunningGame.hold_key``)
+KEY_REPEAT_DELAY_FRAMES = 30
+KEY_REPEAT_INTERVAL_FRAMES = 2
+
+
+def key_repeat_frames(*, frames: int) -> list[int]:
+    """Return the frames of a ``RunningGame.hold_key`` of ``frames`` frames that post a repeat.
+
+    Returns:
+        The frame indexes, in order.
+
+    """
+    return [
+        frame
+        for frame in range(KEY_REPEAT_DELAY_FRAMES, frames - 1)
+        if (frame - KEY_REPEAT_DELAY_FRAMES) % KEY_REPEAT_INTERVAL_FRAMES == 0
+    ]
+
 
 def look_after_each_logic(*, scene: Scene, mocker: MockerFixture, look: Callable[[], None]) -> None:
     """Call ``look`` after each frame's logic (the scene's dt_tick), before its input and render.

@@ -535,6 +535,29 @@ def _scene_manager_for_class(*, scene_manager_class: type[SceneManager]) -> Scen
     return None
 
 
+def is_key_repeat_in_the_current_context(*, event: object) -> bool:
+    """Report whether a key press is SDL's repeat of a key already down, as it is delivered.
+
+    For ``ActionMap`` (glitchygames/input/action_map.py), which names an action for a key's
+    press only, never for its repeats, unless the binding asks for them
+    (bugs/2026-12-19-a-held-key-repeats-its-action.md). Asked while the press is delivered, as
+    a game's handler asks: the current context's scene manager answers
+    (``SceneManager.is_key_repeat``, from ``HeldPresses``), looked up without making one.
+
+    Args:
+        event: The event (a key press; anything else is no repeat).
+
+    Returns:
+        True for a key press whose key was already down, False for anything else, and when the
+        context has no scene manager (a map used outside a running game).
+
+    """
+    if not isinstance(event, events.KeyEvent) or event.type != pygame.KEYDOWN:
+        return False
+    scene_manager = _scene_manager_for_class(scene_manager_class=SceneManager)
+    return scene_manager is not None and scene_manager.is_key_repeat(event=event)
+
+
 def release_live_voices_in_the_current_context() -> None:
     """Silence the current context's live voices and give their channels back.
 

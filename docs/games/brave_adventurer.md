@@ -493,7 +493,8 @@ sequenceDiagram
 
 Held actions (`move_right`, `move_left`) are read once per frame in `dt_tick` with
 `is_held()`; one-shot actions (`jump`, `pause`, `quit`, `mic_toggle`) are read from the event
-in the handlers with `get_action()`. Every handler first calls `actions.handle_event(event)`,
+in the handlers with `get_action()`, which names them for a key's press only, never for its
+repeats: a held jump key jumps once. Every handler first calls `actions.handle_event(event)`,
 key-up and button-up handlers included, so the held state follows the device. The handlers are
 `on_key_down/up_event`, `on_controller_button_down/up_event`, `on_joy_button_down/up_event`
 and `on_joy_axis_motion_event` (which only feeds the map). A key that maps to no action falls
