@@ -9,7 +9,6 @@ from typing import TYPE_CHECKING, Any, ClassVar, Self, cast, override
 if TYPE_CHECKING:
     import argparse
 
-    from glitchygames.sprites.root_sprite import RootSprite
 
 import pygame
 
@@ -24,6 +23,7 @@ from glitchygames.events import (
     set_event_types_allowed,
 )
 from glitchygames.input.state import current_input
+from glitchygames.sprite_calls import call_sprite_handler
 
 LOG = logging.getLogger('game.mouse')
 LOG.addHandler(logging.NullHandler())
@@ -475,7 +475,8 @@ class MouseEventManager(ResourceManager):
             if sprite is None:
                 self.game.on_mouse_wheel_event(event)
             else:
-                sprite.on_mouse_wheel_event(event)
+                # A RootSprite's setting, but a sprite of any kind may claim it: asked first
+                call_sprite_handler(sprite, 'on_mouse_wheel_event', event)
 
     def __init__(self: Self, game: object = None) -> None:
         """Initialize the mouse manager.
@@ -566,23 +567,6 @@ class MousePointer:
         self.pos[1] = new_y
 
 
-def call_sprite_handler(sprite: object, handler_name: str, *arguments: object) -> None:
-    """Call a sprite's mouse handler, if it has one.
-
-    Every RootSprite has them all (silent by default), and a sprite with none is never under the
-    pointer (``sprites_under_pointer``). One with only some of them gets no call it lacks.
-
-    Args:
-        sprite: The sprite under the pointer, or the one leaving or taking the focus.
-        handler_name: The handler (``on_mouse_focus_event``, ...).
-        *arguments: What the handler takes.
-
-    """
-    handler = getattr(sprite, handler_name, None)
-    if handler is not None:
-        handler(*arguments)
-
-
 # Every mouse handler a RootSprite carries, by name
 MOUSE_HANDLER_NAMES = tuple(sorted(MouseEvents.__abstractmethods__))
 
@@ -629,7 +613,9 @@ def sprites_under_pointer(
     return [sprite for sprite in touched if takes_mouse_events(sprite)]
 
 
-def sprite_taking_the_wheel(scene: object, *, position: tuple[int, int]) -> RootSprite | None:
+def sprite_taking_the_wheel(
+    scene: object, *, position: tuple[int, int]
+) -> pygame.sprite.Sprite | None:
     """Find the sprite a turn of the wheel belongs to: the topmost shown one that scrolls.
 
     A sprite says it scrolls with ``RootSprite.TAKES_MOUSE_WHEEL``. One that does not is looked
@@ -641,7 +627,9 @@ def sprite_taking_the_wheel(scene: object, *, position: tuple[int, int]) -> Root
         position: The pointer's position.
 
     Returns:
-        The sprite, or None when the turn is the scene's (or there is no scene).
+        The sprite, or None when the turn is the scene's (or there is no scene). Any kind of
+        sprite may set ``TAKES_MOUSE_WHEEL``, so it need not have ``on_mouse_wheel_event``: the
+        mouse manager asks before it calls (glitchygames/sprite_calls.py).
 
     """
     all_sprites = cast('Any', scene).all_sprites

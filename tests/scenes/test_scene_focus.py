@@ -47,9 +47,6 @@ class FocusSprite(pygame.sprite.DirtySprite):
         """Count the focus loss."""
         self.focus_lost_count += 1
 
-    def update_nested_sprites(self):
-        """Do nothing: a running scene's update calls it on every sprite, and this has none."""
-
 
 class FocusGivingSprite(Sprite):
     """A real sprite whose press gives another sprite the focus, as a button opening a box does.

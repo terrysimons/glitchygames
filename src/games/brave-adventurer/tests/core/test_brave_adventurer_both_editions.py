@@ -49,6 +49,7 @@ from brave_adventurer_papyrus.enemies import PapyrusScarab
 from brave_adventurer_papyrus.game import PapyrusBraveAdventurerScene
 from brave_adventurer_papyrus.levels import PapyrusLevelManager
 from glitchygames.camera import FollowAxes
+from glitchygames.checks import required
 from glitchygames.collision.layers import collision_rect_offset, get_sprite_collision_rect
 from glitchygames.display_mode import set_display_mode
 from glitchygames.engine.game_engine import CURRENT_ENGINE_SLOT
@@ -76,6 +77,7 @@ from glitchygames.state import DiskSaveManager
 from glitchygames.world import position_world_sprites
 from tests.display_canvas import show_canvas_on_new_display
 from tests.input.stand_in_devices import STAND_IN_PAD
+from tests.mock_support import recorded_mock
 from tests.running_game_support import (
     RunningGame,
     look_after_each_logic,
@@ -85,6 +87,7 @@ from tests.running_game_support import (
 
 if TYPE_CHECKING:
     import contextlib
+    from collections.abc import Generator
 
     from brave_adventurer_core.scene import BraveAdventurerSceneBase
 
@@ -98,7 +101,7 @@ SCREEN_SIZE = (800, 480)
 
 
 @pytest.fixture(params=[BraveAdventurerScene, PapyrusBraveAdventurerScene])
-def adventurer_scene(request, mocker):
+def adventurer_scene(request: pytest.FixtureRequest, mocker) -> BraveAdventurerSceneBase:
     """Each game's scene with rumble, sounds, respawn and saving replaced by mocks."""
     if not pygame.get_init():
         pygame.init()
@@ -115,7 +118,9 @@ def adventurer_scene(request, mocker):
 class TestDefaultTargetFps:
     """An explicit --target-fps 0 stays uncapped; the engine default supplies 60.01."""
 
-    def test_setup_keeps_explicit_zero_target_fps_uncapped(self, adventurer_scene):
+    def test_setup_keeps_explicit_zero_target_fps_uncapped(
+        self, adventurer_scene: BraveAdventurerSceneBase
+    ):
         adventurer_scene.target_fps = 0
         adventurer_scene.setup()
         assert math.isclose(adventurer_scene.target_fps, 0.0, abs_tol=1e-9)
@@ -124,19 +129,23 @@ class TestDefaultTargetFps:
 class TestDeathRumble:
     """Losing a life rumbles; the last life rumbles harder."""
 
-    def test_losing_a_life_pulses_the_death_rumble(self, adventurer_scene):
+    def test_losing_a_life_pulses_the_death_rumble(
+        self, adventurer_scene: BraveAdventurerSceneBase
+    ):
         adventurer_scene.player.lives = 2
         adventurer_scene._player_die()
-        adventurer_scene.scene_manager.rumble.pulse.assert_called_once_with(
+        recorded_mock(adventurer_scene.scene_manager.rumble.pulse).assert_called_once_with(
             low_frequency=DEATH_RUMBLE_LOW,
             high_frequency=DEATH_RUMBLE_HIGH,
             duration=DEATH_RUMBLE_DURATION,
         )
 
-    def test_last_life_pulses_the_game_over_rumble(self, adventurer_scene):
+    def test_last_life_pulses_the_game_over_rumble(
+        self, adventurer_scene: BraveAdventurerSceneBase
+    ):
         adventurer_scene.player.lives = 1
         adventurer_scene._player_die()
-        adventurer_scene.scene_manager.rumble.pulse.assert_called_once_with(
+        recorded_mock(adventurer_scene.scene_manager.rumble.pulse).assert_called_once_with(
             low_frequency=GAME_OVER_RUMBLE_LOW,
             high_frequency=GAME_OVER_RUMBLE_HIGH,
             duration=GAME_OVER_RUMBLE_DURATION,
@@ -188,9 +197,11 @@ class TestTerrainUsesHitbox:
 
     def _set_up_wall(self, scene):
         scene.wall_sprites[:] = [
-            types.SimpleNamespace(world_x=self.WALL_X, world_y=GROUND_Y - 64.0, wall_height=64)
+            StoneWall(world_x=self.WALL_X, wall_height=64, groups=pygame.sprite.LayeredDirty())
         ]
-        scene.ground_sprites[:] = [types.SimpleNamespace(world_x=0.0, segment_width=2000)]
+        scene.ground_sprites[:] = [
+            GroundSegment(world_x=0.0, segment_width=2000, groups=pygame.sprite.LayeredDirty())
+        ]
 
     def _place_player_on_ground(self, scene, *, hitbox_left):
         """Put the player on the ground with its hitbox's left edge at hitbox_left."""
@@ -203,7 +214,9 @@ class TestTerrainUsesHitbox:
         scene._resolve_player_ground_collision()
         return player
 
-    def test_walking_into_a_wall_stops_with_the_hitbox_flush(self, adventurer_scene):
+    def test_walking_into_a_wall_stops_with_the_hitbox_flush(
+        self, adventurer_scene: BraveAdventurerSceneBase
+    ):
         """Hitbox right edge ends exactly on the wall's left face (no transparent-margin gap)."""
         scene = adventurer_scene
         self._set_up_wall(scene)
@@ -217,7 +230,9 @@ class TestTerrainUsesHitbox:
 
         assert _player_hitbox(scene).right == round(self.WALL_X)
 
-    def test_wider_frame_while_flush_is_pushed_back_out(self, adventurer_scene):
+    def test_wider_frame_while_flush_is_pushed_back_out(
+        self, adventurer_scene: BraveAdventurerSceneBase
+    ):
         """Standing flush, a frame with a wider hitbox must not leave the player in the wall."""
         scene = adventurer_scene
         self._set_up_wall(scene)
@@ -236,7 +251,7 @@ class TestTerrainUsesHitbox:
         assert _player_hitbox(scene).right == round(self.WALL_X)
 
     def test_fast_player_past_the_wall_centre_is_pushed_back_the_way_it_came(
-        self, adventurer_scene
+        self, adventurer_scene: BraveAdventurerSceneBase
     ):
         """Moving right, a player whose hitbox centre passed the wall's centre goes back left.
 
@@ -257,7 +272,9 @@ class TestTerrainUsesHitbox:
 
         assert _player_hitbox(scene).right == round(self.WALL_X)
 
-    def test_fast_player_moving_left_is_pushed_out_on_the_right(self, adventurer_scene):
+    def test_fast_player_moving_left_is_pushed_out_on_the_right(
+        self, adventurer_scene: BraveAdventurerSceneBase
+    ):
         """Moving left with the hitbox centre left of the wall's centre: pushed out right."""
         scene = adventurer_scene
         self._set_up_wall(scene)
@@ -273,7 +290,9 @@ class TestTerrainUsesHitbox:
 
         assert _player_hitbox(scene).left == round(self.WALL_X) + STONE_WALL_WIDTH
 
-    def test_wider_frame_while_moving_away_is_not_pushed_through_the_wall(self, adventurer_scene):
+    def test_wider_frame_while_moving_away_is_not_pushed_through_the_wall(
+        self, adventurer_scene: BraveAdventurerSceneBase
+    ):
         """A hitbox that widens into the wall while moving away is pushed back, not through.
 
         Flush on the wall's left, jumping away left: the wider frame overlaps the wall, and the
@@ -292,12 +311,18 @@ class TestTerrainUsesHitbox:
 
         assert _player_hitbox(scene).right == round(self.WALL_X)
 
-    def test_ledge_falls_only_when_the_hitbox_leaves_the_segment(self, adventurer_scene):
+    def test_ledge_falls_only_when_the_hitbox_leaves_the_segment(
+        self, adventurer_scene: BraveAdventurerSceneBase
+    ):
         """Walking right off a ledge: still supported until the hitbox's back edge passes it."""
         scene = adventurer_scene
         self._set_up_wall(scene)
         segment_right = 300
-        scene.ground_sprites[:] = [types.SimpleNamespace(world_x=0.0, segment_width=segment_right)]
+        scene.ground_sprites[:] = [
+            GroundSegment(
+                world_x=0.0, segment_width=segment_right, groups=pygame.sprite.LayeredDirty()
+            )
+        ]
         scene.wall_sprites[:] = []
         player = self._place_player_on_ground(scene, hitbox_left=100)
         assert player.on_ground
@@ -336,7 +361,7 @@ def _make_scarab(scene):
 class TestHitboxLooseEnds:
     """World edge, standing height and scarab ground contact use collision rects."""
 
-    def test_world_left_edge_stops_the_hitbox(self, adventurer_scene):
+    def test_world_left_edge_stops_the_hitbox(self, adventurer_scene: BraveAdventurerSceneBase):
         """The player's hitbox, not its transparent margin, meets the world's left edge."""
         player = _drawn_player(adventurer_scene)
         player.world_x = -50.0
@@ -355,7 +380,9 @@ class TestHitboxLooseEnds:
         assert _player_hitbox(adventurer_scene).left == 0
 
     @pytest.mark.parametrize('adventurer_scene', [BraveAdventurerScene], indirect=True)
-    def test_brave_adventurer_hitbox_never_passes_the_world_left_edge(self, adventurer_scene):
+    def test_brave_adventurer_hitbox_never_passes_the_world_left_edge(
+        self, adventurer_scene: BraveAdventurerSceneBase
+    ):
         """Walking left into the edge, turning right and back: the hitbox stays at x >= 0.
 
         The pose is drawn in dt_tick and the edge refitted to it, so a turn (which moves the
@@ -373,14 +400,18 @@ class TestHitboxLooseEnds:
         assert min(hitbox_lefts) == 0
 
     @pytest.mark.parametrize('adventurer_scene', [BraveAdventurerScene], indirect=True)
-    def test_brave_adventurer_feet_stand_on_the_ground(self, adventurer_scene):
+    def test_brave_adventurer_feet_stand_on_the_ground(
+        self, adventurer_scene: BraveAdventurerSceneBase
+    ):
         """Brave Adventurer's figure ends 1 px above its 48 px image; the feet touch the ground.
 
         Papyrus keeps PAPYRUS_PLAYER_HEIGHT as its foot line: its per-frame hitboxes are 24-27
         native rows tall, so standing on the hitbox bottom would bounce between frames.
         """
         scene = adventurer_scene
-        scene.ground_sprites[:] = [types.SimpleNamespace(world_x=0.0, segment_width=2000)]
+        scene.ground_sprites[:] = [
+            GroundSegment(world_x=0.0, segment_width=2000, groups=pygame.sprite.LayeredDirty())
+        ]
         scene.wall_sprites[:] = []
         player = _drawn_player(scene)
         player.world_x = 100.0
@@ -393,10 +424,14 @@ class TestHitboxLooseEnds:
         assert _player_hitbox(scene).bottom == GROUND_Y
         assert round(player.world_y) + player.image.get_bounding_rect().bottom == GROUND_Y
 
-    def test_scarab_rolls_with_its_visible_bottom_on_the_ground(self, adventurer_scene):
+    def test_scarab_rolls_with_its_visible_bottom_on_the_ground(
+        self, adventurer_scene: BraveAdventurerSceneBase
+    ):
         """The scarab's hitbox bottom (2 px above its image bottom) rests on the ground."""
         scene = adventurer_scene
-        scene.ground_sprites[:] = [types.SimpleNamespace(world_x=0.0, segment_width=2000)]
+        scene.ground_sprites[:] = [
+            GroundSegment(world_x=0.0, segment_width=2000, groups=pygame.sprite.LayeredDirty())
+        ]
         scene.wall_sprites[:] = []
         scarab = _make_scarab(scene)
         scarab.world_y = float(GROUND_Y - 10)
@@ -447,12 +482,14 @@ class TestStableSupportAtEdges:
         return sum(_tick_like_the_game(scene) for _ in range(40))
 
     @pytest.mark.parametrize('facing_right', [True, False], ids=['facing_right', 'facing_left'])
-    def test_ledge_edges(self, adventurer_scene, facing_right):
+    def test_ledge_edges(self, adventurer_scene: BraveAdventurerSceneBase, facing_right):
         """At every start position around both ends of a ledge: at most one landing."""
         scene = adventurer_scene
         scene.ground_sprites[:] = [
-            types.SimpleNamespace(
-                world_x=float(self.SEGMENT_LEFT), segment_width=self.SEGMENT_WIDTH
+            GroundSegment(
+                world_x=float(self.SEGMENT_LEFT),
+                segment_width=self.SEGMENT_WIDTH,
+                groups=pygame.sprite.LayeredDirty(),
             )
         ]
         scene.wall_sprites[:] = []
@@ -471,17 +508,17 @@ class TestStableSupportAtEdges:
         assert oscillating == []
 
     @pytest.mark.parametrize('facing_right', [True, False], ids=['facing_right', 'facing_left'])
-    def test_wall_top_edges(self, adventurer_scene, facing_right):
+    def test_wall_top_edges(self, adventurer_scene: BraveAdventurerSceneBase, facing_right):
         """Standing on a wall top near either edge: at most one landing."""
         scene = adventurer_scene
         wall_x = 400.0
         wall_height = 64
         scene.wall_sprites[:] = [
-            types.SimpleNamespace(
-                world_x=wall_x, world_y=float(GROUND_Y - wall_height), wall_height=wall_height
-            )
+            StoneWall(world_x=wall_x, wall_height=wall_height, groups=pygame.sprite.LayeredDirty())
         ]
-        scene.ground_sprites[:] = [types.SimpleNamespace(world_x=0.0, segment_width=2000)]
+        scene.ground_sprites[:] = [
+            GroundSegment(world_x=0.0, segment_width=2000, groups=pygame.sprite.LayeredDirty())
+        ]
         wall_left = round(wall_x)
         wall_right = wall_left + STONE_WALL_WIDTH
         oscillating = []
@@ -503,7 +540,9 @@ class TestStableSupportAtEdges:
 class TestOneDeathPerHit:
     """Touching two enemies in the same collision pass costs one life, not two."""
 
-    def test_two_overlapping_enemies_cost_one_life_and_one_respawn(self, adventurer_scene):
+    def test_two_overlapping_enemies_cost_one_life_and_one_respawn(
+        self, adventurer_scene: BraveAdventurerSceneBase
+    ):
         """Both enemies overlap the player; only the first contact kills."""
         scene = adventurer_scene
         player = _drawn_player(scene)
@@ -551,12 +590,16 @@ class TestEngineWorldSpace:
     primitives' in core/.
     """
 
-    def test_setup_follows_the_player_on_the_x_axis(self, adventurer_scene):
+    def test_setup_follows_the_player_on_the_x_axis(
+        self, adventurer_scene: BraveAdventurerSceneBase
+    ):
         adventurer_scene.setup()
         assert adventurer_scene.camera.follow_target is adventurer_scene.player
         assert adventurer_scene.camera.follow_axes is FollowAxes.X
 
-    def test_dt_tick_leaves_the_camera_to_the_engine(self, adventurer_scene):
+    def test_dt_tick_leaves_the_camera_to_the_engine(
+        self, adventurer_scene: BraveAdventurerSceneBase
+    ):
         """The game no longer calls camera.update(); the engine aims the camera."""
         adventurer_scene.camera.begin_frame()
         camera_position = (adventurer_scene.camera.world_x, adventurer_scene.camera.world_y)
@@ -564,18 +607,20 @@ class TestEngineWorldSpace:
         assert not adventurer_scene.camera.updated_by_game_this_frame
         assert (adventurer_scene.camera.world_x, adventurer_scene.camera.world_y) == camera_position
 
-    def test_dt_tick_still_updates_the_distance_score(self, adventurer_scene):
+    def test_dt_tick_still_updates_the_distance_score(
+        self, adventurer_scene: BraveAdventurerSceneBase
+    ):
         adventurer_scene.player.world_x = 2000.0
         adventurer_scene.dt_tick(FRAME_SECONDS)
         assert adventurer_scene.player.max_distance >= 2000.0
         assert adventurer_scene.player.score > 0
 
-    def test_camera_aims_at_the_player(self, adventurer_scene):
+    def test_camera_aims_at_the_player(self, adventurer_scene: BraveAdventurerSceneBase):
         adventurer_scene.setup()
         player = adventurer_scene.player
         assert adventurer_scene.camera_target() == (player.world_x, player.world_y)
 
-    def test_camera_stops_following_at_game_over(self, adventurer_scene):
+    def test_camera_stops_following_at_game_over(self, adventurer_scene: BraveAdventurerSceneBase):
         """dt_tick stops after game over, and so does the camera: it follows nothing."""
         adventurer_scene.setup()
         adventurer_scene.player.lives = 1
@@ -584,13 +629,17 @@ class TestEngineWorldSpace:
         assert adventurer_scene.camera.follow_target is None
         assert adventurer_scene.camera_target() is None
 
-    def test_terrain_collision_snaps_with_the_scene_mode(self, adventurer_scene):
+    def test_terrain_collision_snaps_with_the_scene_mode(
+        self, adventurer_scene: BraveAdventurerSceneBase
+    ):
         """Terrain edges are snapped as the engine draws them (FLOOR here), not with round()."""
         set_active_default_snap_mode(PixelSnapMode.FLOOR)
         segment_right = 300
         # A segment at 0.6 ends at 300 with FLOOR (300.6 floors to 300); round() gave 301
         adventurer_scene.ground_sprites[:] = [
-            types.SimpleNamespace(world_x=0.6, world_y=float(GROUND_Y), segment_width=segment_right)
+            GroundSegment(
+                world_x=0.6, segment_width=segment_right, groups=pygame.sprite.LayeredDirty()
+            )
         ]
         adventurer_scene.wall_sprites[:] = []
         player = _drawn_player(adventurer_scene)
@@ -604,15 +653,17 @@ class TestEngineWorldSpace:
 
         assert not player.on_ground
 
-    def test_wall_collision_snaps_with_the_scene_mode(self, adventurer_scene):
+    def test_wall_collision_snaps_with_the_scene_mode(
+        self, adventurer_scene: BraveAdventurerSceneBase
+    ):
         """A wall at 400.6 has its left face at 400 under FLOOR (round() put it at 401)."""
         set_active_default_snap_mode(PixelSnapMode.FLOOR)
         wall_x = 400.6
         adventurer_scene.wall_sprites[:] = [
-            types.SimpleNamespace(world_x=wall_x, world_y=GROUND_Y - 64.0, wall_height=64)
+            StoneWall(world_x=wall_x, wall_height=64, groups=pygame.sprite.LayeredDirty())
         ]
         adventurer_scene.ground_sprites[:] = [
-            types.SimpleNamespace(world_x=0.0, world_y=float(GROUND_Y), segment_width=2000)
+            GroundSegment(world_x=0.0, segment_width=2000, groups=pygame.sprite.LayeredDirty())
         ]
         player = _drawn_player(adventurer_scene)
         offset_x, _ = collision_rect_offset(player)
@@ -642,7 +693,9 @@ class TestPoseBeforeCollision:
     WALL_HEIGHT = 64
 
     @pytest.fixture(params=GAME_SCENE_CLASSES, ids=lambda cls: cls.__name__)
-    def walled_game(self, request, mocker):
+    def walled_game(
+        self, request: pytest.FixtureRequest, mocker
+    ) -> Generator[tuple[RunningGame, BraveAdventurerSceneBase]]:
         """Each edition's running game: one long ground segment, one real stone wall, no enemies.
 
         Yields:
@@ -707,7 +760,12 @@ class TestPoseBeforeCollision:
     @pytest.mark.parametrize('facing_right', [True, False], ids=['facing_right', 'facing_left'])
     @pytest.mark.parametrize('move_key', [pygame.K_LEFT, pygame.K_RIGHT], ids=['left', 'right'])
     def test_turning_and_jumping_at_a_wall_never_puts_the_hitbox_in_it(
-        self, walled_game, mocker, side, facing_right, move_key
+        self,
+        walled_game: tuple[RunningGame, BraveAdventurerSceneBase],
+        mocker,
+        side,
+        facing_right,
+        move_key,
     ):
         game, scene = walled_game
         player = self._stand_flush_against_wall(game, scene, side=side, facing_right=facing_right)
@@ -735,7 +793,9 @@ class TestPoseBeforeCollision:
 
     @pytest.mark.draws_frames
     @pytest.mark.parametrize('walled_game', [BraveAdventurerScene], indirect=True)
-    def test_dt_tick_draws_the_pose_collision_uses(self, walled_game, mocker):
+    def test_dt_tick_draws_the_pose_collision_uses(
+        self, walled_game: tuple[RunningGame, BraveAdventurerSceneBase], mocker
+    ):
         """The image after dt_tick already shows this frame's facing; update() keeps it."""
         game, scene = walled_game
         player = self._stand_flush_against_wall(game, scene, side='left', facing_right=True)
@@ -761,7 +821,7 @@ class TestPitGapsMatchTheGround:
     """Pit gaps are drawn between the ground segments' drawn rects, so no seam can open."""
 
     def test_pit_edges_coincide_with_the_drawn_segments_at_a_half_pixel_camera(
-        self, adventurer_scene, mocker
+        self, adventurer_scene: BraveAdventurerSceneBase, mocker
     ):
         """Camera at x.5: round(world - camera) and snap(world) - snap(camera) differ by 1 px.
 
@@ -808,7 +868,7 @@ class TestPositionalKeys:
         ],
     )
     def test_a_positional_control_is_its_position(
-        self, adventurer_scene, action, scancode, qwerty_key
+        self, adventurer_scene: BraveAdventurerSceneBase, action, scancode, qwerty_key
     ):
         actions = adventurer_scene.actions
         assert actions.get_action(key_at(key=pygame.K_F13, scancode=scancode)) == action
@@ -818,7 +878,9 @@ class TestPositionalKeys:
         ('action', 'scancode', 'qwerty_key'),
         [('pause', pygame.KSCAN_ESCAPE, pygame.K_ESCAPE), ('quit', pygame.KSCAN_Q, pygame.K_q)],
     )
-    def test_pause_and_quit_are_positions_too(self, adventurer_scene, action, scancode, qwerty_key):
+    def test_pause_and_quit_are_positions_too(
+        self, adventurer_scene: BraveAdventurerSceneBase, action, scancode, qwerty_key
+    ):
         actions = adventurer_scene.actions
         assert actions.get_action(key_at(key=pygame.K_F13, scancode=scancode)) == action
         assert actions.get_action(key_at(key=qwerty_key, scancode=pygame.KSCAN_F13)) is None
@@ -857,7 +919,7 @@ def _start_display():
 
 
 @pytest.fixture(params=GAME_SCENE_CLASSES)
-def real_scene(request):
+def real_scene(request: pytest.FixtureRequest) -> BraveAdventurerSceneBase:
     """Each game's scene with nothing replaced: real sounds, saves, rumble and respawn.
 
     Returns:
@@ -903,7 +965,7 @@ class TestSceneConstruction:
 class TestGameOverFreezesTheWorld:
     """After the last life, dt_tick moves nothing and a second death costs nothing."""
 
-    def test_dt_tick_after_game_over_moves_nothing(self, real_scene):
+    def test_dt_tick_after_game_over_moves_nothing(self, real_scene: BraveAdventurerSceneBase):
         player = real_scene.player
         real_scene.game_over_triggered = True
         player.velocity_x = 200.0
@@ -914,7 +976,7 @@ class TestGameOverFreezesTheWorld:
 
         assert (player.world_x, player.world_y) == position
 
-    def test_dying_again_after_game_over_costs_no_life(self, real_scene):
+    def test_dying_again_after_game_over_costs_no_life(self, real_scene: BraveAdventurerSceneBase):
         real_scene.game_over_triggered = True
         real_scene.player.lives = 0
 
@@ -926,7 +988,7 @@ class TestGameOverFreezesTheWorld:
 class TestFlatGroundWithoutSegments:
     """A level without ground segments stands the player on an endless flat floor."""
 
-    def test_falling_player_lands_on_the_ground_line(self, real_scene):
+    def test_falling_player_lands_on_the_ground_line(self, real_scene: BraveAdventurerSceneBase):
         scene = real_scene
         scene.ground_sprites[:] = []
         player = _drawn_player(scene)
@@ -942,7 +1004,9 @@ class TestFlatGroundWithoutSegments:
         else:
             assert _player_hitbox(scene).bottom == GROUND_Y
 
-    def test_rising_player_is_not_caught_by_the_ground_line(self, real_scene):
+    def test_rising_player_is_not_caught_by_the_ground_line(
+        self, real_scene: BraveAdventurerSceneBase
+    ):
         scene = real_scene
         scene.ground_sprites[:] = []
         player = _drawn_player(scene)
@@ -953,7 +1017,7 @@ class TestFlatGroundWithoutSegments:
 
         assert not player.on_ground
 
-    def test_no_pits_are_drawn(self, real_scene):
+    def test_no_pits_are_drawn(self, real_scene: BraveAdventurerSceneBase):
         real_scene.ground_sprites[:] = []
         surface = _filled_surface()
         before = _surface_bytes(surface)
@@ -962,7 +1026,9 @@ class TestFlatGroundWithoutSegments:
 
         assert _surface_bytes(surface) == before
 
-    def test_a_scarab_with_no_ground_rolls_on_the_pit_floor(self, real_scene):
+    def test_a_scarab_with_no_ground_rolls_on_the_pit_floor(
+        self, real_scene: BraveAdventurerSceneBase
+    ):
         scene = real_scene
         scene.ground_sprites[:] = []
         scene.wall_sprites[:] = []
@@ -984,11 +1050,17 @@ class TestPitWalls:
     PIT_LEFT = 300
     PIT_RIGHT = 400
 
-    def test_walking_right_in_a_pit_stops_flush_with_the_far_edge(self, real_scene):
+    def test_walking_right_in_a_pit_stops_flush_with_the_far_edge(
+        self, real_scene: BraveAdventurerSceneBase
+    ):
         scene = real_scene
         scene.ground_sprites[:] = [
-            types.SimpleNamespace(world_x=0.0, segment_width=300),
-            types.SimpleNamespace(world_x=float(self.PIT_RIGHT), segment_width=400),
+            GroundSegment(world_x=0.0, segment_width=300, groups=pygame.sprite.LayeredDirty()),
+            GroundSegment(
+                world_x=float(self.PIT_RIGHT),
+                segment_width=400,
+                groups=pygame.sprite.LayeredDirty(),
+            ),
         ]
         scene.wall_sprites[:] = []
         player = _drawn_player(scene)
@@ -1004,11 +1076,19 @@ class TestPitWalls:
         assert not player.on_ground
         assert _player_hitbox(scene).right == self.PIT_RIGHT
 
-    def test_walking_left_in_a_pit_stops_flush_with_the_near_edge(self, real_scene):
+    def test_walking_left_in_a_pit_stops_flush_with_the_near_edge(
+        self, real_scene: BraveAdventurerSceneBase
+    ):
         scene = real_scene
         scene.ground_sprites[:] = [
-            types.SimpleNamespace(world_x=0.0, segment_width=self.PIT_LEFT),
-            types.SimpleNamespace(world_x=float(self.PIT_RIGHT), segment_width=400),
+            GroundSegment(
+                world_x=0.0, segment_width=self.PIT_LEFT, groups=pygame.sprite.LayeredDirty()
+            ),
+            GroundSegment(
+                world_x=float(self.PIT_RIGHT),
+                segment_width=400,
+                groups=pygame.sprite.LayeredDirty(),
+            ),
         ]
         scene.wall_sprites[:] = []
         player = _drawn_player(scene)
@@ -1028,7 +1108,9 @@ class TestFallingIntoAPit:
     """Falling far enough below the screen costs a life, unless the player is respawning."""
 
     def _fall_below_the_screen(self, scene):
-        scene.ground_sprites[:] = [types.SimpleNamespace(world_x=5000.0, segment_width=400)]
+        scene.ground_sprites[:] = [
+            GroundSegment(world_x=5000.0, segment_width=400, groups=pygame.sprite.LayeredDirty())
+        ]
         scene.wall_sprites[:] = []
         scene.enemy_sprites[:] = []
         player = _drawn_player(scene)
@@ -1036,7 +1118,7 @@ class TestFallingIntoAPit:
         player.world_y = float(scene.screen_height + PIT_DEATH_THRESHOLD + 50)
         return player
 
-    def test_falling_past_the_threshold_costs_a_life(self, real_scene):
+    def test_falling_past_the_threshold_costs_a_life(self, real_scene: BraveAdventurerSceneBase):
         player = self._fall_below_the_screen(real_scene)
         lives_before = player.lives
 
@@ -1044,7 +1126,9 @@ class TestFallingIntoAPit:
 
         assert player.lives == lives_before - 1
 
-    def test_a_respawning_player_below_the_screen_does_not_die_again(self, real_scene):
+    def test_a_respawning_player_below_the_screen_does_not_die_again(
+        self, real_scene: BraveAdventurerSceneBase
+    ):
         player = self._fall_below_the_screen(real_scene)
         player.is_respawning = True
         lives_before = player.lives
@@ -1060,11 +1144,15 @@ class TestScarabsTurnAtWalls:
     WALL_X = 600.0
 
     @pytest.mark.parametrize('rolling_right', [True, False], ids=['rolling-right', 'rolling-left'])
-    def test_a_scarab_stops_flush_with_the_wall_and_turns(self, real_scene, rolling_right):
+    def test_a_scarab_stops_flush_with_the_wall_and_turns(
+        self, real_scene: BraveAdventurerSceneBase, rolling_right
+    ):
         scene = real_scene
-        scene.ground_sprites[:] = [types.SimpleNamespace(world_x=0.0, segment_width=2000)]
+        scene.ground_sprites[:] = [
+            GroundSegment(world_x=0.0, segment_width=2000, groups=pygame.sprite.LayeredDirty())
+        ]
         scene.wall_sprites[:] = [
-            types.SimpleNamespace(world_x=self.WALL_X, world_y=GROUND_Y - 64.0, wall_height=64)
+            StoneWall(world_x=self.WALL_X, wall_height=64, groups=pygame.sprite.LayeredDirty())
         ]
         scarab = _make_scarab(scene)
         offset_x, _ = collision_rect_offset(scarab)
@@ -1093,7 +1181,9 @@ class TestHighScores:
     """The last death saves the score to the game's real save files and shows the table."""
 
     @pytest.fixture
-    def saving_scene(self, real_scene, tmp_path):
+    def saving_scene(
+        self, real_scene: BraveAdventurerSceneBase, tmp_path
+    ) -> BraveAdventurerSceneBase:
         """The scene saving to a DiskSaveManager in tmp_path.
 
         Returns:
@@ -1103,7 +1193,7 @@ class TestHighScores:
         real_scene.saves = DiskSaveManager('brave-adventurer-test', save_dir=tmp_path)
         return real_scene
 
-    def test_first_score_starts_the_table(self, saving_scene, tmp_path):
+    def test_first_score_starts_the_table(self, saving_scene: BraveAdventurerSceneBase, tmp_path):
         saving_scene.player.score = 120
         saving_scene.player.lives = 1
 
@@ -1116,7 +1206,9 @@ class TestHighScores:
         reread = DiskSaveManager('brave-adventurer-test', save_dir=tmp_path)
         assert reread.load('high_scores') == {'scores': [{'score': 120}]}
 
-    def test_table_keeps_the_ten_best_in_descending_order(self, saving_scene, tmp_path):
+    def test_table_keeps_the_ten_best_in_descending_order(
+        self, saving_scene: BraveAdventurerSceneBase, tmp_path
+    ):
         saving_scene.saves.save(
             'high_scores', {'scores': [{'score': score} for score in range(100, 1100, 100)]}
         )
@@ -1151,11 +1243,13 @@ class TestJumpInput:
             game.run_frame(pad_button(input_mode=input_mode, button=button, pressed=True))
 
     @pytest.fixture(params=['keyboard', 'controller', 'joystick'])
-    def jump_source(self, request):
+    def jump_source(self, request: pytest.FixtureRequest) -> str:
         return request.param
 
     @pytest.fixture(params=GAME_SCENE_CLASSES, ids=lambda cls: cls.__name__)
-    def jump_game(self, request, jump_source, mocker):
+    def jump_game(
+        self, request: pytest.FixtureRequest, jump_source: str, mocker
+    ) -> Generator[tuple[RunningGame, BraveAdventurerSceneBase]]:
         """Each edition's running game, in the jump source's input mode, standing on the ground.
 
         Yields:
@@ -1171,7 +1265,9 @@ class TestJumpInput:
             yield game, scene
 
     @pytest.mark.draws_frames
-    def test_jump_from_the_ground_plays_the_jump_sound(self, jump_game, jump_source):
+    def test_jump_from_the_ground_plays_the_jump_sound(
+        self, jump_game: tuple[RunningGame, BraveAdventurerSceneBase], jump_source: str
+    ):
         game, scene = jump_game
         player = scene.player
 
@@ -1179,10 +1275,12 @@ class TestJumpInput:
 
         assert player.velocity_y < 0
         assert not player.on_ground
-        scene.sounds.jump.play.assert_called_once_with()
+        recorded_mock(scene.sounds.jump.play).assert_called_once_with()
 
     @pytest.mark.draws_frames
-    def test_jump_in_the_air_does_nothing(self, jump_game, jump_source):
+    def test_jump_in_the_air_does_nothing(
+        self, jump_game: tuple[RunningGame, BraveAdventurerSceneBase], jump_source: str
+    ):
         game, scene = jump_game
         player = scene.player
         # Up in the air and falling, in a frame that passes no time: its logic (before the
@@ -1196,10 +1294,12 @@ class TestJumpInput:
 
         assert not player.on_ground
         assert player.velocity_y == 120.0
-        scene.sounds.jump.play.assert_not_called()
+        recorded_mock(scene.sounds.jump.play).assert_not_called()
 
     @pytest.mark.draws_frames
-    def test_an_unbound_button_does_nothing(self, jump_game, jump_source, mocker):
+    def test_an_unbound_button_does_nothing(
+        self, jump_game: tuple[RunningGame, BraveAdventurerSceneBase], jump_source: str, mocker
+    ):
         game, scene = jump_game
         player = scene.player
         if jump_source == 'keyboard':
@@ -1225,7 +1325,7 @@ class TestJumpInput:
         assert scene.next_scene is None
         # No quit either (the scene manager's flag: Scene has none, BUGS.md #203)
         assert not game.manager.quit_requested
-        scene.sounds.jump.play.assert_not_called()
+        recorded_mock(scene.sounds.jump.play).assert_not_called()
 
 
 class TestQuitKey:
@@ -1311,12 +1411,12 @@ class TestButtonsAndAxesHoldMovement:
 class TestHud:
     """The score and lives are sprites in the scene's group, drawn on top of everything."""
 
-    def test_before_setup_the_scene_has_no_hud_labels(self, real_scene):
+    def test_before_setup_the_scene_has_no_hud_labels(self, real_scene: BraveAdventurerSceneBase):
         assert real_scene.score_label is None
         assert real_scene.lives_label is None
         assert not [sprite for sprite in real_scene.all_sprites if isinstance(sprite, HudLabel)]
 
-    def test_both_editions_declare_tiny5_and_vera(self, real_scene):
+    def test_both_editions_declare_tiny5_and_vera(self, real_scene: BraveAdventurerSceneBase):
         """The game's font goes through the font path: declared, so cached, pinned and credited.
 
         Its fallback (Press Start 2P, from the pixel role's chain) is not declared: never required.
@@ -1340,7 +1440,7 @@ class TestHud:
         for label in labels:
             assert (label.style.font.font.name, label.style.font.point_size) == ('Tiny5', 16)
 
-    def test_every_label_is_in_tiny5_at_16(self, real_scene):
+    def test_every_label_is_in_tiny5_at_16(self, real_scene: BraveAdventurerSceneBase):
         """The declared pixel face, at a multiple of its 8-pixel grid (the owner, 2026-12-07).
 
         A face drawn from a font file measures the same on every platform (PR #328: pygame's
@@ -1359,7 +1459,9 @@ class TestHud:
     @pytest.mark.parametrize(
         ('score', 'lives'), [(0, 3), (999_999, 99)], ids=['start', 'longest-likely']
     )
-    def test_the_labels_fit_on_the_screen_and_never_meet(self, real_scene, score, lives):
+    def test_the_labels_fit_on_the_screen_and_never_meet(
+        self, real_scene: BraveAdventurerSceneBase, score, lives
+    ):
         """Invariant: whatever the face measures, the labels stay whole and apart."""
         real_scene.setup()
         real_scene.player.score = score
@@ -1392,7 +1494,7 @@ class TestHud:
             for _ in range(IDLE_FRAMES):
                 manager.dt = FRAME_SECONDS
                 manager.run_frame()
-            screen = pygame.display.get_surface()
+            screen = required(pygame.display.get_surface(), what='the display')
             assert scene.score_label is not None
             assert scene.lives_label is not None
             labels = (scene.score_label, scene.lives_label)
@@ -1413,7 +1515,9 @@ class TestHud:
             assert not white_pixels
 
     @pytest.mark.parametrize('font_system', ['auto', 'freetype', 'pygame'])
-    def test_the_labels_follow_the_font_system(self, real_scene, font_system):
+    def test_the_labels_follow_the_font_system(
+        self, real_scene: BraveAdventurerSceneBase, font_system
+    ):
         """Gap: every engine text site drew with pygame.font whatever --font-system said."""
         FontManager.set_font_system(font_system=font_system)
         real_scene.setup()
@@ -1423,7 +1527,9 @@ class TestHud:
             assert label.style.font.is_freetype is (font_system == 'freetype')
             assert label.image.get_bounding_rect().width > 0
 
-    def test_after_setup_the_labels_show_the_score_and_lives_on_the_top_layer(self, real_scene):
+    def test_after_setup_the_labels_show_the_score_and_lives_on_the_top_layer(
+        self, real_scene: BraveAdventurerSceneBase
+    ):
         real_scene.setup()
         score, lives = real_scene.score_label, real_scene.lives_label
         assert score is not None
@@ -1461,7 +1567,9 @@ class TestHud:
             assert manager.active_scene is scene
             assert [s for s in scene.all_sprites if isinstance(s, HudLabel)] == labels
 
-    def test_each_frame_shows_that_frames_score_and_lives(self, real_scene):
+    def test_each_frame_shows_that_frames_score_and_lives(
+        self, real_scene: BraveAdventurerSceneBase
+    ):
         real_scene.setup()
         real_scene.player.score = 1250
         real_scene.player.lives = 1
@@ -1471,7 +1579,9 @@ class TestHud:
         assert real_scene.score_label.text == 'Score: 1250'
         assert real_scene.lives_label.text == 'Lives: 1'
 
-    def test_the_player_drawn_after_the_sprites_never_covers_the_hud(self, real_scene, mocker):
+    def test_the_player_drawn_after_the_sprites_never_covers_the_hud(
+        self, real_scene: BraveAdventurerSceneBase, mocker
+    ):
         """The post-draw pass (pits, enemies in a pit, the player) leaves the labels' pixels alone.
 
         No recording reaches it (Task 0: the player never rose above y=250 and no pit was drawn
@@ -1481,7 +1591,7 @@ class TestHud:
         real_scene.setup()
         score = real_scene.score_label
         assert score is not None
-        labels = (score.shadow, score)
+        labels = (required(score.shadow, what="the score label's shadow"), score)
         # A solid player, centred on the label (the classic player's pose is drawn in dt_tick,
         # so before the first tick its image is blank)
         player = real_scene.player
@@ -1505,7 +1615,7 @@ class TestHud:
             pygame.image.tobytes(surface.subsurface(label.rect), 'RGB') for label in labels
         ]
 
-    def test_pits_lie_below_the_hud(self, real_scene):
+    def test_pits_lie_below_the_hud(self, real_scene: BraveAdventurerSceneBase):
         """A pit runs from the ground down, so the pit fill can never reach the labels."""
         real_scene.setup()
         sprite_group = pygame.sprite.LayeredDirty()
@@ -1518,7 +1628,10 @@ class TestHud:
         [pit] = real_scene._pit_rects()
         assert real_scene.score_label is not None
         assert pit.top == GROUND_Y
-        assert pit.top > real_scene.score_label.shadow.rect.bottom
+        assert (
+            pit.top
+            > required(real_scene.score_label.shadow, what="the score label's shadow").rect.bottom
+        )
 
 
 def _opaque_pixels_of(*, surface, color, offset=(0, 0)):
@@ -1563,6 +1676,7 @@ class TestPausingAsTheGameEnds:
         with golden_game(scene_class=scene_class, random_seed=1) as manager:
             _run_idle_frames(manager)
             scene = manager.active_scene
+            assert isinstance(scene, scene_class)
             # The last life, at the bottom of a pit: the next frame's logic ends the game
             scene.player.lives = 1
             ground = sorted(scene.ground_sprites, key=lambda segment: segment.world_x)
@@ -1598,7 +1712,9 @@ class TestPausingAsTheGameEnds:
 class TestTheEngineScreens:
     """The engine's pause and game-over screens draw in the game's face (the owner, 2026-12-07)."""
 
-    def test_both_editions_name_tiny5_as_their_screen_font(self, real_scene):
+    def test_both_editions_name_tiny5_as_their_screen_font(
+        self, real_scene: BraveAdventurerSceneBase
+    ):
         assert type(real_scene).SCREEN_FONT == 'tiny5-regular'
 
     @pytest.mark.draws_frames
@@ -1607,10 +1723,12 @@ class TestTheEngineScreens:
         """By screen pixels: PAUSED at 48 (45 to the grid's nearest multiple), centered, whole."""
         with golden_game(scene_class=scene_class, random_seed=1) as manager:
             _run_idle_frames(manager)
-            manager.active_scene.pause()
+            scene = manager.active_scene
+            assert isinstance(scene, scene_class)
+            scene.pause()
             _run_idle_frames(manager)
             assert isinstance(manager.active_scene, PauseScene)
-            screen = pygame.display.get_surface()
+            screen = required(pygame.display.get_surface(), what='the display')
             message = render_line(font=game_font(size=48), text='PAUSED', color=(255, 255, 255))
             rect = message.get_rect(center=(SCREEN_SIZE[0] // 2, SCREEN_SIZE[1] // 2))
 
@@ -1631,12 +1749,13 @@ class TestTheEngineScreens:
         with golden_game(scene_class=scene_class, random_seed=1) as manager:
             _run_idle_frames(manager)
             scene = manager.active_scene
+            assert isinstance(scene, scene_class)
             scene.player.lives = 1
             scene._player_die()
             _run_idle_frames(manager)
             game_over = manager.active_scene
             assert isinstance(game_over, GameOverScene)
-            screen = pygame.display.get_surface()
+            screen = required(pygame.display.get_surface(), what='the display')
             score = game_over.final_score
             lines = [s for s in game_over.all_sprites if isinstance(s, CenteredLineSprite)]
             expected = [
@@ -1735,7 +1854,7 @@ class TestLevelManagers:
 class TestPlayerJump:
     """A player in the air cannot jump again (both editions)."""
 
-    def test_jump_in_the_air_keeps_the_fall(self, real_scene):
+    def test_jump_in_the_air_keeps_the_fall(self, real_scene: BraveAdventurerSceneBase):
         player = _player_in_the_air(real_scene)
 
         player.jump()
@@ -1747,7 +1866,9 @@ class TestPlayerJump:
 class TestCollectibleBonusIsKept:
     """A gold scarab's bonus stays in the score: score = distance score + bonus points (#204)."""
 
-    def test_collecting_a_gold_scarab_adds_its_bonus_to_the_distance_score(self, real_scene):
+    def test_collecting_a_gold_scarab_adds_its_bonus_to_the_distance_score(
+        self, real_scene: BraveAdventurerSceneBase
+    ):
         player = real_scene.player
         collectible = next(iter(real_scene.collectible_sprites))
         collectible.world_x = player.world_x
@@ -1760,7 +1881,7 @@ class TestCollectibleBonusIsKept:
         distance_score = round(player.max_distance / DISTANCE_SCORE_DIVISOR)
         assert player.score == distance_score + COLLECTIBLE_SCORE_BONUS
 
-    def test_the_bonus_survives_later_frames(self, real_scene):
+    def test_the_bonus_survives_later_frames(self, real_scene: BraveAdventurerSceneBase):
         real_scene._on_player_collect(real_scene.player, next(iter(real_scene.collectible_sprites)))
 
         for _ in range(3):
@@ -1773,7 +1894,9 @@ class TestCollectibleBonusIsKept:
 class TestRespawnStopsWalking:
     """Respawning clears the walk target, so the fading player stands still (#206)."""
 
-    def test_a_player_walking_when_it_dies_does_not_walk_on_while_it_fades(self, real_scene):
+    def test_a_player_walking_when_it_dies_does_not_walk_on_while_it_fades(
+        self, real_scene: BraveAdventurerSceneBase
+    ):
         player = real_scene.player
         # Walking right as it dies: movement input is skipped while respawning, so the walk
         # target stays whatever it was
@@ -1792,7 +1915,7 @@ class TestRespawnStopsWalking:
 class TestRespawnNearTheStart:
     """A death within RESPAWN_OFFSET of the start respawns at x 0.0, a float like every x (#230)."""
 
-    def test_the_clamped_respawn_position_is_a_float(self, real_scene):
+    def test_the_clamped_respawn_position_is_a_float(self, real_scene: BraveAdventurerSceneBase):
         player = real_scene.player
         player.world_x = 50.0
 
