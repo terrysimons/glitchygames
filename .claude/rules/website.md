@@ -47,8 +47,9 @@ nox -s site-publish        # src/website + build/browser/site at games/ (HEAD's 
 # reversing 2026-11-20's side by side; each under its own lock), signing in with the job's OIDC token
 # (the role's ARN is the CircleCI project environment variable SITE_DEPLOY_ROLE_ARN, kept out of the
 # public config because it names the AWS account; no AWS keys are stored)
-# When deploy-docs found the docs already published (no games), deploy-site reads the live stamp
-# https://play.glitchy.games/games/site_build.json (public HTTPS, no AWS) and stops green only if it names
-# that commit; else it fails (owner, 2026-12-19). Its fix: "Rerun from failed" on the pipeline that published
-# those docs (its workspace keeps its games); "Rerun workflow from start" builds no games and only re-checks
+# When deploy-docs found the docs already published (no games), deploy-site runs
+# `python3 infra/src/glitchy_site/games_site.py --commit C` (another reason it stays stdlib only):
+# it reads https://play.glitchy.games/games/site_build.json (public HTTPS, no AWS) and passes only if
+# it names C, else the job fails (owner, 2026-12-19). Its fix: "Rerun from failed" on the pipeline
+# that published those docs (its workspace keeps its games); "Rerun workflow from start" re-checks
 ```

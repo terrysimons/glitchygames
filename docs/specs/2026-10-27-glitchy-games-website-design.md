@@ -212,19 +212,21 @@ publishing to AWS joins that pipeline (Claude's call: no GitHub Actions, one CI 
   `filters: branches: only: main`, its own `serial-group`. A failed docs deploy therefore skips
   the site's publish until the next green merge; a failed site publish can't touch the docs,
   which have already pushed.
-- When the real site (the Arcade) replaces the mockup: the publish needs the browser build, so it moves to
-  a final step of `deploy-docs` (which already holds the build and its caches), or receives the
-  build through a CircleCI workspace. The owner decided, 2026-12-19, when the games joined the
+- When the real site (the Arcade) replaces the mockup: the publish needs the browser build, so it
+  moves to a final step of `deploy-docs` (which already holds the build and its caches), or receives
+  the build through a CircleCI workspace. The owner decided, 2026-12-19, when the games joined the
   site: the workspace; `deploy-site` waits for `deploy-docs` and reuses its games build, so the
-  games are built once (reversing 2026-11-20's side by side). `deploy-docs` builds the games once per merge (its docs hook refuses any not built
-  from its commit) and persists `build/browser/site`; `deploy-site` requires it, takes the games
-  from the workspace, publishes only if they are main's latest commit's (else stops: the newer
-  pipeline publishes), and fails if the games are missing. When `deploy-docs` found its docs
-  already published it built no games: `deploy-site` then reads the live games' stamp over
-  HTTPS and stops only if it names that commit, failing otherwise (the owner, 2026-12-19: CI
-  goes red rather than leave the site behind; see `infra/README.md`, "Rerunning a deploy"). The site therefore publishes after the docs, no longer beside them
-  (2026-11-20 to 2026-12-19). After the merge the owner deploys `GlitchyGamesSite` for the 404
-  page and the version expiry.
+  games are built once (reversing 2026-11-20's side by side). `deploy-docs` builds the games once
+  per merge (its docs hook refuses any not built from its commit) and persists `build/browser/site`;
+  `deploy-site` requires it, takes the games from the workspace, publishes only if they are main's
+  latest commit's (else stops: the newer pipeline publishes), and fails if the games are missing.
+  When `deploy-docs` found its docs already published it built no games: `deploy-site` then reads
+  the live games' stamp over HTTPS and stops only if it names that commit, failing at once otherwise
+  (only a timeout, a lost connection or a 5xx is read again, 3 reads 5 s apart) (the owner,
+  2026-12-19: CI goes red rather than leave the site behind; see `infra/README.md`, "Rerunning a
+  deploy"). The site therefore publishes after the docs, no longer beside them (2026-11-20 to
+  2026-12-19). After the merge the owner deploys `GlitchyGamesSite` for the 404 page and the version
+  expiry.
 - **Credentials: CircleCI OIDC** (no stored AWS keys). The AWS role trusts CircleCI's OIDC
   provider for this organization and project only, and may only write to the site bucket and
   create invalidations on the site distribution. The organization ID and project ID are values

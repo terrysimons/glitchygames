@@ -5148,36 +5148,23 @@ def run_git(*arguments: str, directory: Path) -> str:
     return completed.stdout.strip()
 
 
-class LiveStampAnswer(BaseModel):
-    """One answer the stand-in curl gives for the live games' stamp, as curl reports it.
+class LiveCheckAnswer(BaseModel):
+    """What the stand-in live check answers: its exit status and what it prints.
 
-    ``curl --fail --silent --show-error`` prints the body and exits 0 on a 2xx answer, and on an
-    error prints ``curl: (N) ...`` to standard error and exits N: 22 for an HTTP status of 400 or
-    more, 28 for a timeout (``--max-time``), 6 for a host it cannot resolve.
+    The real one is ``infra/src/glitchy_site/games_site.py`` (unit-tested in
+    infra/tests/test_glitchy_site_games_site.py): exit 0 when the live games are the commit's,
+    1 with the reason and how to republish on standard error otherwise.
     """
 
     model_config = ConfigDict(frozen=True, extra='forbid')
 
     exit_status: int = 0
-    body: str = ''
-    error: str = ''
+    stdout: str = ''
+    stderr: str = ''
 
 
-def stamp_body(commit: str) -> str:
-    """Return the live stamp's body as the builder writes it, naming a commit."""
-    return json.dumps({'commit': commit, 'games': ['paddleslap']}, indent=2) + '\n'
-
-
-NOT_FOUND = LiveStampAnswer(
-    exit_status=22, error='curl: (22) The requested URL returned error: 404\n'
-)
-TIMED_OUT = LiveStampAnswer(
-    exit_status=28,
-    error='curl: (28) Operation timed out after 20002 milliseconds with 0 bytes received\n',
-)
-UNRESOLVED = LiveStampAnswer(
-    exit_status=6, error='curl: (6) Could not resolve host: play.glitchy.games\n'
-)
+# The real live check's script, as the step runs it (from the checkout's root)
+LIVE_CHECK_SCRIPT = 'infra/src/glitchy_site/games_site.py'
 
 
 class ChoiceStepRun(BaseModel):
@@ -5189,8 +5176,7 @@ class ChoiceStepRun(BaseModel):
         stderr: What it printed as errors.
         halted: Whether it asked ``circleci-agent step halt``.
         commits: ``first`` (the pipeline's commit) and ``tip`` (main's latest), by name.
-        stamp_requests: Each stand-in curl call's arguments.
-        sleeps: Each stand-in sleep call's arguments.
+        live_checks: Each live check's arguments (the script, then its options).
         head: The checkout's HEAD after the step.
     """
 
@@ -5201,8 +5187,7 @@ class ChoiceStepRun(BaseModel):
     stderr: str
     halted: bool
     commits: dict[str, str]
-    stamp_requests: list[str]
-    sleeps: list[str]
+    live_checks: list[str]
     head: str
 
 
@@ -5211,25 +5196,26 @@ def run_choice_step(
     *,
     games_commit: str | None,
     already_published: str | None,
-    live_stamp_answers: Sequence[LiveStampAnswer] = (),
+    live_check: LiveCheckAnswer | None = None,
 ) -> ChoiceStepRun:
     """Run deploy-site's choice step under bash against a real repository and stand-ins.
 
     The repository's origin has main at ``first`` then ``tip``; the job starts on ``first``.
-    ``circleci-agent``, ``curl`` (answering the live stamp from ``live_stamp_answers`` in turn,
-    the last repeated) and ``sleep`` (no wait) are stand-ins that record their calls: nothing
-    reaches the network and no time passes.
+    ``circleci-agent`` records its calls. ``python3`` is the real one, but for the live check
+    (``LIVE_CHECK_SCRIPT``), which it records and answers with ``live_check``: nothing reaches
+    the network (none staged: it fails as a check would that could not read the stamp).
 
     Args:
         tmp_path: The test's folder.
         games_commit: The commit, by name, the workspace's games were built from (None: none).
         already_published: The commit, by name, deploy-docs found published (None: it built).
-        live_stamp_answers: The live stamp's answers, in order; ``<first>`` and ``<tip>`` in a
-            body become those commits.
+        live_check: The live check's answer.
 
     Returns:
         What the step did.
     """
+    real_python = shutil.which('python3')
+    assert real_python is not None
     origin = tmp_path / 'origin.git'
     run_git('init', '--quiet', '--bare', str(origin), directory=tmp_path)
     checkout = tmp_path / 'project'
@@ -5253,31 +5239,23 @@ def run_choice_step(
         (checkout / 'website-handoff' / 'docs-already-published').write_text(
             commits[already_published] + '\n', encoding='utf-8'
         )
-    stand_ins = tmp_path / 'bin'
-    stand_ins.mkdir()
     records = tmp_path / 'records'
     records.mkdir()
-    answers = tmp_path / 'answers'
-    answers.mkdir()
-    for number, answer in enumerate(live_stamp_answers, start=1):
-        (answers / f'{number}.status').write_text(f'{answer.exit_status}\n', encoding='utf-8')
-        body = answer.body
-        for name, commit in commits.items():
-            body = body.replace(f'<{name}>', commit)
-        (answers / f'{number}.out').write_text(body, encoding='utf-8')
-        (answers / f'{number}.err').write_text(answer.error, encoding='utf-8')
+    answer = live_check or LiveCheckAnswer(exit_status=1, stderr='no answer staged\n')
+    (records / 'answer.out').write_text(answer.stdout, encoding='utf-8')
+    (records / 'answer.err').write_text(answer.stderr, encoding='utf-8')
+    stand_ins = tmp_path / 'bin'
+    stand_ins.mkdir()
     stand_in_scripts = {
         'circleci-agent': f'echo "$@" >> "{records}/halted"\n',
-        'sleep': f'echo "$@" >> "{records}/sleeps"\n',
-        'curl': (
-            f'echo "$@" >> "{records}/curl"\n'
-            f'calls=$(wc -l < "{records}/curl" | tr -d " ")\n'
-            f'last=$(ls "{answers}" | grep -c "[.]status$")\n'
-            'if [ "$last" -eq 0 ]; then echo "curl: (7) no answer staged" >&2; exit 7; fi\n'
-            'if [ "$calls" -gt "$last" ]; then calls=$last; fi\n'
-            f'cat "{answers}/$calls.out"\n'
-            f'cat "{answers}/$calls.err" >&2\n'
-            f'exit "$(cat "{answers}/$calls.status")"\n'
+        'python3': (
+            f'if [ "$1" = "{LIVE_CHECK_SCRIPT}" ]; then\n'
+            f'  echo "$@" >> "{records}/live_checks"\n'
+            f'  cat "{records}/answer.out"\n'
+            f'  cat "{records}/answer.err" >&2\n'
+            f'  exit {answer.exit_status}\n'
+            'fi\n'
+            f'exec "{real_python}" "$@"\n'
         ),
     }
     for name, body in stand_in_scripts.items():
@@ -5309,8 +5287,7 @@ def run_choice_step(
         stderr=completed.stderr,
         halted=bool(halts),
         commits=commits,
-        stamp_requests=recorded('curl'),
-        sleeps=recorded('sleeps'),
+        live_checks=recorded('live_checks'),
         head=run_git('rev-parse', 'HEAD', directory=checkout),
     )
 
@@ -5344,7 +5321,7 @@ def test_the_site_deploys_choice_step_publishes_only_the_tips_games(
 
     assert run.exit_status == exit_status, run.stderr
     assert run.halted is halted
-    assert run.stamp_requests == []
+    assert run.live_checks == []
     if exit_status == 0 and not halted:
         assert run.head == run.commits['tip']
         assert f'publishing main at {run.commits["tip"]}' in run.stdout
@@ -5352,34 +5329,52 @@ def test_the_site_deploys_choice_step_publishes_only_the_tips_games(
         assert 'No browser games from deploy-docs' in run.stderr
 
 
-LIVE_STAMP_URL = 'https://play.glitchy.games/games/site_build.json'
-# How often the step reads the live stamp before it gives up (LIVE_STAMP_ATTEMPTS)
-LIVE_STAMP_ATTEMPTS = 10
-
-
 @apt_script_needs_bash
-def test_docs_already_published_stops_green_when_the_live_games_are_that_commits(tmp_path):
-    """The live stamp names the commit whose docs are published: nothing to do, stop green.
+def test_docs_already_published_stops_green_when_the_live_check_passes(tmp_path):
+    """The live games are the commit whose docs are published: nothing to do, stop green.
 
-    The owner, 2026-12-19: before stopping as "already published", read the live stamp over
-    plain HTTPS (public, no AWS) and stop only when it names that commit.
+    The owner, 2026-12-19: before stopping as "already published", check the live stamp (over
+    plain HTTPS, no AWS) names that commit. The step asks the live check about main's tip.
     """
     run = run_choice_step(
         tmp_path,
         games_commit=None,
         already_published='tip',
-        live_stamp_answers=[LiveStampAnswer(body=stamp_body('<tip>'))],
+        live_check=LiveCheckAnswer(stdout="The live games are the tip's: nothing to publish\n"),
     )
-    tip = run.commits['tip']
 
     assert run.exit_status == 0, run.stderr
     assert run.halted
-    assert len(run.stamp_requests) == 1
-    request = run.stamp_requests[0].split()
-    assert request[-1] == LIVE_STAMP_URL
-    assert {'--fail', '--max-time'} <= set(request)
-    assert run.sleeps == []
-    assert f"The live games are {tip}'s" in run.stdout
+    assert run.live_checks == [f'{LIVE_CHECK_SCRIPT} --commit {run.commits["tip"]}']
+    assert 'nothing to publish' in run.stdout
+    assert run.head == run.commits['first']
+
+
+@apt_script_needs_bash
+def test_docs_already_published_fails_when_the_live_check_fails(tmp_path):
+    """The live check fails (any reason): the job fails with its message, and never halts."""
+    message = "The live site is not the tip's: the live games are the first's.\nTo republish: ...\n"
+    run = run_choice_step(
+        tmp_path,
+        games_commit=None,
+        already_published='tip',
+        live_check=LiveCheckAnswer(exit_status=1, stderr=message),
+    )
+
+    assert run.exit_status == 1
+    assert not run.halted
+    assert run.live_checks == [f'{LIVE_CHECK_SCRIPT} --commit {run.commits["tip"]}']
+    assert message in run.stderr
+
+
+def test_the_live_check_the_step_runs_is_the_real_one():
+    """The script the step names exists, and is the module with the live check's command."""
+    script = PROJECT_ROOT / LIVE_CHECK_SCRIPT
+    text = script.read_text(encoding='utf-8')
+
+    assert f'python3 {LIVE_CHECK_SCRIPT} --commit "$published"' in deploy_site_choice_step()
+    assert "if __name__ == '__main__':\n    sys.exit(main())" in text
+    assert 'def live_games_problem(' in text
 
 
 def test_the_site_deploy_takes_the_games_from_the_workspace_and_fails_without_them():
@@ -5415,8 +5410,11 @@ def test_the_site_deploy_stops_when_another_pipeline_publishes():
         assert 'exit 0' in block
     already = step[step.index('if [ -f website-handoff/docs-already-published ]; then') :]
     already = already[: already.index('\n            fi\n')]
-    assert 'live_stamp_url=https://play.glitchy.games/games/site_build.json' in already
-    assert already.rstrip().endswith('exit 1')
+    assert f'python3 {LIVE_CHECK_SCRIPT} --commit' in already
+    # Under set -e the check's failure ends the step before the halt
+    assert already.index('--commit') < already.index(
+        'circleci-agent step halt', already.index('--commit')
+    )
 
 
 def test_the_site_deploy_uses_oidc_not_stored_keys():
@@ -6859,81 +6857,3 @@ def test_a_failing_basedpyright_run_without_an_emptying_fails_as_before(capsys):
         run_basedpyright_session(output=BASEDPYRIGHT_FALSE_ERROR, failing=True)
 
     assert BASEDPYRIGHT_FALSE_ERROR in capsys.readouterr().out
-
-
-# Live stamps that are not the published commit's, each with what the failure names. The stand-in
-# gives the same answer on every attempt
-LIVE_STAMP_FAILURES = {
-    'another-commit': (
-        LiveStampAnswer(body=stamp_body('<first>')),
-        "the live games' stamp names <first>, not <tip>",
-    ),
-    'not-found': (NOT_FOUND, 'could not be read: curl: (22) The requested URL returned error: 404'),
-    'timed-out': (TIMED_OUT, 'could not be read: curl: (28) Operation timed out'),
-    'unreachable': (UNRESOLVED, 'could not be read: curl: (6) Could not resolve host'),
-    'not-json': (
-        LiveStampAnswer(body='<html>Nothing here</html>'),
-        'names no commit (not a stamp: <html>Nothing here</html>)',
-    ),
-    'not-an-object': (LiveStampAnswer(body='["<tip>"]'), 'names no commit'),
-    'commit-not-a-string': (
-        LiveStampAnswer(body='{"commit": 7, "games": []}'),
-        'names no commit',
-    ),
-    'empty': (LiveStampAnswer(body=''), 'names no commit'),
-}
-
-
-@apt_script_needs_bash
-@pytest.mark.parametrize(
-    ('answer', 'reason'), LIVE_STAMP_FAILURES.values(), ids=LIVE_STAMP_FAILURES.keys()
-)
-def test_docs_already_published_fails_when_the_live_games_are_not_that_commits(
-    tmp_path, answer, reason
-):
-    """A stale, missing or unreadable live stamp fails the job: CI red, not a site left behind.
-
-    The failure names both commits and how to republish ("Rerun from failed", or the command),
-    and says "Rerun workflow from start" would stop here again. Every attempt is made, waiting
-    between them, before giving up.
-    """
-    run = run_choice_step(
-        tmp_path, games_commit=None, already_published='tip', live_stamp_answers=[answer]
-    )
-    first, tip = run.commits['first'], run.commits['tip']
-    error = run.stderr
-
-    assert run.exit_status == 1, error
-    assert not run.halted
-    assert len(run.stamp_requests) == LIVE_STAMP_ATTEMPTS
-    assert run.sleeps == ['30'] * (LIVE_STAMP_ATTEMPTS - 1)
-    assert reason.replace('<first>', first).replace('<tip>', tip) in error
-    assert f"The live site is not {tip}'s" in error
-    assert '"Rerun from failed"' in error
-    assert 'uv run python -m scripts.build_browser_bundle all, then nox -s site-publish' in error
-    assert '"Rerun workflow from start" of this pipeline stops here again' in error
-    assert run.head == first
-
-
-@apt_script_needs_bash
-def test_docs_already_published_waits_for_a_concurrent_publish_to_land(tmp_path):
-    """The other pipeline's publish (and its invalidation) may land a little later: retried.
-
-    Old games, then a 404 mid-publish, then the tip's games: stop green on the third attempt.
-    """
-    run = run_choice_step(
-        tmp_path,
-        games_commit=None,
-        already_published='tip',
-        live_stamp_answers=[
-            LiveStampAnswer(body=stamp_body('<first>')),
-            NOT_FOUND,
-            LiveStampAnswer(body=stamp_body('<tip>')),
-        ],
-    )
-
-    assert run.exit_status == 0, run.stderr
-    assert run.halted
-    assert len(run.stamp_requests) == 3
-    assert run.sleeps == ['30', '30']
-    assert 'Attempt 2 of 10' in run.stdout

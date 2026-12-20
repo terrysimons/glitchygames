@@ -1269,13 +1269,14 @@ jobs:
       # older pipeline's deploy cannot put an older site back). If deploy-docs found its commit's
       # docs already published, it built no games: the deploy that published those docs should
       # have published the site. This job then reads the live games' stamp
-      # (https://play.glitchy.games/games/site_build.json, public, no AWS) and stops,
-      # successfully, only when it names that commit; otherwise it fails, so CI goes red rather
-      # than leave the site behind (the owner, 2026-12-19). It tries LIVE_STAMP_ATTEMPTS times,
-      # LIVE_STAMP_RETRY_SECONDS apart, for a concurrent publish and its invalidation to land.
-      # "Rerun workflow from start" of such a pipeline lands here again (its deploy-docs builds
-      # no games); "Rerun from failed" of the pipeline that published the docs, whose deploy-site
-      # failed, republishes with the games still in its workspace. Games missing otherwise fail the job (nox -s
+      # (https://play.glitchy.games/games/site_build.json, public, no AWS) with
+      # glitchy_site/games_site.py (standard library only, so the image's python3 runs it) and
+      # stops, successfully, only when it names that commit; otherwise it fails, so CI goes red
+      # rather than leave the site behind (the owner, 2026-12-19). Only a timeout, a lost
+      # connection or a 5xx is read again (3 reads, 5 s apart). "Rerun workflow from start" of
+      # such a pipeline lands here again (its deploy-docs builds no games); "Rerun from failed"
+      # of the pipeline that published the docs, whose deploy-site failed, republishes with the
+      # games still in its workspace. Games missing otherwise fail the job (nox -s
       # site-publish also refuses a checkout off main, and games not built from HEAD)
       - run:
           name: "Move to main's latest commit, which deploy-docs built the games from"
@@ -1291,42 +1292,10 @@ jobs:
                 exit 0
               fi
               echo "deploy-docs found $published's docs already published, so it built no games: checking the live site has them"
-              live_stamp_url=https://play.glitchy.games/games/site_build.json
-              LIVE_STAMP_ATTEMPTS=10
-              LIVE_STAMP_RETRY_SECONDS=30
-              curl_errors=$(mktemp)
-              problem=""
-              for attempt in $(seq 1 "$LIVE_STAMP_ATTEMPTS"); do
-                if live_stamp=$(curl --fail --silent --show-error --max-time 20 "$live_stamp_url" 2> "$curl_errors"); then
-                  live_commit=$(printf '%s' "$live_stamp" | python3 -c 'import json, sys
-            try:
-                stamp = json.load(sys.stdin)
-            except ValueError:
-                stamp = None
-            commit = stamp.get("commit") if isinstance(stamp, dict) else None
-            print(commit if isinstance(commit, str) else "")')
-                  if [ "$live_commit" = "$published" ]; then
-                    echo "The live games are $published's: nothing to publish"
-                    circleci-agent step halt
-                    exit 0
-                  fi
-                  problem="the live games' stamp names ${live_commit:-no commit (not a stamp: $(printf '%s' "$live_stamp" | head -c 200))}, not $published"
-                else
-                  problem="$live_stamp_url could not be read: $(tr '\n' ' ' < "$curl_errors")"
-                fi
-                echo "Attempt $attempt of $LIVE_STAMP_ATTEMPTS: $problem"
-                if [ "$attempt" -lt "$LIVE_STAMP_ATTEMPTS" ]; then
-                  sleep "$LIVE_STAMP_RETRY_SECONDS"
-                fi
-              done
-              {
-                echo "The live site is not $published's: $problem."
-                echo "Its docs were published by another deploy, whose deploy-site should have published the site. To republish:"
-                echo "- in CircleCI, \"Rerun from failed\" on the earlier pipeline that published $published's docs (its workspace holds the games; this one's holds none); or"
-                echo "- from a checkout of main at $published: uv run python -m scripts.build_browser_bundle all, then nox -s site-publish."
-                echo "\"Rerun workflow from start\" of this pipeline stops here again: its docs deploy finds the docs published and builds no games."
-              } >&2
-              exit 1
+              # Exits 1, naming both commits and how to republish, unless the live games are its
+              python3 infra/src/glitchy_site/games_site.py --commit "$published"
+              circleci-agent step halt
+              exit 0
             fi
             stamp=build/browser/site/site_build.json
             if [ ! -f "$stamp" ]; then

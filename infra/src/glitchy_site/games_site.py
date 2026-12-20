@@ -18,15 +18,29 @@ under this module's own name (``glitchy_site.games_site``) and only when no modu
 is loaded yet: one module, so one ``GamesSiteRefusedError`` class, whichever loaded it. The
 commit being published is each caller's to give (the docs hook asks git; ``nox -s site-publish``
 passes ``git rev-parse HEAD`` as the publisher's ``--commit``).
+
+It also checks the live site (``live_games_problem``, and ``main`` when run as a script): CircleCI's
+``deploy-site``, when the docs deploy found its commit's docs already published and so built no
+games, runs ``python3 infra/src/glitchy_site/games_site.py --commit <commit>`` (the image's
+Python, before any project is installed) and stops, successfully, only when the live games'
+stamp names that commit; otherwise the job fails, so CI goes red rather than leave the site
+behind (the owner, 2026-12-19).
 """
 
 from __future__ import annotations
 
+import argparse
+import http.client
 import json
 import shutil
+import sys
+import time
+import urllib.error
+import urllib.request
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Callable, Sequence
     from pathlib import Path
 
 # The stamp the builder writes into the games site (scripts/build_browser_bundle.py's
@@ -37,6 +51,21 @@ SITE_STAMP_NAME = 'site_build.json'
 GAMES_DIRECTORY_NAME = 'games'
 # How to build a games site, for the refusals' messages (run from the repository root)
 GAMES_BUILD_COMMAND = 'uv run python -m scripts.build_browser_bundle all'
+# The live games' stamp: public HTTPS, so reading it needs no AWS access
+LIVE_STAMP_URL = 'https://play.glitchy.games/games/site_build.json'
+# How long one read of the live stamp may take
+LIVE_STAMP_TIMEOUT_SECONDS = 20
+# Reads of the live stamp before a transient failure (a timeout, no connection, a 5xx) fails the
+# check. A stamp naming another commit, a malformed one or a 404 fails at once: deploy-site holds
+# its serial-group lock, so the pipeline that publishes ran before this one, and waiting changes
+# nothing (and holding the lock while polling would block that pipeline if it were queued)
+LIVE_STAMP_ATTEMPTS = 3
+# The pause between those reads
+LIVE_STAMP_RETRY_SECONDS = 5
+# The most of the live stamp read: a real stamp is a few hundred bytes
+LIVE_STAMP_MAX_BYTES = 65536
+# The lowest HTTP status a server error has: retried, as transient
+SERVER_ERROR_STATUS = 500
 
 
 class GamesSiteRefusedError(ValueError):
@@ -172,3 +201,163 @@ def compose_site(
         raise GamesSiteRefusedError(message)
     shutil.copytree(website_directory, output_directory, dirs_exist_ok=True)
     shutil.copytree(games_directory, output_directory / GAMES_DIRECTORY_NAME)
+
+
+class LiveStampReadError(Exception):
+    """The live stamp could not be read.
+
+    Attributes:
+        transient: Whether reading again may succeed (a timeout, no connection, a 5xx).
+
+    """
+
+    def __init__(self, message: str, *, transient: bool) -> None:
+        """Keep the reason and whether it may pass.
+
+        Args:
+            message: Why the stamp could not be read.
+            transient: Whether reading again may succeed.
+
+        """
+        super().__init__(message)
+        self.transient = transient
+
+
+def read_live_stamp() -> bytes:
+    """Return the live games' stamp's bytes (``LIVE_STAMP_URL``), at most one byte past the cap.
+
+    Returns:
+        The body, up to ``LIVE_STAMP_MAX_BYTES`` + 1 bytes (one more says it is too long).
+
+    Raises:
+        LiveStampReadError: The read failed; ``transient`` says whether to try again.
+
+    """
+    try:
+        with urllib.request.urlopen(LIVE_STAMP_URL, timeout=LIVE_STAMP_TIMEOUT_SECONDS) as response:
+            return response.read(LIVE_STAMP_MAX_BYTES + 1)
+    except urllib.error.HTTPError as error:
+        # A 404 is the distribution's error response for a key S3 lacks (site_stack.py's
+        # MISSING_FILE_STATUSES): no stamp is published (no games publish yet, or a
+        # --without-games publish removed it). Every publish invalidates /*, error responses
+        # included, so a 404 is no cache left over from before the publishing deploy: not
+        # transient, unlike a server error
+        error.close()
+        message = f'{LIVE_STAMP_URL} answered HTTP {error.code} ({error.reason})'
+        raise LiveStampReadError(message, transient=error.code >= SERVER_ERROR_STATUS) from error
+    except urllib.error.URLError as error:
+        # No connection: the name did not resolve, the connection was refused, or connecting
+        # timed out (the reason is then a TimeoutError)
+        message = f'{LIVE_STAMP_URL} could not be reached ({error.reason})'
+        raise LiveStampReadError(message, transient=True) from error
+    except (TimeoutError, OSError, http.client.HTTPException) as error:
+        # Reading the answer timed out, or the connection broke off mid-answer
+        message = f'{LIVE_STAMP_URL} could not be read ({type(error).__name__}: {error})'
+        raise LiveStampReadError(message, transient=True) from error
+
+
+def live_stamp_commit_problem(*, body: bytes, commit: str) -> str | None:
+    """Return why the live stamp is not ``commit``'s, or None when it names that commit.
+
+    Args:
+        body: The live stamp's bytes, as read (``read_live_stamp``).
+        commit: The commit whose games should be live (its full hash).
+
+    Returns:
+        The reason (too long, not JSON, not a stamp, another commit's), or None.
+
+    """
+    if len(body) > LIVE_STAMP_MAX_BYTES:
+        return f'the live stamp is longer than {LIVE_STAMP_MAX_BYTES} bytes: it is no stamp'
+    try:
+        stamp = json.loads(body)
+    except ValueError as error:
+        # JSONDecodeError and UnicodeDecodeError are both ValueErrors
+        return f'the live stamp is not JSON ({error}): {body[:200]!r}'
+    live_commit = stamp.get('commit') if isinstance(stamp, dict) else None
+    if not isinstance(live_commit, str):
+        return f'the live stamp names no commit: {body[:200]!r}'
+    if live_commit != commit:
+        return f"the live games are {live_commit}'s, not {commit}'s"
+    return None
+
+
+def live_games_problem(*, commit: str, sleep: Callable[[float], None] | None = None) -> str | None:
+    """Return why the live games are not ``commit``'s, or None when they are.
+
+    A transient read failure is tried again, ``LIVE_STAMP_ATTEMPTS`` reads in all,
+    ``LIVE_STAMP_RETRY_SECONDS`` apart; anything else is the answer at once.
+
+    Args:
+        commit: The commit whose games should be live (its full hash).
+        sleep: Waits between reads (default ``time.sleep``, resolved at call time).
+
+    Returns:
+        The reason, or None.
+
+    """
+    wait = time.sleep if sleep is None else sleep
+    attempt = 1
+    while True:
+        try:
+            body = read_live_stamp()
+        except LiveStampReadError as error:
+            if not error.transient or attempt == LIVE_STAMP_ATTEMPTS:
+                return f'{error} (read {attempt} of {LIVE_STAMP_ATTEMPTS})'
+            sys.stdout.write(f'Read {attempt} of {LIVE_STAMP_ATTEMPTS}: {error}; trying again\n')
+            wait(LIVE_STAMP_RETRY_SECONDS)
+            attempt += 1
+            continue
+        return live_stamp_commit_problem(body=body, commit=commit)
+
+
+def republish_advice(*, commit: str) -> str:
+    """Return how to republish ``commit``'s site, for the check's failure.
+
+    Args:
+        commit: The commit whose site should be live.
+
+    Returns:
+        The advice, a line per way.
+
+    """
+    return (
+        f'Its docs were published by an earlier pipeline, whose deploy-site should have '
+        f'published the site. To republish:\n'
+        f'- in CircleCI, "Rerun from failed" on the earlier pipeline that published '
+        f"{commit}'s docs (its workspace holds the games; this one's holds none); or\n"
+        f'- from a checkout of main at {commit}: {GAMES_BUILD_COMMAND}, then nox -s site-publish.\n'
+        f'"Rerun workflow from start" of this pipeline fails here again: its docs deploy finds '
+        f'the docs published and builds no games.\n'
+    )
+
+
+def main(
+    arguments: Sequence[str] | None = None, *, sleep: Callable[[float], None] | None = None
+) -> int:
+    """Check the live games are a commit's: exit 0 when they are, else 1 with how to republish.
+
+    Args:
+        arguments: The command line (default: ``sys.argv[1:]``).
+        sleep: Waits between reads (default ``time.sleep``, resolved at call time).
+
+    Returns:
+        The exit status.
+
+    """
+    parser = argparse.ArgumentParser(
+        description=f"Check the live games' stamp ({LIVE_STAMP_URL}) names a commit."
+    )
+    parser.add_argument('--commit', required=True, help='The commit whose games should be live')
+    commit = parser.parse_args(arguments).commit
+    problem = live_games_problem(commit=commit, sleep=sleep)
+    if problem is None:
+        sys.stdout.write(f"The live games are {commit}'s: nothing to publish\n")
+        return 0
+    sys.stderr.write(f"The live site is not {commit}'s: {problem}.\n")
+    sys.stderr.write(republish_advice(commit=commit))
+    return 1
+
+
+if __name__ == '__main__':
+    sys.exit(main())
