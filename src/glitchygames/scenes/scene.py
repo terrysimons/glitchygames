@@ -545,6 +545,26 @@ def release_live_voices_in_the_current_context() -> None:
         scene_manager.release_live_voices()
 
 
+def quit_in_the_current_context() -> bool:
+    """Ask the current context's scene manager to end the run (``SceneManager.quit``), if any.
+
+    For ``GameEngine.quit_game``, which pygame also calls at every ``pygame.quit()``
+    (``pygame.register_quit``): looked up without making a scene manager. With none there is no
+    run to end, and nothing is posted: a QUIT posted then would be lost anyway, as
+    ``pygame.quit()`` empties SDL's queue after its quit callbacks run.
+
+    Returns:
+        True when a scene manager was asked, False when the context has none.
+
+    """
+    scene_manager = _scene_manager_for_class(scene_manager_class=SceneManager)
+    if scene_manager is None:
+        LOG.debug('No scene manager in this context: no run to quit, no QUIT posted')
+        return False
+    scene_manager.quit()
+    return True
+
+
 def _current_engine_options(owner: type) -> dict[str, Any] | None:
     """Return the current context's manager's engine options (``SceneManager.OPTIONS`` on a class).
 
@@ -3401,6 +3421,10 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         that quits on a key's press (the pause and game-over screens' ESC, the games' Q) asks once
         per press however long the key is held, without asking ``is_key_repeat`` itself
         (bugs/2026-12-19-holding-esc-on-the-pause-screen-asks-to-quit-on-every-repeat.md).
+
+        The one gate, by design (the owner, 2026-12-19): a quit asked while a key's repeat is being
+        delivered is dropped, whoever asks. A "hold a key to quit" feature must ask on the press,
+        never on its repeats.
         """
         if self._delivering_key_repeat:
             self.log.info("Not posting QUIT: asked for by a held key's repeat, not a new press")

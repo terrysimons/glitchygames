@@ -29,7 +29,9 @@
 - **Defect class**: a held key's repeats counted as new presses: a handler acting on a key-down
   without asking `SceneManager.is_key_repeat`. For quitting, the property is: a quit request is
   posted at most once per physical press, repeats included.
-- **Solution**: at the shared place, the quit path. `SceneManager.deliver_event`, which every event of a
+- **Solution**: one central gate in `quit()`, no check per site (the owner, 2026-12-19). A quit asked
+  while a key's repeat is being delivered is dropped, by design; a later "hold a key to quit" feature
+  must ask on the press, not on its repeats. `SceneManager.deliver_event`, which every event of a
   frame goes through, notes for the whole of an event's delivery (its key-down handler, its chord
   handler, a raw `process_event` scene) whether it is a key's repeat (`_deliver_noting_key_repeat`, from
   `HeldPresses.is_repeat_of_held_press`). `SceneManager.quit_game` (`quit()`) posts no QUIT while one is
@@ -44,6 +46,14 @@
     event but `SceneManager.quit_game` and one named exception, `GameEngine._hand_back_power_on`
     (the player's own window close during the CRT power-on sequence, posted again as the player's
     recorded input; `quit()` would post it as the engine's own event).
+  - `GameEngine.quit_game`, which pygame also calls at every `pygame.quit()` (`register_quit`), asks
+    the context's existing scene manager only (`quit_in_the_current_context`) and never makes one.
+    With none it posts nothing: there is no run to end, and a probe showed a QUIT posted from a
+    `register_quit` callback is gone after `pygame.quit()` (SDL's queue is emptied; none after
+    `pygame.init()` again).
+- **Left as they are (the owner, 2026-12-19)**: a choice in Bitmappy's quit prompt made by a repeat
+  would save or give up the changes and then have its QUIT dropped (hard to reach: choosing needs a
+  fresh press, which ends the repeats); and the gate has no opt-out and logs at INFO only.
 - **Tests**:
   - `test_a_held_escape_asks_to_quit_once` (pause screen; the strict xfail, now passing; it counts the
     QUITs that reach `on_quit_event` rather than the calls to `quit()`, which the fix still gets).
@@ -76,9 +86,12 @@
   | `engine/game_engine.py` signal and supervisor paths | `quit_requested` / a posted QUIT, no key | not in the class |
 
 - **Outside the quit path, the same class, not fixed (reported)**: the games' other press actions also
-  fire on repeats, as `ActionMap.get_action` names the action for a repeat as for a press: Brave
-  Adventurer's and Clockwork Keep's jump (a held jump key may jump again on a repeat once landed; not reproduced),
-  and every game's P pause (harmless: the pause screen is active by the repeat).
+  fire on repeats, as `ActionMap.get_action` names the action for a repeat as for a press.
+  - The held jump re-jumps on every landing (its own item; reproduced by the review through the
+    engine, `golden_game` and `post_input_event`): Up held for 240 frames with SDL's default repeat
+    (the first repeat at frame 30, then every 2 frames) took off 6 times in Clockwork Keep and 5 in
+    Brave Adventurer (classic), against once each with no repeats. Papyrus not measured.
+  - Every game's P pause: harmless, as the pause screen is active by the repeat.
   - `ConfirmationDialogScene.on_key_down_event` chooses on Enter, Space or Esc without asking
     `is_key_repeat`, so a key held since before the dialog opened (Space or Enter held as the
     window is closed over Bitmappy's unsaved work) chooses on its first repeat there: a choice the

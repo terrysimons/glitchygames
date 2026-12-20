@@ -5,9 +5,10 @@ delivered, so a key held with key repeat on asks to quit once, for its press
 (bugs/2026-12-19-holding-esc-on-the-pause-screen-asks-to-quit-on-every-repeat.md). A QUIT event
 built anywhere else in the engine or a workspace member would skip that. The scan finds every
 ``Event(...)`` call (``pygame.event.Event``, an ``Event`` imported by name, any attribute named
-``Event``) whose first argument is ``QUIT`` (``pygame.QUIT``, ``pygame.locals.QUIT``, a ``QUIT``
-imported by name), by the function it is in. Its limit: a type it cannot resolve by name (the
-number 256, a stored constant) is not seen.
+``Event``) whose type is ``QUIT`` (``pygame.QUIT``, ``pygame.locals.QUIT``, a ``QUIT`` imported by
+name), given as the first argument, as ``type=``, or as a ``'type'`` key of a dict literal unpacked
+into it (``**{'type': QUIT}``), by the function it is in. Its limit: a type it cannot resolve by
+name (the number 256, a stored constant, a dict built elsewhere) is not seen.
 """
 
 from __future__ import annotations
@@ -63,6 +64,25 @@ def _is_event_constructor(node: ast.AST) -> bool:
     return isinstance(node, ast.Attribute) and node.attr == EVENT_NAME
 
 
+def _gives_quit_type(call: ast.Call) -> bool:
+    """Report whether an ``Event(...)`` call's type is QUIT, however the type is given.
+
+    Returns:
+        True for the first argument, ``type=``, or ``**{'type': ...}`` naming QUIT.
+
+    """
+    if call.args and _is_quit_type(call.args[0]):
+        return True
+    for keyword in call.keywords:
+        if keyword.arg == 'type' and _is_quit_type(keyword.value):
+            return True
+        if keyword.arg is None and isinstance(keyword.value, ast.Dict):
+            for key, value in zip(keyword.value.keys, keyword.value.values, strict=True):
+                if isinstance(key, ast.Constant) and key.value == 'type' and _is_quit_type(value):
+                    return True
+    return False
+
+
 def quit_events_built(*, source_path: Path) -> list[tuple[str, int]]:
     """List each QUIT event a file builds, with the function it is built in.
 
@@ -81,8 +101,7 @@ def quit_events_built(*, source_path: Path) -> list[tuple[str, int]]:
             if (
                 isinstance(child, ast.Call)
                 and _is_event_constructor(child.func)
-                and child.args
-                and _is_quit_type(child.args[0])
+                and _gives_quit_type(child)
             ):
                 built.append((function_name, child.lineno))
             visit(child, function_name)
@@ -116,7 +135,7 @@ def test_every_allowed_function_still_builds_one():
 
 
 def test_the_scan_catches_a_planted_quit_in_each_spelling(tmp_path):
-    """``pygame.event.Event``, ``Event`` and ``QUIT`` imported by name, at module level too."""
+    """``pygame.event.Event``, ``Event`` and ``QUIT`` by name, ``type=``, ``**{'type': ...}``."""
     source_path = tmp_path / 'planted.py'
     source_path.write_text(
         'import pygame\n'
@@ -133,7 +152,13 @@ def test_the_scan_catches_a_planted_quit_in_each_spelling(tmp_path):
         '        def inner():\n'
         '            return pygame.event.Event(pygame.locals.QUIT)\n'
         '\n'
-        'AT_IMPORT = Event(pygame.QUIT)\n',
+        'AT_IMPORT = Event(pygame.QUIT)\n'
+        '\n'
+        'def by_keyword():\n'
+        '    post_event(pygame.event.Event(type=pygame.QUIT))\n'
+        '\n'
+        'def by_unpacked_dict():\n'
+        "    post_event(Event(**{'type': QUIT, 'reason': 'planted'}))\n",
         encoding='utf-8',
     )
 
@@ -142,6 +167,8 @@ def test_the_scan_catches_a_planted_quit_in_each_spelling(tmp_path):
         ('by_name', 10),
         ('inner', 13),
         ('<module>', 15),
+        ('by_keyword', 18),
+        ('by_unpacked_dict', 21),
     ]
 
 
@@ -154,7 +181,9 @@ def test_the_scan_leaves_other_events_and_quit_comparisons_alone(tmp_path):
         'def handle(event):\n'
         '    if event.type == pygame.QUIT:\n'
         '        return pygame.event.Event(pygame.KEYDOWN, key=pygame.K_q)\n'
-        '    return pygame.event.Event()\n',
+        '    if event.type == pygame.KEYUP:\n'
+        '        return pygame.event.Event(type=pygame.KEYDOWN, key=pygame.K_q)\n'
+        "    return pygame.event.Event(**{'type': pygame.KEYUP}, reason=pygame.QUIT)\n",
         encoding='utf-8',
     )
 

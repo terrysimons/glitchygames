@@ -89,6 +89,7 @@ from glitchygames.performance import AdaptiveClamping
 from glitchygames.recording import json_safe_value, post_input_event
 from glitchygames.replay.driver import apply_recorded_screen_size
 from glitchygames.scenes import Scene, SceneManager
+from glitchygames.scenes.scene import SCENE_MANAGERS_SLOT
 from glitchygames.screen_fit import FitScreen
 from glitchygames.sources import (
     active_sources,
@@ -3473,12 +3474,28 @@ class TestGameEngineQuitGame:
     """Test GameEngine.quit_game class method."""
 
     def test_quit_game_posts_quit_event(self):
-        """quit_game puts one QUIT event on SDL's real queue."""
+        """With a scene manager in the context, quit_game puts one QUIT on SDL's real queue."""
+        SceneManager()
         pygame.event.clear(pygame.QUIT)
 
         GameEngine.quit_game()
 
         assert len(pygame.event.get(pygame.QUIT)) == 1
+
+    def test_quit_game_in_a_context_with_no_scene_manager_makes_none_and_posts_nothing(self):
+        """No run to end: no scene manager is made and no QUIT posted.
+
+        pygame calls quit_game at every ``pygame.quit()`` (``register_quit``), also in a context
+        with no manager, and a QUIT posted from there is lost with SDL's queue anyway.
+        """
+        fresh_context = EngineContext(name='no scene manager')
+        pygame.event.clear(pygame.QUIT)
+
+        with fresh_context.active():
+            GameEngine.quit_game()
+
+        assert fresh_context.value(slot=SCENE_MANAGERS_SLOT) == {}
+        assert pygame.event.get(pygame.QUIT) == []
 
 
 class TestGetAttrAttributeError:

@@ -195,6 +195,7 @@ from glitchygames.replay.tools.registry import (
 from glitchygames.replay.tools.settings import find_project_root, stored_path
 from glitchygames.replay.viewer import run_watched_replay_async
 from glitchygames.scenes import Scene, SceneManager
+from glitchygames.scenes.scene import quit_in_the_current_context
 from glitchygames.screen_fit import FitScreen, desktop_size_of_the_window, fitted_resolution
 from glitchygames.sources import (
     active_sources,
@@ -4891,9 +4892,11 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         """Ask to end the run: the current context's ``scene_manager.quit()`` posts the QUIT.
 
         That is the one place a QUIT is posted (tests/test_quit_post_source_guard.py), so a quit
-        asked for here while a key's repeat is delivered posts none, as there.
+        asked for here while a key's repeat is delivered posts none, as there. A context with no
+        scene manager gets none made, and no QUIT (``quit_in_the_current_context``): pygame calls
+        this at every ``pygame.quit()``, also after the engine's run.
         """
-        SceneManager().quit()
+        quit_in_the_current_context()
 
     def handle_event(self, event: events.HashableEvent) -> None:
         """Handle pygame events.
