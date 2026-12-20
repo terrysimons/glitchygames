@@ -1558,6 +1558,48 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
                 own (``self.options``) and the scene gets them at construction.
 
         """
+        parser, game_args_method = cls.argument_parser(game=game)
+        args: argparse.Namespace = parser.parse_args()
+
+        # Set the logging level
+        logging.basicConfig(
+            format=LOG_FORMAT,
+            level=args.log_level.upper(),
+        )
+        if game_args_method is None:
+            # A hint for the game's author, at INFO (--log-level info shows it). Logged once the
+            # level is set: before basicConfig only Python's last-resort handler saw it, which
+            # drops INFO, so it never showed at any level (D18's report)
+            cls.log.info('Game does not implement arguments.  Add a def args(parser) class method.')
+
+        # Stored on nothing here: __init__ keeps them as the engine's own (self.options)
+        options: dict[str, Any] = vars(args)
+
+        # Resolve the effective target FPS; --target-fps defaults to None so that an explicit
+        # value (including 0 = uncapped) can be told apart from "not passed".
+        options['target_fps'] = cls.resolve_target_fps(
+            command_line_target_fps=options.get('target_fps'),
+            game=game,
+        )
+
+        return options
+
+    @classmethod
+    def argument_parser(
+        cls, *, game: type[Scene] | Scene
+    ) -> tuple[argparse.ArgumentParser, Callable[..., Any] | None]:
+        """Build a game's command-line parser: the engine's options, then the game's own.
+
+        A game argument with a flag the engine already added ends the process with
+        ``ExitCode.OPTIONS_REFUSED`` (``initialize_arguments`` says how).
+
+        Args:
+            game: The game.
+
+        Returns:
+            The parser, and the game's ``args`` class method (None when it declares none).
+
+        """
         parser: argparse.ArgumentParser = argparse.ArgumentParser(
             f'{game.NAME} version {game.VERSION}',
         )
@@ -1595,30 +1637,26 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
                     ),
                 )
 
-        args: argparse.Namespace = parser.parse_args()
+        return parser, game_args_method
 
-        # Set the logging level
-        logging.basicConfig(
-            format=LOG_FORMAT,
-            level=args.log_level.upper(),
-        )
-        if game_args_method is None:
-            # A hint for the game's author, at INFO (--log-level info shows it). Logged once the
-            # level is set: before basicConfig only Python's last-resort handler saw it, which
-            # drops INFO, so it never showed at any level (D18's report)
-            cls.log.info('Game does not implement arguments.  Add a def args(parser) class method.')
+    @classmethod
+    def option_names(cls, *, game: type[Scene] | Scene) -> frozenset[str]:
+        """Return the name of every option a game's parser has (each argparse action's ``dest``).
 
-        # Stored on nothing here: __init__ keeps them as the engine's own (self.options)
-        options: dict[str, Any] = vars(args)
+        Some store no value, so a run's parsed options never hold them: argparse's ``--help``,
+        and a game's ``--version`` (argparse's version action). A recording that holds one still
+        holds an option the game has (``replay.driver.warn_of_options_from_another_build``).
 
-        # Resolve the effective target FPS; --target-fps defaults to None so that an explicit
-        # value (including 0 = uncapped) can be told apart from "not passed".
-        options['target_fps'] = cls.resolve_target_fps(
-            command_line_target_fps=options.get('target_fps'),
-            game=game,
-        )
+        Args:
+            game: The game.
 
-        return options
+        Returns:
+            The names.
+
+        """
+        parser, _ = cls.argument_parser(game=game)
+        # argparse keeps its actions here, and only here (as inner_game.engine_option_actions)
+        return frozenset(action.dest for action in parser._actions)
 
     def _resolve_a_fitted_resolution(self: Self) -> None:
         """Turn a FitScreen default into the run's ``--resolution``, once, as the run starts.

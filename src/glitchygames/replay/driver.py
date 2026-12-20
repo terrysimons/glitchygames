@@ -3707,26 +3707,40 @@ def refuse_recorded_flags(*, recorded: Mapping[str, Any], flag_catalog: FlagCata
 
 
 def warn_of_options_from_another_build(
-    *, options: Mapping[str, Any], recorded: Mapping[str, Any], flag_catalog: FlagCatalog
+    *,
+    options: Mapping[str, Any],
+    recorded: Mapping[str, Any],
+    game_class: type[Scene],
+    flag_catalog: FlagCatalog,
 ) -> None:
     """Warn once when a recording holds options this game does not have (rule 1).
 
     A recording made by another build (a branch, a newer release) may hold a gameplay flag, or
     any option, that this build does not declare: nothing replays it, so the replay may diverge
-    with no other sign. The run's own options (``REPLAY_LOCAL_OPTIONS``) and the retired gameplay
-    flags are known.
+    with no other sign. Known are the run's parsed options, every option the game's parser has
+    (``GameEngine.option_names``: ``--help`` and a game's ``--version`` store no value, so no
+    parsed option holds them, though an older build's recording may), the run's own options
+    (``REPLAY_LOCAL_OPTIONS``) and the retired gameplay flags.
 
     Args:
         options: The run's parsed options, before the recorded ones are applied.
         recorded: The recording's options (its header's).
+        game_class: The game replayed, whose parser says which options it has.
         flag_catalog: The declared and the retired gameplay flags.
 
     """
+    # Imported here: the engine imports this module
+    from glitchygames.engine.game_engine import GameEngine
+
+    parser_options = GameEngine.option_names(game=game_class)
     retired_options = {option_name(flag_name=retired) for retired in flag_catalog.retired}
     unknown = sorted(
         name
         for name in recorded
-        if name not in options and name not in REPLAY_LOCAL_OPTIONS and name not in retired_options
+        if name not in options
+        and name not in parser_options
+        and name not in REPLAY_LOCAL_OPTIONS
+        and name not in retired_options
     )
     if unknown:
         LOG.warning(
@@ -3844,7 +3858,10 @@ def start_replay(
             installed_version,
         )
     warn_of_options_from_another_build(
-        options=options, recorded=recorded_options, flag_catalog=flag_catalog
+        options=options,
+        recorded=recorded_options,
+        game_class=game_class,
+        flag_catalog=flag_catalog,
     )
     apply_recorded_options(
         options=options,
