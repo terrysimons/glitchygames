@@ -411,7 +411,9 @@ class HeldPresses:
         """
         return self._let_go_last == (_pressed_control(event=event), PressGivenTo.TAKEOVER)
 
-    def is_repeat_of_held_press(self: Self, *, event: TakeoverInputEvent) -> bool:
+    def is_repeat_of_held_press(
+        self: Self, *, event: TakeoverInputEvent | pygame.event.Event
+    ) -> bool:
         """Report whether the press being delivered is key repeat: its control was already down.
 
         Args:
@@ -706,6 +708,9 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         # a scene to unpause; then the last switch, its scene in a tuple (None is a scene to
         # switch to: it ends the run); and a stop, which nothing asked for later undoes
         self._delivering_event: bool = False
+        # Whether the event being delivered is SDL's repeat of a key already down: a quit asked
+        # for meanwhile posts no QUIT (quit_game), as the key's press already asked
+        self._delivering_key_repeat: bool = False
         self._unpause_asked_for_in_event: Scene | None = None
         self._switch_asked_for_in_event: tuple[Scene | None] | None = None
         self._stop_asked_for_in_event: bool = False
@@ -3389,7 +3394,17 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         return self.quit_game()
 
     def quit_game(self: Self) -> None:
-        """Quit the game."""
+        """Ask to end the run: post a QUIT, which ``on_quit_event`` takes in the next frame.
+
+        Asked while SDL's repeat of a held key is being delivered (``deliver_event``), it posts
+        nothing: the key's press asked already, and a repeat is no new press. So a scene or game
+        that quits on a key's press (the pause and game-over screens' ESC, the games' Q) asks once
+        per press however long the key is held, without asking ``is_key_repeat`` itself
+        (bugs/2026-12-19-holding-esc-on-the-pause-screen-asks-to-quit-on-every-repeat.md).
+        """
+        if self._delivering_key_repeat:
+            self.log.info("Not posting QUIT: asked for by a held key's repeat, not a new press")
+            return
         # put a quit event in the event queue.
         self.log.info('POSTING QUIT EVENT')
         post_event(pygame.event.Event(pygame.QUIT, {}))
@@ -3614,7 +3629,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
 
         ``GameEngine.process_events`` delivers every event of the frame through here. A manager
         sends one event to several scene handlers (a release, then its chord), each looked up on
-        the active scene, so two rules hold (docs/architecture/event_system.md):
+        the active scene, so these rules hold (docs/architecture/event_system.md):
 
         - Scenes change between events, never during one: a ``switch_to_scene``,
           ``Scene.unpause`` or ``stop`` call in a handler is kept until the event is over, and
@@ -3622,6 +3637,10 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         - A takeover that asked (``next_scene``) to hand back to the scene waiting behind it does
           so here, not at the frame's end, so the frame's later events reach that scene. Every
           other ``next_scene`` waits for the frame's end: a pause screen needs its picture.
+
+        - A quit asked for while a key's repeat is delivered, by any of its handlers, posts no
+          QUIT (``quit_game``): a held key asks once, for its press
+          (bugs/2026-12-19-holding-esc-on-the-pause-screen-asks-to-quit-on-every-repeat.md).
 
         When delivering raises, the error goes on unchanged, with no switch made and none left for
         the next event. An event delivered while another still is (a handler that has the engine
@@ -3636,10 +3655,10 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
 
         """
         if self._delivering_event:
-            return deliver(event)
+            return self._deliver_noting_key_repeat(deliver=deliver, event=event)
         self._delivering_event = True
         try:
-            was_handled = deliver(event)
+            was_handled = self._deliver_noting_key_repeat(deliver=deliver, event=event)
             self._deliver_input_kept_for_unpausing_scene()
         finally:
             # Before any switch: one that raises must not leave the next event a switch to make
@@ -3660,6 +3679,30 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         )
         self._hand_back_to_paused_scene()
         return was_handled
+
+    def _deliver_noting_key_repeat[EventType](
+        self: Self, *, deliver: Callable[[EventType], bool], event: EventType
+    ) -> bool:
+        """Run an event's handlers, noting while they run whether it is a key's repeat.
+
+        Args:
+            deliver: Runs the event's handlers; returns whether the event was handled.
+            event: The event.
+
+        Returns:
+            What ``deliver`` returned.
+
+        """
+        delivering_key_repeat_before = self._delivering_key_repeat
+        self._delivering_key_repeat = (
+            isinstance(event, pygame.event.Event)
+            and event.type == pygame.KEYDOWN
+            and self._held_presses.is_repeat_of_held_press(event=event)
+        )
+        try:
+            return deliver(event)
+        finally:
+            self._delivering_key_repeat = delivering_key_repeat_before
 
     def _hand_back_to_paused_scene(self: Self) -> None:
         """Switch to the scene waiting behind the active takeover, if the takeover asked to.

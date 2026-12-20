@@ -540,6 +540,19 @@ class TestTheTitleScreen:
             assert isinstance(manager.active_scene, TitleScene)
 
     @pytest.mark.draws_frames
+    def test_a_held_q_asks_to_quit_once(self, tmp_path, mocker):
+        """Q held, with key repeat on: one QUIT for its press, none for SDL's repeats of it.
+
+        A repeat is a press of a key already down, each here in a frame of its own
+        (bugs/2026-12-19-holding-esc-on-the-pause-screen-asks-to-quit-on-every-repeat.md).
+        """
+        with _title_screen(tmp_path) as manager:
+            quit_events = mocker.spy(manager, 'on_quit_event')
+            _run_frames(manager, press(pygame.K_q), press(pygame.K_q), press(pygame.K_q))
+
+            assert quit_events.call_count == 1
+
+    @pytest.mark.draws_frames
     @pytest.mark.parametrize('key', [pygame.K_ESCAPE, pygame.K_p], ids=['Escape', 'P'])
     def test_escape_and_p_do_nothing_on_the_title_screen(self, tmp_path, key):
         """The browser's touch Pause button sends P (Escape before 2026-12-19): neither quits."""

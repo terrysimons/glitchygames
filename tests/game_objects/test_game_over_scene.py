@@ -14,6 +14,7 @@ from glitchygames.scenes.builtin_scenes.game_over_scene import GameOverScene
 from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
 from glitchygames.testing.keys import qwerty_scancode
 from glitchygames.transitions import FadeTransition
+from tests.running_game_support import running_game
 from tests.world.frame_harness import running_scene
 from tests.world.test_frame_integration import step
 from tests.world.test_transition_input import step_until_transition_ends
@@ -150,6 +151,28 @@ class TestGameOverScene:
         scene.on_key_down_event(_key_event(event_type=pygame.KEYDOWN, key=pygame.K_ESCAPE))
 
         assert len(_take_quit_events()) == 1
+
+    @pytest.mark.draws_frames
+    def test_a_held_escape_asks_to_quit_once(self, mocker):
+        """ESC held on the game-over screen, with key repeat on: one QUIT, not one per repeat.
+
+        Through the engine: the game ends, then ESC's press and two more with no release between
+        (SDL's key repeat, ``HeldPresses``), each in a frame of its own. A QUIT posted reaches the
+        scene manager a frame later, so one more frame runs before the count
+        (bugs/2026-12-19-holding-esc-on-the-pause-screen-asks-to-quit-on-every-repeat.md).
+        """
+        with running_game(scene_class=RestartableGame) as (game, scene):
+            scene.game_over()
+            game.settle(frames=1)
+            if not isinstance(game.manager.active_scene, GameOverScene):
+                pytest.fail('the game never showed its game-over screen')
+            quit_events = mocker.spy(game.manager, 'on_quit_event')
+            game.key_down(pygame.K_ESCAPE)
+            game.key_down(pygame.K_ESCAPE)
+            game.key_down(pygame.K_ESCAPE)
+            game.settle(frames=1)
+
+            assert quit_events.call_count == 1
 
 
 class TestGameOverIntegration:

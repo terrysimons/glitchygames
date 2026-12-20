@@ -120,6 +120,9 @@ every event through, raw `process_event()` scenes included):
   one replaces it too; otherwise it ends the run as `stop()` does.
 - **To end the run, call `scene_manager.quit()`**, as the pause and game-over screens do: the active
   scene is asked first (`Scene.agrees_to_quit`), so a game can offer to save. `stop()` asks nobody.
+  A quit asked while SDL's repeat of a held key is delivered posts no QUIT: a key held with key
+  repeat on asks once, for its press, so a handler that quits on a key's press need not ask
+  `is_key_repeat` (bugs/2026-12-19-holding-esc-on-the-pause-screen-asks-to-quit-on-every-repeat.md).
 - **`stop()` ends the run after the frame in progress**, called in `dt_tick`, an event handler,
   `update()`, `render()`, a supervisor, `setup()` or `cleanup()`. (The first scene's `__init__` is
   too early: there is no run to end yet, so the call does nothing.) The scene stays active to

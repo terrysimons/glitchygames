@@ -1264,6 +1264,28 @@ class TestQuitKey:
                 manager.run_frame()
             assert manager.quit_requested
 
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        'scene_class',
+        [BraveAdventurerScene, PapyrusBraveAdventurerScene],
+        ids=['brave_adventurer', 'brave_adventurer_papyrus'],
+    )
+    def test_a_held_quit_position_asks_to_quit_once(self, scene_class, mocker):
+        """Q held, with key repeat on: one QUIT for its press, none for SDL's repeats of it.
+
+        A repeat is a press of a key already down, each here in a frame of its own; a QUIT posted
+        reaches the scene manager a frame later
+        (bugs/2026-12-19-holding-esc-on-the-pause-screen-asks-to-quit-on-every-repeat.md).
+        """
+        with golden_game(scene_class=scene_class, random_seed=1) as manager:
+            quit_events = mocker.spy(manager, 'on_quit_event')
+            for event in (press(pygame.K_q), press(pygame.K_q), press(pygame.K_q), None):
+                if event is not None:
+                    post_input_event(event)
+                manager.dt = FRAME_SECONDS
+                manager.run_frame()
+            assert quit_events.call_count == 1
+
 
 class TestButtonsAndAxesHoldMovement:
     """A D-pad button held moves the player until released; joystick axes move nothing."""

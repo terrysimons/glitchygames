@@ -544,6 +544,23 @@ class TestInput:
             assert manager.quit_requested
 
     @pytest.mark.draws_frames
+    def test_a_held_q_asks_to_quit_once(self, mocker):
+        """Q held, with key repeat on: one QUIT for its press, none for SDL's repeats of it.
+
+        A repeat is a press of a key already down, each here in a frame of its own; a QUIT posted
+        reaches the scene manager a frame later
+        (bugs/2026-12-19-holding-esc-on-the-pause-screen-asks-to-quit-on-every-repeat.md).
+        """
+        with golden_game(scene_class=MrMuncherScene, random_seed=TEST_SEED) as manager:
+            quit_events = mocker.spy(manager, 'on_quit_event')
+            for event in (press(pygame.K_q), press(pygame.K_q), press(pygame.K_q), None):
+                if event is not None:
+                    post_input_event(event)
+                manager.dt = FRAME_SECONDS
+                manager.run_frame()
+            assert quit_events.call_count == 1
+
+    @pytest.mark.draws_frames
     def test_other_keys_go_to_the_base_scene(self, mocker):
         with _running_muncher() as (game, scene):
             base_scene_press = mocker.spy(Scene, 'on_key_down_event')
