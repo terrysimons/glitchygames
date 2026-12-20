@@ -55,6 +55,7 @@ from mr_muncher.game import (
     BONUS_POINTS_SHOW_SECONDS,
     BONUS_SECONDS,
     CAUGHT_SHAKE,
+    CONTROL_HINTS,
     DEATH_AFTER_SECONDS,
     DEATH_ANIMATION_SECONDS,
     DEATH_FREEZE_SECONDS,
@@ -491,6 +492,19 @@ class TestInput:
             game.settle(frames=1)
             assert released.call_count == 1
             assert scene.player.wanted_direction is Direction.UP
+
+    def test_the_panel_hint_names_the_pause_key_the_map_binds_and_never_esc(self):
+        """The hint for pause is P, the one key the map binds to pause (the owner, 2026-12-19).
+
+        ESC appears in no hint: it pauses nothing here and quits on the pause screen.
+        """
+        pause_keys = [keys for keys, meaning in CONTROL_HINTS if meaning == 'pause']
+        bindings = MrMuncherScene._create_action_map(options={}).to_dict()['pause']
+        pause_scancodes = {binding['scancode'] for binding in bindings if 'scancode' in binding}
+
+        assert pause_keys == ['P']
+        assert pause_scancodes == {pygame.KSCAN_P}
+        assert not [keys for keys, _ in CONTROL_HINTS if 'ESC' in keys.upper()]
 
     @pytest.mark.draws_frames
     def test_p_pauses_through_scene_pause(self, mocker):

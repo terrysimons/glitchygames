@@ -17,8 +17,10 @@ from brave_adventurer_papyrus.game import PapyrusBraveAdventurerScene
 from tests.touch_controls import (
     SCANCODE_BY_CODE,
     assert_every_button_presses_a_key_its_scenes_read,
+    assert_the_pause_button_presses_the_games_pause,
     bound_scancodes,
     layout_buttons,
+    scancodes_bound_to,
 )
 
 # The touch codes the Brave Adventurer title screen deliberately ignores, each with why
@@ -61,3 +63,19 @@ def test_the_brave_adventurer_title_screen_takes_the_games_buttons():
 
     for code in TITLE_SCREEN_IGNORED_TOUCH_CODES:
         assert SCANCODE_BY_CODE[code] not in title_scancodes, code
+
+
+def test_the_pause_button_presses_each_editions_pause():
+    """The Pause button pauses both games: its key is one each edition's pause action binds.
+
+    The title screen does not pause: it ignores the button (TITLE_SCREEN_IGNORED_TOUCH_CODES).
+    """
+    assert_the_pause_button_presses_the_games_pause(
+        layout=TOUCH_LAYOUTS['brave-adventurer'],
+        pause_scancodes=[
+            scancodes_bound_to(BraveAdventurerScene._create_action_map(options={}), action='pause'),
+            scancodes_bound_to(
+                PapyrusBraveAdventurerScene._create_action_map(options={}), action='pause'
+            ),
+        ],
+    )
