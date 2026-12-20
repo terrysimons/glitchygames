@@ -928,7 +928,7 @@ def expired_release_flags(*, flags: FlagDeclarations, today: date) -> list[str]:
 
 
 def test_no_release_flag_is_declared_after_it_expires():
-    """The suite fails on the day after a release flag's expires (decision 6): remove it.
+    """The suite fails once the UTC date is past a release flag's expires (decision 6): remove it.
 
     Today is read as every date is (``clock.wall_clock_time``), which is UTC: ``expires`` is
     compared with the UTC date, the same on every machine and in CI, so the suite turns red when

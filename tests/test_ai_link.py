@@ -27,6 +27,7 @@ from glitchygames.ai_link import (
     create_link,
     service_locations,
 )
+from glitchygames.browser_platform import BROWSER_PLATFORM
 from glitchygames.feature_flags import flag_state, take_flag_options
 from glitchygames.host import HostSources
 from glitchygames.live_sources import LiveSources
@@ -766,7 +767,7 @@ def test_a_browser_gets_no_link(tmp_path, monkeypatch, caplog):
     install(root=tmp_path)
     monkeypatch.setenv(INSTALL_ROOT_ENVIRONMENT_VARIABLE, str(tmp_path))
     options = asked(lucid_circuit=True)
-    monkeypatch.setattr(ai_link.sys, 'platform', 'emscripten')
+    monkeypatch.setattr(ai_link.sys, 'platform', BROWSER_PLATFORM)
 
     with caplog.at_level(logging.INFO, logger=ai_link.LOG.name):
         link = create_link(options=options)
@@ -1039,7 +1040,7 @@ def test_an_empty_location_variable_counts_as_unset(
     assert only_one_folder == ServiceLocations.in_one_folder(root=tmp_path)
 
 
-@pytest.mark.parametrize('platform', ['win32', 'emscripten'])
+@pytest.mark.parametrize('platform', ['win32', BROWSER_PLATFORM])
 def test_another_platform_has_no_locations_and_no_link(platform, no_location_variables, mocker):
     """Neither has the service."""
     mocker.patch.object(ai_link.sys, 'platform', platform)

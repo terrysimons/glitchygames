@@ -13,7 +13,12 @@ pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 @pytest.mark.parametrize(
     ('platform', 'expected'),
-    [('emscripten', True), ('darwin', False), ('linux', False), ('win32', False)],
+    [
+        (browser_platform.BROWSER_PLATFORM, True),
+        ('darwin', False),
+        ('linux', False),
+        ('win32', False),
+    ],
 )
 def test_only_pyodides_platform_is_the_browser(
     monkeypatch: pytest.MonkeyPatch, *, platform: str, expected: bool

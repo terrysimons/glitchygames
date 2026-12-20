@@ -28,6 +28,7 @@ from scripts.measure_browser_frames import (
     summary_lines,
 )
 
+from glitchygames.browser_platform import BROWSER_PLATFORM
 from tests.connected_child import PLAIN_PYTHON, connected_child, running_program
 
 if TYPE_CHECKING:
@@ -131,7 +132,7 @@ def test_summary_lines_name_every_sprite_and_hitch():
     """The printed summary names each audited sprite and each hitch."""
     report_data = json.loads(
         json.dumps({
-            'environment': {'platform': 'emscripten'},
+            'environment': {'platform': BROWSER_PLATFORM},
             'surface_audit': {
                 'display': {'bitsize': 32},
                 'sprites': [
