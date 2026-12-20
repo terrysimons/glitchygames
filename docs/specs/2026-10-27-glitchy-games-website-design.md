@@ -219,8 +219,10 @@ publishing to AWS joins that pipeline (Claude's call: no GitHub Actions, one CI 
   games are built once (reversing 2026-11-20's side by side). `deploy-docs` builds the games once per merge (its docs hook refuses any not built
   from its commit) and persists `build/browser/site`; `deploy-site` requires it, takes the games
   from the workspace, publishes only if they are main's latest commit's (else stops: the newer
-  pipeline publishes), stops when `deploy-docs` found its docs already published, and fails if
-  the games are missing. The site therefore publishes after the docs, no longer beside them
+  pipeline publishes), and fails if the games are missing. When `deploy-docs` found its docs
+  already published it built no games: `deploy-site` then reads the live games' stamp over
+  HTTPS and stops only if it names that commit, failing otherwise (the owner, 2026-12-19: CI
+  goes red rather than leave the site behind; see `infra/README.md`, "Rerunning a deploy"). The site therefore publishes after the docs, no longer beside them
   (2026-11-20 to 2026-12-19). After the merge the owner deploys `GlitchyGamesSite` for the 404
   page and the version expiry.
 - **Credentials: CircleCI OIDC** (no stored AWS keys). The AWS role trusts CircleCI's OIDC

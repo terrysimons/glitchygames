@@ -1310,7 +1310,9 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
   publishes again even when that commit is already live, unlike the docs deploy, which reads
   gh-pages and stops. Since 2026-12-19 it stops when main moved past the games it was handed
   and when `deploy-docs` built none, and the published games carry their stamp at
-  `play.glitchy.games/games/site_build.json` (the commit they were built from). Proposed:
+  `play.glitchy.games/games/site_build.json` (the commit they were built from). When
+  `deploy-docs` built none, `deploy-site` already reads that stamp over HTTPS and fails unless it
+  names the commit (the owner, 2026-12-19). Proposed, for a deploy that did build the games:
   - the marker: the games' stamp serves, as long as every publish carries the games (a
     `--without-games` publish removes it); or `glitchy_site.publish` writes its own;
   - the job's first step reads it back, over plain HTTP from play.glitchy.games so no IAM

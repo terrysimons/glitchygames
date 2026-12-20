@@ -244,10 +244,26 @@ publish the two side by side, made when the site was `src/website` alone. `deplo
 - moves to main's latest commit, and publishes only if the games were built from it; if main
   moved on since, it stops (successfully): the newer commit's own pipeline publishes it, so an
   older pipeline's deploy can't put an older site back;
-- stops (successfully) when `deploy-docs` found main's docs already published, built no games
-  and said so (`website-handoff/docs-already-published` in the workspace): the pipeline whose
-  docs deploy published them publishes the site;
+- when `deploy-docs` found main's docs already published, built no games and said so
+  (`website-handoff/docs-already-published` in the workspace), reads the live games' stamp,
+  `https://play.glitchy.games/games/site_build.json`, over plain HTTPS (public: no AWS access),
+  and stops (successfully) only when it names that commit. Otherwise (another commit, a 404, a
+  timeout, or a body that is not a stamp) it fails, naming both commits and how to republish, so
+  CI goes red rather than leave the site behind (the owner, 2026-12-19). It reads the stamp up
+  to 10 times, 30 seconds apart, so a concurrent pipeline's publish and its invalidation can
+  land first;
 - fails when the games are missing from the workspace otherwise.
+
+**Rerunning a deploy.** "Rerun workflow from start" makes a new workspace: `deploy-docs` finds
+the docs it published last time and builds no games, so `deploy-site` checks the live stamp: it
+stops green if the site is that commit's, and fails otherwise (it cannot publish without
+games). "Rerun from failed" (or "Rerun job" on `deploy-site`) keeps the failed run's workspace,
+games included, and publishes them, if they are still main's latest commit's. So when
+`deploy-site` fails with games in its workspace, use "Rerun from failed" on that pipeline; when
+it fails on the live stamp, use it on the earlier pipeline that published the docs (the
+failing one has no games to publish). To republish by hand, from a
+checkout of main at the commit: `uv run python -m scripts.build_browser_bundle all`, then
+`nox -s site-publish` (below).
 
 `test-website-aws-infrastructure` runs `nox -s infra-test` on every branch. To publish by hand,
 build the games, then run `site-publish` with your profile (above). It refuses unless HEAD is on
