@@ -20,15 +20,10 @@ import pytest
 from glitchygames.audio import reserve_inner_game_channels
 from glitchygames.audio.engine import DEFAULT_LIBRARY_CHANNELS, DEFAULT_LIVE_POOL, LEGACY_CHANNELS
 from glitchygames.audio.voices import reserve_channels
-from glitchygames.events import (
-    ControllerButtonEvent,
-    JoyAxisEvent,
-    JoyButtonEvent,
-    JoyDeviceAddedEvent,
-    JoyHatEvent,
-)
 from glitchygames.inner_game import InnerGame, InnerGameState
 from glitchygames.recording import post_input_event
+from tests.input.stand_in_devices import STAND_IN_PAD
+from tests.running_game_support import controller_button, joystick_button, key_event
 from zombies_aint_my_neighbors import attract
 from zombies_aint_my_neighbors.attract import (
     DEMO_SIZE,
@@ -43,7 +38,10 @@ from zombies_aint_my_neighbors.demo_neighborhood import DemoNeighborhoodScene
 from zombies_aint_my_neighbors.title import Attraction, TitleScene
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
     from pathlib import Path
+
+    from tests.running_game_support import RunningGame
 
 support = importlib.import_module('src.games.zombies-aint-my-neighbors.tests.screen_support')
 OPTIONS = {'input_mode': 'auto', 'no_unhandled_events': True}
@@ -196,16 +194,25 @@ def test_a_scene_that_gave_up_ticks_harmlessly_until_the_switch(mocker):
     assert scene.inner_game is None
 
 
-@pytest.mark.usefixtures('short_demo')
-def test_a_press_after_the_hand_over_builds_no_second_title():
-    """The first press hands over; another before the switch changes nothing."""
-    scene = attract_scene()
-    PRESSES['space'](scene)
-    title = scene.next_scene
+@pytest.mark.draws_frames
+def test_a_press_after_the_hand_over_builds_no_second_title(running_attract, mocker):
+    """The first press hands over; another before the switch changes nothing.
 
-    PRESSES['pad-a'](scene)
+    Both come in one frame: the switch is made at the frame's end, so the second reaches the
+    attract scene after the first chose the title.
+    """
+    game, scene = running_attract
+    titles_built = mocker.spy(TitleScene, '__init__')
+    second_press = mocker.spy(scene, 'on_controller_button_down_event')
 
-    assert scene.next_scene is title
+    game.run_frame(PRESSES['space'], PRESSES['pad-a'])
+
+    assert second_press.call_count == 1
+    assert titles_built.call_count == 1
+    title = game.manager.active_scene
+    assert isinstance(title, TitleScene)
+    # Draw it: the switch left the screen black
+    game.run_frame()
 
 
 @pytest.mark.draws_frames
@@ -292,82 +299,120 @@ def test_a_missing_or_failing_demo_returns_to_the_title_with_a_warning(
     assert scene.inner_game is None
 
 
+# A press of each kind: keys, the mapped pad's A (the controller layer) and the unmapped pad's
+# button 3 (the joystick layer)
 PRESSES = {
-    'space': lambda scene: scene.on_key_down_event(
-        support.key_event(pygame.KEYDOWN, pygame.K_SPACE)
+    'space': key_event(event_type=pygame.KEYDOWN, key=pygame.K_SPACE),
+    'p': key_event(event_type=pygame.KEYDOWN, key=pygame.K_p),
+    'escape': key_event(event_type=pygame.KEYDOWN, key=pygame.K_ESCAPE),
+    'pad-a': controller_button(
+        instance_id=STAND_IN_PAD.instance_id, button=pygame.CONTROLLER_BUTTON_A, pressed=True
     ),
-    'p': lambda scene: scene.on_key_down_event(support.key_event(pygame.KEYDOWN, pygame.K_p)),
-    'escape': lambda scene: scene.on_key_down_event(
-        support.key_event(pygame.KEYDOWN, pygame.K_ESCAPE)
-    ),
-    'pad-a': lambda scene: scene.on_controller_button_down_event(
-        ControllerButtonEvent(
-            pygame.CONTROLLERBUTTONDOWN, instance_id=1, button=pygame.CONTROLLER_BUTTON_A
-        )
-    ),
-    'joystick-button': lambda scene: scene.on_joy_button_down_event(
-        JoyButtonEvent(pygame.JOYBUTTONDOWN, instance_id=1, joy=1, button=3)
+    'joystick-button': joystick_button(
+        instance_id=support.JOYSTICK_PAD.instance_id, button=3, pressed=True
     ),
 }
 
 
-@pytest.mark.usefixtures('short_demo')
+@pytest.fixture
+def running_attract(short_demo) -> Generator[tuple[RunningGame, AttractScene]]:
+    """The attract scene playing the short demo, running in the engine's frame harness.
+
+    Yields:
+        The running game and the attract scene.
+
+    """
+    with support.running_screen(scene_class=AttractScene) as (game, scene):
+        yield game, scene
+
+
+@pytest.mark.draws_frames
 @pytest.mark.parametrize('press', PRESSES.values(), ids=PRESSES.keys())
 @pytest.mark.parametrize('after_frames', [0, SHORT_DEMO_FRAMES // 2, SHORT_DEMO_FRAMES - 2])
-def test_any_key_or_pad_button_returns_to_the_title(press, after_frames):
-    """A press on any frame hands over at once to a title that waits for its release."""
-    scene = attract_scene()
-    run_frames(scene, frames=after_frames)
+def test_any_key_or_pad_button_returns_to_the_title(running_attract, press, after_frames):
+    """A press on any frame hands over at once to a title that waits for its release.
+
+    The press comes in the frame after ``after_frames`` frames' logic (in the first frame, at 0).
+    """
+    game, scene = running_attract
+    game.settle(frames=max(after_frames - 1, 0))
     assert scene.next_scene is None
 
-    press(scene)
+    game.run_frame(press)
 
-    assert isinstance(scene.next_scene, TitleScene)
-    assert not scene.next_scene.opening
-    assert scene.next_scene.replay_arguments().get('awaiting_release') is True
-    assert scene.next_scene.next_attraction is Attraction.INTRO
+    title = game.manager.active_scene
+    assert isinstance(title, TitleScene)
+    assert not title.opening
+    assert title.replay_arguments().get('awaiting_release') is True
+    assert title.next_attraction is Attraction.INTRO
+    # Draw it: the switch left the screen black
+    game.run_frame()
 
 
-@pytest.mark.usefixtures('short_demo')
-def test_releases_sticks_and_pads_arriving_change_nothing():
+# A release of each kind, a stick and a hat moving, and a pad leaving and coming back, by the
+# attract scene's handler that hears it. The releases come alone: nothing was pressed
+NOT_PRESSES = {
+    'on_key_up_event': (key_event(event_type=pygame.KEYUP, key=pygame.K_SPACE),),
+    'on_controller_button_up_event': (
+        controller_button(
+            instance_id=STAND_IN_PAD.instance_id, button=pygame.CONTROLLER_BUTTON_A, pressed=False
+        ),
+    ),
+    'on_joy_button_up_event': (
+        joystick_button(instance_id=support.JOYSTICK_PAD.instance_id, button=3, pressed=False),
+    ),
+    'on_joy_axis_motion_event': (
+        pygame.event.Event(
+            pygame.JOYAXISMOTION, instance_id=support.JOYSTICK_PAD.instance_id, axis=0, value=1.0
+        ),
+    ),
+    'on_joy_hat_motion_event': (
+        pygame.event.Event(
+            pygame.JOYHATMOTION, instance_id=support.JOYSTICK_PAD.instance_id, hat=0, value=(1, 0)
+        ),
+    ),
+}
+
+
+@pytest.mark.draws_frames
+def test_releases_sticks_and_pads_arriving_change_nothing(running_attract, mocker):
     """Only a press ends the demo: releases, sticks, hats and devices come and go unheeded."""
-    scene = attract_scene()
-    run_frames(scene, frames=3)
+    game, scene = running_attract
+    game.settle(frames=3)
+    heard = {
+        name: mocker.spy(scene, name)
+        for name in (*NOT_PRESSES, 'on_joy_device_removed_event', 'on_joy_device_added_event')
+    }
 
-    scene.on_key_up_event(support.key_event(pygame.KEYUP, pygame.K_SPACE))
-    scene.on_controller_button_up_event(
-        ControllerButtonEvent(
-            pygame.CONTROLLERBUTTONUP, instance_id=1, button=pygame.CONTROLLER_BUTTON_A
-        )
-    )
-    scene.on_joy_button_up_event(JoyButtonEvent(pygame.JOYBUTTONUP, instance_id=1, joy=1, button=3))
-    scene.on_joy_axis_motion_event(
-        JoyAxisEvent(pygame.JOYAXISMOTION, instance_id=1, joy=1, axis=0, value=1.0)
-    )
-    scene.on_joy_hat_motion_event(
-        JoyHatEvent(pygame.JOYHATMOTION, instance_id=1, joy=1, hat=0, value=(1, 0))
-    )
-    scene.on_joy_device_added_event(JoyDeviceAddedEvent(pygame.JOYDEVICEADDED, device_index=0))
-    run_frames(scene, frames=3)
+    game.run_frame(*(event for events in NOT_PRESSES.values() for event in events))
+    game.run_frame(*support.the_pad_unplugged())
+    game.run_frame(*support.the_pad_plugged_in())
+    game.settle(frames=3)
 
+    # Each arrived, and none ended the demo
+    assert {name: spy.call_count for name, spy in heard.items()} == dict.fromkeys(heard, 1)
+    assert game.manager.active_scene is scene
     assert scene.next_scene is None
     assert scene.inner_game is not None
 
 
-@pytest.mark.usefixtures('short_demo')
-def test_skipping_the_demo_silences_it():
+@pytest.mark.draws_frames
+def test_skipping_the_demo_silences_it(running_attract):
     """The demo is heard while it plays; a skip finishes it, and a finished game is silent."""
-    scene = attract_scene()
-    run_frames(scene, frames=3)
-    game = scene.inner_game
-    assert game is not None
-    assert game.audible
+    game, scene = running_attract
+    game.settle(frames=3)
+    demo = scene.inner_game
+    assert demo is not None
+    assert demo.audible
 
-    PRESSES['space'](scene)
+    game.run_frame(PRESSES['space'])
 
-    assert not game.audible
-    assert game.outcome.state is not InnerGameState.RUNNING
+    assert isinstance(game.manager.active_scene, TitleScene)
+    assert not demo.audible
+    assert demo.outcome.state is not InnerGameState.RUNNING
     assert scene.inner_game is None
+    # Draw it: the switch left the screen black
+    game.run_frame()
 
 
 def end_by_running_out(scene: AttractScene) -> None:
@@ -375,17 +420,13 @@ def end_by_running_out(scene: AttractScene) -> None:
     run_to_the_hand_over(scene)
 
 
-def end_by_a_skip(scene: AttractScene) -> None:
-    """End the demo with a press."""
-    PRESSES['space'](scene)
-
-
 def end_by_quitting(scene: AttractScene) -> None:
     """End the demo as the game quitting does: the scene manager cleans the active scene up."""
     scene.cleanup()
 
 
-ENDINGS = {'its-end': end_by_running_out, 'a-skip': end_by_a_skip, 'quitting': end_by_quitting}
+# Ending it with a skip, a press the engine delivers, is its own test below
+ENDINGS = {'its-end': end_by_running_out, 'quitting': end_by_quitting}
 
 
 @pytest.mark.usefixtures('short_demo')
@@ -406,6 +447,29 @@ def test_the_demo_plays_again_after_each_way_it_can_end(end, mocker):
     assert again.inner_game.outcome.state is InnerGameState.RUNNING
     assert again.inner_game.outcome.frames_run >= 1
     again.cleanup()
+
+
+@pytest.mark.draws_frames
+def test_the_demo_plays_again_after_a_skip(running_attract, mocker):
+    """A skip finishes the demo exactly once, and the next showing plays.
+
+    The next showing is the title's next attraction, handed over to as the title does.
+    """
+    game, scene = running_attract
+    finish = mocker.spy(InnerGame, 'finish')
+    game.settle(frames=2)
+
+    game.run_frame(PRESSES['space'])
+    title = game.manager.active_scene
+    assert isinstance(title, TitleScene)
+
+    assert finish.call_count == 1
+    again = support.hand_over_to(game, AttractScene(options=title.options))
+    game.settle(frames=2)
+    assert again.inner_game is not None
+    assert again.inner_game.outcome.state is InnerGameState.RUNNING
+    assert again.inner_game.outcome.frames_run >= 1
+    assert scene.inner_game is None
 
 
 def test_a_failed_demo_plays_again_next_time(tmp_path, mocker):
@@ -488,3 +552,22 @@ def test_the_attract_screen_ignores_the_mouse(mouse_events, mocker):
         # The input arrived (it is ignored, not lost)
         assert deliveries.call_count == len(mouse_events)
         assert scene.next_scene is None
+
+
+@pytest.mark.draws_frames
+def test_one_escape_asks_for_no_quit(running_attract, mocker):
+    """One Esc, pressed then let go, asks for no quit: its press leaves the demo for the title.
+
+    Each half counts (``RunningGame.quits_asked_for_by``): the base scene's quit on Esc's release
+    never fires here
+    (bugs/2026-12-19-escape-on-the-pause-or-game-over-screen-asks-to-quit-twice.md).
+    """
+    game, _attract = running_attract
+    releases = mocker.spy(TitleScene, 'on_key_up_event')
+
+    if not isinstance(game.manager.active_scene, AttractScene):
+        pytest.fail(f'The attract demo is not up: {game.manager.active_scene}')
+
+    assert game.quits_asked_for_by(pygame.K_ESCAPE) == (0, 0)
+    # The release arrived, on the title the press brought up
+    assert releases.call_count == 1

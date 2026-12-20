@@ -24,6 +24,7 @@ The spec (the design's 5.3 and the plan's Task 5, plans/2026-11-24-engine-lighti
 from __future__ import annotations
 
 import argparse
+import contextlib
 import math
 import sys
 from typing import TYPE_CHECKING
@@ -34,7 +35,6 @@ import pytest
 
 import mascot_demo
 from glitchygames.display_mode import set_display_mode
-from glitchygames.events import KeyEvent
 from glitchygames.exit_codes import ExitCode
 from glitchygames.fonts.font_manager import FontManager, bundled_font
 from glitchygames.input.state import InputSnapshot, set_current_input
@@ -61,12 +61,15 @@ from tests.demo_runs import (
     serve_fixed_frame_time,
 )
 from tests.replay.replay_helpers import replay_through_engine, rewrite_recording
+from tests.running_game_support import GameStart, key_event, running_game_from
 
 if TYPE_CHECKING:
     from collections.abc import Generator
     from pathlib import Path
 
     from pytest_mock import MockerFixture
+
+    from tests.running_game_support import RunningGame
 
 DEMO_DISPLAY_SIZE = (1728, 972)
 SMALL_DISPLAY_SIZE = (800, 480)
@@ -91,9 +94,6 @@ TEST_SEED = 20261125
 BESIDE_NATIVE = 6
 # Times L is pressed in the stale-state test, one press per frame across a throb
 REPEATED_PRESSES = 7
-L_EVENT = KeyEvent(pygame.KEYDOWN, key=0, mod=0, unicode='', scancode=pygame.KSCAN_L)
-F_EVENT = KeyEvent(pygame.KEYDOWN, key=0, mod=0, unicode='', scancode=pygame.KSCAN_F)
-TAB_EVENT = KeyEvent(pygame.KEYDOWN, key=0, mod=0, unicode='', scancode=pygame.KSCAN_TAB)
 
 
 def hold(*scancodes: int) -> None:
@@ -154,6 +154,50 @@ def scene_on(
     return mascot_demo.Game(options=options)
 
 
+@contextlib.contextmanager
+def running_on(
+    *,
+    mode: str | None = None,
+    floor_light_option: str | None = None,
+    size: tuple[int, int] = DEMO_DISPLAY_SIZE,
+) -> Generator[tuple[RunningGame, mascot_demo.Game]]:
+    """Run the demo on a window with the options given (None: the default), as ``scene_on``.
+
+    One firefly, flying, its streams seeded; everything asked for as a player asks
+    (``--resolution``, ``--fireflies``, ``--firefly-flight``, ``--forest-lighting``,
+    ``--forest-floor-light``). A frame takes no game time unless the test runs it with
+    ``run_frame_taking``.
+
+    Yields:
+        The running game and the demo's scene.
+
+    """
+    width, height = size
+    arguments = ['--resolution', f'{width}x{height}', '--fireflies', '1', '--firefly-flight']
+    if mode is not None:
+        arguments.extend(['--forest-lighting', mode])
+    if floor_light_option is not None:
+        arguments.extend(['--forest-floor-light', floor_light_option])
+    start = GameStart(random_seed=TEST_SEED, extra_arguments=tuple(arguments))
+    with running_game_from(scene_class=mascot_demo.Game, start=start) as (game, scene):
+        # The window asked for, checked: a case named for one window must never run on another
+        assert (scene.screen_width, scene.screen_height) == (width, height)
+        yield game, scene
+
+
+def tap(key: int) -> tuple[pygame.event.Event, pygame.event.Event]:
+    """Return a key's press and release, to post in one frame.
+
+    Returns:
+        The KEYDOWN and the KEYUP.
+
+    """
+    return (
+        key_event(event_type=pygame.KEYDOWN, key=key),
+        key_event(event_type=pygame.KEYUP, key=key),
+    )
+
+
 def seconds_of_level(level: int) -> float:
     """Return a time in the middle of a throb level's band, on the cycle's rising half.
 
@@ -176,6 +220,12 @@ def frame_at_level(scene: mascot_demo.Game, mocker: MockerFixture, *, level: int
     """Run a frame at a throb level."""
     mocker.patch('glitchygames.clock.frame_clock_seconds', return_value=seconds_of_level(level))
     frame(scene)
+
+
+def run_frame_at_level(game: RunningGame, mocker: MockerFixture, *, level: int) -> None:
+    """Run a frame of the running game at a throb level (its logic, update and lighting step)."""
+    mocker.patch('glitchygames.clock.frame_clock_seconds', return_value=seconds_of_level(level))
+    game.run_frame_taking(FRAME_SECONDS)
 
 
 def render(scene: mascot_demo.Game) -> pygame.Surface:
@@ -387,13 +437,19 @@ def test_b_lights_every_piece_without_tint(mocker: MockerFixture) -> None:
     render(scene)
 
 
+@pytest.mark.draws_frames
 def test_l_cycles_off_a_b_off() -> None:
-    """From Off, L gives A, then B, then Off again, each applied to the scene at once."""
-    scene = scene_on(mode='off')
-    seen = [scene.lighting_mode]
-    for _ in range(3):
-        scene.on_key_down_event(L_EVENT)
-        seen.append(scene.lighting_mode)
+    """From Off, L gives A, then B, then Off again, each applied to the scene at once.
+
+    The press switches; its release changes nothing.
+    """
+    with running_on(mode='off') as (game, scene):
+        seen = [scene.lighting_mode]
+        for _ in range(3):
+            game.key_down(pygame.K_l)
+            seen.append(scene.lighting_mode)
+            game.key_up(pygame.K_l)
+            assert scene.lighting_mode is seen[-1]
 
     assert seen == [ForestLighting.OFF, ForestLighting.A, ForestLighting.B, ForestLighting.OFF]
     assert [mode.next() for mode in ForestLighting] == [
@@ -403,21 +459,34 @@ def test_l_cycles_off_a_b_off() -> None:
     ]
 
 
+@pytest.mark.draws_frames
 def test_each_mode_sets_the_policy_and_the_lights_at_once() -> None:
-    """The key's mode is applied on the press: Off no lights, A opt-in, B all animated."""
-    scene = scene_on(mode='off')
-    assert scene.lighting.lights is None
+    """The key's mode is applied on the press: Off no lights, A opt-in, B all animated.
 
-    scene.on_key_down_event(L_EVENT)
-    assert scene.lighting.lights is not None
-    assert scene.lighting.policy is LitPolicy.OPT_IN
+    In the press's own frame, before any later frame's logic; its release changes nothing.
+    """
+    with running_on(mode='off') as (game, scene):
+        assert scene.lighting.lights is None
 
-    scene.on_key_down_event(L_EVENT)
-    assert scene.lighting.lights is not None
-    assert scene.lighting.policy is LitPolicy.ALL_ANIMATED
+        game.key_down(pygame.K_l)
+        assert scene.lighting.lights is not None
+        assert scene.lighting.policy is LitPolicy.OPT_IN
+        game.key_up(pygame.K_l)
+        assert scene.lighting_mode is ForestLighting.A
+        assert scene.lighting.policy is LitPolicy.OPT_IN
 
-    scene.on_key_down_event(L_EVENT)
-    assert scene.lighting.lights is None
+        game.key_down(pygame.K_l)
+        assert scene.lighting.lights is not None
+        assert scene.lighting.policy is LitPolicy.ALL_ANIMATED
+        game.key_up(pygame.K_l)
+        assert scene.lighting_mode is ForestLighting.B
+        assert scene.lighting.policy is LitPolicy.ALL_ANIMATED
+
+        game.key_down(pygame.K_l)
+        assert scene.lighting.lights is None
+        game.key_up(pygame.K_l)
+        assert scene.lighting_mode is ForestLighting.OFF
+        assert scene.lighting.lights is None
 
 
 @pytest.mark.parametrize('mode', MODES)
@@ -447,25 +516,30 @@ def test_the_option_defaults_to_b() -> None:
     assert '(default: b)' in help_text
 
 
+@pytest.mark.draws_frames
 def test_a_demo_started_with_no_option_is_in_b_with_the_floor_light_lit(
     mocker: MockerFixture,
 ) -> None:
     """No options: mode B, its label, every piece lit untinted, and the floor light lit."""
-    scene = scene_on()
-    frame_at_level(scene, mocker, level=BRIGHTEST_LEVEL)
+    with running_on() as (game, scene):
+        run_frame_at_level(game, mocker, level=BRIGHTEST_LEVEL)
 
-    assert scene.lighting_mode is ForestLighting.B
-    assert scene.lighting.policy is LitPolicy.ALL_ANIMATED
-    assert scene.lighting_label.text == LABELS['b']
-    assert scene.floor_light_on is True
-    assert scene.floor_light.lighting is not None
-    for piece in tinted_pieces(scene):
-        assert piece.lighting is not None, piece.forest_piece.name
-        assert piece.tint is None
-    scene.on_key_down_event(L_EVENT)
-    assert scene.lighting_mode is ForestLighting.OFF
-    scene.on_key_down_event(L_EVENT)
-    assert scene.lighting_mode is ForestLighting.A
+        assert scene.lighting_mode is ForestLighting.B
+        assert scene.lighting.policy is LitPolicy.ALL_ANIMATED
+        assert scene.lighting_label.text == LABELS['b']
+        assert scene.floor_light_on is True
+        assert scene.floor_light.lighting is not None
+        for piece in tinted_pieces(scene):
+            assert piece.lighting is not None, piece.forest_piece.name
+            assert piece.tint is None
+        game.key_down(pygame.K_l)
+        assert scene.lighting_mode is ForestLighting.OFF
+        game.key_up(pygame.K_l)
+        assert scene.lighting_mode is ForestLighting.OFF
+        game.key_down(pygame.K_l)
+        assert scene.lighting_mode is ForestLighting.A
+        game.key_up(pygame.K_l)
+        assert scene.lighting_mode is ForestLighting.A
 
 
 def test_an_unknown_mode_is_refused(capsys: pytest.CaptureFixture[str]) -> None:
@@ -494,6 +568,7 @@ def test_the_option_clashes_with_no_tool_option() -> None:
     assert '--forest-lighting' in parser.format_help()
 
 
+@pytest.mark.draws_frames
 @pytest.mark.parametrize(('floor_light_option', 'lit'), [('on', True), ('off', False)])
 def test_the_floor_light_keeps_its_own_setting_across_modes(
     mocker: MockerFixture, floor_light_option: str, *, lit: bool
@@ -502,26 +577,27 @@ def test_the_floor_light_keeps_its_own_setting_across_modes(
 
     F pressed in Off changes the setting there, and A then shows the new setting.
     """
-    scene = scene_on(mode='a', floor_light_option=floor_light_option)
-    patch = scene.floor_light
-    seen = {}
-    for _ in range(4):
-        frame_at_level(scene, mocker, level=BRIGHTEST_LEVEL)
-        seen[scene.lighting_mode] = patch.lighting is not None
-        assert scene.floor_light_on is lit
-        scene.on_key_down_event(L_EVENT)
+    with running_on(mode='a', floor_light_option=floor_light_option) as (game, scene):
+        patch = scene.floor_light
+        seen = {}
+        for _ in range(4):
+            run_frame_at_level(game, mocker, level=BRIGHTEST_LEVEL)
+            seen[scene.lighting_mode] = patch.lighting is not None
+            assert scene.floor_light_on is lit
+            game.press_key(pygame.K_l)
 
-    assert seen == {ForestLighting.A: lit, ForestLighting.B: lit, ForestLighting.OFF: False}
-    # Now in B; on to Off, F there, then on to A
-    scene.on_key_down_event(L_EVENT)
-    scene.on_key_down_event(F_EVENT)
-    frame_at_level(scene, mocker, level=BRIGHTEST_LEVEL)
-    assert patch.lighting is None
-    scene.on_key_down_event(L_EVENT)
-    frame_at_level(scene, mocker, level=BRIGHTEST_LEVEL)
-    assert scene.lighting_mode is ForestLighting.A
-    assert scene.floor_light_on is not lit
-    assert (patch.lighting is not None) is not lit
+        assert seen == {ForestLighting.A: lit, ForestLighting.B: lit, ForestLighting.OFF: False}
+        # Now in B; on to Off, F there, then on to A
+        assert scene.lighting_mode is ForestLighting.B
+        game.run_frame(*tap(pygame.K_l), *tap(pygame.K_f))
+        assert scene.lighting_mode is ForestLighting.OFF
+        run_frame_at_level(game, mocker, level=BRIGHTEST_LEVEL)
+        assert patch.lighting is None
+        game.press_key(pygame.K_l)
+        run_frame_at_level(game, mocker, level=BRIGHTEST_LEVEL)
+        assert scene.lighting_mode is ForestLighting.A
+        assert scene.floor_light_on is not lit
+        assert (patch.lighting is not None) is not lit
 
 
 def frame_images(scene: mascot_demo.Game) -> list[tuple[str, bytes, object]]:
@@ -541,6 +617,7 @@ def frame_images(scene: mascot_demo.Game) -> list[tuple[str, bytes, object]]:
     ]
 
 
+@pytest.mark.draws_frames
 @pytest.mark.parametrize('start', MODES)
 def test_repeated_switching_leaves_nothing_stale(mocker: MockerFixture, start: str) -> None:
     """L pressed 7 times across a throb, then Tab: every sprite as its mode draws it from scratch.
@@ -555,31 +632,31 @@ def test_repeated_switching_leaves_nothing_stale(mocker: MockerFixture, start: s
     end = ForestLighting(start)
     for _ in range(REPEATED_PRESSES):
         end = end.next()
-    switched = scene_on(mode=start)
-    fresh = scene_on(mode=end.value)
     images: dict[bool, list[list[tuple[str, bytes, object]]]] = {True: [], False: []}
+    final: dict[bool, tuple[ForestLighting, int]] = {}
     tab_frame = REPEATED_PRESSES
-    for scene, presses in ((switched, True), (fresh, False)):
-        # Each scene's fireflies draw their first targets on its first frame: from one seed
-        reset_streams(seed=TEST_SEED)
-        for frame_number in range(tab_frame + 2):
-            frame_clock.return_value = frame_number * THROB_CYCLE_SECONDS / REPEATED_PRESSES / 2
-            if presses and frame_number < REPEATED_PRESSES:
-                scene.on_key_down_event(L_EVENT)
-            if frame_number == tab_frame:
-                scene.on_key_down_event(TAB_EVENT)
-            frame(scene)
-            if frame_number in {REPEATED_PRESSES - 1, tab_frame + 1}:
-                images[presses].append(frame_images(scene))
+    # Each run is seeded the same (--random-seed), so its fireflies fly the same paths
+    for mode, presses in ((start, True), (end.value, False)):
+        with running_on(mode=mode) as (game, scene):
+            for frame_number in range(tab_frame + 2):
+                frame_clock.return_value = frame_number * THROB_CYCLE_SECONDS / REPEATED_PRESSES / 2
+                frame_events: list[pygame.event.Event] = []
+                if presses and frame_number < REPEATED_PRESSES:
+                    frame_events.extend(tap(pygame.K_l))
+                if frame_number == tab_frame:
+                    frame_events.extend(tap(pygame.K_TAB))
+                game.run_frame_taking(FRAME_SECONDS, *frame_events)
+                if frame_number in {REPEATED_PRESSES - 1, tab_frame + 1}:
+                    images[presses].append(frame_images(scene))
+            final[presses] = (scene.lighting_mode, scene.active_index)
 
-    assert switched.lighting_mode is end
-    assert fresh.lighting_mode is end
-    assert switched.active_index == fresh.active_index == 1
+    assert final[True] == final[False] == (end, 1)
     before_tab, after_tab = images[True]
     assert before_tab == images[False][0]
     assert after_tab == images[False][1]
 
 
+@pytest.mark.draws_frames
 @pytest.mark.parametrize('mode', MODES)
 def test_tab_keeps_the_mode_and_lights_the_new_owl_at_once(
     mocker: MockerFixture, mode: str
@@ -588,23 +665,28 @@ def test_tab_keeps_the_mode_and_lights_the_new_owl_at_once(
 
     In Off it draws its stored frame. It never takes the tint.
     """
-    scene = scene_on(mode=mode)
-    frame_at_level(scene, mocker, level=BRIGHTEST_LEVEL)
-    scene.on_key_down_event(TAB_EVENT)
-    owl = scene.active_owl
+    with running_on(mode=mode) as (game, scene):
+        run_frame_at_level(game, mocker, level=BRIGHTEST_LEVEL)
+        game.key_down(pygame.K_TAB)
+        owl = scene.active_owl
 
-    assert scene.lighting_mode is ForestLighting(mode)
-    assert scene.lighting.is_lit(sprite=owl) is (mode != 'off')
-    frame_at_level(scene, mocker, level=BRIGHTEST_LEVEL)
-    assert owl.tint is None
-    if mode == 'off':
-        assert owl.lighting is None
-        assert np.array_equal(rgb(owl.image), rgb(owl.unlit_frame_surface()))
-    else:
-        assert owl.lighting is not None
-        assert not np.array_equal(rgb(owl.image), rgb(owl.unlit_frame_surface()))
+        assert owl.name == 'Grimwire'
+        assert scene.lighting_mode is ForestLighting(mode)
+        assert scene.lighting.is_lit(sprite=owl) is (mode != 'off')
+        game.key_up(pygame.K_TAB)
+        assert scene.active_owl is owl
+        assert scene.lighting_mode is ForestLighting(mode)
+        run_frame_at_level(game, mocker, level=BRIGHTEST_LEVEL)
+        assert owl.tint is None
+        if mode == 'off':
+            assert owl.lighting is None
+            assert np.array_equal(rgb(owl.image), rgb(owl.unlit_frame_surface()))
+        else:
+            assert owl.lighting is not None
+            assert not np.array_equal(rgb(owl.image), rgb(owl.unlit_frame_surface()))
 
 
+@pytest.mark.draws_frames
 @pytest.mark.parametrize('display_size', [DEMO_DISPLAY_SIZE, SMALL_DISPLAY_SIZE], ids=['6x', '3x'])
 def test_the_label_names_the_mode(display_size: tuple[int, int]) -> None:
     """A line names the mode, follows L, sits in the bottom right corner, clear of the help.
@@ -613,33 +695,33 @@ def test_the_label_names_the_mode(display_size: tuple[int, int]) -> None:
     font's own render at the line's left; its rect is the same in every mode (sized for the
     longest label), so the recording's records never depend on the mode.
     """
-    scene = scene_on(mode='off')
-    label = scene.lighting_label
-    points = 4 * scene.owl_scale
-    font = bundled_font(bold=False, size=points, relative=True)
-    rects = []
-    for mode in MODES:
-        assert label.text == LABELS[mode]
-        assert mode_label(mode=ForestLighting(mode)) == LABELS[mode]
-        rendered = font.render(
-            label.text, antialias=FontManager.antialias(), color=label.text_color
-        )
-        drawn = label.image.subsurface(pygame.Rect((0, 0), rendered.get_size()))
-        assert pygame.image.tobytes(drawn, 'RGBA') == pygame.image.tobytes(rendered, 'RGBA')
-        assert font.size(label.text)[0] <= label.rect.width
-        rects.append(label.rect.copy())
-        scene.on_key_down_event(L_EVENT)
+    with running_on(mode='off', size=display_size) as (game, scene):
+        label = scene.lighting_label
+        points = 4 * scene.owl_scale
+        font = bundled_font(bold=False, size=points, relative=True)
+        rects = []
+        for mode in MODES:
+            assert label.text == LABELS[mode]
+            assert mode_label(mode=ForestLighting(mode)) == LABELS[mode]
+            rendered = font.render(
+                label.text, antialias=FontManager.antialias(), color=label.text_color
+            )
+            drawn = label.image.subsurface(pygame.Rect((0, 0), rendered.get_size()))
+            assert pygame.image.tobytes(drawn, 'RGBA') == pygame.image.tobytes(rendered, 'RGBA')
+            assert font.size(label.text)[0] <= label.rect.width
+            rects.append(label.rect.copy())
+            game.press_key(pygame.K_l)
 
-    assert label in scene.all_sprites
-    assert all(rect == rects[0] for rect in rects)
-    screen = pygame.Rect((0, 0), display_size)
-    assert screen.contains(rects[0])
-    assert screen.right - rects[0].right == screen.bottom - rects[0].bottom
-    assert screen.right - rects[0].right <= scene.owl_scale * 2
-    assert all(not rects[0].colliderect(line.rect) for line in scene.legend_lines)
-    assert scene.all_sprites.get_layer_of_sprite(label) == scene.all_sprites.get_layer_of_sprite(
-        scene.legend_lines[0]
-    )
+        assert label in scene.all_sprites
+        assert all(rect == rects[0] for rect in rects)
+        screen = pygame.Rect((0, 0), display_size)
+        assert screen.contains(rects[0])
+        assert screen.right - rects[0].right == screen.bottom - rects[0].bottom
+        assert screen.right - rects[0].right <= scene.owl_scale * 2
+        assert all(not rects[0].colliderect(line.rect) for line in scene.legend_lines)
+        assert scene.all_sprites.get_layer_of_sprite(
+            label
+        ) == scene.all_sprites.get_layer_of_sprite(scene.legend_lines[0])
 
 
 def test_apply_mode_touches_no_tint_but_the_forest_pieces() -> None:

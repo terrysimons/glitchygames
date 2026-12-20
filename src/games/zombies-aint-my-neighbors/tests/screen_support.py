@@ -8,26 +8,35 @@ repository root (docs/architecture/game_packages.md, "Create the member"):
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 from typing import TYPE_CHECKING, Protocol
 
 import pygame
 
+from glitchygames.checks import required
 from glitchygames.events import (
-    ControllerButtonEvent,
     ControllerDeviceAddedEvent,
     ControllerDeviceEvent,
-    JoyButtonEvent,
     JoyDeviceAddedEvent,
     JoyDeviceRemovedEvent,
-    KeyEvent,
 )
+from glitchygames.input.input_devices import InputMode
 from glitchygames.replay.tools.golden_traces import (
     GoldenTraceEngine,
     GoldenTraceSceneManager,
     command_line,
 )
-from glitchygames.testing.keys import qwerty_scancode
-from tests.input.stand_in_devices import STAND_IN_PAD, install_stand_in_devices
+from tests.input.stand_in_devices import STAND_IN_PAD, STAND_IN_STICK, install_stand_in_devices
+from tests.running_game_support import (
+    RunningGame,
+    controller_button,
+    joystick_button,
+)
+from tests.running_game_support import key_event as posted_key_event
+from tests.running_game_support import (
+    running_game as running_engine_game,
+)
+from zombies_aint_my_neighbors.feature_card import FeatureCardScene
 from zombies_aint_my_neighbors.roster import DeviceIdentity, DeviceKind
 
 if TYPE_CHECKING:
@@ -104,41 +113,162 @@ def joined_devices(scene: HasRoster) -> list[DeviceIdentity | None]:
     return [None if player is None else player.device for player in scene.roster.slots]
 
 
-def key_event(event_type: int, key: int) -> KeyEvent:
-    """Return a key event as the engine delivers it (QWERTY scancode).
+# An unmapped pad (no controller layer: its buttons arrive on the joystick layer in every input
+# mode) with a pad's buttons, so its START (the controller layer's number, as the engine numbers
+# an unmapped pad's buttons) is a button it has. The flight stick stand-in with the pad's buttons
+JOYSTICK_PAD = dataclasses.replace(STAND_IN_STICK, button_count=STAND_IN_PAD.button_count)
+# The pads every running screen has plugged in from the start: a mapped one and an unmapped one
+SCREEN_PADS = (STAND_IN_PAD, JOYSTICK_PAD)
+
+
+def running_screen[SceneT: Scene](
+    *, scene_class: type[SceneT], input_mode: InputMode = InputMode.AUTO
+) -> contextlib.AbstractContextManager[tuple[RunningGame, SceneT]]:
+    """Run a screen in the engine's frame harness (1/60 frames), both stand-in pads plugged in.
+
+    Every press reaches the screen as a player's does: posted, and delivered by the engine's own
+    frame (tests/running_game_support.py).
+
+    Args:
+        scene_class: The screen to start on.
+        input_mode: The run's ``--input-mode`` (the game's default, auto).
+
+    Returns:
+        The running game and its screen, for the context's length (``running_game``).
+
+    """
+    return running_engine_game(
+        scene_class=scene_class,
+        input_mode=input_mode,
+        stand_in_devices=SCREEN_PADS,
+        frame_seconds=FRAME_SECONDS,
+    )
+
+
+def run_to(game: RunningGame, scene: Scene, *, seconds: float) -> None:
+    """Run whole frames until a screen's game time reaches ``seconds``, or it is left."""
+    while scene.game_time + FRAME_SECONDS / 2 < seconds and game.manager.active_scene is scene:
+        game.run_frame()
+
+
+def hand_over_to[SceneT: Scene](game: RunningGame, scene: SceneT) -> SceneT:
+    """Hand the running screen over to another, as the game's own screens do.
+
+    The active screen's ``next_scene`` is set, and the engine switches to it at the frame's end,
+    setting it up, as when one screen builds the next (the neighborhood its game over).
+
+    Returns:
+        The screen, now the active one.
+
+    Raises:
+        AssertionError: The engine did not switch to it.
+
+    """
+    required(game.manager.active_scene, what='the running screen').next_scene = scene
+    game.run_frame()
+    if game.manager.active_scene is not scene:
+        message = f'the game is on {game.manager.active_scene!r}, not {scene!r}'
+        raise AssertionError(message)
+    return scene
+
+
+def pad_start(*, pressed: bool = True) -> pygame.event.Event:
+    """Return START pressed (or released) on the mapped pad (the controller layer).
 
     Returns:
         The event.
 
     """
-    return KeyEvent(event_type, key=key, mod=0, unicode='', scancode=qwerty_scancode(key=key))
-
-
-def press_key(scene: Scene, key: int) -> None:
-    """Press a key on a screen."""
-    scene.on_key_down_event(key_event(pygame.KEYDOWN, key))
-
-
-def controller_start(scene: Scene, *, instance_id: int) -> None:
-    """Press START on a mapped pad (the controller layer)."""
-    scene.on_controller_button_down_event(
-        ControllerButtonEvent(
-            pygame.CONTROLLERBUTTONDOWN,
-            instance_id=instance_id,
-            button=pygame.CONTROLLER_BUTTON_START,
-        )
+    return controller_button(
+        instance_id=STAND_IN_PAD.instance_id,
+        button=pygame.CONTROLLER_BUTTON_START,
+        pressed=pressed,
     )
 
 
-def joystick_start(scene: Scene, *, instance_id: int) -> None:
-    """Press START on an unmapped pad, or any pad in joystick mode (the joystick layer)."""
-    scene.on_joy_button_down_event(
-        JoyButtonEvent(
-            pygame.JOYBUTTONDOWN,
-            instance_id=instance_id,
-            joy=instance_id,
-            button=pygame.CONTROLLER_BUTTON_START,
-        )
+def joystick_start(*, pressed: bool = True) -> pygame.event.Event:
+    """Return START pressed (or released) on the unmapped pad (the joystick layer).
+
+    Returns:
+        The event.
+
+    """
+    return joystick_button(
+        instance_id=JOYSTICK_PAD.instance_id,
+        button=pygame.CONTROLLER_BUTTON_START,
+        pressed=pressed,
+    )
+
+
+# A start, pressed then released, from each device a player may join with: Enter on the keyboard,
+# START on the mapped pad (the controller layer) and on the unmapped one (the joystick layer)
+type StartTap = tuple[pygame.event.Event, pygame.event.Event]
+KEYBOARD_START: StartTap = (
+    posted_key_event(event_type=pygame.KEYDOWN, key=pygame.K_RETURN),
+    posted_key_event(event_type=pygame.KEYUP, key=pygame.K_RETURN),
+)
+PAD_START: StartTap = (pad_start(), pad_start(pressed=False))
+JOYSTICK_START: StartTap = (joystick_start(), joystick_start(pressed=False))
+
+
+def tap(game: RunningGame, start: StartTap) -> None:
+    """Press a start in one frame and release it in the next."""
+    press, release = start
+    game.run_frame(press)
+    game.run_frame(release)
+
+
+def begin_the_feature(game: RunningGame, *starts: StartTap) -> FeatureCardScene:
+    """On the running title, join each device by its start, then begin with the first's start.
+
+    The ride a player makes from the title to the feature card.
+
+    Returns:
+        The feature card, now the active screen, its first frame drawn.
+
+    Raises:
+        TypeError: The title handed over to another screen.
+
+    """
+    for start in starts:
+        tap(game, start)
+    tap(game, starts[0])
+    card = game.manager.active_scene
+    if not isinstance(card, FeatureCardScene):
+        message = f'the title handed over to {card!r}, not the feature card'
+        raise TypeError(message)
+    return card
+
+
+def the_pad_unplugged() -> tuple[pygame.event.Event, pygame.event.Event]:
+    """Return what SDL posts as the mapped pad leaves: its removal on both layers.
+
+    Returns:
+        The joystick layer's removal, then the controller layer's.
+
+    """
+    instance_id = STAND_IN_PAD.instance_id
+    return (
+        pygame.event.Event(pygame.JOYDEVICEREMOVED, instance_id=instance_id),
+        pygame.event.Event(pygame.CONTROLLERDEVICEREMOVED, instance_id=instance_id),
+    )
+
+
+def the_pad_plugged_in() -> tuple[pygame.event.Event, pygame.event.Event]:
+    """Return what SDL posts as the mapped pad arrives: on the joystick layer, then the other.
+
+    Returns:
+        The joystick layer's arrival, then the controller layer's.
+
+    """
+    device_index = STAND_IN_PAD.device_index
+    return (
+        pygame.event.Event(
+            pygame.JOYDEVICEADDED, device_index=device_index, guid=STAND_IN_PAD.guid
+        ),
+        pygame.event.Event(
+            pygame.CONTROLLERDEVICEADDED, device_index=device_index, guid=STAND_IN_PAD.guid
+        ),
     )
 
 

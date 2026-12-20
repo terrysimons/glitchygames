@@ -2006,3 +2006,23 @@ class TestBraveVersionFlag:
         assert exit_info.value.code == ExitCode.SUCCESS
         assert capsys.readouterr().out == expected_output
         start.assert_not_called()
+
+
+@pytest.mark.draws_frames
+@pytest.mark.parametrize('scene_class', [BraveAdventurerScene, PapyrusBraveAdventurerScene])
+def test_one_escape_pauses_and_the_next_asks_to_quit_once(mocker, scene_class):
+    """One Esc pauses and asks for no quit; on the pause screen, one Esc asks to quit once.
+
+    Each half of each press counts (``RunningGame.quits_asked_for_by``): the pause screen quits
+    on Esc's press and keeps its release
+    (bugs/2026-12-19-escape-on-the-pause-or-game-over-screen-asks-to-quit-twice.md).
+    """
+    with _running_adventurer(scene_class) as (game, _scene):
+        releases = mocker.spy(PauseScene, 'on_key_up_event')
+
+        assert game.quits_asked_for_by(pygame.K_ESCAPE) == (0, 0)
+        # The release arrived, on the pause screen the press brought up
+        assert releases.call_count == 1
+        assert isinstance(game.manager.active_scene, PauseScene)
+
+        assert game.quits_asked_for_by(pygame.K_ESCAPE) == (1, 0)

@@ -16,21 +16,18 @@ import pygame
 import pytest
 
 from glitchygames.events import (
-    ControllerAxisEvent,
     ControllerButtonEvent,
     ControllerDeviceEvent,
-    JoyAxisEvent,
-    JoyBallEvent,
     JoyButtonEvent,
     JoyDeviceRemovedEvent,
-    JoyHatEvent,
 )
-from glitchygames.events.base import HashableEvent
 from glitchygames.fonts import font_manager
+from glitchygames.input.input_devices import InputMode
 from glitchygames.recording import post_input_event
 from glitchygames.replay.tools.golden_traces import golden_game, press, release
 from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
 from tests.input.stand_in_devices import STAND_IN_PAD
+from tests.running_game_support import controller_button, joystick_button, key_event
 from zombies_aint_my_neighbors.feature_card import FeatureCardScene
 from zombies_aint_my_neighbors.game_over import GameOverScene
 from zombies_aint_my_neighbors.intro import IntroScene
@@ -53,6 +50,7 @@ if TYPE_CHECKING:
         GoldenTraceEngine,
         GoldenTraceSceneManager,
     )
+    from tests.running_game_support import RunningGame
 
 support = importlib.import_module('src.games.zombies-aint-my-neighbors.tests.screen_support')
 SCREEN_SIZE = support.SCREEN_SIZE
@@ -63,10 +61,13 @@ tick_to = support.tick_to
 rendered = support.rendered
 exact_colour_count = support.exact_colour_count
 joined_devices = support.joined_devices
-press_key = support.press_key
-controller_start = support.controller_start
-joystick_start = support.joystick_start
 plug_in_the_pad = support.plug_in_the_pad
+pad_start = support.pad_start
+joystick_start = support.joystick_start
+run_to = support.run_to
+# The stand-in pads' identities, as a join records them
+PAD = gamepad(STAND_IN_PAD.instance_id)
+JOYSTICK_PAD = gamepad(support.JOYSTICK_PAD.instance_id)
 
 
 @pytest.fixture
@@ -75,6 +76,18 @@ def scene() -> TitleScene:
     title = TitleScene(options={'input_mode': 'auto', 'no_unhandled_events': True})
     title.setup()
     return title
+
+
+@pytest.fixture
+def running() -> Generator[tuple[RunningGame, TitleScene]]:
+    """The opening title, running in the engine's frame harness (screen_support.running_screen).
+
+    Yields:
+        The running game and its title.
+
+    """
+    with support.running_screen(scene_class=TitleScene) as (game, title):
+        yield game, title
 
 
 @contextlib.contextmanager
@@ -195,114 +208,134 @@ def test_the_background_is_black(scene):
 # --- Joining (feature plan 1, Task 4) ---------------------------------------------------------
 
 
-def test_enter_joins_the_keyboard_in_slot_one(scene):
-    """Enter is the keyboard's start: the keyboard takes the first free slot."""
-    press_key(scene, pygame.K_RETURN)
+@pytest.mark.draws_frames
+@pytest.mark.parametrize('key', [pygame.K_RETURN, pygame.K_KP_ENTER], ids=['enter', 'keypad-enter'])
+def test_enter_joins_the_keyboard_in_slot_one(running, key):
+    """Enter, or the keypad's, is the keyboard's start: it takes the first free slot on its press.
 
-    assert joined_devices(scene) == [KEYBOARD, None, None, None]
+    Its release changes nothing.
+    """
+    game, title = running
 
+    game.key_down(key)
+    assert joined_devices(title) == [KEYBOARD, None, None, None]
 
-def test_keypad_enter_also_joins_the_keyboard(scene):
-    """The keypad's Enter is the keyboard's start too."""
-    press_key(scene, pygame.K_KP_ENTER)
-
-    assert joined_devices(scene) == [KEYBOARD, None, None, None]
-
-
-def test_a_controller_start_joins_that_pad(scene):
-    """START on a mapped pad joins that pad, by its instance id."""
-    press_key(scene, pygame.K_RETURN)
-    controller_start(scene, instance_id=9)
-
-    assert joined_devices(scene) == [KEYBOARD, gamepad(9), None, None]
-
-
-def test_a_joystick_start_joins_that_pad_in_joystick_mode(scene):
-    """START arriving on the joystick layer joins the pad the same way."""
-    joystick_start(scene, instance_id=4)
-
-    assert joined_devices(scene) == [gamepad(4), None, None, None]
-
-
-@pytest.mark.parametrize('key', [pygame.K_SPACE, pygame.K_ESCAPE, pygame.K_a, pygame.K_q])
-def test_space_escape_and_other_keys_never_join(scene, key):
-    """Only Enter joins from the keyboard; Space and Esc belong to the engine's screens."""
-    press_key(scene, key)
-
-    assert joined_devices(scene) == [None, None, None, None]
-
-
-@pytest.mark.parametrize('button', [pygame.CONTROLLER_BUTTON_A, pygame.CONTROLLER_BUTTON_BACK])
-def test_other_pad_buttons_never_join(scene, button):
-    """Only START joins from a pad, on either layer."""
-    scene.on_controller_button_down_event(
-        ControllerButtonEvent(pygame.CONTROLLERBUTTONDOWN, instance_id=2, button=button)
-    )
-    scene.on_joy_button_down_event(
-        JoyButtonEvent(pygame.JOYBUTTONDOWN, instance_id=3, joy=3, button=button)
-    )
-
-    assert joined_devices(scene) == [None, None, None, None]
-
-
-def test_a_pad_and_the_keyboard_on_the_same_frame_both_join_in_event_order(scene):
-    """Two presses before the next frame both join, in the order they arrived (Review Focus 2)."""
-    controller_start(scene, instance_id=6)
-    press_key(scene, pygame.K_RETURN)
-    tick_to(scene, seconds=FRAME_SECONDS)
-
-    assert joined_devices(scene) == [gamepad(6), KEYBOARD, None, None]
-
-
-def test_a_joined_slot_shows_ready_steadily_after_the_press(scene):
-    """Once joined, a slot stops blinking from the next frame."""
-    press_key(scene, pygame.K_RETURN)
-
-    tick_to(scene, seconds=0.75)
-
-    assert slot_shown(scene) == [True, False, False, False]
-
-
-def test_p_pauses(scene):
-    """P pauses the title (the shared pause screen resumes with Space)."""
-    press_key(scene, pygame.K_p)
-
-    assert isinstance(scene.next_scene, PauseScene)
+    game.key_up(key)
+    assert joined_devices(title) == [KEYBOARD, None, None, None]
 
 
 @pytest.mark.draws_frames
-def test_a_pad_plugged_in_before_the_game_starts_can_join():
+def test_a_controller_start_joins_that_pad(running):
+    """START on a mapped pad joins that pad, by its instance id."""
+    game, title = running
+    game.key_down(pygame.K_RETURN)
+
+    game.run_frame(pad_start())
+
+    assert joined_devices(title) == [KEYBOARD, PAD, None, None]
+
+
+@pytest.mark.draws_frames
+def test_a_joystick_start_joins_that_pad_in_joystick_mode(running):
+    """START arriving on the joystick layer joins the pad the same way."""
+    game, title = running
+
+    game.run_frame(joystick_start())
+
+    assert joined_devices(title) == [JOYSTICK_PAD, None, None, None]
+
+
+@pytest.mark.draws_frames
+@pytest.mark.parametrize('key', [pygame.K_SPACE, pygame.K_ESCAPE, pygame.K_a, pygame.K_q])
+def test_space_escape_and_other_keys_never_join(running, key, mocker: MockerFixture):
+    """Only Enter joins from the keyboard; Space and Esc belong to the engine's screens."""
+    game, title = running
+    pressed = mocker.spy(title, 'on_key_down_event')
+
+    game.key_down(key)
+
+    # The press arrived, and joined nobody
+    assert pressed.call_count == 1
+    assert joined_devices(title) == [None, None, None, None]
+
+
+@pytest.mark.draws_frames
+@pytest.mark.parametrize('button', [pygame.CONTROLLER_BUTTON_A, pygame.CONTROLLER_BUTTON_BACK])
+def test_other_pad_buttons_never_join(running, button, mocker: MockerFixture):
+    """Only START joins from a pad, on either layer."""
+    game, title = running
+    controller_presses = mocker.spy(title, 'on_controller_button_down_event')
+    joystick_presses = mocker.spy(title, 'on_joy_button_down_event')
+
+    game.run_frame(
+        controller_button(instance_id=STAND_IN_PAD.instance_id, button=button, pressed=True),
+        joystick_button(instance_id=support.JOYSTICK_PAD.instance_id, button=button, pressed=True),
+    )
+
+    # Both presses arrived, and joined nobody
+    assert (controller_presses.call_count, joystick_presses.call_count) == (1, 1)
+    assert joined_devices(title) == [None, None, None, None]
+
+
+@pytest.mark.draws_frames
+def test_a_pad_and_the_keyboard_on_the_same_frame_both_join_in_event_order(running):
+    """Two presses before the next frame both join, in the order they arrived (Review Focus 2)."""
+    game, title = running
+
+    game.run_frame(pad_start(), key_event(event_type=pygame.KEYDOWN, key=pygame.K_RETURN))
+
+    assert joined_devices(title) == [PAD, KEYBOARD, None, None]
+
+
+@pytest.mark.draws_frames
+def test_a_joined_slot_shows_ready_steadily_after_the_press(running):
+    """Once joined, a slot stops blinking from the next frame."""
+    game, title = running
+    game.key_down(pygame.K_RETURN)
+
+    run_to(game, title, seconds=0.75)
+
+    assert slot_shown(title) == [True, False, False, False]
+
+
+@pytest.mark.draws_frames
+def test_p_pauses(running):
+    """P pauses the title (the shared pause screen resumes with Space)."""
+    game, _title = running
+
+    game.key_down(pygame.K_p)
+
+    assert isinstance(game.manager.active_scene, PauseScene)
+    game.settle()
+
+
+@pytest.mark.draws_frames
+def test_a_pad_plugged_in_before_the_game_starts_can_join(running):
     """A pad the title was never told about (no on_input_device_added) joins on START.
 
     Review Focus 4: pads plugged in before the game starts are never announced to the scene
     (game_engine.py: "no scene is running yet to be told"), so joining reads the press's
     instance id alone.
     """
-    with running_title(plugged_in_at_start=True) as (_engine, title):
-        controller_start(title, instance_id=STAND_IN_PAD.instance_id)
+    game, title = running
 
-        assert joined_devices(title) == [gamepad(STAND_IN_PAD.instance_id), None, None, None]
+    game.run_frame(pad_start())
+
+    assert joined_devices(title) == [PAD, None, None, None]
 
 
 @pytest.mark.draws_frames
-def test_unplugging_a_pad_frees_its_slot_and_its_slot_blinks_again():
+def test_unplugging_a_pad_frees_its_slot_and_its_slot_blinks_again(running):
     """A pad that is unplugged gives up its slot, which goes back to PRESS START."""
-    with running_title(plugged_in_at_start=False) as (engine, title):
-        plug_in_the_pad(engine)
-        pad_id = STAND_IN_PAD.instance_id
-        controller_start(title, instance_id=pad_id)
-        assert joined_devices(title) == [gamepad(pad_id), None, None, None]
+    game, title = running
+    game.run_frame(pad_start())
+    assert joined_devices(title) == [PAD, None, None, None]
 
-        engine.process_joystick_event(
-            JoyDeviceRemovedEvent(pygame.JOYDEVICEREMOVED, instance_id=pad_id)
-        )
-        engine.process_controller_event(
-            ControllerDeviceEvent(pygame.CONTROLLERDEVICEREMOVED, instance_id=pad_id)
-        )
-        tick_to(title, seconds=0.75)
+    game.run_frame(*support.the_pad_unplugged())
+    run_to(game, title, seconds=0.75)
 
-        assert joined_devices(title) == [None, None, None, None]
-        assert slot_shown(title) == [False, False, False, False]
+    assert joined_devices(title) == [None, None, None, None]
+    assert slot_shown(title) == [False, False, False, False]
 
 
 @pytest.mark.draws_frames
@@ -351,62 +384,120 @@ def test_every_screen_ignores_the_mouse(scene_class, mouse_events, mocker):
         assert engine.scene_manager.active_scene is scene
 
 
-def test_sticks_hats_trackballs_touchpads_and_sensors_are_ignored():
-    """Moving anything on a pad raises nothing and joins nobody, even with unhandled events on."""
-    title = TitleScene(options={'input_mode': 'auto', 'no_unhandled_events': True})
-    title.setup()
-
-    title.on_joy_axis_motion_event(
-        JoyAxisEvent(pygame.JOYAXISMOTION, instance_id=1, joy=1, axis=0, value=0.5)
-    )
-    title.on_joy_ball_motion_event(
-        JoyBallEvent(pygame.JOYBALLMOTION, instance_id=1, joy=1, ball=0, rel=(1, 0))
-    )
-    title.on_joy_hat_motion_event(
-        JoyHatEvent(pygame.JOYHATMOTION, instance_id=1, joy=1, hat=0, value=(1, 0))
-    )
-    title.on_controller_axis_motion_event(
-        ControllerAxisEvent(pygame.CONTROLLERAXISMOTION, instance_id=2, axis=0, value=1000)
-    )
-    for event_type, handler in (
-        (pygame.CONTROLLERTOUCHPADDOWN, title.on_controller_touchpad_down_event),
-        (pygame.CONTROLLERTOUCHPADMOTION, title.on_controller_touchpad_motion_event),
-        (pygame.CONTROLLERTOUCHPADUP, title.on_controller_touchpad_up_event),
-    ):
-        handler(
-            HashableEvent(
-                event_type, instance_id=2, touchpad=0, finger=0, x=0.5, y=0.5, pressure=1.0
-            )
+# Everything a pad sends but its buttons, by the title's handler that hears it: the unmapped
+# pad's stick, trackball and hat (the joystick layer), the mapped pad's stick, touchpad and
+# sensors (the controller layer)
+PAD_MOVES = {
+    'on_joy_axis_motion_event': pygame.event.Event(
+        pygame.JOYAXISMOTION, instance_id=JOYSTICK_PAD.instance_id, axis=0, value=0.5
+    ),
+    'on_joy_ball_motion_event': pygame.event.Event(
+        pygame.JOYBALLMOTION, instance_id=JOYSTICK_PAD.instance_id, ball=0, rel=(1, 0)
+    ),
+    'on_joy_hat_motion_event': pygame.event.Event(
+        pygame.JOYHATMOTION, instance_id=JOYSTICK_PAD.instance_id, hat=0, value=(1, 0)
+    ),
+    'on_controller_axis_motion_event': pygame.event.Event(
+        pygame.CONTROLLERAXISMOTION, instance_id=PAD.instance_id, axis=0, value=1000
+    ),
+    **{
+        handler: pygame.event.Event(
+            event_type,
+            instance_id=PAD.instance_id,
+            touchpad=0,
+            finger=0,
+            x=0.5,
+            y=0.5,
+            pressure=1.0,
         )
-    title.on_controller_sensor_update_event(
-        HashableEvent(pygame.CONTROLLERSENSORUPDATE, instance_id=2, sensor=1, data=(0.0, 0.0, 0.0))
-    )
+        for handler, event_type in (
+            ('on_controller_touchpad_down_event', pygame.CONTROLLERTOUCHPADDOWN),
+            ('on_controller_touchpad_motion_event', pygame.CONTROLLERTOUCHPADMOTION),
+            ('on_controller_touchpad_up_event', pygame.CONTROLLERTOUCHPADUP),
+        )
+    },
+    'on_controller_sensor_update_event': pygame.event.Event(
+        pygame.CONTROLLERSENSORUPDATE, instance_id=PAD.instance_id, sensor=1, data=(0.0, 0.0, 0.0)
+    ),
+}
 
+
+@pytest.mark.draws_frames
+def test_sticks_hats_trackballs_touchpads_and_sensors_are_ignored(running, mocker: MockerFixture):
+    """Moving anything on a pad raises nothing and joins nobody, even with unhandled events on."""
+    game, title = running
+    heard = {name: mocker.spy(title, name) for name in PAD_MOVES}
+
+    game.run_frame(*PAD_MOVES.values())
+
+    # Each arrived, and joined nobody
+    assert {name: spy.call_count for name, spy in heard.items()} == dict.fromkeys(PAD_MOVES, 1)
     assert joined_devices(title) == [None, None, None, None]
 
 
-@pytest.mark.parametrize(
-    ('input_mode', 'controller_joins', 'joystick_joins'),
-    [('auto', True, True), ('joystick', False, True), ('controller', True, False)],
+# START on a layer the engine never delivers in that input mode, as a map lookup sees it
+CONTROLLER_LAYER_START = ControllerButtonEvent(
+    pygame.CONTROLLERBUTTONDOWN,
+    instance_id=STAND_IN_PAD.instance_id,
+    button=pygame.CONTROLLER_BUTTON_START,
 )
-def test_start_follows_the_engines_input_mode(input_mode, controller_joins, joystick_joins):
+JOYSTICK_LAYER_START = JoyButtonEvent(
+    pygame.JOYBUTTONDOWN,
+    instance_id=STAND_IN_PAD.instance_id,
+    joy=STAND_IN_PAD.instance_id,
+    button=pygame.CONTROLLER_BUTTON_START,
+)
+
+
+@pytest.mark.draws_frames
+@pytest.mark.parametrize(
+    ('input_mode', 'delivered_starts', 'joined', 'undelivered_start'),
+    [
+        pytest.param(
+            InputMode.AUTO,
+            (pad_start(), joystick_start()),
+            [PAD, JOYSTICK_PAD],
+            None,
+            id='auto',
+        ),
+        pytest.param(
+            InputMode.JOYSTICK,
+            (
+                joystick_button(
+                    instance_id=STAND_IN_PAD.instance_id,
+                    button=pygame.CONTROLLER_BUTTON_START,
+                    pressed=True,
+                ),
+            ),
+            [PAD],
+            CONTROLLER_LAYER_START,
+            id='joystick',
+        ),
+        pytest.param(
+            InputMode.CONTROLLER,
+            (pad_start(),),
+            [PAD],
+            JOYSTICK_LAYER_START,
+            id='controller',
+        ),
+    ],
+)
+def test_start_follows_the_engines_input_mode(
+    input_mode, delivered_starts, joined, undelivered_start
+):
     """A pad's START is read on the layers the engine delivers in each input mode.
 
     In joystick mode the engine blocks controller events, and in controller mode it drops the
-    joystick layer's (game_engine.py, input modes), so the map binds only what can arrive.
+    joystick layer's (game_engine.py, input modes), so the map binds only what can arrive: the
+    delivered layer's START is posted and joins, the other layer's is looked up in the map,
+    which binds it to nothing (the engine never hands it to the title).
     """
-    title = TitleScene(options={'input_mode': input_mode, 'no_unhandled_events': True})
-    title.setup()
+    with support.running_screen(scene_class=TitleScene, input_mode=input_mode) as (game, title):
+        game.run_frame(*delivered_starts)
 
-    controller_start(title, instance_id=1)
-    joystick_start(title, instance_id=2)
-
-    expected = [
-        device
-        for device, joins in ((gamepad(1), controller_joins), (gamepad(2), joystick_joins))
-        if joins
-    ]
-    assert [device for device in joined_devices(title) if device is not None] == expected
+        assert [device for device in joined_devices(title) if device is not None] == joined
+        if undelivered_start is not None:
+            assert title.actions.get_action(undelivered_start) is None
 
 
 def test_setting_the_title_up_again_after_a_pause_keeps_one_set_of_sprites(scene):
@@ -427,7 +518,7 @@ def test_a_font_that_never_fits_falls_back_to_the_smallest_size():
 
 
 @pytest.mark.draws_frames
-def test_a_pad_unplugged_while_paused_frees_its_slot_on_resume():
+def test_a_pad_unplugged_while_paused_frees_its_slot_on_resume(running):
     """The pause screen hears an unplug, not the title; resuming still frees the pad's slot.
 
     The engine keeps a device change made on the pause screen for the paused scene and tells it
@@ -437,43 +528,38 @@ def test_a_pad_unplugged_while_paused_frees_its_slot_on_resume():
     rejoin a full roster (final review, Important 1). The game's own work-around for this
     (``RosterScene.unpause``) is gone (the owner, 2026-12-14): this test guards the engine.
     """
-    with running_title(plugged_in_at_start=False) as (
-        engine,
-        title,
-    ):
-        plug_in_the_pad(engine)
-        controller_start(title, instance_id=STAND_IN_PAD.instance_id)
-        press_key(title, pygame.K_RETURN)
-        press_key(title, pygame.K_p)
-        pause_screen = title.next_scene
-        assert isinstance(pause_screen, PauseScene)
-        engine.scene_manager.switch_to_scene(pause_screen)
+    game, title = running
+    game.run_frame(pad_start())
+    game.key_down(pygame.K_RETURN)
+    game.key_down(pygame.K_p)
+    assert isinstance(game.manager.active_scene, PauseScene)
 
-        support.unplug_the_pad(engine)
-        title.unpause()
-        # The resumed title's first frame
-        rendered(title)
+    game.run_frame(*support.the_pad_unplugged())
+    resume_the_title(game, title)
 
-        # The pad's slot is free; the keyboard, never unplugged, keeps its slot
-        assert joined_devices(title) == [None, KEYBOARD, None, None]
+    # The pad's slot is free; the keyboard, never unplugged, keeps its slot
+    assert joined_devices(title) == [None, KEYBOARD, None, None]
 
 
 @pytest.mark.draws_frames
-def test_pausing_and_resuming_keeps_every_connected_player():
+def test_pausing_and_resuming_keeps_every_connected_player(running):
     """A pause and a resume, with nothing unplugged, changes nobody's slot."""
-    with running_title(plugged_in_at_start=False) as (
-        engine,
-        title,
-    ):
-        plug_in_the_pad(engine)
-        controller_start(title, instance_id=STAND_IN_PAD.instance_id)
-        press_key(title, pygame.K_p)
-        engine.scene_manager.switch_to_scene(title.next_scene)
+    game, title = running
+    game.run_frame(pad_start())
+    game.key_down(pygame.K_p)
+    assert isinstance(game.manager.active_scene, PauseScene)
 
-        title.unpause()
-        rendered(title)
+    resume_the_title(game, title)
 
-        assert joined_devices(title) == [gamepad(STAND_IN_PAD.instance_id), None, None, None]
+    assert joined_devices(title) == [PAD, None, None, None]
+
+
+def resume_the_title(game: RunningGame, title: TitleScene) -> None:
+    """Press and let go of SPACE on the pause screen, then run the resumed title's first frame."""
+    game.key_down(pygame.K_SPACE)
+    game.key_up(pygame.K_SPACE)
+    assert game.manager.active_scene is title
+    game.run_frame()
 
 
 def run_frame_with(manager: GoldenTraceSceneManager, *posted: pygame.event.Event) -> None:
@@ -633,56 +719,6 @@ def test_the_opening_title_replays_with_no_opening_key(scene):
 # is up before a press counts, so the press that skipped the intro can't join anyone.
 
 
-def hold_input(
-    *,
-    scancodes: tuple[int, ...] = (),
-    pad_buttons: dict[int, tuple[bool, ...]] | None = None,
-    joystick_buttons: dict[int, tuple[bool, ...]] | None = None,
-) -> None:
-    """Make this frame's polled input hold keys (by scancode) and pad buttons (by number).
-
-    ``pad_buttons`` are the controller layer's (by CONTROLLER_BUTTON_*), ``joystick_buttons`` the
-    joystick layer's (raw numbers), as ``InputSnapshot`` holds them.
-    """
-    from glitchygames.input.state import InputSnapshot, set_current_input
-
-    set_current_input(
-        snapshot=InputSnapshot(
-            pressed_scancodes=frozenset(scancodes),
-            modifiers=0,
-            mouse_position=(0, 0),
-            mouse_buttons=(False, False, False),
-            mouse_focused=True,
-            controller_buttons=pad_buttons or {},
-            device_buttons=joystick_buttons or {},
-        )
-    )
-
-
-def held(button: int) -> tuple[bool, ...]:
-    """Return a pad's buttons with one held.
-
-    Returns:
-        Up to ``button``, all up but that one.
-    """
-    return tuple(index == button for index in range(button + 1))
-
-
-def awaiting_title() -> TitleScene:
-    """Return the title the intro hands back, set up.
-
-    Returns:
-        The scene, awaiting release.
-    """
-    title = TitleScene(
-        options={'input_mode': 'auto', 'no_unhandled_events': True},
-        opening=False,
-        awaiting_release=True,
-    )
-    title.setup()
-    return title
-
-
 def test_an_idle_title_shows_the_demo_first_after_twenty_seconds(scene):
     """Not a frame before IDLE_SECONDS; on the frame that reaches it, the attract demo.
 
@@ -731,59 +767,82 @@ def test_a_title_owing_the_intro_replays_owing_it():
     assert 'next_attraction' not in owing_the_demo.replay_arguments()
 
 
+# A press of each kind, with the title's handler that hears it
 PRESSES = {
-    'a-key': lambda title: press_key(title, pygame.K_a),
-    'pad-button': lambda title: title.on_controller_button_down_event(
-        ControllerButtonEvent(
-            pygame.CONTROLLERBUTTONDOWN, instance_id=1, button=pygame.CONTROLLER_BUTTON_A
-        )
+    'a-key': (
+        'on_key_down_event',
+        key_event(event_type=pygame.KEYDOWN, key=pygame.K_a),
     ),
-    'joystick-button': lambda title: title.on_joy_button_down_event(
-        JoyButtonEvent(pygame.JOYBUTTONDOWN, instance_id=1, joy=1, button=3)
+    'pad-button': (
+        'on_controller_button_down_event',
+        controller_button(
+            instance_id=PAD.instance_id, button=pygame.CONTROLLER_BUTTON_A, pressed=True
+        ),
+    ),
+    'joystick-button': (
+        'on_joy_button_down_event',
+        joystick_button(instance_id=JOYSTICK_PAD.instance_id, button=3, pressed=True),
     ),
 }
 
 
-@pytest.mark.parametrize('press', PRESSES.values(), ids=PRESSES.keys())
-def test_any_press_starts_the_count_again(scene, press):
+@pytest.mark.draws_frames
+@pytest.mark.parametrize(('handler', 'press'), PRESSES.values(), ids=PRESSES.keys())
+def test_any_press_starts_the_count_again(running, handler, press, mocker: MockerFixture):
     """A press at 15 s: no demo at 20 s, and the count reaches 20 s again only at 35 s."""
     from zombies_aint_my_neighbors.attract import AttractScene
 
-    tick_to(scene, seconds=15.0)
-    press(scene)
-    tick_to(scene, seconds=34.9)
-    assert scene.next_scene is None
-    assert scene.idle_seconds == pytest.approx(19.9, abs=FRAME_SECONDS)
+    game, title = running
+    pressed = mocker.spy(title, handler)
+    run_to(game, title, seconds=15.0 - FRAME_SECONDS)
+    # The press comes in the frame whose logic reaches 15 s
+    game.run_frame(press)
+    assert pressed.call_count == 1
+    run_to(game, title, seconds=34.9)
+    assert game.manager.active_scene is title
+    assert title.idle_seconds == pytest.approx(19.9, abs=FRAME_SECONDS)
 
-    tick_to(scene, seconds=35.0)
+    run_to(game, title, seconds=35.0)
 
-    assert isinstance(scene.next_scene, AttractScene)
+    assert isinstance(game.manager.active_scene, AttractScene)
 
 
-def test_stick_movement_is_not_activity(scene):
+@pytest.mark.draws_frames
+def test_stick_movement_is_not_activity(running, mocker: MockerFixture):
     """A stick or a hat moving (a resting stick drifts) leaves the count running."""
     from zombies_aint_my_neighbors.attract import AttractScene
 
-    tick_to(scene, seconds=15.0)
-    scene.on_controller_axis_motion_event(
-        ControllerAxisEvent(pygame.CONTROLLERAXISMOTION, instance_id=1, axis=0, value=900)
+    game, title = running
+    moved = [
+        mocker.spy(title, name)
+        for name in ('on_controller_axis_motion_event', 'on_joy_hat_motion_event')
+    ]
+    run_to(game, title, seconds=15.0 - FRAME_SECONDS)
+    game.run_frame(
+        pygame.event.Event(
+            pygame.CONTROLLERAXISMOTION, instance_id=PAD.instance_id, axis=0, value=900
+        ),
+        pygame.event.Event(
+            pygame.JOYHATMOTION, instance_id=JOYSTICK_PAD.instance_id, hat=0, value=(1, 0)
+        ),
     )
-    scene.on_joy_hat_motion_event(
-        JoyHatEvent(pygame.JOYHATMOTION, instance_id=1, joy=1, hat=0, value=(1, 0))
-    )
-    tick_to(scene, seconds=20.0)
+    assert [spy.call_count for spy in moved] == [1, 1]
 
-    assert isinstance(scene.next_scene, AttractScene)
+    run_to(game, title, seconds=20.0)
+
+    assert isinstance(game.manager.active_scene, AttractScene)
 
 
-def test_a_title_with_a_joined_slot_never_loops(scene):
+@pytest.mark.draws_frames
+def test_a_title_with_a_joined_slot_never_loops(running):
     """Someone has joined: the title waits for them, however long."""
-    press_key(scene, pygame.K_RETURN)
+    game, title = running
+    game.key_down(pygame.K_RETURN)
 
-    tick_to(scene, seconds=60.0)
+    run_to(game, title, seconds=60.0)
 
-    assert joined_devices(scene)[0] == KEYBOARD
-    assert scene.next_scene is None
+    assert joined_devices(title)[0] == KEYBOARD
+    assert game.manager.active_scene is title
 
 
 def test_a_title_holding_a_run_never_loops():
@@ -802,54 +861,81 @@ def test_a_title_holding_a_run_never_loops():
     assert title.next_scene is None
 
 
+@contextlib.contextmanager
+def skipping_the_intro(*skip: pygame.event.Event) -> Generator[tuple[RunningGame, TitleScene]]:
+    """Run the idle loop's intro, skip it with these presses (still held), and on to the title.
+
+    Yields:
+        The running game and the title the skip handed over to, its first frame run.
+
+    """
+    from zombies_aint_my_neighbors.intro import IntroScene
+
+    with support.running_screen(scene_class=IntroScene) as (game, _intro):
+        game.run_frame()
+        game.run_frame(*skip)
+        title = game.manager.active_scene
+        assert isinstance(title, TitleScene)
+        # The title's first frame: it notes what is held as it opens
+        game.run_frame()
+        yield game, title
+
+
+@pytest.mark.draws_frames
 def test_the_intro_hands_back_a_title_that_waits_for_release():
     """The intro's end and its skip both build a title that waits for every key to come up."""
     from zombies_aint_my_neighbors.intro import IntroScene
 
-    intro = IntroScene(options={'input_mode': 'auto', 'no_unhandled_events': True})
-    intro.setup()
-    tick_to(intro, seconds=1.0)
-    press_key(intro, pygame.K_SPACE)
+    with support.running_screen(scene_class=IntroScene) as (game, intro):
+        run_to(game, intro, seconds=1.0)
+        game.key_down(pygame.K_SPACE)
 
-    assert isinstance(intro.next_scene, TitleScene)
-    assert intro.next_scene.awaiting_release
-    assert intro.next_scene.replay_arguments()['awaiting_release'] is True
+        title = game.manager.active_scene
+        assert isinstance(title, TitleScene)
+        assert title.awaiting_release
+        assert title.replay_arguments()['awaiting_release'] is True
+        # The title's first frame, drawn
+        game.run_frame()
 
 
-def test_a_key_still_held_after_a_skip_never_joins():
+@pytest.mark.draws_frames
+def test_a_key_still_held_after_a_skip_never_joins(mocker: MockerFixture):
     """Enter held from the skip, and its repeats, join nobody; once it is seen up, Enter joins."""
-    title = awaiting_title()
-    enter = support.key_event(pygame.KEYDOWN, pygame.K_RETURN)['scancode']
-    hold_input(scancodes=(enter,))
-    tick_to(title, seconds=FRAME_SECONDS)
+    enter = key_event(event_type=pygame.KEYDOWN, key=pygame.K_RETURN)
+    with skipping_the_intro(enter) as (game, title):
+        pressed = mocker.spy(title, 'on_key_down_event')
 
-    press_key(title, pygame.K_RETURN)
-    tick_to(title, seconds=FRAME_SECONDS * 2)
-    press_key(title, pygame.K_RETURN)
-    assert joined_devices(title) == [None] * MAXIMUM_PLAYERS
+        # Its repeats, held all along
+        game.run_frame(enter)
+        game.run_frame(enter)
+        assert pressed.call_count == 2
+        assert joined_devices(title) == [None] * MAXIMUM_PLAYERS
 
-    hold_input()
-    tick_to(title, seconds=FRAME_SECONDS * 3)
-    press_key(title, pygame.K_RETURN)
+        game.key_up(pygame.K_RETURN)
+        game.key_down(pygame.K_RETURN)
 
-    assert joined_devices(title)[0] == KEYBOARD
-    assert not title.awaiting_release
+        assert joined_devices(title)[0] == KEYBOARD
+        assert not title.awaiting_release
 
 
+@pytest.mark.draws_frames
 def test_a_latched_button_blocks_only_itself():
     """A pad button held for good (a latched toggle) never stops anyone else joining.
 
     The final review's I1: waiting until everything was up locked every device out for as long
-    as any one input stayed down.
+    as any one input stayed down. The latched button is the unmapped pad's, held from the skip.
     """
-    title = awaiting_title()
-    hold_input(pad_buttons={2: held(pygame.CONTROLLER_BUTTON_LEFTSHOULDER)})
-    tick_to(title, seconds=FRAME_SECONDS)
+    latched = joystick_button(
+        instance_id=JOYSTICK_PAD.instance_id,
+        button=pygame.CONTROLLER_BUTTON_LEFTSHOULDER,
+        pressed=True,
+    )
+    with skipping_the_intro(latched) as (game, title):
+        game.key_down(pygame.K_RETURN)
+        game.run_frame(pad_start())
 
-    press_key(title, pygame.K_RETURN)
-    controller_start(title, instance_id=1)
-
-    assert joined_devices(title)[:2] == [KEYBOARD, gamepad(1)]
+        assert title.awaiting_release
+        assert joined_devices(title)[:2] == [KEYBOARD, PAD]
 
 
 def test_every_title_recording_ends_before_the_idle_loop():
@@ -882,30 +968,32 @@ def test_every_title_recording_ends_before_the_idle_loop():
     assert on_the_title >= 1
 
 
+@pytest.mark.draws_frames
 @pytest.mark.parametrize(
-    'press',
+    ('start', 'handler', 'pad'),
     [
-        lambda title: controller_start(title, instance_id=1),
-        lambda title: joystick_start(title, instance_id=1),
+        (pad_start, 'on_controller_button_down_event', PAD),
+        (joystick_start, 'on_joy_button_down_event', JOYSTICK_PAD),
     ],
     ids=['controller-start', 'joystick-start'],
 )
-def test_a_pad_start_held_after_a_skip_never_joins(press):
-    """A pad's START still down from the skip joins nobody until it is seen up."""
-    title = awaiting_title()
-    start = held(pygame.CONTROLLER_BUTTON_START)
-    hold_input(pad_buttons={1: start}, joystick_buttons={1: start})
-    tick_to(title, seconds=FRAME_SECONDS)
+def test_a_pad_start_held_after_a_skip_never_joins(start, handler, pad, mocker: MockerFixture):
+    """A pad's START still down from the skip joins nobody until it is seen up.
 
-    press(title)
-    assert joined_devices(title) == [None] * MAXIMUM_PLAYERS
-    assert title.awaiting_release
+    As before the move, its second press comes with no release between (as a held key repeats).
+    """
+    with skipping_the_intro(start()) as (game, title):
+        pressed = mocker.spy(title, handler)
 
-    hold_input()
-    tick_to(title, seconds=FRAME_SECONDS * 2)
-    press(title)
+        game.run_frame(start())
+        assert pressed.call_count == 1
+        assert joined_devices(title) == [None] * MAXIMUM_PLAYERS
+        assert title.awaiting_release
 
-    assert joined_devices(title)[0] == gamepad(1)
+        game.run_frame(start(pressed=False))
+        game.run_frame(start())
+
+        assert joined_devices(title)[0] == pad
 
 
 @pytest.mark.draws_frames
@@ -992,3 +1080,14 @@ def test_a_recorded_run_that_idles_into_the_demo_replays(tmp_path, mocker, caplo
         manager.terminate()
     assert the_demo_played_to_its_end_matching()
     assert not [record for record in caplog.records if record.name == attract.LOG.name]
+
+
+@pytest.mark.draws_frames
+def test_one_escape_asks_to_quit_once():
+    """One Esc, pressed then let go, asks to quit once: on its release, as every scene does.
+
+    Each half counts (``RunningGame.quits_asked_for_by``), so a press that quit as well would
+    show (bugs/2026-12-19-escape-on-the-pause-or-game-over-screen-asks-to-quit-twice.md).
+    """
+    with support.running_screen(scene_class=TitleScene) as (game, _scene):
+        assert game.quits_asked_for_by(pygame.K_ESCAPE) == (0, 1)

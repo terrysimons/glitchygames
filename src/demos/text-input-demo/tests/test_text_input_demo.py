@@ -17,17 +17,20 @@ import pytest
 
 import text_input_demo
 from glitchygames.display_mode import set_display_mode
-from glitchygames.events import KeyEvent, MouseButtonEvent
+from glitchygames.events import KeyEvent
 from glitchygames.fonts.font_manager import bundled_font_path
 from glitchygames.process import OutputCapture, run_command
 from glitchygames.ui.input_settings import holds_input_focus
 from tests.demo_runs import engine_run_environment, run_demo_main
 from tests.display_canvas import show_canvas_on_new_display
+from tests.running_game_support import key_event, running_game
 
 if TYPE_CHECKING:
     from collections.abc import Generator
 
     from pytest_mock import MockerFixture
+
+    from tests.running_game_support import RunningGame
 
 # Where the demo puts its input box, and its size
 BOX_TOPLEFT = (320, 240)
@@ -174,10 +177,39 @@ def _rgb(screen: pygame.Surface, position: tuple[int, int]) -> tuple[int, int, i
     return (color.r, color.g, color.b)
 
 
-def _type(scene: text_input_demo.Game, text: str) -> None:
-    """Type ``text`` (key downs carrying each character)."""
+@pytest.fixture
+def running() -> Generator[tuple[RunningGame, text_input_demo.Game]]:
+    """Run the demo in the engine's frame harness (its 800x480 display fits the box).
+
+    Yields:
+        The running game and the demo's scene.
+
+    """
+    with running_game(scene_class=text_input_demo.Game) as (game, scene):
+        yield game, scene
+
+
+def _type(game: RunningGame, text: str) -> None:
+    """Type ``text``: a key down carrying each character, a frame each (as before, no releases)."""
     for character in text:
-        scene.on_key_down_event(_key(pygame.KEYDOWN, ord(character), unicode=character))
+        game.run_frame(key_event(event_type=pygame.KEYDOWN, key=ord(character), unicode=character))
+
+
+def _screen_after_a_frame(game: RunningGame, scene: text_input_demo.Game) -> pygame.Surface:
+    """Run one more frame, and return the screen it drew.
+
+    Returns:
+        The screen.
+
+    """
+    game.run_frame()
+    assert scene.screen is not None
+    return scene.screen
+
+
+# A lone release of the left button in the top-left corner, away from the box (the demo gives
+# its box the keyboard on any release)
+RELEASE_IN_THE_CORNER = pygame.event.Event(pygame.MOUSEBUTTONUP, pos=(0, 0), button=1)
 
 
 @pytest.mark.draws_frames
@@ -199,27 +231,37 @@ def test_setup_sets_the_key_repeat_delay(scene: text_input_demo.Game) -> None:
 
 
 @pytest.mark.draws_frames
-def test_typing_before_a_click_changes_nothing(scene: text_input_demo.Game) -> None:
+def test_typing_before_a_click_changes_nothing(running, mocker: MockerFixture) -> None:
     """Without the keyboard, key downs leave the text alone."""
-    _type(scene, 'ab')
+    game, scene = running
+    pressed = mocker.spy(scene, 'on_key_down_event')
 
-    assert _shows_box(_draw_frame(scene), text=STARTING_TEXT, text_rgb=WHITE_RGB)
+    _type(game, 'ab')
+
+    assert pressed.call_count == 2
+    assert _shows_box(_screen_after_a_frame(game, scene), text=STARTING_TEXT, text_rgb=WHITE_RGB)
 
 
 @pytest.mark.draws_frames
 @pytest.mark.usefixtures('widgets_let_go_of_the_focus')
-def test_a_click_gives_the_box_the_keyboard(scene: text_input_demo.Game) -> None:
+def test_a_click_gives_the_box_the_keyboard(running) -> None:
     """After a click, typed characters appear in the box (redrawn in white)."""
-    scene.on_mouse_button_up_event(MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(0, 0), button=1))
-    _type(scene, 'ab')
+    game, scene = running
+    game.run_frame(RELEASE_IN_THE_CORNER)
+    assert scene.input_box.is_active is True
+    _type(game, 'ab')
 
-    assert _shows_box(_draw_frame(scene), text=f'{STARTING_TEXT}ab', text_rgb=WHITE_RGB)
+    assert _shows_box(
+        _screen_after_a_frame(game, scene), text=f'{STARTING_TEXT}ab', text_rgb=WHITE_RGB
+    )
 
 
+@pytest.mark.draws_frames
 @pytest.mark.usefixtures('widgets_let_go_of_the_focus')
-def test_the_scenes_cleanup_lets_go_of_the_boxs_focus(scene: text_input_demo.Game) -> None:
+def test_the_scenes_cleanup_lets_go_of_the_boxs_focus(running) -> None:
     """A focused box holds SDL's key repeat; the scene's cleanup gives it back (like N2)."""
-    scene.on_mouse_button_up_event(MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=(0, 0), button=1))
+    game, scene = running
+    game.run_frame(RELEASE_IN_THE_CORNER)
     assert holds_input_focus(holder=scene.input_box) is True
 
     scene.cleanup()
@@ -236,61 +278,72 @@ def test_the_box_belongs_to_the_scene_so_a_forgotten_release_is_named(
 
 
 @pytest.mark.draws_frames
-def test_tab_gives_the_box_the_keyboard_and_takes_it_back(scene: text_input_demo.Game) -> None:
-    """Releasing Tab gives the box the keyboard; releasing it again takes it back."""
-    scene.on_key_up_event(_key(pygame.KEYUP, pygame.K_TAB))
-    _type(scene, 'a')
-    scene.on_key_up_event(_key(pygame.KEYUP, pygame.K_TAB))
-    _type(scene, 'b')
+def test_tab_gives_the_box_the_keyboard_and_takes_it_back(running) -> None:
+    """Releasing Tab gives the box the keyboard; releasing it again takes it back.
 
-    assert _shows_box(_draw_frame(scene), text=f'{STARTING_TEXT}a', text_rgb=WHITE_RGB)
+    Each Tab comes as a lone release, as before the move.
+    """
+    game, scene = running
+    game.key_up(pygame.K_TAB)
+    assert scene.input_box.is_active is True
+    _type(game, 'a')
+    game.key_up(pygame.K_TAB)
+    assert scene.input_box.is_active is False
+    _type(game, 'b')
+
+    assert _shows_box(
+        _screen_after_a_frame(game, scene), text=f'{STARTING_TEXT}a', text_rgb=WHITE_RGB
+    )
 
 
-def test_releasing_escape_in_the_box_takes_the_keyboard_back_without_quitting(
-    scene: text_input_demo.Game,
-) -> None:
-    """Escape while typing leaves the box, and does not quit the demo."""
-    scene.on_key_up_event(_key(pygame.KEYUP, pygame.K_TAB))
-    scene.record_key_press(key=pygame.K_ESCAPE)
-    scene.on_key_down_event(_key(pygame.KEYDOWN, pygame.K_ESCAPE))
-    scene.on_key_up_event(_key(pygame.KEYUP, pygame.K_ESCAPE))
+@pytest.mark.draws_frames
+def test_releasing_escape_in_the_box_takes_the_keyboard_back_without_quitting(running) -> None:
+    """Escape while typing leaves the box, and does not quit the demo.
+
+    Its press leaves the box the keyboard; its release takes it back.
+    """
+    game, scene = running
+    game.key_up(pygame.K_TAB)
+    game.key_down(pygame.K_ESCAPE)
+    assert scene.input_box.is_active is True
+
+    game.key_up(pygame.K_ESCAPE)
 
     assert scene.input_box.is_active is False
     assert not pygame.event.peek(pygame.QUIT)
 
 
-def test_escape_outside_the_box_quits_on_its_release_not_its_press(
-    scene: text_input_demo.Game,
-) -> None:
+@pytest.mark.draws_frames
+def test_escape_outside_the_box_quits_on_its_release_not_its_press(running) -> None:
     """Escape quits when released; its press alone does not (it was routed as a release)."""
-    # The scene manager notes each press it routes to the scene before the scene handles it
-    scene.record_key_press(key=pygame.K_ESCAPE)
-    scene.on_key_down_event(_key(pygame.KEYDOWN, pygame.K_ESCAPE))
+    game, _scene = running
+    game.key_down(pygame.K_ESCAPE)
 
     assert not pygame.event.peek(pygame.QUIT)
 
-    scene.on_key_up_event(_key(pygame.KEYUP, pygame.K_ESCAPE))
+    game.key_up(pygame.K_ESCAPE)
 
     assert pygame.event.peek(pygame.QUIT)
 
 
 @pytest.mark.draws_frames
 @pytest.mark.usefixtures('widgets_let_go_of_the_focus')
-def test_return_submits_the_text(
-    scene: text_input_demo.Game, caplog: pytest.LogCaptureFixture
-) -> None:
+def test_return_submits_the_text(running, caplog: pytest.LogCaptureFixture) -> None:
     """Return logs the box's text as submitted and leaves the text as it is."""
-    scene.on_key_up_event(_key(pygame.KEYUP, pygame.K_TAB))
-    _type(scene, 'ok')
+    game, scene = running
+    game.key_up(pygame.K_TAB)
+    _type(game, 'ok')
 
     with caplog.at_level(logging.INFO, logger='game'):
-        scene.on_key_down_event(_key(pygame.KEYDOWN, pygame.K_RETURN, unicode='\r'))
+        game.key_down(pygame.K_RETURN, unicode='\r')
 
     submitted = [record.getMessage() for record in caplog.records if 'Got text input' in record.msg]
     assert submitted == [
         f'{scene.name} Got text input from: {scene.input_box.name}: {STARTING_TEXT}ok'
     ]
-    assert _shows_box(_draw_frame(scene), text=f'{STARTING_TEXT}ok', text_rgb=WHITE_RGB)
+    assert _shows_box(
+        _screen_after_a_frame(game, scene), text=f'{STARTING_TEXT}ok', text_rgb=WHITE_RGB
+    )
 
 
 def test_the_box_joins_the_sprite_group_it_is_given() -> None:
@@ -392,3 +445,14 @@ def test_importing_the_demo_leaves_the_game_loggers_level_alone() -> None:
 
     assert completed.returncode == 0, completed.stderr
     assert completed.stdout.splitlines()[-1] == 'NOTSET'
+
+
+@pytest.mark.draws_frames
+def test_one_escape_asks_to_quit_once():
+    """One Esc, pressed then let go, asks to quit once: on its release, as every scene does.
+
+    Each half counts (``RunningGame.quits_asked_for_by``), so a press that quit as well would
+    show (bugs/2026-12-19-escape-on-the-pause-or-game-over-screen-asks-to-quit-twice.md).
+    """
+    with running_game(scene_class=text_input_demo.Game) as (game, _scene):
+        assert game.quits_asked_for_by(pygame.K_ESCAPE) == (0, 1)

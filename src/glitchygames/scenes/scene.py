@@ -3513,12 +3513,16 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         Noted before dispatch (``Scene.record_mouse_press``), so a scene that overrides the
         handler is covered too: its release then is not a lone one.
 
+        There is always an active scene here: a press posted while none is active (during a
+        ``transition_to(None, ...)``) is discarded before it gets to this handler
+        (``TRANSITION_DISCARDED_EVENT_TYPES``). A press with none is a bug, so it raises
+        (``MissingValueError``).
+
         Args:
             event: The press.
 
         """
-        if self.active_scene is not None:
-            self.active_scene.record_mouse_press(button=event.button)
+        required(self.active_scene, what=ACTIVE_SCENE).record_mouse_press(button=event.button)
         self._active_scene_handler(attr='on_mouse_button_down_event')(event)
 
     def on_mouse_button_up_event(self: Self, event: events.MouseButtonEvent) -> None:
@@ -5109,6 +5113,29 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         """
         self._keys_pressed_in_scene.clear()
 
+    def consume_key_release(self: Self, *, key: int) -> None:
+        """Take a key's release as this scene's own, so the base scene's quit never acts on it.
+
+        A scene that acts on a key's press (the pause and game-over screens quit on Esc's press;
+        Drawing Fire's Esc is a seat's Back) calls this from its own ``on_key_up_event`` for that
+        key's release, instead of the base handler: this forgets the press ``record_key_press``
+        noted, as every release consumes its press, and the base handler's quit on Q or Esc never
+        runs for it. One Esc, pressed and let go, then asks to quit at most once
+        (bugs/2026-12-19-escape-on-the-pause-or-game-over-screen-asks-to-quit-twice.md). The base
+        ``on_key_up_event`` forgets each release's press through this too.
+
+        Skipping the base handler also skips its key capture
+        (``hand_key_release_to_pressed_sprite``). A scene whose press of that key reached a
+        sprite that captured it (the base ``on_key_down_event`` handed it on) must still hand the
+        release to that sprite, or the sprite keeps the key held. Today's callers never hand the
+        key's press on, so no sprite captured it.
+
+        Args:
+            key: The released key.
+
+        """
+        self._keys_pressed_in_scene.discard(key)
+
     def _handle_quit_key_press(self) -> None:
         """Handle quit key press when no sprites are focused."""
         self.log.info('Quit requested')
@@ -5295,7 +5322,7 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         event_key: int | None = getattr(event, 'key', None)
         was_pressed_in_scene = event_key is not None and event_key in self._keys_pressed_in_scene
         if event_key is not None:  # pragma: no branch - a key release always has a key
-            self._keys_pressed_in_scene.discard(event_key)
+            self.consume_key_release(key=event_key)
 
         # Only process quit keys if no sprites are focused
         if (

@@ -7,7 +7,9 @@ The picture collapses to a bright line, then a dot, then dark (0.6 s); GAME OVER
 
 from __future__ import annotations
 
+import contextlib
 import importlib
+from typing import TYPE_CHECKING
 
 import pygame
 import pytest
@@ -18,8 +20,14 @@ from zombies_aint_my_neighbors.game_over import (
     SWITCH_OFF_SECONDS,
     GameOverScene,
 )
+from zombies_aint_my_neighbors.neighborhood import NeighborhoodScene
 from zombies_aint_my_neighbors.roster import JoinRoster
 from zombies_aint_my_neighbors.title import TitleScene
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
+
+    from tests.running_game_support import RunningGame
 
 support = importlib.import_module('src.games.zombies-aint-my-neighbors.tests.screen_support')
 KEYBOARD = support.KEYBOARD
@@ -94,15 +102,35 @@ def test_after_four_seconds_the_title_returns_with_everyone_joined():
     assert scene.next_scene.roster == scene.roster
 
 
+@contextlib.contextmanager
+def running_game_over() -> Generator[tuple[RunningGame, GameOverScene]]:
+    """Run the keyboard player's neighborhood, and hand over to its game over as it does.
+
+    Yields:
+        The running game and the game over, now the active screen.
+
+    """
+    with support.running_screen(scene_class=NeighborhoodScene) as (game, yard):
+        assert yard.roster == JoinRoster.empty().join(device=KEYBOARD)
+        yield (
+            game,
+            support.hand_over_to(game, GameOverScene(options=yard.options, roster=yard.roster)),
+        )
+
+
+@pytest.mark.draws_frames
 def test_a_joined_players_start_returns_to_the_title_at_once():
     """Enter, after the words show."""
-    scene = game_over()
-    support.tick_to(scene, seconds=SWITCH_OFF_SECONDS + 0.1)
+    with running_game_over() as (game, scene):
+        support.run_to(game, scene, seconds=SWITCH_OFF_SECONDS + 0.1)
 
-    support.press_key(scene, pygame.K_RETURN)
+        game.key_down(pygame.K_RETURN)
 
-    assert isinstance(scene.next_scene, TitleScene)
-    assert not scene.next_scene.opening
+        title = game.manager.active_scene
+        assert isinstance(title, TitleScene)
+        assert not title.opening
+        # Draw it: the switch left the screen black
+        game.run_frame()
 
 
 @pytest.mark.parametrize(
@@ -128,13 +156,17 @@ def test_setting_up_again_after_a_pause_keeps_one_set_of_pictures():
     assert scene.game_over_text is words
 
 
-def test_an_unjoined_pads_start_does_nothing():
+@pytest.mark.draws_frames
+def test_an_unjoined_pads_start_does_nothing(mocker):
     """Only a joined player's start leaves early."""
-    scene = game_over()
+    with running_game_over() as (game, scene):
+        pressed = mocker.spy(scene, 'on_controller_button_down_event')
 
-    support.controller_start(scene, instance_id=9)
+        game.run_frame(support.pad_start())
 
-    assert scene.next_scene is None
+        assert pressed.call_count == 1
+        assert game.manager.active_scene is scene
+        assert scene.next_scene is None
 
 
 # Its sounds (feature plan 11)

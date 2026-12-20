@@ -23,7 +23,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from glitchygames.checks import required
 from glitchygames.events.mouse import MOUSE_WHEEL_BUTTONS
-from glitchygames.input.input_devices import InputMode
+from glitchygames.input.devices import CONTROLLER_KIND, DeviceDescriptor
+from glitchygames.input.input_devices import DeviceLayer, InputMode, dispatched_layer
 from glitchygames.recording import post_input_event
 from glitchygames.replay.tools.golden_traces import golden_game
 from glitchygames.replay.tools.scripted_sessions import PostedPolledInput, polled_input_follows
@@ -35,7 +36,6 @@ if TYPE_CHECKING:
 
     from pytest_mock import MockerFixture
 
-    from glitchygames.input.devices import DeviceDescriptor
     from glitchygames.scenes import Scene
 
 # Idle frames that leave a running game with nothing marked to redraw
@@ -55,6 +55,24 @@ class ExpectedDiscards(BaseModel):
 
     events: tuple[pygame.event.Event, ...]
     reason: str = Field(min_length=1)
+
+
+class WatchedFrame(BaseModel):
+    """What one frame did with the events the engine took (``RunningGame._run_watched_frame``).
+
+    Attributes:
+        delivered: The events delivered to the scene.
+        discarded: The events the frame's rules discarded (``should_discard``).
+        dropped: The events the engine took for delivery but its device dispatch dropped
+            (``InputDevices.dispatches``): a layer or device the game does not see.
+
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid', arbitrary_types_allowed=True)
+
+    delivered: tuple[pygame.event.Event, ...]
+    discarded: tuple[pygame.event.Event, ...]
+    dropped: tuple[pygame.event.Event, ...]
 
 
 class UndeliveredInputError(AssertionError):
@@ -162,7 +180,7 @@ def pad_button(
     input_mode: InputMode,
     button: int,
     pressed: bool,
-    instance_id: int = STAND_IN_PAD.instance_id,
+    pad: DeviceDescriptor = STAND_IN_PAD,
 ) -> pygame.event.Event:
     """Return a pad's button press or release on the layer an input mode dispatches.
 
@@ -171,15 +189,48 @@ def pad_button(
         button: The button (a ``CONTROLLER_BUTTON_*`` on the controller layer, the raw number on
             the joystick layer).
         pressed: True for the press, False for the release.
-        instance_id: The pad's instance id (the usual stand-in pad's by default).
+        pad: The pad (the usual mapped stand-in pad by default).
 
     Returns:
-        The controller-layer event in controller mode, else the joystick-layer one (a mapped
-        pad's buttons are on the joystick layer in joystick mode).
+        The event on the layer the engine's own rule dispatches for the pad in this mode
+        (``input_devices.dispatched_layer``, rules 1 and 2): in auto mode the controller layer
+        for a mapped pad and the joystick layer for an unmapped one, in joystick mode the
+        joystick layer, in controller mode the controller layer. A stand-in pad is mapped when
+        its descriptor is a ``CONTROLLER_KIND`` one, as the stand-in devices door answers.
+
+    Raises:
+        ValueError: The mode hides the pad (an unmapped one in controller mode), so the engine
+            would dispatch none of its input.
 
     """
-    layer_button = controller_button if input_mode is InputMode.CONTROLLER else joystick_button
-    return layer_button(instance_id=instance_id, button=button, pressed=pressed)
+    layer = dispatched_layer(input_mode=input_mode, mapped=pad.kind == CONTROLLER_KIND)
+    if layer is None:
+        message = f'--input-mode {input_mode} hides {pad.name}: no layer of it is dispatched'
+        raise ValueError(message)
+    layer_button = controller_button if layer is DeviceLayer.CONTROLLER else joystick_button
+    return layer_button(instance_id=pad.instance_id, button=button, pressed=pressed)
+
+
+def pad_button_handlers(
+    *, input_mode: InputMode, pad: DeviceDescriptor = STAND_IN_PAD
+) -> tuple[str, str]:
+    """Name a scene's press and release handlers for the layer ``pad_button`` posts a pad on.
+
+    For a test that spies on the scene to show a pad's button arrived: the layer is the one
+    ``pad_button`` picks, so the two never disagree.
+
+    Args:
+        input_mode: The run's ``--input-mode``.
+        pad: The pad (the usual mapped stand-in pad by default).
+
+    Returns:
+        The press handler's name, then the release handler's.
+
+    """
+    press = pad_button(input_mode=input_mode, button=0, pressed=True, pad=pad)
+    if press.type == pygame.CONTROLLERBUTTONDOWN:
+        return 'on_controller_button_down_event', 'on_controller_button_up_event'
+    return 'on_joy_button_down_event', 'on_joy_button_up_event'
 
 
 class RunningGame:
@@ -219,15 +270,24 @@ class RunningGame:
         Every posted event must be delivered to the scene in this frame. The engine keeps no
         record of what it delivered (an instant-replay journal and a recording keep the pumped
         batch, before any discard), so the frame watches its public entries, calling straight
-        through to them: ``GameEngine.process_events``'s ``should_discard`` answers and
-        ``GameEngine.deliver_pygame_event``. No handler is touched.
+        through to them: ``GameEngine.process_events``'s ``should_discard`` answers,
+        ``GameEngine.deliver_pygame_event`` and, during each delivery, the device dispatch's
+        ``InputDevices.dispatches`` answers. No handler is touched.
+
+        An event the engine takes for delivery is delivered only if the device dispatch lets it
+        through: the input event of a layer its device does not dispatch, or of a device the game
+        does not see, is dropped there as handled (``GameEngine.process_joystick_event`` and
+        ``process_controller_event``; glitchygames/input/input_devices.py, rules 1 and 2), never
+        reaching the scene, so it fails the frame as undelivered (a pad event posted on the wrong
+        layer for the run's input mode).
 
         A posted event the frame's rules discarded fails the frame too, but for two:
 
         - The release of a wheel notch (button 4 or 5) whose press this game posted: the engine
           drops it when no scene owned the notch (``SceneManager._drops_outside_transition``).
-        - The events a caller declares, with its reason, in ``expected_discards``. A declared
-          event that is delivered instead fails the frame.
+        - The events a caller declares, with its reason, in ``expected_discards`` (a discard by
+          the frame's rules or a drop by the device dispatch). A declared event that is
+          delivered instead fails the frame.
 
         Args:
             frame_events: The events to post, in order.
@@ -254,23 +314,23 @@ class RunningGame:
                 f'but the frame will show it at {snapshot_pointer}'
             )
             raise AssertionError(message)
-        delivered, discarded = self._run_watched_frame()
+        watched = self._run_watched_frame()
         self._check_delivery(
             posted=frame_events,
-            delivered=delivered,
-            discarded=discarded,
+            watched=watched,
             expected_discards=expected_discards,
         )
 
-    def _run_watched_frame(self) -> tuple[list[pygame.event.Event], list[pygame.event.Event]]:
-        """Run one frame, noting each event the engine delivered and each its rules discarded.
+    def _run_watched_frame(self) -> WatchedFrame:
+        """Run one frame, noting what the engine delivered, discarded and dropped of its events.
 
-        The watchers are set on the engine instance for the frame only, and taken off in a
+        The watchers are set on the engine instance for the frame only (the device dispatch's
+        on the engine's ``input_devices`` for each outermost delivery only), and taken off in a
         ``finally``, so the class's methods (and any patch or spy of them) are what the engine
         has again after the frame, whether it ended or raised.
 
         Returns:
-            The delivered events and the discarded ones, each in the order the engine took them.
+            What the frame did with the events it took, each list in the engine's order.
 
         """
         engine = required(self.manager.game_engine, what="the running game's engine")
@@ -278,6 +338,10 @@ class RunningGame:
         deliver = engine.deliver_pygame_event
         delivered: list[pygame.event.Event] = []
         discarded: list[pygame.event.Event] = []
+        dropped: list[pygame.event.Event] = []
+        # The device dispatch's answers for each delivery in progress, innermost last (the
+        # scene manager may deliver held motion during a delivery)
+        dispatch_answers: list[list[bool]] = []
 
         def watched_processing(
             *, should_discard: Callable[[pygame.event.Event], bool] | None = None
@@ -291,8 +355,30 @@ class RunningGame:
             return process_events(should_discard=watched_discard)
 
         def watched_delivery(*, pygame_event: pygame.event.Event) -> bool:
+            # Noted before it runs, so a delivery made during it comes after it, as it happened
+            position = len(delivered)
             delivered.append(pygame_event)
-            return deliver(pygame_event=pygame_event)
+            outermost = not dispatch_answers
+            devices = engine.input_devices
+            dispatches = devices.dispatches
+
+            def watched_dispatches(*, event_type: int, instance_id: int | None) -> bool:
+                answer = dispatches(event_type=event_type, instance_id=instance_id)
+                dispatch_answers[-1].append(answer)
+                return answer
+
+            if outermost:
+                devices.dispatches = watched_dispatches
+            dispatch_answers.append([])
+            try:
+                return deliver(pygame_event=pygame_event)
+            finally:
+                answers = dispatch_answers.pop()
+                if outermost:
+                    del devices.dispatches
+                if False in answers:
+                    del delivered[position]
+                    dropped.append(pygame_event)
 
         engine.process_events = watched_processing
         engine.deliver_pygame_event = watched_delivery
@@ -301,23 +387,26 @@ class RunningGame:
         finally:
             del engine.process_events
             del engine.deliver_pygame_event
-        return delivered, discarded
+        return WatchedFrame(
+            delivered=tuple(delivered), discarded=tuple(discarded), dropped=tuple(dropped)
+        )
 
     def _check_delivery(
         self,
         *,
         posted: Sequence[pygame.event.Event],
-        delivered: Sequence[pygame.event.Event],
-        discarded: Sequence[pygame.event.Event],
+        watched: WatchedFrame,
         expected_discards: ExpectedDiscards | None,
     ) -> None:
         """Fail a frame whose posted input was not delivered, but for the accepted discards.
 
         Raises:
-            UndeliveredInputError: A posted event was not delivered, and its discard was neither
-                the wheel-notch release nor declared; or a declared discard was delivered.
+            UndeliveredInputError: A posted event was not delivered, and its discard or drop was
+                neither the wheel-notch release nor declared; or a declared discard was
+                delivered.
 
         """
+        delivered = watched.delivered
         declared = () if expected_discards is None else expected_discards.events
         declared_but_delivered = [
             event
@@ -329,13 +418,18 @@ class RunningGame:
             raise UndeliveredInputError(message)
         unaccepted: list[str] = []
         for event in undelivered_events(posted=posted, delivered=delivered):
-            was_discarded = not undelivered_events(posted=[event], delivered=discarded)
-            if not was_discarded:
+            was_discarded = not undelivered_events(posted=[event], delivered=watched.discarded)
+            was_dropped = not undelivered_events(posted=[event], delivered=watched.dropped)
+            is_declared = not undelivered_events(posted=[event], delivered=declared)
+            if was_dropped:
+                if not is_declared:
+                    unaccepted.append(
+                        f'{event} (dropped by the device dispatch: a layer or device the game '
+                        'does not see, and no discard was declared)'
+                    )
+            elif not was_discarded:
                 unaccepted.append(f'{event} (neither delivered nor discarded)')
-            elif not (
-                self._is_released_wheel_notch(event)
-                or not undelivered_events(posted=[event], delivered=declared)
-            ):
+            elif not (self._is_released_wheel_notch(event) or is_declared):
                 unaccepted.append(f'{event} (discarded, and no discard was declared)')
         for event in posted:
             self._note_wheel_notch(event)
@@ -423,6 +517,45 @@ class RunningGame:
             key_event(event_type=pygame.KEYUP, key=key, modifiers=modifiers, unicode=unicode),
         )
 
+    def quits_asked_for_by(self, key: int) -> tuple[int, int]:
+        """Press a key, let it go in the next frame, and count the QUITs each half asked for.
+
+        The QUIT events waiting before the press are dropped, and each frame's are taken from
+        pygame's queue once it ends, before the next frame runs: the run never ends on them, and
+        each is counted once, in the frame whose input posted it.
+
+        Args:
+            key: The key.
+
+        Returns:
+            The QUIT events the press's frame posted, then the release's.
+
+        """
+        pygame.event.clear(eventtype=pygame.QUIT)
+        self.key_down(key)
+        quits_on_the_press = len(pygame.event.get(eventtype=pygame.QUIT))
+        self.key_up(key)
+        quits_on_the_release = len(pygame.event.get(eventtype=pygame.QUIT))
+        return quits_on_the_press, quits_on_the_release
+
+    def run_frame_taking(self, seconds: float, *frame_events: pygame.event.Event) -> None:
+        """Run one frame (``run_frame``) whose dt is ``seconds``, then go back to the run's own.
+
+        The frame time is the harness's setting (``running_game``'s ``frame_seconds``, the
+        manager's ``dt``), never the game's: a test of frame-rate independence gives one frame
+        a long or short dt here, rather than writing the manager's ``dt`` itself.
+
+        Args:
+            seconds: The frame's dt.
+            frame_events: The events to post, in order.
+        """
+        run_seconds = self.manager.dt
+        self.manager.dt = seconds
+        try:
+            self.run_frame(*frame_events)
+        finally:
+            self.manager.dt = run_seconds
+
     def settle(self, frames: int = IDLE_FRAMES) -> None:
         """Run idle frames, so whatever was marked to redraw has drawn and been cleared."""
         for _ in range(frames):
@@ -451,6 +584,28 @@ def look_after_each_logic(*, scene: Scene, mocker: MockerFixture, look: Callable
     mocker.patch.object(scene, 'dt_tick', side_effect=logic_then_look)
 
 
+class GameStart(BaseModel):
+    """How a running game starts: the command line ``running_game_from`` gives the game.
+
+    Attributes:
+        random_seed: The run's master seed (``--random-seed``).
+        input_mode: The run's ``--input-mode`` (the golden harness's default, joystick).
+        stand_in_devices: Devices plugged in from the run's start (tests/input/
+            stand_in_devices.py names the usual ones), whose input the test may post.
+        extra_arguments: More command-line arguments, as a player gives them
+            (``--resolution 1728x972``, the game's own options), after the harness's own, so a
+            later one wins (the harness's own ``--resolution 800x480``).
+
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    random_seed: int = 1
+    input_mode: InputMode = InputMode.JOYSTICK
+    stand_in_devices: tuple[DeviceDescriptor, ...] = ()
+    extra_arguments: tuple[str, ...] = ()
+
+
 @contextlib.contextmanager
 def running_game[SceneT: Scene](
     *,
@@ -460,11 +615,7 @@ def running_game[SceneT: Scene](
     stand_in_devices: Sequence[DeviceDescriptor] = (),
     frame_seconds: float = 0.0,
 ) -> Generator[tuple[RunningGame, SceneT]]:
-    """Run a game's scene in the engine's frame harness, its snapshots following the posted input.
-
-    The game starts as ``golden_game`` starts it (temporary saves, the seed, the input mode and
-    the stand-in devices plugged in from the start), and each frame's snapshot shows the posted
-    input (``polled_input_follows``), so a key posted down is held, as a player's is.
+    """Run a game's scene in the engine's frame harness (``running_game_from``).
 
     Args:
         scene_class: The game's scene class.
@@ -478,17 +629,51 @@ def running_game[SceneT: Scene](
     Yields:
         The running game and its scene, an instance of ``scene_class``.
 
+    """
+    start = GameStart(
+        random_seed=random_seed, input_mode=input_mode, stand_in_devices=tuple(stand_in_devices)
+    )
+    with running_game_from(
+        scene_class=scene_class, start=start, frame_seconds=frame_seconds
+    ) as running:
+        yield running
+
+
+@contextlib.contextmanager
+def running_game_from[SceneT: Scene](
+    *,
+    scene_class: type[SceneT],
+    start: GameStart,
+    frame_seconds: float = 0.0,
+) -> Generator[tuple[RunningGame, SceneT]]:
+    """Run a game's scene in the engine's frame harness, its snapshots following the posted input.
+
+    The game starts as ``golden_game`` starts it (temporary saves, the seed, the input mode, the
+    stand-in devices plugged in from the start, and any more arguments ``start`` gives), and
+    each frame's snapshot shows the posted input (``polled_input_follows``), so a key posted
+    down is held, as a player's is.
+
+    Args:
+        scene_class: The game's scene class.
+        start: How the game starts (its command line).
+        frame_seconds: Each frame's dt (the harness keeps the one it is given; 0 runs frames
+            in which no game time passes).
+
+    Yields:
+        The running game and its scene, an instance of ``scene_class``.
+
     Raises:
         TypeError: The active scene the game started on is not a ``scene_class``.
 
     """
-    posted_input = PostedPolledInput(descriptors=stand_in_devices)
+    posted_input = PostedPolledInput(descriptors=start.stand_in_devices)
     with (
         golden_game(
             scene_class=scene_class,
-            random_seed=random_seed,
-            input_mode=input_mode,
-            stand_in_devices=stand_in_devices or None,
+            random_seed=start.random_seed,
+            input_mode=start.input_mode,
+            stand_in_devices=start.stand_in_devices or None,
+            extra_arguments=list(start.extra_arguments),
         ) as manager,
         polled_input_follows(posted_input),
     ):
