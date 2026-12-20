@@ -193,14 +193,19 @@ def test_a_held_arrow_keeps_moving_through_the_rows(running, key: int, step: int
 
 
 @pytest.mark.draws_frames
-def test_a_held_note_key_plays_once(running, mocker: MockerFixture) -> None:
-    """A key that does not opt into repeats still acts once, held with SDL's repeats."""
+@pytest.mark.parametrize(
+    'key', [STEP_KEYS[0], pygame.K_c, pygame.K_l], ids=['note', 'chord', 'labels']
+)
+def test_a_held_key_that_is_not_an_arrow_acts_once(
+    running, mocker: MockerFixture, key: int
+) -> None:
+    """A note, the chord or the labels key, held with SDL's repeats, acts once."""
     game, scene = running
-    play = mocker.spy(scene, '_do_action')
+    acted = mocker.spy(scene, '_do_action')
 
-    game.hold_key(STEP_KEYS[0], frames=40)
+    game.hold_key(key, frames=40)
 
-    assert play.call_count == 1
+    assert acted.call_count == 1
 
 
 @pytest.mark.draws_frames
