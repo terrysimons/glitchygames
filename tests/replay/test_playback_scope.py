@@ -4962,8 +4962,10 @@ class TestPlayRecordingDemos:
         assert 'already starting or playing' in caplog.text
 
 
-# A throwaway gameplay flag a demo's scene reads every tick (rule 9 of replay/playback.py): off by
-# default, and off in recordings made before it
+# A throwaway gameplay flag a demo's scene reads every tick (rule 9 of replay/playback.py): on by
+# default (gameplay() declares it so), and off in recordings made before it. A test proving a
+# value was served records one that differs from both the default and the live run's value, or
+# checks the RECORDED reason inside the scope: otherwise "served" cannot be told from "never served"
 DEMO_RULE = 'demo-rule'
 DEMO_RULE_OPTION = option_name(flag_name=DEMO_RULE)
 # A removed gameplay flag whose off behavior was kept
@@ -5138,12 +5140,17 @@ class TestAPlaybackServesTheRecordingsGameplayFlags:
     def test_a_request_inside_the_scope_is_refused_and_the_values_hold(
         self, tmp_path, rule_values_read, caplog
     ):
-        """Scopes do not nest: a second demo asked for inside one changes no answer."""
-        recording_path = record_rule_reading_scene(tmp_path=tmp_path, rule_is_on=True)
-        other_recording = record_rule_reading_scene(tmp_path=tmp_path / 'other', rule_is_on=False)
+        """Scopes do not nest: a second demo asked for inside one changes no answer.
+
+        The scope's demo is recorded off, against the flag's default and the live run's on; the
+        refused one is recorded on.
+        """
+        recording_path = record_rule_reading_scene(tmp_path=tmp_path, rule_is_on=False)
+        other_recording = record_rule_reading_scene(tmp_path=tmp_path / 'other', rule_is_on=True)
         rule_values_read.clear()
         with running_scene(CountingScene) as manager:
             live_scene = active_counting_scene(manager)
+            assert demo_rule_state().value
             assert start_playback_from_recording(
                 manager=manager, path=recording_path, then=live_scene, options=DEMO_FLAG_OPTIONS
             )
@@ -5151,12 +5158,22 @@ class TestAPlaybackServesTheRecordingsGameplayFlags:
             assert not start_playback_from_recording(
                 manager=manager, path=other_recording, then=live_scene, options=DEMO_FLAG_OPTIONS
             )
-            assert demo_rule_state().value
+            assert demo_rule_state() == FlagState(
+                flag_name=DEMO_RULE,
+                value=False,
+                reason=FlagReason.RECORDED,
+                reason_text='as the recording holds it',
+            )
             step(manager, frames=RECORDED_FRAMES - 1)
             result = required(manager.last_playback_result, what='the playback result')
             assert result.divergence is None
-            assert rule_values_read == [True] * RECORDED_FRAMES
-            assert demo_rule_state().reason is FlagReason.DEFAULT
+            assert rule_values_read == [False] * RECORDED_FRAMES
+            assert demo_rule_state() == FlagState(
+                flag_name=DEMO_RULE,
+                value=True,
+                reason=FlagReason.DEFAULT,
+                reason_text='on by default',
+            )
         assert 'already starting or playing' in caplog.text
 
     @pytest.mark.draws_frames
@@ -5173,7 +5190,10 @@ class TestAPlaybackServesTheRecordingsGameplayFlags:
                     then=live_scene,
                     options=DEMO_FLAG_OPTIONS,
                 )
-                step(manager, frames=RECORDED_FRAMES)
+                # The first demo's value is also the live run's: the reason tells them apart
+                step(manager)
+                assert demo_rule_state().reason is FlagReason.RECORDED
+                step(manager, frames=RECORDED_FRAMES - 1)
                 result = required(manager.last_playback_result, what='the playback result')
                 assert result.divergence is None
                 assert demo_rule_state().reason is FlagReason.DEFAULT
