@@ -3212,7 +3212,12 @@ class TestLucidCircuit:
         assert_the_ai_is_off(reason=reason)
 
     def test_a_browser_starts_nothing_and_says_why(self, mocker, fake_process_class):
-        mocker.patch.object(feature_flags, 'sys', mocker.Mock(platform='emscripten'))
+        # Only the flags' module sees a page, as their availability asks it
+        mocker.patch.object(
+            feature_flags,
+            'browser_platform',
+            mocker.Mock(in_browser=mocker.Mock(return_value=True)),
+        )
         make_engine('--lucid-circuit')
 
         assert_the_ai_is_off(reason=BROWSER_REASON)
@@ -3419,7 +3424,7 @@ REAL_RUN_PROGRAM = textwrap.dedent("""
 
         multiprocessing.set_start_method('spawn')
         if arguments['browser']:
-            feature_flags.sys = SimpleNamespace(platform='emscripten')
+            feature_flags.browser_platform = SimpleNamespace(in_browser=lambda: True)
         if arguments['engine']:
             GameEngine(game=BitmapEditorScene)
         editor = SimpleNamespace(canvas=None, debug_text=SimpleNamespace(text=''), all_sprites=[])

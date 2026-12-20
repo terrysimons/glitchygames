@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from glitchygames.events.game import GameEventManager
+from glitchygames.feature_flags import FEATURE_FLAGS
 from glitchygames.replay.tools.registry import tool_flags
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
@@ -68,3 +69,36 @@ def test_the_tool_flags_section_counts_the_tool_options():
 
     assert count is not None, section
     assert int(count.group(1)) == len(tool_flags())
+
+
+def feature_flags_section() -> str:
+    """Return the page's Feature Flags section, up to the next heading of its level.
+
+    Returns:
+        The section's text.
+    """
+    document = ARGUMENT_SYSTEM_PAGE.read_text(encoding='utf-8')
+    return document.split('#### Feature Flags', 1)[1].split('\n#### ', 1)[0]
+
+
+def test_the_page_counts_the_feature_flags():
+    """The help's count and the diagram's are the declarations': both said 1 with 2 declared."""
+    document = ' '.join(ARGUMENT_SYSTEM_PAGE.read_text(encoding='utf-8').split())
+
+    help_counts = re.findall(r'(\d+) Feature Flags', document)
+    diagram_counts = re.findall(r'Feature Flags \((\d+)\)', document)
+
+    assert help_counts == [str(len(FEATURE_FLAGS))]
+    assert diagram_counts == [str(len(FEATURE_FLAGS))]
+
+
+@pytest.mark.parametrize('name', sorted(FEATURE_FLAGS))
+def test_each_feature_flag_is_listed_with_its_kind_and_effect(name):
+    """One bullet per flag, naming its option pair, its kind and its effect."""
+    declared = FEATURE_FLAGS[name]
+    (bullet,) = [
+        line for line in feature_flags_section().splitlines() if line.startswith(f'- `--{name},')
+    ]
+
+    assert f'`--{name}, --no-{name}`' in bullet
+    assert f'`{declared.kind}`, `{declared.effect}`' in bullet.split(':', 1)[0]

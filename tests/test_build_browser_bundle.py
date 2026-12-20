@@ -1519,7 +1519,7 @@ BROWSER_UNREACHED_STARTS: Final[dict[str, UnreachedStart]] = {
     ),
     'glitchygames.replay.rebuild:_supervise': UnreachedStart(
         calls=('run_command',),
-        gate='a replay restart: RESTARTS_AVAILABLE is False on emscripten (replay/controls.py)',
+        gate='a replay restart: restarts_available() is False in a page (replay/controls.py)',
     ),
     'glitchygames.replay.tools.cache_tools:run_each_game': UnreachedStart(
         calls=('run_command',), gate='a cache tool only'
@@ -2033,7 +2033,7 @@ BROWSER_RUN_TICK_LIMIT: Final[int] = 200
 
 # Run in a child Python. It fakes the page first: sys.platform becomes the browser's (the way the
 # engine's own tests fake a page) before the game and the engine are imported, so import-time
-# platform gates (RESTARTS_AVAILABLE) and import-time starts come out as on a page. Only pygame and
+# platform gates and import-time starts come out as on a page. Only pygame and
 # the standard-library modules the probe patches or checks calls through are imported first, on the
 # desktop's platform: under emscripten pygame-ce takes the path of Pyodide's static build, which a
 # desktop pygame lacks, and on Windows asyncio would pick its Unix event loop and subprocess and

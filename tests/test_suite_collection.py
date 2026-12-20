@@ -1548,6 +1548,7 @@ REPOSITORY_TEST_FILES: dict[str, str] = {
         'checks the engine wheel holds no member (read from the workspace)'
     ),
     'tests/test_our_measured_recordings.py': "checks our games' recordings are all measured",
+    'tests/test_browser_literal_guard.py': SOURCE_GUARD_REASON,
     'tests/test_feature_flag_source_guard.py': SOURCE_GUARD_REASON,
     'tests/test_logger_level_source_guard.py': SOURCE_GUARD_REASON,
     'tests/test_process_state_guard.py': SOURCE_GUARD_REASON,

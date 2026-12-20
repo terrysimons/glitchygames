@@ -25,7 +25,7 @@ sequenceDiagram
 
     INIT->>PARSER: ArgumentParser("Bitmappy version 1.0")
     INIT->>ENGINE: GameEngine.args(parser)
-    Note over ENGINE: Layer 1<br/>Graphics Options (20)<br/>Diagnostics Options (62, 3 hidden)<br/>Feature Flags (1)
+    Note over ENGINE: Layer 1<br/>Graphics Options (20)<br/>Diagnostics Options (62, 3 hidden)<br/>Feature Flags (2)
     loop for each of the 12
         ENGINE->>MANAGERS: manager.args(parser)
     end
@@ -59,7 +59,7 @@ flowchart TB
 ```
 
 In `--help` (Bitmappy's or Paddle Slap's) the groups hold 19 Graphics, 59 Diagnostics (3 more
-hidden), 1 Feature Flags, 2 Controller, 7 Font, 4 Game and 2 Midi options, then the game's own; the
+hidden), 2 Feature Flags, 2 Controller, 7 Font, 4 Game and 2 Midi options, then the game's own; the
 eight empty groups are left out. Most of the Diagnostics options are the recording, replay and
 measurement tools' ([Tool flags](#tool-flags)). The
 [Complete Flag Reference](#complete-flag-reference) lists them all.
@@ -271,7 +271,9 @@ nested mapping is indented below its name. Path options (the tools' and the engi
 recording's header stores) are shown relative to the project root when inside it and absolute
 otherwise. An option whose name holds key, token, secret, password or credential, in any case,
 shows `<redacted>`. The environment is never read. A replay's options are the recorded run's.
-Below the options the same record lists each feature flag's state, and why it is off.
+Below the options the same record lists each feature flag's state with its kind and effect,
+and why it is off (`lucid-circuit (kill-switch, external) = off: turned off by
+--no-lucid-circuit`).
 `random_seed` is the seed the run uses, rolled or given (the owner, 2026-10-28: "The seed should
 definitely be in the options"), never None, so `--random-seed` with it plays the run again.
 
@@ -379,8 +381,27 @@ contract), one per flag declared in `FEATURE_FLAGS`. `flag_state(name=...)` says
 on in the current engine context and, when it is off, why. Each is local to the run: a recording
 never sets one.
 
-- `--lucid-circuit, --no-lucid-circuit` (`bool`, default on): Lucid Circuit, the local AI: it needs the AI service installed, and is never used with --headless or in a replay; unavailable in the browser, which cannot start processes
-- `--font-downloads, --no-font-downloads` (`bool`, default on): Downloading fonts a game needs that are not cached yet: never used with --headless or in a replay, and GLITCHYGAMES_FONT_DOWNLOADS=never forbids it; in the browser too, where the page's player is asked first (Download / Play without) and the fonts are kept in IndexedDB
+Every declaration says its kind and its effect (plans/2026-12-19-feature-flags.md, section 4),
+and what removing it takes:
+
+| Kind | Lives | Dates |
+|---|---|---|
+| `release` | A new path held back while it is finished | `created` and `expires` required; the suite fails on the day after `expires` |
+| `kill-switch` | Permanent: refuses a feature that reaches outside the run | none |
+
+| Effect | Changes | Its rules |
+|---|---|---|
+| `external` | Reaches outside the run: a process, the network; what it brings in enters through a recorded door | |
+| `presentation` | Pixels and sound only: never a rect, a visibility, an id or a value the game reads | |
+| `gameplay` | What the game does | Available everywhere, its parent gameplay too, and `value_when_unrecorded` required (the value a recording made before it replays with). Serving it back in a replay is not built yet, so none may be declared |
+
+Both flags below are kill switches with an external effect. A wrong declaration is refused as
+`glitchygames.feature_flags` is imported. Every flag is read somewhere in the engine's or a
+member's source by a declared name, and none is read by the doors, the recorder, the random
+streams, the clocks or the replay (`tests/test_feature_flag_source_guard.py`).
+
+- `--lucid-circuit, --no-lucid-circuit` (`bool`, default on; `kill-switch`, `external`): Lucid Circuit, the local AI: it needs the AI service installed, and is never used with --headless or in a replay; unavailable in the browser, which cannot start processes
+- `--font-downloads, --no-font-downloads` (`bool`, default on; `kill-switch`, `external`): Downloading fonts a game needs that are not cached yet: never used with --headless or in a replay, and GLITCHYGAMES_FONT_DOWNLOADS=never forbids it; in the browser too, where the page's player is asked first (Download / Play without) and the fonts are kept in IndexedDB
 
 !!! note "Wanted and possible, no more"
 

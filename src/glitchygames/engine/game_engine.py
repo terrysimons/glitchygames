@@ -4262,8 +4262,8 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
 
         OLD is replayed by a child process (glitchygames/replay/tools/compare.py, rule 2),
         which a browser page cannot start, as a watched replay's restarts cannot
-        (``RESTARTS_AVAILABLE``). Live play and a watched replay alike; the child was never
-        started (it starts on the first presented frame).
+        (``replay.controls.restarts_available``). Live play and a watched replay alike; the child
+        was never started (it starts on the first presented frame).
         """
         if self.onion_skin is None:
             return
