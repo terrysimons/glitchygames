@@ -2,7 +2,7 @@
 #
 # It exists only in the browser (Pyodide). Signatures follow Pyodide's API reference,
 # https://pyodide.org/en/stable/usage/api/python-api/ffi.html, narrowed to what browser/ calls;
-# the JavaScript objects they return are ``Any``. Pyodide's own typed package (pyodide-py,
+# a JavaScript attribute read through a proxy is ``Any``. Pyodide's own typed package (pyodide-py,
 # MPL-2.0) is not used instead: its JsProxy has no dynamic attributes, so every browser/ read of
 # a JavaScript attribute or number would fail the type checkers (46 errors measured 2026-12-19),
 # while Pyodide converts JavaScript numbers, strings and booleans to Python ones on the way in
