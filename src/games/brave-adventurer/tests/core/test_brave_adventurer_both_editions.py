@@ -911,12 +911,40 @@ class TestPausing:
     @pytest.mark.draws_frames
     @pytest.mark.parametrize('scene_class', GAME_SCENE_CLASSES, ids=lambda cls: cls.__name__)
     def test_a_held_pause_key_pauses_once(self, scene_class, mocker):
-        """P held for 4 seconds with SDL's key repeat on: one pause (its repeats are no press)."""
+        """P held for 4 seconds with SDL's key repeat on: one pause.
+
+        A guard, not a test of ActionMap: the pause screen is active from P's press on, so P's
+        repeats reach the pause screen, never the game's map. The test that can fail is
+        ``test_p_held_through_the_resume_does_not_pause_again``.
+        """
         with _running_adventurer(scene_class) as (game, scene):
             pause = mocker.spy(scene, 'pause')
             game.hold_key(pygame.K_p, frames=HELD_KEY_FRAMES)
             pause.assert_called_once_with()
             assert isinstance(game.manager.active_scene, PauseScene)
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('scene_class', GAME_SCENE_CLASSES, ids=lambda cls: cls.__name__)
+    def test_p_held_through_the_resume_does_not_pause_again(self, scene_class, mocker):
+        """P held, Space resumes, P's repeats then reach the game: no second pause.
+
+        bugs/2026-12-19-a-held-key-repeats-its-action.md: a repeat named 'pause' as a press did,
+        so the game paused again on P's first repeat after the resume.
+        """
+        with _running_adventurer(scene_class) as (game, scene):
+            pause = mocker.spy(scene, 'pause')
+            game.key_down(pygame.K_p)
+            game.settle(frames=2)
+            game.key_down(pygame.K_p)  # SDL's repeat of the held P, on the pause screen
+            game.key_down(pygame.K_SPACE)
+            game.key_up(pygame.K_SPACE)  # the pause screen resumes on Space's release
+            assert game.manager.active_scene is scene
+            for _ in range(3):
+                game.key_down(pygame.K_p)  # P's repeats, now the game's
+            game.key_up(pygame.K_p)
+            game.settle(frames=2)
+            pause.assert_called_once_with()
+            assert game.manager.active_scene is scene
 
     @pytest.mark.parametrize('scene_class', GAME_SCENE_CLASSES, ids=lambda cls: cls.__name__)
     @pytest.mark.draws_frames

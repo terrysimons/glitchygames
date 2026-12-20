@@ -333,13 +333,15 @@ it once as it is handed back, before its next frame
 **A held key's repeats are no presses.** `ActionMap.get_action` and `get_actions` name an action
 for a key's press only, never for SDL's repeats of it, and a repeat sets no `just_pressed`, so a
 held jump key jumps once, not on every landing (bugs/2026-12-19-a-held-key-repeats-its-action.md).
-The map asks the scene manager, as the key-down is delivered, whether it is a repeat
-(`is_key_repeat_in_the_current_context`, from `HeldPresses`). A binding that wants its key's
-repeats says so, `bind('next', scancode=pygame.KSCAN_DOWN, key_repeats=True)`: each repeat is then
-named, and sets `just_pressed`, as a press does (a menu that moves on while its key is held). No
-game's binding asks for them today. `tests/replay/test_held_keys_act_once_per_press.py` holds
-every key binding of every game's gameplay maps with repeats and fails on an action named, or
-just pressed, for a repeat.
+The map asks the scene manager whether a repeat is being delivered right now
+(`is_key_repeat_in_the_current_context`): the note the manager keeps for each event's delivery,
+which the quit gate also reads, so the two never disagree, and a key-down asked about later (a
+saved event, between frames) is a press. A binding that wants its key's repeats says so,
+`bind('next', scancode=pygame.KSCAN_DOWN, key_repeats=True)`: each repeat is then named, and sets
+`just_pressed`, as a press does (a menu that moves on while its key is held). No binding asks for
+them today. `tests/replay/test_held_keys_act_once_per_press.py` finds every scene of the games and
+demos that builds an ActionMap from their code, holds each of its key bindings with repeats, and
+fails on an action named, or just pressed, for a repeat its binding did not ask for.
 
 `ActionMap.just_pressed` and `just_released` stay set until the scene's next `begin_frame()`
 (in `dt_tick`), so a release delivered at a hand-back meets the edges of the frame before the

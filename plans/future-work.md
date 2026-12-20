@@ -429,6 +429,30 @@ local branches are deleted. The decisions made on the way, for the record:
 - ~~**Key repeat on a pause screen or dialog leaves the game's key held**~~ Fixed 2026-12-16: one record
   in the scene manager of who was given each press that is down
   (bugs/2026-12-16-key-repeat-on-a-pause-screen-leaves-the-games-key-held.md).
+- ~~**A held key repeats its action (a held jump re-jumps on every landing)**~~ Fixed 2026-12-19:
+  an ActionMap acts on a key's press only, never on SDL's repeats, unless a binding asks for them
+  (`bind(key_repeats=True)`); the repeat answer is the scene manager's delivery-scoped one, shared
+  with the quit gate (bugs/2026-12-19-a-held-key-repeats-its-action.md). Its siblings, found in
+  the same sweep and not fixed:
+  - **Space held into the pause or game-over screen acts on its release** (by reading, not
+    reproduced): `PauseScene` and `GameOverScene` note Space on its key-down (`_space_pressed`) and
+    resume or restart on the release, so Space held since before the screen opened (PaddleSlap
+    pauses on Space's release; a jump held as the player dies) counts as pressed there on its
+    first repeat, and its release resumes or restarts unasked. The screens should count only a
+    press made while they are up (not a repeat: `is_key_repeat_in_the_current_context`).
+  - **`ConfirmationDialogScene` chooses on a repeat** (by reading): Enter, Space or Esc held as the
+    dialog opens chooses a button on the key's first repeat there. Same answer as above.
+  - **The mascot demo's emotes, switch and toggles act again on each repeat** (by reading): its
+    `on_key_down_event` (`src/demos/mascot-demo/src/mascot_demo/game.py`) reads keys directly. The
+    demo never turns key repeat on, so it matters only where another context did (a tile).
+  - **Bitmappy's Ctrl shortcuts repeat (Ctrl+Z, Ctrl+Y, ...): the owner's call.** Arrow keys
+    repeating is wanted in an editor; a held Ctrl+Z undoing step after step may be too (most
+    editors do), or may not.
+  - **Menus may opt into repeats: the owner's call.** Brave Adventurer's title (previous/next on the
+    arrows) and the sound board's rows (up/down) now move once per press; a held arrow walking down
+    a menu is a common choice (`bind(..., key_repeats=True)` on those arrows). Zombies' roster and
+    feature card bind no arrows in their ActionMaps. The invariant
+    (tests/replay/test_held_keys_act_once_per_press.py) follows each binding's setting.
 - ~~**A key held since before a demo's scene, which repeats in a ride or on a pause screen, ends the demo
   early**~~ Fixed 2026-12-16: the playback counts what the recording's polled input says was down as a
   scene's (the bug record above). A recording from before key codes were recorded plays as it did.

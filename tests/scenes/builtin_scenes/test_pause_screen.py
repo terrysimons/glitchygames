@@ -2221,7 +2221,12 @@ class TestAReleaseGoesWhereItsPressWent:
     def test_a_key_pressed_in_the_ride_that_repeats_after_it_is_let_go(
         self, isolated_scene_manager
     ):
-        """The repeat presses the key in the new scene, so the scene gets the release too."""
+        """The repeat presses the key in the new scene, so the scene gets the release too.
+
+        Its ActionMap holds the key from the repeat but never takes it as just pressed: its press
+        was dropped in the ride, and a repeat is no press, as a button held through a ride acts
+        on nothing (the owner, 2026-12-15; bugs/2026-12-19-a-held-key-repeats-its-action.md).
+        """
         game = _start_held_input_game(isolated_scene_manager)
         arriving = HeldInputGame(options=game.options)
         _ride(
@@ -2231,6 +2236,8 @@ class TestAReleaseGoesWhereItsPressWent:
             during=[_key_right(pygame.KEYDOWN)],
         )
         step(isolated_scene_manager, _key_right(pygame.KEYDOWN))
+        assert arriving.actions.is_held(WALK_ACTION)
+        assert not arriving.actions.just_pressed(WALK_ACTION)
         step(isolated_scene_manager, _key_right(pygame.KEYUP))
 
         assert arriving.arrivals == [('KeyDown', pygame.K_RIGHT), ('KeyUp', pygame.K_RIGHT)]
@@ -2384,6 +2391,9 @@ class TestAReleaseGoesWhereItsPressWent:
         step(isolated_scene_manager, _key_right(pygame.KEYDOWN))
         if not game.actions.is_held(WALK_ACTION):
             pytest.fail('The repeat never reached the game')
+        # Held, but never pressed in the game: its press was the pause screen's, and a repeat is
+        # no press (bugs/2026-12-19-a-held-key-repeats-its-action.md)
+        assert not game.actions.just_pressed(WALK_ACTION)
         _open_the_pause_screen(isolated_scene_manager, game)
         step(isolated_scene_manager, _key_right(pygame.KEYDOWN), _key_right(pygame.KEYUP))
         _resume_from_the_pause_screen(isolated_scene_manager, game)

@@ -21,6 +21,18 @@
     jump again. Before the fix: 6 and 5 takeoffs.
   - `TestAHeldKeyActsOncePerPress` (`tests/input/test_action_map.py`), on a stand-in scene that feeds
     every key event to its map: the action is named for the press only, `just_pressed` is set once.
+  - `test_p_held_through_the_resume_does_not_pause_again` (Clockwork Keep, Brave Adventurer both
+    editions): P pauses, Space resumes, P still held repeats in the game: one pause. The held-P tests
+    (`test_a_held_pause_key_pauses_once`) stay as guards; they pass either way, since the pause screen
+    takes P's repeats.
+  - A key held through a pause screen or a ride is held in the game after, never `just_pressed` on its
+    repeat (`tests/scenes/builtin_scenes/test_pause_screen.py`, two tests extended). Before the fix the
+    map set `just_pressed` there.
+  - `TestIsKeyRepeatInTheCurrentContext`: a key-down asked about after its delivery (Up's press, a repeat
+    frame, the release, then `get_actions` on the saved press) is a press; a scene manager registered
+    under a subclass of `SceneManager` is asked too.
+  - `test_a_map_saved_before_the_flag_acts_once_per_press`: a map saved before `key_repeats` existed,
+    loaded into a running scene, acts once per held key.
 - **Root Cause**: `ActionMap._bindings_for_event` matched a key-down by its key or scancode alone, and
   `get_actions` returned every match (`src/glitchygames/input/action_map.py`). Nothing in the map knew a
   repeat from a press. The engine did (`HeldPresses.is_repeat_of_held_press`, asked through
@@ -34,10 +46,15 @@
   and demos hold no repeat (all 24 recordings), so a replay never saw one.
 - **Fix** (the shared place, no game changed):
   - `ActionMap.get_actions` (so `get_action`) names no action for a key's repeat, and `handle_event` sets
-    no `just_pressed` for one (the key still counts as held). The map asks the engine whether the key-down
-    being delivered is a repeat: `is_key_repeat_in_the_current_context` in `scenes/scene.py`, which asks
-    the context's scene manager (`SceneManager.is_key_repeat`, from `HeldPresses`) without making one;
-    outside a running game every key-down is a press.
+    no `just_pressed` for one (the key still counts as held). The map asks the engine whether a repeat
+    is being delivered right now: `is_key_repeat_in_the_current_context` in `scenes/scene.py` asks every
+    scene manager of the context, whatever class it is registered under, without making one
+    (`SceneManager.is_key_repeat_being_delivered`). That is the note `deliver_event` keeps for each
+    event's delivery (`_delivering_key_repeat`), the same one `quit_game` reads, so the map and the quit
+    gate share one mechanism. Outside a delivery (a saved event asked about later, a test calling the map
+    directly) and outside a running game every key-down is a press. A first version asked
+    `SceneManager.is_key_repeat` at any time, which compares with the last key-down noted and so stayed
+    True for a saved press after a later repeat and its release (the review's I1).
   - A binding that wants its key's repeats says so: `bind(..., keyboard=... or scancode=...,
     key_repeats=True)`. Each repeat then names the action and sets `just_pressed`, as a press does (a menu
     that moves on while its key is held). Saved as `'key_repeats': True` with the binding and loaded so;
@@ -53,16 +70,21 @@
   Adventurer's title menu `previous`/`next`, the sound board's row up/down (an owner call; left off).
 - **Defect class**: a held key's repeats counted as new presses. Property: a key held with repeats yields
   the actions of one press, however long it is held.
-  - Invariant: `tests/replay/test_held_keys_act_once_per_press.py` holds every key binding of every game's
-    gameplay maps (`GAMEPLAY_ACTION_MAPS`, 42 bindings) with SDL's repeats through the engine, watching
-    every ActionMap: the action is named or just pressed on the press (the positive precondition), and no
-    map names any action or sets `just_pressed` on any repeat, whichever scene is active by then. Planting
-    the defect (the map never told of a repeat) failed 35 of its 42 cases and every held-jump test; the
-    7 others (P, Zombies' pause and keypad Enter, PaddleSlap's paddles and Space) do not fail either way:
-    the pause screen takes the repeats of a pausing key, and PaddleSlap reads its paddles with `is_held`
-    and pauses on Space's release.
-  - Not in that invariant (on the fixed path, not held key by key): Brave Adventurer's title menu, Zombies'
-    roster and feature card, the sound-board demo.
+  - Invariant: `tests/replay/test_held_keys_act_once_per_press.py` finds every scene of the games and
+    demos that builds ActionMaps from their code (`action_map_scenes` in
+    `tests/replay/golden_replay_controls.py`: each scene class with a `_create_action_map(s)` factory, own
+    or inherited), checks that no game or demo makes a map anywhere else (an `ast` scan), and holds each
+    key binding (72, in 12 scenes: the gameplay maps, Brave Adventurer's title, Zombies' title, roster
+    screens, feature card and game over, the sound-board demo) with SDL's repeats through the engine,
+    watching every ActionMap: the action is named or just pressed on the press (the positive
+    precondition), and no map names an action or sets `just_pressed` on a repeat unless that binding asks
+    for repeats (`key_repeats=True`), whichever scene is active by then. A case whose repeats reach no map
+    must be listed with its reason (`REPEATS_REACH_NO_MAP`: the 13 keys whose press opens the pause
+    screen), so none passes on nothing. Two base scenes that cannot start alone are held through a
+    subclass inheriting their factory (checked). Planting the defect failed 53 of the 72 cases; the 19
+    others are the 13 pausing keys, PaddleSlap's five (paddles read with `is_held`, pause on Space's
+    release) and Zombies' feature card Backspace (it leaves the card on the press). `GamepadChoice` is
+    not covered: it binds pad buttons only, which SDL does not repeat.
 - **Siblings: other code that acts on a key-down without asking whether it is a repeat** (outside quitting,
   which bugs/2026-12-19-holding-esc-on-the-pause-screen-asks-to-quit-on-every-repeat.md covers centrally):
 
@@ -78,13 +100,9 @@
   | Debug overlay F3/F4, key capture (`SceneManager.on_key_down_event`, `Scene._handle_focused_sprite_events`) | already ask `is_key_repeat` | Covered |
   | Text boxes and input boxes | type the repeat | Wanted |
 
-- **Merging with fix/held-escape-quits-once**: that branch notes, for a whole event's delivery, whether it is
-  a key's repeat (`SceneManager._delivering_key_repeat`, in `deliver_event`) and drops a quit asked meanwhile.
-  This fix asks `SceneManager.is_key_repeat(event=...)`, which both branches keep, from a new module
-  function placed before `release_live_voices_in_the_current_context` (that branch adds its
-  `quit_in_the_current_context` after it), so the two touch no common line. Once both are on main the map
-  could read that flag instead; the answer is the same (`HeldPresses.is_repeat_of_held_press`) for the event
-  being delivered.
+- **One mechanism with the held-Escape fix**: this fix ships in one branch with
+  bugs/2026-12-19-holding-esc-on-the-pause-screen-asks-to-quit-on-every-repeat.md, and the map reads that
+  fix's delivery note (above), so a quit and an action are refused for the same repeats.
 - **Goldens and demos**: none changed; every golden and bundled demo replays as recorded
   (`uv run glitchygames verify`).
 - **Reporter**: Claude (the review of the pause-screen round, reproduced and fixed in the held-jump item)

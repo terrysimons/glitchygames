@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any, Self, override
 import pygame
 import pytest
 
-from glitchygames.engine_context import current_context
+from glitchygames.engine_context import EngineContext, current_context
 from glitchygames.events import (
     ControllerAxisEvent,
     ControllerButtonEvent,
@@ -20,9 +20,13 @@ from glitchygames.events import (
 from glitchygames.input.action_map import DEFAULT_DEADZONE, SETTINGS_KEY, ActionMap
 from glitchygames.input.input_devices import DeviceLayer, InputMode, dispatched_layer
 from glitchygames.scenes import Scene, SceneManager
-from glitchygames.scenes.scene import SCENE_MANAGERS_SLOT, is_key_repeat_in_the_current_context
+from glitchygames.scenes.scene import (
+    SCENE_MANAGERS_SLOT,
+    PressGivenTo,
+    is_key_repeat_in_the_current_context,
+)
 from glitchygames.testing.keys import qwerty_scancode
-from tests.running_game_support import key_repeat_frames, running_game
+from tests.running_game_support import key_event, key_repeat_frames, running_game
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -1304,6 +1308,8 @@ class ActionNamingScene(Scene):
         # (frame, action) for each action named for a key press, and each just_pressed seen
         self.named: list[tuple[int, str]] = []
         self.just_pressed_seen: list[tuple[int, str]] = []
+        # Every key press handed to the scene, as it was handed
+        self.key_downs: list[KeyEvent] = []
         self.frame = 0
 
     @override
@@ -1319,7 +1325,8 @@ class ActionNamingScene(Scene):
 
     @override
     def on_key_down_event(self: Self, event: KeyEvent) -> None:
-        """Feed the press to the map, then note the actions it names."""
+        """Feed the press to the map, then note it and the actions it names."""
+        self.key_downs.append(event)
         self.actions.handle_event(event)
         self.named.extend((self.frame, action) for action in self.actions.get_actions(event))
 
@@ -1444,10 +1451,20 @@ class TestKeyRepeatsBinding:
         assert saved['jump'] == [{'type': 'KeyDown', 'code': pygame.K_UP}]
         assert ActionMap.from_dict(saved).to_dict() == saved
 
-    def test_a_map_saved_before_the_flag_acts_on_presses_only(self) -> None:
-        """An entry without 'key_repeats' loads as a binding that ignores repeats."""
-        restored = ActionMap.from_dict({'jump': [{'type': 'KeyDown', 'code': pygame.K_UP}]})
-        assert 'key_repeats' not in restored.to_dict()['jump'][0]
+    @pytest.mark.draws_frames
+    def test_a_map_saved_before_the_flag_acts_once_per_press(
+        self, naming_game: tuple[RunningGame, ActionNamingScene]
+    ) -> None:
+        """A saved map with no 'key_repeats' field loads as press-only: a held key acts once."""
+        game, scene = naming_game
+        scene.actions = ActionMap.from_dict({
+            'jump': [{'type': 'KeyDown', 'code': pygame.K_UP}],
+            'next': [{'type': 'KeyDown', 'scancode': pygame.KSCAN_DOWN}],
+        })
+        _hold(game, scene, pygame.K_UP, with_repeats=True)
+        scene.frame = 0
+        _hold(game, scene, pygame.K_DOWN, with_repeats=True)
+        assert scene.named == [(0, 'jump'), (0, 'next')]
 
 
 class TestIsKeyRepeatInTheCurrentContext:
@@ -1461,3 +1478,58 @@ class TestIsKeyRepeatInTheCurrentContext:
         """A map used outside a running game: every key press is a press."""
         assert current_context().value(slot=SCENE_MANAGERS_SLOT).get(SceneManager) is None
         assert is_key_repeat_in_the_current_context(event=_key_down(pygame.K_UP)) is False
+
+    @pytest.mark.draws_frames
+    def test_a_press_asked_about_after_its_delivery_is_a_press(
+        self, naming_game: tuple[RunningGame, ActionNamingScene]
+    ) -> None:
+        """A saved key press names its action whenever it is asked about outside a delivery.
+
+        The repeat answer is the delivery's own: a repeat delivered since, or the key's release,
+        changes nothing for a press asked about between frames (the review's probe, I1).
+        """
+        game, scene = naming_game
+        game.run_frame(key_event(event_type=pygame.KEYDOWN, key=pygame.K_UP))
+        saved_press = scene.key_downs[0]
+        answers = [scene.actions.get_actions(saved_press)]
+        game.run_frame(key_event(event_type=pygame.KEYDOWN, key=pygame.K_UP))
+        # Precondition: that frame's key-down was a repeat, named nothing
+        assert scene.named == [(0, 'jump')]
+        answers.append(scene.actions.get_actions(saved_press))
+        game.run_frame(key_event(event_type=pygame.KEYUP, key=pygame.K_UP))
+        answers.append(scene.actions.get_actions(saved_press))
+        assert answers == [['jump'], ['jump'], ['jump']]
+
+    def test_a_manager_held_under_a_subclass_answers(self) -> None:
+        """A context whose only scene manager is held under a subclass's class still answers.
+
+        Two deliveries of the same key press, with no release between, through the manager's
+        own ``deliver_event``: the first is a press, the second a repeat (review M4).
+        """
+        context = EngineContext(name='subclassed scene manager')
+        press = key_event(event_type=pygame.KEYDOWN, key=pygame.K_UP)
+        answers: list[bool] = []
+
+        def deliver(raw_event: pygame.event.Event) -> bool:
+            answers.append(
+                is_key_repeat_in_the_current_context(event=HashableEvent.from_pygame(raw_event))
+            )
+            return True
+
+        with context.active():
+            manager = SubclassedSceneManager()
+            assert set(current_context().value(slot=SCENE_MANAGERS_SLOT)) == {
+                SubclassedSceneManager
+            }
+            for _ in range(2):
+                manager._held_presses.drops_release(event=press, press_goes_to=PressGivenTo.SCENE)
+                manager.deliver_event(deliver=deliver, event=press)
+            # Outside the delivery, the same press is no repeat
+            answers.append(
+                is_key_repeat_in_the_current_context(event=HashableEvent.from_pygame(press))
+            )
+        assert answers == [False, True, False]
+
+
+class SubclassedSceneManager(SceneManager):
+    """A scene manager subclass, made before any SceneManager in its context."""

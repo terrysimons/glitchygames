@@ -540,22 +540,31 @@ def is_key_repeat_in_the_current_context(*, event: object) -> bool:
 
     For ``ActionMap`` (glitchygames/input/action_map.py), which names an action for a key's
     press only, never for its repeats, unless the binding asks for them
-    (bugs/2026-12-19-a-held-key-repeats-its-action.md). Asked while the press is delivered, as
-    a game's handler asks: the current context's scene manager answers
-    (``SceneManager.is_key_repeat``, from ``HeldPresses``), looked up without making one.
+    (bugs/2026-12-19-a-held-key-repeats-its-action.md). The one answer the quit gate uses too
+    (``SceneManager.quit_game``): True only while that repeat is being delivered
+    (``SceneManager.is_key_repeat_being_delivered``), so a key-down asked about outside its
+    delivery (saved and handled later) is a press, whatever was delivered since.
+
+    Every scene manager the context holds is asked, whatever class it is held under (a subclass
+    made before any ``SceneManager()`` is held under its own class only): only the one delivering
+    the event can say yes. None is made.
 
     Args:
         event: The event (a key press; anything else is no repeat).
 
     Returns:
-        True for a key press whose key was already down, False for anything else, and when the
-        context has no scene manager (a map used outside a running game).
+        True for the key press being delivered when its key was already down; False for anything
+        else, outside a delivery, and when the context has no scene manager (a map used outside a
+        running game).
 
     """
     if not isinstance(event, events.KeyEvent) or event.type != pygame.KEYDOWN:
         return False
-    scene_manager = _scene_manager_for_class(scene_manager_class=SceneManager)
-    return scene_manager is not None and scene_manager.is_key_repeat(event=event)
+    scene_managers = current_context().value(slot=SCENE_MANAGERS_SLOT).values()
+    return any(
+        scene_manager is not None and scene_manager.is_key_repeat_being_delivered(event=event)
+        for scene_manager in scene_managers
+    )
 
 
 def release_live_voices_in_the_current_context() -> None:
@@ -3754,6 +3763,10 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
     ) -> bool:
         """Run an event's handlers, noting while they run whether it is a key's repeat.
 
+        The one answer to "is this a repeat?" for the handlers: ``quit_game`` drops a quit asked
+        meanwhile, and every ActionMap names no action for it (``is_key_repeat_being_delivered``,
+        through ``is_key_repeat_in_the_current_context``). Outside a delivery the note is False.
+
         Args:
             deliver: Runs the event's handlers; returns whether the event was handled.
             event: The event.
@@ -3829,6 +3842,22 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
 
         """
         return self._held_presses.is_repeat_of_held_press(event=event)
+
+    def is_key_repeat_being_delivered(self: Self, *, event: events.KeyEvent) -> bool:
+        """Report whether this key press is SDL's repeat of a held key, and is being delivered now.
+
+        The delivery-scoped answer (``deliver_event`` notes it for the whole of one event's
+        delivery, ``_deliver_noting_key_repeat``): False between deliveries, so a repeat never
+        leaks into a later frame. ``is_key_repeat_in_the_current_context`` (ActionMap) asks it.
+
+        Args:
+            event: The key press.
+
+        Returns:
+            True while a repeat of this key is being delivered.
+
+        """
+        return self._delivering_key_repeat and self.is_key_repeat(event=event)
 
     def is_release_of_takeover_press(self: Self, *, event: TakeoverInputEvent) -> bool:
         """Report whether the release being delivered is of a press only a takeover was given.
