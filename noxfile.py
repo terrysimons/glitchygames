@@ -4122,32 +4122,67 @@ def _require_head_on_origin_main(session: nox.Session) -> None:
     session.run('git', 'merge-base', '--is-ancestor', 'HEAD', 'origin/main', external=True)
 
 
-# What site-publish publishes when given nothing: the website (for now its page and the mockup)
-# (docs/specs/2026-10-27-glitchy-games-website-design.md, What gets published at launch)
+# What site-publish publishes when given nothing: the website (for now its page, its 404 page and
+# the mockup) as the site's root, with the browser games at games/
+# (docs/specs/2026-10-27-glitchy-games-website-design.md, What gets published)
 _SITE_DEFAULT_SOURCE = 'src/website'
+# The games site python -m scripts.build_browser_bundle all writes (deploy-site attaches the one
+# deploy-docs built)
+_SITE_DEFAULT_GAMES = 'build/browser/site'
+
+
+def _site_publish_arguments(session: nox.Session) -> list[str]:
+    """Return the publisher's arguments: the defaults filled in, and HEAD as ``--commit``.
+
+    Args:
+        session: The nox session.
+
+    Returns:
+        The arguments for ``python -m glitchy_site.publish``.
+
+    """
+    arguments = [argument for argument in session.posargs if argument != '--allow-unmerged']
+    if '--commit' in arguments:
+        session.error(
+            'site-publish passes HEAD as --commit itself: games are published only with the '
+            'commit they were built from'
+        )
+    if '--source' not in arguments:
+        arguments = ['--source', _SITE_DEFAULT_SOURCE, *arguments]
+    if '--without-games' not in arguments and '--games' not in arguments:
+        arguments = [*arguments, '--games', _SITE_DEFAULT_GAMES]
+    if '--games' in arguments:
+        head = session.run('git', 'rev-parse', 'HEAD', external=True, silent=True)
+        arguments = [*arguments, '--commit', str(head).strip()]
+    return arguments
 
 
 @nox.session(venv_backend='none', name='site-publish', default=False)
 def site_publish(session: nox.Session) -> None:
-    """Publish a directory to play.glitchy.games (glitchy_site.publish); needs AWS credentials.
+    """Publish the site to play.glitchy.games (glitchy_site.publish); needs AWS credentials.
 
-    CircleCI's deploy-site job runs it after a merge to main (OIDC credentials); the owner can
-    run it from the Mac with their own profile.
+    CircleCI's deploy-site job runs it after a merge to main (OIDC credentials), with the games
+    deploy-docs built; the owner can run it from the Mac with their own profile, after
+    ``uv run python -m scripts.build_browser_bundle all``.
 
-    A publish is refused unless HEAD is on origin/main and the source has no uncommitted changes:
-    the docs and the site deploy side by side, each under its own lock (the owner, 2026-11-20), so
-    only what main holds may reach the site. ``--dry-run`` changes nothing and skips the checks;
-    ``--allow-unmerged`` skips them on purpose, for a preview from a branch.
+    The site is src/website with the browser games (build/browser/site) at games/: the publisher
+    refuses games not built from HEAD (passed as ``--commit``; never typed) or short a game
+    their stamp lists. ``--without-games`` publishes the source alone, deleting any games the
+    bucket holds. A publish is refused unless HEAD is on origin/main and the source has no
+    uncommitted changes, so only what main holds may reach the site. ``--dry-run`` changes
+    nothing and skips the checks; ``--allow-unmerged`` skips them on purpose, for a preview
+    from a branch.
 
     Usage:
-        nox -s site-publish                                   # src/website
-        nox -s site-publish -- --source build/browser/site    # Another directory
+        nox -s site-publish                                   # src/website + the games
+        nox -s site-publish -- --games DIR                    # Another games build (of HEAD)
+        nox -s site-publish -- --without-games                # src/website alone
+        nox -s site-publish -- --source DIR --without-games   # Another directory alone
+        nox -s site-publish -- --upload-all                   # Unchanged files too
         nox -s site-publish -- --dry-run                      # Print the plan, change nothing
         nox -s site-publish -- --allow-unmerged               # Publish a branch's preview
     """
-    arguments = [argument for argument in session.posargs if argument != '--allow-unmerged']
-    if '--source' not in arguments:
-        arguments = ['--source', _SITE_DEFAULT_SOURCE, *arguments]
+    arguments = _site_publish_arguments(session)
     if '--allow-unmerged' not in session.posargs and '--dry-run' not in arguments:
         _require_head_on_origin_main(session)
         source = arguments[arguments.index('--source') + 1]

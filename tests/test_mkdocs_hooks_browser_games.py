@@ -100,6 +100,14 @@ UNPUBLISHABLE_SITES = {
         ),
         'zombies',
     ),
+    # Was a JSONDecodeError traceback, not a refusal naming the file
+    'an-unreadable-stamp': (
+        lambda directory: (
+            make_games_site(directory).joinpath(mkdocs_hooks.SITE_STAMP_NAME).write_text('{')
+            and directory
+        ),
+        'is not JSON',
+    ),
 }
 
 
@@ -320,3 +328,23 @@ def test_a_file_that_is_not_a_python_module_is_refused_by_name(tmp_path):
         mkdocs_hooks.load_script(path=not_a_module, module_name='a_module_no_test_loaded')
 
     assert str(raised.value) == f'{not_a_module} is not a loadable Python module'
+
+
+def test_the_hook_runs_the_website_publishers_check_not_a_copy(tmp_path, mocker):
+    """One check for both publishers: the docs hook calls infra's games_site module.
+
+    The website's publisher (``glitchy_site.publish --games``) refuses a games site with the
+    same function, so a fix to the check reaches both.
+    """
+    games_site = mkdocs_hooks.load_games_site_module()
+    games = make_games_site(tmp_path / 'games')
+    site = tmp_path / 'site'
+    site.mkdir()
+    mocker.patch.object(games_site, 'games_site_problem', return_value='a planted problem')
+
+    with pytest.raises(PluginError, match='a planted problem'):
+        copy_games(games, site, publishing=True)
+
+    assert mkdocs_hooks.GAMES_SITE_MODULE_PATH.is_file()
+    assert games_site.__file__ == str(mkdocs_hooks.GAMES_SITE_MODULE_PATH)
+    assert mkdocs_hooks.SITE_STAMP_NAME == games_site.SITE_STAMP_NAME
