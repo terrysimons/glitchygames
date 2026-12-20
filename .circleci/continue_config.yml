@@ -1375,16 +1375,15 @@ workflows:
             branches:
               only: main
           # Its own lock: one docs deploy at a time across pipelines, so two quick merges cannot
-          # race gh-pages (a deploy that waited finds main published and stops); the site's
-          # deploy holds another, so the two run side by side
+          # race gh-pages (a deploy that waited finds main published and stops). The site's
+          # deploy holds another lock and waits for this job, whose games it publishes
           serial-group: << pipeline.project.slug >>/deploy-docs
       - test-website-aws-infrastructure
       # After a merge to main, once the infra tests pass and the docs deploy has built the
-      # browser games, which it publishes at play.glitchy.games/games/ (owner's yes to the games
-      # on the website, 2026-12-19). From 2026-11-20 to then it ran beside the docs deploy (the
-      # owner: "essentially would like docs and site publish to happen in parallel"), as it
-      # published only src/website; now it needs the games, built once per merge, in
-      # deploy-docs. One site deploy at a time. The deploy role itself trusts only main's jobs
+      # browser games, which it publishes at play.glitchy.games/games/. The owner, 2026-12-19:
+      # deploy-site waits for deploy-docs and reuses its games build, so the games are built
+      # once per merge. That reverses 2026-11-20's side by side ("essentially would like docs
+      # and site publish to happen in parallel"), decided when the site was src/website alone. One site deploy at a time. The deploy role itself trusts only main's jobs
       # (the OIDC token's vcs-ref; infra/src/glitchy_site/deploy_role_stack.py): this filter
       # just skips running it elsewhere
       - deploy-site:

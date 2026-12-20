@@ -7,6 +7,8 @@ holds its explorer, and every script, stylesheet and data file it names is in th
 from __future__ import annotations
 
 import json
+import sys
+import types
 
 import pytest
 from mkdocs.exceptions import PluginError
@@ -348,3 +350,38 @@ def test_the_hook_runs_the_website_publishers_check_not_a_copy(tmp_path, mocker)
     assert mkdocs_hooks.GAMES_SITE_MODULE_PATH.is_file()
     assert games_site.__file__ == str(mkdocs_hooks.GAMES_SITE_MODULE_PATH)
     assert mkdocs_hooks.SITE_STAMP_NAME == games_site.SITE_STAMP_NAME
+
+
+def test_the_hook_and_the_composer_raise_one_refusal_class(tmp_path):
+    """The shared module is loaded once: the hook's refusal and the composer's are one class.
+
+    The deploy's PluginError carries the shared refusal as its cause, so code catching
+    ``GamesSiteRefusedError`` catches both publishers' refusals.
+    """
+    games_site = mkdocs_hooks.load_games_site_module()
+    games = make_games_site(tmp_path / 'games', commit=OTHER_COMMIT)
+    site = tmp_path / 'site'
+    site.mkdir()
+
+    with pytest.raises(PluginError) as hook_refusal:
+        copy_games(games, site, publishing=True)
+    with pytest.raises(games_site.GamesSiteRefusedError) as composer_refusal:
+        games_site.compose_site(
+            website_directory=tmp_path / 'website',
+            games_directory=games,
+            head_commit=HEAD,
+            output_directory=tmp_path / 'composed',
+        )
+
+    assert mkdocs_hooks.load_games_site_module() is games_site
+    assert sys.modules['glitchy_site.games_site'] is games_site
+    assert type(hook_refusal.value.__cause__) is type(composer_refusal.value)
+    assert composer_refusal.value.problem in str(hook_refusal.value.__cause__)
+
+
+def test_the_hook_reuses_a_games_site_module_already_imported(mocker):
+    """Where infra's package is imported (its own environment), the hook takes that module."""
+    imported = types.ModuleType('glitchy_site.games_site')
+    mocker.patch.dict(sys.modules, {'glitchy_site.games_site': imported})
+
+    assert mkdocs_hooks.load_games_site_module() is imported

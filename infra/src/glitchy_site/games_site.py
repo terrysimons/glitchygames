@@ -13,7 +13,9 @@ one check both run):
   ``play.glitchy.games/games/`` beside the website itself (``compose_site``).
 
 Standard library only, and nothing else of ``glitchy_site``: mkdocs runs in the engine's
-environment, without this project installed, so the docs hook loads this file by its path. The
+environment, without this project installed, so the docs hook loads this file by its path,
+under this module's own name (``glitchy_site.games_site``) and only when no module of that name
+is loaded yet: one module, so one ``GamesSiteRefusedError`` class, whichever loaded it. The
 commit being published is each caller's to give (the docs hook asks git; ``nox -s site-publish``
 passes ``git rev-parse HEAD`` as the publisher's ``--commit``).
 """
@@ -38,7 +40,23 @@ GAMES_BUILD_COMMAND = 'uv run python -m scripts.build_browser_bundle all'
 
 
 class GamesSiteRefusedError(ValueError):
-    """The games site, or the website composed with it, must not be published."""
+    """The games site, or the website composed with it, must not be published.
+
+    Attributes:
+        problem: What is wrong, without the advice the message adds.
+
+    """
+
+    def __init__(self, message: str, *, problem: str | None = None) -> None:
+        """Keep the message, and what is wrong (the message itself unless given).
+
+        Args:
+            message: The refusal, as shown.
+            problem: What is wrong (default: the message).
+
+        """
+        super().__init__(message)
+        self.problem = message if problem is None else problem
 
 
 def _read_stamp(*, games_directory: Path) -> dict[str, object] | str:
@@ -97,6 +115,31 @@ def games_site_problem(*, games_directory: Path, head_commit: str) -> str | None
     return None
 
 
+def refuse_unless_this_commits_games(
+    *, games_directory: Path, head_commit: str, destination: str
+) -> None:
+    """Raise unless a games site is this commit's games (``games_site_problem``).
+
+    The one refusal both publishers raise: the docs hook (``destination`` ``play/``) and
+    ``compose_site`` (``the games``).
+
+    Args:
+        games_directory: The games site.
+        head_commit: The commit being published.
+        destination: What would be published, for the message.
+
+    Raises:
+        GamesSiteRefusedError: The games site is not this commit's; ``problem`` says why.
+
+    """
+    problem = games_site_problem(games_directory=games_directory, head_commit=head_commit)
+    if problem is not None:
+        message = (
+            f'Not publishing {destination}: {problem}. Build the games with {GAMES_BUILD_COMMAND}'
+        )
+        raise GamesSiteRefusedError(message, problem=problem)
+
+
 def compose_site(
     *, website_directory: Path, games_directory: Path, head_commit: str, output_directory: Path
 ) -> None:
@@ -115,10 +158,9 @@ def compose_site(
             the website already holds a ``games`` entry, or the output folder is not empty.
 
     """
-    problem = games_site_problem(games_directory=games_directory, head_commit=head_commit)
-    if problem is not None:
-        message = f'Not publishing the games: {problem}. Build them with {GAMES_BUILD_COMMAND}'
-        raise GamesSiteRefusedError(message)
+    refuse_unless_this_commits_games(
+        games_directory=games_directory, head_commit=head_commit, destination='the games'
+    )
     if (website_directory / GAMES_DIRECTORY_NAME).exists():
         message = (
             f'{website_directory / GAMES_DIRECTORY_NAME} exists: the games site is served '

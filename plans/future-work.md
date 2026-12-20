@@ -1284,18 +1284,10 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
     the `glitchy.games` hosts' 301s carry `strict-transport-security`, the `.ai` ones don't), so
     a browser's first `http://glitchygames.ai` request isn't upgraded by the browser itself.
     Give `GlitchyGamesAiRedirect`'s behavior the same security headers policy as the site's.
-- **The games on play.glitchy.games: loose ends** (found 2026-12-19, when the games joined the
-  site at `/games/`).
-  - The games' index (`scripts/build_browser_bundle.py`, `site_index_page`) ends with
-    "GlitchyGames documentation" linking `../`: right under the docs' `play/`, but on
-    `play.glitchy.games/games/` it opens the site's home page. Its header's `../` ("GlitchyGames")
-    is right in both places.
-  - The docs' "Play in the Browser" link (`zensical.yml`, `mkdocs.yml`) still points to GitHub
-    Pages `play/`; the spec (Publishing) says to point it at `play.glitchy.games` once live.
-    Whether `play/` keeps publishing is the spec's later cleanup.
-  - The 403 → 404 error response probably also covers a request the web ACL blocks (CloudFront
-    applies custom error responses to WAF's 403), so a blocked visitor sees the 404 page:
-    unverified; harmless, but check before relying on a 403 from the WAF.
+- **The docs' "Play in the Browser" link** (`zensical.yml`, `mkdocs.yml`) still points to
+  GitHub Pages `play/`; the spec (Publishing) says to point it at `play.glitchy.games` once live
+  (the games are at `/games/` since 2026-12-19). Whether `play/` keeps publishing is the spec's
+  later cleanup.
 - **Protect the CircleCI OIDC provider from deletion** (final review of performance data in S3,
   sub-plan 1, 2026-12-13). The provider lives in `GlitchyGamesSiteDeployRole` and the deploy
   role and both performance roles trust it, the performance stack through a cross-stack output.

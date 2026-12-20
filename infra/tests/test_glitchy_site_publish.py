@@ -502,12 +502,43 @@ def test_the_games_are_always_named_one_way_or_the_other(arguments, capsys):
     assert capsys.readouterr().err
 
 
-def test_keys_s3_could_not_delete_fail_the_publish(tmp_path, aws_clients):
+def add_invalidation_response(stubber: Stubber) -> None:
+    """Queue CloudFront's answer to the publish's one /* invalidation."""
+    stubber.add_response(
+        'create_invalidation',
+        {
+            'Location': 'https://cloudfront.amazonaws.com/invalidation/I1',
+            'Invalidation': {
+                'Id': 'I1',
+                'Status': 'InProgress',
+                'CreateTime': datetime(2026, 10, 28, tzinfo=UTC),
+                'InvalidationBatch': {
+                    'Paths': {'Quantity': 1, 'Items': ['/*']},
+                    'CallerReference': 'reference',
+                },
+            },
+        },
+        {
+            'DistributionId': DISTRIBUTION_ID,
+            'InvalidationBatch': {
+                'Paths': {'Quantity': 1, 'Items': ['/*']},
+                'CallerReference': ANY,
+            },
+        },
+    )
+
+
+def test_keys_s3_could_not_delete_fail_the_publish_after_the_invalidation(
+    tmp_path, aws_clients, monkeypatch
+):
     """DeleteObjects answers 200 even when keys fail; their Errors must not pass in silence.
 
-    The invalidation is not made: the site is not what the source says.
+    The uploads have landed by then, so the distribution is still invalidated first: otherwise
+    edges serve a day-old asset under a new page (assets are cached a day, pages a minute).
+    Every batch is tried, and the failures of all of them are named.
     """
-    (tmp_path / 'index.html').write_text('<!doctype html>', encoding='utf-8')
+    monkeypatch.setattr('glitchy_site.publish.DELETE_BATCH_SIZE', 1)
+    (tmp_path / 'index.html').write_text('<!doctype html> new', encoding='utf-8')
     clients = aws_clients
     stubbers = {name: Stubber(client) for name, client in clients.items()}
     stubbers['cloudformation_client'].add_response(
@@ -519,21 +550,43 @@ def test_keys_s3_could_not_delete_fail_the_publish(tmp_path, aws_clients):
             'IsTruncated': False,
             'Contents': [
                 {'Key': 'index.html', 'ETag': md5_etag(b'<!doctype html>')},
-                {'Key': 'old.png', 'ETag': md5_etag(b'old')},
+                {'Key': 'a.png', 'ETag': md5_etag(b'a')},
+                {'Key': 'b.png', 'ETag': md5_etag(b'b')},
+                {'Key': 'c.png', 'ETag': md5_etag(b'c')},
             ],
         },
         {'Bucket': BUCKET_NAME},
     )
     stubbers['s3_client'].add_response(
-        'delete_objects',
-        {'Errors': [{'Key': 'old.png', 'Code': 'AccessDenied', 'Message': 'Access Denied'}]},
-        {'Bucket': BUCKET_NAME, 'Delete': {'Objects': [{'Key': 'old.png'}], 'Quiet': True}},
+        'put_object',
+        {},
+        {
+            'Bucket': BUCKET_NAME,
+            'Key': 'index.html',
+            'Body': ANY,
+            'ContentType': 'text/html; charset=utf-8',
+            'CacheControl': 'public, max-age=60',
+        },
     )
+    for key, response in (
+        ('a.png', {'Errors': [{'Key': 'a.png', 'Code': 'AccessDenied', 'Message': 'Denied'}]}),
+        ('b.png', {}),
+        ('c.png', {'Errors': [{'Key': 'c.png', 'Code': 'InternalError', 'Message': 'Oops'}]}),
+    ):
+        stubbers['s3_client'].add_response(
+            'delete_objects',
+            response,
+            {'Bucket': BUCKET_NAME, 'Delete': {'Objects': [{'Key': key}], 'Quiet': True}},
+        )
+    add_invalidation_response(stubbers['cloudfront_client'])
     for stubber in stubbers.values():
         stubber.activate()
 
-    with pytest.raises(PublishError, match=r'old\.png: AccessDenied'):
+    with pytest.raises(PublishError, match=r'2 stale keys') as failure:
         publish(source_directory=tmp_path, stack_name=STACK_NAME, clients=SiteClients(**clients))
 
     for stubber in stubbers.values():
         stubber.assert_no_pending_responses()
+    assert 'a.png: AccessDenied' in str(failure.value)
+    assert 'c.png: InternalError' in str(failure.value)
+    assert 'invalidated' in str(failure.value)

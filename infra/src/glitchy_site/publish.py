@@ -19,8 +19,9 @@ so nothing names them by hand.
   ``CONTENT_TYPES`` or the cache settings, publish once with ``--upload-all``.
 - **Refusals before any AWS call.** A source that is missing, not a directory, or without
   ``index.html`` (publishing it would empty the site), or a refused games site.
-- **Failures.** Keys ``DeleteObjects`` reports in its ``Errors`` raise ``PublishError`` before
-  the invalidation.
+- **Failures.** Keys ``DeleteObjects`` reports in its ``Errors`` (every batch is tried) raise
+  ``PublishError`` after the invalidation: the uploads have landed, and without it CloudFront
+  would serve day-old assets under the new pages.
 - **Dotfiles** are not part of the site, except ``.well-known/`` at the root (``security.txt``,
   domain verifications).
 
@@ -363,7 +364,8 @@ def publish(
         The plan that was carried out.
 
     Raises:
-        PublishError: S3 could not delete some stale keys; the distribution is not invalidated.
+        PublishError: S3 could not delete some stale keys (raised after every batch is tried and
+            the distribution invalidated, as the uploads have landed).
 
     """
     _refuse_unpublishable(source_directory=source_directory)
@@ -382,6 +384,7 @@ def publish(
             ContentType=upload.content_type,
             CacheControl=upload.cache_control,
         )
+    errors = []
     for start in range(0, len(plan.deletions), DELETE_BATCH_SIZE):
         batch = plan.deletions[start : start + DELETE_BATCH_SIZE]
         response = s3_client.delete_objects(
@@ -389,14 +392,10 @@ def publish(
             Delete={'Objects': [{'Key': key} for key in batch], 'Quiet': True},
         )
         # DeleteObjects answers 200 with the keys it could not delete listed in Errors
-        errors = response.get('Errors', [])
-        if errors:
-            failures = ', '.join(
-                f'{error.get("Key")}: {error.get("Code")} ({error.get("Message")})'
-                for error in errors
-            )
-            message = f'S3 could not delete {len(errors)} stale keys: {failures}'
-            raise PublishError(message)
+        errors.extend(response.get('Errors', []))
+    # Invalidated even when deletions failed: the uploads have landed, and without it edges
+    # serve day-old assets under the new pages (ASSET_CACHE_CONTROL); the stale extras the
+    # failed deletions leave behind harm nothing until the next publish removes them
     clients.cloudfront_client.create_invalidation(
         DistributionId=target.distribution_id,
         InvalidationBatch={
@@ -405,6 +404,15 @@ def publish(
             'CallerReference': uuid.uuid4().hex,
         },
     )
+    if errors:
+        failures = ', '.join(
+            f'{error.get("Key")}: {error.get("Code")} ({error.get("Message")})' for error in errors
+        )
+        message = (
+            f'S3 could not delete {len(errors)} stale keys (the new files are uploaded and the '
+            f'distribution invalidated): {failures}'
+        )
+        raise PublishError(message)
     return plan
 
 

@@ -29,10 +29,11 @@ if TYPE_CHECKING:
 NONCURRENT_VERSION_DAYS = 7
 """How long an overwritten or deleted file's old version is kept, for rolling back a deploy.
 
-Seven days, down from 30 when the browser games joined the site (2026-12-19): versions count
-toward the Free plan's 5 GB of S3, and a merge changes about 15 MB of engine archives (the
-publisher skips unchanged files), at up to 10 merges a day: 30 days of that is about 4.5 GB, a
-week about 1 GB. A bad deploy is rolled back within days or published over by the next merge.
+Seven days (the owner, 2026-12-19), down from 30 when the browser games joined the site:
+versions count toward the Free plan's 5 GB of S3, and a merge changes about 15 MB of engine
+archives (the publisher skips unchanged files), at up to 10 merges a day: 30 days of that is
+about 4.5 GB, a week about 1 GB. A bad deploy is rolled back within days or published over by
+the next merge.
 """
 
 NOT_FOUND_PAGE = '/404.html'

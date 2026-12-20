@@ -5035,9 +5035,9 @@ def test_the_site_deploys_from_main_once_the_infra_tests_pass_and_the_games_are_
 
     The owner, 2026-11-20: "essentially would like docs and site publish to happen in parallel"
     (it was "after docs publish", 2026-10-28), when the site was ``src/website`` alone and
-    needed nothing from deploy-docs. Since the browser games joined the site (owner's yes,
-    2026-12-19) it publishes the games deploy-docs builds (once per merge), so it waits for that
-    job; test-website-aws-infrastructure still tests the code that publishes.
+    needed nothing from deploy-docs. The owner, 2026-12-19: deploy-site waits for deploy-docs
+    and reuses its games build, so the games are built once per merge (reversing the side by
+    side); test-website-aws-infrastructure still tests the code that publishes.
     """
     entry = circleci_workflow_job(name='deploy-site')
 
@@ -5116,6 +5116,112 @@ def deploy_site_choice_step() -> str:
     definition = circleci_job_definition(name='deploy-site')
     start = definition.index('name: "Move to main\'s latest commit, which deploy-docs built')
     return definition[start : definition.index('      - restore-uv-cache-posix', start)]
+
+
+def deploy_site_choice_script() -> str:
+    """Return the shell script of deploy-site's choice step, as CircleCI runs it.
+
+    Returns:
+        The script, its YAML indentation removed.
+
+    """
+    step = deploy_site_choice_step()
+    body = step[step.index('command: |\n') + len('command: |\n') :]
+    return '\n'.join(line.removeprefix(' ' * 12) for line in body.splitlines()) + '\n'
+
+
+def run_git(*arguments: str, directory: Path) -> str:
+    """Run git in a folder, failing the test on an error.
+
+    Returns:
+        Its standard output, stripped.
+
+    """
+    completed = run_command(
+        command=['git', '-c', 'user.name=t', '-c', 'user.email=t@t.invalid', *arguments],
+        environment=dict(os.environ),
+        timeout_seconds=60.0,
+        capture_output=OutputCapture.APART,
+        working_directory=directory,
+    )
+    assert completed.returncode == 0, completed.stderr
+    return completed.stdout.strip()
+
+
+# The decisions deploy-site's choice step makes: games of main's tip publish; none fail; the rest
+# stop, successfully, for another pipeline to publish
+CHOICE_CASES = {
+    'games-of-the-tip': ('tip', None, 0, False),
+    'no-games': (None, None, 1, False),
+    'main-moved-on': ('first', None, 0, True),
+    'docs-already-published': (None, 'first', 0, True),
+}
+
+
+@apt_script_needs_bash
+@pytest.mark.parametrize(
+    ('games_commit', 'already_published', 'exit_status', 'halted'),
+    CHOICE_CASES.values(),
+    ids=CHOICE_CASES.keys(),
+)
+def test_the_site_deploys_choice_step_publishes_only_the_tips_games(
+    tmp_path, games_commit, already_published, exit_status, halted
+):
+    """The step itself, run under bash against a real repository and a stand-in agent.
+
+    It is the gate that decides whether the live site is published, so it is run, not only read.
+    """
+    origin = tmp_path / 'origin.git'
+    run_git('init', '--quiet', '--bare', str(origin), directory=tmp_path)
+    checkout = tmp_path / 'project'
+    run_git('clone', '--quiet', str(origin), str(checkout), directory=tmp_path)
+    run_git('commit', '--quiet', '--allow-empty', '-m', 'first', directory=checkout)
+    commits = {'first': run_git('rev-parse', 'HEAD', directory=checkout)}
+    run_git('push', '--quiet', 'origin', 'HEAD:main', directory=checkout)
+    run_git('commit', '--quiet', '--allow-empty', '-m', 'tip', directory=checkout)
+    run_git('push', '--quiet', 'origin', 'HEAD:main', directory=checkout)
+    # The job starts on the commit its pipeline was made for, not main's tip
+    run_git('checkout', '--quiet', '--detach', commits['first'], directory=checkout)
+    commits['tip'] = run_git('rev-parse', 'origin/main', directory=checkout)
+    if games_commit is not None:
+        site = checkout / 'build' / 'browser' / 'site'
+        site.mkdir(parents=True)
+        (site / 'site_build.json').write_text(
+            json.dumps({'commit': commits[games_commit], 'games': []}), encoding='utf-8'
+        )
+    if already_published is not None:
+        (checkout / 'website-handoff').mkdir()
+        (checkout / 'website-handoff' / 'docs-already-published').write_text(
+            commits[already_published] + '\n', encoding='utf-8'
+        )
+    stand_ins = tmp_path / 'bin'
+    stand_ins.mkdir()
+    halt_record = tmp_path / 'halted'
+    agent = stand_ins / 'circleci-agent'
+    agent.write_text(f'#!/bin/sh\necho "$@" >> "{halt_record}"\n', encoding='utf-8')
+    agent.chmod(0o755)
+    script = tmp_path / 'choice.sh'
+    script.write_text(deploy_site_choice_script(), encoding='utf-8')
+    environment = dict(os.environ)
+    environment['PATH'] = os.pathsep.join([str(stand_ins), environment.get('PATH', '')])
+
+    completed = run_command(
+        command=['bash', str(script)],
+        environment=environment,
+        timeout_seconds=60.0,
+        capture_output=OutputCapture.APART,
+        working_directory=checkout,
+    )
+
+    assert completed.returncode == exit_status, completed.stderr
+    assert halt_record.is_file() is halted
+    if halted:
+        assert halt_record.read_text(encoding='utf-8') == 'step halt\n'
+    if exit_status == 0 and not halted:
+        assert run_git('rev-parse', 'HEAD', directory=checkout) == commits['tip']
+        assert f'publishing main at {commits["tip"]}' in completed.stdout
+    if exit_status != 0:
+        assert 'No browser games from deploy-docs' in completed.stderr
 
 
 def test_the_site_deploy_takes_the_games_from_the_workspace_and_fails_without_them():
@@ -5548,6 +5654,46 @@ def test_the_site_publish_gives_its_own_games_folder_the_head_commit_too():
     assert command[command.index('--games') + 1] == 'elsewhere'
     assert command.count('--games') == 1
     assert command[command.index('--commit') + 1] == PUBLISHED_COMMIT
+
+
+@pytest.mark.parametrize(
+    ('posargs', 'expected'),
+    [
+        pytest.param(
+            ['--games=elsewhere'],
+            ('--source', 'src/website', '--games', 'elsewhere', '--commit', PUBLISHED_COMMIT),
+            id='games',
+        ),
+        pytest.param(
+            ['--source=other', '--without-games'],
+            ('--source', 'other', '--without-games'),
+            id='source',
+        ),
+    ],
+)
+def test_the_site_publish_reads_the_equals_forms_as_the_spaced_ones(posargs, expected):
+    """``--games=DIR`` is the folder typed, not overridden by the default (argparse keeps the last).
+
+    The uncommitted-changes check reads ``--source=DIR``'s folder too.
+    """
+    session = site_publish_session(posargs=posargs)
+
+    command = publish_command(session)
+    assert command[command.index('glitchy_site.publish') + 1 :] == expected
+    source = expected[expected.index('--source') + 1]
+    assert ('git', 'status', '--porcelain', '--', source) in session.commands
+
+
+def test_the_site_publish_refuses_a_commit_typed_by_hand_in_the_equals_form():
+    """``--commit=SHA`` is refused as ``--commit SHA`` is."""
+    import noxfile
+
+    session = RecordingSession(posargs=[f'--commit={"a" * 40}'])
+
+    with pytest.raises(RuntimeError, match='--commit'):
+        noxfile.site_publish(session)
+
+    assert not [command for command in session.commands if 'glitchy_site.publish' in command]
 
 
 def test_the_site_publish_refuses_a_commit_typed_by_hand():

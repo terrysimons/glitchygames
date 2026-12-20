@@ -72,12 +72,15 @@ nox -s site-publish -- --upload-all                 # Upload unchanged files too
   toolchain; `nox -s browser` explains it). A publish names its games or says
   `--without-games`, which deletes any games the bucket holds.
 - **Only changed files are uploaded.** A file whose MD5 equals its key's ETag is skipped (the
-  publisher uploads in one part, whose ETag is the MD5 under S3-managed encryption; a multipart
-  ETag never matches, so such a key is uploaded again). The ETag says nothing about a key's
+  publisher uploads in one part, whose ETag is the MD5 under S3-managed encryption, the
+  bucket's default; under SSE-KMS every file would be uploaded each time, slower but safe; a
+  multipart ETag never matches, so such a key is uploaded again). The ETag says nothing about a key's
   Content-Type or Cache-Control: after changing `CONTENT_TYPES` or the cache settings in
   `glitchy_site.publish`, publish once with `-- --upload-all`. Pages (`.html`) are uploaded
-  after every other file, then stale keys are deleted (a key S3 fails to delete fails the
-  publish before the invalidation). `.well-known/` is the one dot-directory published.
+  after every other file, then stale keys are deleted, then `/*` is invalidated. A key S3
+  fails to delete fails the publish, after the invalidation: the uploads have landed, and
+  without it CloudFront would serve day-old assets under the new pages. `.well-known/` is the
+  one dot-directory published.
 
 ## Credentials
 
@@ -232,10 +235,11 @@ profile is not affected.
 
 A merge to `main` publishes: CircleCI's `deploy-site` job runs `nox -s site-publish` once
 `test-website-aws-infrastructure` passes and the docs deploy (`deploy-docs`, which waits for no
-job) has built the browser games. The games are built once per merge, by the docs deploy
-(which holds the Pyodide toolchain and the wheel's cache), and handed over in the workflow's
-workspace (`build/browser/site`); so the site publishes after the docs, no longer beside them
-(it did from 2026-11-20 until the games joined, 2026-12-19). `deploy-site`:
+job) has built the browser games. The owner, 2026-12-19: `deploy-site` waits for
+`deploy-docs` and reuses its games build, so the games are built once per merge (by the docs
+deploy, which holds the Pyodide toolchain and the wheel's cache) and handed over in the
+workflow's workspace (`build/browser/site`). That reverses the owner's 2026-11-20 decision to
+publish the two side by side, made when the site was `src/website` alone. `deploy-site`:
 
 - moves to main's latest commit, and publishes only if the games were built from it; if main
   moved on since, it stops (successfully): the newer commit's own pipeline publishes it, so an
@@ -250,11 +254,18 @@ build the games, then run `site-publish` with your profile (above). It refuses u
 `origin/main` and the source has no uncommitted changes; `-- --allow-unmerged` publishes a
 branch's preview on purpose, and `-- --dry-run` changes nothing.
 
-**After a change to the site stack.** The 2026-12-19 changes (the 404 error responses, and old
-versions kept 7 days rather than 30 with expired delete markers removed) reach AWS only through
-a deploy of `GlitchyGamesSite`, the owner's step: `infra-diff` then `infra-deploy` for that
-stack (no IAM change), as in the redeploy above. Until then a missing file still shows S3's
-AccessDenied XML.
+**After merging the 2026-12-19 change, deploy `GlitchyGamesSite`** (the owner's step). Its
+changes (the 404 error responses, and old versions kept 7 days rather than 30, the owner's
+decision of 2026-12-19, with expired delete markers removed) reach AWS only through that deploy:
+`infra-diff` then `infra-deploy` for that stack (no IAM change), as in the redeploy above. Until
+then a missing file still shows S3's AccessDenied XML.
+
+**A blocked visitor sees the 404 page.** CloudFront applies the distribution's custom error
+responses to the 403 the web ACL answers a blocked request with (AWS documents this), so a
+request from an address on the IP reputation list gets `404.html` with status 404, as a missing
+file does. Accepted (2026-12-19): only listed addresses are blocked. When telling a block from a
+missing file matters, read the web ACL's sampled requests; a distinct answer would need the
+block rule's own custom response code (a 429, say), which the 403 mapping does not catch.
 
 ## Checking it's live
 
@@ -284,6 +295,6 @@ curl -sI http://play.glitchy.games/           # 301 to https://
 | `deploy-site` fails: `CIRCLE_OIDC_TOKEN_V2 is not set` | The project's OIDC tokens are off in CircleCI's Project Settings; the job signs in with that token. |
 | `deploy-site` fails: `No browser games from deploy-docs` | `deploy-docs` passed without handing over `build/browser/site`; look at its last step (the workspace persist). |
 | `Refused: Not publishing the games: ... was built from X, not Y` | The games site is another commit's: build it again (`uv run python -m scripts.build_browser_bundle all`), or publish `-- --without-games` on purpose. |
-| `S3 could not delete N stale keys: ...` | `DeleteObjects` refused some keys (each named with its code); the site has the new files but kept those, and was not invalidated. Fix the cause and publish again. |
+| `S3 could not delete N stale keys: ...` | `DeleteObjects` refused some keys (each named with its code). Every batch was tried, the new files are live and the distribution was invalidated; only the named stale keys remain. Fix the cause and publish again. |
 | `This software has not been tested with node v...` | jsii (under the CDK's Python library) warns about Node versions newer than it tests. It works; Node 22 or 24 silences it. |
 | Expired or missing credentials mid-deploy | `aws login --region us-east-1 --profile <profile>` again. |

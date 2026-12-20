@@ -160,13 +160,14 @@ nothing either.
   detaches it. Covered by the plan; on pay-as-you-go it would cost $5 / month per ACL plus $1
   per rule.
 - **S3:** private bucket, CloudFront Origin Access Control, Block Public Access on. Versioning on
-  so a bad deploy can be rolled back; a lifecycle rule expires old versions after 7 days (30
-  until 2026-12-19: with the games, a merge changes about 15 MB of engine archives, at up to 10
-  merges a day, and old versions count toward the plan's 5 GB of S3) and then removes the
-  delete markers left alone.
+  so a bad deploy can be rolled back; a lifecycle rule expires old versions after 7 days (the
+  owner, 2026-12-19; 30 until then: with the games, a merge changes about 15 MB of engine
+  archives, at up to 10 merges a day, and old versions count toward the plan's 5 GB of S3) and
+  then removes the delete markers left alone.
 - **Missing files** (found in the final review, 2026-10-28; done 2026-12-19): S3 answers 403
   through Origin Access Control, which CloudFront turns into `src/website/404.html` with status
-  404 (and a 404 likewise), cached 60 s.
+  404 (and a 404 likewise), cached 60 s. CloudFront applies it to the web ACL's 403 too, so a
+  blocked visitor sees the 404 page: an accepted trade-off (2026-12-19; `infra/README.md`).
 - **CloudFront (site):**
   - Serve `.wasm` as `application/wasm` (set at upload) and enable compression (gzip/brotli) for
     the large Pyodide / wheel / Python files.
@@ -213,13 +214,15 @@ publishing to AWS joins that pipeline (Claude's call: no GitHub Actions, one CI 
   which have already pushed.
 - When the real site (the Arcade) replaces the mockup: the publish needs the browser build, so it moves to
   a final step of `deploy-docs` (which already holds the build and its caches), or receives the
-  build through a CircleCI workspace. Decided 2026-12-19, when the games joined the site: the
-  workspace. `deploy-docs` builds the games once per merge (its docs hook refuses any not built
+  build through a CircleCI workspace. The owner decided, 2026-12-19, when the games joined the
+  site: the workspace; `deploy-site` waits for `deploy-docs` and reuses its games build, so the
+  games are built once (reversing 2026-11-20's side by side). `deploy-docs` builds the games once per merge (its docs hook refuses any not built
   from its commit) and persists `build/browser/site`; `deploy-site` requires it, takes the games
   from the workspace, publishes only if they are main's latest commit's (else stops: the newer
   pipeline publishes), stops when `deploy-docs` found its docs already published, and fails if
   the games are missing. The site therefore publishes after the docs, no longer beside them
-  (2026-11-20 to 2026-12-19).
+  (2026-11-20 to 2026-12-19). After the merge the owner deploys `GlitchyGamesSite` for the 404
+  page and the version expiry.
 - **Credentials: CircleCI OIDC** (no stored AWS keys). The AWS role trusts CircleCI's OIDC
   provider for this organization and project only, and may only write to the site bucket and
   create invalidations on the site distribution. The organization ID and project ID are values

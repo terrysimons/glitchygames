@@ -4137,11 +4137,23 @@ def _site_publish_arguments(session: nox.Session) -> list[str]:
     Args:
         session: The nox session.
 
+    ``--option=value`` is split into ``--option value`` first, so the defaults and the refusal
+    of a typed ``--commit`` see both forms.
+
     Returns:
         The arguments for ``python -m glitchy_site.publish``.
 
     """
-    arguments = [argument for argument in session.posargs if argument != '--allow-unmerged']
+    arguments: list[str] = []
+    for argument in session.posargs:
+        if argument == '--allow-unmerged':
+            continue
+        # --games=DIR is read as --games DIR, so the checks below see every option however it
+        # is written (argparse takes both forms, and keeps the last of a repeated option)
+        if argument.startswith('--') and '=' in argument:
+            arguments.extend(argument.split('=', 1))
+        else:
+            arguments.append(argument)
     if '--commit' in arguments:
         session.error(
             'site-publish passes HEAD as --commit itself: games are published only with the '

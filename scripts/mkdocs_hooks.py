@@ -101,7 +101,9 @@ PLAY_DIRECTORY_NAME = 'play'
 GAMES_SITE_MODULE_PATH = (
     SCRIPTS_DIRECTORY.parent / 'infra' / 'src' / 'glitchy_site' / 'games_site.py'
 )
-GAMES_SITE_MODULE_NAME = 'glitchy_site_games_site'
+# Its own name, so a process that imported glitchy_site.games_site (infra's environment) and
+# this hook share one module, one GamesSiteRefusedError (load_script reuses a loaded module)
+GAMES_SITE_MODULE_NAME = 'glitchy_site.games_site'
 # The builder's command, run from the repository root, and how long a deploy waits for it (the
 # first build of the pygame-ce wheel takes several minutes)
 BROWSER_GAMES_BUILD = ('-m', 'scripts.build_browser_bundle', 'all')
@@ -444,20 +446,20 @@ def copy_browser_games(
 
     Raises:
         PluginError: A deploy's games site is not this commit's (the shared
-            ``games_site.games_site_problem``).
+            ``games_site.refuse_unless_this_commits_games``, whose refusal is its cause).
 
     """
-    problem = load_games_site_module().games_site_problem(
-        games_directory=games_directory, head_commit=head_commit
-    )
-    if problem is not None:
+    games_site = load_games_site_module()
+    try:
+        games_site.refuse_unless_this_commits_games(
+            games_directory=games_directory,
+            head_commit=head_commit,
+            destination=f'{PLAY_DIRECTORY_NAME}/',
+        )
+    except games_site.GamesSiteRefusedError as refusal:
         if publishing:
-            message = (
-                f'Not publishing {PLAY_DIRECTORY_NAME}/: {problem}. Build the games with '
-                f'uv run python {" ".join(BROWSER_GAMES_BUILD)}'
-            )
-            raise PluginError(message)
-        LOG.info('%s: the site has no %s/', problem, PLAY_DIRECTORY_NAME)
+            raise PluginError(str(refusal)) from refusal
+        LOG.info('%s: the site has no %s/', refusal.problem, PLAY_DIRECTORY_NAME)
         return False
     shutil.copytree(games_directory, site_directory / PLAY_DIRECTORY_NAME, dirs_exist_ok=True)
     return True

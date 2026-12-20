@@ -43,7 +43,8 @@ nox -s site-publish        # src/website + build/browser/site at games/ (HEAD's 
                            # `-- --without-games` (deletes the games), `-- --upload-all` (after a header change)
                            # Refused off origin/main or with uncommitted source; `-- --allow-unmerged` previews a branch
 # CircleCI: test-website-aws-infrastructure on every branch (cimg/python -node image); deploy-site after a merge to main
-# (requires test-website-aws-infrastructure and deploy-docs, whose games it takes from the workspace; each under its own lock), signing in with the job's OIDC token
+# (requires test-website-aws-infrastructure and deploy-docs, whose games build it reuses from the workspace: the owner, 2026-12-19,
+# reversing 2026-11-20's side by side; each under its own lock), signing in with the job's OIDC token
 # (the role's ARN is the CircleCI project environment variable SITE_DEPLOY_ROLE_ARN, kept out of the
 # public config because it names the AWS account; no AWS keys are stored)
 ```
