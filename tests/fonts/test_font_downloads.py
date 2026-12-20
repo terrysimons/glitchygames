@@ -84,10 +84,10 @@ def test_the_flag_is_available_in_the_browser_and_follows_what_was_asked(
     monkeypatch.setattr(sys, 'platform', BROWSER)
 
     take_flag_options(options={'font_downloads': True})
-    assert flag_state(name=FONT_DOWNLOADS).on
+    assert flag_state(name=FONT_DOWNLOADS).value
     take_flag_options(options={'font_downloads': False})
-    assert not flag_state(name=FONT_DOWNLOADS).on
-    assert 'browser' not in str(flag_state(name=FONT_DOWNLOADS).reason)
+    assert not flag_state(name=FONT_DOWNLOADS).value
+    assert 'browser' not in flag_state(name=FONT_DOWNLOADS).reason_text
 
 
 def test_the_browser_leaves_the_download_gate_open_in_a_running_engine(

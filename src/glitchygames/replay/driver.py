@@ -49,7 +49,15 @@ session again, and every frame's sprites are compared with the recorded frame. T
    fonts as that run resolved them, never copied from OLD. A ``fonts`` that is
    not a list of font records is a malformed header (``UNUSABLE_INPUT``). A header without
    ``fonts`` (made before it) pins nothing: its fonts resolve as a live run's would. The pins
-   are the context's alone, so an Arcade tile's never answer for another game.
+   are the context's alone, so an Arcade tile's never answer for another game. Gameplay feature
+   flags (rule 4 of glitchygames/feature_flags.py) are served back once the recorded options are
+   in place (``serve_recorded_gameplay_flags``): each answers the recording's value, or its
+   ``value_when_unrecorded`` when the recording holds none, whatever the replay's command line
+   says (a typed opposite value gets one WARNING naming the flag); a recorded value that is not
+   a bool is a malformed header (``UNUSABLE_INPUT``). A recording holding a removed gameplay
+   flag's other value than the one kept (``feature_flags.RETIRED_GAMEPLAY_FLAGS``) is refused
+   before anything runs (``ReplayRefusedError``, ``UNUSABLE_INPUT``), naming the flag. Like the
+   pins, the served values are the context's alone.
    The engine
    installs the sources before the first frame; while installed they own the internal-post
    tracker (glitchygames/recording.py).
@@ -295,7 +303,15 @@ from glitchygames import clock
 from glitchygames.checks import required
 from glitchygames.events import FPSEVENT
 from glitchygames.exit_codes import ExitCode
-from glitchygames.feature_flags import FEATURE_FLAGS, option_name
+from glitchygames.feature_flags import (
+    FEATURE_FLAG_CATALOG,
+    FlagCatalog,
+    FlagOptionError,
+    option_name,
+    retired_gameplay_flag_refusal,
+    run_local_option_names,
+    serve_recorded_gameplay_flags,
+)
 from glitchygames.fonts.fallback import recorded_font
 from glitchygames.fonts.font_manager import (
     FONT_SYSTEM_MEANING_HEADER_FIELD,
@@ -477,9 +493,10 @@ REPLAY_LOCAL_OPTIONS: frozenset[str] = frozenset({
     # What a live start does with a declared font still missing after the wrapper's loader. The
     # loader never runs in a replay: a replay pins its recorded fonts or refuses (rule 1)
     'missing_fonts',
-    # Every feature flag's option (--lucid-circuit): what this run wants and can have
-    # (glitchygames/feature_flags.py, rule 4)
-    *(option_name(flag_name=name) for name in FEATURE_FLAGS),
+    # Every feature flag's option but a gameplay flag's (--lucid-circuit): what this run wants
+    # and can have. A gameplay flag's is served back instead (glitchygames/feature_flags.py,
+    # rule 4)
+    *run_local_option_names(),
 })
 
 # How many frames before a sprite divergence its report lists (with the divergent frame itself)
@@ -3674,6 +3691,7 @@ def start_replay(
     game_class: type[Scene],
     options: dict[str, Any],
     use_fastevents: bool = False,
+    flag_catalog: FlagCatalog = FEATURE_FLAG_CATALOG,
 ) -> ReplaySources:
     """Read a recording and prepare the run to replay it (rule 1); the caller installs it.
 
@@ -3699,9 +3717,16 @@ def start_replay(
             (local) the viewer state it starts with. ``rebaseline`` (local) makes the replay
             run on past divergences and exit ``SUCCESS`` once over (rule 17).
         use_fastevents: Drain the real queue with pygame.fastevent (``GameEngine.USE_FASTEVENTS``).
+        flag_catalog: The declared feature flags, whose gameplay ones are served back, and the
+            removed gameplay ones, each with its kept value (rule 1).
 
     Returns:
         The replay's sources, not yet installed.
+
+    Raises:
+        ReplayRefusedError: For a recording of another game, one whose font cannot be drawn as
+            recorded, or one holding a removed gameplay path (rule 1).
+        TraceFormatError: For a malformed recording, a gameplay flag's recorded value included.
 
 
     """
@@ -3749,6 +3774,13 @@ def start_replay(
     )
     sources = ReplaySources.from_path(path=path, options=replay_options)
     check_recorded_game(header=sources.header, game_class=game_class, is_rebaseline=is_rebaseline)
+    recorded_options = sources.header.get(OPTIONS_HEADER_FIELD, {})
+    # Before anything runs: a removed gameplay path cannot be replayed (rule 1)
+    retired_refusal = retired_gameplay_flag_refusal(
+        recorded=recorded_options, retired=flag_catalog.retired
+    )
+    if retired_refusal is not None:
+        raise ReplayRefusedError(retired_refusal)
     # Before anything runs: a recorded font that cannot be drawn as recorded refuses the replay
     # (a rebaseline draws one no catalog lists any more with today's file), and the rest are
     # pinned in this (the replay's) engine context (rule 1)
@@ -3768,9 +3800,26 @@ def start_replay(
         )
     apply_recorded_options(
         options=options,
-        recorded=sources.header.get(OPTIONS_HEADER_FIELD, {}),
+        recorded=recorded_options,
         font_system_meaning=sources.header.get(FONT_SYSTEM_MEANING_HEADER_FIELD),
     )
+    # A removed flag has no option: its recorded value (the kept one) is no option of this run
+    for retired_name in flag_catalog.retired:
+        options.pop(option_name(flag_name=retired_name), None)
+    # Once, before any scene is built: what the recorded game did is what it does (rule 1)
+    try:
+        overrides = serve_recorded_gameplay_flags(
+            options=options, recorded=recorded_options, flags=flag_catalog.declared
+        )
+    except FlagOptionError as error:
+        raise TraceFormatError(str(error)) from error
+    for flag_override in overrides:
+        LOG.warning(
+            '--%s%s is overridden: the gameplay flag replays %s, as the recording says',
+            '' if flag_override.typed else 'no-',
+            flag_override.flag_name,
+            'on' if flag_override.served else 'off',
+        )
     if sources.is_reseeded:
         # The run's options name the seed it runs under (rule 19), as a rebaseline's NEW does
         options['random_seed'] = sources.random_seed

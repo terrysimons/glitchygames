@@ -3,8 +3,9 @@
 - **Date:** 2026-12-19
 - **Status:** Approved by the owner, 2026-12-19, with the six recommendations in section 9. Branch
   `feat/feature-flag-kinds` builds Task 1, Task 4 (guards 1, 5 and 6) and from Task 5 the two
-  `'emscripten'` defects and the docs of what it adds; Tasks 2 and 3, and Task 5's CLAUDE.md and
-  gameplay_replay.md lines, are not built.
+  `'emscripten'` defects and the docs of what it adds. Branch `feat/gameplay-flags-in-replays`
+  (stacked on it) builds Task 2, with guard 4 and Task 5's gameplay_replay.md lines. Task 3, and
+  Task 5's CLAUDE.md line, are not built.
 - **Builds on:** [2026-11-24-feature-flags-and-lucid-circuit-switch.md](2026-11-24-feature-flags-and-lucid-circuit-switch.md)
   (the model that exists, `src/glitchygames/feature_flags.py`; its status line still says "not merged
   yet", but it is on main). That plan stays as written; this one extends it.
@@ -285,3 +286,7 @@ run, one set of values.
 - 2026-12-19: the owner accepted all six recommendations in section 9 as written.
 - 2026-12-19: Task 1, Task 4 and Task 5's defects built on `feat/feature-flag-kinds`; decision 1's
   `FlagState` reshaping was assigned to no task, so it is written into Task 2 (review finding I2).
+- 2026-12-19: Task 2 built on `feat/gameplay-flags-in-replays`. The recording format is unchanged:
+  every flag's option was already in a recording's options. `FlagState` is `flag_name`, `value`,
+  `reason`, `reason_text` (and `off_reason`, the text only when off, for the gates); the retired
+  table is `RETIRED_GAMEPLAY_FLAGS`, read with the declarations as one `FlagCatalog`.

@@ -3225,7 +3225,7 @@ class TestLucidCircuit:
     def test_with_no_engine_nothing_starts_though_the_flag_is_on(self, fake_process_class):
         """Ruling C: there is no run to ask, so it fails closed."""
         feature_flags.take_flag_options(options={'lucid_circuit': True})
-        assert feature_flags.flag_state(name='lucid-circuit').on
+        assert feature_flags.flag_state(name='lucid-circuit').value
 
         assert_the_ai_is_off(reason=NO_ENGINE_REASON)
 

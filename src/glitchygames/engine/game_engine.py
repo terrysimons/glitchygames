@@ -3135,6 +3135,9 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             )
             self._connect_the_frame_stream(sources=sources, options=options)
             announce_replay(path=Path(replay_trace_path), sources=sources)
+            # A replay's gameplay flags are the recording's from here on (rule 4 of
+            # glitchygames/feature_flags.py): its start logs those
+            self._flag_state_lines = flag_state_lines()
             return sources
         # Logged without a traceback: the message says what is wrong with the recording
         self.log.error('Cannot replay %s: %s', replay_trace_path, refusal)

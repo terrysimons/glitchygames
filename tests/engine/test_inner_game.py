@@ -2599,8 +2599,8 @@ class TestTheOuterGamesOptions:
         outer_state = flag_state(name='lucid-circuit')
         play_to_the_end(inner_game)
 
-        assert inner_state.on is on
-        assert outer_state.on is not bool(outer)
+        assert inner_state.value is on
+        assert outer_state.value is not bool(outer)
 
     def test_the_hosts_own_arguments_win_over_the_outer_games(
         self, stand_in: StandInGame, recording: Path, mocker: MockerFixture

@@ -16,7 +16,9 @@ import random
 import re
 import sys
 import threading
+from datetime import date
 from pathlib import Path
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, cast, override
 
 import numpy as np
@@ -72,7 +74,18 @@ from glitchygames.events import (
     unhandled_event,
 )
 from glitchygames.events.base import UNHANDLED_EVENT_TYPES_SLOT
-from glitchygames.feature_flags import FLAG_OPTIONS_SLOT, flag_state, take_flag_options
+from glitchygames.feature_flags import (
+    FEATURE_FLAGS,
+    FLAG_OPTIONS_SLOT,
+    FeatureFlag,
+    FlagEffect,
+    FlagKind,
+    FlagReason,
+    declare_flags,
+    flag_state,
+    serve_recorded_gameplay_flags,
+    take_flag_options,
+)
 from glitchygames.fonts import FontManager, GameFont, resolver
 from glitchygames.fonts.catalog import FontEntry, FontFile, FontsourceSource, engine_catalog
 from glitchygames.fonts.fallback import FALLBACK_ANSWERS_SLOT, fallback_path
@@ -1544,17 +1557,41 @@ def check_ambient_declarations(*, first: EngineContext, second: EngineContext) -
 
 
 def check_flag_options(*, first: EngineContext, second: EngineContext) -> None:
-    """Each context answers as its own engine was asked; the default context was asked nothing."""
+    """Each context answers as its own engine was asked; the default context was asked nothing.
+
+    A gameplay flag too: an Arcade tile replaying a recording (``second``) answers the recorded
+    value while the outer game (``first``) answers what its own command line typed, so two games
+    in one process hold different values of one flag (section 5 of
+    plans/2026-12-19-feature-flags.md). The gameplay flag is a throwaway declaration.
+    """
+    rule = FeatureFlag(
+        name='rule',
+        summary='the rule',
+        default=True,
+        kind=FlagKind.RELEASE,
+        effect=FlagEffect.GAMEPLAY,
+        removal='delete it',
+        created=date(2026, 12, 19),
+        expires=date(2027, 1, 15),
+        value_when_unrecorded=False,
+    )
+    flags = MappingProxyType({**FEATURE_FLAGS, **declare_flags(rule)})
     with first.active():
-        take_flag_options(options={'lucid_circuit': False})
+        take_flag_options(options={'lucid_circuit': False, 'rule': True}, flags=flags)
     with second.active():
-        take_flag_options(options={'lucid_circuit': True})
+        take_flag_options(options={'lucid_circuit': True, 'rule': True}, flags=flags)
+        serve_recorded_gameplay_flags(options={}, recorded={'rule': False}, flags=flags)
 
     with first.active():
-        assert not flag_state(name='lucid-circuit').on
+        assert not flag_state(name='lucid-circuit').value
+        outer_rule = flag_state(name='rule', flags=flags)
+        assert (outer_rule.value, outer_rule.reason) == (True, FlagReason.STATIC)
     with second.active():
-        assert flag_state(name='lucid-circuit').on
+        assert flag_state(name='lucid-circuit').value
+        tile_rule = flag_state(name='rule', flags=flags)
+        assert (tile_rule.value, tile_rule.reason) == (False, FlagReason.RECORDED)
     assert default_context().value(slot=FLAG_OPTIONS_SLOT).asked == {}
+    assert default_context().value(slot=FLAG_OPTIONS_SLOT).recorded == {}
 
 
 def check_live_streams(*, first: EngineContext, second: EngineContext) -> None:
