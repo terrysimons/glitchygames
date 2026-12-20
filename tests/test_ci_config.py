@@ -5089,11 +5089,14 @@ def test_nothing_runs_safety_or_pip_audit():
 class SecurityScanSession(LoggingRecordingSession):
     """A recording security-scan session: warnings kept, git and the lock listing answered."""
 
-    def __init__(self, *, git_status: str, lock_files: str = '') -> None:
+    def __init__(
+        self, *, git_status: str, lock_files: str = '', lock_files_stderr: str = ''
+    ) -> None:
         """Answer ``git status --porcelain`` and ``scripts.lock_files`` with these."""
         super().__init__(posargs=[])
         self.git_status = git_status
         self.lock_files = lock_files or lock_listing(['uv.lock'])
+        self.lock_files_stderr = lock_files_stderr
         self.warnings: list[str] = []
         self.virtualenv = type(
             'Virtualenv', (), {'location': '/checkout/.nox/security-scan-3-15'}
@@ -5113,7 +5116,10 @@ class SecurityScanSession(LoggingRecordingSession):
         """
         super().run(*command, **options)
         if command == LOCK_FILES_COMMAND:
-            return self.lock_files
+            # As nox does: a silent run captures standard error with standard output unless
+            # it is given its own stderr (None: the terminal's)
+            stderr_apart = 'stderr' in options and options['stderr'] is None
+            return self.lock_files if stderr_apart else self.lock_files_stderr + self.lock_files
         return self.git_status if command[0] == 'git' else None
 
 
@@ -5434,27 +5440,54 @@ def test_the_lock_sync_runs_isolated_into_its_own_environment(mocker, monkeypatc
     assert session.options[sync]['external'] is True
 
 
+UV_LOCKS_LISTING_COMMAND = "git ls-files --stage -- ':(glob)**/uv.lock' > test-results/uv-locks"
+POSIX_UV_CACHE_KEY = 'uv-cache-v3-{{ arch }}-{{ checksum "test-results/uv-locks" }}'
+
+
+def command_steps(*, configuration: dict[str, Any], name: str) -> list[Any]:
+    """Return a reusable command's steps from the parsed CircleCI configuration.
+
+    Returns:
+        The steps, as YAML gives them.
+
+    """
+    return configuration['commands'][name]['steps']
+
+
+def step_named(steps: list[Any], *, step: str) -> list[dict[str, Any]]:
+    """Return the steps of one kind (``save_cache``, ``restore_cache``, ``run``), their bodies.
+
+    Returns:
+        Each such step's mapping, in order.
+
+    """
+    return [entry[step] for entry in steps if isinstance(entry, dict) and step in entry]
+
+
 def test_the_posix_uv_cache_key_covers_every_uv_lock_the_scan_syncs():
-    """The key is a checksum of every tracked uv.lock's blob, not the root uv.lock's alone.
+    """Both posix uv cache steps key on every tracked uv.lock's blob, not the root's alone.
 
     security-scan syncs every tracked uv lock (infra/'s, the AI service's) for its license
-    check, so a change to any of them must make a new cache.
+    check, so a change to any of them must make a new cache. Read step by step: the restore
+    command lists the locks before it restores, and the save command's own save_cache step has
+    the same key.
     """
     from scripts.lock_files import LockKind, lock_kind, tracked_lock_files
 
-    configuration = (PROJECT_ROOT / '.circleci' / 'continue_config.yml').read_text(encoding='utf-8')
-    listing_command = "git ls-files --stage -- ':(glob)**/uv.lock' > test-results/uv-locks"
-    pathspec = shlex.split(listing_command)[4]
-    key = 'uv-cache-v3-{{ arch }}-{{ checksum "test-results/uv-locks" }}'
-    restore = configuration[
-        configuration.index('\n  restore-uv-cache-posix:\n') : configuration.index(
-            '\n  save-uv-cache-posix:\n'
-        )
-    ]
+    configuration = yaml.safe_load(CIRCLECI_CONFIG_PATH.read_text(encoding='utf-8'))
+    restore_steps = command_steps(configuration=configuration, name='restore-uv-cache-posix')
+    save_steps = command_steps(configuration=configuration, name='save-uv-cache-posix')
+    first_step = restore_steps[0]
 
-    assert restore.index(listing_command) < restore.index(f'- {key}')
-    assert f'key: {key}' in configuration
-    assert 'checksum "uv.lock"' not in restore
+    assert list(first_step) == ['run']
+    assert UV_LOCKS_LISTING_COMMAND in first_step['run']['command']
+    assert [step['keys'][0] for step in step_named(restore_steps, step='restore_cache')] == [
+        POSIX_UV_CACHE_KEY
+    ]
+    assert [step['key'] for step in step_named(save_steps, step='save_cache')] == [
+        POSIX_UV_CACHE_KEY
+    ]
+    pathspec = shlex.split(UV_LOCKS_LISTING_COMMAND)[4]
     listed = [
         line.split('\t', 1)[1]
         for line in git(
@@ -5466,6 +5499,68 @@ def test_the_posix_uv_cache_key_covers_every_uv_lock_the_scan_syncs():
         for lock_file in tracked_lock_files(project_root=PROJECT_ROOT)
         if lock_kind(PurePosixPath(lock_file)) is LockKind.UV
     ]
+
+
+def test_every_job_that_saves_the_posix_uv_cache_restored_it_first():
+    """The save's key reads test-results/uv-locks, which only the restore command writes."""
+    configuration = yaml.safe_load(CIRCLECI_CONFIG_PATH.read_text(encoding='utf-8'))
+    saving = 0
+
+    for name, job in configuration['jobs'].items():
+        steps = [step if isinstance(step, str) else next(iter(step)) for step in job['steps']]
+        if 'save-uv-cache-posix' not in steps:
+            continue
+        saving += 1
+        assert 'restore-uv-cache-posix' in steps, name
+        assert steps.index('restore-uv-cache-posix') < steps.index('save-uv-cache-posix'), name
+
+    assert saving
+
+
+def test_a_warning_on_the_lock_listings_standard_error_is_not_read_as_its_json(mocker, monkeypatch):
+    """Standard error goes to the terminal: the scan reads only the listing's JSON."""
+    import noxfile
+
+    tools_on_path(mocker=mocker, present={'syft', 'grype'})
+    monkeypatch.delenv('CI', raising=False)
+    monkeypatch.delenv('CIRCLECI', raising=False)
+    session = SecurityScanSession(
+        git_status='',
+        lock_files=lock_listing(['infra/uv.lock', 'uv.lock']),
+        lock_files_stderr='DeprecationWarning: something in an imported package\n',
+    )
+
+    noxfile.security_scan(session)
+
+    assert session.options[LOCK_FILES_COMMAND]['stderr'] is None
+    assert any(
+        option_value(command, '--lock') == 'infra/uv.lock'
+        for command in session.commands
+        if '--lock' in command
+    )
+
+
+@pytest.mark.parametrize(
+    ('listing', 'reason'),
+    [
+        ('Traceback (most recent call last):', 'Expecting value'),
+        ('{"lock": "uv.lock"}', 'not a JSON array'),
+        ('[{"lock": 1, "uv_project": null}]', 'an entry without its lock and uv_project'),
+        ('[{"lock": "uv.lock", "uv_project": 2}]', 'an entry without its lock and uv_project'),
+        ('["uv.lock"]', 'an entry without its lock and uv_project'),
+    ],
+)
+def test_a_lock_listing_that_is_not_its_json_fails_the_scan_showing_it(
+    mocker, monkeypatch, listing: str, reason: str
+):
+    """Garbage fails with the reason and the raw output, never a bare decode error."""
+    with pytest.raises(AssertionError) as raised:
+        security_scan_commands(mocker=mocker, monkeypatch=monkeypatch, lock_files=listing)
+
+    message = str(raised.value)
+    assert 'scripts.lock_files wrote no listing this can read' in message
+    assert reason in message
+    assert repr(listing) in message
 
 
 def test_a_lock_listing_without_the_root_lock_fails_the_scan(mocker, monkeypatch):

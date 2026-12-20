@@ -17,7 +17,7 @@ import sys
 import time
 import tomllib
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import nox
 from nox.command import CommandFailed
@@ -3897,6 +3897,35 @@ def _supply_chain_scan(session: nox.Session) -> None:
         )
 
 
+def _parse_lock_file_listing(listing: str) -> dict[str, str | None]:
+    """Read ``python -m scripts.lock_files``' JSON: each lock, and the uv project to sync for it.
+
+    Args:
+        listing: Its standard output.
+
+    Returns:
+        The uv project folder (None: not a uv lock) by lock file, in the listing's order. Output
+        that is not JSON raises ``json.JSONDecodeError`` (a ``ValueError``).
+
+    Raises:
+        TypeError: When it is not an array of ``{"lock": str, "uv_project": str or null}``.
+
+    """
+    entries: object = json.loads(listing)
+    if not isinstance(entries, list):
+        message = 'not a JSON array'
+        raise TypeError(message)
+    uv_projects: dict[str, str | None] = {}
+    for entry in cast('list[object]', entries):
+        fields = cast('dict[str, object]', entry) if isinstance(entry, dict) else {}
+        lock, uv_project = fields.get('lock'), fields.get('uv_project')
+        if not isinstance(lock, str) or not (uv_project is None or isinstance(uv_project, str)):
+            message = f'an entry without its lock and uv_project: {entry!r}'
+            raise TypeError(message)
+        uv_projects[lock] = uv_project
+    return uv_projects
+
+
 def _check_every_other_lock_file(session: nox.Session) -> None:
     """Check the licenses of every lock file git tracks besides the root uv.lock.
 
@@ -3923,9 +3952,13 @@ def _check_every_other_lock_file(session: nox.Session) -> None:
         session: The security-scan session.
 
     """
-    listing = session.run('python', '-m', 'scripts.lock_files', silent=True)
-    entries: list[dict[str, str | None]] = json.loads(str(listing or '[]'))
-    uv_projects = {str(entry['lock']): entry['uv_project'] for entry in entries}
+    # stderr=None: its standard error goes to the terminal, never into the JSON read here (nox's
+    # silent run captures standard error with standard output unless told otherwise)
+    listing = str(session.run('python', '-m', 'scripts.lock_files', silent=True, stderr=None))
+    try:
+        uv_projects = _parse_lock_file_listing(listing)
+    except (ValueError, TypeError) as error:
+        session.error(f'scripts.lock_files wrote no listing this can read ({error}): {listing!r}')
     lock_files = list(uv_projects)
     if _ROOT_LOCK_PATH not in lock_files:
         session.error(
