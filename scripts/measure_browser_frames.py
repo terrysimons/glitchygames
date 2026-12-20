@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import functools
 import itertools
 import json
 import os
@@ -39,7 +40,7 @@ import tempfile
 import threading
 import urllib.request
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, Any, Final
+from typing import IO, TYPE_CHECKING, Any, Final, override
 
 import websockets
 from pydantic import BaseModel, ConfigDict
@@ -51,6 +52,7 @@ from scripts.build_browser_bundle import (
     PYGAME_CE_DIRECTORY,
     REPOSITORY_DIRECTORY,
     WHEEL_OUTPUT_DIRECTORY_NAME,
+    BundleRequestHandler,
     bind_server,
     build_wheel,
     fetched_download_client_wheels,
@@ -234,7 +236,7 @@ def milliseconds(seconds: float) -> str:
 
 
 def summary_lines(*, report_data: dict[str, Any]) -> list[str]:
-    """Return the report's summary as text lines: environment, surfaces, phases, hitches.
+    """Return the report's summary as text lines: environment, loader screens, phases, hitches.
 
     Returns:
         The lines.
@@ -242,8 +244,10 @@ def summary_lines(*, report_data: dict[str, Any]) -> list[str]:
     """
     summary = report_data['summary']
     audit: dict[str, Any] = report_data.get('surface_audit') or {}
+    loader_screens: list[str] = report_data.get('loader_screens') or []
     lines = [
         f'Environment: {report_data["environment"]}',
+        f'Font loader screens answered: {", ".join(loader_screens) or "none"}',
         f'Display: {audit.get("display")}',
         *(
             f'  sprite {sprite["name"]}: dirty={sprite["dirty"]} visible={sprite["visible"]} '
@@ -492,13 +496,14 @@ async def run_until_report(*, session: DevToolsSession, echo_console: bool) -> d
 
 
 def chrome_command(
-    *, chrome: str, profile_directory: Path, headed: bool, sandboxed: bool = True
+    *, chrome: str, profile_directory: Path, headed: bool, in_container: bool = False
 ) -> list[str]:
     """Return Chrome's command line: its own profile, DevTools on a port it picks, a blank page.
 
     Audio may start without a click (the measurement clicks anyway, as a player does).
-    ``sandboxed=False`` adds ``--no-sandbox``: Chrome's sandbox needs user namespaces, which a
-    Docker container as a non-root user usually lacks (the load check on CircleCI's Linux image).
+    ``in_container=True`` (the load check in CircleCI's Docker image) adds ``--no-sandbox``, as
+    Chrome's sandbox needs user namespaces a container run as a non-root user usually lacks, and
+    ``--disable-dev-shm-usage``, as Docker gives /dev/shm 64 MB, which a WebAssembly tab can fill.
 
     Returns:
         The command.
@@ -507,7 +512,7 @@ def chrome_command(
     return [
         chrome,
         *([] if headed else ['--headless=new']),
-        *([] if sandboxed else ['--no-sandbox']),
+        *(['--no-sandbox', '--disable-dev-shm-usage'] if in_container else []),
         '--remote-debugging-port=0',
         f'--user-data-dir={profile_directory}',
         '--no-first-run',
@@ -621,6 +626,18 @@ def add_probe_to_pyscript_files(*, pyscript_path: Path) -> None:
     pyscript_path.write_text(text.replace(marker, marker + entry, 1), encoding='utf-8')
 
 
+class QuietBundleRequestHandler(BundleRequestHandler):
+    """The bundle's handler without its access log; errors are still logged.
+
+    One line per file fetched buried a run's own lines (a load check of every game: about 120).
+    """
+
+    @override
+    def log_request(self, code: int | str = '-', size: int | str = '-') -> None:
+        """Log nothing for a request that was answered (``log_error`` still logs)."""
+        del code, size
+
+
 @contextlib.contextmanager
 def served(*, directory: Path) -> Generator[str]:
     """Serve a built bundle or site on a free localhost port while the block runs.
@@ -629,7 +646,7 @@ def served(*, directory: Path) -> Generator[str]:
         Its address (``http://127.0.0.1:PORT/``).
 
     """
-    server = bind_server(directory=directory, port=0)
+    server = bind_server(directory=directory, port=0, handler_class=QuietBundleRequestHandler)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f'http://127.0.0.1:{server.server_address[1]}/'
     report(f'Serving {directory} at {url}')
@@ -723,8 +740,8 @@ class ChromeRun(BaseModel):
     trace_path: Path | None
     # Whether the page's console lines are printed as they come
     echo_console: bool
-    # False starts Chrome without its sandbox (chrome_command), as in a Docker container
-    sandboxed: bool = True
+    # True starts Chrome as a Docker container needs it (chrome_command): no sandbox, no /dev/shm
+    in_container: bool = False
 
 
 def run_chrome(*, run: ChromeRun) -> dict[str, Any]:
@@ -750,7 +767,7 @@ def run_chrome(*, run: ChromeRun) -> dict[str, Any]:
                 chrome=run.chrome,
                 profile_directory=Path(profile),
                 headed=run.headed,
-                sandboxed=run.sandboxed,
+                in_container=run.in_container,
             ),
             environment=os.environ,
             output=discarded,
@@ -766,6 +783,41 @@ def run_chrome(*, run: ChromeRun) -> dict[str, Any]:
             stop_command(process=chrome_process)
 
 
+async def devtools_port_when_listening(*, chrome_errors: IO[str]) -> int:
+    """Wait for Chrome to say where its DevTools listen (``read_devtools_port``), cancellably.
+
+    The read blocks on Chrome's standard error, so it runs in a daemon thread of its own, not
+    asyncio's default executor: when the caller's bound ends the wait, ``asyncio.run`` would
+    otherwise wait up to ``THREAD_JOIN_TIMEOUT`` (300 s) for that read before Chrome could be
+    stopped. The thread ends once Chrome is stopped (its pipe closes).
+
+    Returns:
+        The port.
+
+    """
+    loop = asyncio.get_running_loop()
+    answer: asyncio.Future[int] = loop.create_future()
+
+    def answer_port(port: int) -> None:
+        if not answer.done():  # done: the wait was given up (the bound ended)
+            answer.set_result(port)
+
+    def answer_error(error: BaseException) -> None:
+        if not answer.done():
+            answer.set_exception(error)
+
+    def read() -> None:
+        try:
+            settle = functools.partial(answer_port, read_devtools_port(chrome_errors=chrome_errors))
+        except (RuntimeError, OSError, ValueError) as error:  # the waiting coroutine raises it
+            settle = functools.partial(answer_error, error)
+        with contextlib.suppress(RuntimeError):  # the loop closed: nobody waits any more
+            loop.call_soon_threadsafe(settle)
+
+    threading.Thread(target=read, daemon=True).start()
+    return await answer
+
+
 async def measure_with_chrome(*, chrome_errors: IO[str], run: ChromeRun) -> dict[str, Any]:
     """Wait for Chrome's DevTools, then measure the page, all within ``run.timeout_seconds``.
 
@@ -774,7 +826,7 @@ async def measure_with_chrome(*, chrome_errors: IO[str], run: ChromeRun) -> dict
 
     """
     async with asyncio.timeout(run.timeout_seconds):
-        devtools_port = await asyncio.to_thread(read_devtools_port, chrome_errors=chrome_errors)
+        devtools_port = await devtools_port_when_listening(chrome_errors=chrome_errors)
         return await measure_page(
             devtools_port=devtools_port,
             url=run.url,

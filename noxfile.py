@@ -919,9 +919,9 @@ def browser_load_check(session: nox.Session) -> None:
     ``python -m scripts.check_browser_games_load`` (its docstring is the contract) builds the
     games site as the docs deploy does (``python -m scripts.build_browser_bundle all``, into
     build/browser-load-check/site, never the published build/browser/site), loads each game the
-    site lists in its own headless Chrome, and fails on any page error, a font the game cannot
-    get, or no first frame within the timeout. It needs Chrome (or Chromium), the pygame-ce
-    WebAssembly wheel (built from the submodule as ``nox -s browser`` builds it, or
+    site lists in its own headless Chrome, and fails on any page error, a font loader screen the
+    game does not expect, or no first frame within the timeout. It needs Chrome (or Chromium),
+    the pygame-ce WebAssembly wheel (built from the submodule as ``nox -s browser`` builds it, or
     ``-- --wheel PATH``) and the network: the page loads PyScript and Pyodide from their CDNs, and
     offline each game fails naming what it could not fetch. CircleCI's deploy-docs runs it
     before ``docs-deploy``, so a game that no longer starts stops the deploy before anything is
@@ -931,6 +931,7 @@ def browser_load_check(session: nox.Session) -> None:
         nox -s browser-load-check                                # Every game
         nox -s browser-load-check -- --game mr-muncher           # One game
         nox -s browser-load-check -- --wheel PATH --echo-console # Another wheel; the console
+        nox -s browser-load-check -- --in-container              # Chrome in Docker (CircleCI)
     """
     _install_from_lockfile(session)
     session.run('python', '-m', 'scripts.check_browser_games_load', *session.posargs)

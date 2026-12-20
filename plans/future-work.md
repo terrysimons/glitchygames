@@ -1273,7 +1273,9 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
     work offline); the check answers only a one-page font download prompt (a game whose
     prompt pages, or that asks for a fetch-only face's consent, fails it until it pages or
     answers those too); each game loads in a fresh profile, so Pyodide is fetched seven times a
-    run (about a minute on a Mac; unmeasured on CircleCI).
+    run (about a minute on a Mac); a game's expected first-visit prompts are listed by hand in
+    `GAMES` (`first_visit_loader_screens`), not derived from the font catalog's bundled and
+    fetch-only faces.
   - itch.io packaging (a zip of the bundle), if wanted.
 - **Website follow-ups from the build's final review** (2026-10-28; minors, deferred):
   - Missing files answer with S3's 403 XML: add a CloudFront error response (403 → a 404 page).

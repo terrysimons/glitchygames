@@ -1,26 +1,38 @@
 r"""Check that every browser game loads in Chrome and reaches its first frame, with no page error.
 
 It builds the games site as the docs deploy does (``python -m scripts.build_browser_bundle all``,
-by default into build/browser-load-check/site, never the site that is published), adds the
-frame-phase probe to each game the site's stamp lists (scripts/measure_browser_frames.py's
-``add_frame_probe``, set to report after the first frame), serves the site on localhost, and
-loads each game in its own headless Chrome with a throwaway profile (a player's first visit),
-through the measurement's own loading path (``run_chrome``): the page loads, the game says it is
-ready, the start overlay is clicked, the font loader's download prompt (a game whose faces are
-not bundled: Brave Adventurer's Tiny5) is answered with Download, and the probe reports once the
-scene manager has run one whole frame (its logic, events, render and present).
+by default into build/browser-load-check/site, never the site that is published; ``--game``
+builds only the games named), adds the frame-phase probe to each game (scripts/
+measure_browser_frames.py's ``add_frame_probe``, set to report after the first frame), serves
+the site on localhost with no access log, and loads each game in its own headless Chrome with a
+throwaway profile (a player's first visit), through the measurement's own loading path
+(``run_chrome``): the page loads, the game says it is ready, the start overlay is clicked, the
+font loader's download prompt (a game whose faces are not bundled: Brave Adventurer's Tiny5) is
+answered with Download, and the probe reports once the scene manager has run one whole frame
+(its logic, events, render and present), listing the loader screens that came first.
 
-A game fails when the page reports an error (``measure_browser_frames.page_problem``: an uncaught
-exception, a Python log line at ERROR level such as the engine's report of a crashed game, a
-file it could not fetch), when the font loader shows any other screen (a font still missing), or
-when no frame comes within ``--timeout`` seconds.
+A game fails when:
+
+- the page reports an error (``measure_browser_frames.page_problem``: an uncaught exception, a
+  file it could not fetch, or a Python log line at ERROR level). That includes an error the
+  engine handled: the ones a first visit can reach (a font replaced, a background task failed)
+  are what a player would see go wrong, and no game logs one today (every game's first visit,
+  2026-12-19: no ERROR line);
+- the font loader's screens a first visit showed differ from the game's
+  ``first_visit_loader_screens`` (scripts/build_browser_bundle.py ``GAMES``), so a game that
+  starts prompting players, or stops, is a decision rather than a surprise; a screen the page
+  does not answer (a missing-fonts report, a consent prompt) fails at once;
+- no frame comes within ``--timeout`` seconds, Chrome's start included.
+
+Each game's line names the loader screens it answered. ``--in-container`` runs Chrome as a
+Docker container needs it (no sandbox, no /dev/shm): CircleCI's deploy-docs.
 
 The page loads PyScript and Pyodide from their CDNs (pyscript.net, cdn.jsdelivr.net), and a
 prompted font from its own, so the check needs the network: offline, or with a CDN down, each
 game fails at once, naming the address it could not fetch; it never passes without loading.
 
-It prints one line per game and exits 0 only when every game reached its first frame; 1 when
-any did not, when Chrome is missing, or when the site could not be built.
+It exits 0 only when every game reached its first frame as expected; 1 when any did not, when
+Chrome is missing, or when the site could not be built.
 
 Usage:
     uv run python -m scripts.check_browser_games_load
@@ -33,6 +45,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
@@ -76,6 +89,9 @@ class GameLoad(BaseModel):
     game: str
     # Why it failed, or None when it reached its first frame
     problem: str | None
+    # The font loader's screens the first visit showed and the page answered, in order (the
+    # probe's report; empty when none came, or when the page failed before its report)
+    loader_screens: tuple[str, ...] = ()
 
 
 def site_games(*, site_directory: Path) -> list[str]:
@@ -113,23 +129,64 @@ def first_frame_problem(*, report_data: dict[str, Any]) -> str | None:
     return None
 
 
-def load_problem(*, run: ChromeRun) -> str | None:
-    """Load one game's page in Chrome and return why it did not reach its first frame.
+def loader_screens_problem(*, game: str, loader_screens: Sequence[str]) -> str | None:
+    """Return why a first visit's font loader screens are not the game's expected ones.
+
+    The expected ones are ``GameSpecification.first_visit_loader_screens`` (scripts/
+    build_browser_bundle.py ``GAMES``): a game that starts prompting players, or stops, fails.
 
     Returns:
-        The reason (the page's error, a timeout, no frame), or None when it drew one.
+        The reason, or None when they match.
+
+    """
+    expected = build_browser_bundle.GAMES[game].first_visit_loader_screens
+    if tuple(loader_screens) == expected:
+        return None
+    return (
+        f'the font loader showed {", ".join(loader_screens) or "none"} on a first visit, where '
+        f"{game}'s first_visit_loader_screens (scripts/build_browser_bundle.py GAMES) expect "
+        f'{", ".join(expected) or "none"}'
+    )
+
+
+def load_game(*, game: str, run: ChromeRun) -> GameLoad:
+    """Load one game's page in Chrome: whether it reached its first frame, and what it asked.
+
+    Returns:
+        Its load: the reason it failed (the page's error, a timeout, no frame, an unexpected
+        font loader screen), or None, and the loader screens it answered.
 
     """
     try:
         report_data = run_chrome(run=run)
     except TimeoutError:
-        return (
+        problem = (
             f'no first frame within {run.timeout_seconds:g} s and no error from the page '
             "(--echo-console shows the page's console)"
         )
+        return GameLoad(game=game, problem=problem)
     except RuntimeError as error:
-        return str(error)
-    return first_frame_problem(report_data=report_data)
+        return GameLoad(game=game, problem=str(error))
+    reported_screens: list[object] = report_data.get('loader_screens') or []
+    loader_screens = tuple(str(screen) for screen in reported_screens)
+    problem = first_frame_problem(report_data=report_data) or loader_screens_problem(
+        game=game, loader_screens=loader_screens
+    )
+    return GameLoad(game=game, problem=problem, loader_screens=loader_screens)
+
+
+def outcome_text(*, load: GameLoad) -> str:
+    """Return a game's result as its line says it: drawn (and what it answered), or why not.
+
+    Returns:
+        The text.
+
+    """
+    if load.problem is not None:
+        return load.problem
+    if not load.loader_screens:
+        return 'first frame drawn'
+    return f"first frame drawn (answered the font loader's {', '.join(load.loader_screens)})"
 
 
 def check_site(
@@ -156,9 +213,11 @@ def check_site(
         for game in games:
             page = f'{url}{game}/'
             report(f'{game}: loading {page}')
-            problem = load_problem(run=run_template.model_copy(update={'url': page}))
-            report(f'{game}: ' + ('first frame drawn' if problem is None else 'FAILED'))
-            loads.append(GameLoad(game=game, problem=problem))
+            load = load_game(game=game, run=run_template.model_copy(update={'url': page}))
+            report(
+                f'{game}: ' + ('FAILED' if load.problem is not None else outcome_text(load=load))
+            )
+            loads.append(load)
     return loads
 
 
@@ -169,16 +228,51 @@ def summary_lines(*, loads: Sequence[GameLoad]) -> list[str]:
         The lines.
 
     """
-    lines = [
-        f'  {load.game}: ' + ('first frame drawn' if load.problem is None else load.problem)
-        for load in loads
-    ]
+    lines = [f'  {load.game}: {outcome_text(load=load)}' for load in loads]
     failed = sum(1 for load in loads if load.problem is not None)
     lines.append(
         f'{len(loads) - failed} of {len(loads)} browser games reached their first frame'
         + (f'; {failed} failed' if failed else '')
     )
     return lines
+
+
+def build_checked_site(
+    *, output_directory: Path, games: Sequence[str] | None, wheel: Path | None
+) -> list[str] | None:
+    """Build the site to check with the bundle builder, and return the games it holds.
+
+    Without ``games`` the whole site (``python -m scripts.build_browser_bundle all``: every game,
+    the index and the stamp, as the docs deploy builds it), whose games are the stamp's. With
+    ``games``, only those, each into its own directory of a site emptied first: a per-game check
+    costs one game's build.
+
+    Returns:
+        The games to load, in ``GAMES`` order; None when the builder failed.
+
+    """
+    wheel_arguments = [] if wheel is None else ['--wheel', str(wheel)]
+    if games is None:
+        if build_browser_bundle.main([
+            ALL_GAMES,
+            '--output',
+            str(output_directory),
+            *wheel_arguments,
+        ]):
+            return None
+        return site_games(site_directory=output_directory)
+    if output_directory.exists():
+        shutil.rmtree(output_directory)
+    chosen = [game for game in build_browser_bundle.GAMES if game in games]
+    for game in chosen:
+        if build_browser_bundle.main([
+            game,
+            '--output',
+            str(output_directory / game),
+            *wheel_arguments,
+        ]):
+            return None
+    return chosen
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -197,7 +291,7 @@ def main(argv: list[str] | None = None) -> int:
         action='append',
         choices=sorted(build_browser_bundle.GAMES),
         default=None,
-        help="check only this game (repeatable; default: every game the site's stamp lists)",
+        help='build and check only this game (repeatable; default: the whole site, every game)',
     )
     parser.add_argument(
         '--output',
@@ -208,9 +302,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--wheel', type=Path, default=None, help='use this pygame-ce wheel')
     parser.add_argument('--chrome', default=None, help='the Chrome or Chromium binary')
     parser.add_argument(
-        '--no-sandbox',
+        '--in-container',
         action='store_true',
-        help="start Chrome without its sandbox (in a Docker container: CircleCI's deploy-docs)",
+        help=(
+            "Chrome runs in a Docker container (CircleCI's deploy-docs): without its sandbox, "
+            'and without /dev/shm'
+        ),
     )
     parser.add_argument(
         '--timeout',
@@ -224,18 +321,15 @@ def main(argv: list[str] | None = None) -> int:
     if chrome is None:
         report('No Chrome or Chromium found: pass --chrome')
         return 1
-    build_arguments = [ALL_GAMES, '--output', str(arguments.output)]
-    if arguments.wheel is not None:
-        build_arguments += ['--wheel', str(arguments.wheel)]
-    if build_browser_bundle.main(build_arguments) != 0:
+    games = build_checked_site(
+        output_directory=arguments.output, games=arguments.game, wheel=arguments.wheel
+    )
+    if games is None:
         report('The games site could not be built: no game was loaded')
         return 1
-    listed = site_games(site_directory=arguments.output)
     loads = check_site(
         site_directory=arguments.output,
-        games=listed
-        if arguments.game is None
-        else [game for game in listed if game in arguments.game],
+        games=games,
         run_template=ChromeRun(
             chrome=chrome,
             url='',
@@ -243,7 +337,7 @@ def main(argv: list[str] | None = None) -> int:
             timeout_seconds=arguments.timeout,
             trace_path=None,
             echo_console=arguments.echo_console,
-            sandboxed=not arguments.no_sandbox,
+            in_container=arguments.in_container,
         ),
     )
     for line in summary_lines(loads=loads):

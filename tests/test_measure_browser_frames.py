@@ -11,6 +11,7 @@ import asyncio
 import io
 import json
 import sys
+import threading
 from typing import TYPE_CHECKING, Any
 
 import httpx2
@@ -148,6 +149,63 @@ class TestFrameProbeInABuiltBundle:
         assert '"./frame_phase_probe.py"' in (tmp_path / 'pyscript.toml').read_text(
             encoding='utf-8'
         )
+
+
+def test_served_logs_no_request_but_keeps_errors(tmp_path: Path, capsys):
+    """The access log stays out of the output (a load check's 119 GETs); errors stay."""
+    (tmp_path / 'page.txt').write_text('the page', encoding='utf-8')
+
+    with served(directory=tmp_path) as url, httpx2.Client() as client:
+        client.get(f'{url}page.txt')
+        client.get(f'{url}missing.txt')
+
+    errors = capsys.readouterr().err
+    assert 'GET /page.txt' not in errors
+    assert '404' in errors
+
+
+class SilentChromeErrors(io.StringIO):
+    """A Chrome standard error that says nothing until released, then ends (a hung Chrome)."""
+
+    def __init__(self) -> None:
+        """Start held."""
+        super().__init__()
+        self.released = threading.Event()
+
+    def __next__(self) -> str:
+        """Wait for the release, then end, as the pipe of a Chrome stopped by then does.
+
+        Raises:
+            StopIteration: Once released.
+
+        """
+        self.released.wait()
+        raise StopIteration
+
+
+def test_a_chrome_that_never_says_where_devtools_listen_ends_at_the_bound(mocker):
+    """The wait for Chrome's DevTools line holds the run's bound, with no thread left to join.
+
+    Before, the read ran in asyncio's default executor: at the bound, asyncio.run waited up to
+    THREAD_JOIN_TIMEOUT (300 s) for the blocked read, warning, before Chrome could be stopped.
+    """
+    mocker.patch.object(asyncio.constants, 'THREAD_JOIN_TIMEOUT', 0.01)
+    chrome_errors = SilentChromeErrors()
+    run = measure_browser_frames.ChromeRun(
+        chrome='chrome',
+        url='',
+        headed=False,
+        timeout_seconds=0.0,
+        trace_path=None,
+        echo_console=False,
+    )
+    try:
+        with pytest.raises(TimeoutError):
+            asyncio.run(
+                measure_browser_frames.measure_with_chrome(chrome_errors=chrome_errors, run=run)
+            )
+    finally:
+        chrome_errors.released.set()
 
 
 def test_served_serves_the_directory_until_the_block_ends(tmp_path: Path):
@@ -402,15 +460,21 @@ class TestChrome:
         assert f'--user-data-dir={tmp_path}' in headed
         assert '--remote-debugging-port=0' in headed
 
-    def test_unsandboxed_only_when_asked(self, tmp_path: Path):
-        """A Docker container's Chrome runs without its sandbox; every other run keeps it."""
+    def test_a_container_run_drops_the_sandbox_and_dev_shm_only_when_asked(self, tmp_path: Path):
+        """In a Docker container Chrome runs unsandboxed and off /dev/shm; elsewhere it keeps both.
+
+        The sandbox needs user namespaces a non-root container lacks; Docker's /dev/shm is 64 MB
+        by default, which a WebAssembly tab can fill.
+        """
         default = chrome_command(chrome='chrome', profile_directory=tmp_path, headed=False)
-        unsandboxed = chrome_command(
-            chrome='chrome', profile_directory=tmp_path, headed=False, sandboxed=False
+        in_container = chrome_command(
+            chrome='chrome', profile_directory=tmp_path, headed=False, in_container=True
         )
 
         assert '--no-sandbox' not in default
-        assert '--no-sandbox' in unsandboxed
+        assert '--disable-dev-shm-usage' not in default
+        assert '--no-sandbox' in in_container
+        assert '--disable-dev-shm-usage' in in_container
 
     def test_find_chrome_takes_the_first_existing_path(self, tmp_path: Path):
         chrome = tmp_path / 'chrome'
@@ -464,8 +528,29 @@ def test_summary_lines_name_every_sprite_and_hitch():
     text = '\n'.join(summary_lines(report_data=report_data))
 
     assert 'sprite Slot P1: dirty=2' in text
+    assert 'Font loader screens answered: none' in text
     assert 'Hitches (interval > 1.5x median): 1' in text
     assert 'game_time=1.500 interval=25.000' in text
+
+
+def test_summary_lines_name_the_font_loader_screens_answered():
+    """A first visit's download prompt, answered before the first frame, is in the summary."""
+    report_data = {
+        'environment': {},
+        'loader_screens': ['download_answer'],
+        'summary': {
+            'frames': 1,
+            'frame_seconds': {'median': 0.0, 'p95': 0.0, 'p99': 0.0, 'max': 0.0},
+            'interval_seconds': {'median': 0.0, 'p95': 0.0, 'p99': 0.0, 'max': 0.0},
+            'phase_seconds': {},
+            'gc_pause_seconds': {'median': 0.0, 'p95': 0.0, 'p99': 0.0, 'max': 0.0},
+            'rects': {'count': {'median': 0}, 'area': {'median': 0}},
+            'sprites_blitted': {'median': 0},
+            'hitches': [],
+        },
+    }
+
+    assert 'Font loader screens answered: download_answer' in summary_lines(report_data=report_data)
 
 
 # The measurement with a stand-in Chrome that never says where its DevTools are

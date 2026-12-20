@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any
 
 import pygame
@@ -148,6 +149,24 @@ class TestLoaderScreenAnnouncements:
         assert emitted == [frame_phase_probe.LOADER_SCREEN_MARKER + 'download_answer']
         assert answers == ['download'] * 3
         assert screens.calls == 3
+
+    def test_the_report_lists_the_screens_announced_in_order(self, mocker):
+        """The report says which waiting screens came before the first frame (none: [])."""
+        emitted: list[str] = []
+        for name in ('download_answer',):
+            mocker.patch.object(StandInScreens, name, getattr(StandInScreens, name))
+        probe = frame_phase_probe.FrameProbe(
+            measure_seconds=0.0, warmup_seconds=0.0, scene_name=None, emit=emitted.append
+        )
+        probe.announce_first_call(owner=StandInScreens, name='download_answer')
+        StandInScreens().download_answer(events=[])
+
+        probe.report()
+
+        report_line = emitted[-1]
+        assert report_line.startswith(frame_phase_probe.REPORT_MARKER)
+        report = json.loads(report_line[len(frame_phase_probe.REPORT_MARKER) :])
+        assert report['loader_screens'] == ['download_answer']
 
     def test_installing_announces_every_waiting_screen_of_the_loading_screen(self, mocker):
         """Installing wraps each of LoadingScreen's LOADER_SCREENS (restored after the test)."""

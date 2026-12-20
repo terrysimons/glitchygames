@@ -1055,15 +1055,17 @@ jobs:
   # replays (CI machines vary; their timings would be noise in the run ledger). It starts as soon
   # as the macOS job passes (the fastest), alongside the Linux and Windows jobs, but runs on
   # Linux: on a Mac it took one the pull requests' macOS jobs waited for (the owner, 2026-11-20:
-  # "cross-job contention for the mac"). Its image is the -browsers variant (Google Chrome and
-  # Firefox on top of the same image, amd64 only, as this resource class is), for the browser
-  # games' load check before the deploy
+  # "cross-job contention for the mac"). Its image is the -browsers variant, for the browser
+  # games' load check before the deploy (the owner's yes, 2026-12-19): CircleCI builds it on the
+  # -node variant (Node.js) and adds Google Chrome, Firefox, Java and a Selenium jar; it is
+  # published for amd64 only, so it needs an amd64 resource class (tests/test_ci_config.py)
   deploy-docs:
     docker:
       - image: cimg/python:<< pipeline.parameters.PYTHON_VERSION >>-browsers
     # large (4 vCPUs, 8 GB): the strict docs build was killed for memory at medium's 4 GB; at 8 GB
     # the whole deploy build (wheel, seven games, docs) peaked at 5793 MiB, page cache included
-    # (cimg/python:3.15.2, arm64, 2026-11-20)
+    # (cimg/python:3.15.2, 2026-11-20). large is a Docker amd64 class (CircleCI job 8888,
+    # 2026-12-19: "Architecture: amd64"), as the -browsers image requires: never an arm.* class
     resource_class: large
 
     environment:
@@ -1118,9 +1120,9 @@ jobs:
       # (scripts/check_browser_games_load.py), before anything is published: a game that no
       # longer starts fails here. It builds the pygame-ce wheel when the cache missed (so the
       # deploy below reuses it; UV_VENV_CLEAR as there) and its own copy of the games site
-      # (build/browser-load-check, never the published one). Chrome runs without its sandbox,
-      # which needs user namespaces this container lacks. A CDN it cannot reach fails it, naming
-      # the address
+      # (build/browser-load-check, never the published one). --in-container runs Chrome without
+      # its sandbox (it needs user namespaces this container, run as a non-root user, lacks)
+      # and off /dev/shm (Docker's is 64 MB). A CDN it cannot reach fails it, naming the address
       - run:
           name: "Check every browser game loads (nox -s browser-load-check)"
           no_output_timeout: 60m
@@ -1129,7 +1131,7 @@ jobs:
           command: |
             set -euo pipefail
             export PATH="$HOME/.local/bin:$PATH"
-            nox -s browser-load-check -- --no-sandbox
+            nox -s browser-load-check -- --in-container
       - run:
           name: "Deploy the docs (nox -s docs-deploy -- --no-measure)"
           no_output_timeout: 60m

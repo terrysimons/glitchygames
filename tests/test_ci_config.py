@@ -1008,7 +1008,8 @@ def test_the_docs_deploy_runs_on_linux_and_leaves_the_macs_to_the_tests():
     The owner, 2026-11-20: the deploy took a Mac that pull requests' macOS jobs waited for
     ("cross-job contention for the mac"). It only builds the docs and the browser games, which
     need no Mac. Its image is the same one's -browsers variant, which adds Chrome for the browser
-    games' load check (2026-12-19).
+    games' load check: the owner approved the image and this changed expectation (it was the
+    plain cimg/python image) on 2026-12-19.
     """
     linux_image = (
         '    docker:\n      - image: cimg/python:<< pipeline.parameters.PYTHON_VERSION >>\n'
@@ -1024,6 +1025,27 @@ def test_the_docs_deploy_runs_on_linux_and_leaves_the_macs_to_the_tests():
     assert circleci_job_definition(name='deploy-site').startswith(linux_image)
 
 
+def test_every_browsers_image_runs_on_an_amd64_resource_class():
+    """CircleCI's cimg -browsers images are published for amd64 only (2026-12-19, Docker Hub).
+
+    A job on one (deploy-docs) on an arm resource class would fail at the image pull, so every
+    such job names a resource class that is not an arm one (CircleCI's Docker classes are amd64
+    unless named arm.*).
+    """
+    configuration = yaml.safe_load(CIRCLECI_CONFIG_PATH.read_text(encoding='utf-8'))
+    browsers_jobs = {
+        name: job
+        for name, job in configuration['jobs'].items()
+        if any(str(image.get('image', '')).endswith('-browsers') for image in job.get('docker', []))
+    }
+
+    assert set(browsers_jobs) == {'deploy-docs'}
+    for name, job in browsers_jobs.items():
+        resource_class = str(job.get('resource_class', ''))
+        assert resource_class, name
+        assert not resource_class.startswith('arm.'), name
+
+
 def test_the_docs_deploy_checks_every_browser_game_loads_before_publishing():
     """The browser games load check runs in deploy-docs, after the move to main, before the deploy.
 
@@ -1031,7 +1053,7 @@ def test_the_docs_deploy_checks_every_browser_game_loads_before_publishing():
     publishes anything (scripts/check_browser_games_load.py). The check builds the pygame-ce
     wheel when its cache missed, so its step lets uv replace a stale venv as the deploy's does
     (``test_every_step_that_builds_the_browser_wheel_lets_uv_replace_a_stale_venv``), and runs
-    Chrome without its sandbox, which needs user namespaces the Docker container lacks.
+    Chrome as a Docker container needs it (``--in-container``: no sandbox, no /dev/shm).
     """
     configuration = yaml.safe_load(CIRCLECI_CONFIG_PATH.read_text(encoding='utf-8'))
     steps = configuration['jobs']['deploy-docs']['steps']
@@ -1055,7 +1077,7 @@ def test_the_docs_deploy_checks_every_browser_game_loads_before_publishing():
     assert len(checks) == 1
     assert move < submodule < checks[0] < deploy
     check = steps[checks[0]]['run']
-    assert 'nox -s browser-load-check -- --no-sandbox' in check['command']
+    assert 'nox -s browser-load-check -- --in-container' in check['command']
     assert check.get('environment', {}).get('UV_VENV_CLEAR') == '1'
 
 

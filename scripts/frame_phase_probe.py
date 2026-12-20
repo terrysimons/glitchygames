@@ -147,8 +147,9 @@ class FrameProbe:
         # Every outer tick the pacer saw while measuring (the browser's animation frames):
         # its timestamp, the accumulator and tick count before and after, and whether a frame ran
         self.ticks: list[dict[str, Any]] = []
-        # The loader screens already announced (each is announced on its first frame only)
-        self.announced_screens: set[str] = set()
+        # The loader screens announced, in order (each on its first frame only): the report
+        # lists them, so a first visit's prompts are on record
+        self.loader_screens: list[str] = []
 
     # The wrappers ----------------------------------------------------------------------------
 
@@ -217,8 +218,8 @@ class FrameProbe:
 
         @functools.wraps(original)
         def announced(*arguments: object, **keywords: object) -> object:
-            if name not in probe.announced_screens:
-                probe.announced_screens.add(name)
+            if name not in probe.loader_screens:
+                probe.loader_screens.append(name)
                 probe.emit(LOADER_SCREEN_MARKER + name)
             return original(*arguments, **keywords)
 
@@ -345,12 +346,13 @@ class FrameProbe:
         return frame['start'] - self._scene_first_seen >= self.warmup_seconds
 
     def report(self) -> None:
-        """Emit the report line once: the environment, the surface audit, a summary, the rows."""
+        """Emit the report line once: the environment, the loader screens, a summary, the rows."""
         if self.reported:
             return
         self.reported = True
         report = {
             'environment': environment(),
+            'loader_screens': self.loader_screens,
             'surface_audit': self.surface_audit,
             'summary': summarize(rows=self.rows),
             'pacing': summarize_ticks(ticks=self.ticks),

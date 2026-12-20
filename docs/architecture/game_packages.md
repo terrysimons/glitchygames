@@ -302,10 +302,18 @@ uv run nox -s browser-load-check -- --game <console-script>   # loads in headles
 ```
 
 The bundle built without serving must list `<package>.zip` in its `pyscript.toml`. The load
-check (`scripts/check_browser_games_load.py`) builds the games site, loads the game in headless
-Chrome and fails unless it reaches its first frame with no page error; it needs Chrome and the
-network (the page loads PyScript and Pyodide from their CDNs). CircleCI's deploy-docs runs it
-over every game before publishing.
+check (`scripts/check_browser_games_load.py`) builds the game's bundle, loads it in headless
+Chrome as a player's first visit and fails unless it reaches its first frame with no page error;
+it needs Chrome and the network (the page loads PyScript and Pyodide from their CDNs).
+CircleCI's deploy-docs runs it over every game before publishing. Two things a new game must
+get right for it:
+
+- A face the bundle does not hold is downloaded on a first visit, after the font loader's
+  prompt: name that prompt in the game's `first_visit_loader_screens`
+  (`scripts/build_browser_bundle.py` `GAMES`, as Brave Adventurer's `('download_answer',)`), or
+  the check fails it.
+- Any log line at ERROR level fails the check, even for an error the game handled: log a
+  recovered problem at WARNING.
 
 ### 7. Commit
 
