@@ -26,8 +26,23 @@ if TYPE_CHECKING:
     import constructs
     from aws_cdk import aws_route53 as route53
 
-NONCURRENT_VERSION_DAYS = 30
-"""How long an overwritten or deleted file's old version is kept, for rolling back a deploy."""
+NONCURRENT_VERSION_DAYS = 7
+"""How long an overwritten or deleted file's old version is kept, for rolling back a deploy.
+
+Seven days (the owner, 2026-12-19), down from 30 when the browser games joined the site:
+versions count toward the Free plan's 5 GB of S3, and a merge changes about 15 MB of engine
+archives (the publisher skips unchanged files), at up to 10 merges a day: 30 days of that is
+about 4.5 GB, a week about 1 GB. A bad deploy is rolled back within days or published over by
+the next merge.
+"""
+
+NOT_FOUND_PAGE = '/404.html'
+"""The site's "not found" page (``src/website/404.html``)."""
+ERROR_PAGE_CACHE_SECONDS = 60
+"""How long CloudFront keeps an error answer: as briefly as a page, so a fixed link shows soon."""
+# S3 answers a missing key with 403, as CloudFront's Origin Access Control may read objects but
+# not list the bucket; 404 only if it ever may. Both show the not-found page, as a 404
+MISSING_FILE_STATUSES = (403, 404)
 
 
 class SiteStack(aws_cdk.Stack):
@@ -65,7 +80,10 @@ class SiteStack(aws_cdk.Stack):
             versioned=True,
             lifecycle_rules=[
                 s3.LifecycleRule(
-                    noncurrent_version_expiration=aws_cdk.Duration.days(NONCURRENT_VERSION_DAYS)
+                    noncurrent_version_expiration=aws_cdk.Duration.days(NONCURRENT_VERSION_DAYS),
+                    # A deleted file leaves a delete marker; once its old versions have expired
+                    # the marker is all that is left, and this removes it
+                    expired_object_delete_marker=True,
                 )
             ],
             removal_policy=aws_cdk.RemovalPolicy.RETAIN,
@@ -87,6 +105,15 @@ class SiteStack(aws_cdk.Stack):
             domain_names=list(SITE_HOSTS),
             certificate=certificate_for(self, zone=zone, host_names=SITE_HOSTS),
             default_root_object='index.html',
+            error_responses=[
+                cloudfront.ErrorResponse(
+                    http_status=status,
+                    response_http_status=404,
+                    response_page_path=NOT_FOUND_PAGE,
+                    ttl=aws_cdk.Duration.seconds(ERROR_PAGE_CACHE_SECONDS),
+                )
+                for status in MISSING_FILE_STATUSES
+            ],
             http_version=cloudfront.HttpVersion.HTTP2_AND_3,
             web_acl_id=web_acl_for(self, name='glitchy-games-site').attr_arn,
             comment='play.glitchy.games (glitchy.games and www redirect here)',

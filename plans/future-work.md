@@ -1265,33 +1265,37 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
     it in headless Chrome, waits for the game to say it is ready and collects frames, run by
     hand per game; no CI job or test runs every build through it.
   - itch.io packaging (a zip of the bundle), if wanted.
-- **Website follow-ups from the build's final review** (2026-10-28; minors, deferred):
-  - Missing files answer with S3's 403 XML: add a CloudFront error response (403 → a 404 page).
-  - `glitchy_site.publish`: upload non-HTML files before HTML (a page could land before its
-    assets mid-deploy); raise on `delete_objects` `Errors` (now ignored); skip unchanged files
-    (compare MD5 with the ETag) and expire delete markers, before the Arcade's ~30 MB bundle is
-    published on every merge (noncurrent versions count toward the plan's 5 GB S3 credit);
-    allow `.well-known/` (dot-directories are skipped and deleted).
+- **Website follow-ups from the build's final review** (2026-10-28; minors, deferred). Done with
+  the games on the website (2026-12-19; `infra/README.md`, Publishing): the 404 page for missing
+  files, and the publisher's fixes (pages after other files, `delete_objects` errors raised,
+  unchanged files skipped, delete markers expired, `.well-known/` published, a clear message for
+  a missing `CIRCLE_OIDC_TOKEN_V2`). Left:
   - The redirect regroups repeated query keys and drops `=` on empty values (harmless today).
   - Weak cross-stack references: after replacing the site's bucket or distribution, deploy
     `GlitchyGamesSiteDeployRole` with `--force` or its role keeps the old ARNs.
   - CircleCI: give `test-website-aws-infrastructure`/`deploy-site` a uv cache key with
-    `infra/uv.lock`; a missing `CIRCLE_OIDC_TOKEN_V2` should fail with a clear message, not
-    "unbound variable".
+    `infra/uv.lock`.
   - The `glitchygames.ai` redirect distribution sends no HSTS (found at go-live, 2026-11-20:
     the `glitchy.games` hosts' 301s carry `strict-transport-security`, the `.ai` ones don't), so
     a browser's first `http://glitchygames.ai` request isn't upgraded by the browser itself.
     Give `GlitchyGamesAiRedirect`'s behavior the same security headers policy as the site's.
+- **The docs' "Play in the Browser" link** (`zensical.yml`, `mkdocs.yml`) still points to
+  GitHub Pages `play/`; the spec (Publishing) says to point it at `play.glitchy.games` once live
+  (the games are at `/games/` since 2026-12-19). Whether `play/` keeps publishing is the spec's
+  later cleanup.
 - **Protect the CircleCI OIDC provider from deletion** (final review of performance data in S3,
   sub-plan 1, 2026-12-13). The provider lives in `GlitchyGamesSiteDeployRole` and the deploy
   role and both performance roles trust it, the performance stack through a cross-stack output.
   Replacing or deleting that stack (or the provider) would cut all three off; give the provider
   a retain policy, or move it to a stack of its own, and say which in `infra/README.md`.
-- **One CircleCI job publishes the docs and the site** (the owner, 2026-11-20). Today
-  `deploy-docs` and `deploy-site` are two jobs that run side by side, each under its own
-  serial-group lock (`ci/deploys-in-parallel`). The owner wants them as one job, with the two
-  publishes still running in parallel inside it: for example two background steps, or the docs
-  build and the S3 upload started together. Keep what the two jobs guarantee today:
+- **One CircleCI job publishes the docs and the site** (the owner, 2026-11-20). `deploy-docs`
+  and `deploy-site` are two jobs, each under its own serial-group lock (`ci/deploys-in-parallel`);
+  since the games joined the site (2026-12-19) `deploy-site` waits for `deploy-docs`, whose
+  games it publishes (handed over in the workspace), so they no longer run side by side. The
+  owner wants them as one job, with the two publishes in parallel inside it as far as they can
+  be: the games build (inside the docs build's post-build hook today) must come before the site
+  upload, so only the rest of the docs build and the upload can overlap. Keep what the two jobs
+  guarantee today:
   - the docs deploy waits for no test job;
   - the site publish waits for `test-website-aws-infrastructure`;
   - two back-to-back merges cannot race gh-pages;
@@ -1299,12 +1303,23 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
 - **The site deploy stops when main is already live** (2026-11-20, the follow-up to
   `ci/deploys-in-parallel`). `deploy-site` now moves to main's tip before publishing, but it
   publishes again even when that commit is already live, unlike the docs deploy, which reads
-  gh-pages and stops. Proposed:
-  - `glitchy_site.publish` writes the commit into a small marker object in the bucket, for
-    example `site_build.json`, like the docs' `play/site_build.json`;
+  gh-pages and stops. Since 2026-12-19 it stops when main moved past the games it was handed
+  and when `deploy-docs` built none, and the published games carry their stamp at
+  `play.glitchy.games/games/site_build.json` (the commit they were built from). When
+  `deploy-docs` built none, `deploy-site` already reads that stamp over HTTPS and fails unless it
+  names the commit (the owner, 2026-12-19). Proposed, for a deploy that did build the games:
+  - the marker: the games' stamp serves, as long as every publish carries the games (a
+    `--without-games` publish removes it); or `glitchy_site.publish` writes its own;
   - the job's first step reads it back, over plain HTTP from play.glitchy.games so no IAM
     change is needed, and halts when it matches;
   - if IAM must change after all, that stack deploy is the owner's.
+- **The infra tests patch with `mocker`** (the owner, 2026-12-19, queued). `infra/` gained
+  pytest-mock in its dev group with the games-on-the-website branch, whose new tests
+  (`infra/tests/test_glitchy_site_games_site.py`) use `mocker`. The older ones still use
+  `monkeypatch`: `infra/tests/test_glitchy_site_publish.py` and
+  `infra/tests/test_glitchy_site_stacks.py`. Convert them to `mocker.patch` / `mocker.patch.object`
+  (autospecced where the patched name is a function, so a call its real signature refuses
+  fails), and keep each test's subject unchanged.
 - **Email at the domains** (the owner, 2026-10-28: "a later task"; needs a plan). The Route 53
   move drops Namecheap's email forwarding (unused today); a provider (e.g. Amazon SES) would
   add MX, SPF, DKIM and DMARC records to the zones.
