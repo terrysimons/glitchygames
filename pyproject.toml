@@ -134,6 +134,11 @@ dev = [
   # by the engine (plans/2026-12-12-performance-data-in-s3-3-store.md)
   "boto3>=1.44.23",
   "botocore>=1.44.23",
+  # Type information only: the type checkers read micropip's own types (it ships py.typed;
+  # MPL-2.0, no dependencies) for browser/'s micropip imports. Never imported by the engine or
+  # shipped in a wheel: in the browser Pyodide provides the real one. pyodide-py is not used:
+  # its JsProxy has no dynamic attributes, so typings/pyodide/ffi.pyi stays (see its header)
+  "micropip>=0.12.0",
 ]
 api = []
 # Building a new game project from a template (glitchygames.templates, scripts/create.py):
@@ -541,12 +546,25 @@ include = [
   # under ruff and both type checkers, 2026-12-08)
   "browser/**/*.py",
   "noxfile.py",
+  # Listing only *.py globs replaces ruff's default include (*.py, *.pyi, *.ipynb, pyproject.toml),
+  # so each of these must be named or no gate sees it (the owner, 2026-12-19; RUF201 left 128
+  # findings here unseen). tests/test_ruff_scope.py fails when a tracked file is outside this list
+  "**/pyproject.toml",
+  "conftest.py",
+  "vulture_whitelist.py",
+  "typings/**/*.pyi",
+  "ansible/**/*.py",
+  "src/quicklook/**/*.py",
 ]
 # The browser builds' Python (Pyodide 314): see requires-python
 target-version = "py314"
 # A workspace member's tests directory is not a package (pytest imports its files by name; a
 # package named tests would shadow the engine's tests/), so it is a namespace on purpose
 namespace-packages = [
+  # Not packages: standalone scripts and plugins. Ansible loads its plugins by path and copies each
+  # role file to the machines (the Pis) to run on its own, with no package around it; an
+  # __init__.py would change how Ansible finds them
+  "ansible",
   # Not a package: the bundle copies each file to the page's top level, imported by its own name
   "browser",
   "infra/tests",
@@ -570,15 +588,15 @@ task-tags = ["HACK", "TODO", "FIXME", "XXX", "NOTE", "BUG", "OPTIMIZE", "WIP"]
 select = ["ALL"]
 ignore = [
   # --- Previously ignored ---
-  "COM812",  # Missing trailing comma (conflicts with ruff format, which places them itself)
-  "SLF001",  # Private member accessed (Needed for some annotations, like argparse._ArgumentGroup)
-  "ISC002",  # Use of implicit string concatenation (this conflicts with ruff format)
-  "CPY001",  # Missing copyright notice at top of file
-  "ISC001",  # Use of implicit string concatenation (this conflicts with ruff format)
-  "D203",    # Incorrect blank line before class (conflicts with D211)
-  "D213",    # Multi-line summary second line (conflicts with D212)
-  "PLC0415", # import-outside-top-level (intentional: circular imports, optional deps, platform-specific)
-  "PLR6301", # Method could be a function/staticmethod
+  "missing-trailing-comma",                    # Missing trailing comma (conflicts with ruff format, which places them itself)
+  "private-member-access",                     # Private member accessed (Needed for some annotations, like argparse._ArgumentGroup)
+  "multi-line-implicit-string-concatenation",  # Use of implicit string concatenation (this conflicts with ruff format)
+  "missing-copyright-notice",                  # Missing copyright notice at top of file
+  "single-line-implicit-string-concatenation", # Use of implicit string concatenation (this conflicts with ruff format)
+  "incorrect-blank-line-before-class",         # Incorrect blank line before class (conflicts with D211)
+  "multi-line-summary-second-line",            # Multi-line summary second line (conflicts with D212)
+  "import-outside-top-level",                  # import-outside-top-level (intentional: circular imports, optional deps, platform-specific)
+  "no-self-use",                               # Method could be a function/staticmethod
   # --- Added with ruff 0.17 ---
   # Preview rule (name only, no code). The suite uses autouse fixtures deliberately,
   # e.g. conftest's singleton reset and pygame mocks must apply to every test.
@@ -588,203 +606,203 @@ fixable = ["ALL"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/**/*.py" = [
-  "PLR2004",
+  "magic-value-comparison",
   "ANN",
-  "ARG001",
-  "ARG005",
-  "PLC2701",
-  "PLC2801", # Tests may call dunder methods directly to verify they work
-  "D102",    # Test method names are self-documenting
-  "DOC201",  # Test helper return docs unnecessary
-  "RET504",  # Explicit assignment before return aids test readability
-  "F841",
-  "B007",
-  "S101",
-  "PT018",   # Compound assertions are acceptable in tests
-  "RUF069",  # Exact float comparisons are intentional in property-based tests
-  "B905",    # zip() without strict= is fine in tests
-  "B002",    # False positive on double-negation test: -(-speed)
-  "ARG002",  # Pytest fixtures are activated by parameter presence, not by direct use
-  "S311",    # Tests build seeded random.Random instances for reproducible inputs
+  "unused-function-argument",
+  "unused-lambda-argument",
+  "import-private-name",
+  "unnecessary-dunder-call",                   # Tests may call dunder methods directly to verify they work
+  "undocumented-public-method",                # Test method names are self-documenting
+  "docstring-missing-returns",                 # Test helper return docs unnecessary
+  "unnecessary-assign",                        # Explicit assignment before return aids test readability
+  "unused-variable",
+  "unused-loop-control-variable",
+  "assert",
+  "pytest-composite-assertion",                # Compound assertions are acceptable in tests
+  "float-equality-comparison",                 # Exact float comparisons are intentional in property-based tests
+  "zip-without-explicit-strict",               # zip() without strict= is fine in tests
+  "unary-prefix-increment-decrement",          # False positive on double-negation test: -(-speed)
+  "unused-method-argument",                    # Pytest fixtures are activated by parameter presence, not by direct use
+  "suspicious-non-cryptographic-random-usage", # Tests build seeded random.Random instances for reproducible inputs
 ]
 # Workspace members' tests get the same relaxations as tests/ (one glob per layer)
 "src/games/*/tests/**/*.py" = [
-  "PLR2004",
+  "magic-value-comparison",
   "ANN",
-  "ARG001",
-  "ARG005",
-  "PLC2701",
-  "PLC2801", # Tests may call dunder methods directly to verify they work
-  "D102",    # Test method names are self-documenting
-  "DOC201",  # Test helper return docs unnecessary
-  "RET504",  # Explicit assignment before return aids test readability
-  "F841",
-  "B007",
-  "S101",
-  "PT018",   # Compound assertions are acceptable in tests
-  "RUF069",  # Exact float comparisons are intentional in property-based tests
-  "B905",    # zip() without strict= is fine in tests
-  "B002",    # False positive on double-negation test: -(-speed)
-  "ARG002",  # Pytest fixtures are activated by parameter presence, not by direct use
-  "S311",    # Tests build seeded random.Random instances for reproducible inputs
+  "unused-function-argument",
+  "unused-lambda-argument",
+  "import-private-name",
+  "unnecessary-dunder-call",                   # Tests may call dunder methods directly to verify they work
+  "undocumented-public-method",                # Test method names are self-documenting
+  "docstring-missing-returns",                 # Test helper return docs unnecessary
+  "unnecessary-assign",                        # Explicit assignment before return aids test readability
+  "unused-variable",
+  "unused-loop-control-variable",
+  "assert",
+  "pytest-composite-assertion",                # Compound assertions are acceptable in tests
+  "float-equality-comparison",                 # Exact float comparisons are intentional in property-based tests
+  "zip-without-explicit-strict",               # zip() without strict= is fine in tests
+  "unary-prefix-increment-decrement",          # False positive on double-negation test: -(-speed)
+  "unused-method-argument",                    # Pytest fixtures are activated by parameter presence, not by direct use
+  "suspicious-non-cryptographic-random-usage", # Tests build seeded random.Random instances for reproducible inputs
 ]
 "src/demos/*/tests/**/*.py" = [
-  "PLR2004",
+  "magic-value-comparison",
   "ANN",
-  "ARG001",
-  "ARG005",
-  "PLC2701",
-  "PLC2801", # Tests may call dunder methods directly to verify they work
-  "D102",    # Test method names are self-documenting
-  "DOC201",  # Test helper return docs unnecessary
-  "RET504",  # Explicit assignment before return aids test readability
-  "F841",
-  "B007",
-  "S101",
-  "PT018",   # Compound assertions are acceptable in tests
-  "RUF069",  # Exact float comparisons are intentional in property-based tests
-  "B905",    # zip() without strict= is fine in tests
-  "B002",    # False positive on double-negation test: -(-speed)
-  "ARG002",  # Pytest fixtures are activated by parameter presence, not by direct use
-  "S311",    # Tests build seeded random.Random instances for reproducible inputs
+  "unused-function-argument",
+  "unused-lambda-argument",
+  "import-private-name",
+  "unnecessary-dunder-call",                   # Tests may call dunder methods directly to verify they work
+  "undocumented-public-method",                # Test method names are self-documenting
+  "docstring-missing-returns",                 # Test helper return docs unnecessary
+  "unnecessary-assign",                        # Explicit assignment before return aids test readability
+  "unused-variable",
+  "unused-loop-control-variable",
+  "assert",
+  "pytest-composite-assertion",                # Compound assertions are acceptable in tests
+  "float-equality-comparison",                 # Exact float comparisons are intentional in property-based tests
+  "zip-without-explicit-strict",               # zip() without strict= is fine in tests
+  "unary-prefix-increment-decrement",          # False positive on double-negation test: -(-speed)
+  "unused-method-argument",                    # Pytest fixtures are activated by parameter presence, not by direct use
+  "suspicious-non-cryptographic-random-usage", # Tests build seeded random.Random instances for reproducible inputs
 ]
 "src/apps/*/tests/**/*.py" = [
-  "PLR2004",
+  "magic-value-comparison",
   "ANN",
-  "ARG001",
-  "ARG005",
-  "PLC2701",
-  "PLC2801", # Tests may call dunder methods directly to verify they work
-  "D102",    # Test method names are self-documenting
-  "DOC201",  # Test helper return docs unnecessary
-  "RET504",  # Explicit assignment before return aids test readability
-  "F841",
-  "B007",
-  "S101",
-  "PT018",   # Compound assertions are acceptable in tests
-  "RUF069",  # Exact float comparisons are intentional in property-based tests
-  "B905",    # zip() without strict= is fine in tests
-  "B002",    # False positive on double-negation test: -(-speed)
-  "ARG002",  # Pytest fixtures are activated by parameter presence, not by direct use
-  "S311",    # Tests build seeded random.Random instances for reproducible inputs
+  "unused-function-argument",
+  "unused-lambda-argument",
+  "import-private-name",
+  "unnecessary-dunder-call",                   # Tests may call dunder methods directly to verify they work
+  "undocumented-public-method",                # Test method names are self-documenting
+  "docstring-missing-returns",                 # Test helper return docs unnecessary
+  "unnecessary-assign",                        # Explicit assignment before return aids test readability
+  "unused-variable",
+  "unused-loop-control-variable",
+  "assert",
+  "pytest-composite-assertion",                # Compound assertions are acceptable in tests
+  "float-equality-comparison",                 # Exact float comparisons are intentional in property-based tests
+  "zip-without-explicit-strict",               # zip() without strict= is fine in tests
+  "unary-prefix-increment-decrement",          # False positive on double-negation test: -(-speed)
+  "unused-method-argument",                    # Pytest fixtures are activated by parameter presence, not by direct use
+  "suspicious-non-cryptographic-random-usage", # Tests build seeded random.Random instances for reproducible inputs
 ]
 # The website project's tests (infra/) too
 "infra/tests/**/*.py" = [
-  "PLR2004",
+  "magic-value-comparison",
   "ANN",
-  "ARG001",
-  "ARG005",
-  "PLC2701",
-  "PLC2801", # Tests may call dunder methods directly to verify they work
-  "D102",    # Test method names are self-documenting
-  "DOC201",  # Test helper return docs unnecessary
-  "RET504",  # Explicit assignment before return aids test readability
-  "F841",
-  "B007",
-  "S101",
-  "PT018",   # Compound assertions are acceptable in tests
-  "RUF069",  # Exact float comparisons are intentional in property-based tests
-  "B905",    # zip() without strict= is fine in tests
-  "B002",    # False positive on double-negation test: -(-speed)
-  "ARG002",  # Pytest fixtures are activated by parameter presence, not by direct use
-  "S311",    # Tests build seeded random.Random instances for reproducible inputs
+  "unused-function-argument",
+  "unused-lambda-argument",
+  "import-private-name",
+  "unnecessary-dunder-call",                   # Tests may call dunder methods directly to verify they work
+  "undocumented-public-method",                # Test method names are self-documenting
+  "docstring-missing-returns",                 # Test helper return docs unnecessary
+  "unnecessary-assign",                        # Explicit assignment before return aids test readability
+  "unused-variable",
+  "unused-loop-control-variable",
+  "assert",
+  "pytest-composite-assertion",                # Compound assertions are acceptable in tests
+  "float-equality-comparison",                 # Exact float comparisons are intentional in property-based tests
+  "zip-without-explicit-strict",               # zip() without strict= is fine in tests
+  "unary-prefix-increment-decrement",          # False positive on double-negation test: -(-speed)
+  "unused-method-argument",                    # Pytest fixtures are activated by parameter presence, not by direct use
+  "suspicious-non-cryptographic-random-usage", # Tests build seeded random.Random instances for reproducible inputs
 ]
 "src/glitchygames/events/base.py" = [
-  "ANN401", # HashableEvent.__getattr__ returns Any: custom and unknown events' fields (pygame's own Event.__getattr__ is Any); the per-type classes declare theirs
+  "any-type", # HashableEvent.__getattr__ returns Any: custom and unknown events' fields (pygame's own Event.__getattr__ is Any); the per-type classes declare theirs
 ]
 "src/glitchygames/randomness.py" = [
-  "S311", # The engine's seeded random streams are deliberately non-cryptographic (replayable)
+  "suspicious-non-cryptographic-random-usage", # The engine's seeded random streams are deliberately non-cryptographic (replayable)
 ]
 "src/glitchygames/api/**/*.py" = [
-  "RUF029", # FastAPI requires async def for route handlers even without await
+  "unused-async", # FastAPI requires async def for route handlers even without await
 ]
 "scripts/**/*.py" = [
-  "TC003", # Scripts use stdlib imports at runtime, not just for type checking
+  "typing-only-standard-library-import", # Scripts use stdlib imports at runtime, not just for type checking
 ]
 "src/glitchygames/effects/easing.py" = [
-  "DOC201",  # Easing functions are pure math; return type is obvious (float)
-  "PLR2004", # Mathematical constants (0.5 midpoint, Penner coefficients) are standard
-  "RUF069",  # Float equality (t == 0.0, t == 1.0) is intentional for Penner boundary conditions
+  "docstring-missing-returns", # Easing functions are pure math; return type is obvious (float)
+  "magic-value-comparison",    # Mathematical constants (0.5 midpoint, Penner coefficients) are standard
+  "float-equality-comparison", # Float equality (t == 0.0, t == 1.0) is intentional for Penner boundary conditions
 ]
 "src/glitchygames/effects/tween.py" = [
-  "PLR0913", # Tween.__init__ needs many parameters (target, property, start, end, duration, easing, etc.)
-  "PLR0917", # Same as above -- many positional args are the natural API
+  "too-many-arguments",            # Tween.__init__ needs many parameters (target, property, start, end, duration, easing, etc.)
+  "too-many-positional-arguments", # Same as above -- many positional args are the natural API
 ]
 "src/glitchygames/camera.py" = [
-  "PLR0913", # Camera2D and ParallaxLayer constructors need many configuration params
+  "too-many-arguments", # Camera2D and ParallaxLayer constructors need many configuration params
 ]
 "src/glitchygames/physics/body.py" = [
-  "PLR0913", # PhysicsBody preset factory methods need many configuration params
-  "PLR0917", # Same -- many positional args are the natural preset API
+  "too-many-arguments",            # PhysicsBody preset factory methods need many configuration params
+  "too-many-positional-arguments", # Same -- many positional args are the natural preset API
 ]
 "src/glitchygames/animation/expressions.py" = [
-  "DOC501",  # Expression parser raises ValueError by design; documenting every one is noise
-  "PLR2004", # Token count checks use literal numbers (standard parser code)
-  "S105",    # 'token' variable name triggers false positive for hardcoded password
-  "ERA001",  # Comment about Phase 2 grammar looks like commented-out code
-  "FBT001",  # LiteralExpr takes bool as positional (it's a value, not a flag)
+  "docstring-missing-exception",           # Expression parser raises ValueError by design; documenting every one is noise
+  "magic-value-comparison",                # Token count checks use literal numbers (standard parser code)
+  "hardcoded-password-string",             # 'token' variable name triggers false positive for hardcoded password
+  "commented-out-code",                    # Comment about Phase 2 grammar looks like commented-out code
+  "boolean-type-hint-positional-argument", # LiteralExpr takes bool as positional (it's a value, not a flag)
 ]
 "src/glitchygames/ui/menus.py" = [
-  "PLR0913", # Menu constructors need geometry + identity + container params
+  "too-many-arguments", # Menu constructors need geometry + identity + container params
 ]
 "src/glitchygames/ui/text_widgets.py" = [
-  "PLR0913", # Text widget constructors need geometry + font + style params
+  "too-many-arguments", # Text widget constructors need geometry + font + style params
 ]
 "src/glitchygames/ui/buttons.py" = [
-  "PLR0913", # Button constructors need geometry + identity + callback params
+  "too-many-arguments", # Button constructors need geometry + identity + callback params
 ]
 "src/glitchygames/ui/inputs.py" = [
-  "PLR0913", # Input/dialog constructors need geometry + callbacks + options params
+  "too-many-arguments", # Input/dialog constructors need geometry + callbacks + options params
 ]
 "src/glitchygames/ui/sliders.py" = [
-  "PLR0913", # Slider/color constructors need geometry + range + parent params
+  "too-many-arguments", # Slider/color constructors need geometry + range + parent params
 ]
 "src/glitchygames/ui/dialogs.py" = [
-  "PLR0913", # Dialog constructors need scene, callbacks, options, and group params
+  "too-many-arguments", # Dialog constructors need scene, callbacks, options, and group params
 ]
 "src/glitchygames/scenes/scene.py" = [
-  "PLR0904", # Scene base class provides one handler method per pygame event type
+  "too-many-public-methods", # Scene base class provides one handler method per pygame event type
 ]
 "src/glitchygames/game_objects/ball.py" = [
-  "PLR0913", # BallSprite constructor needs physics, speed, collision, and display params
+  "too-many-arguments", # BallSprite constructor needs physics, speed, collision, and display params
 ]
 "src/glitchygames/game_objects/paddle.py" = [
-  "PLR0913", # Paddle constructors need geometry, speed, color, collision params
+  "too-many-arguments", # Paddle constructors need geometry, speed, color, collision params
 ]
 "src/games/paddleslap/src/paddleslap/__init__.py" = [
-  "PLR0913", # Game helper functions need ball geometry and physics params
+  "too-many-arguments", # Game helper functions need ball geometry and physics params
   # The game is one module: its recordings name games.paddleslap:Game, so Game stays defined in
   # the package itself (docs/architecture/game_packages.md, "A game that is one module")
-  "RUF067",
+  "non-empty-init-module",
 ]
 "src/glitchygames/performance/__init__.py" = [
   # The module-view mark (READ_ONLY_MODULE_VIEWS) and the write-refusing module class must live
   # in the package module whose names they guard (glitchygames.read_only_views;
   # plans/2026-10-27-engine-context-2-engine-state.md, Task 4; the owner, 2026-10-29)
-  "RUF067",
+  "non-empty-init-module",
 ]
 "src/demos/dt-demo/src/dt_demo/__init__.py" = [
   # The demo is one module: its logical name is demos.dt_demo:Game, so Game stays defined in the
   # package itself (docs/architecture/game_packages.md, "A game that is one module")
-  "RUF067",
+  "non-empty-init-module",
 ]
 "src/demos/joystick-demo/src/joystick_demo/__init__.py" = [
   # The demo is one module: its logical name is demos.joystick_demo:Game, so Game stays defined
   # in the package itself (docs/architecture/game_packages.md, "A game that is one module")
-  "RUF067",
+  "non-empty-init-module",
 ]
 "src/demos/sound-board-demo/src/sound_board_demo/__init__.py" = [
   # The demo is one module: its logical name is demos.sound_board_demo:Game, so Game stays defined
   # in the package itself (docs/architecture/game_packages.md, "A game that is one module")
-  "RUF067",
+  "non-empty-init-module",
 ]
 "src/demos/text-input-demo/src/text_input_demo/__init__.py" = [
   # The demo is one module: its logical name is demos.text_input_demo:Game, so Game stays defined
   # in the package itself (docs/architecture/game_packages.md, "A game that is one module")
-  "RUF067",
+  "non-empty-init-module",
 ]
 "src/glitchygames/services/sprite_generation_service.py" = [
-  "PLR0913", # Sprite generation needs provider, model, prompt, and dimension params
+  "too-many-arguments", # Sprite generation needs provider, model, prompt, and dimension params
 ]
 
 [tool.ruff.format]
@@ -856,7 +874,8 @@ root = [
   "src/apps/bitmappy/src",
 ]
 # typings: the hand-written stubs basedpyright reads through stubPath (Pyodide's js, pyodide_js
-# and pyodide.ffi for browser/, which exist only in the page)
+# and pyodide.ffi for browser/, which exist only in the page; micropip's types come from the
+# micropip package in the dev extra)
 extra-paths = ["scripts", "typings"]
 
 [tool.ty.src]
@@ -1000,6 +1019,8 @@ DEP002 = [
   "pre-commit",
   "basedpyright",
   "ty",
+  # Read only by the type checkers (its own types for browser/'s imports)
+  "micropip",
   "pyinstaller",
   "vulture",
   "hypothesis",

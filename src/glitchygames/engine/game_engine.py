@@ -197,6 +197,7 @@ from glitchygames.replay.tools.registry import (
 from glitchygames.replay.tools.settings import find_project_root, stored_path
 from glitchygames.replay.viewer import run_watched_replay_async
 from glitchygames.scenes import Scene, SceneManager
+from glitchygames.scenes.scene import quit_in_the_current_context
 from glitchygames.screen_fit import FitScreen, desktop_size_of_the_window, fitted_resolution
 from glitchygames.sources import (
     active_sources,
@@ -973,7 +974,8 @@ def _clear_a_half_made_engine[EngineT: GameEngine, **InitParameters](
 
     ``__init__`` makes the engine current part way through (once its own state is set); a
     failure after that (SystemExit from a game flag tool included) must not leave it current, or
-    leave its feature flags as the context's (rule 5 of glitchygames/feature_flags.py).
+    leave its feature flags as the context's (rule 5 of glitchygames/feature_flags.py): the
+    context's whole flag answers (what was asked, and what an earlier replay served) are put back.
     A decorator, not a ``try`` in ``__init__``: basedpyright then still sees the instance
     variables the methods ``__init__`` calls set.
 
@@ -990,12 +992,14 @@ def _clear_a_half_made_engine[EngineT: GameEngine, **InitParameters](
         engine: EngineT, *args: InitParameters.args, **kwargs: InitParameters.kwargs
     ) -> None:
         context = current_context()
-        flags_asked_before = context.value(slot=FLAG_OPTIONS_SLOT).asked
+        # The whole of the context's flag answers, one immutable value: what was asked and what
+        # an earlier replay served alike (rule 5 of glitchygames/feature_flags.py)
+        flag_answers_before = context.value(slot=FLAG_OPTIONS_SLOT).answers
         try:
             initialize(engine, *args, **kwargs)
         except BaseException:
             _stop_being_the_current_engine(engine=engine)
-            context.value(slot=FLAG_OPTIONS_SLOT).asked = flags_asked_before
+            context.value(slot=FLAG_OPTIONS_SLOT).answers = flag_answers_before
             raise
 
     return initialize_or_clear
@@ -1555,6 +1559,48 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
                 own (``self.options``) and the scene gets them at construction.
 
         """
+        parser, game_args_method = cls.argument_parser(game=game)
+        args: argparse.Namespace = parser.parse_args()
+
+        # Set the logging level
+        logging.basicConfig(
+            format=LOG_FORMAT,
+            level=args.log_level.upper(),
+        )
+        if game_args_method is None:
+            # A hint for the game's author, at INFO (--log-level info shows it). Logged once the
+            # level is set: before basicConfig only Python's last-resort handler saw it, which
+            # drops INFO, so it never showed at any level (D18's report)
+            cls.log.info('Game does not implement arguments.  Add a def args(parser) class method.')
+
+        # Stored on nothing here: __init__ keeps them as the engine's own (self.options)
+        options: dict[str, Any] = vars(args)
+
+        # Resolve the effective target FPS; --target-fps defaults to None so that an explicit
+        # value (including 0 = uncapped) can be told apart from "not passed".
+        options['target_fps'] = cls.resolve_target_fps(
+            command_line_target_fps=options.get('target_fps'),
+            game=game,
+        )
+
+        return options
+
+    @classmethod
+    def argument_parser(
+        cls, *, game: type[Scene] | Scene
+    ) -> tuple[argparse.ArgumentParser, Callable[..., Any] | None]:
+        """Build a game's command-line parser: the engine's options, then the game's own.
+
+        A game argument with a flag the engine already added ends the process with
+        ``ExitCode.OPTIONS_REFUSED`` (``initialize_arguments`` says how).
+
+        Args:
+            game: The game.
+
+        Returns:
+            The parser, and the game's ``args`` class method (None when it declares none).
+
+        """
         parser: argparse.ArgumentParser = argparse.ArgumentParser(
             f'{game.NAME} version {game.VERSION}',
         )
@@ -1592,30 +1638,26 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
                     ),
                 )
 
-        args: argparse.Namespace = parser.parse_args()
+        return parser, game_args_method
 
-        # Set the logging level
-        logging.basicConfig(
-            format=LOG_FORMAT,
-            level=args.log_level.upper(),
-        )
-        if game_args_method is None:
-            # A hint for the game's author, at INFO (--log-level info shows it). Logged once the
-            # level is set: before basicConfig only Python's last-resort handler saw it, which
-            # drops INFO, so it never showed at any level (D18's report)
-            cls.log.info('Game does not implement arguments.  Add a def args(parser) class method.')
+    @classmethod
+    def option_names(cls, *, game: type[Scene] | Scene) -> frozenset[str]:
+        """Return the name of every option a game's parser has (each argparse action's ``dest``).
 
-        # Stored on nothing here: __init__ keeps them as the engine's own (self.options)
-        options: dict[str, Any] = vars(args)
+        Some store no value, so a run's parsed options never hold them: argparse's ``--help``,
+        and a game's ``--version`` (argparse's version action). A recording that holds one still
+        holds an option the game has (``replay.driver.warn_of_options_from_another_build``).
 
-        # Resolve the effective target FPS; --target-fps defaults to None so that an explicit
-        # value (including 0 = uncapped) can be told apart from "not passed".
-        options['target_fps'] = cls.resolve_target_fps(
-            command_line_target_fps=options.get('target_fps'),
-            game=game,
-        )
+        Args:
+            game: The game.
 
-        return options
+        Returns:
+            The names.
+
+        """
+        parser, _ = cls.argument_parser(game=game)
+        # argparse keeps its actions here, and only here (as inner_game.engine_option_actions)
+        return frozenset(action.dest for action in parser._actions)
 
     def _resolve_a_fitted_resolution(self: Self) -> None:
         """Turn a FitScreen default into the run's ``--resolution``, once, as the run starts.
@@ -3135,6 +3177,9 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             )
             self._connect_the_frame_stream(sources=sources, options=options)
             announce_replay(path=Path(replay_trace_path), sources=sources)
+            # A replay's gameplay flags are the recording's from here on (rule 4 of
+            # glitchygames/feature_flags.py): its start logs those
+            self._flag_state_lines = flag_state_lines()
             return sources
         # Logged without a traceback: the message says what is wrong with the recording
         self.log.error('Cannot replay %s: %s', replay_trace_path, refusal)
@@ -4896,13 +4941,14 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
 
     @classmethod
     def quit_game(cls) -> None:
-        """Quit the game.
+        """Ask to end the run: the current context's ``scene_manager.quit()`` posts the QUIT.
 
-        Emits a events.HashableEvent(pygame.QUIT, {}) event.
-
+        That is the one place a QUIT is posted (tests/test_quit_post_source_guard.py), so a quit
+        asked for here while a key's repeat is delivered posts none, as there. A context with no
+        scene manager gets none made, and no QUIT (``quit_in_the_current_context``): pygame calls
+        this at every ``pygame.quit()``, also after the engine's run.
         """
-        # put a quit event in the event queue.
-        post_event(pygame.event.Event(pygame.QUIT, {}))
+        quit_in_the_current_context()
 
     def handle_event(self, event: events.HashableEvent) -> None:
         """Handle pygame events.

@@ -21,6 +21,7 @@ so the search stops at the project, and a project's own configuration still wins
 
 from __future__ import annotations
 
+import ast
 import os
 import sys
 from typing import TYPE_CHECKING
@@ -31,11 +32,13 @@ from glitchygames.process import OutputCapture, run_command
 from tests.harness import (
     OWN_CONFIG_FILE_NAME,
     PROJECT_MODULE_ROOTS,
+    PROJECT_ROOT,
     give_project_its_own_config,
 )
 from tests.module_copies_guard import modules_loaded_twice
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
 
@@ -257,3 +260,126 @@ def test_an_inner_run_that_imports_a_project_module_first_leaves_no_second_copy(
     assert modules_loaded_twice(roots=PROJECT_MODULE_ROOTS) == []
     second = pytester.runpytest_inprocess('-p', 'tests.harness', '-p', 'no:cacheprovider')
     second.assert_outcomes(passed=1)
+
+
+def module_level_statements(*, statements: list[ast.stmt]) -> Iterator[ast.stmt]:
+    """Yield the statements that run when a module is imported, at any block depth.
+
+    Those of ``if``, ``try``, ``with``, ``for`` and ``while`` blocks are the module's own; a
+    function's or a class's body binds nothing in the module's namespace, so it is left out.
+
+    Yields:
+        Each statement.
+
+    """
+    for statement in statements:
+        yield statement
+        blocks: list[list[ast.stmt]] = []
+        if isinstance(statement, ast.If | ast.For | ast.AsyncFor | ast.While):
+            blocks = [statement.body, statement.orelse]
+        elif isinstance(statement, ast.With | ast.AsyncWith):
+            blocks = [statement.body]
+        elif isinstance(statement, ast.Try | ast.TryStar):
+            blocks = [
+                statement.body,
+                statement.orelse,
+                statement.finalbody,
+                *(handler.body for handler in statement.handlers),
+            ]
+        for block in blocks:
+            yield from module_level_statements(statements=block)
+
+
+def source_module_name(*, path: Path) -> str | None:
+    """Return the engine module a file under ``src/glitchygames`` is, for its relative imports.
+
+    Returns:
+        Its dotted name (a package's ``__init__.py`` is the package), or None elsewhere.
+
+    """
+    engine = PROJECT_ROOT / 'src' / 'glitchygames'
+    if not path.is_relative_to(engine):
+        return None
+    parts = path.relative_to(PROJECT_ROOT / 'src').with_suffix('').parts
+    return '.'.join(parts[:-1] if parts[-1] == '__init__' else parts)
+
+
+def binds_module_object(*, path: Path, module: str) -> list[int]:
+    """Return the lines where a file binds ``module`` itself as one of its own names.
+
+    ``from package import name`` (absolute, or relative within the engine), and
+    ``import package.name as alias``. ``import package.name`` binds the top package, and
+    ``from package.name import x`` binds ``x``: neither holds the module object.
+
+    Returns:
+        The line numbers.
+
+    """
+    package, _, name = module.rpartition('.')
+    own_name = source_module_name(path=path)
+    is_package = path.name == '__init__.py'
+    found: list[int] = []
+    tree = ast.parse(path.read_text(encoding='utf-8'))
+    for statement in module_level_statements(statements=tree.body):
+        if isinstance(statement, ast.Import):
+            found.extend(
+                statement.lineno
+                for alias in statement.names
+                if alias.name == module and alias.asname is not None
+            )
+        elif isinstance(statement, ast.ImportFrom):
+            source = statement.module or ''
+            if statement.level and own_name is not None:
+                base = own_name.split('.')
+                base = base if is_package else base[:-1]
+                base = base[: len(base) - (statement.level - 1)]
+                source = '.'.join([*base, *([source] if source else [])])
+            if source == package and any(alias.name == name for alias in statement.names):
+                found.append(statement.lineno)
+    return found
+
+
+def test_no_project_module_holds_the_module_the_inner_run_test_reimports():
+    """No module keeps ``LAZILY_IMPORTED_MODULE`` itself as a name of its own.
+
+    The inner-run test takes the module out of ``sys.modules`` and its package so that its first
+    inner run imports it again. A module that bound the old module object (``from
+    glitchygames.fonts import loading_screen`` at its top) keeps the old copy, and the inner run's
+    harness, finding two, stops it: the test then failed only when that module had been imported
+    before it (2026-12-19: tests/test_measure_browser_frames.py, run first on the same worker).
+    Read from every Python file under src, tests and scripts, not from what is imported, so it
+    holds in any order. Reaching the module at use time, or importing the names a test reads,
+    keeps no copy.
+    """
+    offenders = [
+        f'{path.relative_to(PROJECT_ROOT).as_posix()}:{line}'
+        for top in ('src', 'tests', 'scripts')
+        for path in sorted((PROJECT_ROOT / top).rglob('*.py'))
+        if LAZILY_IMPORTED_MODULE.rpartition('.')[2] in path.read_text(encoding='utf-8')
+        for line in binds_module_object(path=path, module=LAZILY_IMPORTED_MODULE)
+    ]
+
+    assert offenders == []
+
+
+def test_the_binding_check_finds_each_form_that_holds_the_module(tmp_path: Path):
+    """Each way of binding the module object is found; the ways that hold no copy are not."""
+    module = LAZILY_IMPORTED_MODULE
+    package, _, name = module.rpartition('.')
+    holder = tmp_path / 'holder.py'
+    holder.write_text(
+        '\n'.join([
+            f'from {package} import {name}',
+            f'import {module} as alias',
+            'if True:',
+            f'    from {package} import {name} as other',
+            f'import {module}',
+            f'from {module} import LoadingScreen',
+            'def later():',
+            f'    from {package} import {name}',
+            '',
+        ]),
+        encoding='utf-8',
+    )
+
+    assert binds_module_object(path=holder, module=module) == [1, 2, 4]

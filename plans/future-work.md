@@ -429,6 +429,30 @@ local branches are deleted. The decisions made on the way, for the record:
 - ~~**Key repeat on a pause screen or dialog leaves the game's key held**~~ Fixed 2026-12-16: one record
   in the scene manager of who was given each press that is down
   (bugs/2026-12-16-key-repeat-on-a-pause-screen-leaves-the-games-key-held.md).
+- ~~**A held key repeats its action (a held jump re-jumps on every landing)**~~ Fixed 2026-12-19:
+  an ActionMap acts on a key's press only, never on SDL's repeats, unless a binding asks for them
+  (`bind(key_repeats=True)`); the repeat answer is the scene manager's delivery-scoped one, shared
+  with the quit gate (bugs/2026-12-19-a-held-key-repeats-its-action.md). Its siblings, found in
+  the same sweep and not fixed:
+  - **Space held into the pause or game-over screen acts on its release** (by reading, not
+    reproduced): `PauseScene` and `GameOverScene` note Space on its key-down (`_space_pressed`) and
+    resume or restart on the release, so Space held since before the screen opened (PaddleSlap
+    pauses on Space's release; a jump held as the player dies) counts as pressed there on its
+    first repeat, and its release resumes or restarts unasked. The screens should count only a
+    press made while they are up (not a repeat: `is_key_repeat_in_the_current_context`).
+  - **`ConfirmationDialogScene` chooses on a repeat** (by reading): Enter, Space or Esc held as the
+    dialog opens chooses a button on the key's first repeat there. Same answer as above.
+  - **The mascot demo's emotes, switch and toggles act again on each repeat** (by reading): its
+    `on_key_down_event` (`src/demos/mascot-demo/src/mascot_demo/game.py`) reads keys directly. The
+    demo never turns key repeat on, so it matters only where another context did (a tile).
+  - **Bitmappy's Ctrl shortcuts repeat (Ctrl+Z, Ctrl+Y, ...): the owner's call.** Arrow keys
+    repeating is wanted in an editor; a held Ctrl+Z undoing step after step may be too (most
+    editors do), or may not.
+  - **Menus may opt into repeats: the owner's call.** Brave Adventurer's title (previous/next on the
+    arrows) and the sound board's rows (up/down) now move once per press; a held arrow walking down
+    a menu is a common choice (`bind(..., key_repeats=True)` on those arrows). Zombies' roster and
+    feature card bind no arrows in their ActionMaps. The invariant
+    (tests/replay/test_held_keys_act_once_per_press.py) follows each binding's setting.
 - ~~**A key held since before a demo's scene, which repeats in a ride or on a pause screen, ends the demo
   early**~~ Fixed 2026-12-16: the playback counts what the recording's polled input says was down as a
   scene's (the bug record above). A recording from before key codes were recorded plays as it did.
@@ -437,17 +461,12 @@ local branches are deleted. The decisions made on the way, for the record:
   (bugs/2026-12-16-a-mouse-release-over-a-replays-ghost-crashes.md).
 - ~~**A ghost takes the mouse focus from the widget below it**~~ Fixed 2026-12-16 (the owner): the mouse
   manager uses the same hit test (the bug record above).
-- **Bitmappy's editor calls every sprite's mouse handlers unguarded** (found 2026-12-16, by reading): its
-  `on_mouse_button_up_event`, `on_mouse_drag_event` and `on_mouse_motion_event`
-  (`src/apps/bitmappy/src/bitmappy/editor.py`) loop over all visible sprites without
-  `sprites_under_pointer`, so a sprite with no handlers, such as a ghost, would raise. The editor adds none.
-- **Games call `dt_tick` on every sprite of their scene unasked** (found 2026-12-19, by reading, in the sweep of
-  bugs/2026-12-18-a-plain-pygame-sprite-in-a-running-scene-crashes-the-frame.md): Paddle Slap, Brave Adventurer
-  and Clockwork Keep loop over `all_sprites` calling `sprite.dt_tick(dt)`, so a ghost or a plain pygame sprite
-  added to one of those scenes would raise. The engine's `GhostSprite`
-  (`src/glitchygames/replay/ghosts.py`) has no `dt_tick`, and its docstring tells a game to add it to
-  `all_sprites`, so none of these games can show a ghost today. None adds one. The engine's own paths ask first
-  (`src/glitchygames/sprite_calls.py`); a game could use the same helper.
+- ~~**Bitmappy's editor calls every sprite's mouse handlers unguarded**~~ Fixed 2026-12-19: its right release,
+  left drag, drag, release and motion ask each sprite first (`sprite_calls`), and the left drag no longer hides a
+  handler's own `AttributeError` (bugs/2026-12-19-games-tick-every-sprite-of-their-scene-unasked.md).
+- ~~**Games call `dt_tick` on every sprite of their scene unasked**~~ Fixed 2026-12-19: Paddle Slap, Brave
+  Adventurer and Clockwork Keep ask each sprite first (`sprite_calls.call_sprite_handler`), and a scan holds every
+  member's loops to it (bugs/2026-12-19-games-tick-every-sprite-of-their-scene-unasked.md).
 - **No dispatcher hands a menu an enter or exit** (found 2026-12-19, by the review of the plain-sprite fix):
   `MenuBar.on_mouse_enter_event`, `MenuBar.on_mouse_exit_event` and `MenuItem`'s own (`src/glitchygames/ui/menus.py`)
   are called only by the menus themselves on their sub-items, and by tests by hand; no engine input reaches the
@@ -1265,38 +1284,51 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
 - **Ideas from pygodide** (the owner, 2026-11-22; PyPI 0.1.0, github.com/Elan456/pygodide; we
   don't need the tool itself: it is build tooling over Pyodide, which we already run on through
   PyScript, and its 2.5x frame-rate claim is against pygbag's runtime, not Pyodide's).
-  - A headless-browser check that every browser build loads and reaches its first frame. Ours
-    has the pieces but not the check: `scripts/measure_browser_frames.py` builds one game, loads
-    it in headless Chrome, waits for the game to say it is ready and collects frames, run by
-    hand per game; no CI job or test runs every build through it.
+  - Done (2026-12-19): a headless-browser check that every browser build loads and reaches its
+    first frame, `nox -s browser-load-check` (`scripts/check_browser_games_load.py`, on the
+    measurement's own loading path), run by CircleCI's deploy-docs before it publishes and,
+    since 2026-12-19 (the owner), by the browser-load-check job in a branch's pipeline when
+    the change touches a browser bundle's input (`scripts/ci_change_scope.py`).
+    Follow-ups: the page loads PyScript and Pyodide from their CDNs, so the check needs the
+    network (offline it fails naming the address; vendoring them would make it, and the site,
+    work offline); the check answers only a one-page font download prompt (a game whose
+    prompt pages, or that asks for a fetch-only face's consent, fails it until it pages or
+    answers those too); each game loads in a fresh profile, so Pyodide is fetched seven times a
+    run (about a minute on a Mac); a game's expected first-visit prompts are listed by hand in
+    `GAMES` (`first_visit_loader_screens`), not derived from the font catalog's bundled and
+    fetch-only faces.
   - itch.io packaging (a zip of the bundle), if wanted.
-- **Website follow-ups from the build's final review** (2026-10-28; minors, deferred):
-  - Missing files answer with S3's 403 XML: add a CloudFront error response (403 → a 404 page).
-  - `glitchy_site.publish`: upload non-HTML files before HTML (a page could land before its
-    assets mid-deploy); raise on `delete_objects` `Errors` (now ignored); skip unchanged files
-    (compare MD5 with the ETag) and expire delete markers, before the Arcade's ~30 MB bundle is
-    published on every merge (noncurrent versions count toward the plan's 5 GB S3 credit);
-    allow `.well-known/` (dot-directories are skipped and deleted).
+- **Website follow-ups from the build's final review** (2026-10-28; minors, deferred). Done with
+  the games on the website (2026-12-19; `infra/README.md`, Publishing): the 404 page for missing
+  files, and the publisher's fixes (pages after other files, `delete_objects` errors raised,
+  unchanged files skipped, delete markers expired, `.well-known/` published, a clear message for
+  a missing `CIRCLE_OIDC_TOKEN_V2`). Left:
   - The redirect regroups repeated query keys and drops `=` on empty values (harmless today).
   - Weak cross-stack references: after replacing the site's bucket or distribution, deploy
     `GlitchyGamesSiteDeployRole` with `--force` or its role keeps the old ARNs.
   - CircleCI: give `test-website-aws-infrastructure`/`deploy-site` a uv cache key with
-    `infra/uv.lock`; a missing `CIRCLE_OIDC_TOKEN_V2` should fail with a clear message, not
-    "unbound variable".
+    `infra/uv.lock`.
   - The `glitchygames.ai` redirect distribution sends no HSTS (found at go-live, 2026-11-20:
     the `glitchy.games` hosts' 301s carry `strict-transport-security`, the `.ai` ones don't), so
     a browser's first `http://glitchygames.ai` request isn't upgraded by the browser itself.
     Give `GlitchyGamesAiRedirect`'s behavior the same security headers policy as the site's.
+- **The docs' "Play in the Browser" link** (`zensical.yml`, `mkdocs.yml`) still points to
+  GitHub Pages `play/`; the spec (Publishing) says to point it at `play.glitchy.games` once live
+  (the games are at `/games/` since 2026-12-19). Whether `play/` keeps publishing is the spec's
+  later cleanup.
 - **Protect the CircleCI OIDC provider from deletion** (final review of performance data in S3,
   sub-plan 1, 2026-12-13). The provider lives in `GlitchyGamesSiteDeployRole` and the deploy
   role and both performance roles trust it, the performance stack through a cross-stack output.
   Replacing or deleting that stack (or the provider) would cut all three off; give the provider
   a retain policy, or move it to a stack of its own, and say which in `infra/README.md`.
-- **One CircleCI job publishes the docs and the site** (the owner, 2026-11-20). Today
-  `deploy-docs` and `deploy-site` are two jobs that run side by side, each under its own
-  serial-group lock (`ci/deploys-in-parallel`). The owner wants them as one job, with the two
-  publishes still running in parallel inside it: for example two background steps, or the docs
-  build and the S3 upload started together. Keep what the two jobs guarantee today:
+- **One CircleCI job publishes the docs and the site** (the owner, 2026-11-20). `deploy-docs`
+  and `deploy-site` are two jobs, each under its own serial-group lock (`ci/deploys-in-parallel`);
+  since the games joined the site (2026-12-19) `deploy-site` waits for `deploy-docs`, whose
+  games it publishes (handed over in the workspace), so they no longer run side by side. The
+  owner wants them as one job, with the two publishes in parallel inside it as far as they can
+  be: the games build (inside the docs build's post-build hook today) must come before the site
+  upload, so only the rest of the docs build and the upload can overlap. Keep what the two jobs
+  guarantee today:
   - the docs deploy waits for no test job;
   - the site publish waits for `test-website-aws-infrastructure`;
   - two back-to-back merges cannot race gh-pages;
@@ -1304,12 +1336,23 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
 - **The site deploy stops when main is already live** (2026-11-20, the follow-up to
   `ci/deploys-in-parallel`). `deploy-site` now moves to main's tip before publishing, but it
   publishes again even when that commit is already live, unlike the docs deploy, which reads
-  gh-pages and stops. Proposed:
-  - `glitchy_site.publish` writes the commit into a small marker object in the bucket, for
-    example `site_build.json`, like the docs' `play/site_build.json`;
+  gh-pages and stops. Since 2026-12-19 it stops when main moved past the games it was handed
+  and when `deploy-docs` built none, and the published games carry their stamp at
+  `play.glitchy.games/games/site_build.json` (the commit they were built from). When
+  `deploy-docs` built none, `deploy-site` already reads that stamp over HTTPS and fails unless it
+  names the commit (the owner, 2026-12-19). Proposed, for a deploy that did build the games:
+  - the marker: the games' stamp serves, as long as every publish carries the games (a
+    `--without-games` publish removes it); or `glitchy_site.publish` writes its own;
   - the job's first step reads it back, over plain HTTP from play.glitchy.games so no IAM
     change is needed, and halts when it matches;
   - if IAM must change after all, that stack deploy is the owner's.
+- **The infra tests patch with `mocker`** (the owner, 2026-12-19, queued). `infra/` gained
+  pytest-mock in its dev group with the games-on-the-website branch, whose new tests
+  (`infra/tests/test_glitchy_site_games_site.py`) use `mocker`. The older ones still use
+  `monkeypatch`: `infra/tests/test_glitchy_site_publish.py` and
+  `infra/tests/test_glitchy_site_stacks.py`. Convert them to `mocker.patch` / `mocker.patch.object`
+  (autospecced where the patched name is a function, so a call its real signature refuses
+  fails), and keep each test's subject unchanged.
 - **Email at the domains** (the owner, 2026-10-28: "a later task"; needs a plan). The Route 53
   move drops Namecheap's email forwarding (unused today); a provider (e.g. Amazon SES) would
   add MX, SPF, DKIM and DMARC records to the zones.
@@ -1783,6 +1826,14 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
   replays its inputs, not its tiles' progress (the owner's decision 5): if sub-plan 6 ever wants
   its golden replay to compare tile pixels, option B of that plan's audit (the frames each tile
   ran per tick recorded as an internal event) is what it needs.
+- **Playback scopes do not serve a recording's gameplay options** (found 2026-12-19, feature
+  flags Task 2, `plans/2026-12-19-feature-flags.md`). Since that task a demo serves its
+  recording's gameplay feature flags, but not its other recorded gameplay options: the scope
+  rebuilds its scene with the live run's options (`SceneManager._enter_playback` passes
+  `self.engine_options` to `rebuild_scene`), so a demo recorded with `--firefly-flight` plays in a
+  live run without it with still fireflies, and diverges. A `--replay-trace` replay applies them
+  (`apply_recorded_options`). To do: give the scope the recording's options (less
+  `REPLAY_LOCAL_OPTIONS`) for its scene, the way the flags are served, restored as it ends.
 - **The ten-tile set leaves one bundled demo out.** There are eleven bundled demos (Brave
   Adventurer has two, and Zombies Ain't My Neighbors' `neighborhood_four_kids` is one); the
   benchmark leaves out the text-input demo (its key repeat). Sub-plan 6 decides the real ten.

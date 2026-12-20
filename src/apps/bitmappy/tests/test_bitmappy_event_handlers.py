@@ -2458,3 +2458,148 @@ class TestUpdateCanvasIndicators:
         assert image_with_the_marker is not image_before
         assert tuple(image_with_the_marker.get_at((31, 41)))[:3] == (255, 0, 0)
         assert canvas.image is image_with_the_marker
+
+
+# The side of the sprites TestSpritesWithOnlySomeMouseHandlers puts around an empty place
+SOME_HANDLERS_SPRITE_SIZE = 4
+
+
+class _MotionOnlySprite(pygame.sprite.DirtySprite):
+    """A pygame sprite with one mouse handler, motion: the hit test takes it, it has no other.
+
+    Attributes:
+        center: Where it was put, the center of its square.
+        calls: The handler's name, then the event's position, for each call.
+
+    """
+
+    def __init__(self, *, center: tuple[int, int]) -> None:
+        """Make it, an opaque square around ``center``."""
+        super().__init__()
+        image = pygame.Surface((SOME_HANDLERS_SPRITE_SIZE, SOME_HANDLERS_SPRITE_SIZE))
+        self.image = image
+        self.rect = image.get_rect(center=center)
+        self.center = center
+        self.calls: list[tuple[str, tuple[int, int]]] = []
+
+    def on_mouse_motion_event(self, event) -> None:
+        """Note the motion."""
+        self.calls.append(('on_mouse_motion_event', event.pos))
+
+
+class _NoLeftDragSprite(_MotionOnlySprite):
+    """A pygame sprite with each mouse handler the editor hands sprites but the left drag's."""
+
+    def on_mouse_drag_event(self, event, trigger) -> None:
+        """Note the drag."""
+        self.calls.append(('on_mouse_drag_event', event.pos))
+
+    def on_right_mouse_button_up_event(self, event) -> bool:
+        """Note the right release, and leave it to the editor.
+
+        Returns:
+            bool: False, the release was not taken.
+
+        """
+        self.calls.append(('on_right_mouse_button_up_event', event.pos))
+        return False
+
+    def on_mouse_button_up_event(self, event) -> None:
+        """Note the release."""
+        self.calls.append(('on_mouse_button_up_event', event.pos))
+
+
+class _EveryMouseHandlerSprite(_NoLeftDragSprite):
+    """A pygame sprite with each mouse handler the editor hands sprites, noting each call."""
+
+    def on_left_mouse_drag_event(self, event, trigger) -> None:
+        """Note the left drag."""
+        self.calls.append(('on_left_mouse_drag_event', event.pos))
+
+
+class _HandlersOwnAttributeError(AttributeError):
+    """The failure of a sprite's own left drag handler (a bug inside it, not a missing handler)."""
+
+
+class _LeftDragRaisingSprite(_NoLeftDragSprite):
+    """A pygame sprite whose own left drag handler fails with an AttributeError."""
+
+    def on_left_mouse_drag_event(self, event, trigger) -> None:
+        """Fail, as a bug in the handler would.
+
+        Raises:
+            _HandlersOwnAttributeError: Always.
+
+        """
+        raise _HandlersOwnAttributeError
+
+
+def _put_under_one_place(editor: UndoingEditor, *sprites: _MotionOnlySprite) -> None:
+    """Add sprites to the running editor's group, the first lowest, and check they are there."""
+    editor.scene.all_sprites.add(*sprites)
+    editor.settle()
+    place = sprites[0].center
+    assert editor.scene.sprites_at_position(pos=place) == list(sprites)
+
+
+class TestSpritesWithOnlySomeMouseHandlers:
+    """The editor asks each sprite under the pointer for a mouse handler before calling it.
+
+    bugs/2026-12-19-games-tick-every-sprite-of-their-scene-unasked.md: its right release, left
+    drag, drag, release and motion called the handler on each sprite there unasked, so a sprite
+    with only some of the handlers raised, or (the left drag, inside ``except AttributeError``)
+    silently cut the call short for every sprite above it.
+    """
+
+    @pytest.mark.draws_frames
+    def test_a_left_drag_reaches_each_sprite_past_one_without_its_handler(self, idle_editor):
+        place = idle_editor.empty_place()
+        no_left_drag = _NoLeftDragSprite(center=place)
+        every_handler = _EveryMouseHandlerSprite(center=place)
+        _put_under_one_place(idle_editor, no_left_drag, every_handler)
+        dragged_to = (place[0] + 1, place[1])
+        idle_editor.mouse_down(place)
+
+        idle_editor.move_mouse(dragged_to, buttons=(1, 0, 0))
+
+        assert ('on_left_mouse_drag_event', dragged_to) in every_handler.calls
+        assert ('on_mouse_drag_event', dragged_to) in no_left_drag.calls
+        idle_editor.mouse_up(dragged_to)
+
+    @pytest.mark.draws_frames
+    def test_a_drag_motion_and_release_pass_over_a_sprite_without_their_handlers(self, idle_editor):
+        place = idle_editor.empty_place()
+        motion_only = _MotionOnlySprite(center=place)
+        every_handler = _EveryMouseHandlerSprite(center=place)
+        _put_under_one_place(idle_editor, motion_only, every_handler)
+        dragged_to = (place[0] + 1, place[1])
+
+        idle_editor.mouse_down(place)
+        idle_editor.move_mouse(dragged_to, buttons=(1, 0, 0))
+        idle_editor.mouse_up(dragged_to)
+
+        assert ('on_mouse_drag_event', dragged_to) in every_handler.calls
+        assert ('on_left_mouse_drag_event', dragged_to) in every_handler.calls
+        assert ('on_mouse_button_up_event', dragged_to) in every_handler.calls
+        assert ('on_mouse_motion_event', dragged_to) in motion_only.calls
+
+    @pytest.mark.draws_frames
+    def test_a_right_release_reaches_each_sprite_past_one_without_its_handler(self, idle_editor):
+        place = idle_editor.empty_place()
+        motion_only = _MotionOnlySprite(center=place)
+        every_handler = _EveryMouseHandlerSprite(center=place)
+        _put_under_one_place(idle_editor, motion_only, every_handler)
+
+        idle_editor.press_button(place, button=3)
+
+        assert ('on_right_mouse_button_up_event', place) in every_handler.calls
+
+    @pytest.mark.draws_frames
+    def test_a_left_drag_handlers_own_attribute_error_reaches_the_editor(self, idle_editor):
+        """A handler's own AttributeError is a bug in it: the editor neither hides nor skips it."""
+        place = idle_editor.empty_place()
+        _put_under_one_place(idle_editor, _LeftDragRaisingSprite(center=place))
+        idle_editor.mouse_down(place)
+
+        with pytest.raises(_HandlersOwnAttributeError):
+            idle_editor.move_mouse((place[0] + 1, place[1]), buttons=(1, 0, 0))

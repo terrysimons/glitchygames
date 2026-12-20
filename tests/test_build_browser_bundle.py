@@ -947,6 +947,22 @@ class TestMain:
         assert f'--page-header-background: {light.header_background};' in page
         assert '<header><a href="../">GlitchyGames</a></header>' in page
 
+    def test_the_index_links_the_docs_by_their_address_wherever_it_is_served(self):
+        """The documentation link is the docs' site_url, not ../ (the website's home page).
+
+        The index is served under the docs as play/ and on play.glitchy.games as /games/,
+        where ../ is the website's home page, not the documentation. The address is
+        zensical.yml's site_url.
+        """
+        page = build_browser_bundle.site_index_page()
+        configuration = (REPOSITORY_DIRECTORY / 'zensical.yml').read_text(encoding='utf-8')
+        site_url = re.search(r'^site_url: (\S+)$', configuration, flags=re.MULTILINE)
+
+        assert site_url is not None
+        assert site_url[1] == build_browser_bundle.DOCS_SITE_URL
+        assert f'<a href="{site_url[1]}">GlitchyGames documentation</a>' in page
+        assert '<a href="../">GlitchyGames documentation</a>' not in page
+
     def test_all_takes_no_game_arguments(self, tmp_path, capsys):
         wheel = tmp_path / WHEEL_NAME
         wheel.write_bytes(b'wheel')

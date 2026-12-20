@@ -464,7 +464,8 @@ class RecordingSession:
 
         Args:
             posargs: The session's arguments.
-            outputs: What a command prints, by its program (``python``): ``run`` returns it for
+            outputs: What a command prints, by its program (``python``), or by its program and
+                first argument (``git rev-parse``), which wins: ``run`` returns it for
                 ``silent=True`` and writes it into the file given as ``stdout=``, as nox does.
             failing_programs: The programs whose commands exit non-zero: ``run`` raises
                 ``CommandFailed`` for them after printing, as nox does.
@@ -503,7 +504,7 @@ class RecordingSession:
         self.commands.append(command)
         self.environments[command] = options.get('env')
         self.options[command] = options
-        output = self.outputs.get(command[0])
+        output = self.outputs.get(' '.join(command[:2]), self.outputs.get(command[0]))
         stdout = options.get('stdout')
         if output is not None and isinstance(stdout, io.TextIOBase):
             stdout.write(output)
@@ -1007,16 +1008,206 @@ def test_the_docs_deploy_runs_on_linux_and_leaves_the_macs_to_the_tests():
 
     The owner, 2026-11-20: the deploy took a Mac that pull requests' macOS jobs waited for
     ("cross-job contention for the mac"). It only builds the docs and the browser games, which
-    need no Mac.
+    need no Mac. Its image is the same one's -browsers variant, which adds Chrome for the browser
+    games' load check: the owner approved the image and this changed expectation (it was the
+    plain cimg/python image) on 2026-12-19. The image is the linux-browsers executor's, which the
+    pull requests' browser-load-check job shares (the owner, 2026-12-19).
     """
     linux_image = (
         '    docker:\n      - image: cimg/python:<< pipeline.parameters.PYTHON_VERSION >>\n'
     )
+    configuration = yaml.safe_load(CIRCLECI_CONFIG_PATH.read_text(encoding='utf-8'))
     job = circleci_job_definition(name='deploy-docs')
 
     assert 'macos:' not in job
-    assert job.startswith(linux_image)
+    assert job.startswith('    executor: linux-browsers\n')
+    assert configuration['executors']['linux-browsers']['docker'] == [
+        {'image': 'cimg/python:<< pipeline.parameters.PYTHON_VERSION >>-browsers'}
+    ]
     assert circleci_job_definition(name='deploy-site').startswith(linux_image)
+
+
+def test_every_browsers_image_runs_on_an_amd64_resource_class():
+    """CircleCI's cimg -browsers images are published for amd64 only (2026-12-19, Docker Hub).
+
+    A job on one (deploy-docs, browser-load-check) on an arm resource class would fail at the
+    image pull, so every such job names a resource class that is not an arm one (CircleCI's
+    Docker classes are amd64 unless named arm.*), itself or through its executor.
+    """
+    configuration = yaml.safe_load(CIRCLECI_CONFIG_PATH.read_text(encoding='utf-8'))
+    executors = configuration.get('executors', {})
+
+    def machine(job: dict[str, Any]) -> dict[str, Any]:
+        # An orb's executor (``executor: {name: win/default}``) is not one of this file's
+        executor = job.get('executor')
+        return {**(executors.get(executor, {}) if isinstance(executor, str) else {}), **job}
+
+    browsers_jobs = {
+        name: machine(job)
+        for name, job in configuration['jobs'].items()
+        if any(
+            str(image.get('image', '')).endswith('-browsers')
+            for image in machine(job).get('docker', [])
+        )
+    }
+
+    assert set(browsers_jobs) == {'deploy-docs', 'browser-load-check'}
+    for name, job in browsers_jobs.items():
+        resource_class = str(job.get('resource_class', ''))
+        assert resource_class, name
+        assert not resource_class.startswith('arm.'), name
+
+
+def test_the_docs_deploy_checks_every_browser_game_loads_before_publishing():
+    """The browser games load check runs in deploy-docs, after the move to main, before the deploy.
+
+    A game that no longer loads or draws its first frame fails the job before docs-deploy
+    publishes anything (scripts/check_browser_games_load.py). The check builds the pygame-ce
+    wheel when its cache missed, so its step lets uv replace a stale venv as the deploy's does
+    (``test_every_step_that_builds_the_browser_wheel_lets_uv_replace_a_stale_venv``), and runs
+    Chrome as a Docker container needs it (``--in-container``: no sandbox, no /dev/shm). The step
+    is the check-browser-games-load command, which the pull requests' job runs too.
+    """
+    configuration = yaml.safe_load(CIRCLECI_CONFIG_PATH.read_text(encoding='utf-8'))
+    steps = configuration['jobs']['deploy-docs']['steps']
+    commands = [
+        step['run'].get('command', '') if isinstance(step, dict) and 'run' in step else ''
+        for step in steps
+    ]
+    deploy = next(
+        index for index, command in enumerate(commands) if 'nox -s docs-deploy' in command
+    )
+    move = next(
+        index
+        for index, command in enumerate(commands)
+        if 'git checkout --quiet --detach' in command
+    )
+
+    assert [step for step in steps if 'browser-load-check' in str(step)] == []
+    assert steps.count('check-browser-games-load') == 1
+    assert (
+        move
+        < steps.index('checkout-pygame-ce-submodule')
+        < steps.index('check-browser-games-load')
+        < deploy
+    )
+    (step,) = configuration['commands']['check-browser-games-load']['steps']
+    check = step['run']
+    assert 'nox -s browser-load-check -- --in-container' in check['command']
+    assert check.get('environment', {}).get('UV_VENV_CLEAR') == '1'
+
+
+def test_pull_requests_run_the_deploys_browser_check_when_a_browser_input_changes():
+    """browser-load-check: deploy-docs' machine and check, in a branch's pipeline (2026-12-19).
+
+    The owner: run the check in pull requests, so it is proven on CircleCI before it can block a
+    deploy on main. It runs where the setup configuration's ``browser-load-check`` says ``run``
+    (scripts/ci_change_scope.py: a change to a browser bundle's input, never main), beside the
+    tests, waiting for none. The machine, the caches and the check are the deploy's own
+    definitions (the linux-browsers executor, the shared commands), not copies.
+    """
+    from scripts import ci_change_scope
+
+    configuration = yaml.safe_load(CIRCLECI_CONFIG_PATH.read_text(encoding='utf-8'))
+    job = configuration['jobs']['browser-load-check']
+    deploy = configuration['jobs']['deploy-docs']
+    shared = [
+        'checkout-pygame-ce-submodule',
+        'restore-browser-build-caches',
+        'check-browser-games-load',
+        'save-browser-build-caches',
+    ]
+
+    assert configuration['parameters']['browser-load-check'] == {
+        'type': 'enum',
+        'enum': list(ci_change_scope.BROWSER_LOAD_CHECKS),
+        'default': 'run',
+    }
+    assert job['executor'] == deploy['executor'] == 'linux-browsers'
+    assert set(job) == {'executor', 'steps'}
+    job_steps = [step_name(step) for step in job['steps']]
+    deploy_steps = [step_name(step) for step in deploy['steps']]
+    for name in shared:
+        assert job_steps.count(name) == deploy_steps.count(name) == 1, name
+    assert [step for step in job_steps if step in shared] == shared
+    assert job['steps'][0] == 'checkout'
+    assert 'install-linux-system-dependencies' in job['steps']
+    assert {'install-deps-posix': {'pythons': '<< pipeline.parameters.PYTHON_VERSION >>'}} in job[
+        'steps'
+    ]
+    assert workflow_entries()['browser-load-check'] == {
+        'job': 'browser-load-check',
+        'filters': 'pipeline.parameters.browser-load-check == "run"',
+    }
+    # The check's command is written once, in the shared command
+    assert (
+        CIRCLECI_CONFIG_PATH.read_text(encoding='utf-8').count('nox -s browser-load-check') == 2
+    )  # the command's step name and its command line
+
+
+def step_name(step: str | dict[str, Any]) -> str:
+    """Return a job step's command or key: ``checkout``, or a command given parameters.
+
+    Returns:
+        The name.
+
+    """
+    if isinstance(step, str):
+        return step
+    ((name, _),) = step.items()
+    return name
+
+
+def test_mains_deploy_never_restores_a_browser_build_a_branch_saved():
+    """The deploy on main and the branches' check keep the browser build caches apart.
+
+    Ruled 2026-12-19, on the re-review.
+
+    The deploy publishes the pygame-ce wheel to players. A save never overwrites a key, so with
+    shared keys the first branch to build a commit's wheel would supply main's, and whether a
+    forked pull request may write the project's caches is a CircleCI project setting this
+    repository cannot see. Every key of both cache commands carries the cache owner, and the
+    deploy restores and saves ``main``'s, the pull requests' job ``branch``'s.
+    """
+    configuration = yaml.safe_load(CIRCLECI_CONFIG_PATH.read_text(encoding='utf-8'))
+    commands = configuration['commands']
+    owners = {
+        job: {
+            step_name(step): step[step_name(step)]['cache-owner']
+            for step in configuration['jobs'][job]['steps']
+            if step_name(step) in {'restore-browser-build-caches', 'save-browser-build-caches'}
+        }
+        for job in ('deploy-docs', 'browser-load-check')
+    }
+    keys = [
+        key
+        for name in ('restore-browser-build-caches', 'save-browser-build-caches')
+        for step in commands[name]['steps']
+        for key in (
+            *step.get('restore_cache', {}).get('keys', []),
+            step.get('save_cache', {}).get('key'),
+        )
+        if key
+    ]
+
+    assert owners == {
+        'deploy-docs': dict.fromkeys(
+            ('restore-browser-build-caches', 'save-browser-build-caches'), 'main'
+        ),
+        'browser-load-check': dict.fromkeys(
+            ('restore-browser-build-caches', 'save-browser-build-caches'), 'branch'
+        ),
+    }
+    assert len(keys) == 4
+    for key in keys:
+        assert key.startswith('<< parameters.cache-owner >>-'), key
+    for name in ('restore-browser-build-caches', 'save-browser-build-caches'):
+        assert commands[name]['parameters'] == {
+            'cache-owner': {'type': 'enum', 'enum': ['main', 'branch']}
+        }
+    # No other job touches these caches with a key of its own
+    text = CIRCLECI_CONFIG_PATH.read_text(encoding='utf-8')
+    assert text.count('pyodide-toolchain-v1-') == text.count('pygame-ce-pyodide-wheel-v1-') == 2
 
 
 def test_the_docs_deploy_publishes_mains_latest_commit_once():
@@ -1030,11 +1221,15 @@ def test_the_docs_deploy_publishes_mains_latest_commit_once():
     job = configuration[configuration.index('\n  deploy-docs:\n') :]
     job = job[: job.index('\nworkflows:\n')]
 
+    submodule = job.index('      - checkout-pygame-ce-submodule\n')
     move = job.index('git checkout --quiet --detach origin/main')
     assert 'git fetch --quiet origin main gh-pages' in job[:move]
-    assert move < job.index('git submodule update --init third_party/pygame-ce')
+    assert move < submodule
     assert move < job.index('nox -s docs-deploy')
-    assert 'circleci-agent step halt' in job[move : job.index('git submodule update')]
+    assert 'circleci-agent step halt' in job[move:submodule]
+    assert 'git submodule update --init third_party/pygame-ce' in circleci_command_text(
+        name='checkout-pygame-ce-submodule'
+    )
 
 
 def test_the_docs_deploy_job_publishes_without_measuring():
@@ -4222,6 +4417,22 @@ def jobs_that_run_tests(*, platform_marker: str) -> dict[str, str]:
     }
 
 
+def circleci_command_text(*, name: str) -> str:
+    """Return a reusable command's text under ``commands:``, from its name to the next's.
+
+    Returns:
+        The command's lines.
+
+    """
+    configuration = CIRCLECI_CONFIG_PATH.read_text(encoding='utf-8')
+    commands = configuration[
+        configuration.index('\ncommands:\n') : configuration.index('\njobs:\n')
+    ]
+    start = commands.index(f'\n  {name}:\n')
+    following = re.search(r'^  [a-z0-9-]+:$', commands[start + 2 :], flags=re.MULTILINE)
+    return commands[start : start + 2 + following.start()] if following else commands[start:]
+
+
 def circleci_job_texts() -> dict[str, str]:
     """Return each CircleCI job's text by its name, from its name line to the next job's.
 
@@ -4398,6 +4609,69 @@ def test_taplo_leaves_the_worktrees_nested_in_this_checkout_alone():
     configuration = tomllib.loads((PROJECT_ROOT / '.taplo.toml').read_text(encoding='utf-8'))
 
     assert '.claude/**' in configuration['exclude']
+
+
+def taplo_check_exit_status(*, folder: Path, files: list[str]) -> int:
+    """Write badly formatted TOML files and the project's taplo settings in a folder, check it.
+
+    Only taplo's exit status is read, never its report: under load taplo has printed none of its
+    "not properly formatted" lines while still exiting 1
+    (bugs/2026-12-19-taplo-drops-its-report-under-load.md). The files are written in text mode,
+    so they take the platform's line ends, and taplo is told the same ending (its ``crlf``
+    option), so a line ending is never what it objects to.
+
+    Args:
+        folder: An empty folder.
+        files: The badly formatted files to write, relative to the folder.
+
+    Returns:
+        taplo's exit status: 0 when every file it checked is formatted.
+
+    """
+    taplo = shutil.which('taplo')
+    if taplo is None:
+        pytest.skip('taplo is not installed (it has no Linux ARM wheel)')
+    # Read and written as text, so the copy takes the platform's line ends whatever the checkout's
+    (folder / '.taplo.toml').write_text(
+        (PROJECT_ROOT / '.taplo.toml').read_text(encoding='utf-8'), encoding='utf-8'
+    )
+    for name in files:
+        path = folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('a   =   1\n', encoding='utf-8')
+    crlf = 'true' if os.linesep == '\r\n' else 'false'
+    completed = run_command(
+        command=[taplo, 'format', '--check', '--option', f'crlf={crlf}'],
+        environment=dict(os.environ),
+        timeout_seconds=60,
+        capture_output=OutputCapture.TOGETHER,
+        working_directory=folder,
+    )
+    return completed.returncode
+
+
+def test_taplo_checks_a_badly_formatted_file_outside_the_environments(tmp_path):
+    """The control: taplo does check this kind of folder, and fails a badly formatted file."""
+    assert taplo_check_exit_status(folder=tmp_path, files=['services/project/checked.toml']) != 0
+
+
+def test_taplo_leaves_a_nested_projects_environment_alone(tmp_path):
+    """A badly formatted TOML file in a nested .venv or .nox is not checked.
+
+    taplo does not follow .gitignore, and services/ai-service/.venv (made by nox -s
+    lint-ai-service) holds installed packages' TOML that fails the check: the excludes must match
+    at any depth, not only at the root. The folder holds only those files (and the settings), so
+    exit status 0 means taplo skipped them; the control test above shows it checks others.
+    """
+    exit_status = taplo_check_exit_status(
+        folder=tmp_path,
+        files=[
+            'services/project/.venv/lib/package/hidden.toml',
+            'services/project/.nox/session/hidden.toml',
+        ],
+    )
+
+    assert exit_status == 0
 
 
 SOUND_RENDER_FIXTURE = 'tests/audio/fixtures/engine_sound_renders.toml'
@@ -5029,33 +5303,412 @@ def test_the_infra_sessions_node_tests_name_their_files_never_a_folder():
     assert named == test_files
 
 
-def test_the_site_deploys_from_main_once_the_infra_tests_pass():
-    """play.glitchy.games publishes from main alone, once its infrastructure tests pass.
-
-    It publishes beside the docs, not after them.
+def test_the_site_deploys_from_main_once_the_infra_tests_pass_and_the_games_are_built():
+    """play.glitchy.games publishes from main alone, after its tests and the docs deploy.
 
     The owner, 2026-11-20: "essentially would like docs and site publish to happen in parallel"
-    (it was "after docs publish", 2026-10-28). The site publishes ``src/website``, not the docs'
-    output, so it needs nothing from deploy-docs; test-website-aws-infrastructure still tests the
-    code that publishes.
+    (it was "after docs publish", 2026-10-28), when the site was ``src/website`` alone and
+    needed nothing from deploy-docs. The owner, 2026-12-19: deploy-site waits for deploy-docs
+    and reuses its games build, so the games are built once per merge (reversing the side by
+    side); test-website-aws-infrastructure still tests the code that publishes.
     """
     entry = circleci_workflow_job(name='deploy-site')
 
-    assert f'requires:\n            - {WEBSITE_INFRASTRUCTURE_JOB}\n          filters:' in entry
+    assert (
+        f'requires:\n            - {WEBSITE_INFRASTRUCTURE_JOB}\n            - deploy-docs\n'
+        '          filters:'
+    ) in entry
     assert 'branches:\n              only: main\n' in entry
     assert SITE_DEPLOY_LOCK in entry
     assert 'nox -s site-publish' in circleci_job_definition(name='deploy-site')
 
 
-def test_the_docs_and_site_deploys_run_side_by_side():
-    """Neither deploy waits for the other: different locks, and neither requires the other."""
+def test_the_docs_deploy_never_waits_for_the_site():
+    """The docs keep their own lock and wait for nothing; the site holds its own lock.
+
+    The site waits for the docs (their games); the docs never wait for the site, so a failed
+    site publish can't hold the docs back.
+    """
     docs_entry = circleci_workflow_job(name='deploy-docs')
     site_entry = circleci_workflow_job(name='deploy-site')
 
     assert SITE_DEPLOY_LOCK not in docs_entry
     assert DOCS_DEPLOY_LOCK not in site_entry
-    assert '- deploy-docs\n' not in site_entry
     assert '- deploy-site\n' not in docs_entry
+
+
+def deploy_docs_job_text() -> str:
+    """Return deploy-docs' job definition, up to the workflows.
+
+    Returns:
+        The text.
+
+    """
+    configuration = CIRCLECI_CONFIG_PATH.read_text(encoding='utf-8')
+    job = configuration[configuration.index('\n  deploy-docs:\n') :]
+    return job[: job.index('\n  markdown-checks:\n')]
+
+
+def test_the_docs_deploy_hands_its_games_to_the_site_deploy():
+    """deploy-docs persists the games its deploy built, after building them, for deploy-site.
+
+    So the games are built once per merge, in the job that already holds the Pyodide toolchain
+    and the wheel's cache.
+    """
+    job = deploy_docs_job_text()
+
+    deploy = job.index('nox -s docs-deploy -- --no-measure')
+    persist = job.index('- persist_to_workspace:', deploy)
+    assert job[persist:].startswith(
+        '- persist_to_workspace:\n          root: .\n          paths:\n'
+        '            - build/browser/site\n'
+    )
+
+
+def test_the_docs_deploy_tells_the_site_deploy_when_it_built_no_games():
+    """A docs deploy that stops (main's docs already published) says so in the workspace first.
+
+    The stop ends the job: the note is persisted before it, so deploy-site can tell "no games
+    because another deploy built them" from games that went missing.
+    """
+    job = deploy_docs_job_text()
+
+    note = job.index('echo "$latest" > website-handoff/docs-already-published')
+    persist = job.index('            - website-handoff\n')
+    halt = job.index('circleci-agent step halt')
+    assert note < persist < halt < job.index('nox -s docs-deploy')
+
+
+def deploy_site_choice_step() -> str:
+    """Return deploy-site's step that picks the commit to publish.
+
+    Returns:
+        Its text.
+
+    """
+    definition = circleci_job_definition(name='deploy-site')
+    start = definition.index('name: "Move to main\'s latest commit, which deploy-docs built')
+    return definition[start : definition.index('      - restore-uv-cache-posix', start)]
+
+
+def deploy_site_choice_script() -> str:
+    """Return the shell script of deploy-site's choice step, as CircleCI runs it.
+
+    Returns:
+        The script, its YAML indentation removed.
+
+    """
+    step = deploy_site_choice_step()
+    body = step[step.index('command: |\n') + len('command: |\n') :]
+    return '\n'.join(line.removeprefix(' ' * 12) for line in body.splitlines()) + '\n'
+
+
+def run_git(*arguments: str, directory: Path) -> str:
+    """Run git in a folder, failing the test on an error.
+
+    Returns:
+        Its standard output, stripped.
+
+    """
+    completed = run_command(
+        command=['git', '-c', 'user.name=t', '-c', 'user.email=t@t.invalid', *arguments],
+        environment=dict(os.environ),
+        timeout_seconds=60.0,
+        capture_output=OutputCapture.APART,
+        working_directory=directory,
+    )
+    assert completed.returncode == 0, completed.stderr
+    return completed.stdout.strip()
+
+
+class LiveCheckAnswer(BaseModel):
+    """What the stand-in live check answers: its exit status and what it prints.
+
+    The real one is ``infra/src/glitchy_site/games_site.py`` (unit-tested in
+    infra/tests/test_glitchy_site_games_site.py): exit 0 when the live games are the commit's,
+    1 with the reason and how to republish on standard error otherwise.
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    exit_status: int = 0
+    stdout: str = ''
+    stderr: str = ''
+
+
+# The real live check's script, as the step runs it (from the checkout's root)
+LIVE_CHECK_SCRIPT = 'infra/src/glitchy_site/games_site.py'
+
+
+class ChoiceStepRun(BaseModel):
+    """What deploy-site's choice step did, run under bash with stand-ins.
+
+    Attributes:
+        exit_status: The step's exit status.
+        stdout: What it printed.
+        stderr: What it printed as errors.
+        halted: Whether it asked ``circleci-agent step halt``.
+        commits: ``first`` (the pipeline's commit) and ``tip`` (main's latest), by name.
+        live_checks: Each live check's arguments (the script, then its options).
+        head: The checkout's HEAD after the step.
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    exit_status: int
+    stdout: str
+    stderr: str
+    halted: bool
+    commits: dict[str, str]
+    live_checks: list[str]
+    head: str
+
+
+def run_choice_step(
+    tmp_path: Path,
+    *,
+    games_commit: str | None,
+    already_published: str | None,
+    live_check: LiveCheckAnswer | None = None,
+) -> ChoiceStepRun:
+    """Run deploy-site's choice step under bash against a real repository and stand-ins.
+
+    The repository's origin has main at ``first`` then ``tip``; the job starts on ``first``.
+    ``circleci-agent`` records its calls. ``python3`` is the real one, but for the live check
+    (``LIVE_CHECK_SCRIPT``), which it records and answers with ``live_check``: nothing reaches
+    the network (none staged: it fails as a check would that could not read the stamp).
+
+    Args:
+        tmp_path: The test's folder.
+        games_commit: The commit, by name, the workspace's games were built from (None: none).
+        already_published: The commit, by name, deploy-docs found published (None: it built).
+        live_check: The live check's answer.
+
+    Returns:
+        What the step did.
+    """
+    real_python = shutil.which('python3')
+    assert real_python is not None
+    origin = tmp_path / 'origin.git'
+    run_git('init', '--quiet', '--bare', str(origin), directory=tmp_path)
+    checkout = tmp_path / 'project'
+    run_git('clone', '--quiet', str(origin), str(checkout), directory=tmp_path)
+    run_git('commit', '--quiet', '--allow-empty', '-m', 'first', directory=checkout)
+    commits = {'first': run_git('rev-parse', 'HEAD', directory=checkout)}
+    run_git('push', '--quiet', 'origin', 'HEAD:main', directory=checkout)
+    run_git('commit', '--quiet', '--allow-empty', '-m', 'tip', directory=checkout)
+    run_git('push', '--quiet', 'origin', 'HEAD:main', directory=checkout)
+    # The job starts on the commit its pipeline was made for, not main's tip
+    run_git('checkout', '--quiet', '--detach', commits['first'], directory=checkout)
+    commits['tip'] = run_git('rev-parse', 'origin/main', directory=checkout)
+    if games_commit is not None:
+        site = checkout / 'build' / 'browser' / 'site'
+        site.mkdir(parents=True)
+        (site / 'site_build.json').write_text(
+            json.dumps({'commit': commits[games_commit], 'games': []}), encoding='utf-8'
+        )
+    if already_published is not None:
+        (checkout / 'website-handoff').mkdir()
+        (checkout / 'website-handoff' / 'docs-already-published').write_text(
+            commits[already_published] + '\n', encoding='utf-8'
+        )
+    records = tmp_path / 'records'
+    records.mkdir()
+    answer = live_check or LiveCheckAnswer(exit_status=1, stderr='no answer staged\n')
+    (records / 'answer.out').write_text(answer.stdout, encoding='utf-8')
+    (records / 'answer.err').write_text(answer.stderr, encoding='utf-8')
+    stand_ins = tmp_path / 'bin'
+    stand_ins.mkdir()
+    stand_in_scripts = {
+        'circleci-agent': f'echo "$@" >> "{records}/halted"\n',
+        'python3': (
+            f'if [ "$1" = "{LIVE_CHECK_SCRIPT}" ]; then\n'
+            f'  echo "$@" >> "{records}/live_checks"\n'
+            f'  cat "{records}/answer.out"\n'
+            f'  cat "{records}/answer.err" >&2\n'
+            f'  exit {answer.exit_status}\n'
+            'fi\n'
+            f'exec "{real_python}" "$@"\n'
+        ),
+    }
+    for name, body in stand_in_scripts.items():
+        stand_in = stand_ins / name
+        stand_in.write_text('#!/bin/sh\n' + body, encoding='utf-8')
+        stand_in.chmod(0o755)
+    script = tmp_path / 'choice.sh'
+    script.write_text(deploy_site_choice_script(), encoding='utf-8')
+    environment = dict(os.environ)
+    environment['PATH'] = os.pathsep.join([str(stand_ins), environment.get('PATH', '')])
+
+    completed = run_command(
+        command=['bash', str(script)],
+        environment=environment,
+        timeout_seconds=60.0,
+        capture_output=OutputCapture.APART,
+        working_directory=checkout,
+    )
+
+    def recorded(name: str) -> list[str]:
+        path = records / name
+        return path.read_text(encoding='utf-8').splitlines() if path.is_file() else []
+
+    halts = recorded('halted')
+    assert halts in ([], ['step halt']), halts
+    return ChoiceStepRun(
+        exit_status=completed.returncode,
+        stdout=completed.stdout,
+        stderr=completed.stderr,
+        halted=bool(halts),
+        commits=commits,
+        live_checks=recorded('live_checks'),
+        head=run_git('rev-parse', 'HEAD', directory=checkout),
+    )
+
+
+# The decisions deploy-site's choice step makes from the workspace: games of main's tip publish;
+# none fail; main moved on (from the games, or from the docs deploy found published) stops,
+# successfully, for the newer pipeline to publish
+CHOICE_CASES = {
+    'games-of-the-tip': ('tip', None, 0, False),
+    'no-games': (None, None, 1, False),
+    'main-moved-on': ('first', None, 0, True),
+    'main-moved-on-after-docs-already-published': (None, 'first', 0, True),
+}
+
+
+@apt_script_needs_bash
+@pytest.mark.parametrize(
+    ('games_commit', 'already_published', 'exit_status', 'halted'),
+    CHOICE_CASES.values(),
+    ids=CHOICE_CASES.keys(),
+)
+def test_the_site_deploys_choice_step_publishes_only_the_tips_games(
+    tmp_path, games_commit, already_published, exit_status, halted
+):
+    """The step itself, run under bash against a real repository and a stand-in agent.
+
+    It is the gate that decides whether the live site is published, so it is run, not only read.
+    None of these reads the live site.
+    """
+    run = run_choice_step(tmp_path, games_commit=games_commit, already_published=already_published)
+
+    assert run.exit_status == exit_status, run.stderr
+    assert run.halted is halted
+    assert run.live_checks == []
+    if exit_status == 0 and not halted:
+        assert run.head == run.commits['tip']
+        assert f'publishing main at {run.commits["tip"]}' in run.stdout
+    if exit_status != 0:
+        assert 'No browser games from deploy-docs' in run.stderr
+
+
+@apt_script_needs_bash
+def test_docs_already_published_stops_green_when_the_live_check_passes(tmp_path):
+    """The live games are the commit whose docs are published: nothing to do, stop green.
+
+    The owner, 2026-12-19: before stopping as "already published", check the live stamp (over
+    plain HTTPS, no AWS) names that commit. The step asks the live check about main's tip.
+    """
+    run = run_choice_step(
+        tmp_path,
+        games_commit=None,
+        already_published='tip',
+        live_check=LiveCheckAnswer(stdout="The live games are the tip's: nothing to publish\n"),
+    )
+
+    assert run.exit_status == 0, run.stderr
+    assert run.halted
+    assert run.live_checks == [f'{LIVE_CHECK_SCRIPT} --commit {run.commits["tip"]}']
+    assert 'nothing to publish' in run.stdout
+    assert run.head == run.commits['first']
+
+
+@apt_script_needs_bash
+def test_docs_already_published_fails_when_the_live_check_fails(tmp_path):
+    """The live check fails (any reason): the job fails with its message, and never halts."""
+    message = "The live site is not the tip's: the live games are the first's.\nTo republish: ...\n"
+    run = run_choice_step(
+        tmp_path,
+        games_commit=None,
+        already_published='tip',
+        live_check=LiveCheckAnswer(exit_status=1, stderr=message),
+    )
+
+    assert run.exit_status == 1
+    assert not run.halted
+    assert run.live_checks == [f'{LIVE_CHECK_SCRIPT} --commit {run.commits["tip"]}']
+    assert message in run.stderr
+
+
+def test_the_live_check_the_step_runs_is_the_real_one():
+    """The script the step names exists, and is the module with the live check's command."""
+    script = PROJECT_ROOT / LIVE_CHECK_SCRIPT
+    text = script.read_text(encoding='utf-8')
+
+    assert f'python3 {LIVE_CHECK_SCRIPT} --commit "$published"' in deploy_site_choice_step()
+    assert "if __name__ == '__main__':\n    sys.exit(main())" in text
+    assert 'def live_games_problem(' in text
+
+
+def test_the_live_check_loads_as_a_plain_file_with_no_project_installed():
+    """Run the real file by path, as the step does, isolated (-I): it loads and parses its options.
+
+    Without --commit it stops at the usage error (exit 2) before any read, so nothing reaches
+    the network. -I keeps the file's own folder and the user's site off the path, so it loads
+    on the standard library alone, as the image's python3 runs it before any project is set up.
+    """
+    completed = run_command(
+        command=[sys.executable, '-I', LIVE_CHECK_SCRIPT],
+        # -I ignores PYTHONPATH and the like, so this environment adds nothing to its path
+        environment=dict(os.environ),
+        timeout_seconds=60.0,
+        capture_output=OutputCapture.APART,
+        working_directory=PROJECT_ROOT,
+    )
+
+    assert completed.returncode == 2, completed.stderr
+    assert '--commit' in completed.stderr
+    assert not completed.stdout
+
+
+def test_the_site_deploy_takes_the_games_from_the_workspace_and_fails_without_them():
+    """deploy-site attaches deploy-docs' workspace; games missing from it fail the job.
+
+    Not a stop: a missing stamp means the games went missing, and the site would lose /games/.
+    """
+    definition = circleci_job_definition(name='deploy-site')
+    step = deploy_site_choice_step()
+
+    assert definition.index('- attach_workspace:\n          at: .\n') < definition.index(step)
+    missing = step.index('if [ ! -f "$stamp" ]; then')
+    assert 'stamp=build/browser/site/site_build.json' in step[:missing]
+    assert 'exit 1' in step[missing : step.index('fi', missing)]
+
+
+def test_the_site_deploy_stops_when_another_pipeline_publishes():
+    """Main moved on since deploy-docs started: stop, successfully, for the newer pipeline.
+
+    That holds whether deploy-docs built the games or found the docs published. When the docs
+    are main's latest and already published, the job stops only after the live games' stamp
+    names that commit (the owner, 2026-12-19); the runs above prove each answer.
+    """
+    step = deploy_site_choice_step()
+
+    for condition in (
+        'if [ "$published" != "$latest" ]; then',
+        'if [ "$built" != "$latest" ]; then',
+    ):
+        start = step.index(condition)
+        block = step[start : step.index(' fi\n', start)]
+        assert 'circleci-agent step halt' in block
+        assert 'exit 0' in block
+    already = step[step.index('if [ -f website-handoff/docs-already-published ]; then') :]
+    already = already[: already.index('\n            fi\n')]
+    assert f'python3 {LIVE_CHECK_SCRIPT} --commit' in already
+    # Under set -e the check's failure ends the step before the halt
+    assert already.index('--commit') < already.index(
+        'circleci-agent step halt', already.index('--commit')
+    )
 
 
 def test_the_site_deploy_uses_oidc_not_stored_keys():
@@ -5346,6 +5999,10 @@ def test_every_step_that_builds_the_browser_wheel_lets_uv_replace_a_stale_venv()
 ON_MAIN_CHECK = ('git', 'merge-base', '--is-ancestor', 'HEAD', 'origin/main')
 
 
+# The commit ``git rev-parse HEAD`` names in the site-publish sessions below
+PUBLISHED_COMMIT = 'c' * 40
+
+
 def site_publish_session(*, posargs: list[str], git_status: str = '') -> RecordingSession:
     """Run ``nox -s site-publish`` with these arguments against a recording session.
 
@@ -5359,7 +6016,10 @@ def site_publish_session(*, posargs: list[str], git_status: str = '') -> Recordi
     """
     import noxfile
 
-    session = RecordingSession(posargs=posargs, outputs={'git': git_status})
+    session = RecordingSession(
+        posargs=posargs,
+        outputs={'git': git_status, 'git rev-parse': f'{PUBLISHED_COMMIT}\n'},
+    )
     noxfile.site_publish(session)
     return session
 
@@ -5410,6 +6070,101 @@ def test_a_dry_run_or_a_preview_publishes_without_the_main_check(flag):
     assert ('--dry-run' in publish_command(session)) is (flag == '--dry-run')
 
 
+def test_the_site_publishes_the_website_with_this_commits_games_by_default():
+    """With no arguments: src/website, the games at games/, checked against HEAD.
+
+    The publisher (glitchy_site.publish) refuses games not built from the commit it is given,
+    so the session gives it HEAD, read before the publish; the deploy-site job hands it the games
+    deploy-docs built (build/browser/site).
+    """
+    session = site_publish_session(posargs=[])
+
+    command = publish_command(session)
+    arguments = command[command.index('glitchy_site.publish') + 1 :]
+    assert arguments == (
+        '--source',
+        'src/website',
+        '--games',
+        'build/browser/site',
+        '--commit',
+        PUBLISHED_COMMIT,
+    )
+    head_at = session.commands.index(('git', 'rev-parse', 'HEAD'))
+    assert head_at < session.commands.index(command)
+
+
+def test_the_site_publishes_without_games_only_when_told():
+    """--without-games publishes the source alone (deleting any games the bucket holds)."""
+    session = site_publish_session(posargs=['--without-games'])
+
+    command = publish_command(session)
+    assert '--without-games' in command
+    assert '--games' not in command
+    assert '--commit' not in command
+    assert ('git', 'rev-parse', 'HEAD') not in session.commands
+
+
+def test_the_site_publish_gives_its_own_games_folder_the_head_commit_too():
+    """Another games folder is still checked against HEAD, never a commit typed by hand."""
+    command = publish_command(site_publish_session(posargs=['--games', 'elsewhere']))
+
+    assert command[command.index('--games') + 1] == 'elsewhere'
+    assert command.count('--games') == 1
+    assert command[command.index('--commit') + 1] == PUBLISHED_COMMIT
+
+
+@pytest.mark.parametrize(
+    ('posargs', 'expected'),
+    [
+        pytest.param(
+            ['--games=elsewhere'],
+            ('--source', 'src/website', '--games', 'elsewhere', '--commit', PUBLISHED_COMMIT),
+            id='games',
+        ),
+        pytest.param(
+            ['--source=other', '--without-games'],
+            ('--source', 'other', '--without-games'),
+            id='source',
+        ),
+    ],
+)
+def test_the_site_publish_reads_the_equals_forms_as_the_spaced_ones(posargs, expected):
+    """``--games=DIR`` is the folder typed, not overridden by the default (argparse keeps the last).
+
+    The uncommitted-changes check reads ``--source=DIR``'s folder too.
+    """
+    session = site_publish_session(posargs=posargs)
+
+    command = publish_command(session)
+    assert command[command.index('glitchy_site.publish') + 1 :] == expected
+    source = expected[expected.index('--source') + 1]
+    assert ('git', 'status', '--porcelain', '--', source) in session.commands
+
+
+def test_the_site_publish_refuses_a_commit_typed_by_hand_in_the_equals_form():
+    """``--commit=SHA`` is refused as ``--commit SHA`` is."""
+    import noxfile
+
+    session = RecordingSession(posargs=[f'--commit={"a" * 40}'])
+
+    with pytest.raises(RuntimeError, match='--commit'):
+        noxfile.site_publish(session)
+
+    assert not [command for command in session.commands if 'glitchy_site.publish' in command]
+
+
+def test_the_site_publish_refuses_a_commit_typed_by_hand():
+    """--commit is HEAD, read by the session: a typed one could pass games built elsewhere."""
+    import noxfile
+
+    session = RecordingSession(posargs=['--commit', 'a' * 40])
+
+    with pytest.raises(RuntimeError, match='--commit'):
+        noxfile.site_publish(session)
+
+    assert not [command for command in session.commands if 'glitchy_site.publish' in command]
+
+
 def test_the_docs_deploy_shares_the_on_main_check():
     """docs-deploy refuses a checkout off main with the same command as site-publish."""
     assert ON_MAIN_CHECK in docs_deploy_commands(posargs=['--no-measure'])
@@ -5419,16 +6174,27 @@ def test_the_docs_deploy_shares_the_on_main_check():
 def test_the_site_deploy_publishes_mains_latest_commit():
     """The deploy moves to main's tip before publishing, so an older pipeline cannot win.
 
-    With its own lock and only test-website-aws-infrastructure to wait for (the owner,
-    2026-11-20), a site deploy
-    from an older pipeline could otherwise finish after a newer one and put the older site back.
+    With its own lock (the owner, 2026-11-20), a site deploy from an older pipeline could
+    otherwise finish after a newer one and put the older site back. The tip is the commit
+    deploy-docs built the games from, or the deploy stops
+    (``test_the_site_deploy_stops_when_another_pipeline_publishes``).
     """
     definition = circleci_job_definition(name='deploy-site')
 
-    move = definition.index('git checkout --quiet --detach origin/main')
-    assert 'git fetch --quiet origin main' in definition[:move]
+    latest = definition.index('latest=$(git rev-parse origin/main)')
+    move = definition.index('git checkout --quiet --detach "$latest"')
+    assert 'git fetch --quiet origin main' in definition[:latest]
     publish = definition.index('            nox -s site-publish\n')
-    assert definition.index('- checkout') < move < publish
+    assert definition.index('- checkout') < latest < move < publish
+
+
+def test_the_site_deploy_names_a_missing_oidc_token():
+    """No OIDC token fails with what is missing, not bash's "unbound variable"."""
+    definition = circleci_job_definition(name='deploy-site')
+
+    assert 'oidc_token="${CIRCLE_OIDC_TOKEN_V2:-}"' in definition
+    assert 'CIRCLE_OIDC_TOKEN_V2 is not set' in definition
+    assert '"$CIRCLE_OIDC_TOKEN_V2"' not in definition
 
 
 # --- the font cache the tests read (decision 14 of

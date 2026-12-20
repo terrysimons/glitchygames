@@ -48,6 +48,7 @@ from glitchygames.movement import Speed
 from glitchygames.randomness import random_stream
 from glitchygames.scenes import Scene
 from glitchygames.scenes.builtin_scenes.game_over_scene import GameOverScene
+from glitchygames.sprite_calls import call_sprite_handler
 from glitchygames.state import SaveManager, open_saves
 from glitchygames.state.high_scores import (
     HighScoreEntry,
@@ -397,8 +398,10 @@ class Game(Scene):
                 if ball.alive():
                     self._debug_log_ball_trajectory(ball_index=i, ball=ball)
 
+        # The group may hold sprites without dt_tick (a replay's ghost, a plain pygame sprite):
+        # ask each first (bugs/2026-12-19-games-tick-every-sprite-of-their-scene-unasked.md)
         for sprite in self.all_sprites:
-            sprite.dt_tick(dt)
+            call_sprite_handler(sprite, 'dt_tick', dt)
 
         # Debug log ball positions and speeds after update
         if debug_enabled:

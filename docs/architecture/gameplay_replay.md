@@ -314,8 +314,32 @@ the game does, stay the replay's own (`REPLAY_LOCAL_OPTIONS`, `src/glitchygames/
 the first event its scene does not handle, whatever the recorded run had, and without it (the
 default) no recording turns that check on. A recorded `font_system: freetype` replays as `auto` unless the header
 holds `font_system_meaning: three-value` (recordings made before `--font-system` had `auto`
-record `freetype` for what is now `auto`; `recording-file.md` has the field). It refuses, logging the reason and exiting with one of the
-[exit codes](#exit-codes), when:
+record `freetype` for what is now `auto`; `recording-file.md` has the field).
+
+Feature flags are the replay's own (their options are in `REPLAY_LOCAL_OPTIONS`), but for a
+`gameplay` flag, which changes what the game does and so is served back (rule 4 of
+`src/glitchygames/feature_flags.py`; plans/2026-12-19-feature-flags.md, decisions 2 and 3): once
+the recorded options are in place, before any scene is built, each gameplay flag answers the value
+the recording holds, or its declared `value_when_unrecorded` when the recording holds none (one
+made before the flag existed), whatever the replay's command line says. Its state's reason is
+`RECORDED`, and a value typed on the replay's command line that differs gets one WARNING
+(`--no-NAME is overridden: the gameplay flag replays on, as the recording says`). A restarted
+replay is a replay of its own, in its own process, and an Arcade tile playing a recording is one
+in its own engine context: each is served the same way, and a live game in the same process keeps
+its own value. A playback scope inside a live run (an in-game demo; In-game playback, below) is
+served its recording's gameplay flag values the same way for the scope's length, and the live
+run's own answers are back as the scope ends, also when it ends by an error (the owner's decision,
+2026-12-19). A demo that holds a removed flag's other value, or a value that is not true or false,
+starts nothing, with one WARNING (`No demo: the recording cannot be replayed: ...`), as any demo
+that cannot be replayed: a title screen's demo never ends the game. An instant replay keeps the
+run's own values, as its journal is the same run. A recording holding options this build does not have, such as a gameplay flag a
+newer build declares, replays with one WARNING naming them (`The recording holds options this
+game does not have (...)`), as nothing replays them. An option the game's parser has that stores
+no value (`--help`, a game's `--version`) is not named: Paddle Slap's and Brave Adventurer's
+goldens and Paddle Slap's demo hold `version`, recorded when `--version` still stored one. No
+gameplay flag is declared yet.
+
+It refuses, logging the reason and exiting with one of the [exit codes](#exit-codes), when:
 
 - the recording is of another game (the header's `game` and each scene start's `scene` name
   their classes by logical names, `src/glitchygames/logical_names.py`: the layer, the module path
@@ -324,6 +348,10 @@ record `freetype` for what is now `auto`; `recording-file.md` has the field). It
   recording made before logical names is compared by its exact `game_module` and
   `scene_module`, and a `--rebaseline` of it writes the logical names), cannot be read (not gzip,
   no permission, a directory) or has an unsupported format version: `UNUSABLE_INPUT` (65);
+- the recording holds a removed gameplay flag at the value whose path was deleted
+  (`RETIRED_GAMEPLAY_FLAGS` in `src/glitchygames/feature_flags.py` keeps each removed one's kept
+  value), or a gameplay flag's value that is not true or false: `UNUSABLE_INPUT` (65), naming the
+  flag, rather than a replay that diverges for no visible reason;
 - the recording's game or scene has the same class name as the one loaded but another logical
   module (any class that moved to another logical module, for instance Bitmappy's scene, which
   left `glitchygames.bitmappy.editor` for `apps.bitmappy.editor:BitmapEditorScene`): a plain replay

@@ -412,7 +412,9 @@ class HeldPresses:
         """
         return self._let_go_last == (_pressed_control(event=event), PressGivenTo.TAKEOVER)
 
-    def is_repeat_of_held_press(self: Self, *, event: TakeoverInputEvent) -> bool:
+    def is_repeat_of_held_press(
+        self: Self, *, event: TakeoverInputEvent | pygame.event.Event
+    ) -> bool:
         """Report whether the press being delivered is key repeat: its control was already down.
 
         Args:
@@ -533,6 +535,38 @@ def _scene_manager_for_class(*, scene_manager_class: type[SceneManager]) -> Scen
     return None
 
 
+def is_key_repeat_in_the_current_context(*, event: object) -> bool:
+    """Report whether a key press is SDL's repeat of a key already down, as it is delivered.
+
+    For ``ActionMap`` (glitchygames/input/action_map.py), which names an action for a key's
+    press only, never for its repeats, unless the binding asks for them
+    (bugs/2026-12-19-a-held-key-repeats-its-action.md). The one answer the quit gate uses too
+    (``SceneManager.quit_game``): True only while that repeat is being delivered
+    (``SceneManager.is_key_repeat_being_delivered``), so a key-down asked about outside its
+    delivery (saved and handled later) is a press, whatever was delivered since.
+
+    Every scene manager the context holds is asked, whatever class it is held under (a subclass
+    made before any ``SceneManager()`` is held under its own class only): only the one delivering
+    the event can say yes. None is made.
+
+    Args:
+        event: The event (a key press; anything else is no repeat).
+
+    Returns:
+        True for the key press being delivered when its key was already down; False for anything
+        else, outside a delivery, and when the context has no scene manager (a map used outside a
+        running game).
+
+    """
+    if not isinstance(event, events.KeyEvent) or event.type != pygame.KEYDOWN:
+        return False
+    scene_managers = current_context().value(slot=SCENE_MANAGERS_SLOT).values()
+    return any(
+        scene_manager is not None and scene_manager.is_key_repeat_being_delivered(event=event)
+        for scene_manager in scene_managers
+    )
+
+
 def release_live_voices_in_the_current_context() -> None:
     """Silence the current context's live voices and give their channels back.
 
@@ -542,6 +576,26 @@ def release_live_voices_in_the_current_context() -> None:
     scene_manager = _scene_manager_for_class(scene_manager_class=SceneManager)
     if scene_manager is not None:
         scene_manager.release_live_voices()
+
+
+def quit_in_the_current_context() -> bool:
+    """Ask the current context's scene manager to end the run (``SceneManager.quit``), if any.
+
+    For ``GameEngine.quit_game``, which pygame also calls at every ``pygame.quit()``
+    (``pygame.register_quit``): looked up without making a scene manager. With none there is no
+    run to end, and nothing is posted: a QUIT posted then would be lost anyway, as
+    ``pygame.quit()`` empties SDL's queue after its quit callbacks run.
+
+    Returns:
+        True when a scene manager was asked, False when the context has none.
+
+    """
+    scene_manager = _scene_manager_for_class(scene_manager_class=SceneManager)
+    if scene_manager is None:
+        LOG.debug('No scene manager in this context: no run to quit, no QUIT posted')
+        return False
+    scene_manager.quit()
+    return True
 
 
 def _current_engine_options(owner: type) -> dict[str, Any] | None:
@@ -707,6 +761,9 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         # a scene to unpause; then the last switch, its scene in a tuple (None is a scene to
         # switch to: it ends the run); and a stop, which nothing asked for later undoes
         self._delivering_event: bool = False
+        # Whether the event being delivered is SDL's repeat of a key already down: a quit asked
+        # for meanwhile posts no QUIT (quit_game), as the key's press already asked
+        self._delivering_key_repeat: bool = False
         self._unpause_asked_for_in_event: Scene | None = None
         self._switch_asked_for_in_event: tuple[Scene | None] | None = None
         self._stop_asked_for_in_event: bool = False
@@ -2883,6 +2940,38 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         else:
             self._run_scene_frame()
 
+    def _begin_playback_session(self: Self, *, request: PlaybackRequest, live_scene: Scene) -> None:
+        """Save what the scope's end restores, push the scoped doors and serve its flags.
+
+        From the session on, an error ends the scope and ``_exit_playback`` restores all of it.
+
+        Args:
+            request: The scope to enter.
+            live_scene: The active scene, stashed for the scope.
+
+        """
+        session = request.begin_session(
+            live_scene=live_scene,
+            previous_scene=self.previous_scene,
+            fps_event_seconds=self._previous_fps_event_seconds,
+        )
+        push_scoped_sources(sources=request.sources)
+        try:
+            # Events an earlier scope held and has not delivered yet (it ended into a scene
+            # that started this one) belong to the live game: held again, ahead of this scope's
+            # own
+            request.sources.held_live_events[:0] = take_redelivered_events()
+            # From here on an error ends the scope, and _exit_playback restores all of the above
+            self._playback_session = session
+        except BaseException:
+            # No session yet, so _exit_playback has nothing to end: pop the doors here, or they
+            # stay pushed over the live game
+            pop_scoped_sources()
+            raise
+        # The recording's gameplay flag values, before its scene is rebuilt (its setup() may
+        # read one); _exit_playback puts the live run's back (rule 9 of replay/playback.py)
+        session.serve_gameplay_flags()
+
     def _enter_playback(self: Self, *, request: PlaybackRequest) -> None:
         """Begin a playback scope, between frames (glitchygames/replay/playback.py).
 
@@ -2912,24 +3001,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         if live_scene is None:  # pragma: no cover - a guard for callers outside the frame loop
             message = f'A {request.kind} playback needs an active scene to return to'
             raise RuntimeError(message)
-        session = request.begin_session(
-            live_scene=live_scene,
-            previous_scene=self.previous_scene,
-            fps_event_seconds=self._previous_fps_event_seconds,
-        )
-        push_scoped_sources(sources=request.sources)
-        try:
-            # Events an earlier scope held and has not delivered yet (it ended into a scene
-            # that started this one) belong to the live game: held again, ahead of this scope's
-            # own
-            request.sources.held_live_events[:0] = take_redelivered_events()
-            # From here on an error ends the scope, and _exit_playback restores all of the above
-            self._playback_session = session
-        except BaseException:
-            # No session yet, so _exit_playback has nothing to end: pop the doors here, or they
-            # stay pushed over the live game
-            pop_scoped_sources()
-            raise
+        self._begin_playback_session(request=request, live_scene=live_scene)
         # The playback's rumble (its scene's pulses and shakes) goes to a controller of its own
         # that reaches no device (_update_frame_services), so the live game's waits untouched.
         # First of all: _exit_playback needs it back whatever fails below (the devices' opening)
@@ -3048,7 +3120,9 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             if game_engine is not None:
                 game_engine.exit_playback_devices()
             pop_scoped_sources()
-            restore_stream_states(states=session.saved_random_states)
+            # The random streams and the flag answers as the scope began (rule 9 of
+            # replay/playback.py)
+            session.restore_streams_and_flags()
             set_frame_clock_seconds(seconds=session.saved_frame_clock_seconds)
             self._previous_fps_event_seconds = session.saved_fps_event_seconds
             # The playback's own scene switches set it to playback scenes
@@ -3390,7 +3464,21 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         return self.quit_game()
 
     def quit_game(self: Self) -> None:
-        """Quit the game."""
+        """Ask to end the run: post a QUIT, which ``on_quit_event`` takes in the next frame.
+
+        Asked while SDL's repeat of a held key is being delivered (``deliver_event``), it posts
+        nothing: the key's press asked already, and a repeat is no new press. So a scene or game
+        that quits on a key's press (the pause and game-over screens' ESC, the games' Q) asks once
+        per press however long the key is held, without asking ``is_key_repeat`` itself
+        (bugs/2026-12-19-holding-esc-on-the-pause-screen-asks-to-quit-on-every-repeat.md).
+
+        The one gate, by design (the owner, 2026-12-19): a quit asked while a key's repeat is being
+        delivered is dropped, whoever asks. A "hold a key to quit" feature must ask on the press,
+        never on its repeats.
+        """
+        if self._delivering_key_repeat:
+            self.log.info("Not posting QUIT: asked for by a held key's repeat, not a new press")
+            return
         # put a quit event in the event queue.
         self.log.info('POSTING QUIT EVENT')
         post_event(pygame.event.Event(pygame.QUIT, {}))
@@ -3619,7 +3707,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
 
         ``GameEngine.process_events`` delivers every event of the frame through here. A manager
         sends one event to several scene handlers (a release, then its chord), each looked up on
-        the active scene, so two rules hold (docs/architecture/event_system.md):
+        the active scene, so these rules hold (docs/architecture/event_system.md):
 
         - Scenes change between events, never during one: a ``switch_to_scene``,
           ``Scene.unpause`` or ``stop`` call in a handler is kept until the event is over, and
@@ -3627,6 +3715,10 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         - A takeover that asked (``next_scene``) to hand back to the scene waiting behind it does
           so here, not at the frame's end, so the frame's later events reach that scene. Every
           other ``next_scene`` waits for the frame's end: a pause screen needs its picture.
+
+        - A quit asked for while a key's repeat is delivered, by any of its handlers, posts no
+          QUIT (``quit_game``): a held key asks once, for its press
+          (bugs/2026-12-19-holding-esc-on-the-pause-screen-asks-to-quit-on-every-repeat.md).
 
         When delivering raises, the error goes on unchanged, with no switch made and none left for
         the next event. An event delivered while another still is (a handler that has the engine
@@ -3641,10 +3733,10 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
 
         """
         if self._delivering_event:
-            return deliver(event)
+            return self._deliver_noting_key_repeat(deliver=deliver, event=event)
         self._delivering_event = True
         try:
-            was_handled = deliver(event)
+            was_handled = self._deliver_noting_key_repeat(deliver=deliver, event=event)
             self._deliver_input_kept_for_unpausing_scene()
         finally:
             # Before any switch: one that raises must not leave the next event a switch to make
@@ -3665,6 +3757,34 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         )
         self._hand_back_to_paused_scene()
         return was_handled
+
+    def _deliver_noting_key_repeat[EventType](
+        self: Self, *, deliver: Callable[[EventType], bool], event: EventType
+    ) -> bool:
+        """Run an event's handlers, noting while they run whether it is a key's repeat.
+
+        The one answer to "is this a repeat?" for the handlers: ``quit_game`` drops a quit asked
+        meanwhile, and every ActionMap names no action for it (``is_key_repeat_being_delivered``,
+        through ``is_key_repeat_in_the_current_context``). Outside a delivery the note is False.
+
+        Args:
+            deliver: Runs the event's handlers; returns whether the event was handled.
+            event: The event.
+
+        Returns:
+            What ``deliver`` returned.
+
+        """
+        delivering_key_repeat_before = self._delivering_key_repeat
+        self._delivering_key_repeat = (
+            isinstance(event, pygame.event.Event)
+            and event.type == pygame.KEYDOWN
+            and self._held_presses.is_repeat_of_held_press(event=event)
+        )
+        try:
+            return deliver(event)
+        finally:
+            self._delivering_key_repeat = delivering_key_repeat_before
 
     def _hand_back_to_paused_scene(self: Self) -> None:
         """Switch to the scene waiting behind the active takeover, if the takeover asked to.
@@ -3722,6 +3842,22 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
 
         """
         return self._held_presses.is_repeat_of_held_press(event=event)
+
+    def is_key_repeat_being_delivered(self: Self, *, event: events.KeyEvent) -> bool:
+        """Report whether this key press is SDL's repeat of a held key, and is being delivered now.
+
+        The delivery-scoped answer (``deliver_event`` notes it for the whole of one event's
+        delivery, ``_deliver_noting_key_repeat``): False between deliveries, so a repeat never
+        leaks into a later frame. ``is_key_repeat_in_the_current_context`` (ActionMap) asks it.
+
+        Args:
+            event: The key press.
+
+        Returns:
+            True while a repeat of this key is being delivered.
+
+        """
+        return self._delivering_key_repeat and self.is_key_repeat(event=event)
 
     def is_release_of_takeover_press(self: Self, *, event: TakeoverInputEvent) -> bool:
         """Report whether the release being delivered is of a press only a takeover was given.
@@ -5137,10 +5273,14 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         self._keys_pressed_in_scene.discard(key)
 
     def _handle_quit_key_press(self) -> None:
-        """Handle quit key press when no sprites are focused."""
+        """Ask to quit for a Q or Esc release when no sprites are focused.
+
+        Through ``scene_manager.quit()``, the one place that posts a QUIT
+        (tests/test_quit_post_source_guard.py). A release is never a key's repeat, so it always
+        posts.
+        """
         self.log.info('Quit requested')
-        # Post a QUIT event to ensure proper cleanup
-        post_event(pygame.event.Event(pygame.QUIT))
+        self.scene_manager.quit()
 
     @override
     def on_audio_device_added_event(self: Self, event: events.AudioDeviceEvent) -> None:

@@ -35,8 +35,10 @@ After the build, ``on_post_build`` copies the browser games (build/browser/site,
 however it is run: ``nox -s docs-deploy`` or a bare ``mkdocs gh-deploy``) builds them afresh
 first, every time, as a game may have changed (the owner, 2026-11-19), and publishes them only
 when the site's stamp (``SITE_STAMP_NAME``) says they were built from this commit with every game
-it lists; otherwise the deploy stops before anything is pushed (2026-11-19: a deploy copied a
-games site built six days earlier, and Zombies Ain't My Neighbors' play/ page vanished). A local
+it lists (``games_site_problem`` in infra/src/glitchy_site/games_site.py, the one check the
+website's publisher runs too); otherwise the deploy stops before anything is pushed (2026-11-19:
+a deploy copied a games site built six days earlier, and Zombies Ain't My Neighbors' play/ page
+vanished). A local
 build (``lint-docs``, ``docs-serve``) builds no games, as that needs the pygame-ce wheel's
 WebAssembly toolchain: it copies a games site built from this commit and otherwise leaves play/
 out, saying why.
@@ -51,7 +53,6 @@ from __future__ import annotations
 
 import contextlib
 import importlib.util
-import json
 import logging
 import os
 import posixpath
@@ -94,9 +95,15 @@ COMPLEXITY_GRAPHS_SETTINGS = frozenset({'', '0', COMPLEXITY_GRAPHS_ON})
 # The browser games' site (python -m scripts.build_browser_bundle all) and where the docs serve it
 BROWSER_GAMES_DIRECTORY = SCRIPTS_DIRECTORY.parent / 'build' / 'browser' / 'site'
 PLAY_DIRECTORY_NAME = 'play'
-# The games site's stamp, written by the builder (scripts/build_browser_bundle.py, whose
-# SITE_STAMP_NAME a test holds equal: mkdocs loads this file by path, so it cannot import it)
-SITE_STAMP_NAME = 'site_build.json'
+# The games site's check, shared with the website's publisher (glitchy_site.publish --games):
+# infra/ is its own project, not installed here, so its standard-library-only module is loaded by
+# path like the sibling scripts (one check, never a copy)
+GAMES_SITE_MODULE_PATH = (
+    SCRIPTS_DIRECTORY.parent / 'infra' / 'src' / 'glitchy_site' / 'games_site.py'
+)
+# Its own name, so a process that imported glitchy_site.games_site (infra's environment) and
+# this hook share one module, one GamesSiteRefusedError (load_script reuses a loaded module)
+GAMES_SITE_MODULE_NAME = 'glitchy_site.games_site'
 # The builder's command, run from the repository root, and how long a deploy waits for it (the
 # first build of the pygame-ce wheel takes several minutes)
 BROWSER_GAMES_BUILD = ('-m', 'scripts.build_browser_bundle', 'all')
@@ -240,6 +247,21 @@ def load_performance_script() -> ModuleType:
 
     """
     return load_script(path=PERFORMANCE_SCRIPT_PATH, module_name=PERFORMANCE_SCRIPT_MODULE_NAME)
+
+
+def load_games_site_module() -> ModuleType:
+    """Return the games site's check, shared with the website's publisher (loaded once).
+
+    Returns:
+        The module (``infra/src/glitchy_site/games_site.py``).
+
+    """
+    return load_script(path=GAMES_SITE_MODULE_PATH, module_name=GAMES_SITE_MODULE_NAME)
+
+
+# The games site's stamp, written by the builder (scripts/build_browser_bundle.py, whose
+# SITE_STAMP_NAME a test holds equal: mkdocs loads this file by path, so it cannot import it)
+SITE_STAMP_NAME: str = load_games_site_module().SITE_STAMP_NAME
 
 
 def generate_performance_graphs() -> None:
@@ -407,34 +429,6 @@ def build_browser_games() -> None:
         raise PluginError(message)
 
 
-def games_site_problem(*, games_directory: Path, head_commit: str) -> str | None:
-    """Return why a games site is not this commit's games, or None when it is.
-
-    Returns:
-        The reason (no site, no stamp, another commit's, a game it lists missing), or None.
-
-    """
-    if not (games_directory / 'index.html').is_file():
-        return f'No browser games in {games_directory}'
-    stamp_path = games_directory / SITE_STAMP_NAME
-    if not stamp_path.is_file():
-        return (
-            f'{games_directory} has no {SITE_STAMP_NAME}: it was built before games sites '
-            'were stamped'
-        )
-    stamp = json.loads(stamp_path.read_text(encoding='utf-8'))
-    if stamp.get('commit') != head_commit:
-        return f'{games_directory} was built from {stamp.get("commit")}, not {head_commit}'
-    missing = [
-        game
-        for game in stamp.get('games', [])
-        if not (games_directory / game / 'index.html').is_file()
-    ]
-    if missing:
-        return f'{games_directory} lacks games its stamp lists: {", ".join(missing)}'
-    return None
-
-
 def copy_browser_games(
     *, games_directory: Path, site_directory: Path, head_commit: str, publishing: bool
 ) -> bool:
@@ -451,18 +445,21 @@ def copy_browser_games(
         Whether the games were copied (False: none built from this commit, on a local build).
 
     Raises:
-        PluginError: A deploy's games site is not this commit's (``games_site_problem``).
+        PluginError: A deploy's games site is not this commit's (the shared
+            ``games_site.refuse_unless_this_commits_games``, whose refusal is its cause).
 
     """
-    problem = games_site_problem(games_directory=games_directory, head_commit=head_commit)
-    if problem is not None:
+    games_site = load_games_site_module()
+    try:
+        games_site.refuse_unless_this_commits_games(
+            games_directory=games_directory,
+            head_commit=head_commit,
+            destination=f'{PLAY_DIRECTORY_NAME}/',
+        )
+    except games_site.GamesSiteRefusedError as refusal:
         if publishing:
-            message = (
-                f'Not publishing {PLAY_DIRECTORY_NAME}/: {problem}. Build the games with '
-                f'uv run python {" ".join(BROWSER_GAMES_BUILD)}'
-            )
-            raise PluginError(message)
-        LOG.info('%s: the site has no %s/', problem, PLAY_DIRECTORY_NAME)
+            raise PluginError(str(refusal)) from refusal
+        LOG.info('%s: the site has no %s/', refusal.problem, PLAY_DIRECTORY_NAME)
         return False
     shutil.copytree(games_directory, site_directory / PLAY_DIRECTORY_NAME, dirs_exist_ok=True)
     return True

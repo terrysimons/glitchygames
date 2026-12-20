@@ -273,7 +273,8 @@ otherwise. An option whose name holds key, token, secret, password or credential
 shows `<redacted>`. The environment is never read. A replay's options are the recorded run's.
 Below the options the same record lists each feature flag's state with its kind and effect,
 and why it is off (`lucid-circuit (kill-switch, external) = off: turned off by
---no-lucid-circuit`).
+--no-lucid-circuit`); a replay's lists its gameplay flags as served back, saying so either way
+(`NAME (release, gameplay) = on: as the recording holds it`).
 `random_seed` is the seed the run uses, rolled or given (the owner, 2026-10-28: "The seed should
 definitely be in the options"), never None, so `--random-seed` with it plays the run again.
 
@@ -378,9 +379,12 @@ read are `[tool.glitchygames]` in `pyproject.toml` (its `games`, `golden-globs`,
 #### Feature Flags
 
 Added by `add_flag_arguments()` in `src/glitchygames/feature_flags.py` (whose docstring is the
-contract), one per flag declared in `FEATURE_FLAGS`. `flag_state(name=...)` says whether a flag is
-on in the current engine context and, when it is off, why. Each is local to the run: a recording
-never sets one.
+contract), one per flag declared in `FEATURE_FLAGS`. `flag_state(name=...)` answers for the
+current engine context with the flag's name, its value, the reason (`DEFAULT`, `STATIC` when
+typed, `DISABLED` when unavailable or under a parent that is off, `RECORDED` for a replayed
+gameplay flag; OpenFeature's names, plus ours) and the reason in words. Each is local to the
+run, so a recording never sets one, but a `gameplay` flag: a replay serves the recorded value back
+([Gameplay Recording and Replay](gameplay_replay.md#replay-replay-trace-path)).
 
 Every declaration says its kind and its effect (plans/2026-12-19-feature-flags.md, section 4),
 and what removing it takes:
@@ -394,7 +398,7 @@ and what removing it takes:
 |---|---|---|
 | `external` | Reaches outside the run: a process, the network; what it brings in enters through a recorded door | |
 | `presentation` | Pixels and sound only: never a rect, a visibility, an id or a value the game reads | |
-| `gameplay` | What the game does | Available everywhere, its parent gameplay too, and `value_when_unrecorded` required (the value a recording made before it replays with). Serving it back in a replay is not built yet, so none may be declared |
+| `gameplay` | What the game does | Available everywhere, its parent gameplay too, and `value_when_unrecorded` required (the value a recording made before it replays with). Recorded, and served back in a replay whatever the replay's command line says; once removed, its name and kept value go in `RETIRED_GAMEPLAY_FLAGS`, and a recording of the other value is refused |
 
 Both flags below are kill switches with an external effect. A wrong declaration is refused as
 `glitchygames.feature_flags` is imported. Every flag is read somewhere in the engine's or a

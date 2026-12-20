@@ -50,7 +50,7 @@ on every keyboard layout. The names below are the US QWERTY keys at those positi
 | Action | Keyboard | Gamepad | Read how |
 |---|---|---|---|
 | `move_left` / `move_right` | Left / Right arrow | D-pad left / right | Held, each `dt_tick` |
-| `jump` | Space or Up arrow | A | On the press, in the event handler |
+| `jump` | Space or Up arrow | A | On the press, in the event handler (never on its repeats: held, it jumps once) |
 | `run` | Left Shift | X | Held: run speed, and a higher jump |
 | `interact` | W | Y | Pressed this frame, at the top of `dt_tick` (rides the elevator) |
 | `pause` | P | none | On the press: switches to the pause screen |

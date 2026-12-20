@@ -206,6 +206,10 @@ DOCS_COLOR_SCHEMES = (
 # play/<game>/. Served alone (a local build) the page is at the root, and "../" there is the root
 SITE_INDEX_DOCS_ROOT = '../'
 GAME_PAGE_DOCS_ROOT = '../../'
+# The docs' address (zensical.yml's site_url, which a test holds equal), for the index's link to
+# them: the index is served under the docs (play/) and on play.glitchy.games (/games/), where
+# "../" is the website's home page, not the docs
+DOCS_SITE_URL = 'https://terrysimons.github.io/glitchygames/'
 
 
 def saved_scheme_script(*, docs_root: str) -> str:
@@ -314,6 +318,12 @@ class GameSpecification:
             a file in ``browser/`` that only this game's page loads -- bitmappy's
             ``masterhub_bridge.py`` (the MasterHUB web-hub bridge), say -- so other games' bundles
             never ship it. Empty for a game that needs only the engine's page modules.
+        first_visit_loader_screens: The font loader's screens a player's first visit shows
+            before the game's first frame, in order (scripts/frame_phase_probe.py
+            ``LOADER_SCREENS``): the download prompt for a game declaring a face the bundle does
+            not hold. Empty for a game whose faces are all bundled. The load check
+            (scripts/check_browser_games_load.py) fails on any other list, so a new first-visit
+            prompt is a decision, not a surprise.
 
     """
 
@@ -323,6 +333,7 @@ class GameSpecification:
     member_packages: tuple[str, ...] = ()
     section: str = SECTION_GAMES
     browser_modules: tuple[str, ...] = ()
+    first_visit_loader_screens: tuple[str, ...] = ()
 
 
 # The keys a touch button can press, by DOM KeyboardEvent.code: the event's key, its legacy
@@ -478,6 +489,8 @@ GAMES: dict[str, GameSpecification] = {
             'brave_adventurer_papyrus',
             'brave_adventurer_modes',
         ),
+        # Its face, Tiny5, comes from a CDN, not the bundle: a first visit asks to download it
+        first_visit_loader_screens=('download_answer',),
     ),
     'clockwork-keep': GameSpecification(
         module='clockwork_keep.game',
@@ -1126,12 +1139,18 @@ class PortUnavailableError(OSError):
     """No port to serve on: the one asked for, or every default one, is taken."""
 
 
-def bind_server(*, directory: Path, port: int | None) -> ThreadingHTTPServer:
+def bind_server(
+    *,
+    directory: Path,
+    port: int | None,
+    handler_class: type[BundleRequestHandler] = BundleRequestHandler,
+) -> ThreadingHTTPServer:
     """Bind the bundle's server on localhost.
 
     Args:
         directory: The bundle to serve.
         port: The port to use; None tries DEFAULT_PORT and the FALLBACK_PORT_COUNT after it.
+        handler_class: The request handler (a quieter one for the measurement's own server).
 
     Returns:
         The bound server (not yet serving).
@@ -1141,7 +1160,7 @@ def bind_server(*, directory: Path, port: int | None) -> ThreadingHTTPServer:
         OSError: When binding fails for another reason (re-raised as is).
 
     """
-    handler = functools.partial(BundleRequestHandler, directory=str(directory))
+    handler = functools.partial(handler_class, directory=str(directory))
     candidates = (
         [port] if port is not None else range(DEFAULT_PORT, DEFAULT_PORT + FALLBACK_PORT_COUNT + 1)
     )
@@ -1231,7 +1250,7 @@ def site_index_page() -> str:
         '    <p>Python and pygame-ce in WebAssembly (PyScript). The first load takes a few\n'
         '      seconds; then click the game to start it.</p>\n'
         f'{sections}'
-        '    <p><a href="../">GlitchyGames documentation</a></p>\n'
+        f'    <p><a href="{DOCS_SITE_URL}">GlitchyGames documentation</a></p>\n'
         '  </main>\n'
         '</body>\n'
         '</html>\n'

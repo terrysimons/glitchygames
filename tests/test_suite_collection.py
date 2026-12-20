@@ -1416,7 +1416,13 @@ SCRIPT_TEST_FILES: dict[str, tuple[str, ...]] = {
     'tests/sprites/test_legacy_sprite_glyphs.py': ('scripts/raw_sprite_loader.py',),
     'tests/sprites/test_sprite_color_map_limits.py': ('scripts/raw_sprite_loader.py',),
     'tests/test_browser_touch_controls.py': ('scripts/build_browser_bundle.py',),
-    'tests/test_ci_change_scope.py': ('scripts/ci_change_scope.py',),
+    'tests/test_ci_change_scope.py': (
+        'scripts/ci_change_scope.py',
+        'scripts/build_browser_bundle.py',
+        'scripts/check_browser_games_load.py',
+        'scripts/frame_phase_probe.py',
+        'scripts/measure_browser_frames.py',
+    ),
     'tests/test_build_browser_bundle.py': ('scripts/build_browser_bundle.py',),
     'tests/test_build_sprite_glyphs.py': ('scripts/build_sprite_glyphs.py',),
     'tests/test_build_info.py': ('scripts/write_build_stamp.py',),
@@ -1436,6 +1442,11 @@ SCRIPT_TEST_FILES: dict[str, tuple[str, ...]] = {
     'tests/test_generate_complexity_graphs.py': (
         'scripts/generate_complexity_graphs.py',
         'scripts/mkdocs_hooks.py',
+    ),
+    'tests/test_check_browser_games_load.py': (
+        'scripts/check_browser_games_load.py',
+        'scripts/measure_browser_frames.py',
+        'scripts/build_browser_bundle.py',
     ),
     'tests/test_generate_performance_graphs.py': (
         'scripts/generate_performance_graphs.py',
@@ -1556,6 +1567,7 @@ REPOSITORY_TEST_FILES: dict[str, str] = {
     'tests/test_logger_level_source_guard.py': SOURCE_GUARD_REASON,
     'tests/test_process_state_guard.py': SOURCE_GUARD_REASON,
     'tests/test_pump_seam_guard.py': SOURCE_GUARD_REASON,
+    'tests/test_quit_post_source_guard.py': SOURCE_GUARD_REASON,
     'tests/test_shared_font_cache_guard.py': SOURCE_GUARD_REASON,
     'tests/test_sprite_classes_are_root_sprites.py': SOURCE_GUARD_REASON,
     'tests/test_suite_collection.py': (

@@ -26,6 +26,7 @@ from glitchygames.events.mouse import MOUSE_WHEEL_BUTTONS
 from glitchygames.input.devices import CONTROLLER_KIND, DeviceDescriptor
 from glitchygames.input.input_devices import DeviceLayer, InputMode, dispatched_layer
 from glitchygames.recording import post_input_event
+from glitchygames.replay.ghosts import GhostSample, GhostSprite, GhostTrack
 from glitchygames.replay.tools.golden_traces import golden_game
 from glitchygames.replay.tools.scripted_sessions import PostedPolledInput, polled_input_follows
 from glitchygames.testing.keys import qwerty_scancode
@@ -40,6 +41,12 @@ if TYPE_CHECKING:
 
 # Idle frames that leave a running game with nothing marked to redraw
 IDLE_FRAMES = 5
+# The side of the ghost and plain sprite add_sprites_without_engine_hooks adds, and their offset
+FOREIGN_SPRITE_SIZE = 12
+# The game seconds after it is added at which that ghost's track moves on to its second sample
+GHOST_SECOND_SAMPLE_SECONDS = 2 / 60
+# The world X of that second sample (the first is at FOREIGN_SPRITE_SIZE)
+GHOST_SECOND_SAMPLE_WORLD_X = 2.0 * FOREIGN_SPRITE_SIZE
 
 
 class ExpectedDiscards(BaseModel):
@@ -561,6 +568,61 @@ class RunningGame:
         for _ in range(frames):
             self.run_frame()
 
+    def hold_key(
+        self,
+        key: int,
+        *,
+        frames: int,
+        with_repeats: bool = True,
+        after_each_frame: Callable[[int], None] | None = None,
+    ) -> None:
+        """Hold a key for ``frames`` frames, as a player does with SDL's key repeat on.
+
+        The key's press is posted in the first frame and its release in the last. With
+        ``with_repeats``, SDL's repeats come between, as more presses of the key with no release
+        (the engine tells them from a press, ``HeldPresses``): the first ``KEY_REPEAT_DELAY_FRAMES``
+        after the press, then one every ``KEY_REPEAT_INTERVAL_FRAMES``. Without, the key is just
+        held: the press, then nothing until the release.
+
+        Args:
+            key: The key (its scancode is its US QWERTY position, ``key_event``).
+            frames: How many frames the hold lasts, the press's and the release's included (2
+                or more).
+            with_repeats: Post SDL's repeats while the key is held.
+            after_each_frame: Called with each frame's index (0 for the press's) after it ran.
+
+        """
+        repeat_frames = set(key_repeat_frames(frames=frames)) if with_repeats else set()
+        for frame in range(frames):
+            frame_events: list[pygame.event.Event] = []
+            if frame == 0 or frame in repeat_frames:
+                frame_events.append(key_event(event_type=pygame.KEYDOWN, key=key))
+            if frame == frames - 1:
+                frame_events.append(key_event(event_type=pygame.KEYUP, key=key))
+            self.run_frame(*frame_events)
+            if after_each_frame is not None:
+                after_each_frame(frame)
+
+
+# SDL's key repeat as a game turns it on (``pygame.key.set_repeat(500, 30)``), in 60 FPS frames:
+# the first repeat 30 frames after the press, then one every 2 frames (``RunningGame.hold_key``)
+KEY_REPEAT_DELAY_FRAMES = 30
+KEY_REPEAT_INTERVAL_FRAMES = 2
+
+
+def key_repeat_frames(*, frames: int) -> list[int]:
+    """Return the frames of a ``RunningGame.hold_key`` of ``frames`` frames that post a repeat.
+
+    Returns:
+        The frame indexes, in order.
+
+    """
+    return [
+        frame
+        for frame in range(KEY_REPEAT_DELAY_FRAMES, frames - 1)
+        if (frame - KEY_REPEAT_DELAY_FRAMES) % KEY_REPEAT_INTERVAL_FRAMES == 0
+    ]
+
 
 def look_after_each_logic(*, scene: Scene, mocker: MockerFixture, look: Callable[[], None]) -> None:
     """Call ``look`` after each frame's logic (the scene's dt_tick), before its input and render.
@@ -582,6 +644,66 @@ def look_after_each_logic(*, scene: Scene, mocker: MockerFixture, look: Callable
         look()
 
     mocker.patch.object(scene, 'dt_tick', side_effect=logic_then_look)
+
+
+class SpritesWithoutEngineHooks(BaseModel):
+    """A replay's ghost and a plain pygame sprite, added to a running scene's group.
+
+    Attributes:
+        ghost: The engine's ``GhostSprite``, following the scene (glitchygames/replay/ghosts.py,
+            rule 5), with none of a ``RootSprite``'s hooks (no ``dt_tick``).
+        plain: A ``pygame.sprite.DirtySprite`` with an image: none of the engine's methods.
+
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid', arbitrary_types_allowed=True)
+
+    ghost: GhostSprite
+    plain: pygame.sprite.DirtySprite
+
+
+def add_sprites_without_engine_hooks(*, scene: Scene) -> SpritesWithoutEngineHooks:
+    """Add a ghost and a plain pygame sprite to a scene's ``all_sprites``, as a game may.
+
+    The ghost is added as its docstring tells a game to (``ghost.scene`` set, then added to
+    ``all_sprites``). Its track has two visible samples: at the scene's current game time, at
+    world (``FOREIGN_SPRITE_SIZE``, ``FOREIGN_SPRITE_SIZE``), and ``GHOST_SECOND_SAMPLE_SECONDS``
+    of game time later, at world X ``GHOST_SECOND_SAMPLE_WORLD_X``, so a test can see it follow the
+    scene's game time. A scene's group may hold any pygame sprite too
+    (glitchygames/sprite_calls.py). A game that ticks its group's sprites must ask each one first
+    (bugs/2026-12-19-games-tick-every-sprite-of-their-scene-unasked.md).
+
+    Args:
+        scene: The running scene.
+
+    Returns:
+        The two sprites added.
+
+    """
+    first_sample = GhostSample(
+        game_seconds=scene.game_time,
+        world_x=float(FOREIGN_SPRITE_SIZE),
+        world_y=float(FOREIGN_SPRITE_SIZE),
+        appearance={},
+        visible=True,
+    )
+    second_sample = first_sample.model_copy(
+        update={
+            'game_seconds': scene.game_time + GHOST_SECOND_SAMPLE_SECONDS,
+            'world_x': GHOST_SECOND_SAMPLE_WORLD_X,
+        }
+    )
+    ghost = GhostSprite(
+        track=GhostTrack(samples=(first_sample, second_sample)),
+        image_for=lambda _sample: pygame.Surface((FOREIGN_SPRITE_SIZE, FOREIGN_SPRITE_SIZE)),
+    )
+    ghost.scene = scene
+    plain = pygame.sprite.DirtySprite()
+    plain_image = pygame.Surface((FOREIGN_SPRITE_SIZE, FOREIGN_SPRITE_SIZE))
+    plain.image = plain_image
+    plain.rect = plain_image.get_rect(topleft=(FOREIGN_SPRITE_SIZE, FOREIGN_SPRITE_SIZE))
+    scene.all_sprites.add(ghost, plain)
+    return SpritesWithoutEngineHooks(ghost=ghost, plain=plain)
 
 
 class GameStart(BaseModel):

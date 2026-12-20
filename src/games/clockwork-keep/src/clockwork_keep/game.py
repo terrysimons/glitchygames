@@ -69,6 +69,7 @@ from glitchygames.fonts.font_manager import TextFont, bundled_font
 from glitchygames.input import ActionMap
 from glitchygames.scenes import Scene
 from glitchygames.scenes.builtin_scenes.game_over_scene import CenteredLineSprite, GameOverScene
+from glitchygames.sprite_calls import call_sprite_handler
 from glitchygames.sprites import Sprite
 from glitchygames.sprites.hud_label import HudAnchor, HudLabel, HudLabelStyle
 from glitchygames.state import SaveManager, open_saves
@@ -520,9 +521,11 @@ class ClockworkKeepScene(Scene):
 
         world_y_before_tick = self.player.world_y
 
-        # Tick all sprites
+        # Tick all sprites; the group may hold sprites without dt_tick (a replay's ghost, a plain
+        # pygame sprite), so each is asked first, as the bug record says:
+        # bugs/2026-12-19-games-tick-every-sprite-of-their-scene-unasked.md
         for sprite in self.all_sprites:
-            sprite.dt_tick(dt)
+            call_sprite_handler(sprite, 'dt_tick', dt)
 
         # A gear carries its rider before collision, so the rider is still on it to land
         carried_y = self._ride_moving_gear()

@@ -3,8 +3,9 @@
 - **Date:** 2026-12-19
 - **Status:** Approved by the owner, 2026-12-19, with the six recommendations in section 9. Branch
   `feat/feature-flag-kinds` builds Task 1, Task 4 (guards 1, 5 and 6) and from Task 5 the two
-  `'emscripten'` defects and the docs of what it adds; Tasks 2 and 3, and Task 5's CLAUDE.md and
-  gameplay_replay.md lines, are not built.
+  `'emscripten'` defects and the docs of what it adds. Branch `feat/gameplay-flags-in-replays`
+  (stacked on it) builds Task 2, with guard 4 and Task 5's gameplay_replay.md lines. Task 3, and
+  Task 5's CLAUDE.md line, are not built.
 - **Builds on:** [2026-11-24-feature-flags-and-lucid-circuit-switch.md](2026-11-24-feature-flags-and-lucid-circuit-switch.md)
   (the model that exists, `src/glitchygames/feature_flags.py`; its status line still says "not merged
   yet", but it is on main). That plan stays as written; this one extends it.
@@ -210,7 +211,11 @@ module is small and no call site changes. Decision 1.
    flag that differs from the kept behavior is refused (`ReplayRefusedError`,
    `ExitCode.UNUSABLE_INPUT`) naming the flag (decision 3), using a table of retired gameplay
    flags and their kept value; an Arcade tile holds its recording's value while the outer game holds
-   its own (isolation check). Guard 4.
+   its own (isolation check); a playback scope in a live run (a bundled demo,
+   `start_playback_from_recording`) serves its recording's values for the scope's length and puts
+   the live run's back when the scope ends, also by an error (a demo recorded with the other value
+   plays as recorded; a nested request is refused and the values hold; a demo that cannot be served
+   is skipped with one WARNING, never raised); an instant replay keeps the run's own. Guard 4.
 3. **Presentation marker** (the future-work item, folded in if decision 4 says so): `add_presentation_argument`,
    the Mascot demo's `--forest-floor-light`, `--forest-lighting`, `--forest-light-pools` and
    `--light-combine` marked; the engine's own candidates (`--crt-power-on`, `--font-antialias`,
@@ -285,3 +290,14 @@ run, one set of values.
 - 2026-12-19: the owner accepted all six recommendations in section 9 as written.
 - 2026-12-19: Task 1, Task 4 and Task 5's defects built on `feat/feature-flag-kinds`; decision 1's
   `FlagState` reshaping was assigned to no task, so it is written into Task 2 (review finding I2).
+- 2026-12-19: Task 2 built on `feat/gameplay-flags-in-replays`. The recording format is unchanged:
+  every flag's option was already in a recording's options. `FlagState` is `flag_name`, `value`,
+  `reason`, `reason_text` (and `off_reason`, the text only when off, for the gates); the retired
+  table is `RETIRED_GAMEPLAY_FLAGS`, read with the declarations as one `FlagCatalog`.
+- 2026-12-19: the owner approved review finding I2: a playback scope (bundled demos,
+  `start_playback_from_recording`) serves its recording's gameplay flag values for the scope's
+  length, and the live run's are back when it ends, by an error too. Ruling on a demo that cannot be
+  served (a removed flag's other value, a value that is not a bool): it starts nothing and logs one
+  WARNING, as every unplayable recording does in `replay/playback.py` (rule 1), so a title screen's
+  demo never ends the game. An instant replay keeps the run's own values (its journal is the same
+  run). Written into Task 2 above.

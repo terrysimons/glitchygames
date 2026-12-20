@@ -87,7 +87,7 @@ scratch context for building a file's waves (`src/glitchygames/audio/assets.py`)
     | `'glitchygames.audio.voices.inner_channels'` | `src/glitchygames/audio/voices.py` | `inner_context_partition`, `take_heard_set`, `give_back_heard_set`, `heard_set_start`, `release_inner_context_channels`, `plain_plays_followed`, `plain_play_channel_indices`, `stop_plain_plays_and_mute_the_live_pool`, `current_inner_context_channel_indices` (an inner context's channels: its partition, live pool, heard set while heard, and the plain plays it started while heard) |
     | `'glitchygames.lighting.materials.glow_declarations'` | `src/glitchygames/lighting/materials.py` | `set_emissive`, `glow_declarations`, `material_parameters_for` (the glow a game declares per sprite file and class) |
     | `'glitchygames.lighting.ambient.ambient_declarations'` | `src/glitchygames/lighting/ambient.py` | `set_ambient`, `ambient_declarations`, `ambient_for` (the ambient a game declares per sprite file and class in place of the scene's; presentation only) |
-    | `'glitchygames.feature_flags.options'` | `src/glitchygames/feature_flags.py` | `flag_state`, `flag_state_lines`, `take_flag_options` (what the context's latest engine was asked of each feature flag) |
+    | `'glitchygames.feature_flags.options'` | `src/glitchygames/feature_flags.py` | `flag_state`, `flag_state_lines`, `take_flag_options`, `serve_recorded_gameplay_flags` (what the context's latest engine was asked of each feature flag, and a replay's served gameplay values) |
 
 `tests/test_engine_context.py` proves, for every slot, that two contexts in one process never
 see each other's values; a slot added without such a check fails the suite.

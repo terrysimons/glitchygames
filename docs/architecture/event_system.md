@@ -120,6 +120,12 @@ every event through, raw `process_event()` scenes included):
   one replaces it too; otherwise it ends the run as `stop()` does.
 - **To end the run, call `scene_manager.quit()`**, as the pause and game-over screens do: the active
   scene is asked first (`Scene.agrees_to_quit`), so a game can offer to save. `stop()` asks nobody.
+  A quit asked while SDL's repeat of a held key is delivered posts no QUIT: a key held with key
+  repeat on asks once, for its press, so a handler that quits on a key's press need not ask
+  `is_key_repeat` (bugs/2026-12-19-holding-esc-on-the-pause-screen-asks-to-quit-on-every-repeat.md).
+  So it is the one way to ask: no engine or member code builds a QUIT event itself
+  (`tests/test_quit_post_source_guard.py`; its one exception re-posts the player's window close
+  from the CRT power-on sequence).
 - **`stop()` ends the run after the frame in progress**, called in `dt_tick`, an event handler,
   `update()`, `render()`, a supervisor, `setup()` or `cleanup()`. (The first scene's `__init__` is
   too early: there is no run to end yet, so the call does nothing.) The scene stays active to
@@ -248,7 +254,9 @@ is key repeat, and never lowers who has it: a scene counts over a takeover, and 
   device's own state, whatever the scene was told.
 - Key repeat (`pygame.key.set_repeat`) presses a held key again and again. During the ride a repeat of a
   key held before is dropped, and the key's release still arrives. After the ride a repeat of a key
-  pressed in it reaches the new scene as a press, and then so does the release.
+  pressed in it reaches the new scene as a key-down, and then so does the release. The scene's
+  `ActionMap` takes that key-down as held but names no action for it and sets no `just_pressed`:
+  it is a repeat, not a press (below).
 
 So **a stick, trigger or hat still pushed as the ride ends acts in the new scene**, though a button
 held the same way does not: a button's press was dropped, while a stick's position is simply where it
@@ -321,6 +329,20 @@ it once as it is handed back, before its next frame
   key (F3, F4) pressed during the takeover is a press like any other: its release is not kept.
 - **Replays:** what is kept is worked out from the dispatched events, which a replay serves
   the same, so nothing more is recorded and a recording replays the same way.
+
+**A held key's repeats are no presses.** `ActionMap.get_action` and `get_actions` name an action
+for a key's press only, never for SDL's repeats of it, and a repeat sets no `just_pressed`, so a
+held jump key jumps once, not on every landing (bugs/2026-12-19-a-held-key-repeats-its-action.md).
+The map asks the scene manager whether a repeat is being delivered right now
+(`is_key_repeat_in_the_current_context`): the note the manager keeps for each event's delivery,
+which the quit gate also reads, so the two never disagree, and a key-down asked about later (a
+saved event, between frames) is a press. A binding that wants its key's repeats says so,
+`bind('next', scancode=pygame.KSCAN_DOWN, key_repeats=True)`: each repeat is then named, and sets
+`just_pressed`, as a press does (a menu that moves on while its key is held). No binding asks for
+them today. `tests/replay/test_held_keys_act_once_per_press.py` finds every scene of the games and
+demos that builds an ActionMap from their code (checked both ways against an `ast` scan of their
+source), holds each of its key bindings with repeats, and
+fails on an action named, or just pressed, for a repeat its binding did not ask for.
 
 `ActionMap.just_pressed` and `just_released` stay set until the scene's next `begin_frame()`
 (in `dt_tick`), so a release delivered at a hand-back meets the edges of the frame before the

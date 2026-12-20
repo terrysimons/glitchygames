@@ -79,7 +79,11 @@ from tests.display_canvas import show_canvas_on_new_display
 from tests.input.stand_in_devices import STAND_IN_PAD
 from tests.mock_support import recorded_mock
 from tests.running_game_support import (
+    FOREIGN_SPRITE_SIZE,
+    GHOST_SECOND_SAMPLE_SECONDS,
+    GHOST_SECOND_SAMPLE_WORLD_X,
     RunningGame,
+    add_sprites_without_engine_hooks,
     look_after_each_logic,
     pad_button,
     pad_button_handlers,
@@ -99,6 +103,8 @@ IDLE_FRAMES = 30
 REPLAY_FIXTURES_DIRECTORY = Path(__file__).parents[1] / 'fixtures' / 'replays'
 GAME_SCENE_CLASSES = [BraveAdventurerScene, PapyrusBraveAdventurerScene]
 SCREEN_SIZE = (800, 480)
+# How long the held-key tests hold a key: 4 seconds, about 100 of SDL's repeats
+HELD_KEY_FRAMES = 240
 
 
 @pytest.fixture(params=[BraveAdventurerScene, PapyrusBraveAdventurerScene])
@@ -902,6 +908,44 @@ class TestPausing:
             # The pause screen draws its first frame
             game.settle(frames=1)
 
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('scene_class', GAME_SCENE_CLASSES, ids=lambda cls: cls.__name__)
+    def test_a_held_pause_key_pauses_once(self, scene_class, mocker):
+        """P held for 4 seconds with SDL's key repeat on: one pause.
+
+        A guard, not a test of ActionMap: the pause screen is active from P's press on, so P's
+        repeats reach the pause screen, never the game's map. The test that can fail is
+        ``test_p_held_through_the_resume_does_not_pause_again``.
+        """
+        with _running_adventurer(scene_class) as (game, scene):
+            pause = mocker.spy(scene, 'pause')
+            game.hold_key(pygame.K_p, frames=HELD_KEY_FRAMES)
+            pause.assert_called_once_with()
+            assert isinstance(game.manager.active_scene, PauseScene)
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('scene_class', GAME_SCENE_CLASSES, ids=lambda cls: cls.__name__)
+    def test_p_held_through_the_resume_does_not_pause_again(self, scene_class, mocker):
+        """P held, Space resumes, P's repeats then reach the game: no second pause.
+
+        bugs/2026-12-19-a-held-key-repeats-its-action.md: a repeat named 'pause' as a press did,
+        so the game paused again on P's first repeat after the resume.
+        """
+        with _running_adventurer(scene_class) as (game, scene):
+            pause = mocker.spy(scene, 'pause')
+            game.key_down(pygame.K_p)
+            game.settle(frames=2)
+            game.key_down(pygame.K_p)  # SDL's repeat of the held P, on the pause screen
+            game.key_down(pygame.K_SPACE)
+            game.key_up(pygame.K_SPACE)  # the pause screen resumes on Space's release
+            assert game.manager.active_scene is scene
+            for _ in range(3):
+                game.key_down(pygame.K_p)  # P's repeats, now the game's
+            game.key_up(pygame.K_p)
+            game.settle(frames=2)
+            pause.assert_called_once_with()
+            assert game.manager.active_scene is scene
+
     @pytest.mark.parametrize('scene_class', GAME_SCENE_CLASSES, ids=lambda cls: cls.__name__)
     @pytest.mark.draws_frames
     def test_escape_does_not_pause(self, scene_class, mocker):
@@ -1344,6 +1388,46 @@ class TestJumpInput:
         recorded_mock(scene.sounds.jump.play).assert_not_called()
 
 
+class TestHeldJumpKey:
+    """A held jump key jumps once (both editions)."""
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('with_repeats', [True, False], ids=['repeats', 'no repeats'])
+    @pytest.mark.parametrize('scene_class', GAME_SCENE_CLASSES, ids=lambda cls: cls.__name__)
+    def test_a_held_jump_key_jumps_once(self, scene_class, with_repeats, mocker):
+        """Up held for 4 seconds jumps once, with SDL's key repeat on or off.
+
+        bugs/2026-12-19-a-held-key-repeats-its-action.md: each repeat was a new jump, so a held
+        Up took off again on every landing (5 takeoffs in 240 frames in the classic edition).
+        The adventurer lands during the hold, so a repeat could jump again.
+        """
+        with _running_adventurer(scene_class) as (game, scene):
+            mocker.patch.object(scene, 'sounds')
+            game.settle(frames=60)  # onto the ground
+            player = scene.player
+            assert player.on_ground
+            takeoffs: list[int] = []
+            landings: list[int] = []
+            was_on_ground = player.on_ground
+
+            def note_takeoffs_and_landings(frame: int) -> None:
+                nonlocal was_on_ground
+                if was_on_ground and not player.on_ground:
+                    takeoffs.append(frame)
+                if not was_on_ground and player.on_ground:
+                    landings.append(frame)
+                was_on_ground = player.on_ground
+
+            game.hold_key(
+                pygame.K_UP,
+                frames=HELD_KEY_FRAMES,
+                with_repeats=with_repeats,
+                after_each_frame=note_takeoffs_and_landings,
+            )
+            assert takeoffs == [0]
+            assert landings, 'the adventurer never landed during the hold'
+
+
 class TestQuitKey:
     """Q (by position) ends the run."""
 
@@ -1362,6 +1446,28 @@ class TestQuitKey:
                 manager.dt = FRAME_SECONDS
                 manager.run_frame()
             assert manager.quit_requested
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        'scene_class',
+        [BraveAdventurerScene, PapyrusBraveAdventurerScene],
+        ids=['brave_adventurer', 'brave_adventurer_papyrus'],
+    )
+    def test_a_held_quit_position_asks_to_quit_once(self, scene_class, mocker):
+        """Q held, with key repeat on: one QUIT for its press, none for SDL's repeats of it.
+
+        A repeat is a press of a key already down, each here in a frame of its own; a QUIT posted
+        reaches the scene manager a frame later
+        (bugs/2026-12-19-holding-esc-on-the-pause-screen-asks-to-quit-on-every-repeat.md).
+        """
+        with golden_game(scene_class=scene_class, random_seed=1) as manager:
+            quit_events = mocker.spy(manager, 'on_quit_event')
+            for event in (press(pygame.K_q), press(pygame.K_q), press(pygame.K_q), None):
+                if event is not None:
+                    post_input_event(event)
+                manager.dt = FRAME_SECONDS
+                manager.run_frame()
+            assert quit_events.call_count == 1
 
 
 class TestButtonsAndAxesHoldMovement:
@@ -2042,3 +2148,32 @@ def test_p_pauses_and_one_escape_asks_to_quit_once(mocker, scene_class):
         assert isinstance(game.manager.active_scene, PauseScene)
 
         assert game.quits_asked_for_by(pygame.K_ESCAPE) == (1, 0)
+
+
+class TestSpritesWithoutEngineHooks:
+    """A scene's group may hold sprites the game did not make: its tick asks each one first.
+
+    bugs/2026-12-19-games-tick-every-sprite-of-their-scene-unasked.md: the scene's logic called
+    ``dt_tick`` on every sprite of ``all_sprites``, so a replay's ghost added as its docstring
+    says, or a plain pygame sprite, ended the game at the next frame.
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('scene_class', GAME_SCENE_CLASSES, ids=lambda cls: cls.__name__)
+    def test_a_ghost_and_a_plain_pygame_sprite_in_the_scene_play_along(self, scene_class):
+        """The frames run on, the ghost follows the scene's game time, the plain sprite stays."""
+        with _running_adventurer(scene_class) as (game, scene):
+            sprites = add_sprites_without_engine_hooks(scene=scene)
+            game_time_before = scene.game_time
+
+            game.settle(frames=3)
+
+            assert scene.game_time >= game_time_before + GHOST_SECOND_SAMPLE_SECONDS
+            assert isinstance(game.manager.active_scene, scene_class)
+            assert sprites.ghost.alive()
+            assert sprites.ghost.world_x == GHOST_SECOND_SAMPLE_WORLD_X
+            ghost_rect = required(sprites.ghost.rect, what="the ghost's rect")
+            assert ghost_rect.size == (FOREIGN_SPRITE_SIZE, FOREIGN_SPRITE_SIZE)
+            assert sprites.plain in scene.all_sprites
+            plain_rect = required(sprites.plain.rect, what="the plain sprite's rect")
+            assert plain_rect.topleft == (FOREIGN_SPRITE_SIZE, FOREIGN_SPRITE_SIZE)
