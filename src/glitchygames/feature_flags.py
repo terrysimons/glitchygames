@@ -48,9 +48,10 @@ plans/2026-12-19-feature-flags.md (kinds and effects). Rules:
    answer's reason is then ``RECORDED``; a value typed on the replay's command line is overridden
    (the replay logs it at WARNING). A restarted replay (the viewer stepped back) is a replay of
    its own, in its own process, and an Arcade tile playing a recording is one in its own engine
-   context, so each is served the same way. A playback inside a live run (an in-game demo,
-   ``replay.playback``) is not: it plays in the live run's context, whose gameplay values it
-   keeps (an open item, with the owner). When a gameplay flag is removed,
+   context, so each is served the same way. A playback scope inside a live run (an in-game
+   demo, ``replay.playback``, rule 9 there; the owner's decision, 2026-12-19) is served the
+   same values for its length, and the live run's answers are put back as it ends (an error
+   included); an instant replay keeps the run's own. When a gameplay flag is removed,
    ``RETIRED_GAMEPLAY_FLAGS`` keeps its name and the value whose behavior was kept
    (``declare_catalog`` checks both tables together): a recording that holds the other value is
    refused with the flag named (``retired_gameplay_flag_refusal``), never replayed into a
@@ -761,6 +762,59 @@ class GameplayFlagOverride(BaseModel):
     served: bool
 
 
+def recorded_gameplay_values(
+    *, recorded: Mapping[str, Any], flags: FlagDeclarations = FEATURE_FLAGS
+) -> dict[str, RecordedFlagValue]:
+    """Return each gameplay flag's value a recording gives it (rule 4), by option name.
+
+    Args:
+        recorded: The recording's options (its header's).
+        flags: The declared flags.
+
+    Returns:
+        The value it holds, or the flag's ``value_when_unrecorded`` when it holds none.
+
+    Raises:
+        FlagOptionError: If it holds a gameplay flag's value that is not a bool.
+
+    """
+    values: dict[str, RecordedFlagValue] = {}
+    for flag in flags.values():
+        if flag.effect is not FlagEffect.GAMEPLAY:
+            continue
+        name = option_name(flag_name=flag.name)
+        if name not in recorded:
+            values[name] = RecordedFlagValue(
+                value=required_value_when_unrecorded(flag=flag), held=False
+            )
+            continue
+        value = recorded[name]
+        if not isinstance(value, bool):
+            raise FlagOptionError(_malformed_value_message(flag_name=flag.name, value=value))
+        values[name] = RecordedFlagValue(value=value, held=True)
+    return values
+
+
+def current_flag_answers() -> FlagAnswers:
+    """Return the current context's flag answers, to put back later (``replace_flag_answers``).
+
+    Returns:
+        The answers: one immutable value.
+
+    """
+    return current_context().value(slot=FLAG_OPTIONS_SLOT).answers
+
+
+def replace_flag_answers(*, answers: FlagAnswers) -> None:
+    """Make these the current context's flag answers (a playback scope's, or the saved ones).
+
+    Args:
+        answers: The answers.
+
+    """
+    current_context().value(slot=FLAG_OPTIONS_SLOT).answers = answers
+
+
 def serve_recorded_gameplay_flags(
     *,
     options: MutableMapping[str, Any],
@@ -781,26 +835,11 @@ def serve_recorded_gameplay_flags(
 
     Returns:
         Each gameplay flag whose value typed on the replay's command line was replaced, by name.
-
-    Raises:
-        FlagOptionError: If the recording holds a gameplay flag's value that is not a bool;
-            nothing is then changed.
+        A recorded value that is not a bool raises ``FlagOptionError``
+        (``recorded_gameplay_values``) before anything changes.
 
     """
-    served: dict[str, RecordedFlagValue] = {}
-    for flag in flags.values():
-        if flag.effect is not FlagEffect.GAMEPLAY:
-            continue
-        name = option_name(flag_name=flag.name)
-        if name not in recorded:
-            served[name] = RecordedFlagValue(
-                value=required_value_when_unrecorded(flag=flag), held=False
-            )
-            continue
-        value = recorded[name]
-        if not isinstance(value, bool):
-            raise FlagOptionError(_malformed_value_message(flag_name=flag.name, value=value))
-        served[name] = RecordedFlagValue(value=value, held=True)
+    served = recorded_gameplay_values(recorded=recorded, flags=flags)
     flag_options = current_context().value(slot=FLAG_OPTIONS_SLOT)
     overrides: list[GameplayFlagOverride] = []
     for flag in flags.values():

@@ -24,6 +24,15 @@ from glitchygames.audio.synth import mixer_sample_rate
 from glitchygames.checks import required
 from glitchygames.events import FPSEVENT, GAMEEVENT, SDL_ONLY_EVENT_TYPE_NAMES
 from glitchygames.exit_codes import BUG_REPORT_HINT
+from glitchygames.feature_flags import (
+    FlagAnswers,
+    FlagReason,
+    FlagState,
+    current_flag_answers,
+    flag_state,
+    option_name,
+    replace_flag_answers,
+)
 from glitchygames.input import ActionMap
 from glitchygames.input.devices import (
     JOYSTICK_COUNT_CALL,
@@ -109,6 +118,7 @@ from tests.replay.playback_fixtures import (
     use_stand_in_midi_ports,
 )
 from tests.replay.replay_helpers import rewrite_recording
+from tests.test_feature_flags import catalog, gameplay
 from tests.world.test_frame_integration import (
     TEST_FADE_SECONDS,
     CameraFreeScene,
@@ -4950,3 +4960,331 @@ class TestPlayRecordingDemos:
             step(manager)
             assert manager.playback_session is not None
         assert 'already starting or playing' in caplog.text
+
+
+# A throwaway gameplay flag a demo's scene reads every tick (rule 9 of replay/playback.py): off by
+# default, and off in recordings made before it
+DEMO_RULE = 'demo-rule'
+DEMO_RULE_OPTION = option_name(flag_name=DEMO_RULE)
+# A removed gameplay flag whose off behavior was kept
+GONE_RULE = 'gone-rule'
+DEMO_FLAG_CATALOG = catalog(gameplay(DEMO_RULE), retired={GONE_RULE: False})
+DEMO_FLAG_OPTIONS = PlaybackOptions(flag_catalog=DEMO_FLAG_CATALOG)
+# How far the marker drops on a tick the rule is on: a recording made with it on diverges from a
+# playback with it off
+RULE_DROP = 7
+
+
+def demo_rule_state() -> FlagState:
+    """The throwaway gameplay flag's state in the current context.
+
+    Returns:
+        The state.
+
+    """
+    return flag_state(name=DEMO_RULE, flags=DEMO_FLAG_CATALOG.declared)
+
+
+class RuleReadingScene(CountingScene):
+    """A counting scene whose marker also drops by RULE_DROP on each tick DEMO_RULE is on."""
+
+    # The value each tick read, in order
+    values_read: ClassVar[list[bool]] = []
+
+    @override
+    def dt_tick(self: Self, dt: float) -> None:
+        """Count, draw, then read the rule; the marker's place shows what it said."""
+        super().dt_tick(dt)
+        rule_is_on = demo_rule_state().value
+        RuleReadingScene.values_read.append(rule_is_on)
+        self.marker.rect.y = RULE_DROP if rule_is_on else 0
+
+
+def ask_demo_rule(*, value: bool | None) -> None:
+    """Make the current context's command line have asked DEMO_RULE this (None: nothing asked).
+
+    Args:
+        value: The value typed, or None for none.
+
+    """
+    asked = {} if value is None else {DEMO_RULE_OPTION: value}
+    replace_flag_answers(answers=FlagAnswers(asked=asked, recorded={}))
+
+
+def record_rule_reading_scene(*, tmp_path: Path, rule_is_on: bool) -> Path:
+    """Record RuleReadingScene with DEMO_RULE asked as given; its header holds the value.
+
+    Returns:
+        The recording's path.
+
+    """
+    recording_path = tmp_path / f'rule-{rule_is_on}.jsonl.gz'
+    with running_scene(CameraFreeScene) as manager:
+        engine = manager.game_engine
+        assert engine is not None
+        ask_demo_rule(value=rule_is_on)
+        engine.start_trace_recording(path=recording_path)
+        manager.switch_to_scene(RuleReadingScene(options=engine.OPTIONS))
+        step(manager, frames=RECORDED_FRAMES)
+        engine.stop_trace_recording()
+
+    # The engine's own options hold the real flags only: write the throwaway one as a run of a
+    # build declaring it would
+    def hold_the_rule(trace: dict[str, Any]) -> None:
+        trace['options'][DEMO_RULE_OPTION] = rule_is_on
+
+    rewrite_recording(recording_path=recording_path, change=hold_the_rule)
+    return recording_path
+
+
+def recording_holding_options(*, path: Path, values: dict[str, Any]) -> Path:
+    """Write these option values into a recording's header, in place.
+
+    Returns:
+        The path.
+
+    """
+
+    def hold(trace: dict[str, Any]) -> None:
+        trace['options'].update(values)
+
+    rewrite_recording(recording_path=path, change=hold)
+    return path
+
+
+@pytest.fixture
+def rule_values_read() -> Generator[list[bool]]:
+    """RuleReadingScene's reads, empty for the test and emptied after it.
+
+    Yields:
+        The reads.
+
+    """
+    RuleReadingScene.values_read.clear()
+    yield RuleReadingScene.values_read
+    RuleReadingScene.values_read.clear()
+
+
+class TestAPlaybackServesTheRecordingsGameplayFlags:
+    """A demo plays its recording's gameplay flag values, and the live run gets its own back."""
+
+    @pytest.mark.draws_frames
+    def test_a_demo_recorded_with_the_other_value_plays_as_recorded(
+        self, tmp_path, rule_values_read
+    ):
+        recording_path = record_rule_reading_scene(tmp_path=tmp_path, rule_is_on=True)
+        rule_values_read.clear()
+        with running_scene(CountingScene) as manager:
+            live_scene = active_counting_scene(manager)
+            # The live run asked it off on its command line
+            ask_demo_rule(value=False)
+            assert start_playback_from_recording(
+                manager=manager, path=recording_path, then=live_scene, options=DEMO_FLAG_OPTIONS
+            )
+            step(manager)
+            # Inside the scope, as the recording holds it
+            assert demo_rule_state() == FlagState(
+                flag_name=DEMO_RULE,
+                value=True,
+                reason=FlagReason.RECORDED,
+                reason_text='as the recording holds it',
+            )
+            step(manager, frames=RECORDED_FRAMES - 1)
+            assert manager.playback_session is None
+            result = required(manager.last_playback_result, what='the playback result')
+            # Played identically to its recording
+            assert result.divergence is None
+            assert outcome_reason(manager) == 'end_of_recording'
+            assert rule_values_read == [True] * RECORDED_FRAMES
+            # The live run's own value is back, for its own reason
+            assert demo_rule_state() == FlagState(
+                flag_name=DEMO_RULE,
+                value=False,
+                reason=FlagReason.STATIC,
+                reason_text=f'turned off by --no-{DEMO_RULE}',
+            )
+
+    @pytest.mark.draws_frames
+    def test_a_demo_recorded_before_the_flag_plays_its_value_when_unrecorded(
+        self, tmp_path, rule_values_read
+    ):
+        recording_path = record_rule_reading_scene(tmp_path=tmp_path, rule_is_on=False)
+
+        def drop_the_rule(trace: dict[str, Any]) -> None:
+            del trace['options'][DEMO_RULE_OPTION]
+
+        rewrite_recording(recording_path=recording_path, change=drop_the_rule)
+        rule_values_read.clear()
+        with running_scene(CountingScene) as manager:
+            live_scene = active_counting_scene(manager)
+            ask_demo_rule(value=True)
+            assert start_playback_from_recording(
+                manager=manager, path=recording_path, then=live_scene, options=DEMO_FLAG_OPTIONS
+            )
+            step(manager)
+            assert demo_rule_state().reason_text == (
+                'the recording holds none: its value_when_unrecorded'
+            )
+            step(manager, frames=RECORDED_FRAMES - 1)
+            result = required(manager.last_playback_result, what='the playback result')
+            assert result.divergence is None
+            assert rule_values_read == [False] * RECORDED_FRAMES
+            assert demo_rule_state().value
+
+    @pytest.mark.expected_log(
+        'WARNING', 'game.scenes', 'A playback is already starting or playing; demo not started'
+    )
+    @pytest.mark.draws_frames
+    def test_a_request_inside_the_scope_is_refused_and_the_values_hold(
+        self, tmp_path, rule_values_read, caplog
+    ):
+        """Scopes do not nest: a second demo asked for inside one changes no answer."""
+        recording_path = record_rule_reading_scene(tmp_path=tmp_path, rule_is_on=True)
+        other_recording = record_rule_reading_scene(tmp_path=tmp_path / 'other', rule_is_on=False)
+        rule_values_read.clear()
+        with running_scene(CountingScene) as manager:
+            live_scene = active_counting_scene(manager)
+            assert start_playback_from_recording(
+                manager=manager, path=recording_path, then=live_scene, options=DEMO_FLAG_OPTIONS
+            )
+            step(manager)
+            assert not start_playback_from_recording(
+                manager=manager, path=other_recording, then=live_scene, options=DEMO_FLAG_OPTIONS
+            )
+            assert demo_rule_state().value
+            step(manager, frames=RECORDED_FRAMES - 1)
+            result = required(manager.last_playback_result, what='the playback result')
+            assert result.divergence is None
+            assert rule_values_read == [True] * RECORDED_FRAMES
+            assert demo_rule_state().reason is FlagReason.DEFAULT
+        assert 'already starting or playing' in caplog.text
+
+    @pytest.mark.draws_frames
+    def test_demos_played_one_after_another_each_serve_their_own(self, tmp_path, rule_values_read):
+        recorded_on = record_rule_reading_scene(tmp_path=tmp_path, rule_is_on=True)
+        recorded_off = record_rule_reading_scene(tmp_path=tmp_path / 'off', rule_is_on=False)
+        rule_values_read.clear()
+        with running_scene(CountingScene) as manager:
+            live_scene = active_counting_scene(manager)
+            for recording_path in (recorded_on, recorded_off):
+                assert start_playback_from_recording(
+                    manager=manager,
+                    path=recording_path,
+                    then=live_scene,
+                    options=DEMO_FLAG_OPTIONS,
+                )
+                step(manager, frames=RECORDED_FRAMES)
+                result = required(manager.last_playback_result, what='the playback result')
+                assert result.divergence is None
+                assert demo_rule_state().reason is FlagReason.DEFAULT
+            assert rule_values_read == [True] * RECORDED_FRAMES + [False] * RECORDED_FRAMES
+
+    @pytest.mark.expected_log('ERROR', 'game.scenes', 'Playback failed; returning to the live game')
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.scenes',
+        'To report this, run the game again with --log-level info and include t',
+    )
+    @pytest.mark.draws_frames
+    def test_a_scope_ended_by_an_error_gives_the_live_values_back(
+        self, tmp_path, mocker: MockerFixture, rule_values_read, caplog
+    ):
+        recording_path = record_rule_reading_scene(tmp_path=tmp_path, rule_is_on=True)
+        with running_scene(CountingScene) as manager:
+            live_scene = active_counting_scene(manager)
+            ask_demo_rule(value=False)
+            assert start_playback_from_recording(
+                manager=manager, path=recording_path, then=live_scene, options=DEMO_FLAG_OPTIONS
+            )
+            step(manager)
+            assert demo_rule_state().value
+            playback_scene = active_counting_scene(manager)
+            mocker.patch.object(playback_scene, 'dt_tick', side_effect=RuntimeError('boom'))
+            step(manager)
+            assert manager.playback_session is None
+            assert outcome_reason(manager) == 'error'
+            assert demo_rule_state().reason_text == f'turned off by --no-{DEMO_RULE}'
+        assert 'boom' in caplog.text
+
+    @pytest.mark.expected_log(
+        'ERROR', 'game.scenes', 'The demo playback could not start; the live game goes on'
+    )
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.scenes',
+        'To report this, run the game again with --log-level info and include t',
+    )
+    @pytest.mark.draws_frames
+    def test_a_scope_that_fails_to_enter_gives_the_live_values_back(
+        self, tmp_path, mocker: MockerFixture, rule_values_read
+    ):
+        recording_path = record_rule_reading_scene(tmp_path=tmp_path, rule_is_on=True)
+        with running_scene(CountingScene) as manager:
+            live_scene = active_counting_scene(manager)
+            ask_demo_rule(value=False)
+            assert start_playback_from_recording(
+                manager=manager, path=recording_path, then=live_scene, options=DEMO_FLAG_OPTIONS
+            )
+            mocker.patch.object(RuleReadingScene, 'setup', side_effect=RuntimeError('no setup'))
+            step(manager)
+            assert manager.playback_session is None
+            assert demo_rule_state().reason_text == f'turned off by --no-{DEMO_RULE}'
+
+    @pytest.mark.parametrize(
+        ('held', 'refusal'),
+        [
+            pytest.param(
+                {GONE_RULE.replace('-', '_'): True},
+                'recorded with the gameplay flag gone-rule on, but that flag was removed',
+                id='a removed flag on',
+            ),
+            pytest.param(
+                {DEMO_RULE_OPTION: 'yes'},
+                f"--{DEMO_RULE}: the recording holds 'yes', not True or False",
+                id='a value that is no bool',
+            ),
+        ],
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.replay.playback', 'No demo: the recording cannot be replayed'
+    )
+    @pytest.mark.draws_frames
+    def test_a_demo_that_cannot_be_served_starts_nothing(
+        self, tmp_path, held, refusal, rule_values_read, caplog
+    ):
+        """A title screen's demo never ends the game: it is skipped with one WARNING."""
+        recording_path = recording_holding_options(
+            path=record_rule_reading_scene(tmp_path=tmp_path, rule_is_on=False), values=held
+        )
+        with running_scene(CountingScene) as manager:
+            live_scene = active_counting_scene(manager)
+            answers_before = current_flag_answers()
+            assert not start_playback_from_recording(
+                manager=manager, path=recording_path, then=live_scene, options=DEMO_FLAG_OPTIONS
+            )
+            step(manager)
+            assert manager.playback_session is None
+            assert manager.active_scene is live_scene
+            assert current_flag_answers() is answers_before
+        assert refusal in caplog.text
+
+    @pytest.mark.draws_frames
+    def test_an_instant_replay_keeps_the_runs_own_values(self, tmp_path, rule_values_read):
+        """Its journal is the same run: nothing is served, the run's answers stand."""
+        recording_path = record_rule_reading_scene(tmp_path=tmp_path, rule_is_on=True)
+        header, frames = recorded_trace(path=recording_path)
+        with running_scene(CountingScene) as manager:
+            live_scene = active_counting_scene(manager)
+            ask_demo_rule(value=True)
+            answers_before = current_flag_answers()
+            assert start_playback(
+                manager=manager,
+                header=header,
+                frames=frames,
+                then=live_scene,
+                options=PlaybackOptions(kind=INSTANT_PLAYBACK, flag_catalog=DEMO_FLAG_CATALOG),
+            )
+            step(manager)
+            assert manager.playback_session is not None
+            assert current_flag_answers() is answers_before
+            assert demo_rule_state().reason is FlagReason.STATIC

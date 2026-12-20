@@ -326,9 +326,13 @@ made before the flag existed), whatever the replay's command line says. Its stat
 (`--no-NAME is overridden: the gameplay flag replays on, as the recording says`). A restarted
 replay is a replay of its own, in its own process, and an Arcade tile playing a recording is one
 in its own engine context: each is served the same way, and a live game in the same process keeps
-its own value. A playback inside a live run (an in-game demo; In-game playback, below) is not
-served: it keeps the live run's gameplay values, so a demo recorded with another value diverges
-(an open item). A recording holding options this build does not have, such as a gameplay flag a
+its own value. A playback scope inside a live run (an in-game demo; In-game playback, below) is
+served its recording's gameplay flag values the same way for the scope's length, and the live
+run's own answers are back as the scope ends, also when it ends by an error (the owner's decision,
+2026-12-19). A demo that holds a removed flag's other value, or a value that is not true or false,
+starts nothing, with one WARNING (`No demo: the recording cannot be replayed: ...`), as any demo
+that cannot be replayed: a title screen's demo never ends the game. An instant replay keeps the
+run's own values, as its journal is the same run. A recording holding options this build does not have, such as a gameplay flag a
 newer build declares, replays with one WARNING naming them (`The recording holds options this
 game does not have (...)`), as nothing replays them. No gameplay flag is declared yet.
 
