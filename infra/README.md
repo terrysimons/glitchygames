@@ -17,7 +17,7 @@ Six stacks, all in us-east-1 (`glitchy_site.app`):
 | Stack | What it holds | Outputs |
 |---|---|---|
 | `GlitchyGamesDnsZones` | The Route 53 hosted zones for `glitchy.games` and `glitchygames.ai` | Each zone's four name servers |
-| `GlitchyGamesSite` | The versioned private bucket, Origin Access Control, certificate, distribution 1 (`play.` and the `glitchy.games` names), its alias records | `SiteBucketName`, `SiteDistributionId` |
+| `GlitchyGamesSite` | The versioned private bucket (old versions expire after 7 days, then their delete markers), Origin Access Control, certificate, distribution 1 (`play.` and the `glitchy.games` names; a missing file gets `/404.html` with status 404), its alias records | `SiteBucketName`, `SiteDistributionId` |
 | `GlitchyGamesAiRedirect` | Distribution 2, for `glitchygames.ai` (a Free plan covers one apex domain), with its certificate and records | |
 | `GlitchyGamesSiteDeployRole` | CircleCI as an OIDC provider, and a least-privilege role only this project's jobs on `main` can assume | `DeployRoleArn` |
 | `GlitchyGamesBudget` | A $10 / month budget, emailing at actual and forecast spend | |
@@ -26,7 +26,10 @@ Six stacks, all in us-east-1 (`glitchy_site.app`):
 Each distribution runs the redirect CloudFront Function
 (`infra/src/glitchy_site/functions/redirect_to_play.js`: every host but `play.glitchy.games` gets
 a `301` with the path and query kept; directory URLs fetch their `index.html`) and has its own web
-ACL, because a Free plan needs both unshared. The site itself is `src/website/`.
+ACL, because a Free plan needs both unshared. The site itself is `src/website/` (its root, with
+`404.html`) and the browser games at `/games/`: the games site
+`python -m scripts.build_browser_bundle all` builds (`build/browser/site`), its index at
+`/games/` and each game at `/games/<game>/`.
 
 The domains stay registered at Namecheap; only their name servers point at Route 53.
 
@@ -38,9 +41,11 @@ GLITCHYGAMES_AWS_ACCOUNT_ID=... GLITCHY_SITE_BUDGET_EMAIL=... nox -s infra-diff 
 GLITCHYGAMES_AWS_ACCOUNT_ID=... GLITCHY_SITE_BUDGET_EMAIL=... nox -s infra-diff -- GlitchyGamesSite --profile <profile>
 GLITCHYGAMES_AWS_ACCOUNT_ID=... GLITCHY_SITE_BUDGET_EMAIL=... nox -s infra-deploy -- GlitchyGamesDnsZones --profile <profile>
 GLITCHYGAMES_AWS_ACCOUNT_ID=... GLITCHY_SITE_BUDGET_EMAIL=... nox -s infra-deploy -- --profile <profile>  # Every stack
-nox -s site-publish                                 # Upload src/website, delete stale files, invalidate /*
-nox -s site-publish -- --dry-run                    # Print the plan, change nothing
-nox -s site-publish -- --source build/browser/site  # Publish another directory
+nox -s site-publish                                 # src/website + build/browser/site at games/: upload what changed, delete stale files, invalidate /*
+nox -s site-publish -- --dry-run                    # Print the plan for an empty bucket, change nothing (no AWS call)
+nox -s site-publish -- --games DIR                  # Another games build (of HEAD) at games/
+nox -s site-publish -- --without-games              # src/website alone: deletes the games from the bucket
+nox -s site-publish -- --upload-all                 # Upload unchanged files too (after changing a Content-Type or Cache-Control)
 ```
 
 - `infra-diff` and `infra-deploy` run the CDK CLI at the version the noxfile pins
@@ -57,6 +62,25 @@ nox -s site-publish -- --source build/browser/site  # Publish another directory
 - `site-publish` uses boto3, which takes `AWS_PROFILE`, not a `--profile` option. It reads the
   bucket and distribution from the site stack's outputs, and refuses a missing, empty or
   index-less source before calling AWS, so a wrong path can't empty the site.
+- **The games.** `site-publish` composes `src/website` with a games site at `games/`
+  (`glitchy_site.games_site.compose_site`) and refuses, before any AWS call, a games site that
+  is missing, unstamped (`site_build.json`), built from another commit than HEAD, or short a
+  game its stamp lists: the same check (`games_site_problem`) the docs deploy runs before it
+  copies the games into the docs as `play/`. The session passes HEAD as the publisher's
+  `--commit` itself (a typed `--commit` is refused). Build the games first:
+  `uv run python -m scripts.build_browser_bundle all` (needs the pygame-ce WebAssembly
+  toolchain; `nox -s browser` explains it). A publish names its games or says
+  `--without-games`, which deletes any games the bucket holds.
+- **Only changed files are uploaded.** A file whose MD5 equals its key's ETag is skipped (the
+  publisher uploads in one part, whose ETag is the MD5 under S3-managed encryption, the
+  bucket's default; under SSE-KMS every file would be uploaded each time, slower but safe; a
+  multipart ETag never matches, so such a key is uploaded again). The ETag says nothing about a key's
+  Content-Type or Cache-Control: after changing `CONTENT_TYPES` or the cache settings in
+  `glitchy_site.publish`, publish once with `-- --upload-all`. Pages (`.html`) are uploaded
+  after every other file, then stale keys are deleted, then `/*` is invalidated. A key S3
+  fails to delete fails the publish, after the invalidation: the uploads have landed, and
+  without it CloudFront would serve day-old assets under the new pages. `.well-known/` is the
+  one dot-directory published.
 
 ## Credentials
 
@@ -210,17 +234,68 @@ profile is not affected.
 ## Publishing
 
 A merge to `main` publishes: CircleCI's `deploy-site` job runs `nox -s site-publish` once
-`test-website-aws-infrastructure` passes, at the same time as the docs deploy (`deploy-docs`,
-which waits for no job). The job first moves to main's latest commit, so an older pipeline's
-deploy can't put an older site back. `test-website-aws-infrastructure` runs `nox -s infra-test`
-on every branch. To publish by hand, run `site-publish` with your profile (above). It refuses unless HEAD is on `origin/main` and the
-source has no uncommitted changes; `-- --allow-unmerged` publishes a branch's preview on
-purpose, and `-- --dry-run` changes nothing.
+`test-website-aws-infrastructure` passes and the docs deploy (`deploy-docs`, which waits for no
+job) has built the browser games. The owner, 2026-12-19: `deploy-site` waits for
+`deploy-docs` and reuses its games build, so the games are built once per merge (by the docs
+deploy, which holds the Pyodide toolchain and the wheel's cache) and handed over in the
+workflow's workspace (`build/browser/site`). That reverses the owner's 2026-11-20 decision to
+publish the two side by side, made when the site was `src/website` alone. `deploy-site`:
+
+- moves to main's latest commit, and publishes only if the games were built from it; if main
+  moved on since, it stops (successfully): the newer commit's own pipeline publishes it, so an
+  older pipeline's deploy can't put an older site back;
+- when `deploy-docs` found main's docs already published, built no games and said so
+  (`website-handoff/docs-already-published` in the workspace), runs
+  `python3 infra/src/glitchy_site/games_site.py --commit <commit>`. That reads the live games'
+  stamp, `https://play.glitchy.games/games/site_build.json`, over plain HTTPS (public: no AWS
+  access), and the job stops (successfully) only when it names that commit. Otherwise it fails,
+  naming both commits and how to republish, so CI goes red rather than leave the site behind
+  (the owner, 2026-12-19). Another commit's stamp, a malformed one or a 404 fail at once:
+  `deploy-site` holds its serial-group lock, so the pipeline that published those docs has run
+  its own `deploy-site` already, and waiting changes nothing. A 404 means no stamp at the origin
+  (no games published yet, or a `--without-games` publish removed them): every publish
+  invalidates `/*`, cached error answers included. Only a timeout, a lost connection or a 5xx is
+  read again: 3 reads, 5 seconds apart, so a failing job holds the lock for under a minute and a
+  half (each read may take up to 20 seconds);
+- fails when the games are missing from the workspace otherwise.
+
+**Rerunning a deploy.** "Rerun workflow from start" makes a new workspace: `deploy-docs` finds
+the docs it published last time and builds no games, so `deploy-site` checks the live stamp: it
+stops green if the site is that commit's, and fails otherwise (it cannot publish without
+games). "Rerun from failed" (or "Rerun job" on `deploy-site`) keeps the failed run's workspace,
+games included, and publishes them, if they are still main's latest commit's. So when
+`deploy-site` fails with games in its workspace, use "Rerun from failed" on that pipeline; when
+it fails on the live stamp, use it on the earlier pipeline that published the docs (the
+failing one has no games to publish). To republish by hand, from a checkout of main at the
+commit: `uv run python -m scripts.build_browser_bundle all`, then
+`nox -s site-publish` (below).
+
+`test-website-aws-infrastructure` runs `nox -s infra-test` on every branch. To publish by hand,
+build the games, then run `site-publish` with your profile (above). It refuses unless HEAD is on
+`origin/main` and the source has no uncommitted changes; `-- --allow-unmerged` publishes a
+branch's preview on purpose, and `-- --dry-run` changes nothing.
+
+**After merging the 2026-12-19 change, deploy `GlitchyGamesSite`** (the owner's step). Its
+changes (the 404 error responses, and old versions kept 7 days rather than 30, the owner's
+decision of 2026-12-19, with expired delete markers removed) reach AWS only through that deploy:
+`infra-diff` then `infra-deploy` for that stack (no IAM change), as in the redeploy above. Until
+then a missing file still shows S3's AccessDenied XML.
+
+**A blocked visitor sees the 404 page.** CloudFront applies the distribution's custom error
+responses to the 403 the web ACL answers a blocked request with (AWS documents this), so a
+request from an address on the IP reputation list gets `404.html` with status 404, as a missing
+file does. Accepted (2026-12-19): only listed addresses are blocked. When telling a block from a
+missing file matters, read the web ACL's sampled requests; a distinct answer would need the
+block rule's own custom response code (a 429, say), which the 403 mapping does not catch.
 
 ## Checking it's live
 
 ```bash
 curl -sI https://play.glitchy.games/          # 200, text/html, strict-transport-security present
+curl -sI https://play.glitchy.games/games/    # 200, the games' index
+curl -sI https://play.glitchy.games/games/paddleslap/   # 200, a game's page
+curl -s https://play.glitchy.games/games/site_build.json   # the commit the games were built from
+curl -sI https://play.glitchy.games/nope      # 404, text/html (the site's 404 page)
 curl -sI 'https://glitchy.games/x?y=1'        # 301, location: https://play.glitchy.games/x?y=1
 curl -sI https://www.glitchy.games/           # 301 to https://play.glitchy.games/
 curl -sI 'https://glitchygames.ai/x?y=1'      # 301, the path and query kept
@@ -238,5 +313,9 @@ curl -sI http://play.glitchy.games/           # 301 to https://
 | `The AWS CLI's account is not the one GLITCHYGAMES_AWS_ACCOUNT_ID names ...` | The profile signs in to another account: pass the glitchygames account's profile (`--profile glitchygames` on the owner's Mac). |
 | A certificate stays "pending validation" | The name servers haven't switched yet (step 5). |
 | `deploy-site` fails: `SITE_DEPLOY_ROLE_ARN is not set` | Step 9 isn't done. |
+| `deploy-site` fails: `CIRCLE_OIDC_TOKEN_V2 is not set` | The project's OIDC tokens are off in CircleCI's Project Settings; the job signs in with that token. |
+| `deploy-site` fails: `No browser games from deploy-docs` | `deploy-docs` passed without handing over `build/browser/site`; look at its last step (the workspace persist). |
+| `Refused: Not publishing the games: ... was built from X, not Y` | The games site is another commit's: build it again (`uv run python -m scripts.build_browser_bundle all`), or publish `-- --without-games` on purpose. |
+| `S3 could not delete N stale keys: ...` | `DeleteObjects` refused some keys (each named with its code). Every batch was tried, the new files are live and the distribution was invalidated; only the named stale keys remain. Fix the cause and publish again. |
 | `This software has not been tested with node v...` | jsii (under the CDK's Python library) warns about Node versions newer than it tests. It works; Node 22 or 24 silences it. |
 | Expired or missing credentials mid-deploy | `aws login --region us-east-1 --profile <profile>` again. |

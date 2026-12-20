@@ -8,7 +8,7 @@ from __future__ import annotations
 import dataclasses
 import operator
 import re
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 import aws_cdk
 import pytest
@@ -26,10 +26,8 @@ from glitchy_site.settings import (
 )
 from glitchy_site.site_stack import SiteStack
 
-if TYPE_CHECKING:
-    from pathlib import Path
-
 TEST_ENVIRONMENT = aws_cdk.Environment(account='123456789012', region='us-east-1')
+WEBSITE_DIRECTORY = Path(__file__).resolve().parents[2] / 'src' / 'website'
 
 
 def zones_stack(*, app: aws_cdk.App) -> DnsZonesStack:
@@ -101,7 +99,12 @@ def distribution_config(*, template: Template) -> dict:
 
 
 def test_the_site_bucket_is_private_and_versioned():
-    """Only CloudFront reads the bucket; old versions of overwritten files go after 30 days."""
+    """Only CloudFront reads the bucket; old versions go after 7 days, then their delete markers.
+
+    Versions are for rolling a bad deploy back within days (the next merge publishes over it in
+    any case), and they count toward the Free plan's 5 GB of S3: about 15 MB of engine archives
+    change per merge, at up to 10 merges a day.
+    """
     bucket = only_resource(template=site_templates().site, resource_type='AWS::S3::Bucket')
 
     properties = bucket['Properties']
@@ -112,10 +115,34 @@ def test_the_site_bucket_is_private_and_versioned():
         'RestrictPublicBuckets': True,
     }
     assert properties['VersioningConfiguration'] == {'Status': 'Enabled'}
-    assert {'NoncurrentVersionExpiration': {'NoncurrentDays': 30}, 'Status': 'Enabled'} in (
-        properties['LifecycleConfiguration']['Rules']
-    )
+    assert properties['LifecycleConfiguration']['Rules'] == [
+        {
+            'ExpiredObjectDeleteMarker': True,
+            'NoncurrentVersionExpiration': {'NoncurrentDays': 7},
+            'Status': 'Enabled',
+        }
+    ]
     assert bucket['DeletionPolicy'] == 'Retain'
+
+
+def test_a_missing_file_gets_the_sites_404_page():
+    """S3 answers a missing key with 403 (CloudFront may not list the bucket): shown as 404.
+
+    Without this a visitor saw S3's AccessDenied XML. The page is src/website/404.html, kept
+    briefly in the cache so a fixed link shows within a minute.
+    """
+    config = distribution_config(template=site_templates().site)
+
+    assert sorted(config['CustomErrorResponses'], key=operator.itemgetter('ErrorCode')) == [
+        {
+            'ErrorCachingMinTTL': 60,
+            'ErrorCode': status,
+            'ResponseCode': 404,
+            'ResponsePagePath': '/404.html',
+        }
+        for status in (403, 404)
+    ]
+    assert (WEBSITE_DIRECTORY / '404.html').is_file()
 
 
 def test_the_site_distribution_serves_the_three_glitchy_games_names():

@@ -1146,9 +1146,12 @@ jobs:
       # Publish what main is now, not only the commit this deploy was started for: a merge that
       # landed while this deploy waited its turn (serial-group) is published here instead of
       # depending on its own deploy, which may be canceled. A deploy whose main is already on
-      # gh-pages (MkDocs commits "Deployed <short hash> with MkDocs ...") stops, successfully
+      # gh-pages (MkDocs commits "Deployed <short hash> with MkDocs ...") stops, successfully.
+      # It tells deploy-site so through the workspace (website-handoff/, persisted before the
+      # stop): the deploy that published that commit's docs built its games, and its own
+      # pipeline's deploy-site publishes them
       - run:
-          name: "Move to main's latest commit; stop if its docs are already published"
+          name: "Move to main's latest commit; note whether its docs are already published"
           command: |
             set -euo pipefail
             git fetch --quiet origin main gh-pages
@@ -1157,12 +1160,25 @@ jobs:
             published=$(git log -1 --format=%s origin/gh-pages \
               | sed -n 's/^Deployed \([0-9a-f]\{7,\}\) with MkDocs.*/\1/p')
             echo "main is at $latest; gh-pages holds ${published:-an unrecognised deploy}"
+            mkdir -p website-handoff
+            echo "$latest" > website-handoff/main-commit
             case "$latest" in
               "${published:-none}"*)
-                echo "main's docs are already published: nothing to deploy"
-                circleci-agent step halt
+                echo "$latest" > website-handoff/docs-already-published
                 ;;
             esac
+      - persist_to_workspace:
+          root: .
+          paths:
+            - website-handoff
+      - run:
+          name: "Stop if main's docs are already published"
+          command: |
+            set -euo pipefail
+            if [ -f website-handoff/docs-already-published ]; then
+              echo "main's docs are already published: nothing to deploy"
+              circleci-agent step halt
+            fi
       - checkout-pygame-ce-submodule
       - add_ssh_keys:
           fingerprints:
@@ -1202,6 +1218,13 @@ jobs:
             fi
             export GIT_SSH_COMMAND="ssh -i $deploy_key -o IdentitiesOnly=yes"
             nox -s docs-deploy -- --no-measure
+      # The browser games the deploy just built and stamped (build/browser/site, from this
+      # commit: the docs hook refused any other), for deploy-site to publish at
+      # play.glitchy.games/games/: the games are built once per merge
+      - persist_to_workspace:
+          root: .
+          paths:
+            - build/browser/site
       - save-browser-build-caches
       - save-uv-cache-posix
 
@@ -1298,7 +1321,8 @@ jobs:
             nox -s infra-test
       - save-uv-cache-posix
 
-  # Publishes play.glitchy.games after a merge to main: the website (src/website) to the
+  # Publishes play.glitchy.games after a merge to main: the website (src/website) with the
+  # browser games deploy-docs built (build/browser/site, from the workspace) at games/, to the
   # site's bucket, then a CloudFront invalidation (nox -s site-publish; docs/specs/
   # 2026-10-27-glitchy-games-website-design.md, Publishing). It signs in to AWS with this job's
   # OIDC token: boto3 assumes AWS_ROLE_ARN with the token in AWS_WEB_IDENTITY_TOKEN_FILE. The
@@ -1315,17 +1339,55 @@ jobs:
 
     steps:
       - checkout
-      # Publish what main is now, not only the commit this deploy was started for: with its own
-      # lock and only test-website-aws-infrastructure to wait for, an older pipeline's deploy
-      # could otherwise finish after a newer one and put the older site back (nox -s
-      # site-publish also refuses a checkout off main)
+      - attach_workspace:
+          at: .
+      # Publish main's latest commit, and only with games built from it. deploy-docs moved to
+      # main's tip when it started and built that commit's games; if main has moved since, this
+      # pipeline stops, successfully, as the newer commit's own pipeline publishes it (so an
+      # older pipeline's deploy cannot put an older site back). If deploy-docs found its commit's
+      # docs already published, it built no games: the deploy that published those docs should
+      # have published the site. This job then reads the live games' stamp
+      # (https://play.glitchy.games/games/site_build.json, public, no AWS) with
+      # glitchy_site/games_site.py (standard library only, so the image's python3 runs it) and
+      # stops, successfully, only when it names that commit; otherwise it fails, so CI goes red
+      # rather than leave the site behind (the owner, 2026-12-19). Only a timeout, a lost
+      # connection or a 5xx is read again (3 reads, 5 s apart). "Rerun workflow from start" of
+      # such a pipeline lands here again (its deploy-docs builds no games); "Rerun from failed"
+      # of the pipeline that published the docs, whose deploy-site failed, republishes with the
+      # games still in its workspace. Games missing otherwise fail the job (nox -s
+      # site-publish also refuses a checkout off main, and games not built from HEAD)
       - run:
-          name: "Move to main's latest commit"
+          name: "Move to main's latest commit, which deploy-docs built the games from"
           command: |
             set -euo pipefail
             git fetch --quiet origin main
-            git checkout --quiet --detach origin/main
-            echo "publishing main at $(git rev-parse HEAD)"
+            latest=$(git rev-parse origin/main)
+            if [ -f website-handoff/docs-already-published ]; then
+              published=$(cat website-handoff/docs-already-published)
+              if [ "$published" != "$latest" ]; then
+                echo "main moved to $latest after deploy-docs found $published's docs already published: that commit's own pipeline publishes it"
+                circleci-agent step halt
+                exit 0
+              fi
+              echo "deploy-docs found $published's docs already published, so it built no games: checking the live site has them"
+              # Exits 1, naming both commits and how to republish, unless the live games are its
+              python3 infra/src/glitchy_site/games_site.py --commit "$published"
+              circleci-agent step halt
+              exit 0
+            fi
+            stamp=build/browser/site/site_build.json
+            if [ ! -f "$stamp" ]; then
+              echo "No browser games from deploy-docs ($stamp is missing from the workspace): nothing to publish at /games/" >&2
+              exit 1
+            fi
+            built=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1], encoding="utf-8"))["commit"])' "$stamp")
+            if [ "$built" != "$latest" ]; then
+              echo "main moved to $latest after deploy-docs built the games from $built: that commit's own pipeline publishes it"
+              circleci-agent step halt
+              exit 0
+            fi
+            git checkout --quiet --detach "$latest"
+            echo "publishing main at $latest"
       - restore-uv-cache-posix
       - install-deps-posix:
           pythons: << pipeline.parameters.PYTHON_VERSION >>
@@ -1339,8 +1401,13 @@ jobs:
               echo "SITE_DEPLOY_ROLE_ARN is not set: add it in CircleCI's Project Settings > Environment Variables, set to the GlitchyGamesSiteDeployRole stack's DeployRoleArn output" >&2
               exit 1
             fi
+            oidc_token="${CIRCLE_OIDC_TOKEN_V2:-}"
+            if [ -z "$oidc_token" ]; then
+              echo "CIRCLE_OIDC_TOKEN_V2 is not set: CircleCI gives every job an OIDC token unless the project's OIDC tokens are off (Project Settings)" >&2
+              exit 1
+            fi
             token_file="$(mktemp)"
-            printf '%s' "$CIRCLE_OIDC_TOKEN_V2" > "$token_file"
+            printf '%s' "$oidc_token" > "$token_file"
             export AWS_ROLE_ARN="$role_arn"
             export AWS_WEB_IDENTITY_TOKEN_FILE="$token_file"
             nox -s site-publish
@@ -1402,8 +1469,8 @@ workflows:
             branches:
               only: main
           # Its own lock: one docs deploy at a time across pipelines, so two quick merges cannot
-          # race gh-pages (a deploy that waited finds main published and stops); the site's
-          # deploy holds another, so the two run side by side
+          # race gh-pages (a deploy that waited finds main published and stops). The site's
+          # deploy holds another lock and waits for this job, whose games it publishes
           serial-group: << pipeline.project.slug >>/deploy-docs
       # A branch whose change touches what a browser bundle or the load check is built from
       # (the setup configuration's browser-load-check; never main, whose deploy-docs checks): the
@@ -1411,15 +1478,17 @@ workflows:
       - browser-load-check:
           filters: pipeline.parameters.browser-load-check == "run"
       - test-website-aws-infrastructure
-      # After a merge to main, once the infra tests pass, beside the docs deploy (the owner,
-      # 2026-11-20: "essentially would like docs and site publish to happen in parallel"; it
-      # waited for the docs from 2026-10-28). It publishes src/website, nothing the docs build
-      # makes; one site deploy at a time. The deploy role itself trusts only main's jobs (the
-      # OIDC token's vcs-ref; infra/src/glitchy_site/deploy_role_stack.py): this filter just
-      # skips running it elsewhere
+      # After a merge to main, once the infra tests pass and the docs deploy has built the
+      # browser games, which it publishes at play.glitchy.games/games/. The owner, 2026-12-19:
+      # deploy-site waits for deploy-docs and reuses its games build, so the games are built
+      # once per merge. That reverses 2026-11-20's side by side ("essentially would like docs
+      # and site publish to happen in parallel"), decided when the site was src/website alone. One site deploy at a time. The deploy role itself trusts only main's jobs
+      # (the OIDC token's vcs-ref; infra/src/glitchy_site/deploy_role_stack.py): this filter
+      # just skips running it elsewhere
       - deploy-site:
           requires:
             - test-website-aws-infrastructure
+            - deploy-docs
           filters:
             branches:
               only: main

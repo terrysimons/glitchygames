@@ -2,7 +2,10 @@
 
 - **Date:** 2026-10-27
 - **Status:** Built (2026-11-20): live at https://play.glitchy.games (#117; the go-live is
-  Task 8 of `plans/2026-10-28-glitchy-games-website-implementation.md`).
+  Task 8 of `plans/2026-10-28-glitchy-games-website-implementation.md`). The browser games joined
+  it at `/games/` (owner's yes, 2026-12-19): live from the
+  first `deploy-site` after that merge; the 404 page and the 7-day version expiry need a deploy
+  of `GlitchyGamesSite` by the owner (`infra/README.md`, Publishing).
 - **Later, separate plans:** email at the domains; self-hosting PyScript/Pyodide (both in
   `plans/future-work.md`, Website); a real home page at `glitchy.games`; `docs.glitchy.games`;
   the other 24 domains.
@@ -98,6 +101,7 @@ visitor's own browser (Pyodide/WebAssembly; `plans/2026-10-23-game-host-and-brow
 | Address | Behaviour |
 |---|---|
 | `play.glitchy.games` | the site (S3 via CloudFront) |
+| `play.glitchy.games/games/` | the browser games' index; each game at `/games/<game>/` |
 | `glitchy.games`, `www.glitchy.games` | 301 to `https://play.glitchy.games` (path kept) |
 | `glitchygames.ai`, `www.glitchygames.ai` | 301 to `https://play.glitchy.games` (path kept) |
 | `http://` anything | upgraded to `https://` |
@@ -156,7 +160,14 @@ nothing either.
   detaches it. Covered by the plan; on pay-as-you-go it would cost $5 / month per ACL plus $1
   per rule.
 - **S3:** private bucket, CloudFront Origin Access Control, Block Public Access on. Versioning on
-  so a bad deploy can be rolled back; a lifecycle rule expires old versions after 30 days.
+  so a bad deploy can be rolled back; a lifecycle rule expires old versions after 7 days (the
+  owner, 2026-12-19; 30 until then: with the games, a merge changes about 15 MB of engine
+  archives, at up to 10 merges a day, and old versions count toward the plan's 5 GB of S3) and
+  then removes the delete markers left alone.
+- **Missing files** (found in the final review, 2026-10-28; done 2026-12-19): S3 answers 403
+  through Origin Access Control, which CloudFront turns into `src/website/404.html` with status
+  404 (and a 404 likewise), cached 60 s. CloudFront applies it to the web ACL's 403 too, so a
+  blocked visitor sees the 404 page: an accepted trade-off (2026-12-19; `infra/README.md`).
 - **CloudFront (site):**
   - Serve `.wasm` as `application/wasm` (set at upload) and enable compression (gzip/brotli) for
     the large Pyodide / wheel / Python files.
@@ -201,9 +212,21 @@ publishing to AWS joins that pipeline (Claude's call: no GitHub Actions, one CI 
   `filters: branches: only: main`, its own `serial-group`. A failed docs deploy therefore skips
   the site's publish until the next green merge; a failed site publish can't touch the docs,
   which have already pushed.
-- When the real site (the Arcade) replaces the mockup: the publish needs the browser build, so it moves to
-  a final step of `deploy-docs` (which already holds the build and its caches), or receives the
-  build through a CircleCI workspace. Decide then.
+- When the real site (the Arcade) replaces the mockup: the publish needs the browser build, so it
+  moves to a final step of `deploy-docs` (which already holds the build and its caches), or receives
+  the build through a CircleCI workspace. The owner decided, 2026-12-19, when the games joined the
+  site: the workspace; `deploy-site` waits for `deploy-docs` and reuses its games build, so the
+  games are built once (reversing 2026-11-20's side by side). `deploy-docs` builds the games once
+  per merge (its docs hook refuses any not built from its commit) and persists `build/browser/site`;
+  `deploy-site` requires it, takes the games from the workspace, publishes only if they are main's
+  latest commit's (else stops: the newer pipeline publishes), and fails if the games are missing.
+  When `deploy-docs` found its docs already published it built no games: `deploy-site` then reads
+  the live games' stamp over HTTPS and stops only if it names that commit, failing at once otherwise
+  (only a timeout, a lost connection or a 5xx is read again, 3 reads 5 s apart) (the owner,
+  2026-12-19: CI goes red rather than leave the site behind; see `infra/README.md`, "Rerunning a
+  deploy"). The site therefore publishes after the docs, no longer beside them (2026-11-20 to
+  2026-12-19). After the merge the owner deploys `GlitchyGamesSite` for the 404 page and the version
+  expiry.
 - **Credentials: CircleCI OIDC** (no stored AWS keys). The AWS role trusts CircleCI's OIDC
   provider for this organization and project only, and may only write to the site bucket and
   create invalidations on the site distribution. The organization ID and project ID are values
@@ -226,6 +249,13 @@ all of `src/` and a site edit runs no game.
 **Owner (2026-10-28): mockup only.** The page does not link to the already-built games
 (`build/browser/site`); they stay on GitHub Pages `play/` until the real site replaces the
 mockup.
+
+**Owner (2026-12-19): the games on the website.** `nox -s site-publish` composes
+`src/website/` (still the root; its page gains a link to `/games/`) with the games site at
+`games/` (`glitchy_site.games_site.compose_site`), refusing before any upload a games site
+that is missing, unstamped, built from another commit than HEAD, or short a game its stamp lists
+(`games_site_problem`, the same check the docs deploy runs for `play/`). GitHub Pages `play/`
+keeps publishing too.
 
 ## Costs
 

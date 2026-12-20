@@ -206,6 +206,10 @@ DOCS_COLOR_SCHEMES = (
 # play/<game>/. Served alone (a local build) the page is at the root, and "../" there is the root
 SITE_INDEX_DOCS_ROOT = '../'
 GAME_PAGE_DOCS_ROOT = '../../'
+# The docs' address (zensical.yml's site_url, which a test holds equal), for the index's link to
+# them: the index is served under the docs (play/) and on play.glitchy.games (/games/), where
+# "../" is the website's home page, not the docs
+DOCS_SITE_URL = 'https://terrysimons.github.io/glitchygames/'
 
 
 def saved_scheme_script(*, docs_root: str) -> str:
@@ -1248,7 +1252,7 @@ def site_index_page() -> str:
         '    <p>Python and pygame-ce in WebAssembly (PyScript). The first load takes a few\n'
         '      seconds; then click the game to start it.</p>\n'
         f'{sections}'
-        '    <p><a href="../">GlitchyGames documentation</a></p>\n'
+        f'    <p><a href="{DOCS_SITE_URL}">GlitchyGames documentation</a></p>\n'
         '  </main>\n'
         '</body>\n'
         '</html>\n'
