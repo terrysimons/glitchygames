@@ -26,7 +26,7 @@ from bitmappy.onion_skinning import get_onion_skinning_manager
 from glitchygames.checks import required
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.input.input_devices import InputMode
-from tests.running_game_support import controller_button
+from tests.running_game_support import pad_button
 
 if TYPE_CHECKING:
     from bitmappy.controllers.selection import ControllerSelection
@@ -336,11 +336,17 @@ class TestAControllersSelectionFollowsItsFrame:
         """
         # The press's scan finds the pad and gives it slot 0
         editor.run_frame(
-            controller_button(
-                instance_id=CONTROLLER_INSTANCE, button=pygame.CONTROLLER_BUTTON_B, pressed=True
+            pad_button(
+                input_mode=InputMode.AUTO,
+                pad=stand_in_pad(CONTROLLER_INSTANCE),
+                button=pygame.CONTROLLER_BUTTON_B,
+                pressed=True,
             ),
-            controller_button(
-                instance_id=CONTROLLER_INSTANCE, button=pygame.CONTROLLER_BUTTON_B, pressed=False
+            pad_button(
+                input_mode=InputMode.AUTO,
+                pad=stand_in_pad(CONTROLLER_INSTANCE),
+                button=pygame.CONTROLLER_BUTTON_B,
+                pressed=False,
             ),
         )
         selection = editor.scene.controller_selections[0]
@@ -710,11 +716,15 @@ class TestARenameMovesWhatIsKeptUnderTheName:
             editor.settle()
             # The first press finds the pad and gives it slot 0 (B undoes: nothing is done yet)
             editor.run_frame(
-                controller_button(
-                    instance_id=CONTROLLER_INSTANCE, button=pygame.CONTROLLER_BUTTON_B, pressed=True
+                pad_button(
+                    input_mode=InputMode.AUTO,
+                    pad=stand_in_pad(CONTROLLER_INSTANCE),
+                    button=pygame.CONTROLLER_BUTTON_B,
+                    pressed=True,
                 ),
-                controller_button(
-                    instance_id=CONTROLLER_INSTANCE,
+                pad_button(
+                    input_mode=InputMode.AUTO,
+                    pad=stand_in_pad(CONTROLLER_INSTANCE),
                     button=pygame.CONTROLLER_BUTTON_B,
                     pressed=False,
                 ),
@@ -733,11 +743,15 @@ class TestARenameMovesWhatIsKeptUnderTheName:
                 editor.click_frame(animation=name, frame=0)
             assert (editor.scene.selected_animation, editor.scene.selected_frame) == (name, 0)
             editor.run_frame(
-                controller_button(
-                    instance_id=CONTROLLER_INSTANCE, button=pygame.CONTROLLER_BUTTON_A, pressed=True
+                pad_button(
+                    input_mode=InputMode.AUTO,
+                    pad=stand_in_pad(CONTROLLER_INSTANCE),
+                    button=pygame.CONTROLLER_BUTTON_A,
+                    pressed=True,
                 ),
-                controller_button(
-                    instance_id=CONTROLLER_INSTANCE,
+                pad_button(
+                    input_mode=InputMode.AUTO,
+                    pad=stand_in_pad(CONTROLLER_INSTANCE),
                     button=pygame.CONTROLLER_BUTTON_A,
                     pressed=False,
                 ),
