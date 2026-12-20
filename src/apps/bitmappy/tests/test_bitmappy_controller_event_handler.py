@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, NamedTuple
 import pygame
 import pytest
 from src.apps.bitmappy.tests.running_editor_support import (
+    PAD_EDITOR_INPUT_MODE,
     DeviceDrivenEditor,
     editor_sees_stand_in_pads,
     running_editor_with_devices,
@@ -36,7 +37,7 @@ from glitchygames.input.input_devices import InputDevices, InputMode
 from glitchygames.input.state import InputSnapshot, current_input, set_current_input
 from glitchygames.sources import advance_frame_clock, frame_clock_seconds
 from tests.input.stand_in_devices import STAND_IN_PAD, STAND_IN_STICK
-from tests.running_game_support import ExpectedDiscards, pad_button
+from tests.running_game_support import ExpectedDiscards, controller_button, pad_button
 
 if TYPE_CHECKING:
     from bitmappy.controllers.event_handler import ControllerEventHandler
@@ -347,7 +348,7 @@ def _dpad_left(*, pressed: bool) -> pygame.event.Event:
 
     """
     return pad_button(
-        input_mode=InputMode.AUTO,
+        input_mode=PAD_EDITOR_INPUT_MODE,
         pad=STAND_IN_PAD,
         button=pygame.CONTROLLER_BUTTON_DPAD_LEFT,
         pressed=pressed,
@@ -1010,13 +1011,13 @@ class TestHotPlugIsFollowedAtOnce:
             # A press SDL queued before the removal arrives in the same frame
             late_press = (
                 pad_button(
-                    input_mode=InputMode.AUTO,
+                    input_mode=PAD_EDITOR_INPUT_MODE,
                     pad=first_pad,
                     button=pygame.CONTROLLER_BUTTON_A,
                     pressed=True,
                 ),
                 pad_button(
-                    input_mode=InputMode.AUTO,
+                    input_mode=PAD_EDITOR_INPUT_MODE,
                     pad=first_pad,
                     button=pygame.CONTROLLER_BUTTON_A,
                     pressed=False,
@@ -1052,7 +1053,7 @@ class TestHotPlugIsFollowedAtOnce:
             editor.run_frame(
                 *(
                     pad_button(
-                        input_mode=InputMode.AUTO,
+                        input_mode=PAD_EDITOR_INPUT_MODE,
                         pad=pad,
                         button=pygame.CONTROLLER_BUTTON_A,
                         pressed=pressed,
@@ -1145,7 +1146,7 @@ class TestHotPlugIsFollowedAtOnce:
             editor.run_frame(
                 *(
                     pad_button(
-                        input_mode=InputMode.AUTO,
+                        input_mode=PAD_EDITOR_INPUT_MODE,
                         pad=pad,
                         button=pygame.CONTROLLER_BUTTON_X,
                         pressed=pressed,
@@ -1500,7 +1501,7 @@ class TestAFreedSlotStartsFresh:
             # ...and holds A: a drag in progress
             editor.run_frame(
                 pad_button(
-                    input_mode=InputMode.AUTO,
+                    input_mode=PAD_EDITOR_INPUT_MODE,
                     pad=first_pad,
                     button=pygame.CONTROLLER_BUTTON_A,
                     pressed=True,
@@ -2217,12 +2218,8 @@ class TestOneDeviceOnBothLayers:
             )
             editor.run_frame(
                 joystick_press,
-                pad_button(
-                    input_mode=InputMode.AUTO,
-                    pad=STAND_IN_PAD,
-                    button=pygame.CONTROLLER_BUTTON_A,
-                    pressed=True,
-                ),
+                # The controller half is the controller layer by name: the test is about the copy
+                controller_button(instance_id=pad, button=pygame.CONTROLLER_BUTTON_A, pressed=True),
                 expected_discards=ExpectedDiscards(
                     events=(joystick_press,), reason=JOYSTICK_LAYER_COPY
                 ),
@@ -2313,7 +2310,9 @@ class TestButtonsHeldOnTheControllerLayer:
             assert handler.is_controller_button_held(slot, button) is False
 
             editor.posted_input.follow(
-                pad_button(input_mode=InputMode.AUTO, pad=STAND_IN_PAD, button=button, pressed=True)
+                pad_button(
+                    input_mode=PAD_EDITOR_INPUT_MODE, pad=STAND_IN_PAD, button=button, pressed=True
+                )
             )
             editor.run_frame()
 
@@ -2353,7 +2352,7 @@ class TestAControllerStrokeIsOneUndoStepHoweverLongItLasts:
 
             frame(
                 pad_button(
-                    input_mode=InputMode.AUTO,
+                    input_mode=PAD_EDITOR_INPUT_MODE,
                     pad=STAND_IN_PAD,
                     button=pygame.CONTROLLER_BUTTON_A,
                     pressed=True,
@@ -2365,7 +2364,7 @@ class TestAControllerStrokeIsOneUndoStepHoweverLongItLasts:
                 for pressed in (True, False):
                     frame(
                         pad_button(
-                            input_mode=InputMode.AUTO,
+                            input_mode=PAD_EDITOR_INPUT_MODE,
                             pad=STAND_IN_PAD,
                             button=pygame.CONTROLLER_BUTTON_DPAD_RIGHT,
                             pressed=pressed,
@@ -2375,7 +2374,7 @@ class TestAControllerStrokeIsOneUndoStepHoweverLongItLasts:
                 frame()
             frame(
                 pad_button(
-                    input_mode=InputMode.AUTO,
+                    input_mode=PAD_EDITOR_INPUT_MODE,
                     pad=STAND_IN_PAD,
                     button=pygame.CONTROLLER_BUTTON_A,
                     pressed=False,

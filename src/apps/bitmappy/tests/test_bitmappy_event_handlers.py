@@ -11,6 +11,7 @@ import pytest
 from src.apps.bitmappy.tests.film_strip_support import make_real_animated_sprite
 from src.apps.bitmappy.tests.real_editor_support import open_sprite
 from src.apps.bitmappy.tests.running_editor_support import (
+    PAD_EDITOR_INPUT_MODE,
     UndoingEditor,
     running_editor_manager,
     running_editor_with_devices,
@@ -27,7 +28,6 @@ from bitmappy.scroll_arrow import ScrollArrowSprite
 from bitmappy.slider_manager import SliderManager
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.display_mode import set_display_mode
-from glitchygames.input.input_devices import InputMode
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 from glitchygames.ui.checkerboard import CHECKERBOARD_DARK, CHECKERBOARD_LIGHT
 from tests.input.stand_in_devices import STAND_IN_PAD
@@ -1615,7 +1615,7 @@ class TestOnControllerButtonUpEvent:
 
         pad_editor.run_frame(
             pad_button(
-                input_mode=InputMode.AUTO,
+                input_mode=PAD_EDITOR_INPUT_MODE,
                 pad=STAND_IN_PAD,
                 button=pygame.CONTROLLER_BUTTON_A,
                 pressed=False,
@@ -1633,7 +1633,7 @@ class TestOnControllerButtonUpEvent:
 
         pad_editor.run_frame(
             pad_button(
-                input_mode=InputMode.AUTO,
+                input_mode=PAD_EDITOR_INPUT_MODE,
                 pad=STAND_IN_PAD,
                 button=pygame.CONTROLLER_BUTTON_DPAD_LEFT,
                 pressed=False,
@@ -1654,7 +1654,7 @@ class TestOnControllerButtonUpEvent:
 
         pad_editor.run_frame(
             pad_button(
-                input_mode=InputMode.AUTO,
+                input_mode=PAD_EDITOR_INPUT_MODE,
                 pad=STAND_IN_PAD,
                 button=pygame.CONTROLLER_BUTTON_A,
                 pressed=False,
@@ -1674,7 +1674,7 @@ class TestOnControllerButtonUpEvent:
 
         pad_editor.run_frame(
             pad_button(
-                input_mode=InputMode.AUTO,
+                input_mode=PAD_EDITOR_INPUT_MODE,
                 pad=STAND_IN_PAD,
                 button=pygame.CONTROLLER_BUTTON_A,
                 pressed=False,

@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from src.apps.bitmappy.tests.running_editor_support import (
+    PAD_EDITOR_INPUT_MODE,
     DeviceDrivenEditor,
     running_editor_with_devices,
     stand_in_pad,
@@ -26,7 +27,6 @@ from bitmappy.history.operations import (
     CanvasOperationTracker,
     ControllerPositionOperationTracker,
 )
-from glitchygames.input.input_devices import InputMode
 from glitchygames.sources import advance_frame_clock
 from tests.running_game_support import pad_button
 
@@ -753,7 +753,10 @@ def _press_on_the_real_editor(
     """Press or release a button of the stand-in pad, posted as the player's input, in a frame."""
     editor.run_frame(
         pad_button(
-            input_mode=InputMode.AUTO, pad=stand_in_pad(DRAG_INSTANCE), button=button, pressed=down
+            input_mode=PAD_EDITOR_INPUT_MODE,
+            pad=stand_in_pad(DRAG_INSTANCE),
+            button=button,
+            pressed=down,
         )
     )
 

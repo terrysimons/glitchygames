@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 import pygame
 import pytest
 from src.apps.bitmappy.tests.running_editor_support import (
+    PAD_EDITOR_INPUT_MODE,
     UndoingEditor,
     running_editor_with_posted_input,
     stand_in_pad,
@@ -25,7 +26,6 @@ from src.apps.bitmappy.tests.running_editor_support import (
 from bitmappy.onion_skinning import get_onion_skinning_manager
 from glitchygames.checks import required
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
-from glitchygames.input.input_devices import InputMode
 from tests.running_game_support import pad_button
 
 if TYPE_CHECKING:
@@ -260,7 +260,9 @@ def middle_frame_painted(tmp_path):
     """
     # A stand-in pad is plugged in from the start, for the tests a controller selects in
     with running_editor_with_posted_input(
-        _PaintingEditor, descriptors=[stand_in_pad(CONTROLLER_INSTANCE)], input_mode=InputMode.AUTO
+        _PaintingEditor,
+        descriptors=[stand_in_pad(CONTROLLER_INSTANCE)],
+        input_mode=PAD_EDITOR_INPUT_MODE,
     ) as editor:
         editor.files_directory = tmp_path
         editor.settle()
@@ -337,13 +339,13 @@ class TestAControllersSelectionFollowsItsFrame:
         # The press's scan finds the pad and gives it slot 0
         editor.run_frame(
             pad_button(
-                input_mode=InputMode.AUTO,
+                input_mode=PAD_EDITOR_INPUT_MODE,
                 pad=stand_in_pad(CONTROLLER_INSTANCE),
                 button=pygame.CONTROLLER_BUTTON_B,
                 pressed=True,
             ),
             pad_button(
-                input_mode=InputMode.AUTO,
+                input_mode=PAD_EDITOR_INPUT_MODE,
                 pad=stand_in_pad(CONTROLLER_INSTANCE),
                 button=pygame.CONTROLLER_BUTTON_B,
                 pressed=False,
@@ -711,19 +713,19 @@ class TestARenameMovesWhatIsKeptUnderTheName:
         with running_editor_with_posted_input(
             _UndoingEditor,
             descriptors=[stand_in_pad(CONTROLLER_INSTANCE)],
-            input_mode=InputMode.AUTO,
+            input_mode=PAD_EDITOR_INPUT_MODE,
         ) as editor:
             editor.settle()
             # The first press finds the pad and gives it slot 0 (B undoes: nothing is done yet)
             editor.run_frame(
                 pad_button(
-                    input_mode=InputMode.AUTO,
+                    input_mode=PAD_EDITOR_INPUT_MODE,
                     pad=stand_in_pad(CONTROLLER_INSTANCE),
                     button=pygame.CONTROLLER_BUTTON_B,
                     pressed=True,
                 ),
                 pad_button(
-                    input_mode=InputMode.AUTO,
+                    input_mode=PAD_EDITOR_INPUT_MODE,
                     pad=stand_in_pad(CONTROLLER_INSTANCE),
                     button=pygame.CONTROLLER_BUTTON_B,
                     pressed=False,
@@ -744,13 +746,13 @@ class TestARenameMovesWhatIsKeptUnderTheName:
             assert (editor.scene.selected_animation, editor.scene.selected_frame) == (name, 0)
             editor.run_frame(
                 pad_button(
-                    input_mode=InputMode.AUTO,
+                    input_mode=PAD_EDITOR_INPUT_MODE,
                     pad=stand_in_pad(CONTROLLER_INSTANCE),
                     button=pygame.CONTROLLER_BUTTON_A,
                     pressed=True,
                 ),
                 pad_button(
-                    input_mode=InputMode.AUTO,
+                    input_mode=PAD_EDITOR_INPUT_MODE,
                     pad=stand_in_pad(CONTROLLER_INSTANCE),
                     button=pygame.CONTROLLER_BUTTON_A,
                     pressed=False,
