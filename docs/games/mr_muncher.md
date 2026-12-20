@@ -793,7 +793,7 @@ Everything that decides what happens runs on game time and the seeded stream, so
 
 The golden replay `src/games/mr-muncher/tests/fixtures/replays/golden.jsonl.gz` was recorded through the
 real engine loop by `scripts/record_scripted_session.py --game mr_muncher --frames 1950`. Its
-1,950 scripted frames cover the countdown, a pause with ESC at frame 600 and a resume with SPACE
+1,950 scripted frames cover the countdown, a pause with P at frame 600 and a resume with SPACE
 at frame 660, a snack, munchers and the bonus eaten, and a death at about frame 1650 followed by
 the next take's READY. The script is cut at 1,950 frames to keep the fixture under 100 KB.
 

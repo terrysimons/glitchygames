@@ -715,7 +715,7 @@ Clockwork Keep has both of the engine's golden checks:
   during the ride).
 - **Golden replay** (`src/games/clockwork-keep/tests/fixtures/replays/golden.jsonl.gz`, 532 frames): the
   same script's first 330 frames plus a controls tail (run right with Left Shift, jump with Space,
-  interact away from an elevator, pause and resume with Esc / Space, quit with Q), recorded
+  interact away from an elevator, pause and resume with P / Space, quit with Q), recorded
   through the real engine loop by `scripts/record_scripted_session.py --game clockwork_keep
   --frames 330`. The replay plugin replays it in a child process
   (`clockwork-keep --replay-trace ... --headless`) and fails unless it exits `SUCCESS`.

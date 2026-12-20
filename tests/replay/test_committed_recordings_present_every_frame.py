@@ -109,10 +109,13 @@ def weakened_owes_beyond_a_tick(
 
 
 def test_a_weakened_behind_condition_is_caught_by_the_guard(mocker):
-    """A broken viewer behind condition hides golden-classic frame 460; the guard names it.
+    """A broken viewer behind condition hides rally frame 286; the guard names it.
 
     The guard derives behind itself, so the viewer's own condition (and rule 2 built on it)
-    breaking cannot hide the frame from it.
+    breaking cannot hide the frame from it. The frame is one the live game ran long, which the
+    real condition presents and the weakened one hides. It was Brave Adventurer's golden-classic
+    frame 460 (34.02 ms) until that golden was re-recorded (games pause on P, 2026-12-19): the new
+    recording has no such frame, as a slow frame is the recording machine's measured time.
     """
     mocker.patch.object(
         RecordedFramePacer,
@@ -124,8 +127,7 @@ def test_a_weakened_behind_condition_is_caught_by_the_guard(mocker):
     problems = schedule_problems(speed=NORMAL_SPEED)
 
     assert (
-        'src/games/brave-adventurer/tests/fixtures/replays/golden-classic.jsonl.gz: '
-        'frame 460 (34.02 ms) is hidden'
+        'src/games/paddleslap/src/paddleslap/demos/rally.jsonl.gz: frame 286 (28.63 ms) is hidden'
     ) in problems
 
 
