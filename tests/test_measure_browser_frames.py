@@ -45,7 +45,7 @@ from scripts.measure_browser_frames import (
 )
 
 from glitchygames.browser_platform import BROWSER_PLATFORM
-from glitchygames.fonts import loading_screen
+from glitchygames.fonts.loading_screen import DOWNLOAD_CHOICE_KEYS
 from tests.connected_child import PLAIN_PYTHON, connected_child, running_program
 
 if TYPE_CHECKING:
@@ -394,7 +394,7 @@ class TestLoaderScreens:
     def test_the_download_key_is_one_the_prompt_answers_download_to(self):
         """loading_screen.DOWNLOAD_CHOICE_KEYS: D (by its key code, as Emscripten gives SDL)."""
         assert DOWNLOAD_KEY['key'] == pygame.key.name(pygame.K_d)
-        assert loading_screen.DOWNLOAD_CHOICE_KEYS[pygame.K_d] == 'download'
+        assert DOWNLOAD_CHOICE_KEYS[pygame.K_d] == 'download'
         assert DOWNLOAD_KEY['windowsVirtualKeyCode'] == ord('D')
 
     @pytest.mark.parametrize('screen', sorted(UNANSWERED_LOADER_SCREENS))
