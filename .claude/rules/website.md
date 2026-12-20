@@ -28,17 +28,22 @@ there, path and query kept; directory URLs fetch their `index.html`) and the pub
 (`glitchy_site.hosting`): CloudFront's Free flat-rate plan requires both to be unshared, and
 the web ACL can't be detached while the plan lasts. The deploy role trusts only CircleCI jobs
 of this project on `main` (the OIDC token's `vcs-ref`). The site itself is `src/website/`
-(for now its `index.html` and the Arcade mockup; listed in `unmeasured-paths`, so editing it
-measures no replay).
+(for now its `index.html`, `404.html` and the Arcade mockup; listed in `unmeasured-paths`, so
+editing it measures no replay), with the browser games (`build/browser/site`) at `/games/`:
+`glitchy_site.games_site.compose_site` puts them there and refuses games that are missing,
+unstamped, another commit's or short a game; its `games_site_problem` is the one check the docs
+hook (`scripts/mkdocs_hooks.py`, which loads that file by path) runs too, so keep that module
+standard-library only.
 
 ```bash
 nox -s infra-test          # pytest infra/tests (CDK templates built with infra/cdk.json's feature flags) + node --test 'infra/tests/functions/**/*.test.mjs'
 nox -s infra-diff -- --profile P     # cdk diff (needs AWS credentials, GLITCHYGAMES_AWS_ACCOUNT_ID and GLITCHY_SITE_BUDGET_EMAIL, never written in the repo)
 nox -s infra-deploy -- --profile P   # cdk deploy --all (or `-- GlitchyGamesDnsZones --profile P` first); the owner's Mac only
-nox -s site-publish        # Upload src/website (or `-- --source DIR`) and invalidate; `-- --dry-run` changes nothing
+nox -s site-publish        # src/website + build/browser/site at games/ (HEAD's games), only changed files; `-- --dry-run` changes nothing
+                           # `-- --without-games` (deletes the games), `-- --upload-all` (after a header change)
                            # Refused off origin/main or with uncommitted source; `-- --allow-unmerged` previews a branch
 # CircleCI: test-website-aws-infrastructure on every branch (cimg/python -node image); deploy-site after a merge to main
-# (requires test-website-aws-infrastructure only: it publishes beside deploy-docs, each under its own lock), signing in with the job's OIDC token
+# (requires test-website-aws-infrastructure and deploy-docs, whose games it takes from the workspace; each under its own lock), signing in with the job's OIDC token
 # (the role's ARN is the CircleCI project environment variable SITE_DEPLOY_ROLE_ARN, kept out of the
 # public config because it names the AWS account; no AWS keys are stored)
 ```
