@@ -1260,10 +1260,17 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
 - **Ideas from pygodide** (the owner, 2026-11-22; PyPI 0.1.0, github.com/Elan456/pygodide; we
   don't need the tool itself: it is build tooling over Pyodide, which we already run on through
   PyScript, and its 2.5x frame-rate claim is against pygbag's runtime, not Pyodide's).
-  - A headless-browser check that every browser build loads and reaches its first frame. Ours
-    has the pieces but not the check: `scripts/measure_browser_frames.py` builds one game, loads
-    it in headless Chrome, waits for the game to say it is ready and collects frames, run by
-    hand per game; no CI job or test runs every build through it.
+  - Done (2026-12-19): a headless-browser check that every browser build loads and reaches its
+    first frame, `nox -s browser-load-check` (`scripts/check_browser_games_load.py`, on the
+    measurement's own loading path), run by CircleCI's deploy-docs before it publishes.
+    Follow-ups: the page loads PyScript and Pyodide from their CDNs, so the check needs the
+    network (offline it fails naming the address; vendoring them would make it, and the site,
+    work offline); the check answers only a one-page font download prompt (a game whose
+    prompt pages, or that asks for a fetch-only face's consent, fails it until it pages or
+    answers those too); each game loads in a fresh profile, so Pyodide is fetched seven times a
+    run (about a minute on a Mac); a game's expected first-visit prompts are listed by hand in
+    `GAMES` (`first_visit_loader_screens`), not derived from the font catalog's bundled and
+    fetch-only faces.
   - itch.io packaging (a zip of the bundle), if wanted.
 - **Website follow-ups from the build's final review** (2026-10-28; minors, deferred). Done with
   the games on the website (2026-12-19; `infra/README.md`, Publishing): the 404 page for missing

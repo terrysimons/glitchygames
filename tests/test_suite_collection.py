@@ -1437,6 +1437,11 @@ SCRIPT_TEST_FILES: dict[str, tuple[str, ...]] = {
         'scripts/generate_complexity_graphs.py',
         'scripts/mkdocs_hooks.py',
     ),
+    'tests/test_check_browser_games_load.py': (
+        'scripts/check_browser_games_load.py',
+        'scripts/measure_browser_frames.py',
+        'scripts/build_browser_bundle.py',
+    ),
     'tests/test_generate_performance_graphs.py': (
         'scripts/generate_performance_graphs.py',
         'scripts/mkdocs_hooks.py',
