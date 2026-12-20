@@ -52,7 +52,10 @@ A ghost is appearance, not play (plans/2026-10-19-gameplay-replay.md, section 5.
    ``hidden = True`` to hide it, never ``visible = False``), so saving and restoring it is
    safe. It has no hitbox: never add it to a collision group. It has no event handlers
    either, so the mouse passes through it to what is below
-   (``sprites_under_pointer``, glitchygames/events/mouse.py).
+   (``sprites_under_pointer``, glitchygames/events/mouse.py), and none of a ``RootSprite``'s
+   hooks (no ``dt_tick``): a game whose logic calls a method on every sprite of
+   ``all_sprites`` asks each first with ``glitchygames.sprite_calls.call_sprite_handler``, as
+   the engine does (bugs/2026-12-19-games-tick-every-sprite-of-their-scene-unasked.md).
 6. In traces: a ghost in ``all_sprites`` is sampled like every sprite (its rect and
    ``visible``), and it is deterministic: its track comes from saves (rule 4) and its position
    from the replayed ``game_time``, so a session with a ghost replays without divergence.

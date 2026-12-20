@@ -79,7 +79,9 @@ from tests.display_canvas import show_canvas_on_new_display
 from tests.input.stand_in_devices import STAND_IN_PAD
 from tests.mock_support import recorded_mock
 from tests.running_game_support import (
+    FOREIGN_SPRITE_SIZE,
     RunningGame,
+    add_sprites_without_engine_hooks,
     look_after_each_logic,
     pad_button,
     running_game,
@@ -2026,3 +2028,29 @@ def test_one_escape_pauses_and_the_next_asks_to_quit_once(mocker, scene_class):
         assert isinstance(game.manager.active_scene, PauseScene)
 
         assert game.quits_asked_for_by(pygame.K_ESCAPE) == (1, 0)
+
+
+class TestSpritesWithoutEngineHooks:
+    """A scene's group may hold sprites the game did not make: its tick asks each one first.
+
+    bugs/2026-12-19-games-tick-every-sprite-of-their-scene-unasked.md: the scene's logic called
+    ``dt_tick`` on every sprite of ``all_sprites``, so a replay's ghost added as its docstring
+    says, or a plain pygame sprite, ended the game at the next frame.
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('scene_class', GAME_SCENE_CLASSES, ids=lambda cls: cls.__name__)
+    def test_a_ghost_and_a_plain_pygame_sprite_in_the_scene_play_along(self, scene_class):
+        """The frames run on, the ghost follows the scene and the plain sprite stays put."""
+        with _running_adventurer(scene_class) as (game, scene):
+            sprites = add_sprites_without_engine_hooks(scene=scene)
+            game_time_before = scene.game_time
+
+            game.settle(frames=3)
+
+            assert scene.game_time > game_time_before
+            assert isinstance(game.manager.active_scene, scene_class)
+            assert sprites.ghost.alive()
+            assert sprites.plain in scene.all_sprites
+            ghost_rect = required(sprites.ghost.rect, what="the ghost's rect")
+            assert ghost_rect.size == (FOREIGN_SPRITE_SIZE, FOREIGN_SPRITE_SIZE)
