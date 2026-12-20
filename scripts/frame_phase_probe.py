@@ -26,7 +26,11 @@ browser bundle (scripts/measure_browser_frames.py copies it there, and browser/b
     uv run python -m scripts.frame_phase_probe zombies-aint-my-neighbors --seconds 8 \
         -- --crt-power-on off
 
-The report is one JSON line: ``FRAME_PHASE_REPORT {...}`` (``REPORT_MARKER``).
+The report is one JSON line: ``FRAME_PHASE_REPORT {...}`` (``REPORT_MARKER``). Before the
+game's first frame, the first frame of each of the font loader's screens that wait for the
+player (``LOADER_SCREENS``: the browser's download prompt on a first visit to a game whose faces
+are not bundled) prints ``FRAME_PHASE_LOADER_SCREEN <screen>`` (``LOADER_SCREEN_MARKER``), so
+the page's driver (scripts/measure_browser_frames.py) can answer it.
 """
 
 from __future__ import annotations
@@ -56,6 +60,19 @@ if TYPE_CHECKING:
 
 # What starts the report's console line (scripts/measure_browser_frames.py looks for it)
 REPORT_MARKER: Final = 'FRAME_PHASE_REPORT '
+# What starts the console line saying the font loader shows one of its screens that wait for
+# the player, followed by the screen's name (scripts/measure_browser_frames.py answers the
+# download prompt and fails on the others): before the game's first frame, a first visit to a
+# game whose faces are not bundled shows the download prompt, and nothing else would say so
+LOADER_SCREEN_MARKER: Final = 'FRAME_PHASE_LOADER_SCREEN '
+# The font loader's screens that wait for the player: the methods of glitchygames/fonts/
+# loading_screen.py's LoadingScreen (the loader's FontScreens) that draw one and read its answer
+LOADER_SCREENS: Final = (
+    'consent_answer',
+    'report_dismissed',
+    'download_answer',
+    'substitute_answer',
+)
 # The scene manager's frame phases (SceneManager._run_scene_frame's steps), by the name a row uses
 MANAGER_PHASES: Final = {
     'update_scene': '_update_scene',
@@ -130,6 +147,8 @@ class FrameProbe:
         # Every outer tick the pacer saw while measuring (the browser's animation frames):
         # its timestamp, the accumulator and tick count before and after, and whether a frame ran
         self.ticks: list[dict[str, Any]] = []
+        # The loader screens already announced (each is announced on its first frame only)
+        self.announced_screens: set[str] = set()
 
     # The wrappers ----------------------------------------------------------------------------
 
@@ -177,7 +196,33 @@ class FrameProbe:
         self._wrap(owner=pygame.display, name='update', phase='display_update')
         self._wrap(owner=pygame.display, name='flip', phase='display_flip')
         self._wrap_pacer()
+        self._wrap_loader_screens()
         gc.callbacks.append(self._on_garbage_collection)
+
+    def _wrap_loader_screens(self) -> None:
+        """Announce each of the font loader's waiting screens on its first frame."""
+        from glitchygames.fonts.loading_screen import LoadingScreen
+
+        for name in LOADER_SCREENS:
+            self.announce_first_call(owner=LoadingScreen, name=name)
+
+    def announce_first_call(self, *, owner: object, name: str) -> None:
+        """Wrap ``owner``'s method ``name`` to emit ``LOADER_SCREEN_MARKER`` and ``name`` once.
+
+        The line goes out on the first call, before the method draws or reads anything, so the
+        page's driver can answer the screen the method then waits on.
+        """
+        original: Callable[..., object] = getattr(owner, name)
+        probe = self
+
+        @functools.wraps(original)
+        def announced(*arguments: object, **keywords: object) -> object:
+            if name not in probe.announced_screens:
+                probe.announced_screens.add(name)
+                probe.emit(LOADER_SCREEN_MARKER + name)
+            return original(*arguments, **keywords)
+
+        setattr(owner, name, announced)
 
     def _wrap_pacer(self) -> None:
         """Record each of the game host's pacing decisions (``TickPacer.should_run_frame``)."""

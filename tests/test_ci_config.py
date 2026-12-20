@@ -1007,16 +1007,56 @@ def test_the_docs_deploy_runs_on_linux_and_leaves_the_macs_to_the_tests():
 
     The owner, 2026-11-20: the deploy took a Mac that pull requests' macOS jobs waited for
     ("cross-job contention for the mac"). It only builds the docs and the browser games, which
-    need no Mac.
+    need no Mac. Its image is the same one's -browsers variant, which adds Chrome for the browser
+    games' load check (2026-12-19).
     """
     linux_image = (
         '    docker:\n      - image: cimg/python:<< pipeline.parameters.PYTHON_VERSION >>\n'
     )
+    browsers_image = (
+        '    docker:\n'
+        '      - image: cimg/python:<< pipeline.parameters.PYTHON_VERSION >>-browsers\n'
+    )
     job = circleci_job_definition(name='deploy-docs')
 
     assert 'macos:' not in job
-    assert job.startswith(linux_image)
+    assert job.startswith(browsers_image)
     assert circleci_job_definition(name='deploy-site').startswith(linux_image)
+
+
+def test_the_docs_deploy_checks_every_browser_game_loads_before_publishing():
+    """The browser games load check runs in deploy-docs, after the move to main, before the deploy.
+
+    A game that no longer loads or draws its first frame fails the job before docs-deploy
+    publishes anything (scripts/check_browser_games_load.py). The check builds the pygame-ce
+    wheel when its cache missed, so its step lets uv replace a stale venv as the deploy's does
+    (``test_every_step_that_builds_the_browser_wheel_lets_uv_replace_a_stale_venv``), and runs
+    Chrome without its sandbox, which needs user namespaces the Docker container lacks.
+    """
+    configuration = yaml.safe_load(CIRCLECI_CONFIG_PATH.read_text(encoding='utf-8'))
+    steps = configuration['jobs']['deploy-docs']['steps']
+    commands = [
+        step['run'].get('command', '') if isinstance(step, dict) and 'run' in step else ''
+        for step in steps
+    ]
+    checks = [index for index, command in enumerate(commands) if 'browser-load-check' in command]
+    deploy = next(
+        index for index, command in enumerate(commands) if 'nox -s docs-deploy' in command
+    )
+    move = next(
+        index
+        for index, command in enumerate(commands)
+        if 'git checkout --quiet --detach' in command
+    )
+    submodule = next(
+        index for index, command in enumerate(commands) if 'git submodule update' in command
+    )
+
+    assert len(checks) == 1
+    assert move < submodule < checks[0] < deploy
+    check = steps[checks[0]]['run']
+    assert 'nox -s browser-load-check -- --no-sandbox' in check['command']
+    assert check.get('environment', {}).get('UV_VENV_CLEAR') == '1'
 
 
 def test_the_docs_deploy_publishes_mains_latest_commit_once():

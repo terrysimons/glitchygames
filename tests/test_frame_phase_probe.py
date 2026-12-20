@@ -102,6 +102,72 @@ class TestWrappedNames:
         assert isinstance(getattr(pacer, frame_phase_probe.PACER_ACCUMULATOR), float)
         assert isinstance(getattr(pacer, frame_phase_probe.PACER_TICK_COUNT), int)
 
+    def test_every_loader_screen_the_probe_announces_is_a_screen_of_the_loader(self):
+        """Each is a method of the loader's FontScreens protocol and of its LoadingScreen."""
+        from glitchygames.fonts.loader import FontScreens
+        from glitchygames.fonts.loading_screen import LoadingScreen
+
+        for name in frame_phase_probe.LOADER_SCREENS:
+            assert callable(getattr(FontScreens, name, None)), name
+            assert callable(getattr(LoadingScreen, name, None)), name
+
+
+class StandInScreens:
+    """A stand-in loader screen: its answer, and how often it was asked."""
+
+    def __init__(self) -> None:
+        """Start unasked."""
+        self.calls = 0
+
+    def download_answer(self, *, events: list[object]) -> str:
+        """Answer as the prompt does when the player presses D.
+
+        Returns:
+            The answer.
+
+        """
+        del events
+        self.calls += 1
+        return 'download'
+
+
+class TestLoaderScreenAnnouncements:
+    """``announce_first_call``: one console line on a waiting screen's first frame."""
+
+    def test_the_first_call_is_announced_once_and_every_call_answered(self, mocker):
+        emitted: list[str] = []
+        mocker.patch.object(StandInScreens, 'download_answer', StandInScreens.download_answer)
+        probe = frame_phase_probe.FrameProbe(
+            measure_seconds=0.0, warmup_seconds=0.0, scene_name=None, emit=emitted.append
+        )
+
+        probe.announce_first_call(owner=StandInScreens, name='download_answer')
+        screens = StandInScreens()
+        answers = [screens.download_answer(events=[]) for _ in range(3)]
+
+        assert emitted == [frame_phase_probe.LOADER_SCREEN_MARKER + 'download_answer']
+        assert answers == ['download'] * 3
+        assert screens.calls == 3
+
+    def test_installing_announces_every_waiting_screen_of_the_loading_screen(self, mocker):
+        """Installing wraps each of LoadingScreen's LOADER_SCREENS (restored after the test)."""
+        from glitchygames.fonts.loading_screen import LoadingScreen
+
+        originals = {
+            name: getattr(LoadingScreen, name) for name in frame_phase_probe.LOADER_SCREENS
+        }
+        for name, original in originals.items():
+            mocker.patch.object(LoadingScreen, name, original)
+        probe = frame_phase_probe.FrameProbe(
+            measure_seconds=0.0, warmup_seconds=0.0, scene_name=None, emit=lambda _line: None
+        )
+
+        probe._wrap_loader_screens()
+
+        wrapped = {name: getattr(LoadingScreen, name) for name in originals}
+        assert all(wrapped[name] is not originals[name] for name in originals)
+        assert all(wrapped[name].__wrapped__ is originals[name] for name in originals)
+
 
 class TestDistribution:
     """``distribution``: count, median, nearest-rank percentiles and maximum."""

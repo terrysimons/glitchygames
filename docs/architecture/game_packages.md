@@ -298,9 +298,14 @@ uv run <console-script> --verify            # its golden replay and bundled demo
 uv run glitchygames unmeasured --game <console-script>   # what --measure would measure of it
 uv run python -m scripts.build_browser_bundle <console-script> --output <scratch directory>
 uv run nox -s browser -- <console-script>   # its browser bundle, served and opened
+uv run nox -s browser-load-check -- --game <console-script>   # loads in headless Chrome, draws
 ```
 
-The bundle built without serving must list `<package>.zip` in its `pyscript.toml`.
+The bundle built without serving must list `<package>.zip` in its `pyscript.toml`. The load
+check (`scripts/check_browser_games_load.py`) builds the games site, loads the game in headless
+Chrome and fails unless it reaches its first frame with no page error; it needs Chrome and the
+network (the page loads PyScript and Pyodide from their CDNs). CircleCI's deploy-docs runs it
+over every game before publishing.
 
 ### 7. Commit
 

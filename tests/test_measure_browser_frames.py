@@ -7,27 +7,42 @@ writes.
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import sys
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
+import httpx2
+import pygame
 import pytest
 from scripts import measure_browser_frames
-from scripts.build_browser_bundle import pyscript_config
-from scripts.frame_phase_probe import REPORT_MARKER
+from scripts.build_browser_bundle import boot_config, pyscript_config
+from scripts.frame_phase_probe import LOADER_SCREEN_MARKER, LOADER_SCREENS, REPORT_MARKER
 from scripts.measure_browser_frames import (
+    DOWNLOAD_KEY,
+    ERROR_DETAIL_LINES,
     READY_TEXT,
+    UNANSWERED_LOADER_SCREENS,
+    DevToolsSession,
+    add_frame_probe,
     add_probe_to_pyscript_files,
+    answer_loader_screen,
     chrome_command,
     console_text,
     devtools_port_from_line,
     find_chrome,
+    loader_screen_from_console,
+    page_problem,
+    problem_with_detail,
     read_devtools_port,
     report_from_console,
+    run_until_report,
+    served,
     summary_lines,
 )
 
+from glitchygames.fonts import loading_screen
 from tests.connected_child import PLAIN_PYTHON, connected_child, running_program
 
 if TYPE_CHECKING:
@@ -105,6 +120,276 @@ class TestBundle:
             add_probe_to_pyscript_files(pyscript_path=pyscript_path)
 
 
+class TestFrameProbeInABuiltBundle:
+    """add_frame_probe: the probe beside boot.py, switched on, and fetched by PyScript."""
+
+    def test_the_probe_is_copied_switched_on_and_listed(self, tmp_path: Path):
+        (tmp_path / 'pyscript.toml').write_text(
+            pyscript_config(wheel_name='pygame.whl'), encoding='utf-8'
+        )
+        (tmp_path / 'boot_config.json').write_text(
+            json.dumps(boot_config(game='paddleslap', arguments=[], font_download_wheels=[])),
+            encoding='utf-8',
+        )
+        settings: dict[str, object] = {
+            'measure_seconds': 0.0,
+            'warmup_seconds': 0.0,
+            'scene_name': None,
+        }
+
+        add_frame_probe(bundle_directory=tmp_path, probe_settings=settings)
+
+        config = json.loads((tmp_path / 'boot_config.json').read_text(encoding='utf-8'))
+        assert config['frame_probe'] == settings
+        assert config['game'] == 'paddleslap'
+        assert (tmp_path / 'frame_phase_probe.py').read_bytes() == (
+            measure_browser_frames.REPOSITORY_DIRECTORY / 'scripts' / 'frame_phase_probe.py'
+        ).read_bytes()
+        assert '"./frame_phase_probe.py"' in (tmp_path / 'pyscript.toml').read_text(
+            encoding='utf-8'
+        )
+
+
+def test_served_serves_the_directory_until_the_block_ends(tmp_path: Path):
+    """The block gets a localhost server's address for the directory, closed afterwards."""
+    (tmp_path / 'page.txt').write_text('the page', encoding='utf-8')
+
+    with served(directory=tmp_path) as url, httpx2.Client() as client:
+        served_text = client.get(f'{url}page.txt').text
+
+    assert url.startswith('http://127.0.0.1:')
+    assert served_text == 'the page'
+    with httpx2.Client() as client, pytest.raises(httpx2.ConnectError):
+        client.get(f'{url}page.txt')
+
+
+def console_event(text: str, *, console_type: str = 'log') -> dict[str, Any]:
+    """Return a ``Runtime.consoleAPICalled`` event as DevTools sends one: a string argument.
+
+    Returns:
+        The event.
+
+    """
+    return {
+        'method': 'Runtime.consoleAPICalled',
+        'params': {'type': console_type, 'args': [{'type': 'string', 'value': text}]},
+    }
+
+
+def log_entry_event(*, level: str, source: str, text: str, url: str = '') -> dict[str, Any]:
+    """Return a ``Log.entryAdded`` event as DevTools sends one (``url`` only when given).
+
+    Returns:
+        The event.
+
+    """
+    entry = {'source': source, 'level': level, 'text': text, 'timestamp': 1.0}
+    if url:
+        entry['url'] = url
+    return {'method': 'Log.entryAdded', 'params': {'entry': entry}}
+
+
+class TestPageProblems:
+    """page_problem: which DevTools events are page errors (seen in Chrome 159, 2026-12-19)."""
+
+    def test_an_uncaught_exception_is_one(self):
+        event = {
+            'method': 'Runtime.exceptionThrown',
+            'params': {'exceptionDetails': {'exception': {'description': 'TypeError: x'}}},
+        }
+
+        assert page_problem(event=event) == 'The page threw: TypeError: x'
+
+    def test_a_file_the_page_could_not_fetch_is_one_naming_its_address(self):
+        """Offline, or a CDN down: Chrome logs each failed fetch, and the page throws nothing."""
+        event = log_entry_event(
+            level='error',
+            source='network',
+            text='Failed to load resource: net::ERR_NAME_NOT_RESOLVED',
+            url='https://pyscript.net/releases/2026.7.3/core.js',
+        )
+
+        assert page_problem(event=event) == (
+            'The page logged a network error: Failed to load resource: '
+            'net::ERR_NAME_NOT_RESOLVED (https://pyscript.net/releases/2026.7.3/core.js)'
+        )
+
+    def test_an_error_entry_without_an_address_is_one(self):
+        event = log_entry_event(level='error', source='javascript', text='broken')
+
+        assert page_problem(event=event) == 'The page logged a javascript error: broken'
+
+    def test_a_warning_entry_is_not_one(self):
+        """Every game logs ScriptProcessorNode's deprecation warning (Pyodide's audio)."""
+        event = log_entry_event(
+            level='warning', source='deprecation', text='The ScriptProcessorNode is deprecated.'
+        )
+
+        assert page_problem(event=event) is None
+
+    def test_a_console_error_is_one(self):
+        event = console_event('Uncaught (in promise)', console_type='error')
+
+        assert page_problem(event=event) == 'The page logged an error: Uncaught (in promise)'
+
+    def test_a_python_error_log_line_is_one(self):
+        """The engine logs a crashed game's error to standard output: a plain console line."""
+        line = "game.engine - ERROR - Runtime error during game execution @ scene 'None'"
+
+        assert page_problem(event=console_event(line)) == f'The page logged an error: {line}'
+
+    def test_other_console_lines_are_not(self):
+        """The options block every start logs is at CRITICAL, and is no error."""
+        for line in (
+            'game.engine - CRITICAL - Options for Paddle Slap (secrets redacted):',
+            'game.browser - INFO - Loading Paddle Slap...',
+        ):
+            assert page_problem(event=console_event(line)) is None
+
+    def test_other_events_are_not(self):
+        assert page_problem(event={'method': 'Page.loadEventFired', 'params': {}}) is None
+
+
+class StandInSession(DevToolsSession):
+    """A DevTools session over queued events: what it was sent, and the overlay's middle."""
+
+    def __init__(self, *, events: list[dict[str, Any]]) -> None:
+        """Queue the events the page sends, in order."""
+        self.events = asyncio.Queue()
+        for event in events:
+            self.events.put_nowait(event)
+        self.sent: list[tuple[str, dict[str, object]]] = []
+
+    async def send(self, method: str, **parameters: object) -> dict[str, Any]:
+        """Record the command; DevTools answers input commands with an empty result.
+
+        Returns:
+            An empty result.
+
+        """
+        self.sent.append((method, parameters))
+        return {}
+
+    async def evaluate(self, expression: str) -> object:
+        """Answer the overlay's middle (OVERLAY_MIDDLE_EXPRESSION), as a showing overlay does.
+
+        Returns:
+            Its middle.
+
+        """
+        del expression
+        return [512.0, 300.0]
+
+
+class TestErrorDetail:
+    """problem_with_detail: the console lines after an error (a Python traceback) join it."""
+
+    def test_the_following_console_lines_join_the_problem(self, mocker):
+        mocker.patch.object(measure_browser_frames, 'ERROR_DETAIL_SECONDS', 0.0)
+        session = StandInSession(
+            events=[
+                console_event('Traceback (most recent call last):'),
+                {'method': 'Page.frameNavigated', 'params': {}},
+                console_event('RuntimeError: planted'),
+            ]
+        )
+
+        detail = asyncio.run(problem_with_detail(session=session, problem='The page broke'))
+
+        assert detail == 'The page broke\nTraceback (most recent call last):\nRuntimeError: planted'
+
+    def test_the_lines_are_capped(self):
+        session = StandInSession(
+            events=[console_event(f'line {index}') for index in range(ERROR_DETAIL_LINES + 5)]
+        )
+
+        detail = asyncio.run(problem_with_detail(session=session, problem='The page broke'))
+
+        lines = detail.splitlines()
+        assert lines[0] == 'The page broke'
+        assert lines[1:] == [f'line {index}' for index in range(ERROR_DETAIL_LINES)]
+
+
+class TestLoaderScreens:
+    """The font loader's waiting screens, as the probe announces them, and their answers."""
+
+    def test_an_announcement_names_its_screen(self):
+        assert loader_screen_from_console(text=f'{LOADER_SCREEN_MARKER}download_answer') == (
+            'download_answer'
+        )
+
+    def test_other_lines_announce_nothing(self):
+        assert loader_screen_from_console(text='game.browser - INFO - Loading') is None
+
+    def test_the_download_prompt_is_answered_with_a_press_and_release_of_d(self):
+        session = StandInSession(events=[])
+
+        asyncio.run(answer_loader_screen(session=session, screen='download_answer'))
+
+        assert session.sent == [
+            ('Input.dispatchKeyEvent', {'type': 'keyDown', **DOWNLOAD_KEY}),
+            ('Input.dispatchKeyEvent', {'type': 'keyUp', **DOWNLOAD_KEY}),
+        ]
+
+    def test_the_download_key_is_one_the_prompt_answers_download_to(self):
+        """loading_screen.DOWNLOAD_CHOICE_KEYS: D (by its key code, as Emscripten gives SDL)."""
+        assert DOWNLOAD_KEY['key'] == pygame.key.name(pygame.K_d)
+        assert loading_screen.DOWNLOAD_CHOICE_KEYS[pygame.K_d] == 'download'
+        assert DOWNLOAD_KEY['windowsVirtualKeyCode'] == ord('D')
+
+    @pytest.mark.parametrize('screen', sorted(UNANSWERED_LOADER_SCREENS))
+    def test_every_other_screen_fails_naming_why(self, screen: str):
+        session = StandInSession(events=[])
+
+        with pytest.raises(RuntimeError, match=f'The font loader .*\\({screen}\\)'):
+            asyncio.run(answer_loader_screen(session=session, screen=screen))
+        assert session.sent == []
+
+    def test_every_screen_the_probe_announces_has_an_answer_or_a_reason(self):
+        assert set(LOADER_SCREENS) == {'download_answer', *UNANSWERED_LOADER_SCREENS}
+
+    def test_an_unknown_screen_fails(self):
+        with pytest.raises(RuntimeError, match='does not know'):
+            asyncio.run(answer_loader_screen(session=StandInSession(events=[]), screen='new'))
+
+
+class TestThePageLoop:
+    """run_until_report: start the game, answer the download prompt, stop at the first error."""
+
+    def test_the_ready_game_is_clicked_the_prompt_answered_and_the_report_returned(self):
+        session = StandInSession(
+            events=[
+                {'method': 'Page.loadEventFired', 'params': {}},
+                console_event(f'Brave Adventurer{READY_TEXT}'),
+                console_event(f'{LOADER_SCREEN_MARKER}download_answer'),
+                console_event(REPORT_MARKER + '{"summary": {"frames": 1}}'),
+            ]
+        )
+
+        report_data = asyncio.run(run_until_report(session=session, echo_console=True))
+
+        assert report_data == {'summary': {'frames': 1}}
+        assert [method for method, _ in session.sent] == [
+            'Input.dispatchMouseEvent',
+            'Input.dispatchMouseEvent',
+            'Input.dispatchKeyEvent',
+            'Input.dispatchKeyEvent',
+        ]
+
+    def test_a_page_error_ends_it_with_what_followed(self, mocker):
+        mocker.patch.object(measure_browser_frames, 'ERROR_DETAIL_SECONDS', 0.0)
+        session = StandInSession(
+            events=[
+                console_event('game.engine - ERROR - Runtime error during game execution'),
+                console_event('RuntimeError: planted'),
+                console_event(REPORT_MARKER + '{"summary": {"frames": 1}}'),
+            ]
+        )
+
+        with pytest.raises(RuntimeError, match=r'(?s)Runtime error during.*RuntimeError: planted'):
+            asyncio.run(run_until_report(session=session, echo_console=False))
+
+
 class TestChrome:
     """Finding and starting Chrome."""
 
@@ -116,6 +401,16 @@ class TestChrome:
         assert '--headless=new' not in headed
         assert f'--user-data-dir={tmp_path}' in headed
         assert '--remote-debugging-port=0' in headed
+
+    def test_unsandboxed_only_when_asked(self, tmp_path: Path):
+        """A Docker container's Chrome runs without its sandbox; every other run keeps it."""
+        default = chrome_command(chrome='chrome', profile_directory=tmp_path, headed=False)
+        unsandboxed = chrome_command(
+            chrome='chrome', profile_directory=tmp_path, headed=False, sandboxed=False
+        )
+
+        assert '--no-sandbox' not in default
+        assert '--no-sandbox' in unsandboxed
 
     def test_find_chrome_takes_the_first_existing_path(self, tmp_path: Path):
         chrome = tmp_path / 'chrome'

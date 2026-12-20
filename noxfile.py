@@ -912,6 +912,30 @@ def docs_deploy(session: nox.Session) -> None:
         session.log(f'No pending rows in {pending_ledger}: nothing published to clear.')
 
 
+@nox.session(python=PINNED_PYTHONS, reuse_venv=False, name='browser-load-check', default=False)
+def browser_load_check(session: nox.Session) -> None:
+    """Check that every browser game loads in headless Chrome and reaches its first frame.
+
+    ``python -m scripts.check_browser_games_load`` (its docstring is the contract) builds the
+    games site as the docs deploy does (``python -m scripts.build_browser_bundle all``, into
+    build/browser-load-check/site, never the published build/browser/site), loads each game the
+    site lists in its own headless Chrome, and fails on any page error, a font the game cannot
+    get, or no first frame within the timeout. It needs Chrome (or Chromium), the pygame-ce
+    WebAssembly wheel (built from the submodule as ``nox -s browser`` builds it, or
+    ``-- --wheel PATH``) and the network: the page loads PyScript and Pyodide from their CDNs, and
+    offline each game fails naming what it could not fetch. CircleCI's deploy-docs runs it
+    before ``docs-deploy``, so a game that no longer starts stops the deploy before anything is
+    published.
+
+    Usage:
+        nox -s browser-load-check                                # Every game
+        nox -s browser-load-check -- --game mr-muncher           # One game
+        nox -s browser-load-check -- --wheel PATH --echo-console # Another wheel; the console
+    """
+    _install_from_lockfile(session)
+    session.run('python', '-m', 'scripts.check_browser_games_load', *session.posargs)
+
+
 # mkdocs serve's address when no --dev-addr is given (zensical.yml sets no dev_addr)
 _DOCS_SERVE_DEFAULT_ADDRESS = ('127.0.0.1', 8000)
 # How far above, then below, a taken port docs-serve looks for a free one to suggest

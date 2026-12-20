@@ -4,7 +4,10 @@ It builds the game's browser bundle (scripts/build_browser_bundle.py) with the f
 (scripts/frame_phase_probe.py) copied in and switched on in boot_config.json, serves it on
 localhost, starts Chrome (headless unless ``--headed``) with a throwaway profile, and drives it
 over the DevTools protocol: it loads the page, clicks the start overlay once the game is ready,
-collects the probe's report from the console, and prints a summary. ``--trace`` also records a
+answers the font loader's download prompt with Download when the probe says it shows, collects
+the probe's report from the console, and prints a summary. Any page error ends it
+(``page_problem``). scripts/check_browser_games_load.py loads every game of a built site through
+the same path (``add_frame_probe``, ``served``, ``run_chrome``). ``--trace`` also records a
 Chrome performance trace of the measured run (open it in DevTools' Performance panel), which
 shows what happens outside Python: canvas copies, the browser's own garbage collection, frames
 the compositor dropped.
@@ -58,7 +61,7 @@ from scripts.build_browser_bundle import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Generator, Sequence
 
     from websockets.asyncio.client import ClientConnection
 
@@ -95,6 +98,25 @@ TRACE_CATEGORIES: Final = (
     'cc',
     'gpu',
 )
+# The key that answers the font loader's download prompt with Download (glitchygames/fonts/
+# loading_screen.py: D or 1), as DevTools' Input.dispatchKeyEvent takes it: its DOM key and code,
+# and the legacy keyCode Emscripten hands SDL
+DOWNLOAD_KEY: Final = {'key': 'd', 'code': 'KeyD', 'windowsVirtualKeyCode': 68}
+# Why the page cannot go on, for each loader screen the page's driver does not answer
+# (frame_phase_probe.LOADER_SCREENS but the download prompt)
+UNANSWERED_LOADER_SCREENS: Final = {
+    'consent_answer': "asks for the player's yes to a fetch-only font, which it never gives here",
+    'report_dismissed': 'shows the missing-fonts report: a font is still missing',
+    'substitute_answer': 'shows the missing-fonts report: a font download failed',
+}
+# What a Python log line at ERROR level holds on the page's console (browser_boot.py's LOG_FORMAT,
+# '%(name)s - %(levelname)s - %(message)s': the engine logs a game's crash so, and the page
+# throws nothing)
+LOGGED_ERROR_TEXT: Final = ' - ERROR - '
+# After a console error, how long and how many more console lines are gathered into the failure
+# (a Python traceback follows its error line, one console line each)
+ERROR_DETAIL_SECONDS: Final = 2.0
+ERROR_DETAIL_LINES: Final = 40
 # The scene each game's measurement waits for by default (its first scene class)
 DEFAULT_SCENES: Final = {'zombies-aint-my-neighbors': 'TitleScene'}
 
@@ -138,6 +160,67 @@ def report_from_console(*, text: str) -> dict[str, Any] | None:
     if not text.startswith(frame_phase_probe.REPORT_MARKER):
         return None
     return json.loads(text[len(frame_phase_probe.REPORT_MARKER) :])
+
+
+def page_problem(*, event: dict[str, Any]) -> str | None:
+    """Return the page error a DevTools event reports, or None for any other event.
+
+    A page error is an uncaught exception (``Runtime.exceptionThrown``), a browser log entry at
+    error level (``Log.entryAdded``: a file it could not fetch, as offline or with a CDN down,
+    names its address), a console message of type error, or a Python log line at ERROR level
+    (``LOGGED_ERROR_TEXT``).
+
+    Returns:
+        What went wrong, or None.
+
+    """
+    parameters = event.get('params', {})
+    match event.get('method'):
+        case 'Runtime.exceptionThrown':
+            details = parameters['exceptionDetails']
+            return f'The page threw: {details.get("exception", {}).get("description", details)}'
+        case 'Log.entryAdded' if parameters['entry'].get('level') == 'error':
+            entry = parameters['entry']
+            where = f' ({entry["url"]})' if entry.get('url') else ''
+            return f'The page logged a {entry.get("source")} error: {entry.get("text")}{where}'
+        case 'Runtime.consoleAPICalled':
+            text = console_text(event_parameters=parameters)
+            if parameters.get('type') == 'error' or LOGGED_ERROR_TEXT in text:
+                return f'The page logged an error: {text}'
+        case _:
+            pass
+    return None
+
+
+async def problem_with_detail(*, session: DevToolsSession, problem: str) -> str:
+    """Return ``problem`` with the console lines that follow it (a Python traceback's).
+
+    Gathers for ``ERROR_DETAIL_SECONDS`` or ``ERROR_DETAIL_LINES`` lines, whichever ends first.
+
+    Returns:
+        The problem and those lines, one a line.
+
+    """
+    lines = [problem]
+    with contextlib.suppress(TimeoutError):
+        async with asyncio.timeout(ERROR_DETAIL_SECONDS):
+            while len(lines) <= ERROR_DETAIL_LINES:
+                event = await session.events.get()
+                if event.get('method') == 'Runtime.consoleAPICalled':
+                    lines.append(console_text(event_parameters=event['params']))
+    return '\n'.join(lines)
+
+
+def loader_screen_from_console(*, text: str) -> str | None:
+    """Return the loader screen a console line announces (the probe's ``LOADER_SCREEN_MARKER``).
+
+    Returns:
+        The screen's name, or None for any other line.
+
+    """
+    if not text.startswith(frame_phase_probe.LOADER_SCREEN_MARKER):
+        return None
+    return text[len(frame_phase_probe.LOADER_SCREEN_MARKER) :]
 
 
 def milliseconds(seconds: float) -> str:
@@ -277,6 +360,25 @@ async def click_start_overlay(*, session: DevToolsSession) -> None:
         )
 
 
+async def answer_loader_screen(*, session: DevToolsSession, screen: str) -> None:
+    """Answer the font loader's download prompt with Download, as a player presses D.
+
+    A first visit to a game whose faces are not bundled shows the prompt before the game's
+    first frame; Download fetches them (from their CDN) as a player's yes does.
+
+    Raises:
+        RuntimeError: For any other screen (``UNANSWERED_LOADER_SCREENS``): it waits for an
+            answer this tool does not give, or says a font is missing.
+
+    """
+    if screen != 'download_answer':
+        reason = UNANSWERED_LOADER_SCREENS.get(screen, 'is a screen this tool does not know')
+        message = f'The font loader {reason} ({screen})'
+        raise RuntimeError(message)
+    for event_type in ('keyDown', 'keyUp'):
+        await session.send('Input.dispatchKeyEvent', type=event_type, **DOWNLOAD_KEY)
+
+
 async def save_trace(*, session: DevToolsSession, path: Path) -> None:
     """End the trace started at the page load and write it to ``path`` (DevTools' JSON)."""
     await session.send('Tracing.end')
@@ -324,6 +426,7 @@ async def measure_page(
         try:
             await session.send('Runtime.enable')
             await session.send('Page.enable')
+            await session.send('Log.enable')
             if trace_path is not None:
                 await session.send(
                     'Tracing.start',
@@ -356,20 +459,23 @@ def devtools_targets(*, devtools_port: int) -> list[dict[str, Any]]:
 async def run_until_report(*, session: DevToolsSession, echo_console: bool) -> dict[str, Any]:
     """Read page events: click the start overlay when the game is ready, return the report.
 
+    The font loader's download prompt, when the probe announces it, is answered with Download
+    (``answer_loader_screen``).
+
     Returns:
         The report.
 
     Raises:
-        RuntimeError: When the page throws an uncaught exception first.
+        RuntimeError: When the page reports an error first (``page_problem``), or the font
+            loader shows a screen this tool does not answer.
 
     """
     while True:
         event = await session.events.get()
         method = event.get('method')
-        if method == 'Runtime.exceptionThrown':
-            details = event['params']['exceptionDetails']
-            message = f'The page threw: {details.get("exception", {}).get("description", details)}'
-            raise RuntimeError(message)
+        problem = page_problem(event=event)
+        if problem is not None:
+            raise RuntimeError(await problem_with_detail(session=session, problem=problem))
         if method != 'Runtime.consoleAPICalled':
             continue
         text = console_text(event_parameters=event['params'])
@@ -380,12 +486,19 @@ async def run_until_report(*, session: DevToolsSession, echo_console: bool) -> d
             report(f'console: {text[:300]}')
         if text.endswith(READY_TEXT):
             await click_start_overlay(session=session)
+        screen = loader_screen_from_console(text=text)
+        if screen is not None:
+            await answer_loader_screen(session=session, screen=screen)
 
 
-def chrome_command(*, chrome: str, profile_directory: Path, headed: bool) -> list[str]:
+def chrome_command(
+    *, chrome: str, profile_directory: Path, headed: bool, sandboxed: bool = True
+) -> list[str]:
     """Return Chrome's command line: its own profile, DevTools on a port it picks, a blank page.
 
     Audio may start without a click (the measurement clicks anyway, as a player does).
+    ``sandboxed=False`` adds ``--no-sandbox``: Chrome's sandbox needs user namespaces, which a
+    Docker container as a non-root user usually lacks (the load check on CircleCI's Linux image).
 
     Returns:
         The command.
@@ -394,6 +507,7 @@ def chrome_command(*, chrome: str, profile_directory: Path, headed: bool) -> lis
     return [
         chrome,
         *([] if headed else ['--headless=new']),
+        *([] if sandboxed else ['--no-sandbox']),
         '--remote-debugging-port=0',
         f'--user-data-dir={profile_directory}',
         '--no-first-run',
@@ -469,12 +583,26 @@ def write_measurement_bundle(
         download_client_wheel_paths=fetched_download_client_wheels(),
         arguments=game_arguments,
     )
-    shutil.copy2(Path(frame_phase_probe.__file__), output_directory / 'frame_phase_probe.py')
-    config_path = output_directory / 'boot_config.json'
+    add_frame_probe(bundle_directory=output_directory, probe_settings=probe_settings)
+
+
+def add_frame_probe(*, bundle_directory: Path, probe_settings: dict[str, object]) -> None:
+    """Copy the probe into a built game bundle and switch it on in its boot_config.json.
+
+    Used by this measurement and by the load check (scripts/check_browser_games_load.py), which
+    adds it to each game of a built site.
+
+    Args:
+        bundle_directory: One game's bundle (``write_bundle``'s output).
+        probe_settings: The probe's ``frame_probe`` settings (``install_in_browser`` reads them).
+
+    """
+    shutil.copy2(Path(frame_phase_probe.__file__), bundle_directory / 'frame_phase_probe.py')
+    config_path = bundle_directory / 'boot_config.json'
     config = json.loads(config_path.read_text(encoding='utf-8'))
     config['frame_probe'] = probe_settings
     config_path.write_text(json.dumps(config, indent=2) + '\n', encoding='utf-8')
-    add_probe_to_pyscript_files(pyscript_path=output_directory / 'pyscript.toml')
+    add_probe_to_pyscript_files(pyscript_path=bundle_directory / 'pyscript.toml')
 
 
 def add_probe_to_pyscript_files(*, pyscript_path: Path) -> None:
@@ -491,6 +619,25 @@ def add_probe_to_pyscript_files(*, pyscript_path: Path) -> None:
         raise RuntimeError(message)
     entry = '"./frame_phase_probe.py" = "./frame_phase_probe.py"\n'
     pyscript_path.write_text(text.replace(marker, marker + entry, 1), encoding='utf-8')
+
+
+@contextlib.contextmanager
+def served(*, directory: Path) -> Generator[str]:
+    """Serve a built bundle or site on a free localhost port while the block runs.
+
+    Yields:
+        Its address (``http://127.0.0.1:PORT/``).
+
+    """
+    server = bind_server(directory=directory, port=0)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f'http://127.0.0.1:{server.server_address[1]}/'
+    report(f'Serving {directory} at {url}')
+    try:
+        yield url
+    finally:
+        server.shutdown()
+        server.server_close()
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -534,27 +681,21 @@ def main(argv: list[str] | None = None) -> int:
             'scene_name': arguments.scene or DEFAULT_SCENES.get(arguments.game),
         },
     )
-    server = bind_server(directory=bundle_directory, port=0)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    url = f'http://127.0.0.1:{server.server_address[1]}/'
-    report(f'Serving {bundle_directory} at {url}')
     try:
-        report_data = run_chrome(
-            run=ChromeRun(
-                chrome=chrome,
-                url=url,
-                headed=arguments.headed,
-                timeout_seconds=arguments.timeout,
-                trace_path=arguments.trace,
-                echo_console=arguments.echo_console,
+        with served(directory=bundle_directory) as url:
+            report_data = run_chrome(
+                run=ChromeRun(
+                    chrome=chrome,
+                    url=url,
+                    headed=arguments.headed,
+                    timeout_seconds=arguments.timeout,
+                    trace_path=arguments.trace,
+                    echo_console=arguments.echo_console,
+                )
             )
-        )
     except (TimeoutError, RuntimeError) as error:
         report(f'Measurement failed: {error!r}')
         return 1
-    finally:
-        server.shutdown()
-        server.server_close()
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(json.dumps(report_data, indent=2) + '\n', encoding='utf-8')
     for line in summary_lines(report_data=report_data):
@@ -582,6 +723,8 @@ class ChromeRun(BaseModel):
     trace_path: Path | None
     # Whether the page's console lines are printed as they come
     echo_console: bool
+    # False starts Chrome without its sandbox (chrome_command), as in a Docker container
+    sandboxed: bool = True
 
 
 def run_chrome(*, run: ChromeRun) -> dict[str, Any]:
@@ -604,7 +747,10 @@ def run_chrome(*, run: ChromeRun) -> dict[str, Any]:
         # process however that ends: nothing else would end it
         chrome_process = start_command(
             command=chrome_command(
-                chrome=run.chrome, profile_directory=Path(profile), headed=run.headed
+                chrome=run.chrome,
+                profile_directory=Path(profile),
+                headed=run.headed,
+                sandboxed=run.sandboxed,
             ),
             environment=os.environ,
             output=discarded,
