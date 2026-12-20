@@ -51,6 +51,7 @@ from glitchygames.ui.dialogs import (
     InputConfirmationDialogScene,
 )
 from tests.input.stand_in_devices import STAND_IN_PAD, STAND_IN_STICK, install_stand_in_devices
+from tests.running_game_support import running_game
 from tests.world.test_frame_integration import step
 from tests.world.test_transition_input import step_until_transition_ends
 
@@ -396,6 +397,36 @@ class TestPauseSceneBehaviour:
 
         assert len(pygame.event.get(eventtype=pygame.QUIT)) == 1
         _draw_the_active_scene(isolated_scene_manager)
+
+    @pytest.mark.xfail(
+        strict=True,
+        raises=AssertionError,
+        reason=(
+            "Each repeat of a held ESC asks to quit again: the pause screen takes SDL's repeat "
+            'for a new press '
+            '(bugs/2026-12-19-holding-esc-on-the-pause-screen-asks-to-quit-on-every-repeat.md)'
+        ),
+    )
+    @pytest.mark.draws_frames
+    def test_a_held_escape_asks_to_quit_once(self, mocker):
+        """ESC held on the pause screen, with key repeat on: one quit, not one per repeat.
+
+        A press of a key already down is SDL's key repeat (``HeldPresses``): ESC's press, then two
+        more with no release between, each posted through the engine in a frame of its own.
+        """
+        with running_game(scene_class=Game) as (game, _scene):
+            game.press_key(pygame.K_SPACE)
+            if not isinstance(game.manager.active_scene, PauseScene):
+                pytest.fail('SPACE never paused the game')
+            quit_requests = mocker.spy(game.manager, 'quit')
+            game.key_down(pygame.K_ESCAPE)
+            if quit_requests.call_count != 1:
+                pytest.fail('ESC on the pause screen never asked to quit')
+            # SDL's repeats of the held key: presses with no release between
+            game.key_down(pygame.K_ESCAPE)
+            game.key_down(pygame.K_ESCAPE)
+
+            assert quit_requests.call_count == 1
 
     @pytest.mark.draws_frames
     def test_other_key_down_goes_to_the_base_scene(self, isolated_scene_manager):
