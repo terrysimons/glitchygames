@@ -24,7 +24,6 @@ from glitchygames.sprites import AnimatedSprite
 from glitchygames.testing import regressed_seeds
 from glitchygames.tracing import StableSpriteIds
 from tests.input.stand_in_devices import STAND_IN_PAD
-from tests.running_game_support import controller_button, joystick_button
 from zombies_aint_my_neighbors import groans as groans_module
 from zombies_aint_my_neighbors import music
 from zombies_aint_my_neighbors.demo_neighborhood import (
@@ -1499,17 +1498,11 @@ def test_k_switches_the_keyboard_players_weapon_and_back():
     [
         (
             support.PAD_START,
-            controller_button(
-                instance_id=PAD.instance_id, button=pygame.CONTROLLER_BUTTON_Y, pressed=True
-            ),
+            support.screen_pad_button(pad=STAND_IN_PAD, button=pygame.CONTROLLER_BUTTON_Y),
         ),
         (
             support.JOYSTICK_START,
-            joystick_button(
-                instance_id=JOYSTICK_PAD.instance_id,
-                button=pygame.CONTROLLER_BUTTON_Y,
-                pressed=True,
-            ),
+            support.screen_pad_button(pad=support.JOYSTICK_PAD, button=pygame.CONTROLLER_BUTTON_Y),
         ),
     ],
     ids=['controller', 'joystick'],
@@ -1529,12 +1522,10 @@ def test_a_pads_y_switches_its_own_kids_weapon_only(start, switch):
 def test_a_pad_nobody_holds_switches_nothing(mocker):
     """A pad not joined has no kid to switch."""
     with running_neighborhood() as (game, scene):
-        pressed = mocker.spy(scene, 'on_controller_button_down_event')
+        pressed = mocker.spy(scene, support.screen_pad_handlers(pad=STAND_IN_PAD)[0])
 
         game.run_frame(
-            controller_button(
-                instance_id=PAD.instance_id, button=pygame.CONTROLLER_BUTTON_Y, pressed=True
-            )
+            support.screen_pad_button(pad=STAND_IN_PAD, button=pygame.CONTROLLER_BUTTON_Y)
         )
 
         assert pressed.call_count == 1

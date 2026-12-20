@@ -27,7 +27,7 @@ from glitchygames.recording import post_input_event
 from glitchygames.replay.tools.golden_traces import golden_game, press, release
 from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
 from tests.input.stand_in_devices import STAND_IN_PAD
-from tests.running_game_support import controller_button, joystick_button, key_event
+from tests.running_game_support import key_event, pad_button
 from zombies_aint_my_neighbors.feature_card import FeatureCardScene
 from zombies_aint_my_neighbors.game_over import GameOverScene
 from zombies_aint_my_neighbors.intro import IntroScene
@@ -264,12 +264,14 @@ def test_space_escape_and_other_keys_never_join(running, key, mocker: MockerFixt
 def test_other_pad_buttons_never_join(running, button, mocker: MockerFixture):
     """Only START joins from a pad, on either layer."""
     game, title = running
-    controller_presses = mocker.spy(title, 'on_controller_button_down_event')
-    joystick_presses = mocker.spy(title, 'on_joy_button_down_event')
+    controller_press_handler, _ = support.screen_pad_handlers(pad=STAND_IN_PAD)
+    joystick_press_handler, _ = support.screen_pad_handlers(pad=support.JOYSTICK_PAD)
+    controller_presses = mocker.spy(title, controller_press_handler)
+    joystick_presses = mocker.spy(title, joystick_press_handler)
 
     game.run_frame(
-        controller_button(instance_id=STAND_IN_PAD.instance_id, button=button, pressed=True),
-        joystick_button(instance_id=support.JOYSTICK_PAD.instance_id, button=button, pressed=True),
+        support.screen_pad_button(pad=STAND_IN_PAD, button=button),
+        support.screen_pad_button(pad=support.JOYSTICK_PAD, button=button),
     )
 
     # Both presses arrived, and joined nobody
@@ -463,8 +465,8 @@ JOYSTICK_LAYER_START = JoyButtonEvent(
         pytest.param(
             InputMode.JOYSTICK,
             (
-                joystick_button(
-                    instance_id=STAND_IN_PAD.instance_id,
+                pad_button(
+                    input_mode=InputMode.JOYSTICK,
                     button=pygame.CONTROLLER_BUTTON_START,
                     pressed=True,
                 ),
@@ -475,7 +477,13 @@ JOYSTICK_LAYER_START = JoyButtonEvent(
         ),
         pytest.param(
             InputMode.CONTROLLER,
-            (pad_start(),),
+            (
+                pad_button(
+                    input_mode=InputMode.CONTROLLER,
+                    button=pygame.CONTROLLER_BUTTON_START,
+                    pressed=True,
+                ),
+            ),
             [PAD],
             JOYSTICK_LAYER_START,
             id='controller',
@@ -774,14 +782,12 @@ PRESSES = {
         key_event(event_type=pygame.KEYDOWN, key=pygame.K_a),
     ),
     'pad-button': (
-        'on_controller_button_down_event',
-        controller_button(
-            instance_id=PAD.instance_id, button=pygame.CONTROLLER_BUTTON_A, pressed=True
-        ),
+        support.screen_pad_handlers(pad=STAND_IN_PAD)[0],
+        support.screen_pad_button(pad=STAND_IN_PAD, button=pygame.CONTROLLER_BUTTON_A),
     ),
     'joystick-button': (
-        'on_joy_button_down_event',
-        joystick_button(instance_id=JOYSTICK_PAD.instance_id, button=3, pressed=True),
+        support.screen_pad_handlers(pad=support.JOYSTICK_PAD)[0],
+        support.screen_pad_button(pad=support.JOYSTICK_PAD, button=3),
     ),
 }
 
@@ -925,10 +931,8 @@ def test_a_latched_button_blocks_only_itself():
     The final review's I1: waiting until everything was up locked every device out for as long
     as any one input stayed down. The latched button is the unmapped pad's, held from the skip.
     """
-    latched = joystick_button(
-        instance_id=JOYSTICK_PAD.instance_id,
-        button=pygame.CONTROLLER_BUTTON_LEFTSHOULDER,
-        pressed=True,
+    latched = support.screen_pad_button(
+        pad=support.JOYSTICK_PAD, button=pygame.CONTROLLER_BUTTON_LEFTSHOULDER
     )
     with skipping_the_intro(latched) as (game, title):
         game.key_down(pygame.K_RETURN)
@@ -972,8 +976,8 @@ def test_every_title_recording_ends_before_the_idle_loop():
 @pytest.mark.parametrize(
     ('start', 'handler', 'pad'),
     [
-        (pad_start, 'on_controller_button_down_event', PAD),
-        (joystick_start, 'on_joy_button_down_event', JOYSTICK_PAD),
+        (pad_start, support.screen_pad_handlers(pad=STAND_IN_PAD)[0], PAD),
+        (joystick_start, support.screen_pad_handlers(pad=support.JOYSTICK_PAD)[0], JOYSTICK_PAD),
     ],
     ids=['controller-start', 'joystick-start'],
 )

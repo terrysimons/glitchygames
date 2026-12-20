@@ -27,7 +27,7 @@ from glitchygames.world import CoordinateSpace, position_world_sprites
 from tests.display_canvas import show_canvas_on_new_display
 from tests.input.stand_in_devices import STAND_IN_PAD
 from tests.mock_support import recorded_mock
-from tests.running_game_support import RunningGame, pad_button, running_game
+from tests.running_game_support import RunningGame, pad_button, pad_button_handlers, running_game
 
 if TYPE_CHECKING:
     import contextlib
@@ -254,24 +254,15 @@ class TestVoiceAssistantMicButton:
         )
 
     @pytest.mark.draws_frames
-    @pytest.mark.parametrize(
-        ('input_mode', 'pressed_handler', 'released_handler'),
-        [
-            (
-                InputMode.CONTROLLER,
-                'on_controller_button_down_event',
-                'on_controller_button_up_event',
-            ),
-            (InputMode.JOYSTICK, 'on_joy_button_down_event', 'on_joy_button_up_event'),
-        ],
-    )
-    def test_mic_button_without_an_assistant_does_nothing(
-        self, mocker, input_mode, pressed_handler, released_handler
-    ):
+    @pytest.mark.parametrize('input_mode', [InputMode.CONTROLLER, InputMode.JOYSTICK])
+    def test_mic_button_without_an_assistant_does_nothing(self, mocker, input_mode):
         """No controller with a microphone was found: the mic button is ignored."""
         with self._running_with_a_mic_pad(input_mode=input_mode) as (game, scene):
             scene.voice_assistant = None
             game.settle(frames=1)
+            pressed_handler, released_handler = pad_button_handlers(
+                input_mode=input_mode, pad=MIC_PAD
+            )
             pressed = mocker.spy(scene, pressed_handler)
             released = mocker.spy(scene, released_handler)
 
