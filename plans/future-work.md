@@ -1318,6 +1318,13 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
   - the job's first step reads it back, over plain HTTP from play.glitchy.games so no IAM
     change is needed, and halts when it matches;
   - if IAM must change after all, that stack deploy is the owner's.
+- **The infra tests patch with `mocker`** (the owner, 2026-12-19, queued). `infra/` gained
+  pytest-mock in its dev group with the games-on-the-website branch, whose new tests
+  (`infra/tests/test_glitchy_site_games_site.py`) use `mocker`. The older ones still use
+  `monkeypatch`: `infra/tests/test_glitchy_site_publish.py` and
+  `infra/tests/test_glitchy_site_stacks.py`. Convert them to `mocker.patch` / `mocker.patch.object`
+  (autospecced where the patched name is a function, so a call its real signature refuses
+  fails), and keep each test's subject unchanged.
 - **Email at the domains** (the owner, 2026-10-28: "a later task"; needs a plan). The Route 53
   move drops Namecheap's email forwarding (unused today); a provider (e.g. Amazon SES) would
   add MX, SPF, DKIM and DMARC records to the zones.

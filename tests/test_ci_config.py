@@ -5377,6 +5377,27 @@ def test_the_live_check_the_step_runs_is_the_real_one():
     assert 'def live_games_problem(' in text
 
 
+def test_the_live_check_loads_as_a_plain_file_with_no_project_installed():
+    """Run the real file by path, as the step does, isolated (-I): it loads and parses its options.
+
+    Without --commit it stops at the usage error (exit 2) before any read, so nothing reaches
+    the network. -I keeps the file's own folder and the user's site off the path, so it loads
+    on the standard library alone, as the image's python3 runs it before any project is set up.
+    """
+    completed = run_command(
+        command=[sys.executable, '-I', LIVE_CHECK_SCRIPT],
+        # -I ignores PYTHONPATH and the like, so this environment adds nothing to its path
+        environment=dict(os.environ),
+        timeout_seconds=60.0,
+        capture_output=OutputCapture.APART,
+        working_directory=PROJECT_ROOT,
+    )
+
+    assert completed.returncode == 2, completed.stderr
+    assert '--commit' in completed.stderr
+    assert not completed.stdout
+
+
 def test_the_site_deploy_takes_the_games_from_the_workspace_and_fails_without_them():
     """deploy-site attaches deploy-docs' workspace; games missing from it fail the job.
 

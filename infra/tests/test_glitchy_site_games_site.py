@@ -280,12 +280,15 @@ class LiveSite:
 
 
 @pytest.fixture
-def live_site(monkeypatch):
-    """Return a function that makes urlopen answer as a ``LiveSite`` with the given answers."""
+def live_site(mocker):
+    """Return a function that makes urlopen answer as a ``LiveSite`` with the given answers.
+
+    The patch is autospecced, so a call urlopen's own signature would refuse fails the test.
+    """
 
     def answering(*answers: object) -> LiveSite:
         site = LiveSite(list(answers))
-        monkeypatch.setattr(urllib.request, 'urlopen', site.urlopen)
+        mocker.patch.object(urllib.request, 'urlopen', autospec=True, side_effect=site.urlopen)
         return site
 
     return answering
