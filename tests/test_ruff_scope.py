@@ -16,6 +16,7 @@ import sys
 from pathlib import Path
 
 import noxfile
+import pytest
 
 from glitchygames.process import OutputCapture, run_command
 
@@ -24,15 +25,27 @@ CHECKED_SUFFIXES = ('.py', '.pyi', '.ipynb')
 PROJECT_FILE_NAME = 'pyproject.toml'
 
 
-def ruff_file_list(*, root: Path) -> set[str]:
-    """Return the files `ruff check .` would check under root's settings, relative to root.
+def ruff_file_list(*, root: Path, targets: list[str] | None = None) -> set[str]:
+    """Return the files `ruff check TARGETS` would check under root's settings, relative to root.
+
+    Args:
+        root: The folder holding the settings.
+        targets: What ruff is given (None: `.`).
 
     Returns:
         Their paths, in POSIX form.
 
     """
     completed = run_command(
-        command=[sys.executable, '-m', 'ruff', 'check', '--show-files', '--no-cache', '.'],
+        command=[
+            sys.executable,
+            '-m',
+            'ruff',
+            'check',
+            '--show-files',
+            '--no-cache',
+            *(targets or ['.']),
+        ],
         environment=dict(os.environ),
         timeout_seconds=120,
         capture_output=OutputCapture.APART,
@@ -65,6 +78,8 @@ def files_ruff_would_skip(*, root: Path, tracked: list[str]) -> list[str]:
 
 def test_no_tracked_file_is_outside_ruffs_include():
     """The repository's own settings leave out no tracked .py, .pyi or pyproject.toml."""
+    if not (REPOSITORY_ROOT / '.git').exists():
+        pytest.skip('not a git checkout (a source archive): there is no list of tracked files')
     git = shutil.which('git')
     assert git is not None
     completed = run_command(
@@ -100,7 +115,19 @@ def test_a_file_outside_the_include_list_is_reported(tmp_path):
     assert skipped == [PROJECT_FILE_NAME, 'typings/stub.pyi']
 
 
-def test_the_nox_targets_name_the_files_the_include_list_added():
-    """The lint and format sessions' targets include each kind of file the include list gained."""
-    for target in ('pyproject.toml', 'conftest.py', 'vulture_whitelist.py', 'typings', 'ansible'):
-        assert target in noxfile._CODE_DIRS, target
+def test_the_nox_targets_cover_the_same_files_as_the_include_list():
+    """The lint and format sessions' targets and [tool.ruff] include name the same files.
+
+    Compared in full: a file the include list gained that no target names (or the reverse) shows
+    here, whichever kind of file it is.
+    """
+    # The AI service is its own project with its own gate (nox -s lint-ai-service)
+    by_include = {
+        path
+        for path in ruff_file_list(root=REPOSITORY_ROOT)
+        if not path.startswith('services/ai-service/')
+    }
+    by_targets = ruff_file_list(root=REPOSITORY_ROOT, targets=noxfile._CODE_DIRS)
+
+    assert sorted(by_include - by_targets) == []
+    assert sorted(by_targets - by_include) == []

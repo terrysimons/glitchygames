@@ -38,7 +38,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import subprocess  # ruff: ignore[suspicious-subprocess-import] - runs pw-dump and wpctl; a standalone script on the Pi, no repository helper to use
+import subprocess  # ruff: ignore[suspicious-subprocess-import] - runs pw-dump and wpctl
 import sys
 import time
 from collections.abc import Callable
