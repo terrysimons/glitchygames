@@ -2437,7 +2437,7 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         if DeviceLayer.CONTROLLER not in dispatched_layers(input_mode=input_mode):
             self.controller_manager = None
             events.set_event_types_allowed(event_types=events.CONTROLLER_EVENTS, allowed=False)
-            LOG.info('Input mode: joystick (controller events blocked)')
+            LOG.info('Input mode: %s (controller events blocked)', input_mode)
         else:
             self.controller_manager = ControllerEventManager(game=self.scene_manager)
             LOG.info('Input mode: %s (SDL Game Controller API)', input_mode)

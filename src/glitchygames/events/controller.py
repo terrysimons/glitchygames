@@ -33,6 +33,7 @@ from glitchygames.events import (
 )
 from glitchygames.input.action_map import DEFAULT_DEADZONE
 from glitchygames.input.devices import sdl_controller_module
+from glitchygames.input.input_devices import InputMode
 from glitchygames.input.state import current_input
 from glitchygames.sources import active_sources
 
@@ -469,8 +470,8 @@ class ControllerEventManager(ControllerEvents, ResourceManager):
 
         group.add_argument(
             '--input-mode',
-            choices=['auto', 'joystick', 'controller'],
-            default='auto',
+            choices=[input_mode.value for input_mode in InputMode],
+            default=InputMode.AUTO.value,
             help=(
                 'Which gamepads the game sees (default: auto, every device; a mapped pad sends'
                 ' controller events, any other device joystick events; joystick: every device'
