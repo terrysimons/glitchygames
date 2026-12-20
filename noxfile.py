@@ -132,6 +132,16 @@ _CODE_DIRS = [
     # (docs/specs/2026-10-27-glitchy-games-website-design.md), formatted and linted by the same ruff
     # rules
     'infra',
+    # Files that sat outside ruff's include list, so no gate saw them (the owner, 2026-12-19: ruff
+    # 0.17's RUF201 left 128 findings in pyproject.toml; an `include` of only *.py globs replaces
+    # ruff's default, which has pyproject.toml and *.pyi). tests/test_ruff_scope.py keeps every
+    # tracked .py, .pyi and pyproject.toml file inside [tool.ruff] include
+    'pyproject.toml',
+    'conftest.py',
+    'vulture_whitelist.py',
+    'typings',
+    'ansible',
+    'src/quicklook',
 ]
 # The source packages vulture and bandit scan: the engine's and each workspace member's (every
 # package in a member's src/ is its wheel's: tests/test_workspace_config.py). Listed here, not read

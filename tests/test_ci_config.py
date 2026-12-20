@@ -4463,6 +4463,34 @@ def test_taplo_leaves_the_worktrees_nested_in_this_checkout_alone():
     assert '.claude/**' in configuration['exclude']
 
 
+def test_taplo_leaves_a_nested_projects_environment_alone(tmp_path):
+    """A badly formatted TOML file in a nested .venv or .nox is not checked.
+
+    taplo does not follow .gitignore, and services/ai-service/.venv (made by nox -s
+    lint-ai-service) holds installed packages' TOML that fails the check: the excludes must match
+    at any depth, not only at the root.
+    """
+    taplo = shutil.which('taplo')
+    if taplo is None:
+        pytest.skip('taplo is not installed (it has no Linux ARM wheel)')
+    shutil.copy(PROJECT_ROOT / '.taplo.toml', tmp_path / '.taplo.toml')
+    (tmp_path / 'good.toml').write_text('a = 1\n', encoding='utf-8')
+    for hidden in ('services/project/.venv/lib/package', 'services/project/.nox/session'):
+        folder = tmp_path / hidden
+        folder.mkdir(parents=True)
+        (folder / 'badly_formatted.toml').write_text('a   =   1\n', encoding='utf-8')
+
+    completed = run_command(
+        command=[taplo, 'format', '--check'],
+        environment=dict(os.environ),
+        timeout_seconds=60,
+        capture_output=OutputCapture.TOGETHER,
+        working_directory=tmp_path,
+    )
+
+    assert completed.returncode == 0, completed.stdout
+
+
 SOUND_RENDER_FIXTURE = 'tests/audio/fixtures/engine_sound_renders.toml'
 
 
