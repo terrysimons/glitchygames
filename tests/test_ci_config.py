@@ -4406,16 +4406,25 @@ def test_taplo_leaves_a_nested_projects_environment_alone(tmp_path):
     taplo does not follow .gitignore, and services/ai-service/.venv (made by nox -s
     lint-ai-service) holds installed packages' TOML that fails the check: the excludes must match
     at any depth, not only at the root.
+
+    What is asserted is which files taplo reports, not its exit status: the files the test writes
+    (and the copied .taplo.toml) take the platform's line ends, and on Windows taplo may report
+    them too. A badly formatted file outside the environments is the positive control: taplo does
+    check this folder.
     """
     taplo = shutil.which('taplo')
     if taplo is None:
         pytest.skip('taplo is not installed (it has no Linux ARM wheel)')
     shutil.copy(PROJECT_ROOT / '.taplo.toml', tmp_path / '.taplo.toml')
-    (tmp_path / 'good.toml').write_text('a = 1\n', encoding='utf-8')
-    for hidden in ('services/project/.venv/lib/package', 'services/project/.nox/session'):
-        folder = tmp_path / hidden
-        folder.mkdir(parents=True)
-        (folder / 'badly_formatted.toml').write_text('a   =   1\n', encoding='utf-8')
+    badly_formatted = 'a   =   1\n'
+    checked = tmp_path / 'services' / 'project' / 'checked.toml'
+    environments = [
+        tmp_path / 'services' / 'project' / '.venv' / 'lib' / 'package' / 'hidden.toml',
+        tmp_path / 'services' / 'project' / '.nox' / 'session' / 'hidden.toml',
+    ]
+    for path in (checked, *environments):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(badly_formatted, encoding='utf-8')
 
     completed = run_command(
         command=[taplo, 'format', '--check'],
@@ -4425,7 +4434,10 @@ def test_taplo_leaves_a_nested_projects_environment_alone(tmp_path):
         working_directory=tmp_path,
     )
 
-    assert completed.returncode == 0, completed.stdout
+    # taplo names each file it finds unformatted as: path="..."
+    reported = [Path(match).resolve() for match in re.findall(r'path="([^"]+)"', completed.stdout)]
+    assert checked.resolve() in reported, completed.stdout
+    assert not [path for path in reported if {'.venv', '.nox'} & set(path.parts)], reported
 
 
 SOUND_RENDER_FIXTURE = 'tests/audio/fixtures/engine_sound_renders.toml'
