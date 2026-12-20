@@ -2246,12 +2246,12 @@ class TestSpriteFootprints:
 
 
 @pytest.mark.draws_frames
-def test_one_escape_pauses_and_the_next_asks_to_quit_once(mocker):
-    """One Esc pauses and asks for no quit; on the pause screen, one Esc asks to quit once.
+def test_p_pauses_and_one_escape_asks_to_quit_once(mocker):
+    """P pauses and asks for no quit; on the pause screen, one Esc asks to quit once.
 
-    Each half of each press counts (``RunningGame.quits_asked_for_by``): the pause screen quits
-    on Esc's press and keeps its release
-    (bugs/2026-12-19-escape-on-the-pause-or-game-over-screen-asks-to-quit-twice.md).
+    The game pauses on P, never Esc (the owner, 2026-12-19). Each half of each press counts
+    (``RunningGame.quits_asked_for_by``): the pause screen quits on Esc's press and keeps its
+    release (bugs/2026-12-19-escape-on-the-pause-or-game-over-screen-asks-to-quit-twice.md).
     """
     with _running_floor() as (game, _scene):
         releases = mocker.spy(PauseScene, 'on_key_up_event')
@@ -2259,8 +2259,8 @@ def test_one_escape_pauses_and_the_next_asks_to_quit_once(mocker):
         if not isinstance(game.manager.active_scene, ClockworkKeepScene):
             pytest.fail(f'The floor is not up: {game.manager.active_scene}')
 
-        assert game.quits_asked_for_by(pygame.K_ESCAPE) == (0, 0)
-        # The release arrived, on the pause screen the press brought up
+        assert game.quits_asked_for_by(pygame.K_p) == (0, 0)
+        # P's release arrived, on the pause screen its press brought up
         assert releases.call_count == 1
         assert isinstance(game.manager.active_scene, PauseScene)
 
