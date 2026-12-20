@@ -1,4 +1,4 @@
-"""Enforce the project's license policy against the committed SBOM, docs/sbom.cyclonedx.json.
+"""Enforce the project's license policy against an SBOM of each lock file the repository tracks.
 
 Adapted from exoneris scripts/check_licenses.py (the owner, 2026-10-28: "use the audit script
 there for license pinning"). What differs here: one SBOM, not exoneris's three (no sidecars);
@@ -19,8 +19,14 @@ component's license string is normalized to an SPDX identifier and checked again
 Anything else, LGPL and MPL included, is unreviewed and fails: a new package with unclear
 license metadata surfaces to a reviewer rather than slipping in. Exits non-zero on any violation.
 
+The SBOMs checked: the committed docs/sbom.cyclonedx.json (the root uv.lock), and, written in
+the session for this check alone, one per other tracked lock file (scripts/lock_files.py lists
+them from git: infra/uv.lock, services/ai-service/uv.lock, src/quicklook/Package.resolved; the
+owner, 2026-12-19: "the license check covers infra/uv.lock and every lock file"). One policy and
+one set of exceptions for all. ``--lock`` names the SBOM's lock, whose own projects are skipped.
+
 Usage:
-    python -m scripts.check_licenses [--sbom docs/sbom.cyclonedx.json]
+    python -m scripts.check_licenses [--sbom docs/sbom.cyclonedx.json] [--lock uv.lock]
 """
 
 from __future__ import annotations
@@ -33,6 +39,7 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
+from scripts.lock_files import own_projects
 from scripts.workspace_packages import ENGINE_PACKAGE, workspace_members
 
 if TYPE_CHECKING:
@@ -174,6 +181,9 @@ PACKAGE_LICENSE_OVERRIDES: dict[str, tuple[str, str]] = {
     'pywin32-ctypes': ('BSD-3-Clause', 'METADATA License: BSD-3-Clause'),
     # Python 3.14 only (deptry reads TOML with it before 3.15's tomllib)
     'tomli': ('MIT', 'METADATA License-Expression: MIT'),
+    # SwiftPM, src/quicklook/Package.resolved (syft names it by its identity): a Package.resolved
+    # records no license, so every Swift package needs an entry here
+    'tomldecoder': ('MIT', 'TOMLDecoder 0.4.5 (a2bbd27) LICENSE.md: The MIT License (MIT)'),
     'ty': ('MIT', 'classifier: License :: OSI Approved :: MIT License'),
 }
 """License strings the SBOM should have carried, by package (each from installed metadata)."""
@@ -603,6 +613,13 @@ def main(arguments: Sequence[str] | None = None) -> int:
     parser.add_argument(
         '--sbom', type=Path, default=SBOM_PATH, help=f'the SBOM to check (default {SBOM_PATH})'
     )
+    parser.add_argument(
+        '--lock',
+        type=Path,
+        default=None,
+        help="the SBOM's lock file, whose own projects (a uv lock's editable and virtual "
+        'packages) are skipped (default: none beyond the workspace)',
+    )
     options = parser.parse_args(arguments)
     sbom_path: Path = options.sbom
     if not sbom_path.is_file():
@@ -618,13 +635,21 @@ def main(arguments: Sequence[str] | None = None) -> int:
     if sbom is None:
         sys.stderr.write(f'The SBOM at {sbom_path} is not a JSON object\n')
         return 1
-    violations = check_sbom(sbom, own_packages=project_packages(project_root=PROJECT_ROOT))
+    own_packages = project_packages(project_root=PROJECT_ROOT)
+    lock: Path | None = options.lock
+    if lock is not None:
+        if not lock.is_file():
+            sys.stderr.write(f'No lock file at {lock}\n')
+            return 1
+        own_packages |= own_projects(lock=lock)
+    violations = check_sbom(sbom, own_packages=own_packages)
     if violations:
         sys.stderr.write(violation_report(violations))
         sys.stderr.write(f'{len(violations)} package(s) fail the license policy\n')
         return 1
     library_count = len(library_components(sbom))
-    sys.stdout.write(f'License policy OK: {sbom_path.name}, {library_count} libraries\n')
+    checked = sbom_path.name if lock is None else f'{sbom_path.name} of {lock.as_posix()}'
+    sys.stdout.write(f'License policy OK: {checked}, {library_count} libraries\n')
     return 0
 
 

@@ -341,3 +341,31 @@ def test_main_fails_on_an_unreadable_sbom(tmp_path: Path, capsys, content, messa
 
     assert check_licenses.main(['--sbom', str(sbom)]) == 1
     assert message in capsys.readouterr().err
+
+
+def test_main_skips_the_projects_the_named_lock_locks_for_itself(tmp_path: Path, capsys):
+    """Another lock's own project (infra/'s glitchy-site) carries no license and is skipped."""
+    sbom = write_sbom(
+        path=tmp_path / 'sbom.json',
+        components=[library('glitchy-site'), library('boto3', spdx('Apache-2.0'))],
+    )
+    lock = tmp_path / 'uv.lock'
+    lock.write_text(
+        'version = 1\n\n[[package]]\nname = "glitchy-site"\nsource = { editable = "." }\n',
+        encoding='utf-8',
+    )
+
+    assert check_licenses.main(['--sbom', str(sbom)]) == 1
+    assert 'glitchy-site' in capsys.readouterr().err
+    assert check_licenses.main(['--sbom', str(sbom), '--lock', str(lock)]) == 0
+    assert capsys.readouterr().out == (
+        f'License policy OK: sbom.json of {lock.as_posix()}, 2 libraries\n'
+    )
+
+
+def test_main_fails_when_the_named_lock_is_missing(tmp_path: Path, capsys):
+    """A lock that does not exist is an error, never a check without its own projects."""
+    sbom = write_sbom(path=tmp_path / 'sbom.json', components=[])
+
+    assert check_licenses.main(['--sbom', str(sbom), '--lock', str(tmp_path / 'uv.lock')]) == 1
+    assert 'No lock file at' in capsys.readouterr().err

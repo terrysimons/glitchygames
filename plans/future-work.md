@@ -2284,7 +2284,11 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
   so dev-only tools (yamllint, pyinstaller) need exceptions under a policy written for what
   ships. A runtime-only SBOM for the policy is the other option. (Its platform half is done:
   since the cleanup branch, 2026-10-28, syft scans `uv.lock`, so the SBOM is the same on every
-  platform; `scripts/generate_sbom.py`'s docstring.)
+  platform; `scripts/generate_sbom.py`'s docstring.) Done 2026-12-19: the license check covers
+  every lock file git tracks (`scripts/lock_files.py`; infra/, services/ai-service/ and
+  src/quicklook/'s locks were never checked before). Left, the owner's call: grype scans only the
+  root SBOM; the other locks' SBOMs (written in the session, not committed) could be scanned too
+  (on 2026-12-19 grype found nothing in any of them).
 - **Stamp each game's build with its own revision** (found 2026-10-26, Part 3 Stage D, Task D3
   review).
   - Since D3, every recorded run names its game's source revision
