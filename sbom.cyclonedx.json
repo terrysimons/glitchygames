@@ -7227,6 +7227,86 @@
       "version": "1.3.4"
     },
     {
+      "cpe": "cpe:2.3:a:python-micropip:python-micropip:0.12.0:*:*:*:*:*:*:*",
+      "licenses": [
+        {
+          "license": {
+            "name": "Mozilla Public License 2.0 (MPL 2.0)"
+          }
+        }
+      ],
+      "name": "micropip",
+      "properties": [
+        {
+          "name": "syft:package:foundBy",
+          "value": "python-package-cataloger"
+        },
+        {
+          "name": "syft:package:language",
+          "value": "python"
+        },
+        {
+          "name": "syft:package:type",
+          "value": "python"
+        },
+        {
+          "name": "syft:package:metadataType",
+          "value": "python-uv-lock-entry"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python-micropip:python_micropip:0.12.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python_micropip:python-micropip:0.12.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python_micropip:python_micropip:0.12.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:micropip:python-micropip:0.12.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:micropip:python_micropip:0.12.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python-micropip:micropip:0.12.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python_micropip:micropip:0.12.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python:python-micropip:0.12.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python:python_micropip:0.12.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:micropip:micropip:0.12.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:cpe23",
+          "value": "cpe:2.3:a:python:micropip:0.12.0:*:*:*:*:*:*:*"
+        },
+        {
+          "name": "syft:location:0:path",
+          "value": "/uv.lock"
+        }
+      ],
+      "purl": "pkg:pypi/micropip@0.12.0",
+      "type": "library",
+      "version": "0.12.0"
+    },
+    {
       "cpe": "cpe:2.3:a:python-miniaudio:python-miniaudio:1.73:*:*:*:*:*:*:*",
       "licenses": [
         {
@@ -19200,6 +19280,7 @@
         "pkg:pypi/joystick-demo@1.0.0",
         "pkg:pypi/mascot-demo-art@1.0.0",
         "pkg:pypi/mascot-demo@1.0.0",
+        "pkg:pypi/micropip@0.12.0",
         "pkg:pypi/miniaudio@1.73",
         "pkg:pypi/mkdocs-autorefs@1.4.5",
         "pkg:pypi/mkdocs-gen-files@0.6.1",

@@ -3647,7 +3647,8 @@ otherwise. An option whose name holds key, token, secret, password or credential
 shows <code>&lt;redacted&gt;</code>. The environment is never read. A replay's options are the recorded run's.
 Below the options the same record lists each feature flag's state with its kind and effect,
 and why it is off (<code>lucid-circuit (kill-switch, external) = off: turned off by
---no-lucid-circuit</code>).
+--no-lucid-circuit</code>); a replay's lists its gameplay flags as served back, saying so either way
+(<code>NAME (release, gameplay) = on: as the recording holds it</code>).
 <code>random_seed</code> is the seed the run uses, rolled or given (the owner, 2026-10-28: "The seed should
 definitely be in the options"), never None, so <code>--random-seed</code> with it plays the run again.</p>
 <h2 id="complete-flag-reference">Complete Flag Reference<a class="headerlink" href="#complete-flag-reference" title="Permanent link">#</a></h2>
@@ -3760,9 +3761,12 @@ read are <code>[tool.glitchygames]</code> in <code>pyproject.toml</code> (its <c
 </div>
 <h4 id="feature-flags">Feature Flags<a class="headerlink" href="#feature-flags" title="Permanent link">#</a></h4>
 <p>Added by <code>add_flag_arguments()</code> in <code>src/glitchygames/feature_flags.py</code> (whose docstring is the
-contract), one per flag declared in <code>FEATURE_FLAGS</code>. <code>flag_state(name=...)</code> says whether a flag is
-on in the current engine context and, when it is off, why. Each is local to the run: a recording
-never sets one.</p>
+contract), one per flag declared in <code>FEATURE_FLAGS</code>. <code>flag_state(name=...)</code> answers for the
+current engine context with the flag's name, its value, the reason (<code>DEFAULT</code>, <code>STATIC</code> when
+typed, <code>DISABLED</code> when unavailable or under a parent that is off, <code>RECORDED</code> for a replayed
+gameplay flag; OpenFeature's names, plus ours) and the reason in words. Each is local to the
+run, so a recording never sets one, but a <code>gameplay</code> flag: a replay serves the recorded value back
+(<a href="../gameplay_replay/#replay-replay-trace-path">Gameplay Recording and Replay</a>).</p>
 <p>Every declaration says its kind and its effect (plans/2026-12-19-feature-flags.md, section 4),
 and what removing it takes:</p>
 <table>
@@ -3808,7 +3812,7 @@ and what removing it takes:</p>
 <tr>
 <td><code>gameplay</code></td>
 <td>What the game does</td>
-<td>Available everywhere, its parent gameplay too, and <code>value_when_unrecorded</code> required (the value a recording made before it replays with). Serving it back in a replay is not built yet, so none may be declared</td>
+<td>Available everywhere, its parent gameplay too, and <code>value_when_unrecorded</code> required (the value a recording made before it replays with). Recorded, and served back in a replay whatever the replay's command line says; once removed, its name and kept value go in <code>RETIRED_GAMEPLAY_FLAGS</code>, and a recording of the other value is refused</td>
 </tr>
 </tbody>
 </table>
@@ -4106,7 +4110,7 @@ the <code>--help</code> output, separate from all engine-level flags.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 20, 2026 03:14:01 UTC">December 20, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 20, 2026 07:23:24 UTC">December 20, 2026</span>
   </span>
 
     
