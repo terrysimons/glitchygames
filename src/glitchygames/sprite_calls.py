@@ -11,7 +11,7 @@ bugs/2026-12-16-a-mouse-release-over-a-replays-ghost-crashes.md).
 
 ``tests/test_sprite_calls_ask_first.py`` holds the engine to it: no engine module calls one of
 those methods on a sprite of unknown kind itself. A game, demo or app that ticks or calls each
-sprite of a group asks here too, and the same file scans the members' loops over a group
+sprite of a group asks here too, and the same file scans the members' loops
 (bugs/2026-12-19-games-tick-every-sprite-of-their-scene-unasked.md).
 """
 

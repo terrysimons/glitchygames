@@ -43,6 +43,10 @@ if TYPE_CHECKING:
 IDLE_FRAMES = 5
 # The side of the ghost and plain sprite add_sprites_without_engine_hooks adds, and their offset
 FOREIGN_SPRITE_SIZE = 12
+# The game seconds after it is added at which that ghost's track moves on to its second sample
+GHOST_SECOND_SAMPLE_SECONDS = 2 / 60
+# The world X of that second sample (the first is at FOREIGN_SPRITE_SIZE)
+GHOST_SECOND_SAMPLE_WORLD_X = 2.0 * FOREIGN_SPRITE_SIZE
 
 
 class ExpectedDiscards(BaseModel):
@@ -607,9 +611,11 @@ def add_sprites_without_engine_hooks(*, scene: Scene) -> SpritesWithoutEngineHoo
     """Add a ghost and a plain pygame sprite to a scene's ``all_sprites``, as a game may.
 
     The ghost is added as its docstring tells a game to (``ghost.scene`` set, then added to
-    ``all_sprites``), showing one visible sample from the scene's current game time; a scene's
-    group may hold any pygame sprite too (glitchygames/sprite_calls.py). A game that ticks its
-    group's sprites must ask each one first
+    ``all_sprites``). Its track has two visible samples: at the scene's current game time, at
+    world (``FOREIGN_SPRITE_SIZE``, ``FOREIGN_SPRITE_SIZE``), and ``GHOST_SECOND_SAMPLE_SECONDS``
+    of game time later, at world X ``GHOST_SECOND_SAMPLE_WORLD_X``, so a test can see it follow the
+    scene's game time. A scene's group may hold any pygame sprite too
+    (glitchygames/sprite_calls.py). A game that ticks its group's sprites must ask each one first
     (bugs/2026-12-19-games-tick-every-sprite-of-their-scene-unasked.md).
 
     Args:
@@ -619,15 +625,21 @@ def add_sprites_without_engine_hooks(*, scene: Scene) -> SpritesWithoutEngineHoo
         The two sprites added.
 
     """
-    sample = GhostSample(
+    first_sample = GhostSample(
         game_seconds=scene.game_time,
         world_x=float(FOREIGN_SPRITE_SIZE),
         world_y=float(FOREIGN_SPRITE_SIZE),
         appearance={},
         visible=True,
     )
+    second_sample = first_sample.model_copy(
+        update={
+            'game_seconds': scene.game_time + GHOST_SECOND_SAMPLE_SECONDS,
+            'world_x': GHOST_SECOND_SAMPLE_WORLD_X,
+        }
+    )
     ghost = GhostSprite(
-        track=GhostTrack(samples=(sample,)),
+        track=GhostTrack(samples=(first_sample, second_sample)),
         image_for=lambda _sample: pygame.Surface((FOREIGN_SPRITE_SIZE, FOREIGN_SPRITE_SIZE)),
     )
     ghost.scene = scene

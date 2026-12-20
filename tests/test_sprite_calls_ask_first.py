@@ -40,15 +40,16 @@ the same rule are ``test_plain_pygame_sprites_in_a_running_scene_survive_every_k
 (tests/scenes/test_scene_events.py) and, for the menus,
 ``TestAPlainSpriteUnderAMenuItem`` (tests/ui/test_menubar_events.py).
 
-Members (games, demos, apps) are scanned for one form of the rule, their loops over a group
-(``unasked_group_calls``, bugs/2026-12-19-games-tick-every-sprite-of-their-scene-unasked.md): a
-``for`` or comprehension over an iterable whose name has ``sprites`` in it (``all_sprites``,
-``enemy_sprites``, ``self.sprites()``, ``sprites_at_position(...)``, read through ``list(...)``
-and ``.values()``) may not call an engine sprite method on the name it binds unasked. Not read: a
-group named otherwise (``self.balls``), a call on a group's sprite outside such a loop, and the
-forms the engine scan misses. The members' calls kept are in ``ALLOWED_MEMBER_CALLS``, which
-only shrinks. Each game that ticks its group runs a ghost and a plain pygame sprite in its
-scene (its ``TestSpritesWithoutEngineHooks``).
+Members (games, demos, apps) are scanned for one form of the rule, their loops
+(``unasked_loop_calls``, bugs/2026-12-19-games-tick-every-sprite-of-their-scene-unasked.md):
+any ``for`` or comprehension, whatever it loops over (a name says nothing of what a collection
+holds), may not call an engine sprite method on the name it binds unasked. A loop over a
+collection the member fills only with its own engine sprites is listed in
+``ALLOWED_MEMBER_CALLS`` with the reason and its exact count, and the list only shrinks. Not
+read: a call on a collection's sprite outside a loop (an item, ``next(...)``), a ``while`` loop,
+``map``, and the forms the engine scan misses. Each game that ticks its group runs a ghost and a
+plain pygame sprite in its scene (its ``TestSpritesWithoutEngineHooks``), and Bitmappy's editor
+sprites with only some mouse handlers (``TestSpritesWithOnlySomeMouseHandlers``).
 """
 
 from __future__ import annotations
@@ -535,59 +536,47 @@ def test_the_allowed_calls_are_counted_exactly():
 
 # The members' source folders (games, demos, apps), each member's own src/ (its tests aside)
 MEMBER_LAYERS = ('games', 'demos', 'apps')
-# A group is named for what it holds: an iterable whose name (all_sprites, enemy_sprites,
-# self.sprites(), sprites_at_position(...), collided_sprites) has this in it is read as a group
-GROUP_NAME_PART = 'sprites'
-# Calls that pass a group's sprites on unchanged (list(group), group.values()), read through
-PASSING_CALLS = frozenset({'list', 'tuple', 'sorted', 'reversed', 'values', 'copy'})
-
 # (member source file from the repository root, 'receiver.method') -> calls kept, each for the
 # reason given. The list only shrinks: a fixed call fails it as stale.
 ALLOWED_MEMBER_CALLS: dict[tuple[str, str], int] = {
-    # Bitmappy's editor calls mouse handlers on every sprite under the pointer or every visible
-    # sprite; the editor adds no sprite without them (plans/future-work.md, "Bitmappy's editor calls
-    # every sprite's mouse handlers unguarded", left for the owner)
-    ('src/apps/bitmappy/src/bitmappy/editor.py', 'sprite.on_right_mouse_button_up_event'): 1,
-    ('src/apps/bitmappy/src/bitmappy/editor.py', 'sprite.on_left_mouse_drag_event'): 1,
-    ('src/apps/bitmappy/src/bitmappy/editor.py', 'sprite.on_mouse_button_up_event'): 1,
-    ('src/apps/bitmappy/src/bitmappy/editor.py', 'sprite.on_mouse_drag_event'): 1,
-    ('src/apps/bitmappy/src/bitmappy/editor.py', 'sprite.on_mouse_motion_event'): 1,
+    # Zombies' neighborhood ticks its own typed collections, never a scene group, each written
+    # only with engine sprites it made: kids (dict[int, Kid], written only in add_missing_kids,
+    # from its sprite kit's take_kid), neighbors and tvs (lists its setup fills from the kit's
+    # take_neighbor and take_tv), and zombies and zaps (list[Zombie], list[Zap], appended only
+    # from its own zombie_pool and zap_pool)
+    (
+        'src/games/zombies-aint-my-neighbors/src/zombies_aint_my_neighbors/neighborhood.py',
+        'kid.dt_tick',
+    ): 2,
+    (
+        'src/games/zombies-aint-my-neighbors/src/zombies_aint_my_neighbors/neighborhood.py',
+        'neighbor.dt_tick',
+    ): 1,
+    (
+        'src/games/zombies-aint-my-neighbors/src/zombies_aint_my_neighbors/neighborhood.py',
+        'tv.dt_tick',
+    ): 1,
+    (
+        'src/games/zombies-aint-my-neighbors/src/zombies_aint_my_neighbors/neighborhood.py',
+        'zombie.dt_tick',
+    ): 1,
+    (
+        'src/games/zombies-aint-my-neighbors/src/zombies_aint_my_neighbors/neighborhood.py',
+        'zap.dt_tick',
+    ): 1,
+    # Bitmappy's editor lets go of its own four color sliders, a tuple it writes out by name
+    # (self.red_slider, ...), each an engine SliderSprite its slider manager made
+    ('src/apps/bitmappy/src/bitmappy/editor.py', 'slider.on_left_mouse_button_up_event'): 1,
 }
 
 
-def _names_a_group(*, iterable: ast.expr) -> bool:
-    """Say whether a loop's iterable is read as a group of sprites, by its name.
+def unasked_loop_calls(*, source: str) -> list[tuple[int, str]]:
+    """Find every engine sprite method called unasked on the name a loop binds.
 
-    ``list(self.all_sprites)``, ``self.film_strip_sprites.values()`` and ``self.sprites()`` are
-    read through to the name they pass on.
-
-    Returns:
-        True when the name the iterable ends in has ``GROUP_NAME_PART`` in it.
-
-    """
-    expression = iterable
-    while isinstance(expression, ast.Call):
-        function = expression.func
-        name = _called_name(function=function)
-        if name in PASSING_CALLS and isinstance(function, ast.Attribute):
-            expression = function.value
-        elif name in PASSING_CALLS and expression.args:
-            expression = expression.args[0]
-        else:
-            expression = function
-    if isinstance(expression, ast.Attribute):
-        return GROUP_NAME_PART in expression.attr
-    if isinstance(expression, ast.Name):
-        return GROUP_NAME_PART in expression.id
-    return False
-
-
-def unasked_group_calls(*, source: str) -> list[tuple[int, str]]:
-    """Find every engine sprite method called unasked on each sprite of a loop over a group.
-
-    A ``for`` (or a comprehension) whose iterable is read as a group (``_names_a_group``), and in
-    whose body an engine sprite method is called on the name it binds without the shared way of
-    asking (``glitchygames.sprite_calls``) or an ``isinstance`` holding there.
+    Any ``for`` (or comprehension) binding a name, whatever it loops over (a group, a list, a
+    dict's values, a tuple written out: its name says nothing of what it holds), in whose body an
+    engine sprite method is called on that name without the shared way of asking
+    (``glitchygames.sprite_calls``) or an ``isinstance`` holding there.
 
     Args:
         source: A module's source.
@@ -599,14 +588,14 @@ def unasked_group_calls(*, source: str) -> list[tuple[int, str]]:
     found: list[tuple[int, str]] = []
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.For | ast.AsyncFor):
-            loops = [(node.target, node.iter, node.body)]
+            loops = [(node.target, node.body)]
         elif isinstance(node, ast.ListComp | ast.SetComp | ast.GeneratorExp | ast.DictComp):
             element = [node.key, node.value] if isinstance(node, ast.DictComp) else [node.elt]
-            loops = [(generator.target, generator.iter, element) for generator in node.generators]
+            loops = [(generator.target, element) for generator in node.generators]
         else:
             continue
-        for target, iterable, body in loops:
-            if not isinstance(target, ast.Name) or not _names_a_group(iterable=iterable):
+        for target, body in loops:
+            if not isinstance(target, ast.Name):
                 continue
             prefix = f'{target.id}.'
             # A comprehension's element is an expression: wrapped as a statement, so the scan
@@ -624,8 +613,8 @@ def unasked_group_calls(*, source: str) -> list[tuple[int, str]]:
     return sorted(set(found))
 
 
-def member_unasked_group_calls() -> dict[tuple[str, str], list[int]]:
-    """Return every unasked call on a group's sprites in the members' own source.
+def member_unasked_loop_calls() -> dict[tuple[str, str], list[int]]:
+    """Return every unasked call on a loop's name in the members' own source.
 
     Returns:
         (file from the repository root, what) -> the lines it is on.
@@ -635,18 +624,18 @@ def member_unasked_group_calls() -> dict[tuple[str, str], list[int]]:
     for layer in MEMBER_LAYERS:
         for path in sorted((PROJECT_ROOT / 'src' / layer).glob('*/src/**/*.py')):
             relative = path.relative_to(PROJECT_ROOT).as_posix()
-            for line, what in unasked_group_calls(source=path.read_text(encoding='utf-8')):
+            for line, what in unasked_loop_calls(source=path.read_text(encoding='utf-8')):
                 calls.setdefault((relative, what), []).append(line)
     return calls
 
 
-def test_members_call_sprite_methods_on_a_groups_sprites_only_after_asking():
-    """A game, demo or app asks each sprite of a group before calling an engine method on it.
+def test_members_call_sprite_methods_on_a_loops_sprites_only_after_asking():
+    """A game, demo or app asks each sprite it loops over before calling an engine method on it.
 
     A scene's group may hold a replay's ghost or a plain pygame sprite, neither with the engine's
     hooks (bugs/2026-12-19-games-tick-every-sprite-of-their-scene-unasked.md).
     """
-    calls = member_unasked_group_calls()
+    calls = member_unasked_loop_calls()
     unlisted = [
         f'{relative}:{line}: {what}'
         for (relative, what), lines in calls.items()
@@ -710,6 +699,16 @@ def test_the_member_scan_reads_every_members_source():
             [(3, 'sprite.on_mouse_drag_event')],
         ),
         ('[sprite.dt_tick(dt) for sprite in scene.all_sprites]', [(1, 'sprite.dt_tick')]),
+        # The round-1 scan read a group by "sprites" in its name, and missed these
+        ('for ball in self.balls:\n    ball.dt_tick(dt)', [(2, 'ball.dt_tick')]),
+        ('for kid in self.kids.values():\n    kid.dt_tick(dt)', [(2, 'kid.dt_tick')]),
+        (
+            (
+                'for slider in (self.red_slider, self.blue_slider):\n'
+                '    slider.on_left_mouse_button_up_event(event)'
+            ),
+            [(2, 'slider.on_left_mouse_button_up_event')],
+        ),
     ],
     ids=[
         "the scene's group",
@@ -717,11 +716,14 @@ def test_the_member_scan_reads_every_members_source():
         'the values of a dict of sprites',
         'the sprites under the pointer',
         'a comprehension',
+        'a group named otherwise',
+        "a dict's values named otherwise",
+        'a tuple written out',
     ],
 )
-def test_the_member_scan_finds_a_loop_that_ticks_a_groups_sprites_unasked(source, expected):
-    """Each loop over a group calling an engine method on its sprites unasked is found."""
-    assert unasked_group_calls(source=source) == expected
+def test_the_member_scan_finds_a_loop_calling_an_engine_method_unasked(source, expected):
+    """Each loop calling an engine method on its name unasked is found, whatever it loops over."""
+    assert unasked_loop_calls(source=source) == expected
 
 
 @pytest.mark.parametrize(
@@ -733,21 +735,21 @@ def test_the_member_scan_finds_a_loop_that_ticks_a_groups_sprites_unasked(source
             '    if isinstance(sprite, Enemy):\n'
             '        sprite.dt_tick(dt)'
         ),
-        'for kid in self.kids:\n    kid.dt_tick(dt)',
         'for sprite in self.all_sprites:\n    sprite.dirty = 1\n    self.player.dt_tick(dt)',
         'for sprite in self.all_sprites:\n    sprite.update()',
+        'for index, sprite in enumerate(self.all_sprites):\n    sprite.update()',
     ],
     ids=[
         'the shared way',
         'asked by type',
-        'a list the game keeps of its own',
         'a call on something else',
         "pygame's own",
+        "pygame's own, unpacked",
     ],
 )
 def test_the_member_scan_passes_an_asked_or_unrelated_loop(source):
-    """Asked, narrowed, not a group, or not on the loop's sprite: nothing is found."""
-    assert unasked_group_calls(source=source) == []
+    """Asked, narrowed, or not an engine method on the loop's sprite: nothing is found."""
+    assert unasked_loop_calls(source=source) == []
 
 
 def test_the_member_scan_fails_a_planted_offender(mocker):
@@ -764,4 +766,4 @@ def test_the_member_scan_fails_a_planted_offender(mocker):
     mocker.patch.object(type(planted), 'read_text', read_with_the_old_loop)
 
     with pytest.raises(AssertionError, match=r'paddleslap/__init__\.py:\d+: sprite\.dt_tick'):
-        test_members_call_sprite_methods_on_a_groups_sprites_only_after_asking()
+        test_members_call_sprite_methods_on_a_loops_sprites_only_after_asking()

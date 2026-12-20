@@ -80,6 +80,8 @@ from tests.input.stand_in_devices import STAND_IN_PAD
 from tests.mock_support import recorded_mock
 from tests.running_game_support import (
     FOREIGN_SPRITE_SIZE,
+    GHOST_SECOND_SAMPLE_SECONDS,
+    GHOST_SECOND_SAMPLE_WORLD_X,
     RunningGame,
     add_sprites_without_engine_hooks,
     look_after_each_logic,
@@ -2041,16 +2043,19 @@ class TestSpritesWithoutEngineHooks:
     @pytest.mark.draws_frames
     @pytest.mark.parametrize('scene_class', GAME_SCENE_CLASSES, ids=lambda cls: cls.__name__)
     def test_a_ghost_and_a_plain_pygame_sprite_in_the_scene_play_along(self, scene_class):
-        """The frames run on, the ghost follows the scene and the plain sprite stays put."""
+        """The frames run on, the ghost follows the scene's game time, the plain sprite stays."""
         with _running_adventurer(scene_class) as (game, scene):
             sprites = add_sprites_without_engine_hooks(scene=scene)
             game_time_before = scene.game_time
 
             game.settle(frames=3)
 
-            assert scene.game_time > game_time_before
+            assert scene.game_time >= game_time_before + GHOST_SECOND_SAMPLE_SECONDS
             assert isinstance(game.manager.active_scene, scene_class)
             assert sprites.ghost.alive()
-            assert sprites.plain in scene.all_sprites
+            assert sprites.ghost.world_x == GHOST_SECOND_SAMPLE_WORLD_X
             ghost_rect = required(sprites.ghost.rect, what="the ghost's rect")
             assert ghost_rect.size == (FOREIGN_SPRITE_SIZE, FOREIGN_SPRITE_SIZE)
+            assert sprites.plain in scene.all_sprites
+            plain_rect = required(sprites.plain.rect, what="the plain sprite's rect")
+            assert plain_rect.topleft == (FOREIGN_SPRITE_SIZE, FOREIGN_SPRITE_SIZE)

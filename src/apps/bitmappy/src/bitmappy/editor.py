@@ -24,6 +24,7 @@ from glitchygames.engine.game_engine import exit_on_signal
 from glitchygames.events.mouse import MOUSE_BUTTON_LEFT
 from glitchygames.input.state import current_input
 from glitchygames.scenes import Scene
+from glitchygames.sprite_calls import call_sprite_handler, sprite_method
 from glitchygames.ui.checkerboard import show_transparency_as_magenta
 from glitchygames.ui.dialogs import (
     ConfirmationChoice,
@@ -571,10 +572,11 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
 
         # First, check if any sprites have handled the event
         collided_sprites = self.sprites_at_position(pos=event.pos)
-        # Every sprite has the handler (RootSprite's, silent); a film strip's returns True
+        # A sprite under the pointer may lack the handler (one with only other mouse handlers),
+        # so each is asked first; a film strip's returns True when it took the release
         for sprite in collided_sprites:
-            result = sprite.on_right_mouse_button_up_event(event)
-            if result:  # Event was handled by sprite
+            release_handler = sprite_method(sprite, 'on_right_mouse_button_up_event')
+            if release_handler is not None and release_handler(event):
                 return
 
         # If no sprite handled the event, proceed with scene-level handling
@@ -794,13 +796,17 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         # Only do expensive sprite iteration if not dragging on canvas
         self.canvas.on_left_mouse_drag_event(event, trigger)
 
+        # Only the lookup's failure is ignored, as the editor scene test
+        # test_drag_off_canvas_ignores_sprite_lookup_failure holds. The except once held the
+        # loop too, so it swallowed a handler's own AttributeError and skipped every sprite after
+        # it: each sprite is asked for the handler instead, as the bug record
+        # bugs/2026-12-19-games-tick-every-sprite-of-their-scene-unasked.md says.
         try:
             sprites = self.sprites_at_position(pos=event.pos)
-
-            for sprite in sprites:
-                sprite.on_left_mouse_drag_event(event, trigger)
         except AttributeError:
-            pass
+            return
+        for sprite in sprites:
+            call_sprite_handler(sprite, 'on_left_mouse_drag_event', event, trigger)
 
     @override
     def on_mouse_button_up_event(self: Self, event: events.MouseButtonEvent) -> None:
@@ -838,10 +844,10 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
             self.debug_text.on_mouse_up_event(event)
             return
 
-        # Pass to other visible sprites (every sprite has the handler: RootSprite's, silent)
+        # Pass to other visible sprites there, each asked for the handler first
         for sprite in self.all_sprites:
             if sprite.visible and sprite.rect.collidepoint(event.pos):
-                sprite.on_mouse_button_up_event(event)
+                call_sprite_handler(sprite, 'on_mouse_button_up_event', event)
 
     @override
     def on_mouse_wheel_event(self: Self, event: events.MouseWheelEvent) -> None:
@@ -861,7 +867,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         """
         for sprite in self.all_sprites:
             if sprite.visible:
-                sprite.on_mouse_drag_event(event, trigger)
+                call_sprite_handler(sprite, 'on_mouse_drag_event', event, trigger)
 
     @override
     def on_mouse_motion_event(self: Self, event: events.MouseMotionEvent) -> None:
@@ -876,7 +882,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
 
         for sprite in self.all_sprites:
             if sprite.visible:
-                sprite.on_mouse_motion_event(event)
+                call_sprite_handler(sprite, 'on_mouse_motion_event', event)
 
     # ──────────────────────────────────────────────────────────────────────
     # AI integration delegation (methods extracted to ai_integration.py)
