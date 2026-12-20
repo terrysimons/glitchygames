@@ -104,12 +104,19 @@ commands:
   # `uv sync --frozen` draws on. There is no project venv to cache: nox is a uv tool (installed
   # by each job, never cached: ~/.local/share/uv/tools stays out of the paths, as Windows's
   # tools directory, under %APPDATA%, does) and each session syncs its own venv from uv.lock
-  # (noxfile.py)
+  # (noxfile.py). The posix key is every uv lock git tracks (their paths and blob hashes, listed
+  # by git), not the root uv.lock alone: security-scan also syncs infra/'s and the AI service's
+  # locks for their license check (scripts/lock_files.py), so a change to either needs a new cache
   restore-uv-cache-posix:
     steps:
+      - run:
+          name: "List every uv lock for the uv cache key"
+          command: |
+            mkdir -p test-results
+            git ls-files --stage -- ':(glob)**/uv.lock' > test-results/uv-locks
       - restore_cache:
           keys:
-            - uv-cache-v3-{{ arch }}-{{ checksum "uv.lock" }}
+            - uv-cache-v3-{{ arch }}-{{ checksum "test-results/uv-locks" }}
             - uv-cache-v3-{{ arch }}-
 
   # Saved at the end of the job, once the nox sessions have filled it, and after
@@ -126,7 +133,7 @@ commands:
             export PATH="$HOME/.local/bin:$PATH"
             uv cache prune --ci
       - save_cache:
-          key: uv-cache-v3-{{ arch }}-{{ checksum "uv.lock" }}
+          key: uv-cache-v3-{{ arch }}-{{ checksum "test-results/uv-locks" }}
           when: always
           paths:
             - ~/.cache/uv

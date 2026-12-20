@@ -5089,11 +5089,11 @@ def test_nothing_runs_safety_or_pip_audit():
 class SecurityScanSession(LoggingRecordingSession):
     """A recording security-scan session: warnings kept, git and the lock listing answered."""
 
-    def __init__(self, *, git_status: str, lock_files: str = 'uv.lock\n') -> None:
+    def __init__(self, *, git_status: str, lock_files: str = '') -> None:
         """Answer ``git status --porcelain`` and ``scripts.lock_files`` with these."""
         super().__init__(posargs=[])
         self.git_status = git_status
-        self.lock_files = lock_files
+        self.lock_files = lock_files or lock_listing(['uv.lock'])
         self.warnings: list[str] = []
         self.virtualenv = type(
             'Virtualenv', (), {'location': '/checkout/.nox/security-scan-3-15'}
@@ -5237,24 +5237,35 @@ def test_missing_syft_or_grype_fails_in_ci(mocker, monkeypatch, variable):
         noxfile.security_scan(session)
 
 
-# What names a lock file, read apart from scripts/lock_files.py's own lists, so a kind the listing
-# does not know still shows here: *.lock, *.lockb, *.lockfile, *lock.json, *lock.yaml,
-# *lock.hcl, *.resolved, go.sum, pylock.toml and pylock.<name>.toml
-LOCK_FILE_NAME = re.compile(
-    r'(\.lock|\.lockb|\.lockfile|lock\.json|lock\.ya?ml|lock\.hcl|\.resolved'
-    r'|^go\.sum|^pylock(\.[^.]+)?\.toml)$'
-)
+def lock_listing(lock_files: list[str]) -> str:
+    """Return ``python -m scripts.lock_files``' answer for these lock files.
+
+    Returns:
+        Its JSON, each lock with the uv project to sync for it.
+
+    """
+    from scripts.lock_files import uv_project_to_sync
+
+    return json.dumps([
+        {'lock': lock_file, 'uv_project': uv_project_to_sync(lock_file)} for lock_file in lock_files
+    ])
 
 
 def git_tracked_lock_files(*, repository: Path) -> list[str]:
     """Return every file git tracks in a repository whose name is a lock file's, sorted.
 
+    What a lock file is comes from scripts/lock_files.py's one definition (``is_lock_file``), the
+    scan's own, so the scan and this test agree on it; the listing is this test's own
+    ``git ls-files``.
+
     Returns:
         Their repository-relative paths.
 
     """
+    from scripts.lock_files import is_lock_file
+
     tracked = git(repository=repository, arguments=['ls-files', '-z']).split('\0')
-    return sorted(path for path in tracked if LOCK_FILE_NAME.search(PurePosixPath(path).name))
+    return sorted(path for path in tracked if path and is_lock_file(PurePosixPath(path)))
 
 
 def lock_files_not_license_checked(
@@ -5322,7 +5333,7 @@ def test_the_security_scan_checks_the_licenses_of_every_lock_file_git_tracks(moc
         'services/ai-service/uv.lock',
         'src/quicklook/Package.resolved',
     } <= set(lock_files)
-    listing = ''.join(f'{path}\n' for path in tracked_lock_files(project_root=PROJECT_ROOT))
+    listing = lock_listing(tracked_lock_files(project_root=PROJECT_ROOT))
 
     commands = security_scan_commands(mocker=mocker, monkeypatch=monkeypatch, lock_files=listing)
 
@@ -5342,10 +5353,12 @@ def test_a_lock_file_planted_in_a_tree_is_checked_and_a_stale_listing_misses_it(
         (tmp_path / relative_path).write_text('', encoding='utf-8')
     git(repository=tmp_path, arguments=['add', '--', *planted])
     lock_files = git_tracked_lock_files(repository=tmp_path)
-    listing = ''.join(f'{path}\n' for path in tracked_lock_files(project_root=tmp_path))
+    listing = lock_listing(tracked_lock_files(project_root=tmp_path))
 
     from_git = security_scan_commands(mocker=mocker, monkeypatch=monkeypatch, lock_files=listing)
-    by_hand = security_scan_commands(mocker=mocker, monkeypatch=monkeypatch, lock_files='uv.lock\n')
+    by_hand = security_scan_commands(
+        mocker=mocker, monkeypatch=monkeypatch, lock_files=lock_listing(['uv.lock'])
+    )
 
     assert lock_files == sorted(planted)
     assert lock_files_not_license_checked(lock_files=lock_files, commands=from_git) == []
@@ -5364,7 +5377,7 @@ def test_each_other_lock_is_synced_into_its_own_environment_then_scanned_and_che
     commands = security_scan_commands(
         mocker=mocker,
         monkeypatch=monkeypatch,
-        lock_files='infra/uv.lock\nsrc/quicklook/Package.resolved\nuv.lock\n',
+        lock_files=lock_listing(['infra/uv.lock', 'src/quicklook/Package.resolved', 'uv.lock']),
     )
 
     folder = Path('/checkout/.nox/security-scan-3-15') / 'lock-files'
@@ -5400,7 +5413,9 @@ def test_the_lock_sync_runs_isolated_into_its_own_environment(mocker, monkeypatc
     tools_on_path(mocker=mocker, present={'syft', 'grype'})
     monkeypatch.delenv('CI', raising=False)
     monkeypatch.delenv('CIRCLECI', raising=False)
-    session = SecurityScanSession(git_status='', lock_files='infra/uv.lock\nuv.lock\n')
+    session = SecurityScanSession(
+        git_status='', lock_files=lock_listing(['infra/uv.lock', 'uv.lock'])
+    )
 
     noxfile.security_scan(session)
 
@@ -5419,10 +5434,46 @@ def test_the_lock_sync_runs_isolated_into_its_own_environment(mocker, monkeypatc
     assert session.options[sync]['external'] is True
 
 
+def test_the_posix_uv_cache_key_covers_every_uv_lock_the_scan_syncs():
+    """The key is a checksum of every tracked uv.lock's blob, not the root uv.lock's alone.
+
+    security-scan syncs every tracked uv lock (infra/'s, the AI service's) for its license
+    check, so a change to any of them must make a new cache.
+    """
+    from scripts.lock_files import LockKind, lock_kind, tracked_lock_files
+
+    configuration = (PROJECT_ROOT / '.circleci' / 'continue_config.yml').read_text(encoding='utf-8')
+    listing_command = "git ls-files --stage -- ':(glob)**/uv.lock' > test-results/uv-locks"
+    pathspec = shlex.split(listing_command)[4]
+    key = 'uv-cache-v3-{{ arch }}-{{ checksum "test-results/uv-locks" }}'
+    restore = configuration[
+        configuration.index('\n  restore-uv-cache-posix:\n') : configuration.index(
+            '\n  save-uv-cache-posix:\n'
+        )
+    ]
+
+    assert restore.index(listing_command) < restore.index(f'- {key}')
+    assert f'key: {key}' in configuration
+    assert 'checksum "uv.lock"' not in restore
+    listed = [
+        line.split('\t', 1)[1]
+        for line in git(
+            repository=PROJECT_ROOT, arguments=['ls-files', '--stage', '--', pathspec]
+        ).splitlines()
+    ]
+    assert sorted(listed) == [
+        lock_file
+        for lock_file in tracked_lock_files(project_root=PROJECT_ROOT)
+        if lock_kind(PurePosixPath(lock_file)) is LockKind.UV
+    ]
+
+
 def test_a_lock_listing_without_the_root_lock_fails_the_scan(mocker, monkeypatch):
     """A listing that misses uv.lock is a broken listing, never a pass over what it holds."""
     with pytest.raises(AssertionError, match=r'did not list uv\.lock'):
-        security_scan_commands(mocker=mocker, monkeypatch=monkeypatch, lock_files='infra/uv.lock\n')
+        security_scan_commands(
+            mocker=mocker, monkeypatch=monkeypatch, lock_files=lock_listing(['infra/uv.lock'])
+        )
 
 
 def circleci_job_definition(*, name: str) -> str:

@@ -9,6 +9,7 @@ installed distributions are this test environment's own, never patched.
 
 from __future__ import annotations
 
+import functools
 import importlib.metadata
 import json
 import subprocess  # ruff: ignore[suspicious-subprocess-import] - CompletedProcess only
@@ -18,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 from scripts import check_licenses, generate_sbom
-from scripts.lock_files import LockKind
+from scripts.lock_files import LockKind, swift_package_key
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -446,13 +447,37 @@ def test_a_document_whose_metadata_names_no_scanned_lock_keeps_its_metadata():
 
 
 def library(name: str, version: str, **fields: Any) -> dict[str, Any]:
-    """Return a stripped library component.
+    """Return a stripped library component, a PyPI package's unless ``purl`` says otherwise.
 
     Returns:
         The component.
 
     """
-    return {'type': 'library', 'name': name, 'version': version, **fields}
+    return {
+        'type': 'library',
+        'name': name,
+        'version': version,
+        'purl': f'pkg:pypi/{name.lower()}@{version}',
+        **fields,
+    }
+
+
+def overrides_from(
+    *,
+    pypi: dict[str, tuple[str, str]] | None = None,
+    swift: dict[str, check_licenses.PinnedLicenseOverride] | None = None,
+) -> Any:
+    """Return an override finder over these tables alone (none: empty).
+
+    Returns:
+        A function of a component, as ``check_licenses.license_override`` is.
+
+    """
+    return functools.partial(
+        check_licenses.license_override,
+        pypi_overrides=pypi or {},
+        swift_overrides=swift or {},
+    )
 
 
 def test_an_override_wins_over_metadata_and_a_licensed_package_takes_its_metadata():
@@ -476,7 +501,9 @@ def test_an_override_wins_over_metadata_and_a_licensed_package_takes_its_metadat
             'markupsafe': ('3.0.3', None),
             'pywin32': ('312', {'license': {'name': 'PSF'}}),
         },
-        overrides={'pywin32': ('PSF-2.0', 'METADATA'), 'tomli': ('MIT', 'METADATA')},
+        overrides=overrides_from(
+            pypi={'pywin32': ('PSF-2.0', 'METADATA'), 'tomli': ('MIT', 'METADATA')}
+        ),
     )
 
     assert [component.get('licenses') for component in sbom['components']] == [
@@ -509,7 +536,7 @@ def test_a_component_without_a_deterministic_license_source_fails_naming_each():
                 'markupsafe': ('3.0.2', None),
                 'numpy': ('1.26.4.0', {'expression': 'BSD-3-Clause'}),
             },
-            overrides={},
+            overrides=overrides_from(),
         )
 
     message = str(raised.value)
@@ -692,9 +719,27 @@ def test_main_fails_when_syft_writes_no_object(mocker: MockerFixture, tmp_path: 
 # ---------------------------------------------------------------------------
 
 
+def pinned_override(*, version: str) -> check_licenses.PinnedLicenseOverride:
+    """Return an MIT override pinned to a version.
+
+    Returns:
+        The override.
+
+    """
+    return check_licenses.PinnedLicenseOverride(
+        version=version, revision='0' * 40, license='MIT', source='its license file'
+    )
+
+
 def test_a_lock_of_another_kind_takes_every_license_from_an_override():
     """Package.resolved records no license and installs nothing: an override, or it fails."""
-    sbom = {'components': [library('tomldecoder', '0.4.5'), library('swift-argument', '1.0')]}
+    sbom = {
+        'components': [
+            library('tomldecoder', '0.4.5', purl='pkg:swift/github.com/dduan/tomldecoder@0.4.5'),
+            library('swift-argument', '1.0', purl='pkg:swift/github.com/apple/swift-argument@1.0'),
+            library('stale', '2.0', purl='pkg:swift/github.com/someone/stale@2.0'),
+        ]
+    }
 
     with pytest.raises(generate_sbom.LicenseSourceError) as raised:
         generate_sbom.add_licenses(
@@ -703,30 +748,37 @@ def test_a_lock_of_another_kind_takes_every_license_from_an_override():
             # Even installed everywhere with metadata, a Swift package's license is not read
             installed_everywhere=frozenset({'swift-argument'}),
             installed={'swift-argument': ('1.0', {'expression': 'MIT'})},
-            overrides={'tomldecoder': ('MIT', 'its license file')},
+            overrides=overrides_from(
+                swift={
+                    'github.com/dduan/tomldecoder': pinned_override(version='0.4.5'),
+                    'github.com/someone/stale': pinned_override(version='1.0'),
+                }
+            ),
         )
 
-    assert str(raised.value) == (
-        'No deterministic license source for:\n'
+    message = str(raised.value)
+    assert message.startswith('No deterministic license source for:\n')
+    assert (
         '  swift-argument 1.0: Package.resolved records no license and installs no metadata to '
-        'read one from, so its license must come from PACKAGE_LICENSE_OVERRIDES '
-        '(scripts/check_licenses.py)'
-    )
+        'read one from, so its license must come from an override (scripts/check_licenses.py, '
+        "its ecosystem's table)"
+    ) in message
+    assert '  github.com/someone/stale 2.0: its license override was read at 1.0' in message
     assert sbom['components'][0]['licenses'] == [{'expression': 'MIT'}]
 
 
 def test_every_package_of_our_package_resolved_has_an_override():
-    """src/quicklook/Package.resolved's pins (its identities, as syft names them) are covered."""
+    """Every pin of src/quicklook/Package.resolved (by location, as purls name it) is covered."""
     resolved = json.loads(
         (check_licenses.PROJECT_ROOT / 'src' / 'quicklook' / 'Package.resolved').read_text(
             encoding='utf-8'
         )
     )
 
-    identities = {pin['identity'] for pin in resolved['pins']}
+    locations = {swift_package_key(pin['location']) for pin in resolved['pins']}
 
-    assert identities
-    assert identities <= set(check_licenses.PACKAGE_LICENSE_OVERRIDES)
+    assert locations
+    assert locations <= set(check_licenses.SWIFT_PACKAGE_LICENSE_OVERRIDES)
 
 
 @pytest.mark.parametrize(
@@ -806,7 +858,9 @@ def test_main_scans_a_package_resolved_with_the_swift_cataloger(
     output = tmp_path / 'sbom.json'
     document = {
         'metadata': {'component': {'type': 'file', 'name': str(lock)}},
-        'components': [library('tomldecoder', '0.4.5', purl='pkg:swift/tomldecoder@0.4.5')],
+        'components': [
+            library('tomldecoder', '0.4.5', purl='pkg:swift/github.com/dduan/tomldecoder@0.4.5')
+        ],
     }
     run = syft_stand_in(mocker=mocker, returncode=0, stdout=json.dumps(document))
 

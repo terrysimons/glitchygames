@@ -3823,7 +3823,6 @@ _GRYPE_CONFIG_PATH = '.grype.yaml'
 # The lock the committed SBOM is written from; every other lock file git tracks
 # (scripts/lock_files.py lists them) gets an SBOM in the session, for the license check alone
 _ROOT_LOCK_PATH = 'uv.lock'
-_UV_LOCK_FILE_NAME = 'uv.lock'
 _SUPPLY_CHAIN_TOOLS = ('syft', 'grype')
 
 
@@ -3910,14 +3909,24 @@ def _check_every_other_lock_file(session: nox.Session) -> None:
     its own (``uv sync --frozen``: exactly what it pins, every extra and group, on the session's
     Python), from which its packages' metadata licenses are read, as the root lock's are from
     this session's virtualenv. scripts/check_licenses.py then checks it, skipping the lock's
-    own projects.
+    own projects and failing unless the SBOM holds exactly the packages the lock pins.
+
+    Which locks are uv locks is scripts/lock_files.py's to say (each entry's ``uv_project``),
+    never this file's: the noxfile runs in nox's own environment, which need not have
+    ``packaging`` or the engine that scripts/lock_files.py imports, so it reads the listing's
+    JSON instead of importing it.
+
+    The two syncs need the network, or a uv cache that already holds their wheels: the pre-push
+    hook's run too (CircleCI keys its uv cache on every tracked uv.lock).
 
     Args:
         session: The security-scan session.
 
     """
     listing = session.run('python', '-m', 'scripts.lock_files', silent=True)
-    lock_files = [line.strip() for line in str(listing or '').splitlines() if line.strip()]
+    entries: list[dict[str, str | None]] = json.loads(str(listing or '[]'))
+    uv_projects = {str(entry['lock']): entry['uv_project'] for entry in entries}
+    lock_files = list(uv_projects)
     if _ROOT_LOCK_PATH not in lock_files:
         session.error(
             f'scripts.lock_files did not list {_ROOT_LOCK_PATH}: the license check would miss '
@@ -3929,11 +3938,12 @@ def _check_every_other_lock_file(session: nox.Session) -> None:
         folder = Path(session.virtualenv.location) / 'lock-files' / lock_file
         sbom = str(folder / 'sbom.cyclonedx.json')
         environment_arguments: list[str] = []
-        if Path(lock_file).name == _UV_LOCK_FILE_NAME:
+        uv_project = uv_projects[lock_file]
+        if uv_project is not None:
             environment = str(folder / 'environment')
             session.run(
                 *('uv', 'sync', '--frozen', '--all-packages', '--all-extras', '--all-groups'),
-                *('--project', str(Path(lock_file).parent), '--python', *PINNED_PYTHONS),
+                *('--project', uv_project, '--python', *PINNED_PYTHONS),
                 # The same isolation as the AI service's sessions, into a virtualenv of its own
                 env={**_AI_SERVICE_ENVIRONMENT, 'UV_PROJECT_ENVIRONMENT': environment},
                 external=True,

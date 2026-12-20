@@ -2288,7 +2288,11 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
   every lock file git tracks (`scripts/lock_files.py`; infra/, services/ai-service/ and
   src/quicklook/'s locks were never checked before). Left, the owner's call: grype scans only the
   root SBOM; the other locks' SBOMs (written in the session, not committed) could be scanned too
-  (on 2026-12-19 grype found nothing in any of them).
+  (on 2026-12-19 grype found nothing in any of them). Also left: lock files inside the git
+  submodule third_party/pygame-ce are not seen, since `git ls-files` does not descend into a
+  submodule and the submodule is its own project (not checked out in every checkout, so
+  `--recurse-submodules` would cover it only in some). Check its locks, if it has any, when the
+  submodule's own dependencies are bundled.
 - **Stamp each game's build with its own revision** (found 2026-10-26, Part 3 Stage D, Task D3
   review).
   - Since D3, every recorded run names its game's source revision

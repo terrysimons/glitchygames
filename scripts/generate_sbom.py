@@ -17,7 +17,8 @@ The lock records no licenses, and syft's own license lookup for Python packages 
 (``python.search-remote-licenses``: the network, never offline), so each component's license is
 added here, from one of two deterministic sources:
 
-1. ``scripts/check_licenses.py``'s ``PACKAGE_LICENSE_OVERRIDES``, the reviewed table, which wins.
+1. ``scripts/check_licenses.py``'s overrides (``license_override``: PyPI's by name, SwiftPM's
+   pinned to a version), the reviewed tables, which win.
 2. Otherwise the installed distribution's metadata in the environment running this script (the
    nox session's virtualenv, or the development one): its ``License-Expression``, else a
    one-line ``License`` field. Its version must equal the lock's, or the run fails naming it.
@@ -77,11 +78,11 @@ from packaging.markers import Marker
 from packaging.utils import canonicalize_name
 from packaging.version import Version
 
-from scripts.check_licenses import PACKAGE_LICENSE_OVERRIDES
+from scripts.check_licenses import StaleLicenseOverrideError, license_override
 from scripts.lock_files import SYFT_CATALOGERS, LockKind, lock_kind
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SBOM_PATH = PROJECT_ROOT / 'docs' / 'sbom.cyclonedx.json'
@@ -514,13 +515,49 @@ def installed_distributions(
     return installed
 
 
+def _metadata_license_entry(
+    *,
+    component: dict[str, Any],
+    installed_everywhere: frozenset[str],
+    installed: Mapping[str, tuple[str, dict[str, Any] | None]],
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Return a uv-locked component's license from installed metadata, or why it has no source.
+
+    Returns:
+        The license entry (None when the metadata declares none) and None, or None and the
+        problem: installed only somewhere, not installed here, or at another version.
+
+    """
+    raw_name = str(component.get('name', ''))
+    name = canonicalize_name(raw_name)
+    version = str(component.get('version', ''))
+    if name not in installed_everywhere:
+        return None, (
+            f'{raw_name} {version}: uv.lock installs it on some platforms or Python versions '
+            'only, so its license must come from PACKAGE_LICENSE_OVERRIDES '
+            "(scripts/check_licenses.py), not from one platform's metadata"
+        )
+    if name not in installed:
+        return None, (
+            f'{raw_name} {version}: not installed in this environment (uv sync --all-extras '
+            '--all-groups --all-packages), so its license cannot be read'
+        )
+    installed_version, license_entry = installed[name]
+    if Version(installed_version) != Version(version):
+        return None, (
+            f'{raw_name}: uv.lock pins {version} but {installed_version} is installed '
+            '(sync the environment with the lock)'
+        )
+    return license_entry, None
+
+
 def add_licenses(
     *,
     sbom: dict[str, Any],
     kind: LockKind,
     installed_everywhere: frozenset[str],
     installed: Mapping[str, tuple[str, dict[str, Any] | None]],
-    overrides: Mapping[str, tuple[str, str]],
+    overrides: Callable[[dict[str, Any]], tuple[str, str] | None],
 ) -> dict[str, Any]:
     """Give each library component its license from the override table or installed metadata.
 
@@ -535,7 +572,8 @@ def add_licenses(
         kind: The scanned lock's kind.
         installed_everywhere: ``packages_installed_everywhere``'s answer.
         installed: ``installed_distributions``' answer.
-        overrides: ``PACKAGE_LICENSE_OVERRIDES``.
+        overrides: Finds a component's override (``check_licenses.license_override``); it may
+            raise ``StaleLicenseOverrideError`` for one read at another version.
 
     Returns:
         The same document.
@@ -543,7 +581,8 @@ def add_licenses(
     Raises:
         LicenseSourceError: Naming every component whose license has no deterministic source:
             installed only somewhere without an override, not installed here, installed at
-            another version than the lock's, or locked by another kind of lock without one.
+            another version than the lock's, locked by another kind of lock without one, or
+            with an override read at another version.
 
     """
     problems: list[str] = []
@@ -551,41 +590,27 @@ def add_licenses(
         if component.get('type') != 'library':
             continue
         component.pop('licenses', None)
-        raw_name = str(component.get('name', ''))
-        name = canonicalize_name(raw_name)
-        version = str(component.get('version', ''))
-        override = overrides.get(raw_name) or overrides.get(name)
+        try:
+            override = overrides(component)
+        except StaleLicenseOverrideError as error:
+            problems.append(str(error))
+            continue
         if override is not None:
             component['licenses'] = [{'expression': override[0]}]
             continue
         if kind is not LockKind.UV:
             problems.append(
-                f'{raw_name} {version}: {kind.value} records no license and installs no metadata '
-                'to read one from, so its license must come from PACKAGE_LICENSE_OVERRIDES '
-                '(scripts/check_licenses.py)'
+                f'{component.get("name", "")} {component.get("version", "")}: {kind.value} records '
+                'no license and installs no metadata to read one from, so its license must come '
+                "from an override (scripts/check_licenses.py, its ecosystem's table)"
             )
             continue
-        if name not in installed_everywhere:
-            problems.append(
-                f'{raw_name} {version}: uv.lock installs it on some platforms or Python versions '
-                'only, so its license must come from PACKAGE_LICENSE_OVERRIDES '
-                "(scripts/check_licenses.py), not from one platform's metadata"
-            )
-            continue
-        if name not in installed:
-            problems.append(
-                f'{raw_name} {version}: not installed in this environment (uv sync --all-extras '
-                '--all-groups --all-packages), so its license cannot be read'
-            )
-            continue
-        installed_version, license_entry = installed[name]
-        if Version(installed_version) != Version(version):
-            problems.append(
-                f'{raw_name}: uv.lock pins {version} but {installed_version} is installed '
-                '(sync the environment with the lock)'
-            )
-            continue
-        if license_entry is not None:
+        license_entry, problem = _metadata_license_entry(
+            component=component, installed_everywhere=installed_everywhere, installed=installed
+        )
+        if problem is not None:
+            problems.append(problem)
+        elif license_entry is not None:
             component['licenses'] = [license_entry]
     if problems:
         message = 'No deterministic license source for:\n' + '\n'.join(
@@ -714,7 +739,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
             kind=kind,
             installed_everywhere=installed_everywhere,
             installed=installed,
-            overrides=PACKAGE_LICENSE_OVERRIDES,
+            overrides=license_override,
         )
     except (SyftError, LicenseSourceError) as error:
         sys.stderr.write(f'{error}\n')
