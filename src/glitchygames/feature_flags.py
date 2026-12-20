@@ -56,7 +56,8 @@ plans/2026-12-19-feature-flags.md (kinds and effects). Rules:
    (``declare_catalog`` checks both tables together): a recording that holds the other value is
    refused with the flag named (``retired_gameplay_flag_refusal``), never replayed into a
    divergence. A recording that holds an option this build does not have (a gameplay flag
-   declared by a newer build among them) replays with one WARNING naming them.
+   declared by a newer build among them) replays with one WARNING naming them; an option the
+   game's parser has but that stores no value (``--help``, a game's ``--version``) is known.
 5. What a context was asked is only what was typed: a flag left at its default was not asked.
 
    - **Before any engine is made in it**, and with options that do not hold the flag (an older

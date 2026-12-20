@@ -334,7 +334,10 @@ starts nothing, with one WARNING (`No demo: the recording cannot be replayed: ..
 that cannot be replayed: a title screen's demo never ends the game. An instant replay keeps the
 run's own values, as its journal is the same run. A recording holding options this build does not have, such as a gameplay flag a
 newer build declares, replays with one WARNING naming them (`The recording holds options this
-game does not have (...)`), as nothing replays them. No gameplay flag is declared yet.
+game does not have (...)`), as nothing replays them. An option the game's parser has that stores
+no value (`--help`, a game's `--version`) is not named: Paddle Slap's and Brave Adventurer's
+goldens and Paddle Slap's demo hold `version`, recorded when `--version` still stored one. No
+gameplay flag is declared yet.
 
 It refuses, logging the reason and exiting with one of the [exit codes](#exit-codes), when:
 

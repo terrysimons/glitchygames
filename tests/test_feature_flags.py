@@ -1612,6 +1612,84 @@ def test_an_option_from_another_build_is_warned_of_once(plain_recording, quick_g
     assert options['newer_rule'] is True
 
 
+class VersionedQuickGame(FlaggedGame):
+    """A game that quits on its first frame, with a ``-v/--version`` as our games have."""
+
+    NAME = 'Versioned Quick Game'
+
+    @classmethod
+    def args(cls, parser):
+        """Print the version and exit, storing no value (argparse's version action)."""
+        parser.add_argument('-v', '--version', action='version', version=f'{cls.NAME} 1.0')
+
+    def dt_tick(self, dt):
+        """Quit on the first frame."""
+        super().dt_tick(dt)
+        self.scene_manager.quit()
+
+
+@pytest.fixture
+def versioned_quick_game():
+    """The versioned quick game.
+
+    Returns:
+        Its scene class.
+
+    """
+    return VersionedQuickGame
+
+
+@pytest.fixture
+def versioned_recording(engine_run_environment, tmp_path, versioned_quick_game):
+    """A real recording of the versioned quick game, as an older build wrote it.
+
+    That build's ``--version`` stored a value nothing read (BUGS.md #178, item 25, fixed by making
+    it argparse's version action), so its options hold ``'version': False``; argparse's ``--help``
+    is held too, as one more option that stores no value.
+
+    Returns:
+        Its path.
+
+    """
+    del engine_run_environment
+    recording = tmp_path / 'versioned.jsonl.gz'
+    with command_line([*ENGINE_ARGUMENTS, '--record-trace', str(recording)]):
+        GoldenTraceEngine(game=versioned_quick_game).start()
+    return recording_holding(recording, {'version': False, 'help': False}, name='older-build')
+
+
+@pytest.mark.draws_frames
+def test_a_recorded_option_this_game_has_but_stores_no_value_is_not_warned_of(
+    versioned_recording, versioned_quick_game
+):
+    """``--version`` and ``--help`` are this game's options: they store nothing, so replay nothing.
+
+    Paddle Slap's and Brave Adventurer's goldens and Paddle Slap's demo hold ``'version': False``
+    (recorded before ``--version`` became argparse's version action), and the run's parsed options
+    never hold it: the option is known by the game's parser, not by a parsed value.
+    """
+    with EngineContext(name='replay').active():
+        start_a_replay(
+            recording=versioned_recording,
+            game=versioned_quick_game,
+            arguments=(),
+            flag_catalog=RULE_AND_LOOK,
+        )
+
+
+@pytest.mark.draws_frames
+@pytest.mark.expected_log('WARNING', 'game.replay', 'options this game does not have (newer_rule)')
+def test_only_an_option_the_game_does_not_have_is_warned_of(
+    versioned_recording, versioned_quick_game
+):
+    """Beside options that store no value, an unknown gameplay option is still named, alone."""
+    recording = recording_holding(versioned_recording, {'newer_rule': True}, name='newer')
+    with EngineContext(name='replay').active():
+        start_a_replay(
+            recording=recording, game=versioned_quick_game, arguments=(), flag_catalog=RULE_AND_LOOK
+        )
+
+
 @pytest.mark.draws_frames
 def test_a_recording_of_this_build_warns_of_no_option(plain_recording, quick_game):
     """Every option a recording of this game holds is one it has, or the run's own."""
