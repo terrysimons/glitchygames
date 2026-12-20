@@ -17,9 +17,10 @@
   - A recording keeps both QUITs as the game's own posts.
 - **Status**: Fixed (pause-screen handler-calls round, fix round 2, 2026-12-19).
 - **Fix**: each screen quits on Esc's press and takes its release as its own. Their
-  `on_key_up_event` has an Esc branch calling the new `Scene.consume_key_release(key=...)`, which
-  forgets the press `record_key_press` noted and never runs the base scene's quit. Drawing Fire's
-  override, which did the same by hand (`self._keys_pressed_in_scene.discard(...)`), now calls it
+  `on_key_up_event` has an Esc branch calling the new `Scene.consume_key_release(key=...)` instead
+  of the base handler: `consume_key_release` forgets the press `record_key_press` noted, and the
+  base scene's quit never runs for that release. Drawing Fire's override, which did the same by hand
+  (`self._keys_pressed_in_scene.discard(...)`), and the base `Scene.on_key_up_event` now call it
   too: one mechanism, not a copy.
 - **Priority**: Low. The quit happens either way.
 - **Reproduction** (now passing regression tests): `test_one_escape_press_and_release_asks_to_quit_once`
@@ -45,8 +46,9 @@
     pause screen quits once; Drawing Fire, Brave Adventurer's title, the Zombies intro and attract
     ask for none; PaddleSlap's game-over subclass asks once on the press; the rest once on the
     release). `tests/test_every_escape_handling_scene_is_checked.py` fails a member scene with a key
-    handler that no Esc-counting test file names. It cannot see whether the file's count is of that
-    scene.
+    handler that no Esc-counting test names: the test function that calls `quits_asked_for_by` must
+    name the scene or a subclass, in its body or decorators. It cannot see whether a test that names
+    two scenes counts both; its docstring lists its other blind spots.
   - Before the fix, only the two built-in screens (and PaddleSlap's subclass of the game-over
     screen) asked twice.
   - Q is not affected: neither screen acts on Q's press.

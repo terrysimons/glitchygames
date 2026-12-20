@@ -565,6 +565,9 @@ def test_one_escape_asks_for_no_quit(running_attract, mocker):
     game, _attract = running_attract
     releases = mocker.spy(TitleScene, 'on_key_up_event')
 
+    if not isinstance(game.manager.active_scene, AttractScene):
+        pytest.fail(f'The attract demo is not up: {game.manager.active_scene}')
+
     assert game.quits_asked_for_by(pygame.K_ESCAPE) == (0, 0)
     # The release arrived, on the title the press brought up
     assert releases.call_count == 1

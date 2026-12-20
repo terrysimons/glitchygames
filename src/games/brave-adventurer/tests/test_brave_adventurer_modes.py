@@ -1084,6 +1084,9 @@ def test_one_escape_asks_for_no_quit(mocker):
     with _running_title_screen(input_mode=InputMode.JOYSTICK) as (game, scene):
         releases = mocker.spy(scene, 'on_key_up_event')
 
+        if not isinstance(game.manager.active_scene, TitleScene):
+            pytest.fail(f'The title screen is not up: {game.manager.active_scene}')
+
         assert game.quits_asked_for_by(pygame.K_ESCAPE) == (0, 0)
         # The release arrived
         assert releases.call_count == 1

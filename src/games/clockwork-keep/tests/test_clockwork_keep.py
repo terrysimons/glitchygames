@@ -2140,6 +2140,9 @@ def test_one_escape_pauses_and_the_next_asks_to_quit_once(mocker):
     with _running_floor() as (game, _scene):
         releases = mocker.spy(PauseScene, 'on_key_up_event')
 
+        if not isinstance(game.manager.active_scene, ClockworkKeepScene):
+            pytest.fail(f'The floor is not up: {game.manager.active_scene}')
+
         assert game.quits_asked_for_by(pygame.K_ESCAPE) == (0, 0)
         # The release arrived, on the pause screen the press brought up
         assert releases.call_count == 1

@@ -6,14 +6,25 @@ twice: they quit on Esc's press, and the base scene's quit on its release asked 
 half of the check is tests/scenes/builtin_scenes/test_pause_screen.py
 (``TestOneEscapeAsksToQuitAtMostOnce``, every built-in scene). This is the members' half: a scene
 that overrides ``on_key_down_event`` or ``on_key_up_event`` can change what Esc does, so each
-such scene class of a game, demo or app must be named in one of its member's test files that
-counts Esc's quits with ``RunningGame.quits_asked_for_by`` (a subclass named there counts for its
-base). A root test may not import a member (tests/test_suite_collection.py), so the scan reads the
-source.
+such scene class of a game, demo or app must be named by one of its member's test functions that
+counts Esc's quits with ``RunningGame.quits_asked_for_by``: in the test's body or its decorators
+(a ``parametrize`` list), and a subclass named there counts for its base. A test that runs its
+scene through a helper names it in a precondition (that it is up before the press). A root test
+may not import a member (tests/test_suite_collection.py), so the scan reads the source.
 
-What it cannot see: that the file's count is of that scene (a file that names two scenes and counts
-one passes for both), and a scene whose key handlers come from a mixin outside the member. A class
-is a scene when one of its bases, or a base of theirs within the member, is named ``...Scene``.
+What it cannot see:
+
+- That the test's count is of the scene it names: a test that names two scenes and counts one
+  passes for both.
+- A scene whose key handlers come from a mixin, inside the member or outside it: a mixin not named
+  ``...Scene`` is no scene, and the scene itself defines no handler. None does today.
+- Two classes of one member with the same name: classes are keyed by their bare name, so one hides
+  the other. None has today.
+- A scene that reads Esc from the frame's polled input (``dt_tick``) rather than a key handler.
+  Today every Esc binding (``KSCAN_ESCAPE``) is in a scene with a key handler, so it is covered.
+
+A class is a scene when one of its bases, or a base of theirs within the member, is named
+``...Scene``. Only functions named ``test...`` count: a helper's count stands for no scene.
 """
 
 from __future__ import annotations
@@ -85,8 +96,31 @@ def _is_scene(*, name: str, classes: dict[str, tuple[set[str], bool, str]]) -> b
     return False
 
 
-def _names_in_counting_test_files(*, member: WorkspaceMember) -> set[str]:
-    """Every name the member's test files that call ``quits_asked_for_by`` use.
+def _calls_the_count(function: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    """Report whether a function calls ``quits_asked_for_by`` (as a method or a name)."""
+    return any(
+        isinstance(node, ast.Call)
+        and (
+            (isinstance(node.func, ast.Attribute) and node.func.attr == COUNTING_CALL)
+            or (isinstance(node.func, ast.Name) and node.func.id == COUNTING_CALL)
+        )
+        for node in ast.walk(function)
+    )
+
+
+def _names_used_by(function: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
+    """Every name a function's body and decorators use (an attribute by its last part)."""
+    nodes = [*function.body, *function.decorator_list]
+    return {
+        node.id if isinstance(node, ast.Name) else node.attr
+        for statement in nodes
+        for node in ast.walk(statement)
+        if isinstance(node, ast.Name | ast.Attribute)
+    }
+
+
+def _names_in_counting_tests(*, member: WorkspaceMember) -> set[str]:
+    """Every name the member's test functions that call ``quits_asked_for_by`` use.
 
     Returns:
         The names: plain names and attributes' last parts (``dt_demo.Game`` gives ``Game``).
@@ -96,18 +130,18 @@ def _names_in_counting_test_files(*, member: WorkspaceMember) -> set[str]:
     tests_directory = member.directory / 'tests'
     for test_file in sorted(tests_directory.rglob('*.py')) if tests_directory.is_dir() else []:
         tree = ast.parse(test_file.read_text(encoding='utf-8'))
-        file_names = {
-            node.id if isinstance(node, ast.Name) else node.attr
-            for node in ast.walk(tree)
-            if isinstance(node, ast.Name | ast.Attribute)
-        }
-        if COUNTING_CALL in file_names:
-            names |= file_names
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)
+                and node.name.startswith('test')
+                and _calls_the_count(node)
+            ):
+                names |= _names_used_by(node)
     return names
 
 
 def unchecked_escape_handling_scenes(*, project_root: Path) -> list[str]:
-    """List every member scene class with a key handler that no Esc-counting test file names.
+    """List every member scene class with a key handler that no Esc-counting test names.
 
     Args:
         project_root: The repository.
@@ -119,7 +153,7 @@ def unchecked_escape_handling_scenes(*, project_root: Path) -> list[str]:
     findings: list[str] = []
     for member in workspace_members(project_root=project_root):
         classes = _member_classes(member=member)
-        named = _names_in_counting_test_files(member=member)
+        named = _names_in_counting_tests(member=member)
         for name, (_bases, defines_key_handler, where) in classes.items():
             if not defines_key_handler or not _is_scene(name=name, classes=classes):
                 continue
@@ -197,7 +231,7 @@ def _write_member_test(*, project_root: Path, source: str) -> None:
 
 
 def test_a_key_handling_scene_with_no_counting_test_is_found(tmp_path):
-    """A scene with its own key handler, and no test file counting Esc that names it."""
+    """A scene with its own key handler, and no test counting Esc that names it."""
     module_key = write_project_with_member_module(project_root=tmp_path, source=SCENE_WITH_KEYS)
     _write_member_test(
         project_root=tmp_path,
@@ -214,8 +248,8 @@ def test_a_key_handling_scene_with_no_counting_test_is_found(tmp_path):
 
 
 @pytest.mark.parametrize('named', ['SpaceScene', 'SpaceLevel'])
-def test_a_counting_test_file_naming_the_scene_or_a_subclass_covers_it(tmp_path, named):
-    """Named in a file that calls ``quits_asked_for_by``: the scene, or a subclass running it."""
+def test_a_counting_test_naming_the_scene_or_a_subclass_covers_it(tmp_path, named):
+    """Named in a test that calls ``quits_asked_for_by``: the scene, or a subclass running it."""
     write_project_with_member_module(project_root=tmp_path, source=SCENE_WITH_KEYS)
     _write_member_test(
         project_root=tmp_path,
@@ -226,3 +260,47 @@ def test_a_counting_test_file_naming_the_scene_or_a_subclass_covers_it(tmp_path,
     )
 
     assert unchecked_escape_handling_scenes(project_root=tmp_path) == []
+
+
+def test_a_test_naming_the_scene_decorators_included_covers_it(tmp_path):
+    """A ``parametrize`` list is the test's own: a scene named there counts."""
+    write_project_with_member_module(project_root=tmp_path, source=SCENE_WITH_KEYS)
+    _write_member_test(
+        project_root=tmp_path,
+        source=(
+            'import pytest\n\nfrom space_game.game import SpaceScene\n\n\n'
+            "@pytest.mark.parametrize('scene_class', [SpaceScene])\n"
+            'def test_it(game, scene_class):\n'
+            '    game.run(scene_class)\n'
+            '    game.quits_asked_for_by(27)\n'
+        ),
+    )
+
+    assert unchecked_escape_handling_scenes(project_root=tmp_path) == []
+
+
+@pytest.mark.parametrize(
+    'source',
+    [
+        pytest.param(
+            'from space_game.game import SpaceScene\n\n\n'
+            'def test_another_scene(game):\n    game.run(SpaceScene)\n\n\n'
+            'def test_the_count(game):\n    game.quits_asked_for_by(27)\n',
+            id='named-by-another-test-of-the-file',
+        ),
+        pytest.param(
+            'from space_game.game import SpaceScene\n\n\n'
+            'def count_one_escape(game):\n    game.run(SpaceScene)\n'
+            '    game.quits_asked_for_by(27)\n',
+            id='counted-by-a-helper-not-a-test',
+        ),
+    ],
+)
+def test_a_count_that_is_not_the_scenes_own_test_covers_nothing(tmp_path, source):
+    """The count and the scene's name must be in one test function, not just one file."""
+    write_project_with_member_module(project_root=tmp_path, source=SCENE_WITH_KEYS)
+    _write_member_test(project_root=tmp_path, source=source)
+
+    findings = unchecked_escape_handling_scenes(project_root=tmp_path)
+
+    assert [finding.rsplit(': ', maxsplit=1)[-1] for finding in findings] == ['SpaceScene']
