@@ -11,6 +11,15 @@ parameters:
     type: enum
     enum: [all, markdown]
     default: all
+  # Whether a branch's pipeline runs the browser games' load check (job browser-load-check),
+  # chosen by the same script: run when the change touches what a browser bundle or the check is
+  # built from (scripts/ci_change_scope.py BROWSER_PATH_PATTERNS), skip otherwise, on main
+  # (deploy-docs checks before it publishes) and for a Markdown-only change. The owner,
+  # 2026-12-19: run it in pull requests, so it is proven on CircleCI before it can block a deploy
+  browser-load-check:
+    type: enum
+    enum: [run, skip]
+    default: run
   # The one Python every job runs on and installs, and the Linux jobs' image (cimg/python): 3.15
   # (noxfile.TEST_PYTHONS, PINNED_PYTHONS; tests/test_ci_config.py checks what each job installs
   # and runs). Python 3.14 was removed from the tests and CI (the owner, 2026-11-19: "let's get rid
@@ -74,6 +83,21 @@ orbs:
   macos: circleci/macos@3.0.0
   jira: circleci/jira@2.2.0
   slack: circleci/slack@6.1.3
+
+executors:
+  # The browser games' load check's machine (deploy-docs, before it publishes, and
+  # browser-load-check, in pull requests): the -browsers variant of the Linux jobs' image (the
+  # owner's yes, 2026-12-19). CircleCI builds it on the -node variant (Node.js) and adds Google
+  # Chrome, Firefox, Java and a Selenium jar; it is published for amd64 only, so its resource
+  # class is an amd64 one (tests/test_ci_config.py). large (4 vCPUs, 8 GB): the strict docs
+  # build was killed for memory at medium's 4 GB; at 8 GB the whole deploy build (wheel, seven
+  # games, docs) peaked at 5793 MiB, page cache included (cimg/python:3.15.2, 2026-11-20). large
+  # is a Docker amd64 class (CircleCI job 8888, 2026-12-19: "Architecture: amd64"): never an
+  # arm.* class
+  linux-browsers:
+    docker:
+      - image: cimg/python:<< pipeline.parameters.PYTHON_VERSION >>-browsers
+    resource_class: large
 
 commands:
   # One cache per OS: uv's wheel cache and its managed Python, which every nox session's
@@ -714,6 +738,74 @@ commands:
           destination: coverage-html-<< parameters.session >>
           when: always
 
+  # The pygame-ce submodule the browser games' wheel is built from, and its commit in a file
+  # (the wheel cache's key)
+  checkout-pygame-ce-submodule:
+    steps:
+      - run:
+          name: "Check out the pygame-ce submodule (the browser games' wheel is built from it)"
+          command: |
+            set -euo pipefail
+            git submodule update --init third_party/pygame-ce
+            git -C third_party/pygame-ce rev-parse HEAD > .pygame-ce-commit
+
+  # The Pyodide toolchain (about 2 GB; pinned in the build script) and the wheel it built from
+  # the submodule's commit (scripts/build_browser_bundle.py reuses it when
+  # dist-pyodide/build-info.json names that commit). Each cache-owner has its own keys: main's
+  # deploy (main) publishes the wheel to players, so it restores only what a main pipeline
+  # saved, never what a branch's pipeline (branch) built. A save never overwrites a key, so the
+  # first branch to build a commit's wheel would otherwise supply main's, and whether a forked
+  # pull request's build may write the project's caches is a project setting this repository
+  # cannot see (CircleCI: "PRs from different fork repositories have separate caches", but
+  # sharing environment variables with forks shares caches too). Ruled 2026-12-19
+  restore-browser-build-caches:
+    parameters:
+      cache-owner:
+        type: enum
+        enum: [main, branch]
+    steps:
+      - restore_cache:
+          keys:
+            - << parameters.cache-owner >>-pyodide-toolchain-v1-{{ arch }}-{{ checksum "third_party/pygame-ce/buildconfig/glitchygames/build_pyodide_wheel.sh" }}
+      - restore_cache:
+          keys:
+            - << parameters.cache-owner >>-pygame-ce-pyodide-wheel-v1-{{ checksum ".pygame-ce-commit" }}
+
+  save-browser-build-caches:
+    parameters:
+      cache-owner:
+        type: enum
+        enum: [main, branch]
+    steps:
+      - save_cache:
+          key: << parameters.cache-owner >>-pyodide-toolchain-v1-{{ arch }}-{{ checksum "third_party/pygame-ce/buildconfig/glitchygames/build_pyodide_wheel.sh" }}
+          paths:
+            - ~/.cache/glitchygames-pyodide-build
+      - save_cache:
+          key: << parameters.cache-owner >>-pygame-ce-pyodide-wheel-v1-{{ checksum ".pygame-ce-commit" }}
+          paths:
+            - third_party/pygame-ce/dist-pyodide
+
+  # Every browser game loads in headless Chrome and draws its first frame, with no page error
+  # (scripts/check_browser_games_load.py): deploy-docs' before anything is published, and
+  # browser-load-check's in pull requests, one definition. It builds the pygame-ce wheel when the
+  # cache missed (so a later build reuses it; UV_VENV_CLEAR as the deploy's step) and its own
+  # copy of the games site (build/browser-load-check, never the published one). --in-container
+  # runs Chrome without its sandbox (it needs user namespaces this container, run as a non-root
+  # user, lacks) and off /dev/shm (Docker's is 64 MB). A CDN it cannot reach fails it, naming
+  # the address
+  check-browser-games-load:
+    steps:
+      - run:
+          name: "Check every browser game loads (nox -s browser-load-check)"
+          no_output_timeout: 60m
+          environment:
+            UV_VENV_CLEAR: "1"
+          command: |
+            set -euo pipefail
+            export PATH="$HOME/.local/bin:$PATH"
+            nox -s browser-load-check -- --in-container
+
 # Define a job to be invoked later in a workflow.
 # See: https://circleci.com/docs/2.0/configuration-reference/#jobs
 jobs:
@@ -1055,18 +1147,10 @@ jobs:
   # replays (CI machines vary; their timings would be noise in the run ledger). It starts as soon
   # as the macOS job passes (the fastest), alongside the Linux and Windows jobs, but runs on
   # Linux: on a Mac it took one the pull requests' macOS jobs waited for (the owner, 2026-11-20:
-  # "cross-job contention for the mac"). Its image is the -browsers variant, for the browser
-  # games' load check before the deploy (the owner's yes, 2026-12-19): CircleCI builds it on the
-  # -node variant (Node.js) and adds Google Chrome, Firefox, Java and a Selenium jar; it is
-  # published for amd64 only, so it needs an amd64 resource class (tests/test_ci_config.py)
+  # "cross-job contention for the mac"). Its machine is linux-browsers (the executor's comment:
+  # the -browsers image, for the browser games' load check before the deploy)
   deploy-docs:
-    docker:
-      - image: cimg/python:<< pipeline.parameters.PYTHON_VERSION >>-browsers
-    # large (4 vCPUs, 8 GB): the strict docs build was killed for memory at medium's 4 GB; at 8 GB
-    # the whole deploy build (wheel, seven games, docs) peaked at 5793 MiB, page cache included
-    # (cimg/python:3.15.2, 2026-11-20). large is a Docker amd64 class (CircleCI job 8888,
-    # 2026-12-19: "Architecture: amd64"), as the -browsers image requires: never an arm.* class
-    resource_class: large
+    executor: linux-browsers
 
     environment:
       DISABLE_MKDOCS_2_WARNING: "true"
@@ -1109,45 +1193,20 @@ jobs:
               echo "main's docs are already published: nothing to deploy"
               circleci-agent step halt
             fi
-      - run:
-          name: "Check out the pygame-ce submodule (the browser games' wheel is built from it)"
-          command: |
-            set -euo pipefail
-            git submodule update --init third_party/pygame-ce
-            git -C third_party/pygame-ce rev-parse HEAD > .pygame-ce-commit
+      - checkout-pygame-ce-submodule
       - add_ssh_keys:
           fingerprints:
             - "<< pipeline.parameters.DOCS_DEPLOY_KEY_FINGERPRINT >>"
       - restore-uv-cache-posix
-      # The Pyodide toolchain (about 2 GB; pinned in the build script) and the wheel it built
-      # from the submodule's commit (scripts/build_browser_bundle.py reuses it when
-      # dist-pyodide/build-info.json names that commit)
-      - restore_cache:
-          keys:
-            - pyodide-toolchain-v1-{{ arch }}-{{ checksum "third_party/pygame-ce/buildconfig/glitchygames/build_pyodide_wheel.sh" }}
-      - restore_cache:
-          keys:
-            - pygame-ce-pyodide-wheel-v1-{{ checksum ".pygame-ce-commit" }}
+      - restore-browser-build-caches:
+          cache-owner: main
       # hidapi's source build (no Linux wheel for 3.15) and rsync (the wheel's build script)
       - install-linux-system-dependencies
       - install-deps-posix:
           pythons: << pipeline.parameters.PYTHON_VERSION >>
-      # Every browser game loads in headless Chrome and draws its first frame, with no page error
-      # (scripts/check_browser_games_load.py), before anything is published: a game that no
-      # longer starts fails here. It builds the pygame-ce wheel when the cache missed (so the
-      # deploy below reuses it; UV_VENV_CLEAR as there) and its own copy of the games site
-      # (build/browser-load-check, never the published one). --in-container runs Chrome without
-      # its sandbox (it needs user namespaces this container, run as a non-root user, lacks)
-      # and off /dev/shm (Docker's is 64 MB). A CDN it cannot reach fails it, naming the address
-      - run:
-          name: "Check every browser game loads (nox -s browser-load-check)"
-          no_output_timeout: 60m
-          environment:
-            UV_VENV_CLEAR: "1"
-          command: |
-            set -euo pipefail
-            export PATH="$HOME/.local/bin:$PATH"
-            nox -s browser-load-check -- --in-container
+      # Every browser game loads and draws its first frame before anything is published (the
+      # command's comment)
+      - check-browser-games-load
       - run:
           name: "Deploy the docs (nox -s docs-deploy -- --no-measure)"
           no_output_timeout: 60m
@@ -1181,14 +1240,31 @@ jobs:
           root: .
           paths:
             - build/browser/site
-      - save_cache:
-          key: pyodide-toolchain-v1-{{ arch }}-{{ checksum "third_party/pygame-ce/buildconfig/glitchygames/build_pyodide_wheel.sh" }}
-          paths:
-            - ~/.cache/glitchygames-pyodide-build
-      - save_cache:
-          key: pygame-ce-pyodide-wheel-v1-{{ checksum ".pygame-ce-commit" }}
-          paths:
-            - third_party/pygame-ce/dist-pyodide
+      - save-browser-build-caches:
+          cache-owner: main
+      - save-uv-cache-posix
+
+  # The browser games' load check in a branch's pipeline (the owner, 2026-12-19: "run the
+  # browser load check in pull-request CI too", so it is proven on CircleCI before it can block
+  # a deploy on main), when the change touches what a bundle or the check is built from
+  # (pipeline parameter browser-load-check). The same machine and check as deploy-docs': the
+  # linux-browsers executor and the check-browser-games-load command. Its caches are the
+  # branches' own (cache-owner branch): main's deploy never restores what it built
+  browser-load-check:
+    executor: linux-browsers
+    steps:
+      - checkout
+      - checkout-pygame-ce-submodule
+      - restore-uv-cache-posix
+      - restore-browser-build-caches:
+          cache-owner: branch
+      # hidapi's source build (no Linux wheel for 3.15) and rsync (the wheel's build script)
+      - install-linux-system-dependencies
+      - install-deps-posix:
+          pythons: << pipeline.parameters.PYTHON_VERSION >>
+      - check-browser-games-load
+      - save-browser-build-caches:
+          cache-owner: branch
       - save-uv-cache-posix
 
   # A docs-only change's checks, in place of the test jobs and checks-linux (test-scope markdown):
@@ -1414,6 +1490,11 @@ workflows:
           # race gh-pages (a deploy that waited finds main published and stops). The site's
           # deploy holds another lock and waits for this job, whose games it publishes
           serial-group: << pipeline.project.slug >>/deploy-docs
+      # A branch whose change touches what a browser bundle or the load check is built from
+      # (the setup configuration's browser-load-check; never main, whose deploy-docs checks): the
+      # check deploy-docs runs before it publishes, beside the tests, waiting for none
+      - browser-load-check:
+          filters: pipeline.parameters.browser-load-check == "run"
       - test-website-aws-infrastructure
       # After a merge to main, once the infra tests pass and the docs deploy has built the
       # browser games, which it publishes at play.glitchy.games/games/. The owner, 2026-12-19:

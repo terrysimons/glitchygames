@@ -305,8 +305,18 @@ The bundle built without serving must list `<package>.zip` in its `pyscript.toml
 check (`scripts/check_browser_games_load.py`) builds the game's bundle, loads it in headless
 Chrome as a player's first visit and fails unless it reaches its first frame with no page error;
 it needs Chrome and the network (the page loads PyScript and Pyodide from their CDNs).
-CircleCI's deploy-docs runs it over every game before publishing. Two things a new game must
-get right for it:
+CircleCI runs it over every game in two places, with one definition (the `linux-browsers`
+executor and the `check-browser-games-load` command in `.circleci/continue_config.yml`):
+deploy-docs, before it publishes from main, and `browser-load-check`, in a branch's pipeline
+whose change touches what a bundle or the check is built from
+(`scripts/ci_change_scope.py`'s `BROWSER_PATH_PATTERNS`: the engine, the games' and apps'
+members, `browser/`, the pygame-ce submodule, the lock and project settings, the bundle and
+check scripts, the noxfile and the CI configuration). The owner asked for the second on
+2026-12-19, so a game that stops loading fails its pull request rather than the deploy after
+the merge. Three things a new game must get right for it:
+
+- Its member lives under `src/games/` or `src/apps/`, or the branch check would not see it
+  change: `tests/test_ci_change_scope.py` fails until `BROWSER_PATH_PATTERNS` names its place.
 
 - A face the bundle does not hold is downloaded on a first visit, after the font loader's
   prompt: name that prompt in the game's `first_visit_loader_screens`
