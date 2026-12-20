@@ -618,7 +618,7 @@ def test_a_page_plans_the_first_source_it_can_read(
     requests = (font_request(entry=entry, tmp_path=tmp_path),)
 
     desktop = FontDownloadSession(requests=requests, root=tmp_path, client_factory=mocker.Mock())
-    monkeypatch.setattr(sys, 'platform', 'emscripten')
+    monkeypatch.setattr(sys, 'platform', BROWSER_PLATFORM)
     browser = FontDownloadSession(requests=requests, root=tmp_path, client_factory=mocker.Mock())
 
     assert desktop.progress.bytes_needed == 50 * len(FONT_CONTENT)

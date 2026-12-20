@@ -1,10 +1,27 @@
 """Feature flags: which features a run wants and can have.
 
-plans/2026-11-24-feature-flags-and-lucid-circuit-switch.md is the design. Rules:
+plans/2026-11-24-feature-flags-and-lucid-circuit-switch.md is the design, extended by
+plans/2026-12-19-feature-flags.md (kinds and effects). Rules:
 
 1. A flag is declared once, in ``FEATURE_FLAGS`` (``declare_flags`` refuses a wrong declaration
    as this module is imported). Each is an option of every game, ``--NAME`` / ``--no-NAME``,
-   generated from its declaration (``add_flag_arguments``).
+   generated from its declaration (``add_flag_arguments``). Every declaration says:
+
+   - its **kind**, how long it lives: ``release`` (a new path held back while it is finished:
+     ``created`` and ``expires`` are required, and the suite fails once the UTC date is past
+     ``expires``, tests/test_feature_flags.py) or ``kill-switch`` (a permanent switch to refuse
+     a feature that reaches outside the run: no ``created``, no ``expires``);
+   - its **effect**, what it changes: ``external`` (reaches outside the run, a process or the
+     network; what it brings in enters through a recorded door), ``presentation`` (pixels and
+     sound only, never a rect, a visibility, an id or a value the game reads) or ``gameplay``
+     (what the game does: available everywhere, its parent gameplay too, and
+     ``value_when_unrecorded`` required, the value a recording made before it replays with;
+     no other effect has one);
+   - ``removal``: what deleting it takes.
+
+   A flag is only one of those two kinds: test harness settings, replay determinism, license
+   rules, stored formats, player settings, tuning numbers, diagnostics and platform limits are
+   not flags (section 3 of the 2026-12-19 plan says what each uses instead).
 2. ``flag_state(name=...)`` answers for the current engine context, at each call: read it where
    it is used, never at import (tests/test_feature_flag_source_guard.py). A flag is off, with the
    reason, when it is unavailable here (whatever was asked), else when its parent is off
@@ -18,7 +35,9 @@ plans/2026-11-24-feature-flags-and-lucid-circuit-switch.md is the design. Rules:
    ``ai_link.create_link``'s to check.
 4. A flag is local to the run: each engine keeps what its own command line asked
    (``take_flag_options``, before it reads a recording), and ``REPLAY_LOCAL_OPTIONS`` holds every
-   flag's option, so a recording never sets one.
+   flag's option, so a recording never sets one. A ``gameplay`` flag will be the exception,
+   recorded and served back (Task 2 of the 2026-12-19 plan, not built yet: until it is,
+   tests/test_feature_flags.py fails if ``FEATURE_FLAGS`` declares one).
 5. What a context was asked is only what was typed: a flag left at its default was not asked.
 
    - **Before any engine is made in it**, and with options that do not hold the flag (an older
@@ -40,6 +59,11 @@ plans/2026-11-24-feature-flags-and-lucid-circuit-switch.md is the design. Rules:
 Every ``flags=`` parameter is for tests of declarations there are none of yet: production code
 never passes it.
 
+A flag is read through ``flag_state`` with a declared name, and every declared flag is read
+somewhere in the engine's or a member's source; none is read by the controls that must hold
+(the doors, the recorder, the random streams, the clocks, the replay): both are checked by
+tests/test_feature_flag_source_guard.py.
+
 This module imports nothing of the engine but the context, so any module may import it.
 """
 
@@ -47,13 +71,15 @@ from __future__ import annotations
 
 import argparse
 import re
-import sys
 from collections.abc import Callable, Mapping, MutableMapping
+from datetime import date
+from enum import StrEnum
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Self
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
+from glitchygames import browser_platform
 from glitchygames.engine_context import ContextSlot, current_context
 
 if TYPE_CHECKING:
@@ -72,6 +98,26 @@ OFF_PREFIX = 'no-'
 # Why a feature that never runs in a replay, or headless, is off there (one wording for every gate)
 REPLAY_OFF_REASON = 'never used in a replay'
 HEADLESS_OFF_REASON = 'never used with --headless'
+
+
+class FlagKind(StrEnum):
+    """How long a flag lives (rule 1)."""
+
+    # A new path held back while it is finished: it expires
+    RELEASE = 'release'
+    # A permanent switch to refuse a feature that reaches outside the run
+    KILL_SWITCH = 'kill-switch'
+
+
+class FlagEffect(StrEnum):
+    """What a flag changes, which decides how recordings and replays treat it (rule 1)."""
+
+    # Reaches outside the run: a process, the network
+    EXTERNAL = 'external'
+    # Pixels and sound only
+    PRESENTATION = 'presentation'
+    # What the game does
+    GAMEPLAY = 'gameplay'
 
 
 class FeatureFlagDeclarationError(ValueError):
@@ -105,7 +151,14 @@ class FeatureFlag(BaseModel):
         default: Whether it is on when nothing is asked.
         parent: The flag that must be on for this one to be, or None.
         availability: Asked at each read: None, or the reason it cannot be on here.
-        recorded: False: local to the run (rule 4). True is refused until a flag needs it.
+        kind: How long it lives (rule 1).
+        effect: What it changes (rule 1).
+        removal: What deleting it takes.
+        created: The day a release flag was declared; None for a kill switch.
+        expires: The last day (a UTC date) a release flag may stay declared; None for a kill
+            switch.
+        value_when_unrecorded: A gameplay flag's value for a recording that holds none (made
+            before the flag existed): the behavior before it. None for any other effect.
 
     """
 
@@ -114,9 +167,14 @@ class FeatureFlag(BaseModel):
     name: str
     summary: str
     default: bool
+    kind: FlagKind
+    effect: FlagEffect
+    removal: str
     parent: str | None = None
     availability: Availability = available_everywhere
-    recorded: bool = False
+    created: date | None = None
+    expires: date | None = None
+    value_when_unrecorded: bool | None = None
 
 
 class FlagState(BaseModel):
@@ -164,8 +222,9 @@ def declare_flags(*declarations: FeatureFlag) -> dict[str, FeatureFlag]:
 
     Raises:
         FeatureFlagDeclarationError: If a name is not kebab case, starts with ``no-`` or is
-            declared twice, a parent is undeclared, a flag is its own ancestor, or one is
-            declared recorded.
+            declared twice, a parent is undeclared, a flag is its own ancestor, a summary or a
+            removal is blank, a kind's dates are wrong (``_kind_refusal``), or a gameplay flag
+            is wrong (``_gameplay_refusal``, ``_refuse_a_gameplay_flag_under_another_effect``).
 
     """
     flags: dict[str, FeatureFlag] = {}
@@ -178,6 +237,8 @@ def declare_flags(*declarations: FeatureFlag) -> dict[str, FeatureFlag]:
         flags[flag.name] = flag
     for flag in flags.values():
         _refuse_wrong_ancestors(flag=flag, flags=flags)
+    for flag in flags.values():
+        _refuse_a_gameplay_flag_under_another_effect(flag=flag, flags=flags)
     return flags
 
 
@@ -195,12 +256,91 @@ def _declaration_refusal(*, flag: FeatureFlag) -> str | None:
             f'Feature flag {flag.name!r} starts with {OFF_PREFIX}, as the option that turns a '
             'flag off does'
         )
-    if flag.recorded:
+    if not flag.summary.strip():
+        return f"Feature flag {flag.name!r} has no summary for its option's help"
+    if not flag.removal.strip():
+        return f'Feature flag {flag.name!r} says nothing of what removing it takes'
+    return _kind_refusal(flag=flag) or _gameplay_refusal(flag=flag)
+
+
+def _kind_refusal(*, flag: FeatureFlag) -> str | None:
+    """Return what is wrong with a flag's dates for its kind, or None.
+
+    A release flag has both dates, and does not expire before it was made; a kill switch is
+    permanent, so it has neither.
+
+    Returns:
+        The message, or None.
+
+    """
+    dates = {'created': flag.created, 'expires': flag.expires}
+    if flag.kind is FlagKind.KILL_SWITCH:
+        given = [field for field, day in dates.items() if day is not None]
+        if given:
+            return (
+                f'Feature flag {flag.name!r} is a kill switch, which is permanent: it has no '
+                f'{" or ".join(given)}'
+            )
+        return None
+    missing = [field for field, day in dates.items() if day is None]
+    if missing:
         return (
-            f'Feature flag {flag.name!r} is declared recorded, which is not built: every flag is '
-            'local to the run'
+            f'Feature flag {flag.name!r} is a release flag without {" or ".join(missing)}: a '
+            'release flag says when it was made and when it must be gone'
+        )
+    if flag.expires is not None and flag.created is not None and flag.expires < flag.created:
+        return (
+            f'Feature flag {flag.name!r} expires ({flag.expires}) before it was created '
+            f'({flag.created})'
         )
     return None
+
+
+def _gameplay_refusal(*, flag: FeatureFlag) -> str | None:
+    """Return what is wrong with a flag's gameplay fields by itself, or None.
+
+    Returns:
+        The message, or None.
+
+    """
+    if flag.effect is not FlagEffect.GAMEPLAY:
+        if flag.value_when_unrecorded is not None:
+            return (
+                f'Feature flag {flag.name!r} has a value_when_unrecorded, which only a gameplay '
+                f'flag has: its effect is {flag.effect}'
+            )
+        return None
+    if flag.value_when_unrecorded is None:
+        return (
+            f'Feature flag {flag.name!r} changes gameplay without a value_when_unrecorded: the '
+            'value a recording made before it replays with'
+        )
+    if flag.availability is not available_everywhere:
+        return (
+            f'Feature flag {flag.name!r} changes gameplay, so it must be available everywhere: '
+            'a gameplay value that depends on the machine replays differently elsewhere'
+        )
+    return None
+
+
+def _refuse_a_gameplay_flag_under_another_effect(
+    *, flag: FeatureFlag, flags: FlagDeclarations
+) -> None:
+    """Refuse a gameplay flag whose parent is not gameplay: it would follow a run-local value.
+
+    Raises:
+        FeatureFlagDeclarationError: If it is so.
+
+    """
+    if flag.effect is not FlagEffect.GAMEPLAY or flag.parent is None:
+        return
+    parent = flags[flag.parent]
+    if parent.effect is not FlagEffect.GAMEPLAY:
+        message = (
+            f'Feature flag {flag.name!r} changes gameplay, but its parent {parent.name!r} is '
+            f'{parent.effect}: its value would follow one local to the run'
+        )
+        raise FeatureFlagDeclarationError(message)
 
 
 def _refuse_wrong_ancestors(*, flag: FeatureFlag, flags: FlagDeclarations) -> None:
@@ -262,7 +402,7 @@ def lucid_circuit_availability() -> str | None:
         None, or that a browser page cannot start processes.
 
     """
-    if sys.platform == 'emscripten':
+    if browser_platform.in_browser():
         return 'unavailable in the browser, which cannot start processes'
     return None
 
@@ -278,6 +418,13 @@ FEATURE_FLAGS: FlagDeclarations = MappingProxyType(
             ),
             default=True,
             availability=lucid_circuit_availability,
+            kind=FlagKind.KILL_SWITCH,
+            effect=FlagEffect.EXTERNAL,
+            removal=(
+                'Delete this declaration and its reads (ai_link.reason_lucid_circuit_is_off, '
+                "Bitmappy's AI manager through it); keep lucid_circuit in REPLAY_LOCAL_OPTIONS, "
+                'as the removed ai switch is kept, so recordings that hold it still replay'
+            ),
         ),
         FeatureFlag(
             name=FONT_DOWNLOADS,
@@ -289,6 +436,13 @@ FEATURE_FLAGS: FlagDeclarations = MappingProxyType(
             # plans/2026-12-06-font-library-3-fetcher-and-cache-tools.md, Task 17), through the
             # page's fetch and after its player says yes (fonts/loader.py)
             default=True,
+            kind=FlagKind.KILL_SWITCH,
+            effect=FlagEffect.EXTERNAL,
+            removal=(
+                'Delete this declaration and its read (fonts.downloads.'
+                'reason_font_downloads_are_off); keep font_downloads in REPLAY_LOCAL_OPTIONS, so '
+                'recordings that hold it still replay'
+            ),
         ),
     )
 )
@@ -427,11 +581,14 @@ def flag_state_lines(*, flags: FlagDeclarations = FEATURE_FLAGS) -> list[str]:
         flags: The declared flags.
 
     Returns:
-        ``NAME = on`` or ``NAME = off: REASON``, sorted by name.
+        ``NAME (KIND, EFFECT) = on`` or ``NAME (KIND, EFFECT) = off: REASON``, sorted by name.
 
     """
     lines: list[str] = []
     for name in sorted(flags):
+        flag = flags[name]
         state = flag_state(name=name, flags=flags)
-        lines.append(f'{name} = {"on" if state.on else f"off: {state.reason}"}')
+        lines.append(
+            f'{name} ({flag.kind}, {flag.effect}) = {"on" if state.on else f"off: {state.reason}"}'
+        )
     return lines

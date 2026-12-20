@@ -28,6 +28,7 @@ import pygame
 import pytest
 from pydantic import ValidationError
 
+from glitchygames.browser_platform import BROWSER_PLATFORM
 from glitchygames.checks import required
 from glitchygames.events import (
     HashableEvent,
@@ -647,7 +648,7 @@ class TestFileNameProblem:
 
     def test_the_browser_allows_a_colon(self):
         """Save is a download there, and the browser sanitizes the name."""
-        assert _file_name_problem('a:b.toml', platform='emscripten') is None
+        assert _file_name_problem('a:b.toml', platform=BROWSER_PLATFORM) is None
 
     def test_the_default_platform_is_this_machines(self):
         """Without platform=, the helper uses sys.platform."""

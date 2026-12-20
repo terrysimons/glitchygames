@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from glitchygames.browser_platform import BROWSER_PLATFORM
 from glitchygames.fonts.browser_hosts import (
     BROWSER_UNREADABLE_HOSTS,
     PlannedFileDownload,
@@ -143,7 +144,7 @@ def test_the_planned_download_is_the_first_source_this_platform_can_read(
     assert planned_file_download(request=request) == PlannedFileDownload(
         key=('asset', RELEASE_ZIP_URL, '2' * 64), byte_count=50_000, host='github.com'
     )
-    monkeypatch.setattr(sys, 'platform', 'emscripten')
+    monkeypatch.setattr(sys, 'platform', BROWSER_PLATFORM)
     assert planned_file_download(request=request) == PlannedFileDownload(
         key=('file', '1' * 64), byte_count=100, host='raw.githubusercontent.com'
     )
@@ -154,7 +155,7 @@ def test_a_page_plans_no_download_when_no_source_is_readable(monkeypatch: pytest
     request = request_with(sources=(RELEASE_ZIP, GITLAB))
 
     desktop = planned_file_download(request=request)
-    monkeypatch.setattr(sys, 'platform', 'emscripten')
+    monkeypatch.setattr(sys, 'platform', BROWSER_PLATFORM)
 
     assert desktop is not None
     assert desktop.host == 'github.com'

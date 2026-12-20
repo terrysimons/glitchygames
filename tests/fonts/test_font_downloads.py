@@ -1,5 +1,6 @@
 """Tests for glitchygames/fonts/downloads.py: the one gate every font download asks."""
 
+import sys
 import types
 from typing import TYPE_CHECKING, Any, cast
 
@@ -13,6 +14,8 @@ from glitchygames.feature_flags import (
     FONT_DOWNLOADS,
     HEADLESS_OFF_REASON,
     REPLAY_OFF_REASON,
+    FlagEffect,
+    FlagKind,
     flag_state,
     take_flag_options,
 )
@@ -63,17 +66,22 @@ def test_the_variable_is_named_as_decided():
 
 
 def test_the_flag_is_declared_on_by_default_and_local_to_the_run():
-    """``--font-downloads`` / ``--no-font-downloads``, as the owner decided."""
+    """``--font-downloads`` / ``--no-font-downloads``, as the owner decided.
+
+    Local to the run: its effect is external (a kill switch for a feature reaching the network),
+    and only a gameplay flag's value is ever taken from a recording.
+    """
     declared = FEATURE_FLAGS[FONT_DOWNLOADS]
 
-    assert (declared.default, declared.parent, declared.recorded) == (True, None, False)
+    assert (declared.default, declared.parent) == (True, None)
+    assert (declared.kind, declared.effect) == (FlagKind.KILL_SWITCH, FlagEffect.EXTERNAL)
 
 
 def test_the_flag_is_available_in_the_browser_and_follows_what_was_asked(
     monkeypatch, downloads_allowed
 ):
     """Task 17: the browser downloads its fonts too, so the flag is what the run asked there."""
-    monkeypatch.setattr('glitchygames.feature_flags.sys.platform', BROWSER)
+    monkeypatch.setattr(sys, 'platform', BROWSER)
 
     take_flag_options(options={'font_downloads': True})
     assert flag_state(name=FONT_DOWNLOADS).on
@@ -86,7 +94,7 @@ def test_the_browser_leaves_the_download_gate_open_in_a_running_engine(
     monkeypatch, downloads_allowed
 ):
     """The gate itself, not only the flag: a browser run may download (decision 11)."""
-    monkeypatch.setattr('glitchygames.feature_flags.sys.platform', BROWSER)
+    monkeypatch.setattr(sys, 'platform', BROWSER)
 
     assert reason_font_downloads_are_off() is None
 

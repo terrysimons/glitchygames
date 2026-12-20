@@ -31,6 +31,7 @@ from glitchygames.audio.engine import (
     existing_audio_engine,
 )
 from glitchygames.audio.voices import ChannelPartition
+from glitchygames.browser_platform import BROWSER_PLATFORM
 from glitchygames.engine_context import EngineContext
 from glitchygames.replay.silence import FrameSilencer
 from glitchygames.scenes import Scene, SceneManager
@@ -1012,7 +1013,7 @@ class TestDiskCacheMode:
         from glitchygames.audio.spec import AUDIO_RENDER_VERSION
 
         monkeypatch.setenv(SOUND_CACHE_ROOT_VARIABLE, str(tmp_path))
-        monkeypatch.setattr(engine_module.sys, 'platform', 'emscripten')
+        monkeypatch.setattr(engine_module.sys, 'platform', BROWSER_PLATFORM)
         engine = AudioEngine(partition=self.NO_CHANNELS, cache=CacheMode.DISK, game_name='page')
 
         engine.sound(Instrument(wave='square'), pitch='C5')

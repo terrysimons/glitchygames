@@ -46,11 +46,11 @@ from __future__ import annotations
 
 import bisect
 import dataclasses
-import sys
 from typing import TYPE_CHECKING, ClassVar, Self, override
 
 import pygame
 
+from glitchygames import browser_platform
 from glitchygames.debug.overlay import (
     NEXT_PANEL_KEY,
     OVERLAY_KEYS,
@@ -76,9 +76,6 @@ TENTHS_PER_SECOND = 10
 SPEED_STEP_FACTOR = 2.0
 BANNER_COLOR: tuple[int, int, int] = (255, 220, 0)
 
-# Restarting a watched replay (step back, Home, D) starts a new process
-# (glitchygames/replay/rebuild.py), which a browser page cannot
-RESTARTS_AVAILABLE: bool = sys.platform != 'emscripten'
 RESTARTS_UNAVAILABLE_MESSAGE = 'restarting needs a new process: not in a browser'
 
 # The controls' real-time cadence (ControlCadence)
@@ -100,6 +97,19 @@ BREAKPOINT_LABEL_FIELD = 'label'
 # The keys that act while a restarted replay rebuilds
 REBUILD_KEYS: frozenset[int] = OVERLAY_KEYS | {pygame.K_ESCAPE}
 REBUILD_BACKGROUND_COLOR: tuple[int, int, int] = (0, 0, 0)
+
+
+def restarts_available() -> bool:
+    """Say whether a watched replay can restart here (step back, Home, D).
+
+    A restart starts a new process (glitchygames/replay/rebuild.py), which a browser page
+    cannot. Read at each call, never at import (glitchygames/browser_platform.py).
+
+    Returns:
+        False in a browser page, else True.
+
+    """
+    return not browser_platform.in_browser()
 
 
 def format_replay_time(*, seconds: float) -> str:
@@ -462,7 +472,7 @@ class ReplayControls:
             key: One of ``RESTART_KEYS``.
 
         """
-        if not RESTARTS_AVAILABLE:
+        if not restarts_available():
             self.show_message(text=RESTARTS_UNAVAILABLE_MESSAGE)
             return
         if key == pygame.K_COMMA:
