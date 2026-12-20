@@ -214,6 +214,52 @@ class DeviceLayer(enum.StrEnum):
     CONTROLLER = 'controller'
 
 
+def dispatched_layer(*, input_mode: InputMode, mapped: bool) -> DeviceLayer | None:
+    """Return the layer a device's input events reach handlers from (rules 1 and 2).
+
+    The one statement of the dispatch rule: ``InputDevices.synchronize`` gives a device its
+    controller layer, or hides it, by this answer, and ``dispatches`` follows the layer it was
+    given. Which layers a mode dispatches from at all is ``dispatched_layers``, derived from this:
+    the engine makes a controller manager only when the controller layer is among them (none in
+    joystick mode, with SDL's controller events blocked), and an ``ActionMap`` binds the event
+    families of exactly those layers.
+
+    Args:
+        input_mode: The game's ``--input-mode``.
+        mapped: True for a device SDL maps as a game controller.
+
+    Returns:
+        The controller layer for a mapped pad (but in joystick mode), the joystick layer for
+        any other device the mode shows, and None for a device the mode hides (an unmapped one
+        in controller mode).
+
+    """
+    if input_mode is InputMode.JOYSTICK:
+        return DeviceLayer.JOYSTICK
+    if mapped:
+        return DeviceLayer.CONTROLLER
+    if input_mode is InputMode.CONTROLLER:
+        return None
+    return DeviceLayer.JOYSTICK
+
+
+def dispatched_layers(*, input_mode: InputMode) -> frozenset[DeviceLayer]:
+    """Return every layer some device's input events reach handlers from in an input mode.
+
+    Derived from ``dispatched_layer``, mapped pad and unmapped device alike, so the two never
+    disagree: a layer is here exactly when a device of one kind or the other dispatches from it.
+
+    Args:
+        input_mode: The game's ``--input-mode``.
+
+    Returns:
+        Auto both layers, controller mode the controller layer, joystick mode the joystick layer.
+
+    """
+    layers = (dispatched_layer(input_mode=input_mode, mapped=mapped) for mapped in (True, False))
+    return frozenset(layer for layer in layers if layer is not None)
+
+
 class InputLayer(Protocol):
     """What both layers offer: every position at once, from the frame's snapshot."""
 
@@ -647,7 +693,8 @@ class InputDevices:
             The devices added and removed.
 
         """
-        if self._input_mode is InputMode.JOYSTICK:
+        # A mapped pad is given its controller layer only where the rule dispatches it there
+        if dispatched_layer(input_mode=self._input_mode, mapped=True) is not DeviceLayer.CONTROLLER:
             controllers = {}
         removed = [
             self._devices.pop(instance_id)
@@ -669,7 +716,8 @@ class InputDevices:
                 # Added on the joystick layer before SDL mapped it: from now on it dispatches
                 # its controller events
                 known.attach_controller(controller=controller)
-        if self._input_mode is not InputMode.CONTROLLER:
+        # A joystick with no controller is added only where the rule shows an unmapped device
+        if dispatched_layer(input_mode=self._input_mode, mapped=False) is not None:
             for instance_id, joystick in joysticks.items():
                 if instance_id in self._devices or (
                     not controllers_complete

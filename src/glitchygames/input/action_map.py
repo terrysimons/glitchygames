@@ -47,7 +47,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import pygame
 
-from glitchygames.input.input_devices import InputMode
+from glitchygames.input.input_devices import DeviceLayer, InputMode, dispatched_layers
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -182,13 +182,15 @@ class ActionMap:
         """
         self._deadzone = deadzone
         self._input_mode = InputMode(input_mode)
-        # The event families a controller_button / controller_axis binding answers to
+        # The event families a controller_button / controller_axis binding answers to: those of
+        # every layer the engine dispatches from in this mode (input_devices.dispatched_layers)
+        layers = dispatched_layers(input_mode=self._input_mode)
         self._button_event_types: tuple[tuple[int, int], ...] = ()
         self._axis_event_types: frozenset[int] = frozenset()
-        if self._input_mode is not InputMode.JOYSTICK:
+        if DeviceLayer.CONTROLLER in layers:
             self._button_event_types += ((pygame.CONTROLLERBUTTONDOWN, pygame.CONTROLLERBUTTONUP),)
             self._axis_event_types |= {pygame.CONTROLLERAXISMOTION}
-        if self._input_mode is not InputMode.CONTROLLER:
+        if DeviceLayer.JOYSTICK in layers:
             self._button_event_types += ((pygame.JOYBUTTONDOWN, pygame.JOYBUTTONUP),)
             self._axis_event_types |= {pygame.JOYAXISMOTION}
 

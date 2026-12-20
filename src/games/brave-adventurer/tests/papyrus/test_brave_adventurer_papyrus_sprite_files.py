@@ -33,7 +33,7 @@ def sprite_file_id(sprite_file):
 
 
 @pytest.fixture
-def display():
+def display() -> None:
     """Give AnimatedSprite a real display for loading and saving."""
     pygame.init()
     if pygame.display.get_surface() is None:

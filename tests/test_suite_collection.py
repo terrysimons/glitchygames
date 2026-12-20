@@ -1544,10 +1544,14 @@ REPOSITORY_TEST_FILES: dict[str, str] = {
     'tests/test_engine_doors.py': SOURCE_GUARD_REASON,
     'tests/test_event_blocking_source_guard.py': SOURCE_GUARD_REASON,
     'tests/test_key_repeat_source_guard.py': SOURCE_GUARD_REASON,
+    'tests/test_every_escape_handling_scene_is_checked.py': (
+        "checks every member's key-handling scene has one Esc counted in its member's tests"
+    ),
     'tests/test_engine_wheel.py': (
         'checks the engine wheel holds no member (read from the workspace)'
     ),
     'tests/test_our_measured_recordings.py': "checks our games' recordings are all measured",
+    'tests/test_browser_literal_guard.py': SOURCE_GUARD_REASON,
     'tests/test_feature_flag_source_guard.py': SOURCE_GUARD_REASON,
     'tests/test_logger_level_source_guard.py': SOURCE_GUARD_REASON,
     'tests/test_process_state_guard.py': SOURCE_GUARD_REASON,

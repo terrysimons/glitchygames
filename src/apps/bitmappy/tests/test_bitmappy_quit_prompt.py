@@ -27,7 +27,9 @@ from src.apps.bitmappy.tests.running_editor_support import (
 )
 from src.apps.bitmappy.tests.training_library_support import use_training_library
 
+from bitmappy.editor import BitmapEditorScene
 from glitchygames.checks import required
+from glitchygames.input.input_devices import InputMode
 from glitchygames.ui.dialogs import (
     CONFIRMATION_BUTTON_COLOR,
     CONFIRMATION_FOCUSED_BUTTON_COLOR,
@@ -41,7 +43,7 @@ from glitchygames.ui.dialogs import (
 from glitchygames.ui.input_settings import holds_input_focus
 from glitchygames.user_files import install_user_files
 from tests.input.stand_in_devices import STAND_IN_PAD
-from tests.running_game_support import controller_button
+from tests.running_game_support import pad_button
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -892,7 +894,7 @@ def _press_pad(editor, button: int) -> None:
     """Press and release a button of the stand-in pad, then settle."""
     for pressed in (True, False):
         editor.run_frame(
-            controller_button(instance_id=STAND_IN_PAD.instance_id, button=button, pressed=pressed)
+            pad_button(input_mode=InputMode.AUTO, pad=STAND_IN_PAD, button=button, pressed=pressed)
         )
     editor.settle(SETTLE_FRAMES)
 
@@ -1037,3 +1039,19 @@ class TestTheMouseCursorIsTheGamesAfterTheCanvasHidesIt:
             editor.scene.cleanup()
 
             assert pygame.mouse.get_visible() is True
+
+
+@pytest.mark.draws_frames
+def test_one_escape_asks_to_quit_once():
+    """One Esc, pressed then let go, asks to quit once: on its release, as every scene does.
+
+    The quit prompt's tests here read what that QUIT then does.
+
+    Each half counts (``RunningGame.quits_asked_for_by``), so a press that quit as well would
+    show (bugs/2026-12-19-escape-on-the-pause-or-game-over-screen-asks-to-quit-twice.md).
+    """
+    with running_editor_with_posted_input(UndoingEditor) as editor:
+        if not isinstance(editor.manager.active_scene, BitmapEditorScene):
+            pytest.fail(f'The editor is not up: {editor.manager.active_scene}')
+
+        assert editor.quits_asked_for_by(pygame.K_ESCAPE) == (0, 1)

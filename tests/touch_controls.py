@@ -36,13 +36,15 @@ SCANCODE_BY_CODE = {
     'KeyK': pygame.KSCAN_K,
 }
 
-# The shared pause and game-over screens' keys (scenes/builtin_scenes: Space, Esc). They answer
-# only "does a screen of the page read this key" (assert_every_button_presses_a_key_its_scenes_read)
-SHARED_SCREEN_CODES = frozenset({'Space', 'Escape'})
 # The shared screens' quit key, never a game's button: a Pause button on it would pause nothing
 # and quit from the pause screen (the owner, 2026-12-19). tests/test_browser_touch_controls.py
 # keeps it off every layout; each game's touch test checks its Pause button presses its pause
 SHARED_SCREEN_QUIT_CODE = 'Escape'
+# The shared screens' resume (or restart) key
+SHARED_SCREEN_RESUME_CODE = 'Space'
+# The shared pause and game-over screens' keys (scenes/builtin_scenes: Space, Esc). They answer
+# only "does a screen of the page read this key" (assert_every_button_presses_a_key_its_scenes_read)
+SHARED_SCREEN_CODES = frozenset({SHARED_SCREEN_RESUME_CODE, SHARED_SCREEN_QUIT_CODE})
 # The label of the button that pauses the game
 PAUSE_LABEL = 'Pause'
 

@@ -1,5 +1,6 @@
 """Tests for the Game Over scene functionality."""
 
+import contextlib
 import sys
 from typing import TYPE_CHECKING, Any, Self, override
 
@@ -7,32 +8,28 @@ import pygame
 import pytest
 
 from glitchygames.checks import required
-from glitchygames.events import ControllerButtonEvent, JoyButtonEvent, KeyEvent
+from glitchygames.input.input_devices import InputMode
 from glitchygames.replay.tools.golden_traces import GoldenTraceEngine
 from glitchygames.scenes import Scene, SceneManager
 from glitchygames.scenes.builtin_scenes.game_over_scene import GameOverScene
 from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
 from glitchygames.testing.keys import qwerty_scancode
 from glitchygames.transitions import FadeTransition
-from tests.running_game_support import running_game
+from tests.input.stand_in_devices import STAND_IN_PAD
+from tests.running_game_support import (
+    RunningGame,
+    pad_button,
+    pad_button_handlers,
+    running_game,
+)
 from tests.world.frame_harness import running_scene
 from tests.world.test_frame_integration import step
 from tests.world.test_transition_input import step_until_transition_ends
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Generator
 
     from glitchygames.replay.tools.golden_traces import GoldenTraceSceneManager
-
-
-def _key_event(*, event_type: int, key: int) -> KeyEvent:
-    """Return a real key event for the key, with its US QWERTY scancode.
-
-    Returns:
-        KeyEvent: The KEYDOWN or KEYUP event.
-
-    """
-    return KeyEvent(event_type, key=key, scancode=qwerty_scancode(key=key), mod=pygame.KMOD_NONE)
 
 
 def _take_quit_events() -> list[pygame.event.Event]:
@@ -45,28 +42,10 @@ def _take_quit_events() -> list[pygame.event.Event]:
     return pygame.event.get(eventtype=pygame.QUIT)
 
 
-# A gamepad's two event layers (glitchygames/input/input_devices.py, rule 1): a mapped pad's
-# buttons arrive as controller events, any other device's (or every device's in joystick mode)
-# as joystick events, by the same button numbers
-GAMEPAD_LAYERS = ('controller', 'joystick')
-
-
-def _gamepad_button(scene: Scene, *, layer: str, button: int, pressed: bool) -> None:
-    """Give the scene a real button press or release from a gamepad on one event layer."""
-    if layer == 'controller':
-        event_type = pygame.CONTROLLERBUTTONDOWN if pressed else pygame.CONTROLLERBUTTONUP
-        event = ControllerButtonEvent(event_type, instance_id=0, button=button)
-        if pressed:
-            scene.on_controller_button_down_event(event)
-        else:
-            scene.on_controller_button_up_event(event)
-        return
-    event_type = pygame.JOYBUTTONDOWN if pressed else pygame.JOYBUTTONUP
-    joy_event = JoyButtonEvent(event_type, instance_id=0, joy=0, button=button)
-    if pressed:
-        scene.on_joy_button_down_event(joy_event)
-    else:
-        scene.on_joy_button_up_event(joy_event)
+# A gamepad's two event layers (glitchygames/input/input_devices.py, rule 1): in controller
+# mode the stand-in pad's buttons arrive as controller events, in joystick mode as joystick
+# events, by the same button numbers (tests/running_game_support.py, ``pad_button``)
+GAMEPAD_INPUT_MODES = (InputMode.CONTROLLER, InputMode.JOYSTICK)
 
 
 def _draw_the_active_scene(scene_manager: SceneManager) -> None:
@@ -87,6 +66,36 @@ class RecordingDisplayScene(Scene):
     """A real scene that a GameOverScene can follow (and restart)."""
 
     NAME = 'RecordingDisplayScene'
+
+
+@contextlib.contextmanager
+def _game_over_screen_showing(
+    *,
+    make_screen: Callable[[], GameOverScene] = GameOverScene,
+    input_mode: InputMode = InputMode.JOYSTICK,
+) -> Generator[tuple[RunningGame, GameOverScene, Scene]]:
+    """Run RestartableGame, the stand-in pad plugged in, then switch to a screen as a game does.
+
+    The screen is made once the game runs, so it is the running game's scene manager's (a scene
+    takes the scene manager of the run it is made in).
+
+    Args:
+        make_screen: Makes the game-over screen to show.
+        input_mode: The run's ``--input-mode`` (joystick, the harness's default).
+
+    Yields:
+        The running game, its input posted through the engine; the screen, active; and the game
+        the screen follows.
+
+    """
+    with running_game(
+        scene_class=RestartableGame, input_mode=input_mode, stand_in_devices=[STAND_IN_PAD]
+    ) as (game, ended_game):
+        screen = make_screen()
+        game.manager.switch_to_scene(screen)
+        if game.manager.active_scene is not screen:
+            pytest.fail('The game-over screen is not the active scene')
+        yield game, screen, ended_game
 
 
 class TestGameOverScene:
@@ -135,22 +144,42 @@ class TestGameOverScene:
         assert scene.text_sprite.rect.centerx == pytest.approx(400, abs=1)
         assert scene.text_sprite.rect.centery == pytest.approx(150, abs=1)
 
+    @pytest.mark.draws_frames
     def test_game_over_scene_key_handling(self):
         """SPACE arms the restart without quitting; ESC posts a real QUIT event."""
-        scene = GameOverScene()
-        _take_quit_events()
+        with _game_over_screen_showing() as (game, scene, _ended_game):
+            _take_quit_events()
 
-        # Test SPACE key (restart)
-        scene.on_key_down_event(_key_event(event_type=pygame.KEYDOWN, key=pygame.K_SPACE))
+            # Test SPACE key (restart)
+            game.key_down(pygame.K_SPACE)
 
-        # SPACE only arms the restart (it happens on release); it never quits
-        assert scene._space_pressed is True
-        assert _take_quit_events() == []
+            # SPACE only arms the restart (it happens on release); it never quits
+            assert scene._space_pressed is True
+            assert _take_quit_events() == []
+            assert game.manager.active_scene is scene
 
-        # Test ESC key (quit): the scene manager posts QUIT to pygame's queue
-        scene.on_key_down_event(_key_event(event_type=pygame.KEYDOWN, key=pygame.K_ESCAPE))
+            # Test ESC key (quit): the scene manager posts QUIT to pygame's queue
+            game.key_down(pygame.K_ESCAPE)
 
-        assert len(_take_quit_events()) == 1
+            assert len(_take_quit_events()) == 1
+
+    @pytest.mark.draws_frames
+    def test_one_escape_press_and_release_asks_to_quit_once(self, mocker):
+        """A player's one Esc on the game-over screen, pressed then let go, posts one QUIT."""
+        with _game_over_screen_showing() as (game, scene, _ended_game):
+            _take_quit_events()
+            released = mocker.spy(scene, 'on_key_up_event')
+
+            game.key_down(pygame.K_ESCAPE)
+            quits = len(_take_quit_events())
+            if quits != 1:
+                pytest.fail(f"Esc's press posted {quits} QUIT events, not 1")
+            game.key_up(pygame.K_ESCAPE)
+            if released.call_count != 1:
+                pytest.fail("Esc's release never reached the game-over screen")
+            quits += len(_take_quit_events())
+
+            assert quits == 1
 
     @pytest.mark.draws_frames
     def test_a_held_escape_asks_to_quit_once(self, mocker):
@@ -272,101 +301,114 @@ class TestGameOverSceneScoreDisplay:
 class TestGameOverSceneRestart:
     """Releasing SPACE restarts the game; other keys fall through to the base scene."""
 
-    @staticmethod
-    def _game_over_after(previous_game: Scene, game_over: GameOverScene) -> SceneManager:
-        """Make previous_game then game_over the real scene manager's active scene.
-
-        Returns:
-            SceneManager: The manager, with game_over active and previous_game previous.
-
-        """
-        scene_manager = SceneManager()
-        scene_manager.switch_to_scene(previous_game)
-        scene_manager.switch_to_scene(game_over)
-        return scene_manager
-
+    @pytest.mark.draws_frames
     def test_space_release_after_press_starts_a_new_game_of_the_previous_class(self):
         """SPACE down then up switches to a fresh instance of the previous scene's class."""
-        scene = GameOverScene(options={'level': 3})
-        previous_game = RestartableGame(options={'level': 1})
-        scene_manager = self._game_over_after(previous_game, scene)
+        with _game_over_screen_showing(make_screen=lambda: GameOverScene(options={'level': 3})) as (
+            game,
+            scene,
+            previous_game,
+        ):
+            game.key_down(pygame.K_SPACE)
+            assert game.manager.active_scene is scene
+            game.key_up(pygame.K_SPACE)
 
-        scene.on_key_down_event(_key_event(event_type=pygame.KEYDOWN, key=pygame.K_SPACE))
-        scene.on_key_up_event(_key_event(event_type=pygame.KEYUP, key=pygame.K_SPACE))
-
-        new_game = scene_manager.active_scene
-        assert isinstance(new_game, RestartableGame)
-        assert new_game is not previous_game
-        assert new_game.options is scene.options
-        assert scene._space_pressed is False
+            new_game = game.manager.active_scene
+            assert isinstance(new_game, RestartableGame)
+            assert new_game is not previous_game
+            assert new_game.options is scene.options
+            assert scene._space_pressed is False
 
     @pytest.mark.draws_frames
-    def test_space_release_without_a_press_does_not_restart(self):
+    def test_space_release_without_a_press_does_not_restart(self, mocker):
         """A SPACE release whose press this scene never saw is passed to the base scene."""
-        scene = GameOverScene()
-        scene_manager = self._game_over_after(RestartableGame(options={}), scene)
+        with _game_over_screen_showing() as (game, scene, _ended_game):
+            released = mocker.spy(scene, 'on_key_up_event')
+            reached_the_base_scene = mocker.spy(Scene, 'on_key_up_event')
 
-        scene.on_key_up_event(_key_event(event_type=pygame.KEYUP, key=pygame.K_SPACE))
+            game.key_up(pygame.K_SPACE)
 
-        assert scene_manager.active_scene is scene
-        _draw_the_active_scene(scene_manager)
+            assert released.call_count == 1
+            assert reached_the_base_scene.call_count == 1
+            assert game.manager.active_scene is scene
+            _draw_the_active_scene(game.manager)
 
-    @pytest.mark.parametrize('layer', GAMEPAD_LAYERS)
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('input_mode', GAMEPAD_INPUT_MODES)
     @pytest.mark.parametrize('button', [pygame.CONTROLLER_BUTTON_START, pygame.CONTROLLER_BUTTON_A])
-    def test_start_or_a_released_after_its_press_restarts(self, layer, button):
+    def test_start_or_a_released_after_its_press_restarts(self, input_mode, button):
         """Start or A, pressed and released, starts a new game (BUGS.md #209 item 10)."""
-        scene = GameOverScene(options={})
-        previous_game = RestartableGame(options={})
-        scene_manager = self._game_over_after(previous_game, scene)
+        with _game_over_screen_showing(input_mode=input_mode) as (game, scene, previous_game):
+            game.run_frame(pad_button(input_mode=input_mode, button=button, pressed=True))
+            assert game.manager.active_scene is scene
+            game.run_frame(pad_button(input_mode=input_mode, button=button, pressed=False))
 
-        _gamepad_button(scene, layer=layer, button=button, pressed=True)
-        assert scene_manager.active_scene is scene
-        _gamepad_button(scene, layer=layer, button=button, pressed=False)
-
-        new_game = scene_manager.active_scene
-        assert isinstance(new_game, RestartableGame)
-        assert new_game is not previous_game
+            new_game = game.manager.active_scene
+            assert isinstance(new_game, RestartableGame)
+            assert new_game is not previous_game
 
     @pytest.mark.draws_frames
-    @pytest.mark.parametrize('layer', GAMEPAD_LAYERS)
-    def test_a_release_whose_press_came_before_game_over_does_not_restart(self, layer):
+    @pytest.mark.parametrize('input_mode', GAMEPAD_INPUT_MODES)
+    def test_a_release_whose_press_came_before_game_over_does_not_restart(self, input_mode, mocker):
         """A button held when the game ended (a jump) must not restart on its release."""
-        scene = GameOverScene()
-        scene_manager = self._game_over_after(RestartableGame(options={}), scene)
+        with _game_over_screen_showing(input_mode=input_mode) as (game, scene, _ended_game):
+            _press_handler, release_handler = pad_button_handlers(input_mode=input_mode)
+            released = mocker.spy(scene, release_handler)
 
-        _gamepad_button(scene, layer=layer, button=pygame.CONTROLLER_BUTTON_A, pressed=False)
+            game.run_frame(
+                pad_button(input_mode=input_mode, button=pygame.CONTROLLER_BUTTON_A, pressed=False)
+            )
 
-        assert scene_manager.active_scene is scene
-        _draw_the_active_scene(scene_manager)
+            assert released.call_count == 1
+            assert game.manager.active_scene is scene
+            _draw_the_active_scene(game.manager)
 
     @pytest.mark.draws_frames
-    @pytest.mark.parametrize('layer', GAMEPAD_LAYERS)
+    @pytest.mark.parametrize('input_mode', GAMEPAD_INPUT_MODES)
     @pytest.mark.parametrize('button', [pygame.CONTROLLER_BUTTON_B, pygame.CONTROLLER_BUTTON_BACK])
-    def test_b_or_back_quits(self, layer, button):
-        """B or Back quits on its press, as ESC does: one QUIT event."""
-        scene = GameOverScene()
-        scene_manager = self._game_over_after(RestartableGame(options={}), scene)
-        _take_quit_events()
+    def test_b_or_back_quits(self, input_mode, button, mocker):
+        """B or Back quits on its press, as ESC does: one QUIT event, and none on its release."""
+        with _game_over_screen_showing(input_mode=input_mode) as (game, screen, _ended_game):
+            _take_quit_events()
+            _press_handler, release_handler = pad_button_handlers(input_mode=input_mode)
+            released = mocker.spy(screen, release_handler)
 
-        _gamepad_button(scene, layer=layer, button=button, pressed=True)
+            game.run_frame(pad_button(input_mode=input_mode, button=button, pressed=True))
 
-        assert len(_take_quit_events()) == 1
-        _draw_the_active_scene(scene_manager)
+            assert len(_take_quit_events()) == 1
+
+            game.run_frame(pad_button(input_mode=input_mode, button=button, pressed=False))
+
+            assert released.call_count == 1
+            assert _take_quit_events() == []
+            _draw_the_active_scene(game.manager)
 
     @pytest.mark.draws_frames
-    @pytest.mark.parametrize('layer', GAMEPAD_LAYERS)
-    def test_another_button_does_nothing(self, layer):
-        """Any other button neither restarts nor quits."""
-        scene = GameOverScene()
-        scene_manager = self._game_over_after(RestartableGame(options={}), scene)
-        _take_quit_events()
+    @pytest.mark.parametrize('input_mode', GAMEPAD_INPUT_MODES)
+    def test_another_button_does_nothing(self, input_mode, mocker):
+        """Any other button neither restarts nor quits, on its press or on its release."""
+        with _game_over_screen_showing(input_mode=input_mode) as (game, scene, _ended_game):
+            _take_quit_events()
+            press_handler, release_handler = pad_button_handlers(input_mode=input_mode)
+            pressed = mocker.spy(scene, press_handler)
+            released = mocker.spy(scene, release_handler)
 
-        _gamepad_button(scene, layer=layer, button=pygame.CONTROLLER_BUTTON_X, pressed=True)
-        _gamepad_button(scene, layer=layer, button=pygame.CONTROLLER_BUTTON_X, pressed=False)
+            game.run_frame(
+                pad_button(input_mode=input_mode, button=pygame.CONTROLLER_BUTTON_X, pressed=True)
+            )
 
-        assert scene_manager.active_scene is scene
-        assert _take_quit_events() == []
-        _draw_the_active_scene(scene_manager)
+            assert pressed.call_count == 1
+            assert game.manager.active_scene is scene
+            assert _take_quit_events() == []
+
+            game.run_frame(
+                pad_button(input_mode=input_mode, button=pygame.CONTROLLER_BUTTON_X, pressed=False)
+            )
+
+            assert released.call_count == 1
+            assert game.manager.active_scene is scene
+            assert _take_quit_events() == []
+            _draw_the_active_scene(game.manager)
 
     @pytest.mark.expected_log('WARNING', 'game.scenes', 'No previous scene found to restart')
     @pytest.mark.draws_frames
@@ -384,15 +426,26 @@ class TestGameOverSceneRestart:
         assert 'No previous scene found to restart' in caplog.text
         _draw_the_active_scene(scene_manager)
 
-    def test_other_key_down_goes_to_the_base_scene(self):
+    @pytest.mark.draws_frames
+    def test_other_key_down_goes_to_the_base_scene(self, mocker):
         """A key other than SPACE or ESC (here Q) reaches the base scene: no quit on the press."""
-        scene = GameOverScene()
-        _take_quit_events()
+        with _game_over_screen_showing() as (game, scene, _ended_game):
+            _take_quit_events()
+            pressed = mocker.spy(scene, 'on_key_down_event')
+            reached_the_base_scene = mocker.spy(Scene, 'on_key_down_event')
 
-        scene.on_key_down_event(_key_event(event_type=pygame.KEYDOWN, key=pygame.K_q))
+            game.key_down(pygame.K_q)
 
-        # Q quits on its release (BUGS.md #203: its press set a flag nothing read)
-        assert _take_quit_events() == []
+            # Q quits on its release (BUGS.md #203: its press set a flag nothing read)
+            assert pressed.call_count == 1
+            assert reached_the_base_scene.call_count == 1
+            assert _take_quit_events() == []
+            assert scene._space_pressed is False
+
+            game.key_up(pygame.K_q)
+
+            assert len(_take_quit_events()) == 1
+            assert game.manager.active_scene is scene
 
 
 # A transition to the game-over screen, a few frames long

@@ -255,7 +255,8 @@ class MenuBar(FocusableSingletonBitmappySprite):
             # Click the menu item.
             #
             # Don't click sub menus.
-            if collided_sprite.name in self.menu_items:
+            # Asked by type first: a sprite of pygame's own under the pointer may have no name
+            if isinstance(collided_sprite, MenuItem) and collided_sprite.name in self.menu_items:
                 self.log.debug(
                     '%s %s Mouse enter on %s at %s', type(self), self.name, self.name, mouse
                 )
@@ -283,7 +284,8 @@ class MenuBar(FocusableSingletonBitmappySprite):
             # Click the menu item.
             #
             # Don't click sub menus.
-            if collided_sprite.name in self.menu_items:
+            # Asked by type first: a sprite of pygame's own under the pointer may have no name
+            if isinstance(collided_sprite, MenuItem) and collided_sprite.name in self.menu_items:
                 self.log.debug(
                     '%s %s Mouse exit on %s at %s', type(self), self.name, self.name, mouse
                 )
@@ -716,7 +718,8 @@ class MenuItem(BitmappySprite):
         collided_sprites = sprites_under_pointer(group=self.all_sprites, pos=event.pos)
 
         for collided_sprite in collided_sprites:
-            if collided_sprite.name in self.menu_items:
+            # Asked by type first: a sprite of pygame's own under the pointer may have no name
+            if isinstance(collided_sprite, MenuItem) and collided_sprite.name in self.menu_items:
                 self.log.debug(
                     'Mouse enter on %s %s at %s',
                     collided_sprite.name,
@@ -750,7 +753,8 @@ class MenuItem(BitmappySprite):
             # Click the menu item.
             #
             # Don't click sub menus.
-            if collided_sprite.name in self.menu_items:
+            # Asked by type first: a sprite of pygame's own under the pointer may have no name
+            if isinstance(collided_sprite, MenuItem) and collided_sprite.name in self.menu_items:
                 self.log.debug(
                     'Mouse enter on %s %s at %s',
                     collided_sprite.name,
@@ -781,7 +785,8 @@ class MenuItem(BitmappySprite):
             # Click the menu item.
             #
             # Don't click sub menus.
-            if collided_sprite.name in self.menu_items:
+            # Asked by type first: a sprite of pygame's own under the pointer may have no name
+            if isinstance(collided_sprite, MenuItem) and collided_sprite.name in self.menu_items:
                 self.log.debug(
                     'Mouse exit on %s %s at %s',
                     collided_sprite.name,
@@ -904,7 +909,8 @@ class MenuItem(BitmappySprite):
             # Click the menu item.
             #
             # Don't click sub menus.
-            if collided_sprite.name in self.menu_items:
+            # Asked by type first: a sprite of pygame's own under the pointer may have no name
+            if isinstance(collided_sprite, MenuItem) and collided_sprite.name in self.menu_items:
                 clicked_sprite: object = collided_sprite
                 self.log.debug(
                     '%s Mouse button down on %s at %s',

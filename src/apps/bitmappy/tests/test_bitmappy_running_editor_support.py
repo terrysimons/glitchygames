@@ -15,12 +15,20 @@ import pygame
 import pytest
 from src.apps.bitmappy.tests.running_editor_support import (
     RunningEditor,
+    running_editor_with_devices,
     running_editor_with_posted_input,
 )
 
+from glitchygames.input.input_devices import InputMode
+from glitchygames.scenes import Scene
+from tests.input.stand_in_devices import STAND_IN_PAD, STAND_IN_STICK
 from tests.running_game_support import (
     ExpectedDiscards,
     UndeliveredInputError,
+    joystick_button,
+    pad_button,
+    pad_button_handlers,
+    running_game,
     undelivered_events,
 )
 
@@ -242,3 +250,241 @@ class TestTheWatchersAreTakenOff:
         editor.press_key(pygame.K_a)
 
         assert deliveries.call_count >= 2
+
+
+@pytest.mark.draws_frames
+class TestEventsTheEngineDrops:
+    """A device event the engine drops on its way to the scene is not delivered.
+
+    ``GameEngine.deliver_pygame_event`` takes every event, but the engine's device dispatch
+    drops the input events of a layer the device does not dispatch (``InputDevices.dispatches``,
+    rules 1 and 2), as handled: such an event never reaches the scene, so ``run_frame`` fails.
+    """
+
+    def test_a_mapped_pads_joystick_layer_press_in_auto_fails(self):
+        """In auto mode a mapped pad dispatches its controller layer: its joystick press fails."""
+        with running_editor_with_devices(descriptors=[STAND_IN_PAD]) as editor:
+            editor.settle()
+
+            with pytest.raises(UndeliveredInputError, match='dropped by the device dispatch'):
+                editor.run_frame(
+                    joystick_button(
+                        instance_id=STAND_IN_PAD.instance_id,
+                        button=pygame.CONTROLLER_BUTTON_A,
+                        pressed=True,
+                    )
+                )
+
+    def test_a_press_from_a_device_the_game_does_not_see_fails(self):
+        """A button press naming no device the game sees fails the frame."""
+        with running_editor_with_devices(descriptors=[STAND_IN_PAD]) as editor:
+            editor.settle()
+            unseen_instance_id = STAND_IN_PAD.instance_id + 1
+
+            with pytest.raises(UndeliveredInputError, match='dropped by the device dispatch'):
+                editor.run_frame(
+                    joystick_button(
+                        instance_id=unseen_instance_id,
+                        button=pygame.CONTROLLER_BUTTON_A,
+                        pressed=True,
+                    )
+                )
+
+    def test_a_declared_drop_passes(self):
+        """The mapped pad's joystick press, declared with its reason, passes."""
+        with running_editor_with_devices(descriptors=[STAND_IN_PAD]) as editor:
+            editor.settle()
+            press = joystick_button(
+                instance_id=STAND_IN_PAD.instance_id,
+                button=pygame.CONTROLLER_BUTTON_A,
+                pressed=True,
+            )
+
+            editor.run_frame(
+                press,
+                expected_discards=ExpectedDiscards(
+                    events=(press,), reason='auto mode dispatches a mapped pad on its controller'
+                ),
+            )
+
+    def test_the_dispatch_watcher_is_taken_off(self):
+        """After a frame with a dropped press, the device list holds no watcher of its own."""
+        with running_editor_with_devices(descriptors=[STAND_IN_PAD]) as editor:
+            editor.settle()
+            devices = editor.manager.game_engine.input_devices
+
+            with pytest.raises(UndeliveredInputError):
+                editor.run_frame(
+                    joystick_button(
+                        instance_id=STAND_IN_PAD.instance_id,
+                        button=pygame.CONTROLLER_BUTTON_A,
+                        pressed=True,
+                    )
+                )
+
+            assert 'dispatches' not in vars(devices)
+
+
+class TestPadButton:
+    """``pad_button`` builds the event on the layer the input mode dispatches for the pad."""
+
+    @pytest.mark.parametrize(
+        ('input_mode', 'pad', 'expected_type'),
+        [
+            (InputMode.AUTO, STAND_IN_PAD, pygame.CONTROLLERBUTTONDOWN),
+            (InputMode.AUTO, STAND_IN_STICK, pygame.JOYBUTTONDOWN),
+            (InputMode.CONTROLLER, STAND_IN_PAD, pygame.CONTROLLERBUTTONDOWN),
+            (InputMode.JOYSTICK, STAND_IN_PAD, pygame.JOYBUTTONDOWN),
+            (InputMode.JOYSTICK, STAND_IN_STICK, pygame.JOYBUTTONDOWN),
+        ],
+    )
+    def test_the_layer_follows_the_mode_and_the_pad(self, input_mode, pad, expected_type):
+        """Auto picks the pad's own layer: the controller layer if mapped, else the joystick."""
+        event = pad_button(input_mode=input_mode, pad=pad, button=0, pressed=True)
+
+        assert (event.type, event.instance_id) == (expected_type, pad.instance_id)
+
+    def test_a_pad_the_mode_hides_is_refused(self):
+        """Controller mode hides an unmapped device: no layer of it is dispatched."""
+        with pytest.raises(ValueError, match='hides Stand-in Flight Stick'):
+            pad_button(input_mode=InputMode.CONTROLLER, pad=STAND_IN_STICK, button=0, pressed=True)
+
+    @pytest.mark.draws_frames
+    def test_an_auto_mode_press_on_a_mapped_pad_reaches_the_scene(self, mocker):
+        """In auto mode a mapped pad's press reaches the scene's controller-button handler."""
+        with running_editor_with_devices(
+            descriptors=[STAND_IN_PAD], input_mode=InputMode.AUTO
+        ) as editor:
+            editor.settle()
+            handler = mocker.spy(editor.scene, 'on_controller_button_down_event')
+
+            editor.run_frame(
+                pad_button(
+                    input_mode=InputMode.AUTO,
+                    pad=STAND_IN_PAD,
+                    button=pygame.CONTROLLER_BUTTON_A,
+                    pressed=True,
+                )
+            )
+
+            assert [call.args[0].instance_id for call in handler.call_args_list] == [
+                STAND_IN_PAD.instance_id
+            ]
+
+
+class TestPadButtonHandlers:
+    """``pad_button_handlers`` names the handlers for the layer ``pad_button`` posts the pad on."""
+
+    @pytest.mark.parametrize(
+        ('input_mode', 'pad', 'expected_handlers'),
+        [
+            (
+                InputMode.AUTO,
+                STAND_IN_PAD,
+                ('on_controller_button_down_event', 'on_controller_button_up_event'),
+            ),
+            (
+                InputMode.AUTO,
+                STAND_IN_STICK,
+                ('on_joy_button_down_event', 'on_joy_button_up_event'),
+            ),
+            (
+                InputMode.CONTROLLER,
+                STAND_IN_PAD,
+                ('on_controller_button_down_event', 'on_controller_button_up_event'),
+            ),
+            (
+                InputMode.JOYSTICK,
+                STAND_IN_PAD,
+                ('on_joy_button_down_event', 'on_joy_button_up_event'),
+            ),
+            (
+                InputMode.JOYSTICK,
+                STAND_IN_STICK,
+                ('on_joy_button_down_event', 'on_joy_button_up_event'),
+            ),
+        ],
+    )
+    def test_the_handlers_follow_the_layer_pad_button_posts_on(
+        self, input_mode, pad, expected_handlers
+    ):
+        """A press handler and a release handler of the same layer as the posted event."""
+        assert pad_button_handlers(input_mode=input_mode, pad=pad) == expected_handlers
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('input_mode', 'pad'),
+        [
+            (InputMode.AUTO, STAND_IN_PAD),
+            (InputMode.AUTO, STAND_IN_STICK),
+            (InputMode.CONTROLLER, STAND_IN_PAD),
+            (InputMode.JOYSTICK, STAND_IN_PAD),
+            (InputMode.JOYSTICK, STAND_IN_STICK),
+        ],
+    )
+    def test_the_engine_calls_the_named_handlers_for_the_event_pad_button_builds(
+        self, mocker, input_mode, pad
+    ):
+        """For every mode and pad, the engine's dispatch calls exactly the handlers named.
+
+        The pad's press and release go in as ``pad_button`` builds them; the scene's four
+        button handlers are spied on, so a name that belongs to the other layer fails here
+        (a mode that hides the pad is refused by ``pad_button``: see the test above).
+        """
+        with running_game(scene_class=Scene, input_mode=input_mode, stand_in_devices=(pad,)) as (
+            game,
+            scene,
+        ):
+            named = pad_button_handlers(input_mode=input_mode, pad=pad)
+            every_handler = (
+                'on_controller_button_down_event',
+                'on_controller_button_up_event',
+                'on_joy_button_down_event',
+                'on_joy_button_up_event',
+            )
+            spies = {name: mocker.spy(scene, name) for name in every_handler}
+
+            for is_pressed in (True, False):
+                game.run_frame(
+                    pad_button(input_mode=input_mode, pad=pad, button=0, pressed=is_pressed)
+                )
+
+            assert {name: spy.call_count for name, spy in spies.items()} == {
+                name: int(name in named) for name in every_handler
+            }
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        'input_mode',
+        [
+            InputMode.CONTROLLER,
+            pytest.param(
+                InputMode.JOYSTICK,
+                # Bitmappy drives only mapped controllers, and says so of a pad in joystick mode
+                marks=pytest.mark.expected_log(
+                    'WARNING',
+                    'game.tools.multi_controller_manager',
+                    'has no game-controller mapping',
+                ),
+            ),
+        ],
+    )
+    def test_the_named_handlers_get_the_pads_press_and_release(self, mocker, input_mode):
+        """On a running editor, the named press and release handlers each get the pad's one."""
+        with running_editor_with_devices(
+            descriptors=[STAND_IN_PAD], input_mode=input_mode
+        ) as editor:
+            editor.settle()
+            press_handler, release_handler = pad_button_handlers(input_mode=input_mode)
+            pressed = mocker.spy(editor.scene, press_handler)
+            released = mocker.spy(editor.scene, release_handler)
+
+            editor.run_frame(
+                pad_button(input_mode=input_mode, button=pygame.CONTROLLER_BUTTON_A, pressed=True)
+            )
+            assert (pressed.call_count, released.call_count) == (1, 0)
+            editor.run_frame(
+                pad_button(input_mode=input_mode, button=pygame.CONTROLLER_BUTTON_A, pressed=False)
+            )
+
+            assert (pressed.call_count, released.call_count) == (1, 1)

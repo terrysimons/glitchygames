@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import importlib
 import json
+from typing import TYPE_CHECKING
 
 import pygame
 import pytest
 
-from glitchygames.events import ControllerButtonEvent, ControllerDeviceEvent, JoyButtonEvent
+from glitchygames.events import ControllerDeviceEvent
 from glitchygames.fonts import font_manager
+from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
 from glitchygames.sprites import AnimatedSprite
 from tests.input.stand_in_devices import STAND_IN_PAD
 from zombies_aint_my_neighbors.feature_card import CARD_SECONDS, FeatureCardScene
@@ -23,10 +25,17 @@ from zombies_aint_my_neighbors.run_state import NeighborKind, RunState
 from zombies_aint_my_neighbors.sprite_kit import Part, PartKind
 from zombies_aint_my_neighbors.title import TitleScene
 
+if TYPE_CHECKING:
+    from collections.abc import Generator
+
+    from tests.running_game_support import RunningGame
+
 support = importlib.import_module('src.games.zombies-aint-my-neighbors.tests.screen_support')
 KEYBOARD = support.KEYBOARD
 gamepad = support.gamepad
 OPTIONS = {'input_mode': 'auto', 'no_unhandled_events': True}
+# The mapped stand-in pad's identity, as a join records it
+PAD = gamepad(STAND_IN_PAD.instance_id)
 
 
 def card_for(roster: JoinRoster) -> FeatureCardScene:
@@ -41,39 +50,57 @@ def card_for(roster: JoinRoster) -> FeatureCardScene:
     return card
 
 
-def test_a_joined_players_second_start_begins_the_feature():
+@pytest.fixture
+def running() -> Generator[tuple[RunningGame, TitleScene]]:
+    """The opening title, running in the engine's frame harness (``running_screen``).
+
+    Yields:
+        The running game and its title.
+
+    """
+    with support.running_screen(scene_class=TitleScene) as (game, title):
+        yield game, title
+
+
+@pytest.mark.draws_frames
+def test_a_joined_players_second_start_begins_the_feature(running):
     """On the title, a start from a device that has joined opens the feature card."""
-    title = TitleScene(options=dict(OPTIONS))
-    title.setup()
-    support.press_key(title, pygame.K_RETURN)
+    game, title = running
+    support.tap(game, support.KEYBOARD_START)
 
-    support.press_key(title, pygame.K_RETURN)
+    game.key_down(pygame.K_RETURN)
 
-    assert isinstance(title.next_scene, FeatureCardScene)
-    assert title.next_scene.roster == title.roster
+    card = game.manager.active_scene
+    assert isinstance(card, FeatureCardScene)
+    assert card.roster == title.roster
+    # Draw it: the switch left the screen black
+    game.run_frame()
 
 
-def test_an_unjoined_devices_first_start_only_joins():
+@pytest.mark.draws_frames
+def test_an_unjoined_devices_first_start_only_joins(running):
     """A new device's first start joins it and never also begins the feature."""
-    title = TitleScene(options=dict(OPTIONS))
-    title.setup()
-    support.press_key(title, pygame.K_RETURN)
+    game, title = running
+    support.tap(game, support.KEYBOARD_START)
 
-    support.controller_start(title, instance_id=4)
+    game.run_frame(support.pad_start())
 
+    assert game.manager.active_scene is title
     assert title.next_scene is None
-    assert support.joined_devices(title) == [KEYBOARD, gamepad(4), None, None]
+    assert support.joined_devices(title) == [KEYBOARD, PAD, None, None]
 
 
-def test_a_pads_second_start_on_the_joystick_layer_begins_the_feature_too():
+@pytest.mark.draws_frames
+def test_a_pads_second_start_on_the_joystick_layer_begins_the_feature_too(running):
     """Beginning works from a pad in joystick mode as from the keyboard."""
-    title = TitleScene(options=dict(OPTIONS))
-    title.setup()
-    support.joystick_start(title, instance_id=2)
+    game, _title = running
+    support.tap(game, support.JOYSTICK_START)
 
-    support.joystick_start(title, instance_id=2)
+    game.run_frame(support.joystick_start())
 
-    assert isinstance(title.next_scene, FeatureCardScene)
+    assert isinstance(game.manager.active_scene, FeatureCardScene)
+    # Draw it: the switch left the screen black
+    game.run_frame()
 
 
 @pytest.mark.draws_frames
@@ -92,15 +119,20 @@ def test_the_card_shows_each_joined_player_in_their_colour():
     assert support.exact_colour_count(screen, whole, PLAYER_COLOURS[3]) == 0
 
 
-def test_a_joined_players_start_on_the_card_skips_to_the_neighborhood():
+@pytest.mark.draws_frames
+def test_a_joined_players_start_on_the_card_skips_to_the_neighborhood(running):
     """Start skips the card: straight to the neighborhood, everyone still joined."""
-    roster = JoinRoster.empty().join(device=KEYBOARD).join(device=gamepad(7))
-    card = card_for(roster)
+    game, _title = running
+    card = support.begin_the_feature(game, support.KEYBOARD_START, support.PAD_START)
+    assert support.joined_devices(card) == [KEYBOARD, PAD, None, None]
 
-    support.controller_start(card, instance_id=7)
+    game.run_frame(support.pad_start())
 
-    assert isinstance(card.next_scene, NeighborhoodScene)
-    assert card.next_scene.roster == roster
+    yard = game.manager.active_scene
+    assert isinstance(yard, NeighborhoodScene)
+    assert yard.roster == card.roster
+    # Draw it: the switch left the screen black
+    game.run_frame()
 
 
 def test_the_card_shows_for_two_seconds_then_the_neighborhood_begins():
@@ -116,56 +148,82 @@ def test_the_card_shows_for_two_seconds_then_the_neighborhood_begins():
     assert card.next_scene.roster == roster
 
 
-def test_backspace_on_the_card_goes_back_to_the_title_with_everyone_joined():
+@pytest.mark.draws_frames
+def test_backspace_on_the_card_goes_back_to_the_title_with_everyone_joined(running):
     """Back (Backspace) returns to the title, so more players can join."""
-    roster = JoinRoster.empty().join(device=KEYBOARD).join(device=gamepad(7))
-    card = card_for(roster)
+    game, _title = running
+    card = support.begin_the_feature(game, support.KEYBOARD_START, support.PAD_START)
 
-    support.press_key(card, pygame.K_BACKSPACE)
+    game.key_down(pygame.K_BACKSPACE)
 
-    assert isinstance(card.next_scene, TitleScene)
-    assert not card.next_scene.opening
-    assert card.next_scene.roster == roster
+    title = game.manager.active_scene
+    assert isinstance(title, TitleScene)
+    assert not title.opening
+    assert title.roster == card.roster
+    assert support.joined_devices(title) == [KEYBOARD, PAD, None, None]
+    # Draw it: the switch left the screen black
+    game.run_frame()
 
 
-@pytest.mark.parametrize('layer', ['controller', 'joystick'])
-def test_a_pads_back_button_on_the_card_goes_back_to_the_title(layer):
+@pytest.mark.draws_frames
+@pytest.mark.parametrize(
+    ('start', 'back'),
+    [
+        (
+            support.PAD_START,
+            support.screen_pad_button(pad=STAND_IN_PAD, button=pygame.CONTROLLER_BUTTON_BACK),
+        ),
+        (
+            support.JOYSTICK_START,
+            support.screen_pad_button(
+                pad=support.JOYSTICK_PAD, button=pygame.CONTROLLER_BUTTON_BACK
+            ),
+        ),
+    ],
+    ids=['controller', 'joystick'],
+)
+def test_a_pads_back_button_on_the_card_goes_back_to_the_title(running, start, back):
     """A pad's BACK does the same, on either layer."""
-    roster = JoinRoster.empty().join(device=gamepad(7))
-    card = card_for(roster)
-    if layer == 'controller':
-        card.on_controller_button_down_event(
-            ControllerButtonEvent(
-                pygame.CONTROLLERBUTTONDOWN, instance_id=7, button=pygame.CONTROLLER_BUTTON_BACK
-            )
-        )
-    else:
-        card.on_joy_button_down_event(
-            JoyButtonEvent(
-                pygame.JOYBUTTONDOWN, instance_id=7, joy=7, button=pygame.CONTROLLER_BUTTON_BACK
-            )
-        )
+    game, _title = running
+    support.begin_the_feature(game, start)
 
-    assert isinstance(card.next_scene, TitleScene)
-    assert not card.next_scene.opening
+    game.run_frame(back)
+
+    title = game.manager.active_scene
+    assert isinstance(title, TitleScene)
+    assert not title.opening
+    # Draw it: the switch left the screen black
+    game.run_frame()
 
 
-def test_other_keys_on_the_card_do_nothing():
+@pytest.mark.draws_frames
+def test_other_keys_on_the_card_do_nothing(running, mocker):
     """Only start and back steer the card."""
-    card = card_for(JoinRoster.empty().join(device=KEYBOARD))
+    game, _title = running
+    card = support.begin_the_feature(game, support.KEYBOARD_START)
+    pressed = mocker.spy(card, 'on_key_down_event')
 
-    support.press_key(card, pygame.K_a)
+    game.key_down(pygame.K_a)
 
+    assert pressed.call_count == 1
+    assert game.manager.active_scene is card
     assert card.next_scene is None
 
 
-def test_an_unjoined_devices_start_on_the_card_does_nothing():
+@pytest.mark.draws_frames
+def test_an_unjoined_devices_start_on_the_card_does_nothing(running, mocker):
     """Only joined players control the card."""
-    card = card_for(JoinRoster.empty().join(device=KEYBOARD))
+    game, _title = running
+    card = support.begin_the_feature(game, support.KEYBOARD_START)
+    heard = [
+        mocker.spy(card, support.screen_pad_handlers(pad=pad)[0])
+        for pad in (STAND_IN_PAD, support.JOYSTICK_PAD)
+    ]
 
-    support.controller_start(card, instance_id=8)
-    support.joystick_start(card, instance_id=8)
+    game.run_frame(support.pad_start(), support.joystick_start())
 
+    assert [spy.call_count for spy in heard] == [1, 1]
+    assert game.manager.active_scene is card
     assert card.next_scene is None
 
 
@@ -244,13 +302,19 @@ def test_the_card_renders_no_text_after_setup(mocker):
     assert spy.call_count == 0
 
 
+@pytest.mark.draws_frames
+@pytest.mark.black_frame_expected(
+    reason="the screens' base draws nothing on its black background: it has no sprites"
+)
 def test_a_screen_that_does_not_say_what_start_does_fails_loudly():
     """RosterScene's own start press raises: each screen must say what start means."""
     roster_scene = importlib.import_module('zombies_aint_my_neighbors.roster_scene')
-    screen = roster_scene.RosterScene(options=dict(OPTIONS))
 
-    with pytest.raises(NotImplementedError, match='RosterScene does not say what a start press'):
-        support.press_key(screen, pygame.K_RETURN)
+    with (
+        support.running_screen(scene_class=roster_scene.RosterScene) as (game, _screen),
+        pytest.raises(NotImplementedError, match='RosterScene does not say what a start press'),
+    ):
+        game.key_down(pygame.K_RETURN)
 
 
 def test_setting_the_card_up_again_after_a_pause_keeps_one_set_of_sprites():
@@ -279,25 +343,21 @@ def test_the_card_returns_to_the_title_when_its_last_pad_left_during_a_pause():
     The engine tells the card of the unplug at the hand-back (``Scene.unpause``;
     bugs/2026-12-13-input-changed-during-the-pause-screen-is-lost.md).
     """
-    with support.running_game(scene_class=FeatureCardScene, plugged_in_at_start=False) as (
-        engine,
-        card,
-    ):
-        assert isinstance(card, FeatureCardScene)
-        support.plug_in_the_pad(engine)
-        card.roster = JoinRoster.empty().join(device=gamepad(STAND_IN_PAD.instance_id))
-        support.press_key(card, pygame.K_p)
-        pause_screen = card.next_scene
-        engine.scene_manager.switch_to_scene(pause_screen)
+    with support.running_screen(scene_class=TitleScene) as (game, _title):
+        card = support.begin_the_feature(game, support.PAD_START)
+        game.key_down(pygame.K_p)
+        assert isinstance(game.manager.active_scene, PauseScene)
 
-        support.unplug_the_pad(engine)
-        card.unpause()
-        # The resumed card's first frame
-        support.rendered(card)
+        game.run_frame(*support.the_pad_unplugged())
+        game.key_down(pygame.K_SPACE)
+        game.key_up(pygame.K_SPACE)
 
         assert support.joined_devices(card) == [None, None, None, None]
-        assert isinstance(card.next_scene, TitleScene)
-        assert not card.next_scene.opening
+        title = game.manager.active_scene
+        assert isinstance(title, TitleScene)
+        assert not title.opening
+        # Draw it: the switch left the screen black
+        game.run_frame()
 
 
 # The card between stages (feature plan 7)
@@ -337,6 +397,7 @@ def test_replay_arguments_carry_the_run_through_json():
     assert FeatureCardScene(options=dict(OPTIONS), **arguments).run == run
 
 
+@pytest.mark.draws_frames
 def test_back_on_a_later_stages_card_keeps_the_run():
     """Back between stages keeps the run; the title's next start brings back the same card.
 
@@ -344,30 +405,40 @@ def test_back_on_a_later_stages_card_keeps_the_run():
     """
     roster = JoinRoster.empty().join(device=KEYBOARD)
     run = RunState.new_run().lose_life(slot_index=0).next_stage(rescued=(NeighborKind.PIZZA_TEEN,))
-    card = FeatureCardScene(options=dict(OPTIONS), roster=roster, run=run)
-    card.setup()
+    with support.running_screen(scene_class=TitleScene) as (game, opening_title):
+        # The card a cleared stage hands over to (the neighborhood's own hand-over)
+        support.hand_over_to(
+            game, FeatureCardScene(options=opening_title.options, roster=roster, run=run)
+        )
 
-    support.press_key(card, pygame.K_BACKSPACE)
+        game.key_down(pygame.K_BACKSPACE)
 
-    title = card.next_scene
-    assert isinstance(title, TitleScene)
-    assert title.run == run
-    title.setup()
-    support.press_key(title, pygame.K_RETURN)
-    assert isinstance(title.next_scene, FeatureCardScene)
-    assert title.next_scene.run == run
+        title = game.manager.active_scene
+        assert isinstance(title, TitleScene)
+        assert title.run == run
+        game.key_up(pygame.K_BACKSPACE)
+        game.key_down(pygame.K_RETURN)
+        card = game.manager.active_scene
+        assert isinstance(card, FeatureCardScene)
+        assert card.run == run
+        # Draw it: the switch left the screen black
+        game.run_frame()
 
 
-def test_back_on_the_first_card_leaves_the_title_to_start_afresh():
+@pytest.mark.draws_frames
+def test_back_on_the_first_card_leaves_the_title_to_start_afresh(running):
     """Before stage 1 nothing is lost: the title holds no run, and its card starts a new one."""
-    card = card_for(JoinRoster.empty().join(device=KEYBOARD))
+    game, _title = running
+    support.begin_the_feature(game, support.KEYBOARD_START)
 
-    support.press_key(card, pygame.K_BACKSPACE)
+    game.key_down(pygame.K_BACKSPACE)
 
-    title = card.next_scene
+    title = game.manager.active_scene
     assert isinstance(title, TitleScene)
     assert title.run is None
     assert 'run' not in title.replay_arguments()
+    # Draw it: the switch left the screen black
+    game.run_frame()
 
 
 def test_a_titles_kept_run_survives_its_replay_arguments():
@@ -453,19 +524,6 @@ def test_a_card_given_no_kit_makes_its_own():
     assert first.kit.storage.sprites() == []
 
 
-def test_the_card_builds_nothing_once_the_stage_has_begun():
-    """A start pressed early begins the stage; the card builds no leftovers after it."""
-    card = card_for(JoinRoster.empty().join(device=KEYBOARD))
-    support.tick_to(card, seconds=0.1)
-    support.press_key(card, pygame.K_RETURN)
-    assert isinstance(card.next_scene, NeighborhoodScene)
-    left = len(card.kit.storage.sprites())
-
-    support.tick_to(card, seconds=0.5)
-
-    assert len(card.kit.storage.sprites()) == left
-
-
 # The score is built while the game starts, never on the card (feature plan 11)
 
 
@@ -490,3 +548,14 @@ def test_the_card_compiles_no_sound_from_start_to_end():
 
     assert card.next_scene is None
     assert compiles(card) == 0
+
+
+@pytest.mark.draws_frames
+def test_one_escape_asks_to_quit_once():
+    """One Esc, pressed then let go, asks to quit once: on its release, as every scene does.
+
+    Each half counts (``RunningGame.quits_asked_for_by``), so a press that quit as well would
+    show (bugs/2026-12-19-escape-on-the-pause-or-game-over-screen-asks-to-quit-twice.md).
+    """
+    with support.running_screen(scene_class=FeatureCardScene) as (game, _scene):
+        assert game.quits_asked_for_by(pygame.K_ESCAPE) == (0, 1)

@@ -8,13 +8,14 @@ import pytest
 from glitchygames.events import (
     ControllerAxisEvent,
     ControllerButtonEvent,
+    HashableEvent,
     JoyAxisEvent,
     JoyButtonEvent,
     KeyEvent,
     MouseMotionEvent,
 )
 from glitchygames.input.action_map import DEFAULT_DEADZONE, SETTINGS_KEY, ActionMap
-from glitchygames.input.input_devices import InputMode
+from glitchygames.input.input_devices import DeviceLayer, InputMode, dispatched_layer
 from glitchygames.testing.keys import qwerty_scancode
 
 
@@ -476,6 +477,44 @@ class TestModeExclusivity:
         actions.bind('move_right', controller_axis=(pygame.CONTROLLER_AXIS_LEFTX, 0.3))
         actions.handle_event(_axis_motion(pygame.CONTROLLER_AXIS_LEFTX, 20000))
         assert actions.is_held('move_right') is False
+
+
+class TestTheMapFollowsTheEnginesLayerRule:
+    """A controller_button / controller_axis binding answers on the layers the engine dispatches.
+
+    The engine's rule is input_devices.dispatched_layer (the layer a mapped pad's and an unmapped
+    device's events reach handlers from); a map in a mode answers to a layer's events exactly
+    when some device in that mode dispatches from it, so it neither misses a press the engine
+    delivers nor binds a family the engine drops.
+    """
+
+    @pytest.mark.parametrize('input_mode', list(InputMode))
+    def test_a_binding_answers_on_exactly_the_dispatched_layers(self, input_mode) -> None:
+        dispatched = {
+            dispatched_layer(input_mode=input_mode, mapped=mapped) for mapped in (True, False)
+        }
+
+        def held_after(event: HashableEvent, action: str) -> bool:
+            actions = ActionMap(input_mode=input_mode)
+            actions.bind('jump', controller_button=pygame.CONTROLLER_BUTTON_A)
+            actions.bind('move_right', controller_axis=(pygame.CONTROLLER_AXIS_LEFTX, 0.3))
+            actions.handle_event(event)
+            return actions.is_held(action)
+
+        answers = {
+            DeviceLayer.CONTROLLER: (
+                held_after(_button_down(pygame.CONTROLLER_BUTTON_A), 'jump'),
+                held_after(_axis_motion(pygame.CONTROLLER_AXIS_LEFTX, 20000), 'move_right'),
+            ),
+            DeviceLayer.JOYSTICK: (
+                held_after(_joy_button_down(pygame.CONTROLLER_BUTTON_A), 'jump'),
+                held_after(_joy_axis_motion(pygame.CONTROLLER_AXIS_LEFTX, 0.7), 'move_right'),
+            ),
+        }
+
+        assert answers == {
+            layer: (layer in dispatched, layer in dispatched) for layer in DeviceLayer
+        }
 
 
 class TestKeyboardGamepadCoexistence:

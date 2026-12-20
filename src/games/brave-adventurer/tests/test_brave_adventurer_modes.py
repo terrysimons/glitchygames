@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Self
 
 import pygame
+import pygame.freetype
 import pytest
 from pydantic import BaseModel, ConfigDict
 
@@ -52,7 +53,7 @@ from glitchygames.fonts.font_cache import (
     FONT_CACHE_READ_ONLY_ROOT_VARIABLE,
     FONT_CACHE_ROOT_VARIABLE,
 )
-from glitchygames.fonts.font_manager import font_file_of, render_line
+from glitchygames.fonts.font_manager import TextFont, font_file_of, render_line
 from glitchygames.fonts.resolver import (
     declared_font_ids,
     game_catalog,
@@ -83,7 +84,12 @@ from tests.display_canvas import show_canvas_on_new_display
 from tests.fonts.catalog_checks import store_filled_engine_faces
 from tests.fonts.font_hosts import FontHosts
 from tests.input.stand_in_devices import STAND_IN_PAD
-from tests.running_game_support import RunningGame, pad_button, running_game
+from tests.running_game_support import (
+    RunningGame,
+    pad_button,
+    pad_button_handlers,
+    running_game,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -112,6 +118,26 @@ def _start_display():
         # The harness's canvas pattern on it: a new display is black, which its black-frame
         # guard fails
         show_canvas_on_new_display(size=SCREEN_SIZE)
+
+
+def _face_name(text_font: TextFont) -> str:
+    """Return the face name of a text font, which is a pygame.font or a pygame.freetype font.
+
+    Args:
+        text_font: The font.
+
+    Returns:
+        The face's name.
+
+    Raises:
+        TypeError: If the font is neither a pygame.font nor a pygame.freetype font.
+
+    """
+    face = text_font.font
+    if not isinstance(face, (pygame.font.Font, pygame.freetype.Font)):
+        message = f'the face is a stand-in with no name: {type(face).__name__}'
+        raise TypeError(message)
+    return face.name
 
 
 def _pixels_of_color(
@@ -467,7 +493,7 @@ class TestTheTitleScreen:
             for _ in range(IDLE_FRAMES):
                 manager.dt = FRAME_SECONDS
                 manager.run_frame()
-            screen = pygame.display.get_surface()
+            screen = required(pygame.display.get_surface(), what='the display')
             screen_rect = screen.get_rect()
             lines = [s for s in scene.all_sprites if isinstance(s, CenteredLineSprite)]
             cards = [s for s in scene.all_sprites if isinstance(s, GameChoiceCard)]
@@ -522,7 +548,10 @@ class TestTheTitleScreen:
             _run_frames(manager, release(choose_key))
 
             assert type(manager.active_scene) is scene_class
-            assert manager.active_scene.options is manager.game_engine.OPTIONS
+            assert (
+                manager.active_scene.options
+                is required(manager.game_engine, what="the manager's game engine").OPTIONS
+            )
 
     @pytest.mark.draws_frames
     def test_a_release_without_its_press_on_the_title_screen_chooses_nothing(self, tmp_path):
@@ -623,8 +652,9 @@ class TestTheTitleScreen:
     @pytest.mark.draws_frames
     def test_an_unbound_gamepad_button_does_nothing(self, mocker):
         with _running_title_screen(input_mode=InputMode.CONTROLLER) as (game, scene):
-            pressed = mocker.spy(scene, 'on_controller_button_down_event')
-            released = mocker.spy(scene, 'on_controller_button_up_event')
+            pressed_handler, released_handler = pad_button_handlers(input_mode=InputMode.CONTROLLER)
+            pressed = mocker.spy(scene, pressed_handler)
+            released = mocker.spy(scene, released_handler)
 
             for is_pressed in (True, False):
                 game.run_frame(
@@ -782,11 +812,11 @@ class TestTheGamesFonts:
         scene = TitleScene(options={})
 
         title_font = game_font(size=TITLE_SIZE)
-        assert (title_font.font.name, title_font.point_size) == ('Tiny5', TITLE_SIZE)
+        assert (_face_name(title_font), title_font.point_size) == ('Tiny5', TITLE_SIZE)
         assert scene.cards
         for card in scene.cards:
-            assert card._name_font.font.name == 'Tiny5'
-            assert card._description_font.font.name == 'Tiny5'
+            assert _face_name(card._name_font) == 'Tiny5'
+            assert _face_name(card._description_font) == 'Tiny5'
 
     def test_the_title_screen_names_tiny5_as_the_screen_font(self):
         """The launcher is the class the engine is given: its games' engine screens read it."""
@@ -1085,3 +1115,22 @@ class TestTheFontCacheFill:
         assert hosts.requested == [_tiny5_url()]
         assert f'fetched {TINY5_ID}' in capsys.readouterr().out.splitlines()
         assert missing_fonts(font_ids=(TINY5_ID,), game_package=GAME_FONT_CATALOG_PACKAGE) == ()
+
+
+@pytest.mark.draws_frames
+def test_one_escape_asks_for_no_quit(mocker):
+    """One Esc, pressed then let go, asks for no quit: Escape does nothing on the title.
+
+    Each half counts (``RunningGame.quits_asked_for_by``): the base scene's quit on Esc's release
+    never fires here
+    (bugs/2026-12-19-escape-on-the-pause-or-game-over-screen-asks-to-quit-twice.md).
+    """
+    with _running_title_screen(input_mode=InputMode.JOYSTICK) as (game, scene):
+        releases = mocker.spy(scene, 'on_key_up_event')
+
+        if not isinstance(game.manager.active_scene, TitleScene):
+            pytest.fail(f'The title screen is not up: {game.manager.active_scene}')
+
+        assert game.quits_asked_for_by(pygame.K_ESCAPE) == (0, 0)
+        # The release arrived
+        assert releases.call_count == 1

@@ -14,8 +14,10 @@ tick skipped while the replay was behind are not failures).
 
 from __future__ import annotations
 
+import itertools
 from pathlib import Path
 
+import pytest
 from scripts.replay_schedule import (
     main,
     milliseconds,
@@ -25,7 +27,11 @@ from scripts.replay_schedule import (
 
 from glitchygames.bundled_demos import bundled_demos
 from glitchygames.exit_codes import ExitCode
+from glitchygames.live_sources import LiveSources
 from glitchygames.replay.pacer import RecordedFramePacer
+from glitchygames.replay.tools.golden_traces import FRAME_SECONDS
+from glitchygames.replay.tools.scripted_sessions import record_scripted_session
+from tests.stand_in_harness_games import SteeredPaddleScene, steered_paddle_script
 from tests.test_our_stored_paths import tracked_files
 from tests.workspace_expectations import MEMBER_PACKAGES
 from tests.workspace_goldens import every_games_golden
@@ -37,8 +43,19 @@ RECORDING_SUFFIX = '.jsonl.gz'
 GOLDEN_TRACE_BASELINES = 'tests/world/golden/'
 NORMAL_SPEED = 1.0
 TWICE_THE_SPEED = 2.0
-# PaddleSlap's bundled demo, whose frame 286 (28.63 ms) a broken rule 2 hides
-RALLY_DEMO = PROJECT_ROOT / 'src/games/paddleslap/src/paddleslap/demos/rally.jsonl.gz'
+# The recording made for the weakened-condition tests (planted_long_frame_recording): every
+# frame lasts the harness's 60 Hz tick but two. PLANTED_LONG_FRAME lasts PLANTED_LONG_SECONDS,
+# between one tick and two, as a frame the live game ran long does; the frame after it lasts
+# PLANTED_CATCH_UP_SECONDS, as the short frame the game's pacing caught up with does. The real
+# behind condition presents the long frame at 1x; one that owes the next frame alone runs the
+# catch-up frame in the same tick and hides it. Made for the tests, so no re-record of a real
+# recording can take it away (a measured slow frame, golden-classic's 460 and then rally's 286,
+# did: owner, 2026-12-19)
+PLANTED_FRAME_COUNT = 60
+PLANTED_LONG_FRAME = 30
+PLANTED_LONG_SECONDS = 0.03
+PLANTED_CATCH_UP_SECONDS = 0.005
+PLANTED_RECORDING_NAME = 'planted-long-frame.jsonl.gz'
 
 
 def committed_recordings() -> list[Path]:
@@ -55,34 +72,53 @@ def committed_recordings() -> list[Path]:
     )
 
 
+def recording_problems(*, recording: Path, name: str, speed: float) -> list[str]:
+    """Return a recording's hidden frames, and the frames the viewer's behind flag disagrees on.
+
+    Args:
+        recording: The recording.
+        name: How the lines name it.
+        speed: The replay speed simulated.
+
+    Returns:
+        ``<name>: frame N (X ms) is hidden`` and ``<name>: the viewer disagrees on whether frame
+        N ran behind`` lines.
+
+    """
+    schedule = simulate_schedule(frame_seconds=recorded_frame_seconds(path=recording), speed=speed)
+    return [
+        *(
+            f'{name}: frame {frame} '
+            # A frame lasts its next frame's dt; a hidden frame always has a next frame
+            f'({milliseconds(seconds=schedule.frame_seconds[frame + 1])}) is hidden'
+            for frame in schedule.hidden
+        ),
+        *(
+            f'{name}: the viewer disagrees on whether frame {frame} ran behind'
+            for frame in schedule.behind_disagreements
+        ),
+    ]
+
+
 def schedule_problems(*, speed: float) -> list[str]:
-    """Return every hidden frame, and every frame the viewer's behind flag disagrees on.
+    """Return every committed recording's problems (``recording_problems``), by recording.
 
     Args:
         speed: The replay speed simulated.
 
     Returns:
-        ``<recording>: frame N (X ms) is hidden`` and ``<recording>: the viewer disagrees on
-        whether frame N ran behind`` lines, by recording.
+        The lines, by recording.
 
     """
-    problems = []
-    for recording in committed_recordings():
-        name = recording.relative_to(PROJECT_ROOT).as_posix()
-        schedule = simulate_schedule(
-            frame_seconds=recorded_frame_seconds(path=recording), speed=speed
+    return [
+        line
+        for recording in committed_recordings()
+        for line in recording_problems(
+            recording=recording,
+            name=recording.relative_to(PROJECT_ROOT).as_posix(),
+            speed=speed,
         )
-        problems.extend(
-            f'{name}: frame {frame} '
-            # A frame lasts its next frame's dt; a hidden frame always has a next frame
-            f'({milliseconds(seconds=schedule.frame_seconds[frame + 1])}) is hidden'
-            for frame in schedule.hidden
-        )
-        problems.extend(
-            f'{name}: the viewer disagrees on whether frame {frame} ran behind'
-            for frame in schedule.behind_disagreements
-        )
-    return problems
+    ]
 
 
 def test_every_committed_recording_presents_every_frame_at_normal_speed():
@@ -108,15 +144,61 @@ def weakened_owes_beyond_a_tick(
     return pacer.accumulated_seconds >= frame_seconds
 
 
-def test_a_weakened_behind_condition_is_caught_by_the_guard(mocker):
-    """A broken viewer behind condition hides rally frame 286; the guard names it.
+@pytest.fixture
+def planted_long_frame_recording(mocker, tmp_path) -> Path:
+    """Record the steered paddle stand-in with one long frame planted, through the engine.
+
+    The engine's scripted-session recorder (the one scripts/record_scripted_session.py calls)
+    records the stand-in (tests/stand_in_harness_games.py) in this process. The live frame-time
+    door, which the harness pins to FRAME_SECONDS, serves PLANTED_LONG_SECONDS and then
+    PLANTED_CATCH_UP_SECONDS once, so the recording holds those dts where a frame the live game
+    ran long and its catch-up frame would (.claude/rules/testing.md, "Live frames take a fixed
+    frame time").
+
+    Returns:
+        The recording's path.
+
+    """
+    # GameEngine._shutdown quits pygame; later tests on this worker still need it
+    mocker.patch('pygame.quit')
+    mocker.patch('pygame.display.quit')
+    # A frame lasts its next frame's dt (the time from its start to the next one's)
+    served_frames = itertools.count()
+    planted_seconds = {
+        PLANTED_LONG_FRAME + 1: PLANTED_LONG_SECONDS,
+        PLANTED_LONG_FRAME + 2: PLANTED_CATCH_UP_SECONDS,
+    }
+
+    def frame_seconds(_sources: LiveSources, *, measured: float) -> float:
+        del measured
+        return planted_seconds.get(next(served_frames), FRAME_SECONDS)
+
+    mocker.patch.object(LiveSources, 'frame_seconds', autospec=True, side_effect=frame_seconds)
+    path = tmp_path / PLANTED_RECORDING_NAME
+    record_scripted_session(
+        scene_class=SteeredPaddleScene,
+        script=steered_paddle_script(),
+        frame_count=PLANTED_FRAME_COUNT,
+        path=path,
+    )
+    recorded = recorded_frame_seconds(path=path)
+    assert len(recorded) == PLANTED_FRAME_COUNT
+    assert {
+        frame: seconds for frame, seconds in enumerate(recorded) if seconds != FRAME_SECONDS
+    } == planted_seconds
+    return path
+
+
+@pytest.mark.draws_frames
+def test_a_weakened_behind_condition_is_caught_by_the_guard(mocker, planted_long_frame_recording):
+    """A broken viewer behind condition hides the planted long frame; the guard names it.
 
     The guard derives behind itself, so the viewer's own condition (and rule 2 built on it)
-    breaking cannot hide the frame from it. The frame is one the live game ran long, which the
-    real condition presents and the weakened one hides. It was Brave Adventurer's golden-classic
-    frame 460 (34.02 ms) until that golden was re-recorded (games pause on P, 2026-12-19): the new
-    recording has no such frame, as a slow frame is the recording machine's measured time.
+    breaking cannot hide the frame from it. With the real condition the frame is presented.
     """
+    problems_with_the_real_condition = recording_problems(
+        recording=planted_long_frame_recording, name=PLANTED_RECORDING_NAME, speed=NORMAL_SPEED
+    )
     mocker.patch.object(
         RecordedFramePacer,
         '_owes_beyond_a_tick',
@@ -124,15 +206,27 @@ def test_a_weakened_behind_condition_is_caught_by_the_guard(mocker):
         side_effect=weakened_owes_beyond_a_tick,
     )
 
-    problems = schedule_problems(speed=NORMAL_SPEED)
+    problems = recording_problems(
+        recording=planted_long_frame_recording, name=PLANTED_RECORDING_NAME, speed=NORMAL_SPEED
+    )
 
-    assert (
-        'src/games/paddleslap/src/paddleslap/demos/rally.jsonl.gz: frame 286 (28.63 ms) is hidden'
-    ) in problems
+    assert problems_with_the_real_condition == []
+    assert [line for line in problems if line.endswith(' is hidden')] == [
+        (
+            f'{PLANTED_RECORDING_NAME}: frame {PLANTED_LONG_FRAME} '
+            f'({milliseconds(seconds=PLANTED_LONG_SECONDS)}) is hidden'
+        )
+    ]
 
 
-def test_a_weakened_behind_condition_is_caught_by_the_tool(mocker, capsys):
-    """The schedule tool, on the same broken viewer, names rally frame 286 and fails."""
+@pytest.mark.draws_frames
+def test_a_weakened_behind_condition_is_caught_by_the_tool(
+    mocker, capsys, planted_long_frame_recording
+):
+    """The schedule tool, on the same broken viewer, names the planted long frame and fails."""
+    arguments = [str(planted_long_frame_recording), '--summary']
+    exit_code_with_the_real_condition = main(arguments=arguments)
+    capsys.readouterr()
     mocker.patch.object(
         RecordedFramePacer,
         '_owes_beyond_a_tick',
@@ -140,11 +234,12 @@ def test_a_weakened_behind_condition_is_caught_by_the_tool(mocker, capsys):
         side_effect=weakened_owes_beyond_a_tick,
     )
 
-    exit_code = main(arguments=[str(RALLY_DEMO), '--summary'])
+    exit_code = main(arguments=arguments)
 
     output = capsys.readouterr().out
+    assert exit_code_with_the_real_condition == ExitCode.SUCCESS
     assert exit_code == ExitCode.REPLAY_DIVERGED
-    assert 'hidden: 286' in output
+    assert f'hidden: {PLANTED_LONG_FRAME},' in output
 
 
 def test_every_golden_and_bundled_demo_is_checked():

@@ -35,6 +35,8 @@ from glitchygames.input.input_devices import (
     InputDevices,
     InputMode,
     RecordedDevices,
+    dispatched_layer,
+    dispatched_layers,
     recorded_devices,
     scene_start_devices_record,
 )
@@ -597,6 +599,69 @@ class TestDispatch:
     def test_device_events_always_pass(self, devices, event_type):
         """Device events are not input events (rule 1)."""
         assert devices.dispatches(event_type=event_type, instance_id=77) is True
+
+
+class TestDispatchedLayer:
+    """The layer a device's input events reach handlers from, by input mode (rules 1 and 2)."""
+
+    @pytest.mark.parametrize(
+        ('input_mode', 'mapped', 'expected'),
+        [
+            (InputMode.AUTO, True, DeviceLayer.CONTROLLER),
+            (InputMode.AUTO, False, DeviceLayer.JOYSTICK),
+            (InputMode.CONTROLLER, True, DeviceLayer.CONTROLLER),
+            (InputMode.CONTROLLER, False, None),
+            (InputMode.JOYSTICK, True, DeviceLayer.JOYSTICK),
+            (InputMode.JOYSTICK, False, DeviceLayer.JOYSTICK),
+        ],
+    )
+    def test_the_layer_by_mode_and_mapping(self, input_mode, mapped, expected):
+        """Each mode's layer for a mapped pad and for an unmapped device, or None if hidden.
+
+        Auto: a mapped pad's controller layer, else the joystick; controller mode hides an
+        unmapped device; joystick mode reads every device on the joystick layer.
+        """
+        assert dispatched_layer(input_mode=input_mode, mapped=mapped) is expected
+
+    @pytest.mark.parametrize('input_mode', list(InputMode))
+    def test_the_registry_dispatches_by_the_rule(self, input_mode):
+        """The devices a registry synchronizes dispatch from the layer the rule names, or none."""
+        registry = _install(is_controller_answers={0: False})
+        stick, pad = _opened(registry)
+        devices = InputDevices(input_mode=input_mode)
+        devices.synchronize(joysticks={5: stick, 9: pad.as_joystick()}, controllers={9: pad})
+
+        for instance_id, mapped in ((5, False), (9, True)):
+            layer = dispatched_layer(input_mode=input_mode, mapped=mapped)
+            assert (
+                devices.dispatches(event_type=pygame.JOYBUTTONDOWN, instance_id=instance_id),
+                devices.dispatches(event_type=pygame.CONTROLLERBUTTONDOWN, instance_id=instance_id),
+            ) == (layer is DeviceLayer.JOYSTICK, layer is DeviceLayer.CONTROLLER)
+
+
+class TestDispatchedLayers:
+    """Every layer some device dispatches from in an input mode, derived from the one rule."""
+
+    @pytest.mark.parametrize(
+        ('input_mode', 'expected'),
+        [
+            (InputMode.AUTO, {DeviceLayer.CONTROLLER, DeviceLayer.JOYSTICK}),
+            (InputMode.CONTROLLER, {DeviceLayer.CONTROLLER}),
+            (InputMode.JOYSTICK, {DeviceLayer.JOYSTICK}),
+        ],
+    )
+    def test_the_layers_by_mode(self, input_mode, expected):
+        """Auto both layers; controller mode the controller layer; joystick mode the joystick."""
+        assert dispatched_layers(input_mode=input_mode) == expected
+
+    @pytest.mark.parametrize('input_mode', list(InputMode))
+    def test_a_layer_is_there_exactly_when_a_device_dispatches_from_it(self, input_mode):
+        """The invariant: the set is the device rule's answers, mapped and not, but hidden."""
+        answers = {
+            dispatched_layer(input_mode=input_mode, mapped=mapped) for mapped in (True, False)
+        }
+
+        assert dispatched_layers(input_mode=input_mode) == answers - {None}
 
 
 class TestRumble:

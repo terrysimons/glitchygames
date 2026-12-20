@@ -15,17 +15,18 @@ import pytest
 
 import dt_demo
 from glitchygames.color import WHITE
-from glitchygames.events import KeyEvent
 from glitchygames.fonts import FontManager
 from glitchygames.fonts.font_manager import bundled_font_path
-from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.ui import TextSprite
 from tests.demo_runs import engine_run_environment, run_demo_main
+from tests.running_game_support import running_game
 
 if TYPE_CHECKING:
     from collections.abc import Generator
 
     from pytest_mock import MockerFixture
+
+    from tests.running_game_support import RunningGame
 
 # The demo's square: 40 pixels wide, its top 30 pixels below the middle of the screen
 SQUARE_SIZE = 40
@@ -46,30 +47,6 @@ def engine_run(mocker: MockerFixture) -> Generator[None]:
 
     """
     yield from engine_run_environment(mocker)
-
-
-def _hold_keys(*keys: int) -> None:
-    """Make the frame's polled input hold exactly ``keys``."""
-    set_current_input(
-        snapshot=InputSnapshot(
-            pressed_scancodes=frozenset(),
-            modifiers=0,
-            mouse_position=(0, 0),
-            mouse_buttons=(False, False, False),
-            mouse_focused=True,
-            held_key_codes=frozenset(keys),
-        )
-    )
-
-
-def _key_down(key: int) -> KeyEvent:
-    """Return a KEYDOWN event for ``key``.
-
-    Returns:
-        The event.
-
-    """
-    return KeyEvent(pygame.KEYDOWN, key=key, mod=0, unicode='', scancode=0)
 
 
 def _demo_text(text: str) -> pygame.Surface:
@@ -126,10 +103,21 @@ def _draw_frame(scene: dt_demo.Game) -> None:
     scene.render(scene.screen)
 
 
-def _start_the_square(scene: dt_demo.Game) -> None:
-    """Press Space, which starts the square."""
-    _hold_keys(pygame.K_SPACE)
-    scene.on_key_down_event(_key_down(pygame.K_SPACE))
+@pytest.fixture
+def running() -> Generator[tuple[RunningGame, dt_demo.Game]]:
+    """Run the demo in the engine's frame harness, its frames taking no time until told.
+
+    Yields:
+        The running game and the demo's scene.
+
+    """
+    with running_game(scene_class=dt_demo.Game) as (game, scene):
+        yield game, scene
+
+
+def _start_the_square(game: RunningGame) -> None:
+    """Press Space, which starts the square, in a frame that takes no time."""
+    game.key_down(pygame.K_SPACE)
 
 
 @pytest.fixture
@@ -156,15 +144,14 @@ def test_before_space_the_square_waits_at_the_left_edge(scene: dt_demo.Game) -> 
 
 
 @pytest.mark.draws_frames
-def test_space_starts_the_square_moving_frame_rate_independently(scene: dt_demo.Game) -> None:
+def test_space_starts_the_square_moving_frame_rate_independently(running) -> None:
     """After Space the square moves 300 pixels a second and the clock counts the seconds."""
-    _hold_keys(pygame.K_SPACE)
-    scene.on_key_down_event(_key_down(pygame.K_SPACE))
+    game, scene = running
+    _start_the_square(game)
 
     # Two short frames move it as far as one long frame would
-    scene.dt_tick(0.25)
-    scene.dt_tick(0.25)
-    _draw_frame(scene)
+    game.run_frame_taking(0.25)
+    game.run_frame_taking(0.25)
 
     assert scene.screen is not None
     assert _shows(scene.screen, image=_demo_text('Time: 0.5'), topleft=(0, 0))
@@ -176,13 +163,14 @@ def test_space_starts_the_square_moving_frame_rate_independently(scene: dt_demo.
 
 
 @pytest.mark.draws_frames
-def test_other_keys_do_not_start_it(scene: dt_demo.Game) -> None:
+def test_other_keys_do_not_start_it(running, mocker: MockerFixture) -> None:
     """A key down while Space is not held leaves the square where it is."""
-    _hold_keys(pygame.K_a)
-    scene.on_key_down_event(_key_down(pygame.K_a))
+    game, scene = running
+    pressed = mocker.spy(scene, 'on_key_down_event')
+    game.key_down(pygame.K_a)
+    assert pressed.call_count == 1
 
-    scene.dt_tick(0.5)
-    _draw_frame(scene)
+    game.run_frame_taking(0.5)
 
     assert scene.screen is not None
     assert _shows(scene.screen, image=_demo_text('Time: 0.0'), topleft=(0, 0))
@@ -190,22 +178,20 @@ def test_other_keys_do_not_start_it(scene: dt_demo.Game) -> None:
 
 
 @pytest.mark.draws_frames
-def test_crossing_the_screen_shows_the_time_it_took(scene: dt_demo.Game) -> None:
+def test_crossing_the_screen_shows_the_time_it_took(running) -> None:
     """When the square has left the screen, the time it took is shown, and kept."""
+    game, scene = running
     assert scene.screen is not None
     crossing_seconds = (scene.screen_width + 1) / SQUARE_SPEED
-    _hold_keys(pygame.K_SPACE)
-    scene.on_key_down_event(_key_down(pygame.K_SPACE))
-    scene.dt_tick(crossing_seconds)
-    _draw_frame(scene)
+    _start_the_square(game)
+    game.run_frame_taking(crossing_seconds)
 
     record_text = _demo_text(f'Time: {round(crossing_seconds, 2)}')
     record_position = (scene.screen_width // 4, scene.screen_height // 2)
     assert _shows(scene.screen, image=record_text, topleft=record_position)
 
     # Later frames keep the first crossing time, while the clock runs on
-    scene.dt_tick(1.0)
-    _draw_frame(scene)
+    game.run_frame_taking(1.0)
 
     assert _shows(scene.screen, image=record_text, topleft=record_position)
     assert _shows(
@@ -214,13 +200,34 @@ def test_crossing_the_screen_shows_the_time_it_took(scene: dt_demo.Game) -> None
 
 
 @pytest.mark.draws_frames
-def test_the_square_is_a_sprite_that_follows_its_position(scene: dt_demo.Game) -> None:
+def test_a_frame_given_its_own_time_leaves_the_runs_frame_time_as_it_was(running) -> None:
+    """After ``run_frame_taking`` (the shared stage's), a plain frame takes the run's own time.
+
+    The run's frames take no time here (``running_game``'s ``frame_seconds``): the long frame
+    moves the square, and the plain frame after it leaves it, and the clock, where they were.
+    """
+    game, scene = running
+    _start_the_square(game)
+
+    game.run_frame_taking(0.25)
+    assert scene.rect_pos == pytest.approx(SQUARE_SPEED * 0.25)
+    position_after_the_long_frame = scene.rect_pos
+    time_after_the_long_frame = scene.game_time
+
+    game.run_frame()
+
+    assert scene.rect_pos == position_after_the_long_frame
+    assert scene.game_time == time_after_the_long_frame
+
+
+@pytest.mark.draws_frames
+def test_the_square_is_a_sprite_that_follows_its_position(running) -> None:
     """The square is a sprite of the scene's group, at the whole pixel of its position."""
-    _start_the_square(scene)
+    game, scene = running
+    _start_the_square(game)
 
     for _ in range(3):
-        scene.dt_tick(0.1234)
-        _draw_frame(scene)
+        game.run_frame_taking(0.1234)
 
     assert scene.square in scene.all_sprites
     assert scene.rect_pos == pytest.approx(SQUARE_SPEED * 0.1234 * 3)
@@ -230,17 +237,16 @@ def test_the_square_is_a_sprite_that_follows_its_position(scene: dt_demo.Game) -
 
 
 @pytest.mark.draws_frames
-def test_the_record_line_is_hidden_until_the_square_crosses(scene: dt_demo.Game) -> None:
+def test_the_record_line_is_hidden_until_the_square_crosses(running) -> None:
     """The crossing time is a text sprite, hidden until the square has left the screen."""
+    game, scene = running
     assert isinstance(scene.record_line, TextSprite)
-    _start_the_square(scene)
-    scene.dt_tick(scene.screen_width / SQUARE_SPEED / 2)
-    _draw_frame(scene)
+    _start_the_square(game)
+    game.run_frame_taking(scene.screen_width / SQUARE_SPEED / 2)
 
     assert not scene.record_line.visible
 
-    scene.dt_tick(scene.screen_width / SQUARE_SPEED)
-    _draw_frame(scene)
+    game.run_frame_taking(scene.screen_width / SQUARE_SPEED)
 
     assert scene.record_line.visible
     assert scene.record_line in scene.all_sprites
@@ -299,14 +305,19 @@ def test_the_fps_line_shows_its_text_at_its_left(
 
 
 @pytest.mark.draws_frames
-def test_update_draws_only_sprites(scene: dt_demo.Game) -> None:
-    """update() draws nothing on the screen: everything shown is the sprite group's."""
+def test_update_draws_only_sprites(running) -> None:
+    """update() draws nothing on the screen: everything shown is the sprite group's.
+
+    Space starts the square on the engine's frame; the crossing's logic, update() and the
+    group's drawing are then called alone, to tell what each draws.
+    """
+    game, scene = running
     assert scene.screen is not None
     background = (0, 0, 0)
     assert scene.background_color is not None
     assert scene.background_color[:3] == background
+    _start_the_square(game)
     scene.screen.fill(background)
-    _start_the_square(scene)
     scene.dt_tick((scene.screen_width + 1) / SQUARE_SPEED)
 
     scene.update()
@@ -386,3 +397,14 @@ def test_the_demo_text_follows_the_font_system(
     _draw_frame(scene)
 
     assert scene.font.is_freetype is (font_system == 'freetype')
+
+
+@pytest.mark.draws_frames
+def test_one_escape_asks_to_quit_once():
+    """One Esc, pressed then let go, asks to quit once: on its release, as every scene does.
+
+    Each half counts (``RunningGame.quits_asked_for_by``), so a press that quit as well would
+    show (bugs/2026-12-19-escape-on-the-pause-or-game-over-screen-asks-to-quit-twice.md).
+    """
+    with running_game(scene_class=dt_demo.Game) as (game, _scene):
+        assert game.quits_asked_for_by(pygame.K_ESCAPE) == (0, 1)

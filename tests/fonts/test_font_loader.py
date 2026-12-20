@@ -904,7 +904,7 @@ def test_the_prompt_states_the_first_source_the_platform_can_read(tmp_path, monk
 
     assert planned_download_bytes(request=request) == 50 * BYTES_PER_KILOBYTE
     assert face_site(request=request) == 'github.com'
-    monkeypatch.setattr(sys, 'platform', 'emscripten')
+    monkeypatch.setattr(sys, 'platform', BROWSER_PLATFORM)
     assert planned_download_bytes(request=request) == len(FONT_CONTENT)
     assert face_site(request=request) == 'raw.githubusercontent.com'
 
@@ -1835,7 +1835,7 @@ class TestTheDownloadClientLoadsOnlyForASession:
         it, are dropped so a fresh import would hit that.
         """
         monkeypatch.delenv(FONT_DOWNLOADS_VARIABLE, raising=False)
-        monkeypatch.setattr(sys, 'platform', 'emscripten')
+        monkeypatch.setattr(sys, 'platform', BROWSER_PLATFORM)
         mocker.patch.dict(sys.modules, {'httpx2': None})
         for client_module in ('glitchygames.fonts.session', 'glitchygames.fonts.fetch'):
             monkeypatch.delitem(sys.modules, client_module, raising=False)

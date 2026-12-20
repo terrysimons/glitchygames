@@ -83,7 +83,13 @@ from glitchygames.input.devices import (
     ReplayMidiInput,
     ReplayMidiOutput,
 )
-from glitchygames.input.input_devices import InputMode, RecordedDevices, recorded_devices
+from glitchygames.input.input_devices import (
+    DeviceLayer,
+    InputMode,
+    RecordedDevices,
+    dispatched_layer,
+    recorded_devices,
+)
 from glitchygames.live_sources import LiveSources
 from glitchygames.performance import AdaptiveClamping
 from glitchygames.recording import json_safe_value, post_input_event
@@ -2197,6 +2203,30 @@ class TestInitializeEventManagers:
             (STAND_IN_PAD.instance_id, None)
         ]
 
+    @pytest.mark.usefixtures('event_blocking_restored')
+    @pytest.mark.parametrize('input_mode', list(InputMode))
+    def test_a_controller_manager_exactly_when_the_mode_dispatches_controller_events(
+        self, mocker, input_mode
+    ):
+        """The engine's rule (input_devices.dispatched_layer) decides the controller manager.
+
+        Some device dispatches controller-layer events in the mode: a manager, and SDL's
+        controller events allowed. None does: no manager, and the events blocked.
+        """
+        engine = _make_engine(mocker, '--input-mode', input_mode.value)
+        engine.scene_manager.engine_options = engine.options
+        install_stand_in_devices(descriptors=[STAND_IN_PAD])
+        controller_layer_dispatched = DeviceLayer.CONTROLLER in {
+            dispatched_layer(input_mode=input_mode, mapped=mapped) for mapped in (True, False)
+        }
+
+        engine._initialize_event_managers()
+
+        assert (engine.controller_manager is not None) is controller_layer_dispatched
+        assert [
+            pygame.event.get_blocked(event_type) for event_type in events.CONTROLLER_EVENTS
+        ] == [not controller_layer_dispatched] * len(events.CONTROLLER_EVENTS)
+
 
 class TestStartMethod:
     """Test GameEngine.start method paths."""
@@ -3135,6 +3165,55 @@ class TestPlaybackDevices:
         assert ControllerEventManager not in current_context().value(
             slot=events_base.SHARED_INSTANCES_SLOT
         )
+
+    @pytest.mark.parametrize('recorded_mode', list(InputMode))
+    @pytest.mark.parametrize(
+        'live_input_mode', ['auto', 'joystick'], ids=['live-manager', 'no-live-manager']
+    )
+    def test_a_scope_has_a_controller_manager_exactly_when_its_mode_dispatches_controller_events(
+        self, mocker, recorded_mode, live_input_mode
+    ):
+        """The recording's mode decides by the engine's rule (input_devices.dispatched_layer).
+
+        The scope uses the live manager when there is one and it is needed, makes its own when
+        it is needed and there is none (released as the scope ends), and has none otherwise;
+        the live game's manager, or none, is back after the scope.
+        """
+        engine, _scene = _engine_with_devices(mocker, input_mode=live_input_mode)
+        live_controller_manager = engine.controller_manager
+        registry = _playback_door(
+            mocker,
+            descriptors=[RECORDED_PAD],
+            answers=[
+                EnumerationAnswer(call=CONTROLLER_COUNT_CALL, device_index=None, value=1),
+                EnumerationAnswer(call=IS_CONTROLLER_CALL, device_index=0, value=True),
+                EnumerationAnswer(call=JOYSTICK_COUNT_CALL, device_index=None, value=1),
+            ],
+        )
+        controller_layer_dispatched = DeviceLayer.CONTROLLER in {
+            dispatched_layer(input_mode=recorded_mode, mapped=mapped) for mapped in (True, False)
+        }
+
+        engine.enter_playback_devices(
+            recorded=RecordedDevices(input_mode=recorded_mode, scene_start_devices=None),
+            registry=registry,
+        )
+
+        scope_controller_manager = engine.controller_manager
+        assert (scope_controller_manager is not None) is controller_layer_dispatched
+        assert (
+            live_controller_manager is not None
+            and scope_controller_manager is live_controller_manager
+        ) is (live_controller_manager is not None and controller_layer_dispatched)
+
+        engine.exit_playback_devices()
+
+        assert engine.controller_manager is live_controller_manager
+        # A manager the scope made is released with it; the live game's stays
+        assert (
+            ControllerEventManager
+            in current_context().value(slot=events_base.SHARED_INSTANCES_SLOT)
+        ) is (live_controller_manager is not None)
 
     def test_an_instant_replays_devices_are_adopted_asking_the_door_nothing(self, mocker):
         """The journal's devices become stand-ins: no count, open or is_controller is asked.

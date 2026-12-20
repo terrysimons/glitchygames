@@ -1212,7 +1212,9 @@ gets every other turn. So a scene writes nothing for its text boxes to scroll, m
 them itself, and its own use of the wheel (a zoom) stops over a box, at the ends of the box's text too.
 Sprites that do not scroll are looked through, so a game's own pointer sprite, or a panel drawn over a
 box, does not stop the box from scrolling. A panel or popup that must stop it sets `TAKES_MOUSE_WHEEL = True`
-and ignores the turn: its `on_mouse_wheel_event` does nothing. A notch's owner is decided once, at its
+and ignores the turn: its `on_mouse_wheel_event` does nothing. A sprite of any kind that sets it with
+no `on_mouse_wheel_event` (pygame's own) takes the turn the same way: the mouse manager asks before
+calling (`src/glitchygames/sprite_calls.py`), and the scene gets nothing. A notch's owner is decided once, at its
 press (`SceneManager._wheel_press_is_nobodys`), by the frame's polled pointer
 (`current_input().mouse_position`; a `MOUSEWHEEL` has no position), not the press's own `pos`.
 `HeldPresses` notes the answer, and the release goes the same way wherever and in whatever frame it
@@ -1259,6 +1261,18 @@ A sprite with no mouse handlers at all, such as a replay's ghost, is not there f
 `sprites_under_pointer()` (`src/glitchygames/events/mouse.py`), the one hit test of the proxy, of
 `Scene.sprites_at_position()` and of the menus, leaves it out, and what is below gets the event and
 the focus.
+
+**Every engine path asks a sprite for a method before calling it.** A scene's group may hold any
+sprite pygame's groups take: the engine's own (each a `RootSprite`, with every handler and hook), a
+replay's ghost, and pygame's own sprites, which have none of them. So the scene's frame
+(`update_nested_sprites` on each sprite), the presses, releases, drags and drops, the wheel, the
+focus (`on_focus_lost`), key capture and the debug overlay (`debug_draw`) all call through one
+helper, `call_sprite_handler()` (or `sprite_method()`, for a caller that must know first), in
+`src/glitchygames/sprite_calls.py`: a sprite without the method is passed over, and one with only
+some handlers gets only the calls it has (the owner, 2026-12-19:
+bugs/2026-12-18-a-plain-pygame-sprite-in-a-running-scene-crashes-the-frame.md). The menus ask by
+type instead: they look only at the `MenuItem`s under the pointer. `tests/test_sprite_calls_ask_first.py`
+fails an engine module that calls one of those methods on a sprite without asking.
 
 ## Keyboard Chord Detection
 
@@ -1334,6 +1348,9 @@ capture does, whether or not it still has the focus
   that loses the focus may never get the release of a key held then, so `HeldPresses` forgets the
   keys held at `WINDOWFOCUSLOST`: the key's next press is a new one, which goes to the sprite
   focused then (and, with nothing focused, may quit).
+- A sprite that took the press but has no release handler (pygame's own sprite with only
+  `on_key_down_event`) is passed over at the release, which then goes to no sprite
+  (`src/glitchygames/sprite_calls.py`).
 - A press that ends the focus (Esc in a `MultiLineTextBox`) still hands its release to the box,
   and an `InputBox` lets go of the focus on a Tab or Esc release, so either works straight on a
   plain scene with no owner forwarding keys.
@@ -1355,6 +1372,18 @@ True, nor for a repeat of a key already down, so the Esc that ends the typing is
 quits. The same goes for
 a menu item while the mouse button is held on it. A scene that takes keys in something that is no
 sprite with `is_active` overrides `has_keyboard_focus`.
+
+**One Esc asks to quit at most once.** A scene that acts on Esc's press (the pause and game-over
+screens quit on it; Drawing Fire's Esc is a seat's Back) takes the release as its own: its
+`on_key_up_event` calls `Scene.consume_key_release(key=...)` for that key instead of the base
+handler. `consume_key_release` forgets the press `record_key_press` noted (the base handler forgets
+each release's press through it too), and the base handler's quit never runs for that release
+(bugs/2026-12-19-escape-on-the-pause-or-game-over-screen-asks-to-quit-twice.md). Skipping the base
+handler also skips its key capture: a scene whose press of that key reached a sprite that captured
+it must still hand the release to that sprite (`hand_key_release_to_pressed_sprite`). Every built-in
+scene's count is checked in `tests/scenes/builtin_scenes/test_pause_screen.py`, and every game
+scene with its own key handler in its member's tests
+(`tests/test_every_escape_handling_scene_is_checked.py`).
 
 ## A widget restores what it changes
 
