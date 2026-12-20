@@ -17,7 +17,7 @@ import sound_board_demo
 from glitchygames.audio import Sound
 from glitchygames.display_mode import set_display_mode
 from tests.demo_runs import engine_run_environment, run_demo_main
-from tests.running_game_support import running_game
+from tests.running_game_support import key_repeat_frames, running_game
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
@@ -176,6 +176,31 @@ def test_an_unbound_key_plays_nothing(running, mocker: MockerFixture) -> None:
 
     assert pressed.call_count == 1
     assert _audio(scene).diagnostics().voices_playing == 0
+
+
+@pytest.mark.draws_frames
+@pytest.mark.parametrize(('key', 'step'), [(pygame.K_DOWN, 1), (pygame.K_UP, -1)])
+def test_a_held_arrow_keeps_moving_through_the_rows(running, key: int, step: int) -> None:
+    """An arrow held with SDL's repeats moves one row for the press and one per repeat."""
+    game, scene = running
+    frames = 40
+    moves = 1 + len(key_repeat_frames(frames=frames))
+    assert moves > 1
+
+    game.hold_key(key, frames=frames)
+
+    assert scene.selected_row_index == (step * moves) % len(EXPECTED_ROW_NAMES)
+
+
+@pytest.mark.draws_frames
+def test_a_held_note_key_plays_once(running, mocker: MockerFixture) -> None:
+    """A key that does not opt into repeats still acts once, held with SDL's repeats."""
+    game, scene = running
+    play = mocker.spy(scene, '_do_action')
+
+    game.hold_key(STEP_KEYS[0], frames=40)
+
+    assert play.call_count == 1
 
 
 @pytest.mark.draws_frames

@@ -86,6 +86,7 @@ from tests.fonts.font_hosts import FontHosts
 from tests.input.stand_in_devices import STAND_IN_PAD
 from tests.running_game_support import (
     RunningGame,
+    key_repeat_frames,
     pad_button,
     pad_button_handlers,
     running_game,
@@ -773,6 +774,44 @@ class TestTheTitleScreen:
             brave_adventurer_modes.main()
 
         assert exit_info.value.code == ExitCode.SUCCESS
+
+
+class TestHeldKeysOnTheTitleScreen:
+    """A held key on the title screen: the arrows repeat, every other key acts once."""
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('key', 'step'),
+        [(pygame.K_DOWN, 1), (pygame.K_RIGHT, 1), (pygame.K_UP, -1), (pygame.K_LEFT, -1)],
+        ids=['Down', 'Right', 'Up', 'Left'],
+    )
+    def test_a_held_arrow_moves_the_choice_on_every_repeat(self, mocker, key, step):
+        """An arrow held with SDL's repeats moves the choice for the press and for each repeat."""
+        with _running_title_screen(input_mode=InputMode.JOYSTICK) as (game, scene):
+            game.settle(frames=1)
+            select = mocker.spy(scene, '_select')
+            frames = 40
+            moves = 1 + len(key_repeat_frames(frames=frames))
+
+            game.hold_key(key, frames=frames)
+
+            assert moves > 1
+            assert select.call_count == moves
+            assert all(call.kwargs == {'step': step} for call in select.call_args_list)
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('key', [pygame.K_SPACE, pygame.K_RETURN], ids=['Space', 'Return'])
+    def test_a_held_choose_key_arms_the_choice_once(self, mocker, key):
+        """Choose, held with SDL's repeats, still acts once (only the arrows opt into repeats)."""
+        with _running_title_screen(input_mode=InputMode.JOYSTICK) as (game, scene):
+            game.settle(frames=1)
+            pressed = mocker.spy(scene, '_on_action_pressed')
+            started = mocker.patch.object(scene, 'start_chosen_game')
+
+            game.hold_key(key, frames=40)
+
+            assert pressed.call_count == 1
+            started.assert_called_once_with()
 
 
 class TestTheGamesFonts:

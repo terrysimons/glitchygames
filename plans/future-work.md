@@ -448,11 +448,12 @@ local branches are deleted. The decisions made on the way, for the record:
   - **Bitmappy's Ctrl shortcuts repeat (Ctrl+Z, Ctrl+Y, ...): the owner's call.** Arrow keys
     repeating is wanted in an editor; a held Ctrl+Z undoing step after step may be too (most
     editors do), or may not.
-  - **Menus may opt into repeats: the owner's call.** Brave Adventurer's title (previous/next on the
-    arrows) and the sound board's rows (up/down) now move once per press; a held arrow walking down
-    a menu is a common choice (`bind(..., key_repeats=True)` on those arrows). Zombies' roster and
-    feature card bind no arrows in their ActionMaps. The invariant
-    (tests/replay/test_held_keys_act_once_per_press.py) follows each binding's setting.
+  - ~~**Menus may opt into repeats: the owner's call.**~~ Done 2026-12-19, the owner's decision:
+    Brave Adventurer's title (previous/next on the arrows) and the sound board's rows (up/down) bind
+    their movement arrows with `key_repeats=True`, so a held arrow keeps moving the selection; their
+    choose, quit and note keys still act once. Zombies' roster and feature card bind no arrows in
+    their ActionMaps. The invariant (tests/replay/test_held_keys_act_once_per_press.py) follows each
+    binding's setting.
 - ~~**A key held since before a demo's scene, which repeats in a ride or on a pause screen, ends the demo
   early**~~ Fixed 2026-12-16: the playback counts what the recording's polled input says was down as a
   scene's (the bug record above). A recording from before key codes were recorded plays as it did.
