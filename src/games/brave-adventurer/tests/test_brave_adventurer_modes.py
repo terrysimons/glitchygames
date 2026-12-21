@@ -86,6 +86,7 @@ from tests.fonts.font_hosts import FontHosts
 from tests.input.stand_in_devices import STAND_IN_PAD
 from tests.running_game_support import (
     RunningGame,
+    key_repeat_frames,
     pad_button,
     pad_button_handlers,
     running_game,
@@ -773,6 +774,68 @@ class TestTheTitleScreen:
             brave_adventurer_modes.main()
 
         assert exit_info.value.code == ExitCode.SUCCESS
+
+
+class TestHeldKeysOnTheTitleScreen:
+    """A held key on the title screen: the arrows repeat, every other key acts once."""
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('key', 'step'),
+        [(pygame.K_DOWN, 1), (pygame.K_RIGHT, 1), (pygame.K_UP, -1), (pygame.K_LEFT, -1)],
+        ids=['Down', 'Right', 'Up', 'Left'],
+    )
+    def test_a_held_arrow_moves_the_choice_on_every_repeat(self, key, step):
+        """An arrow held with SDL's repeats moves the choice for the press and for each repeat.
+
+        The choice is read after every frame: it changes on the press's frame and on each
+        repeat's, and on no other (the menu has two cards, so only the frame-by-frame
+        sequence tells one move from six).
+        """
+        with _running_title_screen(input_mode=InputMode.JOYSTICK) as (game, scene):
+            game.settle(frames=1)
+            frames = 40
+            moving_frames = {0, *key_repeat_frames(frames=frames)}
+            assert len(moving_frames) > 1
+            choice = scene.selected_index
+            seen: list[int] = []
+
+            def note_the_choice(frame: int) -> None:
+                seen.append(scene.selected_index)
+
+            game.hold_key(key, frames=frames, after_each_frame=note_the_choice)
+
+            expected: list[int] = []
+            for frame in range(frames):
+                if frame in moving_frames:
+                    choice = (choice + step) % len(GAME_CHOICES)
+                expected.append(choice)
+            assert seen == expected
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('key', [pygame.K_SPACE, pygame.K_RETURN], ids=['Space', 'Return'])
+    def test_a_held_choose_key_arms_the_choice_once(self, mocker, key):
+        """Choose, held with SDL's repeats, still acts once (only the arrows opt into repeats)."""
+        with _running_title_screen(input_mode=InputMode.JOYSTICK) as (game, scene):
+            game.settle(frames=1)
+            pressed = mocker.spy(scene, '_on_action_pressed')
+            started = mocker.patch.object(scene, 'start_chosen_game')
+
+            game.hold_key(key, frames=40)
+
+            assert pressed.call_count == 1
+            started.assert_called_once_with()
+
+    @pytest.mark.draws_frames
+    def test_a_held_q_quits_once(self, mocker):
+        """Q held with SDL's repeats asks the scene manager to quit once."""
+        with _running_title_screen(input_mode=InputMode.JOYSTICK) as (game, scene):
+            game.settle(frames=1)
+            quit_request = mocker.spy(scene.scene_manager, 'quit')
+
+            game.hold_key(pygame.K_q, frames=40)
+
+            assert quit_request.call_count == 1
 
 
 class TestTheGamesFonts:

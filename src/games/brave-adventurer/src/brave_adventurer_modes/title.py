@@ -333,6 +333,7 @@ class TitleScene(Scene):
 
         """
         actions = ActionMap.from_engine_options(options)
+        # A held arrow keeps moving the choice (key_repeats); a held choose or quit key acts once
         for action, scancodes, buttons in (
             (
                 PREVIOUS_ACTION,
@@ -356,7 +357,11 @@ class TitleScene(Scene):
             ),
         ):
             for scancode in scancodes:
-                actions.bind(action, scancode=scancode)
+                actions.bind(
+                    action,
+                    scancode=scancode,
+                    key_repeats=action in {PREVIOUS_ACTION, NEXT_ACTION},
+                )
             for button in buttons:
                 actions.bind(action, controller_button=button)
         return actions
