@@ -55,7 +55,9 @@ because the light is the scene's, not the file's.
 **Non-goals (this plan)**
 
 - Moving the rest of this round's reworked sprites (Zombies, Bitmappy, Paddleslap, Clockwork Keep,
-  Brave, Drawing Fire, the engine assets) to unshaded storage. **(owner)** That waits until the demo
+  Drawing Fire, the engine assets) to unshaded storage. (Brave Adventurer's, its Papyrus sprites,
+  left the list on 2026-12-19, when the owner returned them to their original art; the Classic
+  edition draws in code and has no sprite files.) **(owner)** That waits until the demo
   proves lighting: a later sub-plan.
 - Shadows cast by one sprite onto another; GPU shaders (pygame has none usable in the browser or on
   the Pi); normal maps or height data in files.

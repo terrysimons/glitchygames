@@ -684,8 +684,8 @@ data, terrain, background drawing, sounds and constants with the classic edition
 | Shared with the classic edition (`brave_adventurer_core`, unchanged) | Changed in Papyrus |
 |---|---|
 | `LEVEL_1` and `ScreenData` (re-exported by its `levels.py`) | The player, the three enemies and the gold scarab are `AnimatedSprite`s loaded from TOML files in `sprites/` |
-| `GroundSegment` and `StoneWall` (variable-width primitives, which do not suit fixed pixel art) | Sprites are drawn at twice their former size (the 2026-11-23 8-bit+ rework) at `SPRITE_SCALE` = 1, the same on-screen size as before; TOML hitboxes are in native pixels |
-| The four parallax draw functions and the pits | The player stands on a fixed foot line, `PAPYRUS_PLAYER_HEIGHT` = 54 px below its snapped world y, instead of its hitbox bottom |
+| `GroundSegment` and `StoneWall` (variable-width primitives, which do not suit fixed pixel art) | Sprites are drawn at half their on-screen size and scaled up at `SPRITE_SCALE` = 2 (the original art: #346's 8-bit+ redraws at twice the size, drawn at scale 1, were reverted on 2026-12-19 at the owner's request, at the same on-screen sizes); TOML hitboxes are in native pixels |
+| The four parallax draw functions and the pits | The player stands on a fixed foot line, `PAPYRUS_PLAYER_HEIGHT` = 54 px (27 native rows at 2x) below its snapped world y, instead of its hitbox bottom |
 | The five sound effects (`sounds.py`) | Animation state machines come from the TOML `[[transition]]` sections (the player's, the cobra's timed strike) |
 | Physics, camera, layer, parallax, scoring and color constants (re-exported by its `constants.py`) | Its own save namespace (`brave-adventurer-papyrus`) and scene `NAME` |
 | The controls (move, jump, pause, quit) | No voice assistant and no mic binding |
@@ -833,10 +833,11 @@ The Papyrus enemies and gold scarab
 `sprite_utils.py`
 :   `prepare_papyrus_sprite()` converts every loaded frame from the
     magenta color key to per-pixel alpha and sets the engine's `AnimatedSprite.scale` to
-    `SPRITE_SCALE`, which draws every frame, rect, hitbox and `draw_offset` at `SPRITE_SCALE` (1
-    since the 2026-11-23 sprite rework; 2 before, BUGS.md #144). The facing flip and the respawn
-    fade are the engine's look (`mirrored`, `alpha`), so they never stack or reach the engine's
-    cached surface (`refresh_drawn_image` is gone).
+    `SPRITE_SCALE`, which draws every frame, rect, hitbox and `draw_offset` at `SPRITE_SCALE` (2:
+    the original art is drawn at half its on-screen size, BUGS.md #144; #346's 8-bit+ redraws at
+    twice the size ran at 1 until the owner returned the original art on 2026-12-19). The facing
+    flip and the respawn fade are the engine's look (`mirrored`, `alpha`), so they never stack or
+    reach the engine's cached surface (`refresh_drawn_image` is gone).
 
 | Papyrus TOML sprite | Animations | Hitbox | State machine |
 |---|---|---|---|
@@ -892,7 +893,7 @@ names; and its one browser page, the title screen, ships all four archives, the 
 | `src/games/brave-adventurer/src/brave_adventurer_papyrus/enemies.py` | `PapyrusCobra`, `PapyrusScarab`, `PapyrusScorpion` |
 | `src/games/brave-adventurer/src/brave_adventurer_papyrus/terrain.py` | `PapyrusGoldScarab`; re-exports the shared `GroundSegment` and `StoneWall` |
 | `src/games/brave-adventurer/src/brave_adventurer_papyrus/levels.py` | `PapyrusLevelManager`; re-exports `LEVEL_1` |
-| `src/games/brave-adventurer/src/brave_adventurer_papyrus/sprite_utils.py` | Color key to alpha, `scale` set to 2x, per-tick image refresh |
+| `src/games/brave-adventurer/src/brave_adventurer_papyrus/sprite_utils.py` | Color key to alpha, `scale` set to `SPRITE_SCALE` (2x) |
 | `src/games/brave-adventurer/src/brave_adventurer_papyrus/constants.py` | Re-exports the shared constants; `SPRITE_SCALE`, the Papyrus heights, `SPRITES_DIR` |
 | `src/games/brave-adventurer/src/brave_adventurer_papyrus/sprites/*.toml` | The pixel art, hitboxes and state machines |
 | `src/glitchygames/scenes/builtin_scenes/pause_scene.py`, `game_over_scene.py` | The engine's pause and game-over screens |
