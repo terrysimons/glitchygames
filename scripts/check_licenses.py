@@ -14,7 +14,9 @@ component's license string is normalized to an SPDX identifier and checked again
 
 - ``ALLOWLIST``: permissive licenses (attribution at most), accepted without review.
 - ``DENYLIST``: strong copyleft (GPL, AGPL), refused.
-- ``EXCEPTIONS``: packages the owner reviewed and cleared by name, with reviewer and date.
+- ``EXCEPTIONS``: PyPI packages the owner reviewed and cleared by name, with reviewer and date.
+  They apply only to ``pkg:pypi`` components, the Python packages each was written for (the
+  owner, 2026-12-21): another ecosystem's package of the same name is checked like any other.
 
 Anything else, LGPL and MPL included, is unreviewed and fails: a new package with unclear
 license metadata surfaces to a reviewer rather than slipping in. Exits non-zero on any violation.
@@ -155,7 +157,7 @@ EXCEPTIONS: dict[str, str] = {
         'imported or bundled (the owner: "Yeah dev group"; Terry Simons, 2026-11-16)'
     ),
 }
-"""Per-package exceptions to the allowlist and denylist, each reviewed."""
+"""Per-package exceptions to the allowlist and denylist, each reviewed: PyPI packages only."""
 
 PACKAGE_LICENSE_OVERRIDES: dict[str, tuple[str, str]] = {
     'arrow': ('Apache-2.0', 'classifier: License :: OSI Approved :: Apache Software License'),
@@ -667,6 +669,20 @@ def project_packages(*, project_root: Path) -> frozenset[str]:
     return frozenset({ENGINE_PACKAGE, *(member.distribution for member in members)})
 
 
+def is_excepted(component: dict[str, Any]) -> bool:
+    """Return whether the owner cleared a component in ``EXCEPTIONS``.
+
+    An exception names a PyPI package, so it applies to ``pkg:pypi`` components only (the owner,
+    2026-12-21); a component without a purl has no ecosystem and takes none.
+
+    Returns:
+        True for a PyPI package listed by name.
+
+    """
+    purl_type, _path = _purl_type_and_path(component)
+    return purl_type == 'pypi' and str(component.get('name', '')) in EXCEPTIONS
+
+
 def check_sbom(sbom: dict[str, Any], *, own_packages: frozenset[str]) -> list[Violation]:
     """Return every library component that violates the license policy.
 
@@ -686,7 +702,7 @@ def check_sbom(sbom: dict[str, Any], *, own_packages: frozenset[str]) -> list[Vi
         override = license_override(component)
         license_string = override[0] if override is not None else raw_license(component)
         normalized = normalize_license(license_string)
-        if normalized in ALLOWLIST or name in EXCEPTIONS:
+        if normalized in ALLOWLIST or is_excepted(component):
             continue
         violations.append(
             Violation(

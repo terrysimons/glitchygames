@@ -583,3 +583,41 @@ def test_an_sbom_component_without_a_purl_takes_no_override():
         check_licenses.license_override({**component, 'purl': 'pkg:pypi/arrow@1.0'})
         == (PACKAGE_LICENSE_OVERRIDES['arrow'])
     )
+
+
+def test_an_exception_clears_only_the_pypi_package_it_was_written_for():
+    """The reviewer's plant: a GPL Swift package named ansible-core is denied; PyPI's passes.
+
+    The owner, 2026-12-21: EXCEPTIONS apply only to ``pkg:pypi`` components.
+    """
+    assert 'ansible-core' in EXCEPTIONS
+    sbom = {
+        'components': [
+            library('ansible-core', spdx('GPL-3.0-or-later')),
+            library('ansible-core', spdx('GPL-3.0-or-later'), purl_type='swift'),
+        ]
+    }
+
+    violations = check_licenses.check_sbom(sbom, own_packages=frozenset())
+
+    assert [(violation.package, violation.category) for violation in violations] == [
+        ('ansible-core', ViolationCategory.DENIED)
+    ]
+    assert (
+        check_licenses.check_sbom({'components': sbom['components'][:1]}, own_packages=frozenset())
+        == []
+    )
+
+
+def test_a_component_without_a_purl_takes_no_exception():
+    """No purl, no ecosystem: an exception written for a PyPI package does not apply."""
+    component = {
+        'type': 'library',
+        'name': 'yamllint',
+        'version': '1.0',
+        'licenses': [spdx('GPL-3.0-or-later')],
+    }
+
+    violations = check_licenses.check_sbom({'components': [component]}, own_packages=frozenset())
+
+    assert [violation.package for violation in violations] == ['yamllint']

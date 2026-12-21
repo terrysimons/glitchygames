@@ -420,7 +420,8 @@ the lock pins; a tracked lock file of a kind it cannot read yet fails the scan:
 - **Allowed:** permissive licenses (MIT, BSD, Apache-2.0, ISC, PSF and similar) and MPL-2.0.
 - **Denied:** GPL and AGPL.
 - **Reviewed by name:** everything else, recorded with its reason, reviewer and date in the
-  script's `EXCEPTIONS`.
+  script's `EXCEPTIONS`. An exception clears the PyPI package it names, never a package of
+  another ecosystem with the same name.
 
 ### Obligations when distributing the Bitmappy binary
 
