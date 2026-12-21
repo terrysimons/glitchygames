@@ -162,3 +162,13 @@ meant to test.
 - `RunningEditor.mouse_position` is where the frame shows the pointer. Only a motion moves it,
   as only a motion moves SDL's polled position; a button's `pos` does not. `run_frame` fails if
   it and the posted input disagree.
+
+## Sprite files have pixel fingerprints
+
+Every frame of every tracked sprite file has a fingerprint (size and a digest of the RGBA pixels
+it draws) in `tests/fixtures/sprite_pixel_fingerprints.toml`, checked by
+`tests/test_repository_sprite_pixel_fingerprints.py`. A sprite file you add, remove or change
+(art, or an engine change to what sprites draw) fails it, naming the file, animation and frame.
+Re-take them only for an intended change, as a golden is re-recorded, and review the diff:
+`uv run python -m scripts.record_sprite_fingerprints` (add a new sprite file to git first). Never
+re-take them to make an unintended change pass. Details: docs/architecture/playback/testing.md.

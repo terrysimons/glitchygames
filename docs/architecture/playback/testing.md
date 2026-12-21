@@ -70,6 +70,29 @@ then (`tests/world/test_golden_traces.py`).
   explains nothing fails too, so the list cannot go stale.
 - Later games are covered by their golden replays instead.
 
+## Sprite pixel fingerprints
+
+**Intent:** every sprite file still draws the pixels it drew when its fingerprints were taken.
+Replays compare geometry and state, not pixels: a review once recolored one pixel of a shipped
+sprite and every test and every recording passed (the owner, 2026-12-21).
+
+- Every frame of every sprite file the repository tracks (the one discovery every repository
+  sprite check uses, `repository_sprite_files`) has a fingerprint in
+  `tests/fixtures/sprite_pixel_fingerprints.toml`: its size and the first 16 hex digits of the
+  SHA-256 of the RGBA pixels it draws, loaded through `SpriteFactory.load_sprite`
+  (`src/glitchygames/testing/sprite_fingerprints.py`). Pixels are read in RGBA order, so the
+  display's pixel format does not matter; a pixel that draws nothing (alpha 0, or hidden by a
+  colorkey) counts as (0, 0, 0, 0). A file the loader refuses is recorded with its refusal.
+- `tests/test_repository_sprite_pixel_fingerprints.py` compares, one test per sprite file: a
+  changed frame fails naming its file, animation and frame; a sprite file with no fingerprint and
+  a fingerprint whose file is gone fail too; the recording must be exactly the writer's text.
+  Nothing is drawn on the display, so the tests are not `draws_frames`. The whole check takes
+  about 4 s on 6 workers and 8 s in one process (181 files, 8,372 frames; measured 2026-12-21).
+- After an intended art change, an added or removed sprite file (add it to git first: the
+  discovery reads tracked files) or an engine change to what sprites draw, re-take them with
+  `uv run python -m scripts.record_sprite_fingerprints`, which prints every difference from the
+  recording it replaces, and review the diff as a golden's re-recording is reviewed.
+
 ## Replay-tool tests on stand-in games
 
 **Intent:** the engine's replay machinery works for **any** game, not just ours. Every tool, every
