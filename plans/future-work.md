@@ -2286,9 +2286,9 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
   since the cleanup branch, 2026-10-28, syft scans `uv.lock`, so the SBOM is the same on every
   platform; `scripts/generate_sbom.py`'s docstring.) Done 2026-12-19: the license check covers
   every lock file git tracks (`scripts/lock_files.py`; infra/, services/ai-service/ and
-  src/quicklook/'s locks were never checked before). Left, the owner's call: grype scans only the
-  root SBOM; the other locks' SBOMs (written in the session, not committed) could be scanned too
-  (on 2026-12-19 grype found nothing in any of them). Also left: lock files inside the git
+  src/quicklook/'s locks were never checked before), and done 2026-12-21: grype scans every lock's
+  SBOM too, by the same `.grype.yaml` (the other locks' SBOMs are written in the session, not
+  committed). Left: lock files inside the git
   submodule third_party/pygame-ce are not seen, since `git ls-files` does not descend into a
   submodule and the submodule is its own project (not checked out in every checkout, so
   `--recurse-submodules` would cover it only in some). Check its locks, if it has any, when the

@@ -5288,13 +5288,7 @@ def lock_files_not_license_checked(
     """
     unchecked = []
     for lock_file in lock_files:
-        written = {
-            option_value(command, '--output')
-            for command in commands
-            if command[:3] == ('python', '-m', 'scripts.generate_sbom')
-            and {'--lock', '--output'} <= set(command)
-            and option_value(command, '--lock') == lock_file
-        }
+        written = sboms_written_from(lock_file=lock_file, commands=commands)
         checked = any(
             command[:3] == ('python', '-m', 'scripts.check_licenses')
             and {'--sbom', '--lock'} <= set(command)
@@ -5305,6 +5299,47 @@ def lock_files_not_license_checked(
         if not checked:
             unchecked.append(lock_file)
     return unchecked
+
+
+def sboms_written_from(*, lock_file: str, commands: list[tuple[str, ...]]) -> set[str]:
+    """Return the SBOMs a security-scan run wrote from a lock (scripts.generate_sbom ``--lock``).
+
+    Returns:
+        Their ``--output`` paths.
+
+    """
+    return {
+        option_value(command, '--output')
+        for command in commands
+        if command[:3] == ('python', '-m', 'scripts.generate_sbom')
+        and {'--lock', '--output'} <= set(command)
+        and option_value(command, '--lock') == lock_file
+    }
+
+
+def lock_files_not_grype_scanned(
+    *, lock_files: list[str], commands: list[tuple[str, ...]]
+) -> list[str]:
+    """Return the lock files a security-scan run did not scan with grype by .grype.yaml's rules.
+
+    A lock is scanned when grype ran on an SBOM written from it, failing on high and up, with the
+    one .grype.yaml (the rules the root lock's scan has).
+
+    Returns:
+        The lock files not scanned, in the order given.
+
+    """
+    unscanned = []
+    for lock_file in lock_files:
+        written = sboms_written_from(lock_file=lock_file, commands=commands)
+        scanned = any(
+            command == ('grype', f'sbom:{sbom}', '--fail-on', 'high', '--config', '.grype.yaml')
+            for command in commands
+            for sbom in written
+        )
+        if not scanned:
+            unscanned.append(lock_file)
+    return unscanned
 
 
 def security_scan_commands(*, mocker, monkeypatch, lock_files: str) -> list[tuple[str, ...]]:
@@ -5325,9 +5360,11 @@ def security_scan_commands(*, mocker, monkeypatch, lock_files: str) -> list[tupl
 
 
 def test_the_security_scan_checks_the_licenses_of_every_lock_file_git_tracks(mocker, monkeypatch):
-    """The invariant: every tracked lock file, by git ls-files, is license-checked by the scan.
+    """The invariant: every tracked lock file, by git ls-files, is license-checked and scanned.
 
-    The listing the scan acts on is scripts/lock_files.py's own, run on this repository.
+    The listing the scan acts on is scripts/lock_files.py's own, run on this repository; a lock
+    whose licenses are checked is grype-scanned too, by the same .grype.yaml (the owner,
+    2026-12-21).
     """
     from scripts.lock_files import tracked_lock_files
 
@@ -5344,6 +5381,7 @@ def test_the_security_scan_checks_the_licenses_of_every_lock_file_git_tracks(moc
     commands = security_scan_commands(mocker=mocker, monkeypatch=monkeypatch, lock_files=listing)
 
     assert lock_files_not_license_checked(lock_files=lock_files, commands=commands) == []
+    assert lock_files_not_grype_scanned(lock_files=lock_files, commands=commands) == []
 
 
 def test_a_lock_file_planted_in_a_tree_is_checked_and_a_stale_listing_misses_it(
@@ -5368,16 +5406,46 @@ def test_a_lock_file_planted_in_a_tree_is_checked_and_a_stale_listing_misses_it(
 
     assert lock_files == sorted(planted)
     assert lock_files_not_license_checked(lock_files=lock_files, commands=from_git) == []
+    assert lock_files_not_grype_scanned(lock_files=lock_files, commands=from_git) == []
     assert lock_files_not_license_checked(lock_files=lock_files, commands=by_hand) == [
+        'apple/Package.resolved',
+        'tools/new-project/uv.lock',
+    ]
+    assert lock_files_not_grype_scanned(lock_files=lock_files, commands=by_hand) == [
         'apple/Package.resolved',
         'tools/new-project/uv.lock',
     ]
 
 
+def test_a_lock_license_checked_but_not_grype_scanned_is_found(mocker, monkeypatch):
+    """The scanned check finds a lock whose licenses were checked but whose SBOM grype skipped.
+
+    Planted on the scan's own commands: drop the grype run on infra/uv.lock's SBOM.
+    """
+    commands = security_scan_commands(
+        mocker=mocker,
+        monkeypatch=monkeypatch,
+        lock_files=lock_listing(['infra/uv.lock', 'uv.lock']),
+    )
+    (infra_sbom,) = sboms_written_from(lock_file='infra/uv.lock', commands=commands)
+    without_its_scan = [
+        command for command in commands if command[:2] != ('grype', f'sbom:{infra_sbom}')
+    ]
+
+    assert (
+        lock_files_not_license_checked(lock_files=['infra/uv.lock'], commands=without_its_scan)
+        == []
+    )
+    assert lock_files_not_grype_scanned(lock_files=['infra/uv.lock'], commands=commands) == []
+    assert lock_files_not_grype_scanned(
+        lock_files=['infra/uv.lock'], commands=without_its_scan
+    ) == ['infra/uv.lock']
+
+
 def test_each_other_lock_is_synced_into_its_own_environment_then_scanned_and_checked(
     mocker, monkeypatch
 ):
-    """A uv lock is synced, scanned with --environment and checked; Package.resolved scanned."""
+    """A uv lock is synced, written with --environment, grype-scanned and checked; so is Swift's."""
     import noxfile
 
     commands = security_scan_commands(
@@ -5400,11 +5468,13 @@ def test_each_other_lock_is_synced_into_its_own_environment_then_scanned_and_che
             *('python', '-m', 'scripts.generate_sbom', '--lock', 'infra/uv.lock'),
             *('--output', infra_sbom, '--environment', infra_environment),
         ),
+        ('grype', f'sbom:{infra_sbom}', '--fail-on', 'high', '--config', '.grype.yaml'),
         ('python', '-m', 'scripts.check_licenses', '--sbom', infra_sbom, '--lock', 'infra/uv.lock'),
         (
             *('python', '-m', 'scripts.generate_sbom', '--lock', 'src/quicklook/Package.resolved'),
             *('--output', quicklook_sbom),
         ),
+        ('grype', f'sbom:{quicklook_sbom}', '--fail-on', 'high', '--config', '.grype.yaml'),
         (
             *('python', '-m', 'scripts.check_licenses', '--sbom', quicklook_sbom),
             *('--lock', 'src/quicklook/Package.resolved'),

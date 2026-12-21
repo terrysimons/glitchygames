@@ -66,7 +66,7 @@ Nox (`nox -l` lists all; each session's docstring explains it):
   docs/quality/driver_comparison.md), `test-linux-x11`, `test-linux-ci` (CircleCI Linux job, Docker)
 - `replay-metrics` (measure every golden and demo into the pending ledger), `timer-report`,
   `measure-staged` (measure, upload the rows), `performance-upload` (upload what it left)
-- `security-scan` (bandit, syft SBOM `docs/sbom.cyclonedx.json`, grype, license check of every
+- `security-scan` (bandit, syft SBOM `docs/sbom.cyclonedx.json`; grype and license check: every
   tracked lock file; commit the regenerated SBOM with any `uv.lock` change; exceptions in
   `.grype.yaml` and `scripts/check_licenses.py` are the owner's)
 - `build`, `build-wheel`, `build-binary` (stamp the commit into `_build_info.json` around the build)

@@ -3821,7 +3821,8 @@ def bandit_scan(session: nox.Session) -> None:
 _SBOM_PATH = 'docs/sbom.cyclonedx.json'
 _GRYPE_CONFIG_PATH = '.grype.yaml'
 # The lock the committed SBOM is written from; every other lock file git tracks
-# (scripts/lock_files.py lists them) gets an SBOM in the session, for the license check alone
+# (scripts/lock_files.py lists them) gets an SBOM in the session, for the same grype scan and
+# license check
 _ROOT_LOCK_PATH = 'uv.lock'
 _SUPPLY_CHAIN_TOOLS = ('syft', 'grype')
 
@@ -3855,8 +3856,10 @@ def _supply_chain_scan(session: nox.Session) -> None:
     "commit the SBOM": it fails when the regenerated SBOM differs from the committed one (the
     dependencies changed without it). Commit the regenerated SBOM with its uv.lock change.
 
-    Every other lock file git tracks has its licenses checked too, by the same policy and
-    exceptions (``_check_every_other_lock_file``; the owner, 2026-12-19), before the drift check.
+    Every other lock file git tracks is scanned by grype and has its licenses checked too, by
+    the same .grype.yaml and the same license policy (``_check_every_other_lock_file``; the
+    owner, 2026-12-19 and 2026-12-21), before the drift check: every lock goes through
+    ``_scan_lock_sbom``, so no lock is license-checked without its grype scan.
     """
     missing_tools = [tool for tool in _SUPPLY_CHAIN_TOOLS if shutil.which(tool) is None]
     if missing_tools:
@@ -3877,24 +3880,33 @@ def _supply_chain_scan(session: nox.Session) -> None:
     drifted = [line.strip() for line in str(drift_report or '').splitlines() if line.strip()]
     for drifted_file in drifted:
         session.warn(f'SBOM drift: {drifted_file}')
-    session.run(
-        'grype',
-        f'sbom:{_SBOM_PATH}',
-        '--fail-on',
-        'high',
-        '--config',
-        _GRYPE_CONFIG_PATH,
-        external=True,
-    )
-    session.run(
-        'python', '-m', 'scripts.check_licenses', '--sbom', _SBOM_PATH, '--lock', _ROOT_LOCK_PATH
-    )
+    _scan_lock_sbom(session, sbom=_SBOM_PATH, lock_file=_ROOT_LOCK_PATH)
     _check_every_other_lock_file(session)
     if drifted:
         session.error(
             f'{_SBOM_PATH} differs from the committed one: the dependencies changed without '
             'their SBOM. Commit the regenerated SBOM with the uv.lock change'
         )
+
+
+def _scan_lock_sbom(session: nox.Session, *, sbom: str, lock_file: str) -> None:
+    """Scan one lock's SBOM with grype, then check its licenses: the one path every lock takes.
+
+    grype fails on a high or critical finding .grype.yaml does not list (the same rules for
+    every lock); scripts/check_licenses.py fails on a license its policy refuses, or when the
+    SBOM does not hold exactly the packages the lock pins.
+
+    Args:
+        session: The security-scan session.
+        sbom: The CycloneDX SBOM written from the lock.
+        lock_file: The lock it was written from.
+
+    """
+    session.run(
+        *('grype', f'sbom:{sbom}', '--fail-on', 'high', '--config', _GRYPE_CONFIG_PATH),
+        external=True,
+    )
+    session.run('python', '-m', 'scripts.check_licenses', '--sbom', sbom, '--lock', lock_file)
 
 
 def _parse_lock_file_listing(listing: str) -> dict[str, str | None]:
@@ -3927,18 +3939,20 @@ def _parse_lock_file_listing(listing: str) -> dict[str, str | None]:
 
 
 def _check_every_other_lock_file(session: nox.Session) -> None:
-    """Check the licenses of every lock file git tracks besides the root uv.lock.
+    """Scan and license-check every lock file git tracks besides the root uv.lock.
 
     ``python -m scripts.lock_files`` lists them from ``git ls-files`` (it fails on a lock file of
     a kind the check cannot read yet), so a lock file added later is checked without editing
     this session. Each gets an SBOM written by scripts/generate_sbom.py into this session's
-    folder, never committed: these locks ship nothing the committed SBOM's grype scan and drift
-    check are for (infra/ deploys the website, services/ai-service/ is installed by Ansible,
-    src/quicklook/ builds a local macOS extension). A uv lock is first synced into a virtualenv of
+    folder, never committed (infra/ deploys the website, services/ai-service/ is installed by
+    Ansible, src/quicklook/ builds a local macOS extension; none ships in the package the
+    committed SBOM and its drift check are for), which grype scans by the same .grype.yaml as
+    the root's (the owner, 2026-12-21). A uv lock is first synced into a virtualenv of
     its own (``uv sync --frozen``: exactly what it pins, every extra and group, on the session's
     Python), from which its packages' metadata licenses are read, as the root lock's are from
-    this session's virtualenv. scripts/check_licenses.py then checks it, skipping the lock's
-    own projects and failing unless the SBOM holds exactly the packages the lock pins.
+    this session's virtualenv. ``_scan_lock_sbom`` then scans it with grype and checks it with
+    scripts/check_licenses.py, which skips the lock's own projects and fails unless the SBOM
+    holds exactly the packages the lock pins.
 
     Which locks are uv locks is scripts/lock_files.py's to say (each entry's ``uv_project``),
     never this file's: the noxfile runs in nox's own environment, which need not have
@@ -3986,15 +4000,16 @@ def _check_every_other_lock_file(session: nox.Session) -> None:
             *('python', '-m', 'scripts.generate_sbom', '--lock', lock_file, '--output', sbom),
             *environment_arguments,
         )
-        session.run('python', '-m', 'scripts.check_licenses', '--sbom', sbom, '--lock', lock_file)
+        _scan_lock_sbom(session, sbom=sbom, lock_file=lock_file)
 
 
 @nox.session(python=PINNED_PYTHONS, reuse_venv=False, name='security-scan', default=False)
 def security_scan(session: nox.Session) -> None:
     """Run all security scans: bandit, then the syft SBOM, grype CVEs and the license check.
 
-    The license check covers every lock file git tracks (scripts/lock_files.py): the root
-    uv.lock's committed SBOM, and an SBOM written in the session for each other one.
+    The grype scan and the license check cover every lock file git tracks
+    (scripts/lock_files.py): the root uv.lock's committed SBOM, and an SBOM written in the
+    session for each other one.
     """
     _install_from_lockfile(session)
     _bandit_scan(session)
