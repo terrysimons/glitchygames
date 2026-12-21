@@ -3947,12 +3947,13 @@ def _check_every_other_lock_file(session: nox.Session) -> None:
     folder, never committed (infra/ deploys the website, services/ai-service/ is installed by
     Ansible, src/quicklook/ builds a local macOS extension; none ships in the package the
     committed SBOM and its drift check are for), which grype scans by the same .grype.yaml as
-    the root's (the owner, 2026-12-21). A uv lock is first synced into a virtualenv of
-    its own (``uv sync --frozen``: exactly what it pins, every extra and group, on the session's
-    Python), from which its packages' metadata licenses are read, as the root lock's are from
-    this session's virtualenv. ``_scan_lock_sbom`` then scans it with grype and checks it with
-    scripts/check_licenses.py, which skips the lock's own projects and fails unless the SBOM
-    holds exactly the packages the lock pins.
+    the root's (the owner, 2026-12-21); grype matches SwiftPM packages through GitHub's Swift
+    advisories only (checked 2026-12-21: swift-nio 2.0.0 gives a Critical). A uv lock is first
+    synced into a virtualenv of its own (``uv sync --frozen``: exactly what it pins, every extra
+    and group, on the session's Python), from which its packages' metadata licenses are read, as
+    the root lock's are from this session's virtualenv. ``_scan_lock_sbom`` then scans it with
+    grype and checks it with scripts/check_licenses.py, which skips the lock's own projects and
+    fails unless the SBOM holds exactly the packages the lock pins.
 
     Which locks are uv locks is scripts/lock_files.py's to say (each entry's ``uv_project``),
     never this file's: the noxfile runs in nox's own environment, which need not have
