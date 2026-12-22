@@ -82,6 +82,13 @@ ABSENT_LEVEL = 0.1
 # put a trial's fadeout and play before the same chunk (CircleCI macOS, 2026-11-04: job 2844, one
 # trial's stealer at level 0.21), while a delay that stopped working would show in all of them
 MINIMUM_DELAYED_STEAL_TRIALS = TRIAL_COUNT // 2 + 1
+# A cut steal's stealer arrives in the action chunk or the next one: ``start_at_gains`` mutes the
+# stealer between its play and its gains, so a mixer chunk mixed between the two plays silent
+# (CircleCI jobs 8845 and 8978, bugs/2026-12-22-the-steal-benchmark-met-the-start-mute-window.md)
+LATEST_STEALER_ARRIVAL_CHUNKS = 1
+# Once the stealer has arrived it keeps sounding at least this many chunks (about 93 ms): the
+# probe lets it play 150 ms at full level before its slow closing fade
+STEALER_SUSTAIN_CHUNKS = 8
 
 
 # How often a worker waiting for another worker's recording looks for it
@@ -377,6 +384,31 @@ def delayed_steal_trials(
     return sum(
         bool(stealer[action_chunk(stolen, chunks)] <= ABSENT_LEVEL) for chunks in recorded_trials
     )
+
+
+def steal_cut_the_stolen_voice(*, stolen: np.ndarray, stealer: np.ndarray, chunks: range) -> bool:
+    """Whether a play straight after ``fadeout(10)`` cut the fade and the stealer took over.
+
+    The stolen tone is absent from the action chunk and from every chunk after it (no fade tail),
+    and the stealer arrives in the action chunk or the next one
+    (``LATEST_STEALER_ARRIVAL_CHUNKS``: a chunk mixed between the start's play and its gains
+    plays the stealer muted) and keeps sounding for ``STEALER_SUSTAIN_CHUNKS`` chunks.
+
+    Returns:
+        True when the trial shows a cut and a stealer that came on time and stayed.
+    """
+    first_changed = action_chunk(stolen, chunks)
+    if first_changed >= chunks.stop or np.any(stolen[first_changed : chunks.stop] > ABSENT_LEVEL):
+        return False
+    arrivals = [
+        chunk
+        for chunk in range(first_changed, first_changed + LATEST_STEALER_ARRIVAL_CHUNKS + 1)
+        if chunk < chunks.stop and stealer[chunk] > ABSENT_LEVEL
+    ]
+    if not arrivals:
+        return False
+    sustained = stealer[arrivals[0] : arrivals[0] + STEALER_SUSTAIN_CHUNKS]
+    return sustained.size == STEALER_SUSTAIN_CHUNKS and bool(np.all(sustained > ABSENT_LEVEL))
 
 
 def levels_after_the_action(levels: np.ndarray, chunks: range) -> np.ndarray:

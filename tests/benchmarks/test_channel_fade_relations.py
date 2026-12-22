@@ -40,6 +40,7 @@ from tests.audio.channel_fade_analysis import (
     recording_kept_on_failure,
     recording_path,
     shared_recording,
+    steal_cut_the_stolen_voice,
     trial_chunks,
     trial_report_path,
     worst_step_ratio,
@@ -93,10 +94,17 @@ def test_fadeout_then_play_at_once_cuts_the_stolen_voice(
     """Impl spec 7.1's open question, answered: ``play`` right after ``fadeout(10)`` cuts the fade.
 
     ``play`` on a channel straight after its ``fadeout(10)`` replaces the fading sound at the
-    next chunk, so the fade is never heard. In every trial the chunk where the stolen tone
-    leaves full level already holds the stealer (and no stolen tone), and the switch steps far
+    next chunk, so the fade is never heard. In every trial the stolen tone is gone from the chunk
+    where it leaves full level and stays gone (no fade tail), and the stealer arrives in that
+    chunk or the next one and keeps sounding (``steal_cut_the_stolen_voice``); the switch steps far
     above the metric. The voice table therefore keeps its one-frame delayed play
     (src/glitchygames/audio/voices.py).
+
+    The stealer may arrive one chunk after the action chunk: ``start_at_gains`` plays it muted
+    until its gains land, so a mixer chunk mixed between the two calls is silent in both tones
+    (CircleCI jobs 8845 and 8978, 2026-12-19 and 2026-12-22;
+    bugs/2026-12-22-the-steal-benchmark-met-the-start-mute-window.md). Before #422 that chunk
+    played the stealer loud instead.
     """
     directory = benchmark_recording_directory(request=request, tmp_path_factory=tmp_path_factory)
     recording = recording_path(STEAL_IMMEDIATE, directory=directory)
@@ -111,9 +119,7 @@ def test_fadeout_then_play_at_once_cuts_the_stolen_voice(
         assert trial_report_path(case=STEAL_IMMEDIATE).is_file()
         assert len(recorded_trials) == TRIAL_COUNT
         for chunks in recorded_trials:
-            first_changed = action_chunk(stolen, chunks)
-            assert stolen[first_changed] <= ABSENT_LEVEL
-            assert stealer[first_changed] > ABSENT_LEVEL
+            assert steal_cut_the_stolen_voice(stolen=stolen, stealer=stealer, chunks=chunks)
         assert worst_step_ratio(samples, case=STEAL_IMMEDIATE) > DISCONTINUITY_THRESHOLD
 
 
