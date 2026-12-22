@@ -20,6 +20,12 @@ are what a comparison works on::
     text = sprite_baseline.baseline_text(records=records)
     assert sprite_baseline.parse_baseline(text=text) == records
 
+The load, the walk over drawn frames and the walk over the repository's sprite files are the
+pixel fingerprints' (``glitchygames.testing.sprite_fingerprints``: ``load_sprite_or_refusal``,
+whose refusal names the file by its recorded name, never its own path; ``drawn_frames``;
+``repository_sprite_records``); only the hitbox, the surface kind and the two digests are this
+module's own.
+
 A sprite loads through ``SpriteFactory.load_sprite``, which needs a display set
 (``pygame.display.set_mode``), as every sprite load does.
 """
@@ -35,7 +41,7 @@ import pygame
 import tomlkit
 from pydantic import BaseModel, ConfigDict
 
-from glitchygames.sprites import SpriteFactory
+from glitchygames.testing import sprite_fingerprints
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -111,28 +117,28 @@ def _digest_over(*, surface: pygame.Surface, background: tuple[int, int, int]) -
 def _frame_records(*, sprite: AnimatedSprite) -> tuple[FrameRecord, ...]:
     """Return a record for every frame of every animation, in load order.
 
+    The frames are walked as the fingerprints walk them (``sprite_fingerprints.drawn_frames``):
+    the hitbox is read while its frame is shown.
+
     Returns:
         tuple[FrameRecord, ...]: The records.
 
     """
     records: list[FrameRecord] = []
-    for animation_name, frames in sprite.animations.items():
-        sprite.set_animation(animation_name)
-        for frame_index, frame in enumerate(frames):
-            sprite.set_frame(frame_index)
-            hitbox = sprite.hitbox
-            drawn = sprite.image
-            records.append(
-                FrameRecord(
-                    animation=animation_name,
-                    frame_index=frame_index,
-                    hitbox=(hitbox.x, hitbox.y, hitbox.width, hitbox.height),
-                    hitbox_declared=frame.has_explicit_hitbox or sprite.default_hitbox is not None,
-                    surface=_surface_kind(surface=drawn),
-                    over_black=_digest_over(surface=drawn, background=BLACK),
-                    over_white=_digest_over(surface=drawn, background=WHITE),
-                )
+    for drawn in sprite_fingerprints.drawn_frames(sprite=sprite):
+        hitbox = sprite.hitbox
+        records.append(
+            FrameRecord(
+                animation=drawn.animation,
+                frame_index=drawn.frame_index,
+                hitbox=(hitbox.x, hitbox.y, hitbox.width, hitbox.height),
+                hitbox_declared=drawn.frame.has_explicit_hitbox
+                or sprite.default_hitbox is not None,
+                surface=_surface_kind(surface=drawn.image),
+                over_black=_digest_over(surface=drawn.image, background=BLACK),
+                over_white=_digest_over(surface=drawn.image, background=WHITE),
             )
+        )
     return tuple(records)
 
 
@@ -149,10 +155,9 @@ def sprite_record(*, sprite_file: Path, name: str) -> SpriteRecord:
         SpriteRecord: The record.
 
     """
-    try:
-        sprite = SpriteFactory.load_sprite(filename=str(sprite_file))
-    except (ValueError, OSError, KeyError, TypeError) as error:
-        return SpriteRecord(name=name, load_error=f'{type(error).__name__}: {error}')
+    sprite = sprite_fingerprints.load_sprite_or_refusal(sprite_file=sprite_file, name=name)
+    if isinstance(sprite, str):
+        return SpriteRecord(name=name, load_error=sprite)
     return SpriteRecord(name=name, frames=_frame_records(sprite=sprite))
 
 

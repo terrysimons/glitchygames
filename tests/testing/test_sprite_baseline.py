@@ -153,6 +153,19 @@ def test_a_refused_file_is_recorded_with_its_refusal(tmp_path):
     assert record.load_error
 
 
+def test_a_refusal_names_the_file_by_its_recorded_name_not_its_path(tmp_path):
+    """A refusal whose message holds the file's path reads the same in every checkout.
+
+    The baseline once kept the absolute path, so two checkouts' recordings differed on it (the
+    fingerprints' review, M2): it now loads through the fingerprints' shared load.
+    """
+    record = sprite_baseline.sprite_record(
+        sprite_file=tmp_path / 'missing.toml', name='sprites/missing.toml'
+    )
+
+    assert record.load_error == 'FileNotFoundError: Sprite file not found: sprites/missing.toml'
+
+
 def test_a_recording_reads_back_to_the_same_records(tmp_path):
     """The TOML text round-trips: parsing what was written gives the records, sorted by name."""
     records = [

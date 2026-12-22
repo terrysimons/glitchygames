@@ -1493,6 +1493,7 @@ SCRIPT_TEST_FILES: dict[str, tuple[str, ...]] = {
         'scripts/golden_inputs.py',
         'scripts/record_scripted_session.py',
     ),
+    'tests/test_record_sprite_fingerprints.py': ('scripts/record_sprite_fingerprints.py',),
     'tests/test_replay_schedule.py': ('scripts/replay_schedule.py',),
     'tests/test_reproduce_import_keyerror.py': ('scripts/reproduce_import_keyerror.py',),
     'tests/test_reproduce_killpg_fork_race.py': ('scripts/reproduce_killpg_fork_race.py',),
@@ -1573,6 +1574,10 @@ REPOSITORY_TEST_FILES: dict[str, str] = {
     'tests/test_process_state_guard.py': SOURCE_GUARD_REASON,
     'tests/test_pump_seam_guard.py': SOURCE_GUARD_REASON,
     'tests/test_quit_post_source_guard.py': SOURCE_GUARD_REASON,
+    'tests/test_repository_sprite_pixel_fingerprints.py': (
+        "checks every tracked sprite file's pixels against the fingerprints "
+        'scripts/record_sprite_fingerprints.py records'
+    ),
     'tests/test_shared_font_cache_guard.py': SOURCE_GUARD_REASON,
     'tests/test_sprite_classes_are_root_sprites.py': SOURCE_GUARD_REASON,
     'tests/test_suite_collection.py': (
