@@ -1106,6 +1106,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#a-failed-build" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A failed build
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#read-only-views" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3074,6 +3085,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#a-failed-build" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A failed build
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#read-only-views" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -3218,9 +3240,9 @@ scratch context for building a file's waves (<code>src/glitchygames/audio/assets
 <h2 id="rules">Rules<a class="headerlink" href="#rules" title="Permanent link">#</a></h2>
 <ol>
 <li>Per-context state is a <code>ContextSlot</code> (<code>src/glitchygames/engine_context.py</code>), declared once at
-   module level with a unique dotted name and a factory. <code>ContextSlot</code> is internal to the
-   engine: only engine modules declare slots, and games keep their state on their scenes. The
-   tests' <code>COUNTER_SLOT</code> exists only to test the class.</li>
+   module level with a unique dotted name, a factory and a capture (rule 8). <code>ContextSlot</code> is
+   internal to the engine: only engine modules declare slots, and games keep their state on
+   their scenes. The tests' <code>COUNTER_SLOT</code> exists only to test the class.</li>
 <li>Code reads a slot when it needs it, <code>current_context().value(slot=...)</code>, never as its module
    is imported: the test suite scans the engine and every workspace member for such reads.</li>
 <li>A context makes each value with the slot's factory the first time it is read there.</li>
@@ -3238,7 +3260,20 @@ scratch context for building a file's waves (<code>src/glitchygames/audio/assets
    process and shared by every context as read-only samples; each context makes its own <code>Sound</code>
    over them).</li>
 <li><code>current_engine()</code> (<code>glitchygames.engine</code>) is the engine made last in the current context,
-   until it shuts down; with none running it raises <code>NoRunningEngineError</code>.</li>
+   until it shuts down, or until a build fails and puts back the one before it; with none
+   running it raises <code>NoRunningEngineError</code>.</li>
+<li>Every slot declares a <code>capture</code> (a required keyword of <code>ContextSlot</code>, so a slot cannot be
+   declared without one): it reads the value's state, naming its fields, and returns the
+   function that puts it back in place, into the same object. <code>EngineContext.capture_slots()</code>
+   captures every slot the context holds and <code>restore_slots(captured=...)</code> puts them all back;
+   a slot first read after the capture is emptied again. Every restore runs even when one
+   raises (<code>run_each_in_turn</code>): the last error propagates with each earlier one as its
+   <code>__context__</code>, so no slot is left unrestored and no error is lost (chosen over an
+   <code>ExceptionGroup</code>: a failed build's own error stays at the start of the chain, and callers
+   that catch a build's error by type still see an ordinary exception). A value nothing changes in place
+   declares <code>capture_nothing_in_place</code>; plain containers declare <code>capture_dict_items</code>,
+   <code>capture_list_items</code> or <code>capture_set_items</code>. A failed engine build is the user: see
+   "A failed build" below.</li>
 </ol>
 <div class="admonition warning">
 <p class="admonition-title">Read a slot when you need it, never at import</p>
@@ -3517,6 +3552,48 @@ at its frame (the budgets run on a fake clock there, so the runs are the same on
 Ten stand-in inner games stepped once per outer frame cost about 0.29 ms on the machine it was
 measured on (<code>test_ten_inner_games_per_outer_frame</code>, an Apple M4 Max, 2026-11-12); what demo
 players of the real bundled demos cost is under Performance.</p>
+<h2 id="a-failed-build">A failed build<a class="headerlink" href="#a-failed-build" title="Permanent link">#</a></h2>
+<p><code>GameEngine.__init__</code> captures every slot the context holds before it writes anything, and if
+it raises (a refused replay, a game-flag tool's <code>SystemExit</code>, any error) puts every slot back
+(<code>_clear_a_half_made_engine</code> in <code>src/glitchygames/engine/game_engine.py</code>): the engine that was
+current before it is current again (or none), with its flag answers, seed and streams, font
+pins, doors, scene manager, internal-post owners and audio engine; a slot first made during the
+build is emptied. Two of the build's writes cannot be undone, so the build only detaches them:
+the earlier run's audio engine (<code>detach_audio_engine</code>) and instant-replay journal
+(<code>SceneManager.begin_run</code> returns it), each left on the current-engine slot's list of pending
+closes. A build may run inside another (a game-flag tool builds its own engine inside the outer
+<code>__init__</code>, <code>_run_game_flag_tool</code>): the slot counts the builds under way, and only the
+outermost, once its <code>__init__</code> has returned, closes what every build left
+(<code>_close_the_earlier_runs_resources</code>), so a failed outer build puts them back still open even
+after an inner one succeeded. The inner tool's run, in the same context, touches the earlier
+run's state too: its harness resets the scene manager singleton (the earlier manager's
+<code>_initialized</code>, captured with its run state) and its frames join the performance manager's <abbr title="Frames per second">FPS</abbr>
+statistics (captured by <code>AdaptiveClamping.capture_state</code>); both are put back. Each close runs whatever the one before raised: an <code>Exception</code>
+is logged (the new run stands), an interruption propagates after the rest have closed, and the
+new engine then stops being current. <code>_stop_being_the_current_engine</code> runs otherwise only at
+shutdown.</p>
+<p>The order on success: the build begins the run (detaching both), opens the window, and a host
+(<code>Scene.INNER_GAMES</code>) partitions the mixer, before the earlier ones are closed. The earlier
+audio engine's voices fade out of the mixer as it is detached (<code>fade_out_of_the_mixer</code>, the
+same 50 ms fade its close made there before), because a host's partition must grow the mixer
+and refuses to while a channel sounds (<code>MixerBusyError</code>, BUGS.md #145). Measured 2026-12-21 with
+a voice playing and a window that took 150 ms to open: left sounding until the close, the
+host's build failed; faded at the detach, it partitions. So a failed build puts the audio engine
+back open with its voices going on by frame time but unheard (the one change to the earlier run
+it keeps); its next plays are heard. A window that opens within the 50 ms fade (headless) still
+meets a sounding channel, as it did before this change: a to-do.</p>
+<p>What a failed build changes outside the context (<abbr title="Simple DirectMedia Layer: the library under pygame-ce that opens windows, plays sound and reads input">SDL</abbr>'s driver variables,
+<code>pygame.register_quit</code>, the environment hints, the <abbr title="Global interpreter lock: lets one Python thread run at a time">GIL</abbr> switch interval, a failed live build's
+devices and <abbr title="Artificial intelligence: here, the local AI service's language models">AI</abbr> link) is not put back, nor are the earlier run's doors told they are the run's
+doors again: <code>reset_sources</code> already called their <code>on_uninstalled</code> (a replay's real-input block
+lifted, its rebuild's music no longer followed, a playback scope's fast-forward silence ended),
+and the restore puts the same objects back without undoing that. Calling <code>on_installed</code> again is
+not the inverse (a playback scope's restarts its pump state and notes the live posts anew, and a
+replay's takes another internal-post owner the restore already counted), so it is left as a
+to-do in <code>plans/future-work.md</code> ("Engine context"), with the design that would fix it:
+detach the doors like the journal and tell them only once the outermost build succeeds. The invariant is
+<code>tests/engine/test_failed_engine_build.py</code>; the bug it closed is
+<code>bugs/2026-12-21-failed-engine-build-left-its-writes-in-the-context.md</code>.</p>
 <h2 id="read-only-views">Read-only views<a class="headerlink" href="#read-only-views" title="Permanent link">#</a></h2>
 <p>The class attributes that held one game's state are now read-only views. Each is read-only, the
 current game's, and <code>None</code> (or its empty default) outside a game; engine code reads the instance
@@ -3642,6 +3719,11 @@ or the slot's owner function instead, and so does any code that writes.</p>
   font: <code>tests/fonts/test_font_manager.py</code>'s
   <code>test_every_cached_font_is_keyed_on_the_file_it_was_made_from</code>.</li>
 <li><code>tests/test_suite_collection.py</code>: no living document writes a read-only view.</li>
+<li><code>tests/engine/test_failed_engine_build.py</code>: every slot the context holds (enumerated from the
+  context, never a hand list) is unchanged after engine builds failing at four points, live and
+  replaying, with and without an earlier engine that has an audio engine and a journal; a
+  planted capture that puts nothing back fails it. A member's slot proves its capture in its own
+  tests (Bitmappy's onion skinning manager: <code>test_bitmappy_onion_skinning.py</code>).</li>
 </ul>
 <p>Each game's performance report covers that game alone (its context's <code>AdaptiveClamping()</code>); an
 outer game that steps others (the Arcade's wrapper) reports the aggregate of every game it steps.</p>
@@ -3786,7 +3868,7 @@ a build in the browser (Pyodide).</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 20, 2026 07:23:24 UTC">December 20, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 22, 2026 11:10:26 UTC">December 22, 2026</span>
   </span>
 
     

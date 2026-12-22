@@ -4800,11 +4800,11 @@ data, terrain, background drawing, sounds and constants with the classic edition
 </tr>
 <tr>
 <td><code>GroundSegment</code> and <code>StoneWall</code> (variable-width primitives, which do not suit fixed pixel art)</td>
-<td>Sprites are drawn at twice their former size (the 2026-11-23 8-bit+ rework) at <code>SPRITE_SCALE</code> = 1, the same on-screen size as before; <abbr title="Tom's Obvious, Minimal Language: the sprite and settings file format">TOML</abbr> hitboxes are in native pixels</td>
+<td>Sprites are drawn at half their on-screen size and scaled up at <code>SPRITE_SCALE</code> = 2 (the original art: #346's 8-bit+ redraws at twice the size, drawn at scale 1, were reverted on 2026-12-19 at the owner's request, at the same on-screen sizes); <abbr title="Tom's Obvious, Minimal Language: the sprite and settings file format">TOML</abbr> hitboxes are in native pixels</td>
 </tr>
 <tr>
 <td>The four parallax draw functions and the pits</td>
-<td>The player stands on a fixed foot line, <code>PAPYRUS_PLAYER_HEIGHT</code> = 54 px below its snapped world y, instead of its hitbox bottom</td>
+<td>The player stands on a fixed foot line, <code>PAPYRUS_PLAYER_HEIGHT</code> = 54 px (27 native rows at 2x) below its snapped world y, instead of its hitbox bottom</td>
 </tr>
 <tr>
 <td>The five sound effects (<code>sounds.py</code>)</td>
@@ -4950,10 +4950,11 @@ advanced the animation would advance it twice: BUGS.md #115, resolved).</dd>
 <dt><code>sprite_utils.py</code></dt>
 <dd><code>prepare_papyrus_sprite()</code> converts every loaded frame from the
 magenta color key to per-pixel alpha and sets the engine's <code>AnimatedSprite.scale</code> to
-<code>SPRITE_SCALE</code>, which draws every frame, rect, hitbox and <code>draw_offset</code> at <code>SPRITE_SCALE</code> (1
-since the 2026-11-23 sprite rework; 2 before, BUGS.md #144). The facing flip and the respawn
-fade are the engine's look (<code>mirrored</code>, <code>alpha</code>), so they never stack or reach the engine's
-cached surface (<code>refresh_drawn_image</code> is gone).</dd>
+<code>SPRITE_SCALE</code>, which draws every frame, rect, hitbox and <code>draw_offset</code> at <code>SPRITE_SCALE</code> (2:
+the original art is drawn at half its on-screen size, BUGS.md #144; #346's 8-bit+ redraws at
+twice the size ran at 1 until the owner returned the original art on 2026-12-19). The facing
+flip and the respawn fade are the engine's look (<code>mirrored</code>, <code>alpha</code>), so they never stack or
+reach the engine's cached surface (<code>refresh_drawn_image</code> is gone).</dd>
 </dl>
 <table>
 <thead>
@@ -5112,7 +5113,7 @@ names; and its one browser page, the title screen, ships all four archives, the 
 </tr>
 <tr>
 <td><code>src/games/brave-adventurer/src/brave_adventurer_papyrus/sprite_utils.py</code></td>
-<td>Color key to alpha, <code>scale</code> set to 2x, per-tick image refresh</td>
+<td>Color key to alpha, <code>scale</code> set to <code>SPRITE_SCALE</code> (2x)</td>
 </tr>
 <tr>
 <td><code>src/games/brave-adventurer/src/brave_adventurer_papyrus/constants.py</code></td>
@@ -5164,7 +5165,7 @@ names; and its one browser page, the title screen, ships all four archives, the 
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 20, 2026 07:23:24 UTC">December 20, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 22, 2026 11:10:26 UTC">December 22, 2026</span>
   </span>
 
     
