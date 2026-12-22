@@ -11,8 +11,10 @@ come out as it went in. A planted build write that is not restored shows the che
 
 from __future__ import annotations
 
+import itertools
 import random
 import weakref
+from collections import deque
 from typing import TYPE_CHECKING, Any, cast
 
 import numpy as np
@@ -24,10 +26,18 @@ from glitchygames import clock
 from glitchygames.audio import Instrument
 from glitchygames.audio.engine import existing_audio_engine
 from glitchygames.engine import NoRunningEngineError, current_engine
-from glitchygames.engine_context import capture_nothing_in_place, current_context
+from glitchygames.engine_context import (
+    capture_dict_items,
+    capture_nothing_in_place,
+    current_context,
+)
 from glitchygames.fonts.resolver import pinned_font
 from glitchygames.game_frames import GAME_FRAME_CLOCK_SLOT
 from glitchygames.instant_replay import InstantReplayJournal
+from glitchygames.performance.adaptive_clamping import (
+    PERFORMANCE_MANAGERS_SLOT,
+    AdaptiveClamping,
+)
 from glitchygames.randomness import (
     ENGINE_RANDOM_STATE_SLOT,
     engine_random_seed,
@@ -127,10 +137,10 @@ def fingerprint(
     def inner(item: object) -> object:
         return fingerprint(item, depth=depth + 1, seen=below, stand_ins=stand_ins)
 
-    c_level = c_level_fingerprint(value)
+    c_level = c_level_fingerprint(value, inner=inner)
     if c_level is not None:
         return c_level
-    if isinstance(value, (dict, list, tuple, set, frozenset, weakref.WeakSet)):
+    if isinstance(value, (dict, list, tuple, deque, set, frozenset, weakref.WeakSet)):
         return container_fingerprint(value, inner=inner)
     attributes: dict[str, Any] = dict(getattr(value, '__dict__', {}))
     for name in getattr(type(value), '__slots__', ()):
@@ -143,15 +153,31 @@ def fingerprint(
     )
 
 
-def c_level_fingerprint(value: object) -> object | None:
+def c_level_fingerprint(value: object, *, inner: Callable[[object], object]) -> object | None:
     """Fingerprint an object whose state is kept in C, or return None for any other.
 
+    Such an object has no ``__dict__`` or ``__slots__`` to read, so without this it would be
+    compared by identity only: its state is read through its own type's API instead. Types a
+    survey of the invariant's slots found compared by identity and left so: functions, methods
+    and descriptors, classes' mapping proxies (the class's, the process's), ``VidInfo`` (the
+    display's), paths and datetimes (immutable), and a log file's writer (the process's).
+
+    Returns:
+        The fingerprint, or None.
+
+    """
+    stream_or_counter = stream_or_counter_fingerprint(value)
+    if stream_or_counter is not None:
+        return stream_or_counter
+    return pygame_fingerprint(value, inner=inner)
+
+
+def stream_or_counter_fingerprint(value: object) -> object | None:
+    """Fingerprint a random stream or a counter by its state, or return None for any other.
+
     A ``random.Random`` by ``getstate()`` and a numpy ``Generator`` by its bit generator's
-    state, so a draw is seen. A ``pygame.font.Font`` by its size and style, all pygame lets be
-    read or changed after it opens (its file and glyph cache are not readable). A ``Surface`` by
-    identity and size only: its pixels are the display's (outside the context), and a build
-    paints the display; the display surface itself by identity only, as its size is the
-    process's (a nested tool's engine reopens it).
+    state, so a draw is seen; an ``itertools.count`` by its repr (the next number: reading it
+    draws nothing).
 
     Returns:
         The fingerprint, or None.
@@ -161,6 +187,29 @@ def c_level_fingerprint(value: object) -> object | None:
         return ('random stream', id(value), value.getstate())
     if isinstance(value, np.random.Generator):
         return ('numpy stream', id(value), repr(value.bit_generator.state))
+    if isinstance(value, itertools.count):
+        return ('count', id(value), repr(value))
+    return None
+
+
+def pygame_fingerprint(value: object, *, inner: Callable[[object], object]) -> object | None:
+    """Fingerprint a pygame object by what pygame lets be read, or return None for any other.
+
+    An ``Event`` by its type and attributes (its dict). A ``Rect`` or ``FRect`` by its position
+    and size. A ``Font`` by its size and style, all pygame lets be read or changed after it opens
+    (its file and glyph cache are not readable). A ``Surface`` by identity and size only: its
+    pixels are the display's (outside the context), and a build paints the display; the display
+    surface itself by identity only, as its size is the process's (a nested tool's engine
+    reopens it).
+
+    Returns:
+        The fingerprint, or None.
+
+    """
+    if isinstance(value, pygame.event.Event):
+        return ('event', id(value), value.type, inner(value.dict))
+    if isinstance(value, (pygame.Rect, pygame.FRect)):
+        return ('rect', id(value), tuple(value))
     if isinstance(value, pygame.font.Font):
         return (
             'font',
@@ -195,6 +244,9 @@ def container_fingerprint(value: object, *, inner: Callable[[object], object]) -
         )
     if isinstance(value, (list, tuple)):
         return (type(value).__name__, id(value), tuple(inner(item) for item in value))
+    if isinstance(value, deque):
+        # Like a list, with its bound: a capture puts items back into the same deque
+        return ('deque', id(value), value.maxlen, tuple(inner(item) for item in value))
     if isinstance(value, weakref.WeakSet):
         # By the objects it holds: each read of a WeakSet makes new weak references
         return ('weak set', id(value), tuple(sorted(id(item) for item in value)))
@@ -526,6 +578,34 @@ def test_a_build_write_left_unrestored_is_found(mocker, tmp_path):
     assert changed_slots(before=before, after=slot_fingerprints(stand_ins=stand_ins)) == [
         ENGINE_RANDOM_STATE_SLOT.name
     ]
+
+
+@pytest.mark.usefixtures('engine_run_environment')
+def test_a_deque_write_left_unrestored_during_the_build_is_found(mocker):
+    """The fingerprint reads a deque's items and bound: a write no capture puts back is seen.
+
+    The performance managers' capture is planted back to their items only (as before
+    ``AdaptiveClamping.capture_state``), and the planted step adds an FPS sample to the earlier
+    run's history, a deque, then fails.
+    """
+    stand_ins = build_an_earlier_engine_with_audio_and_a_journal(mocker=mocker).stand_ins
+    fps_history = AdaptiveClamping()._fps_history
+    mocker.patch.object(PERFORMANCE_MANAGERS_SLOT, 'capture', capture_dict_items)
+    before = slot_fingerprints(stand_ins=stand_ins)
+
+    def add_a_sample_then_fail(*_arguments: object, **_keywords: object) -> None:
+        fps_history.append(60.0)
+        raise PlantedBuildFailureError
+
+    mocker.patch.object(GoldenTraceEngine, '_partition_a_host_now', add_a_sample_then_fail)
+    with command_line([*ENGINE_ARGUMENTS]), pytest.raises(PlantedBuildFailureError):
+        GoldenTraceEngine(game=QuickGame)
+
+    # Other slots reach the same manager (the engine and the scene manager hold it), so they
+    # change too; the managers' own slot is the one whose capture was planted
+    assert PERFORMANCE_MANAGERS_SLOT.name in changed_slots(
+        before=before, after=slot_fingerprints(stand_ins=stand_ins)
+    )
 
 
 @pytest.mark.usefixtures('engine_run_environment')

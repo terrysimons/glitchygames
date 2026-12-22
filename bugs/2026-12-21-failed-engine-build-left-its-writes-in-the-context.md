@@ -89,6 +89,12 @@
   - Regression test: `test_a_real_game_flag_tool_inside_a_failed_build_leaves_every_slot_as_it_found_it`
     (both real tools, the whole invariant); both cases failed on the earlier code, and each fix
     alone leaves the cases that need the other failing.
+- **Second re-review (T1, test only):** the invariant's fingerprint compared a deque by
+  identity (it has no attributes to read), so removing the restore of a scene's `fps_history` or
+  `frame_times` passed unseen. Deques are now read like lists, with their bound; so are pygame
+  `Event`s (type and attributes), `Rect`s and `itertools.count`s, the other stateful types a
+  survey of the slots found read by identity. Each of the two removed restores now fails the
+  record-session case, and a planted deque write is found.
 - **Not covered** (outside the context, in plans/future-work.md, "Engine context"): what a failed
   build changes in the process. That is the SDL driver variables, `pygame.register_quit`,
   `GameEngine.USE_FASTEVENTS`, the environment hints, the GIL switch interval, `pygame.init()`, and
