@@ -378,8 +378,10 @@ frames (11.6 ms) at 44.1 kHz. Measured through SDL's disk audio driver
 (`tests/audio/test_channel_fades.py`; the steal's ordering, which depends on when the mixer
 thread runs, in `tests/benchmarks/test_channel_fade_relations.py` under `--benchmark-only`):
 
-- `Channel.fadeout(10)` (a steal) is one plateau or an immediate halt, and `Channel.play` straight
-  after it replaces the fading sound at the next chunk, so the engine keeps its one-frame wait.
+- `Channel.fadeout(10)` (a steal) is one plateau or an immediate halt. Measured on 2026-11-02,
+  before #422, `Channel.play` straight after it replaced the fading sound at the next chunk, which
+  is why the engine has its one-frame wait. That measurement is not repeated by the benchmark
+  today (see the steal-immediate bullet below), and nothing here claims it still holds.
 - The wait orders the fade before the stealer only if the mixer thread mixes a chunk during that
   frame. A mixer thread kept off the CPU for longer than a frame mixes the stealer into the fade's
   first chunk, the same cut as playing at once, so the delayed benchmark needs only

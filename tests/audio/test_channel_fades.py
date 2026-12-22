@@ -372,6 +372,11 @@ def test_a_steal_whose_stealer_arrives_in_the_action_chunk_cut_the_voice():
             {'stolen_tail': 0.5, 'stolen_tail_chunk': STEAL_TRIAL_CHUNKS - 1},
             id='the-stolen-tone-returns-in-the-trials-last-chunk',
         ),
+        pytest.param(
+            ACTION_CHUNK + 1,
+            {'stolen_tail': 0.5, 'stolen_tail_chunk': ACTION_CHUNK},
+            id='the-stolen-tone-is-still-sounding-in-the-action-chunk',
+        ),
         pytest.param(ACTION_CHUNK + 1, {'stealer_chunks': 3}, id='the-stealer-drops-out-early'),
         pytest.param(
             ACTION_CHUNK + 1,
@@ -395,20 +400,28 @@ def test_a_steal_that_did_not_cut_the_voice_or_lost_its_stealer_fails(
 
 
 @pytest.mark.parametrize(
-    'keywords',
+    ('stealer_first_chunk', 'keywords'),
     [
         pytest.param(
-            {'stealer_chunks': REQUIRED_SUSTAIN_CHUNKS}, id='the-stealer-sustains-exactly'
+            ACTION_CHUNK + 1,
+            {'stealer_chunks': REQUIRED_SUSTAIN_CHUNKS},
+            id='the-stealer-sustains-exactly',
         ),
         pytest.param(
+            ACTION_CHUNK,
+            {'stealer_chunks': REQUIRED_SUSTAIN_CHUNKS, 'stealer_first_level': 0.209},
+            id='a-stealer-in-the-action-chunk-sustains-exactly-from-there',
+        ),
+        pytest.param(
+            ACTION_CHUNK + 1,
             {'stolen_tail': ABSENT_LEVEL, 'stolen_tail_chunk': ACTION_CHUNK + 3},
             id='a-stolen-tone-at-exactly-the-absent-level-is-absent',
         ),
     ],
 )
-def test_a_steal_at_the_edge_of_what_the_check_allows_passes(keywords):
+def test_a_steal_at_the_edge_of_what_the_check_allows_passes(stealer_first_chunk, keywords):
     """The check's limits are inclusive: the full sustain, and a level of exactly ABSENT_LEVEL."""
-    stolen, stealer, chunks = steal_trial(stealer_first_chunk=ACTION_CHUNK + 1, **keywords)
+    stolen, stealer, chunks = steal_trial(stealer_first_chunk=stealer_first_chunk, **keywords)
 
     assert steal_cut_the_stolen_voice(stolen=stolen, stealer=stealer, chunks=chunks)
 

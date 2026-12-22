@@ -91,14 +91,17 @@ def report_every_trial(samples: np.ndarray, *, case: str, request, capsys) -> No
 def test_fadeout_then_play_at_once_cuts_the_stolen_voice(
     benchmark, request, tmp_path_factory, capsys
 ):
-    """Impl spec 7.1's open question, answered: ``play`` right after ``fadeout(10)`` cuts the fade.
+    """A steal started at once cuts the stolen voice, and the stealer takes over on time.
 
-    ``play`` on a channel straight after its ``fadeout(10)`` replaces the fading sound at the
-    next chunk, so the fade is never heard. In every trial the stolen tone is gone from the chunk
-    where it leaves full level and stays gone (no fade tail), and the stealer arrives in that
-    chunk or the next one and keeps sounding (``steal_cut_the_stolen_voice``); the switch steps far
-    above the metric. The voice table therefore keeps its one-frame delayed play
-    (src/glitchygames/audio/voices.py).
+    In every trial the stolen tone is gone from the chunk where it leaves full level and stays gone
+    (no fade tail), and the stealer arrives in that chunk or the next one and keeps sounding
+    (``steal_cut_the_stolen_voice``); the switch steps far above the metric.
+
+    The 2026-11-02 measurements, taken before #422 (``play`` on a channel straight after its
+    ``fadeout(10)`` replaces the fading sound at the next chunk), are what the voice table's
+    one-frame delayed play (src/glitchygames/audio/voices.py) rests on; this benchmark makes no
+    claim about whether that still holds, and whether it still answers impl spec 7.1's question is
+    open.
 
     The probe starts the stealer with ``start_at_gains`` (since #422: stop, mute, play, gains), so
     the stop cuts the stolen voice by itself: this recording shows that stop-then-play cuts it, not

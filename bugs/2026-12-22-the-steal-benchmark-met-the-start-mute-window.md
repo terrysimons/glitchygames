@@ -36,8 +36,12 @@
 - **Fix**: `steal_cut_the_stolen_voice` (tests/audio/channel_fade_analysis.py): the stolen tone is
   absent from the action chunk and every chunk after it, and the stealer arrives in the action chunk
   or the next and sounds for 8 chunks. Unit tests in tests/audio/test_channel_fades.py cover the
-  failing recordings' shape and four planted defects (the stealer never arrives, arrives two chunks
-  late, the stolen tone fades instead of cutting, the stealer drops out), each shown red.
+  failing recordings' shape (also through `trial_chunks`, `chunk_levels` and `action_chunk` on
+  samples) and the limits of the check, each shown red when planted: the stealer never arrives,
+  arrives two chunks late, drops out early or one chunk short of the sustain (8 chunks, and 7 or 9
+  fail), or arrives in the trial's last chunk; the stolen tone fades instead of cutting, is still
+  sounding in the action chunk, or returns two chunks after it or in the trial's last chunk; and
+  levels of exactly 0.1 (a stealer at 0.1 has not arrived, a stolen tone at 0.1 is absent).
 - **Defect class**: a real-time ordering assertion that holds only while two calls land in one mixer
   chunk. Sweep: `test_a_delayed_steal_starts_the_stealer_after_the_fades_first_chunk` (covered: it
   asks only that the stealer sounds from the action chunk on, and a fraction of trials may have it
