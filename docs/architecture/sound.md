@@ -387,6 +387,13 @@ thread runs, in `tests/benchmarks/test_channel_fade_relations.py` under `--bench
   every trial, passing or not (the action chunk, both tones' levels in it, and whether the
   stealer is absent from it and sounds after it), to `test-results/channel-fade-steal-delayed.md`
   and `channel-fade-steal-immediate.md`, so a flaky run can be diagnosed afterwards.
+- The steal-immediate recording's action chunk (the first chunk below the stolen tone's full
+  level) may be silent in both tones. The probe starts the stealer with `start_at_gains` (stop,
+  mute, play, gains), so a mixer chunk mixed anywhere between the stop and the gains plays it
+  muted; the stealer then arrives in the next chunk (CircleCI jobs 8845 and 8978). The benchmark
+  accepts the stealer in the action chunk or the next and requires it to keep sounding. The
+  recording shows that stop-then-play cuts the stolen voice; it does not test a bare `play`
+  after `fadeout(10)`.
 - A volume or bus fade stepped once per frame over 50 ms reaches the channel as three gain steps
   of a third, each at a chunk boundary.
 - The CRT skip's `Channel.fadeout(20)` is one or two plateaus and then a halt.

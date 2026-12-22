@@ -83,7 +83,7 @@ ABSENT_LEVEL = 0.1
 # trial's stealer at level 0.21), while a delay that stopped working would show in all of them
 MINIMUM_DELAYED_STEAL_TRIALS = TRIAL_COUNT // 2 + 1
 # A cut steal's stealer arrives in the action chunk or the next one: ``start_at_gains`` mutes the
-# stealer between its play and its gains, so a mixer chunk mixed between the two plays silent
+# stealer from its stop to its gains, so a mixer chunk mixed anywhere between the two is silent
 # (CircleCI jobs 8845 and 8978, bugs/2026-12-22-the-steal-benchmark-met-the-start-mute-window.md)
 LATEST_STEALER_ARRIVAL_CHUNKS = 1
 # Once the stealer has arrived it keeps sounding at least this many chunks (about 93 ms): the
@@ -387,12 +387,18 @@ def delayed_steal_trials(
 
 
 def steal_cut_the_stolen_voice(*, stolen: np.ndarray, stealer: np.ndarray, chunks: range) -> bool:
-    """Whether a play straight after ``fadeout(10)`` cut the fade and the stealer took over.
+    """Whether the stolen tone was cut at the action chunk and the stealer took over on time.
 
-    The stolen tone is absent from the action chunk and from every chunk after it (no fade tail),
-    and the stealer arrives in the action chunk or the next one
-    (``LATEST_STEALER_ARRIVAL_CHUNKS``: a chunk mixed between the start's play and its gains
-    plays the stealer muted) and keeps sounding for ``STEALER_SUSTAIN_CHUNKS`` chunks.
+    The stolen tone is absent from the action chunk and from every chunk after it to the trial's
+    end (no fade tail), and the stealer arrives in the action chunk or the next one
+    (``LATEST_STEALER_ARRIVAL_CHUNKS``) and keeps sounding for ``STEALER_SUSTAIN_CHUNKS`` chunks,
+    all inside the trial. A level of exactly ``ABSENT_LEVEL`` is absent.
+
+    The action chunk may be silent in both tones: since #422 the probe starts the stealer with
+    ``start_at_gains`` (stop, mute, play, gains), and a mixer chunk mixed anywhere between its stop
+    and its gains holds neither tone. What the recording shows is the stop-then-play start cutting
+    the stolen voice; it does not test a bare ``play`` after ``fadeout(10)``
+    (bugs/2026-12-22-the-steal-benchmark-met-the-start-mute-window.md).
 
     Returns:
         True when the trial shows a cut and a stealer that came on time and stayed.
@@ -400,15 +406,15 @@ def steal_cut_the_stolen_voice(*, stolen: np.ndarray, stealer: np.ndarray, chunk
     first_changed = action_chunk(stolen, chunks)
     if first_changed >= chunks.stop or np.any(stolen[first_changed : chunks.stop] > ABSENT_LEVEL):
         return False
-    arrivals = [
-        chunk
-        for chunk in range(first_changed, first_changed + LATEST_STEALER_ARRIVAL_CHUNKS + 1)
-        if chunk < chunks.stop and stealer[chunk] > ABSENT_LEVEL
+    stealer_present = stealer[: chunks.stop] > ABSENT_LEVEL
+    arrival_window = stealer_present[
+        first_changed : min(first_changed + LATEST_STEALER_ARRIVAL_CHUNKS + 1, chunks.stop)
     ]
-    if not arrivals:
+    if not arrival_window.any():
         return False
-    sustained = stealer[arrivals[0] : arrivals[0] + STEALER_SUSTAIN_CHUNKS]
-    return sustained.size == STEALER_SUSTAIN_CHUNKS and bool(np.all(sustained > ABSENT_LEVEL))
+    arrival = first_changed + int(np.argmax(arrival_window))
+    sustained = stealer_present[arrival : arrival + STEALER_SUSTAIN_CHUNKS]
+    return sustained.size == STEALER_SUSTAIN_CHUNKS and bool(sustained.all())
 
 
 def levels_after_the_action(levels: np.ndarray, chunks: range) -> np.ndarray:

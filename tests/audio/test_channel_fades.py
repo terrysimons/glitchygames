@@ -288,20 +288,32 @@ def test_a_fade_that_halts_within_one_chunk_has_no_level_after_the_action():
 
 # One steal-immediate trial's chunk levels, from the saved recordings of CircleCI jobs 8845
 # (trial 1) and 8978 (trial 2): the stolen tone at full level, one silent chunk (the mixer mixed
-# a chunk between the stealer's play and its gains), then the stealer's second attack chunk
+# a chunk between the start's stop and its gains), then the stealer's second attack chunk
 # (0.934) and its full level
 LEAKAGE = 0.022
 STEAL_TRIAL_CHUNKS = 20
 ACTION_CHUNK = 4
+# The sustain the check requires, written out so that changing the check's constant fails here (8
+# chunks: about 93 ms of the 150 ms the probe lets the stealer play at full level)
+REQUIRED_SUSTAIN_CHUNKS = 8
 
 
-def steal_trial(*, stealer_first_chunk: int | None, stolen_tail: float = 0.0, stealer_chunks=None):
+def steal_trial(
+    *,
+    stealer_first_chunk: int | None,
+    stolen_tail: float = 0.0,
+    stolen_tail_chunk: int = ACTION_CHUNK + 1,
+    stealer_chunks: int | None = None,
+    stealer_first_level: float = 0.934,
+) -> tuple[np.ndarray, np.ndarray, range]:
     """The (stolen, stealer, chunks) of one steal-immediate trial with the stealer's arrival set.
 
     Args:
         stealer_first_chunk: The chunk the stealer first sounds, or None for never.
         stolen_tail: A level the stolen tone keeps after the action chunk (a fade's tail).
+        stolen_tail_chunk: The chunk holding that level.
         stealer_chunks: How many chunks the stealer sounds (None: to the trial's end).
+        stealer_first_level: The stealer's level in its first chunk.
 
     Returns:
         The stolen levels, the stealer levels and the trial's chunk range.
@@ -309,21 +321,22 @@ def steal_trial(*, stealer_first_chunk: int | None, stolen_tail: float = 0.0, st
     stolen = np.full(STEAL_TRIAL_CHUNKS, LEAKAGE)
     stolen[:ACTION_CHUNK] = 0.998
     stolen[ACTION_CHUNK] = 0.0
-    stolen[ACTION_CHUNK + 1] = stolen_tail or LEAKAGE
+    if stolen_tail:
+        stolen[stolen_tail_chunk] = stolen_tail
     stealer = np.full(STEAL_TRIAL_CHUNKS, LEAKAGE)
     stealer[ACTION_CHUNK] = 0.0
     if stealer_first_chunk is not None:
         end = STEAL_TRIAL_CHUNKS if stealer_chunks is None else stealer_first_chunk + stealer_chunks
         stealer[stealer_first_chunk:end] = 0.998
-        stealer[stealer_first_chunk] = 0.934
+        stealer[stealer_first_chunk] = stealer_first_level
     return stolen, stealer, range(STEAL_TRIAL_CHUNKS)
 
 
 def test_a_steal_whose_stealer_was_muted_for_the_action_chunk_still_cut_the_voice():
     """CircleCI jobs 8845 and 8978: a silent action chunk, then the stealer, is a cut steal.
 
-    ``start_at_gains`` plays the stealer muted until its gains land, so a mixer chunk mixed
-    between the two calls holds neither tone. The old assertion (the stealer in the action chunk)
+    ``start_at_gains`` plays the stealer muted from its stop to its gains, so a mixer chunk mixed
+    anywhere between them holds neither tone. The old assertion (the stealer in the action chunk)
     failed that trial; the stolen tone is gone and the stealer takes over a chunk later.
     """
     stolen, stealer, chunks = steal_trial(stealer_first_chunk=ACTION_CHUNK + 1)
@@ -334,31 +347,70 @@ def test_a_steal_whose_stealer_was_muted_for_the_action_chunk_still_cut_the_voic
 
 def test_a_steal_whose_stealer_arrives_in_the_action_chunk_cut_the_voice():
     """The usual trial (0.209 in the action chunk, 0.934 after) is a cut steal."""
-    stolen, stealer, chunks = steal_trial(stealer_first_chunk=ACTION_CHUNK)
+    stolen, stealer, chunks = steal_trial(
+        stealer_first_chunk=ACTION_CHUNK, stealer_first_level=0.209
+    )
 
     assert steal_cut_the_stolen_voice(stolen=stolen, stealer=stealer, chunks=chunks)
 
 
 @pytest.mark.parametrize(
-    ('stealer_first_chunk', 'stolen_tail', 'stealer_chunks'),
+    ('stealer_first_chunk', 'keywords'),
     [
-        pytest.param(None, 0.0, None, id='the-stealer-never-arrives'),
-        pytest.param(ACTION_CHUNK + 2, 0.0, None, id='the-stealer-arrives-two-chunks-late'),
-        pytest.param(ACTION_CHUNK + 1, 0.5, None, id='the-stolen-tone-fades-instead-of-cutting'),
-        pytest.param(ACTION_CHUNK + 1, 0.0, 3, id='the-stealer-drops-out-after-arriving'),
+        pytest.param(None, {}, id='the-stealer-never-arrives'),
+        pytest.param(ACTION_CHUNK + 2, {}, id='the-stealer-arrives-two-chunks-late'),
+        pytest.param(
+            ACTION_CHUNK + 1, {'stolen_tail': 0.5}, id='the-stolen-tone-fades-instead-of-cutting'
+        ),
+        pytest.param(
+            ACTION_CHUNK + 1,
+            {'stolen_tail': 0.5, 'stolen_tail_chunk': ACTION_CHUNK + 2},
+            id='the-stolen-tone-returns-two-chunks-after-the-action',
+        ),
+        pytest.param(
+            ACTION_CHUNK + 1,
+            {'stolen_tail': 0.5, 'stolen_tail_chunk': STEAL_TRIAL_CHUNKS - 1},
+            id='the-stolen-tone-returns-in-the-trials-last-chunk',
+        ),
+        pytest.param(ACTION_CHUNK + 1, {'stealer_chunks': 3}, id='the-stealer-drops-out-early'),
+        pytest.param(
+            ACTION_CHUNK + 1,
+            {'stealer_chunks': REQUIRED_SUSTAIN_CHUNKS - 1},
+            id='the-stealer-drops-out-one-chunk-short-of-the-sustain',
+        ),
+        pytest.param(
+            ACTION_CHUNK + 1,
+            {'stealer_first_level': ABSENT_LEVEL},
+            id='a-stealer-at-exactly-the-absent-level-has-not-arrived',
+        ),
     ],
 )
 def test_a_steal_that_did_not_cut_the_voice_or_lost_its_stealer_fails(
-    stealer_first_chunk, stolen_tail, stealer_chunks
+    stealer_first_chunk, keywords
 ):
-    """Each defect the relaxed check must still catch."""
-    stolen, stealer, chunks = steal_trial(
-        stealer_first_chunk=stealer_first_chunk,
-        stolen_tail=stolen_tail,
-        stealer_chunks=stealer_chunks,
-    )
+    """Each defect the relaxed check must still catch, at the boundary it is checked at."""
+    stolen, stealer, chunks = steal_trial(stealer_first_chunk=stealer_first_chunk, **keywords)
 
     assert not steal_cut_the_stolen_voice(stolen=stolen, stealer=stealer, chunks=chunks)
+
+
+@pytest.mark.parametrize(
+    'keywords',
+    [
+        pytest.param(
+            {'stealer_chunks': REQUIRED_SUSTAIN_CHUNKS}, id='the-stealer-sustains-exactly'
+        ),
+        pytest.param(
+            {'stolen_tail': ABSENT_LEVEL, 'stolen_tail_chunk': ACTION_CHUNK + 3},
+            id='a-stolen-tone-at-exactly-the-absent-level-is-absent',
+        ),
+    ],
+)
+def test_a_steal_at_the_edge_of_what_the_check_allows_passes(keywords):
+    """The check's limits are inclusive: the full sustain, and a level of exactly ABSENT_LEVEL."""
+    stolen, stealer, chunks = steal_trial(stealer_first_chunk=ACTION_CHUNK + 1, **keywords)
+
+    assert steal_cut_the_stolen_voice(stolen=stolen, stealer=stealer, chunks=chunks)
 
 
 def test_a_steal_with_no_chunk_below_full_level_did_not_cut_the_voice():
@@ -371,13 +423,62 @@ def test_a_steal_with_no_chunk_below_full_level_did_not_cut_the_voice():
     )
 
 
-def test_a_stealer_arriving_in_the_trials_last_chunk_is_not_a_sustained_stealer():
-    """The arrival window stops at the trial's end: nothing sounds long enough after it."""
-    stolen, stealer, _ = steal_trial(stealer_first_chunk=None)
-    stealer[ACTION_CHUNK + 1] = 0.998
-    chunks = range(ACTION_CHUNK + 2)
+@pytest.mark.parametrize(
+    'trial_end',
+    [
+        pytest.param(ACTION_CHUNK + 1, id='the-trial-ends-at-the-action-chunk'),
+        pytest.param(ACTION_CHUNK + 2, id='the-stealer-arrives-in-the-last-chunk'),
+        pytest.param(
+            ACTION_CHUNK + 1 + REQUIRED_SUSTAIN_CHUNKS - 1, id='the-trial-ends-one-chunk-short'
+        ),
+    ],
+)
+def test_a_trial_that_ends_before_the_stealer_has_sustained_did_not_cut_the_voice(trial_end):
+    """The arrival window and the sustain stop at the trial's end, though the arrays go on."""
+    stolen, stealer, _ = steal_trial(stealer_first_chunk=ACTION_CHUNK + 1)
 
-    assert not steal_cut_the_stolen_voice(stolen=stolen, stealer=stealer, chunks=chunks)
+    assert not steal_cut_the_stolen_voice(stolen=stolen, stealer=stealer, chunks=range(trial_end))
+
+
+def test_a_trial_whose_stealer_is_sustained_to_the_end_of_a_short_trial_passes():
+    """A trial ending exactly when the sustain does is whole: the slice reaches ``chunks.stop``."""
+    stolen, stealer, _ = steal_trial(stealer_first_chunk=ACTION_CHUNK + 1)
+    chunks = range(ACTION_CHUNK + 1 + REQUIRED_SUSTAIN_CHUNKS)
+
+    assert steal_cut_the_stolen_voice(stolen=stolen, stealer=stealer, chunks=chunks)
+
+
+def test_a_silent_action_chunk_in_a_recording_is_a_cut_steal_through_the_whole_analysis():
+    """Samples of the CI failures' shape, split, measured and judged as the benchmark does.
+
+    Two trials of the probe's tones at the centered level (the stolen 440 Hz tone, then one silent
+    chunk, then the stealer's 660 Hz tone with its attack already running: 512 of its samples
+    passed under the mute), separated by silence. Chunk levels, the trial split and the action
+    chunk are the real analysis; the old assertion fails each trial, the relaxed check passes it.
+    """
+    centered = np.cos(np.pi / 4)
+    stolen_tone = centered * tone(frequency=STOLEN_TONE_HZ, sample_rate=DEFAULT_SAMPLE_RATE)
+    stealer_tone = centered * tone(frequency=STEALER_TONE_HZ, sample_rate=DEFAULT_SAMPLE_RATE)
+    silence = np.zeros(DEFAULT_BUFFER_SAMPLES)
+    chunk = DEFAULT_BUFFER_SAMPLES
+    trial = np.concatenate([
+        stolen_tone[: 8 * chunk],
+        silence,
+        stealer_tone[chunk : chunk + 20 * chunk],
+        np.zeros(12 * chunk),
+    ])
+    samples = np.concatenate([trial, trial])
+
+    stolen = chunk_levels(samples, frequency=STOLEN_TONE_HZ)
+    stealer = chunk_levels(samples, frequency=STEALER_TONE_HZ)
+    recorded_trials = trial_chunks(samples, case=STEAL_IMMEDIATE)
+
+    assert len(recorded_trials) == 2
+    for chunks in recorded_trials:
+        first_changed = action_chunk(stolen, chunks)
+        assert stolen[first_changed] == 0.0
+        assert stealer[first_changed] <= ABSENT_LEVEL  # The old assertion failed here
+        assert steal_cut_the_stolen_voice(stolen=stolen, stealer=stealer, chunks=chunks)
 
 
 @pytest.mark.parametrize(

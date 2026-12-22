@@ -100,11 +100,13 @@ def test_fadeout_then_play_at_once_cuts_the_stolen_voice(
     above the metric. The voice table therefore keeps its one-frame delayed play
     (src/glitchygames/audio/voices.py).
 
-    The stealer may arrive one chunk after the action chunk: ``start_at_gains`` plays it muted
-    until its gains land, so a mixer chunk mixed between the two calls is silent in both tones
-    (CircleCI jobs 8845 and 8978, 2026-12-19 and 2026-12-22;
-    bugs/2026-12-22-the-steal-benchmark-met-the-start-mute-window.md). Before #422 that chunk
-    played the stealer loud instead.
+    The probe starts the stealer with ``start_at_gains`` (since #422: stop, mute, play, gains), so
+    the stop cuts the stolen voice by itself: this recording shows that stop-then-play cuts it, not
+    what a bare ``play`` after ``fadeout(10)`` does (that rests on the 2026-11-02 measurements and
+    on ``start_at_gains``' docstring). The action chunk may be silent in both tones: a mixer chunk
+    mixed anywhere between the start's stop and its gains plays the stealer muted, and the stealer
+    then arrives one chunk later (CircleCI jobs 8845 and 8978, 2026-12-19 and 2026-12-22;
+    bugs/2026-12-22-the-steal-benchmark-met-the-start-mute-window.md).
     """
     directory = benchmark_recording_directory(request=request, tmp_path_factory=tmp_path_factory)
     recording = recording_path(STEAL_IMMEDIATE, directory=directory)
