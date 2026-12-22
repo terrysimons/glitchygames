@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import dataclasses
 import enum
 import functools
 import importlib
@@ -21,6 +22,7 @@ from glitchygames.fonts import FontManager
 from glitchygames.fonts.font_manager import DEFAULT_FONT_NAME, TextFont, bundled_font
 from glitchygames.game_objects.ball import BallSprite
 from glitchygames.game_objects.paddle import BasePaddle, HorizontalPaddle, VerticalPaddle
+from glitchygames.input.state import IDLE_INPUT, InputSnapshot
 from glitchygames.movement import Horizontal
 from glitchygames.removed_names import RemovedName
 from glitchygames.scenes import Scene
@@ -878,3 +880,33 @@ def test_a_path_object_outside_every_known_folder_is_named_by_its_file_name():
     assert plain_value(value=Path('/api/v1/sprites.json'), depth=1, sprite_ids=None) == (
         'sprites.json'
     )
+
+
+class SnapshotKeeper:
+    """A scene-like object that keeps its frame's input, as a game storing it would."""
+
+    def __init__(self, *, input_snapshot: InputSnapshot) -> None:
+        """Keep the snapshot."""
+        self.input_snapshot = input_snapshot
+        self.pressed_keys = input_snapshot.pressed_keys
+
+
+def test_key_states_are_read_as_the_held_scancodes():
+    """The invariant: the AI's reader reads key states, held or not, instead of raising.
+
+    pygame-ce's ScancodeWrapper (``InputSnapshot.pressed_keys``) refuses iteration; a scene
+    holding one, or a snapshot whose keys were read, was a TypeError (found in Bundle 4).
+    """
+    held = dataclasses.replace(IDLE_INPUT, pressed_scancodes=frozenset({4, 80}))
+    idle = IDLE_INPUT
+
+    for snapshot, scancodes in ((held, [4, 80]), (idle, [])):
+        wrapper = snapshot.pressed_keys
+        assert as_json(plain_value(value=wrapper, depth=3, sprite_ids=None)) == scancodes
+        assert ai_introspection.with_paths_for_the_ai(value={'keys': wrapper}) == {
+            'keys': scancodes
+        }
+        keeper = SnapshotKeeper(input_snapshot=snapshot)
+        reading = as_json(read_object(value=keeper, depth=3))
+        assert reading['pressed_keys'] == scancodes
+        assert sorted(reading['input_snapshot']['pressed_scancodes']) == scancodes

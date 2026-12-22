@@ -921,7 +921,10 @@ def json_safe_value(value: object) -> JsonValue:
     """
     if value is None or isinstance(value, (bool, str, int, float)):
         return _json_safe_scalar(value)
-    if isinstance(value, (tuple, list, dict, pygame.Vector2, pygame.Vector3)):
+    # pygame-ce's key states are a tuple that refuses iteration: unrepresentable, never a raise
+    if isinstance(value, (tuple, list, dict, pygame.Vector2, pygame.Vector3)) and not isinstance(
+        value, pygame.key.ScancodeWrapper
+    ):
         return _json_safe_container(cast('JsonSafeContainer', value))
     if isinstance(value, (bytes, bytearray)):
         return {BYTES_TAG: bytes(value).hex()}

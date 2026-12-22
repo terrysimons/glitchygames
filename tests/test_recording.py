@@ -381,6 +381,13 @@ class TestJsonSafeValue:
         assert encoded == {'__unrepresentable__': GAMEPAD_TYPE_NAME}
         assert _json_round_trip(Gamepad()) == UnrepresentableValue(type_name=GAMEPAD_TYPE_NAME)
 
+    def test_key_states_are_unrepresentable_not_a_raise(self):
+        """pygame-ce's ScancodeWrapper is a tuple that refuses iteration."""
+        wrapper = pygame.key.ScancodeWrapper((False,) * 512)
+        assert recording.json_safe_value(wrapper) == {
+            '__unrepresentable__': 'pygame.key.ScancodeWrapper'
+        }
+
     def test_a_numpy_scalar_with_no_plain_form_is_unrepresentable(self):
         """A numpy complex scalar unwraps to a Python complex, which JSON cannot hold."""
         encoded = json_safe_value(np.complex128(1 + 2j))

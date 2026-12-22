@@ -12,7 +12,7 @@
 - **Measurement**: reproduced deterministically: a one-test file calling
   `IDLE_INPUT.key_pressed(pygame.K_a)`, run before the invariant's file with `-n 0 -p no:randomly`,
   failed 18 of its tests with the same error; after the fix, 36 of 36 pass.
-- **Status**: Fixed (the test).
+- **Status**: Fixed (the test, and 2026-12-22 the AI's reader and `recording.json_safe_value`).
 - **Fix**: the fingerprint reads a `ScancodeWrapper` by identity. It is immutable and derived from
   its snapshot's own fields, so identity is all a build can change.
 - **Root Cause**: the fingerprint assumed every tuple can be iterated; the state it reads depends on
@@ -21,9 +21,14 @@
   Regression test: `test_a_snapshot_whose_key_states_were_read_is_fingerprinted` (failed before
   the fix with the gate's error, and made the tests after it fail as in the gate).
 - **Class**: a generic walker over arbitrary objects that iterates every tuple. Swept:
-  `src/glitchygames/ai_introspection.py` (`plain_value`) has it too: an object holding key states,
-  or a snapshot whose key states were read, raises the same `TypeError` (checked with a probe). No
-  scene or sprite holds a snapshot today (only the playback layer's `last_base_snapshot`), so the
-  AI console does not hit it; open, queued as a to-do. `recording.json_safe_value`,
-  `testing/ai_reads.py`, `audio/spec.py` and `lighting/pipeline.py` convert values they are
-  handed, not objects' attributes, and are not reached by key states.
+  `src/glitchygames/ai_introspection.py` (`plain_value`, `with_paths_for_the_ai`) had it too: an
+  object holding key states, or a snapshot whose key states were read, raised the same
+  `TypeError` (probe). Fixed 2026-12-22 (branch fix/ai-introspection-reads-key-states): the AI
+  reads key states as the sorted held scancodes (empty when none) through the engine's own reader,
+  now public as `input.state.held_scancodes` (one path with the live capture); regression and
+  invariant test `tests/test_ai_introspection.py::test_key_states_are_read_as_the_held_scancodes`
+  (a scene-like object holding a snapshot and its keys, held and idle; failed before with this
+  error). `recording.json_safe_value` raised on the wrapper too (probe): now an
+  `__unrepresentable__` tag (`tests/test_recording.py`). Covered, not reached by key states:
+  `testing/ai_reads.py` (walks the AI's JSON), `audio/spec.py`, `lighting/pipeline.py` (convert
+  values they are handed, never objects' attributes).
