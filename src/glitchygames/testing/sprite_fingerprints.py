@@ -7,14 +7,22 @@ through the engine's loader (``SpriteFactory.load_sprite``) and recorded, per fi
 frame, in one committed text file; a later run compares. A deliberate art change re-takes them,
 as a golden is re-recorded, and the re-take is reviewed in the diff.
 
-A frame's fingerprint is its size and a digest of the RGBA pixels its loaded surface draws
-(``frame_rgba_bytes``): read with ``pygame.image.tobytes`` in RGBA order, so it is the same
+A frame's fingerprint is its size and a digest of the RGBA pixels the sprite draws for it: the
+sprite's ``image`` with that frame shown (``drawn_frames``), so a change in the file or in how the
+engine builds the drawn surface (``AnimatedSprite._create_optimized_surface``) is seen. The pixels
+(``frame_rgba_bytes``) are read with ``pygame.image.tobytes`` in RGBA order, so it is the same
 whatever the display's pixel format, a pixel the frame's colorkey hides counts as transparent,
 and every transparent pixel counts as (0, 0, 0, 0), as it draws nothing whatever its color. The
 digest is the first ``DIGEST_HEX_LENGTH`` hex digits of the SHA-256 of those bytes.
 
 A file the engine refuses is recorded with its refusal (``load_error``, the file's own path
 replaced by its recorded name), so a file that starts or stops loading is a difference too.
+
+The load (``load_sprite_or_refusal``), the walk over drawn frames (``drawn_frames``), the digest
+(``frame_rgba_digest``) and the walk over a repository's sprite files
+(``repository_sprite_records``, with ``sprite_loading_display`` for a command-line tool) are the
+one path every sprite recording takes: ``glitchygames.testing.sprite_baseline`` (the hitbox
+baseline, ``scripts/audit_hitboxes.py --baseline``) uses them too.
 
 The recording is TOML, written through tomlkit like every TOML write, sorted by path, one line per
 frame, so a re-take reads well in a diff::
@@ -38,6 +46,7 @@ from __future__ import annotations
 
 import hashlib
 import tomllib
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Final
 
 import numpy as np
@@ -46,11 +55,12 @@ import tomlkit
 from pydantic import BaseModel, ConfigDict
 from tomlkit.items import AoT
 
-from glitchygames.sprites import SpriteFactory
+from glitchygames.sprites import AnimatedSprite, SpriteFactory
+from glitchygames.sprites.frame import SpriteFrame
 from glitchygames.testing.sprite_files import repository_sprite_files
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Generator, Iterable, Iterator
     from pathlib import Path
 
     from tomlkit.items import Table
@@ -65,6 +75,19 @@ FRAMES_KEY: Final = 'frames'
 FRAME_INDENT: Final = '    '
 # What the engine's loader raises for a file it refuses
 LOAD_ERRORS: Final = (ValueError, OSError, KeyError, TypeError)
+# The display sprite_loading_display sets: a sprite load needs one, and draws nothing on it
+LOADING_DISPLAY_SIZE: Final = (1, 1)
+
+
+class DrawnFrame(BaseModel):
+    """One frame as a sprite draws it: where it is, the loaded frame and the drawn surface."""
+
+    model_config = ConfigDict(frozen=True, extra='forbid', arbitrary_types_allowed=True)
+
+    animation: str
+    frame_index: int
+    frame: SpriteFrame
+    image: pygame.Surface
 
 
 class FrameFingerprint(BaseModel):
@@ -124,55 +147,122 @@ def frame_rgba_bytes(*, surface: pygame.Surface) -> bytes:
     return rgba.tobytes()
 
 
-def frame_fingerprint(*, frame: int, surface: pygame.Surface) -> FrameFingerprint:
-    """Return one frame's fingerprint.
+def frame_rgba_digest(*, surface: pygame.Surface) -> str:
+    """Return the digest of the RGBA pixels a surface draws (``frame_rgba_bytes``).
 
     Args:
-        frame: The frame's position in its animation.
-        surface: The frame's surface.
+        surface: The surface.
 
     Returns:
-        FrameFingerprint: Its size and pixel digest.
+        str: The first ``DIGEST_HEX_LENGTH`` hex digits of the SHA-256 of the pixels.
 
     """
-    width, height = surface.get_size()
-    digest = hashlib.sha256(frame_rgba_bytes(surface=surface)).hexdigest()
-    return FrameFingerprint(
-        frame=frame, width=width, height=height, rgba_digest=digest[:DIGEST_HEX_LENGTH]
-    )
+    return hashlib.sha256(frame_rgba_bytes(surface=surface)).hexdigest()[:DIGEST_HEX_LENGTH]
 
 
-def sprite_fingerprint(*, sprite_file: Path, name: str) -> SpriteFingerprint:
-    """Load one sprite file through the engine's loader and fingerprint every frame.
+def load_sprite_or_refusal(*, sprite_file: Path, name: str) -> AnimatedSprite | str:
+    """Load a sprite file through the engine's loader, or say why the loader refused it.
+
+    The one load every sprite recording uses. A refusal names the file by ``name``, never by
+    its own path, so the same refusal reads the same in every checkout.
 
     Args:
         sprite_file: The sprite file.
         name: The name it is recorded under (the repository-relative path).
 
     Returns:
-        SpriteFingerprint: The fingerprints, or the loader's refusal.
+        AnimatedSprite | str: The sprite, or the refusal: the error's type and message.
 
     """
     try:
-        sprite = SpriteFactory.load_sprite(filename=str(sprite_file))
+        return SpriteFactory.load_sprite(filename=str(sprite_file))
     except LOAD_ERRORS as error:
         message = str(error).replace(str(sprite_file), name)
-        return SpriteFingerprint(path=name, load_error=f'{type(error).__name__}: {message}')
-    animations = tuple(
-        AnimationFingerprint(
-            name=animation_name,
-            frames=tuple(
-                frame_fingerprint(frame=position, surface=frame.read_only_image)
-                for position, frame in enumerate(sprite.animations[animation_name])
-            ),
+        return f'{type(error).__name__}: {message}'
+
+
+def drawn_frames(*, sprite: AnimatedSprite) -> Iterator[DrawnFrame]:
+    """Show every frame of every animation in turn and yield what the sprite draws for it.
+
+    Animations in the sprite's own order, frames in order. Each is shown as a game shows it
+    (``set_animation``, then ``set_frame``), so ``image`` is the sprite's ``image`` for that
+    frame: the surface it draws, not the loaded frame's. Read what else you need of the sprite
+    (its hitbox) before asking for the next frame.
+
+    Args:
+        sprite: The sprite (it is left showing its last frame).
+
+    Yields:
+        DrawnFrame: Each frame, as drawn.
+
+    """
+    for animation_name, frames in sprite.animations.items():
+        sprite.set_animation(animation_name)
+        for frame_index, frame in enumerate(frames):
+            sprite.set_frame(frame_index)
+            yield DrawnFrame(
+                animation=animation_name, frame_index=frame_index, frame=frame, image=sprite.image
+            )
+
+
+def sprite_fingerprint(*, sprite_file: Path, name: str) -> SpriteFingerprint:
+    """Load one sprite file through the engine's loader and fingerprint every drawn frame.
+
+    Args:
+        sprite_file: The sprite file.
+        name: The name it is recorded under (the repository-relative path).
+
+    Returns:
+        SpriteFingerprint: The fingerprints, animations sorted by name, or the loader's refusal.
+
+    """
+    sprite = load_sprite_or_refusal(sprite_file=sprite_file, name=name)
+    if isinstance(sprite, str):
+        return SpriteFingerprint(path=name, load_error=sprite)
+    frames_by_animation: dict[str, list[FrameFingerprint]] = {}
+    for drawn in drawn_frames(sprite=sprite):
+        width, height = drawn.image.get_size()
+        frames_by_animation.setdefault(drawn.animation, []).append(
+            FrameFingerprint(
+                frame=drawn.frame_index,
+                width=width,
+                height=height,
+                rgba_digest=frame_rgba_digest(surface=drawn.image),
+            )
         )
-        for animation_name in sorted(sprite.animations)
+    return SpriteFingerprint(
+        path=name,
+        animations=tuple(
+            AnimationFingerprint(name=animation_name, frames=tuple(frames))
+            for animation_name, frames in sorted(frames_by_animation.items())
+        ),
     )
-    return SpriteFingerprint(path=name, animations=animations)
+
+
+def repository_sprite_records[RecordType](
+    *, repository_root: Path, record: Callable[..., RecordType]
+) -> list[RecordType]:
+    """Record every sprite file a repository tracks (``repository_sprite_files``).
+
+    The one repository walk: the fingerprints and the hitbox baseline both use it.
+
+    Args:
+        repository_root: The repository (a git checkout).
+        record: Called as ``record(sprite_file=..., name=...)`` for each file, ``name`` its
+            path from the root.
+
+    Returns:
+        list[RecordType]: One record per file, in path order.
+
+    """
+    return [
+        record(sprite_file=sprite_file, name=sprite_file.relative_to(repository_root).as_posix())
+        for sprite_file in repository_sprite_files(repository_root=repository_root)
+    ]
 
 
 def repository_fingerprints(*, repository_root: Path) -> list[SpriteFingerprint]:
-    """Fingerprint every sprite file a repository tracks (``repository_sprite_files``).
+    """Fingerprint every sprite file a repository tracks (``repository_sprite_records``).
 
     Args:
         repository_root: The repository (a git checkout).
@@ -181,12 +271,29 @@ def repository_fingerprints(*, repository_root: Path) -> list[SpriteFingerprint]
         list[SpriteFingerprint]: One per file, named by its path from the root, in path order.
 
     """
-    return [
-        sprite_fingerprint(
-            sprite_file=sprite_file, name=sprite_file.relative_to(repository_root).as_posix()
-        )
-        for sprite_file in repository_sprite_files(repository_root=repository_root)
-    ]
+    return repository_sprite_records(repository_root=repository_root, record=sprite_fingerprint)
+
+
+@contextmanager
+def sprite_loading_display() -> Generator[None]:
+    """Give sprite loads the display they need, for a command-line tool.
+
+    Starts pygame and sets a 1x1 display when none is set; on leaving, stops pygame only if
+    it started it here, so a caller's own pygame (a test's) is left as it was.
+
+    Yields:
+        None: While the display is set.
+
+    """
+    started_here = not pygame.get_init()
+    pygame.init()
+    if pygame.display.get_surface() is None:
+        pygame.display.set_mode(LOADING_DISPLAY_SIZE)
+    try:
+        yield
+    finally:
+        if started_here:
+            pygame.quit()
 
 
 def _animation_table(*, animation: AnimationFingerprint) -> Table:

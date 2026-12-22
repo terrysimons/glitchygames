@@ -150,6 +150,30 @@ def test_a_recording_that_cannot_be_written_fails(repository, capsys):
     assert capsys.readouterr().err.startswith(f'cannot write {fingerprints_path}: ')
 
 
+@pytest.mark.usefixtures('display')
+def test_main_re_takes_the_repositorys_recording_and_exits_zero(repository, mocker, capsys):
+    """The command itself: it records the repository's sprites where the recording lives."""
+    fingerprints_path = repository / 'tests' / 'fixtures' / 'fingerprints.toml'
+    fingerprints_path.parent.mkdir(parents=True)
+    mocker.patch.object(record_sprite_fingerprints, 'PROJECT_ROOT', repository)
+    mocker.patch.object(record_sprite_fingerprints, 'FINGERPRINTS_PATH', fingerprints_path)
+
+    with pytest.raises(SystemExit) as exit_info:
+        record_sprite_fingerprints.main([])
+
+    assert exit_info.value.code == ExitCode.SUCCESS
+    assert capsys.readouterr().out.endswith(
+        f'1 sprite files, 1 frames, 1 difference(s) -> {fingerprints_path}\n'
+    )
+    assert [
+        sprite.path
+        for sprite in sprite_fingerprints.parse_fingerprints(
+            text=fingerprints_path.read_text(encoding='utf-8')
+        )
+    ] == ['dot.toml']
+    assert pygame.display.get_surface() is not None
+
+
 def test_help_prints_the_usage_and_records_nothing(capsys):
     """``--help`` exits 0 before any sprite loads, and leaves the committed recording untouched."""
     before = record_sprite_fingerprints.FINGERPRINTS_PATH.read_text(encoding='utf-8')

@@ -10,6 +10,7 @@ import pygame
 import pytest
 
 from glitchygames.display_mode import set_display_mode
+from glitchygames.sprites import AnimatedSprite
 from glitchygames.testing import sprite_files, sprite_fingerprints
 from glitchygames.testing.sprite_fingerprints import (
     AnimationFingerprint,
@@ -20,6 +21,8 @@ from tests.ledger_repositories import git
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from glitchygames.sprites import SpriteFrame
 
 DISPLAY_SIZE = (64, 64)
 HEADER = 'Written by a test\nsecond line'
@@ -195,11 +198,14 @@ def test_the_bytes_are_the_same_on_every_surface_format():
 # sprite_fingerprint
 
 
-def test_every_frame_of_every_animation_is_fingerprinted_animations_by_name(tmp_path):
-    """Animations are sorted by name, frames in order, each its size and drawn pixels' digest."""
-    fingerprint = fingerprint_of(directory=tmp_path, text=TWO_ANIMATIONS)
+def two_animations_drawn() -> SpriteFingerprint:
+    """Return the fingerprint TWO_ANIMATIONS draws, worked out by hand from its pixels.
 
-    assert fingerprint == SpriteFingerprint(
+    Returns:
+        The fingerprint.
+
+    """
+    return SpriteFingerprint(
         path='figure.toml',
         animations=(
             AnimationFingerprint(
@@ -222,6 +228,93 @@ def test_every_frame_of_every_animation_is_fingerprinted_animations_by_name(tmp_
             ),
         ),
     )
+
+
+def test_every_frame_of_every_animation_is_fingerprinted_animations_by_name(tmp_path):
+    """Animations are sorted by name, frames in order, each its size and drawn pixels' digest."""
+    fingerprint = fingerprint_of(directory=tmp_path, text=TWO_ANIMATIONS)
+
+    assert fingerprint == two_animations_drawn()
+
+
+def test_a_change_to_the_surface_the_sprite_draws_is_seen(tmp_path, mocker):
+    """The fingerprint is of what the sprite draws, not of the loaded frame.
+
+    The review's plant: one pixel changed where the engine builds a sprite's drawn image
+    (``AnimatedSprite._create_optimized_surface``), the file untouched. Digesting the loaded
+    frame (``read_only_image``) missed it: every frame is drawn from a rebuilt surface.
+    """
+    build_drawn_surface = AnimatedSprite._create_optimized_surface
+
+    def planted(frame: SpriteFrame) -> pygame.Surface:
+        surface = build_drawn_surface(frame)
+        surface.fill((1, 2, 3), (0, 0, 1, 1))
+        return surface
+
+    mocker.patch.object(AnimatedSprite, '_create_optimized_surface', new=staticmethod(planted))
+
+    current = fingerprint_of(directory=tmp_path, text=TWO_ANIMATIONS)
+
+    assert sprite_fingerprints.sprite_differences(
+        recorded=two_animations_drawn(), current=current
+    ) == [
+        "figure.toml animation 'idle' frame 0: pixels changed",
+        "figure.toml animation 'walk' frame 0: pixels changed",
+        "figure.toml animation 'walk' frame 1: pixels changed",
+    ]
+
+
+def test_drawn_frames_shows_each_frame_in_the_sprites_own_order(tmp_path):
+    """Each frame is shown in turn, animations in load order: its image is the sprite's own."""
+    sprite_file = tmp_path / 'figure.toml'
+    sprite_file.write_text(TWO_ANIMATIONS, encoding='utf-8')
+    sprite = sprite_fingerprints.load_sprite_or_refusal(sprite_file=sprite_file, name='figure')
+    assert isinstance(sprite, AnimatedSprite)
+
+    shown = [
+        (drawn.animation, drawn.frame_index, drawn.frame, drawn.image is sprite.image)
+        for drawn in sprite_fingerprints.drawn_frames(sprite=sprite)
+    ]
+
+    assert shown == [
+        ('walk', 0, sprite.animations['walk'][0], True),
+        ('walk', 1, sprite.animations['walk'][1], True),
+        ('idle', 0, sprite.animations['idle'][0], True),
+    ]
+
+
+def test_a_refusal_names_the_file_by_its_recorded_name_never_its_path(tmp_path):
+    """A loader message holding the file's path reads the same in every checkout."""
+    missing = tmp_path / 'missing.toml'
+
+    refusal = sprite_fingerprints.load_sprite_or_refusal(
+        sprite_file=missing, name='sprites/missing.toml'
+    )
+
+    assert refusal == 'FileNotFoundError: Sprite file not found: sprites/missing.toml'
+
+
+def test_the_loading_display_leaves_a_callers_display_as_it_was():
+    """With pygame started and a display set, the tool's display changes nothing."""
+    display = pygame.display.get_surface()
+
+    with sprite_fingerprints.sprite_loading_display():
+        assert pygame.display.get_surface() is display
+
+    assert pygame.get_init()
+    assert pygame.display.get_surface() is display
+
+
+def test_the_loading_display_starts_and_stops_pygame_for_a_tool():
+    """With no pygame running, it starts pygame with a 1x1 display and stops it after."""
+    pygame.quit()
+
+    with sprite_fingerprints.sprite_loading_display():
+        surface = pygame.display.get_surface()
+        assert surface is not None
+        assert surface.get_size() == sprite_fingerprints.LOADING_DISPLAY_SIZE
+
+    assert not pygame.get_init()
 
 
 def test_a_one_pixel_recolor_is_named_by_file_animation_and_frame(tmp_path):

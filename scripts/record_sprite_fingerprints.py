@@ -33,8 +33,6 @@ import pydantic
 os.environ.setdefault('SDL_VIDEODRIVER', 'dummy')
 os.environ.setdefault('SDL_AUDIODRIVER', 'dummy')
 
-import pygame
-
 from glitchygames.exit_codes import ExitCode
 from glitchygames.testing import sprite_fingerprints
 
@@ -48,14 +46,13 @@ HEADER = (
     '(glitchygames/testing/sprite_fingerprints.py). Re-take only deliberately, after an intended\n'
     'art change, and review the diff (tests/test_repository_sprite_pixel_fingerprints.py).'
 )
-# The display a sprite load needs (nothing is drawn on it)
-DISPLAY_SIZE = (1, 1)
 
 
 def record(*, repository_root: Path, fingerprints_path: Path) -> ExitCode:
     """Fingerprint every sprite file, print the differences from the recording, write the new one.
 
-    A display must be set (a sprite load needs one): ``main`` sets one.
+    A display must be set (a sprite load needs one): ``main`` sets one
+    (``sprite_fingerprints.sprite_loading_display``).
 
     Args:
         repository_root: The repository whose tracked sprite files are fingerprinted.
@@ -112,12 +109,8 @@ def main(argv: list[str] | None = None) -> None:
             'recording, so only deliberately, and review the diff'
         )
     ).parse_args(argv)
-    pygame.init()
-    pygame.display.set_mode(DISPLAY_SIZE)
-    try:
+    with sprite_fingerprints.sprite_loading_display():
         exit_code = record(repository_root=PROJECT_ROOT, fingerprints_path=FINGERPRINTS_PATH)
-    finally:
-        pygame.quit()
     sys.exit(exit_code)
 
 
