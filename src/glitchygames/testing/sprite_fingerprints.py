@@ -280,13 +280,16 @@ def sprite_loading_display() -> Generator[None]:
 
     Starts pygame and sets a 1x1 display when none is set; on leaving, stops pygame if it
     started it here, and takes back the display if it set it here (the display module is left
-    started with no display set, as it was), so a caller's own pygame (a test's) is left as it was.
+    running or stopped as it was, with no display set), so a caller's own pygame (a test's) is
+    left as it was. Other pygame modules the caller had stopped are left started by
+    ``pygame.init()``.
 
     Yields:
         None: While the display is set.
 
     """
     started_here = not pygame.get_init()
+    display_module_was_running = pygame.display.get_init()
     pygame.init()
     display_set_here = pygame.display.get_surface() is None
     if display_set_here:
@@ -297,10 +300,11 @@ def sprite_loading_display() -> Generator[None]:
         if started_here:
             pygame.quit()
         elif display_set_here:
-            # No way to unset a display but stopping the display module; started again, it is as
-            # it was before: running, with no display set
+            # No way to unset a display but stopping the display module; started again only if
+            # it was running before, it is as it was
             pygame.display.quit()
-            pygame.display.init()
+            if display_module_was_running:
+                pygame.display.init()
 
 
 def _animation_table(*, animation: AnimationFingerprint) -> Table:

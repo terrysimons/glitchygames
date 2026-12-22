@@ -319,6 +319,19 @@ def test_the_loading_display_takes_back_the_display_it_set_for_a_caller_with_non
     assert pygame.display.get_surface() is None
 
 
+def test_the_loading_display_leaves_a_stopped_display_module_stopped_for_a_caller():
+    """With pygame running but its display module quit, the display module ends quit again."""
+    pygame.display.quit()
+    assert not pygame.display.get_init()
+
+    with sprite_fingerprints.sprite_loading_display():
+        assert pygame.display.get_surface() is not None
+
+    assert pygame.get_init()
+    assert not pygame.display.get_init()
+    pygame.display.init()
+
+
 def test_the_loading_display_starts_and_stops_pygame_for_a_tool():
     """With no pygame running, it starts pygame with a 1x1 display and stops it after."""
     pygame.quit()

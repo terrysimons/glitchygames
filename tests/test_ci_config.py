@@ -1280,6 +1280,9 @@ def test_every_other_sync_installs_the_workspace_members():
     ]
 
     assert '--all-packages' in noxfile._LINUX_X11_SYNC.split()
+    # taplo comes from pyproject's marker (none on Linux ARM), so amd64 containers have it for the
+    # taplo guard; excluding it here made the guard fail there
+    assert '--no-install-package' not in noxfile._LINUX_X11_SYNC.split()
     assert envrc_syncs
     assert all('--all-packages' in sync for sync in envrc_syncs)
 
@@ -4643,8 +4646,11 @@ def test_a_missing_taplo_skips_only_where_it_has_no_wheel(mocker, has_no_wheel, 
     mocker.patch.object(shutil, 'which', return_value=None)
     mocker.patch.object(noxfile, '_taplo_has_no_wheel', return_value=has_no_wheel)
 
-    with pytest.raises(expected):
+    # Both outcomes are caught, so the wrong one fails here instead of skipping the test itself
+    with pytest.raises((pytest.skip.Exception, pytest.fail.Exception)) as outcome:
         installed_taplo()
+
+    assert outcome.type is expected
 
 
 def test_an_installed_taplo_is_returned_on_every_platform(mocker):
