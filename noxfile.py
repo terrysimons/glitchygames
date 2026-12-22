@@ -2150,8 +2150,10 @@ def _start_pulseaudio(session: nox.Session) -> bool:
     return False
 
 
-# The container's setup before its command: the locked dev dependencies into the venv volume
-_LINUX_X11_SYNC = 'uv sync --frozen --extra dev --all-packages --no-install-package taplo --quiet'
+# The container's setup before its command: the locked dev dependencies into the venv volume.
+# taplo is left to pyproject.toml's marker, which leaves it out on Linux ARM (the arm64 container)
+# and installs it on amd64, where tests/test_ci_config.py's taplo guard needs it
+_LINUX_X11_SYNC = 'uv sync --frozen --extra dev --all-packages --quiet'
 # The container's font cache fill, into the mounted checkout's default folder, which its harness
 # reads (tests/filled_font_cache.py): as every test session, before the tests
 _LINUX_X11_FONT_CACHE_FILL = (
