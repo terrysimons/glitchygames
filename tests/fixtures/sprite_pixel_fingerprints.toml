@@ -14010,15 +14010,15 @@ path = "src/games/brave-adventurer/src/brave_adventurer_papyrus/sprites/cobra.to
 [[sprite_file.animation]]
 name = "idle"
 frames = [
-    {frame = 0, width = 24, height = 32, rgba_digest = "220bd05385f2847f"},
-    {frame = 1, width = 24, height = 32, rgba_digest = "6481b95e729a4922"},
+    {frame = 0, width = 12, height = 16, rgba_digest = "911b7622d89d499e"},
+    {frame = 1, width = 12, height = 16, rgba_digest = "a7dfcccb2169c269"},
 ]
 
 [[sprite_file.animation]]
 name = "strike"
 frames = [
-    {frame = 0, width = 24, height = 32, rgba_digest = "f5a16717ca7cf1b6"},
-    {frame = 1, width = 24, height = 32, rgba_digest = "2893300236685c1d"},
+    {frame = 0, width = 12, height = 16, rgba_digest = "c415a6272b5182ac"},
+    {frame = 1, width = 12, height = 16, rgba_digest = "cc6ed96e64d2f0c1"},
 ]
 
 [[sprite_file]]
@@ -14027,9 +14027,9 @@ path = "src/games/brave-adventurer/src/brave_adventurer_papyrus/sprites/gold_sca
 [[sprite_file.animation]]
 name = "shimmer"
 frames = [
-    {frame = 0, width = 20, height = 20, rgba_digest = "3003a79508ba279b"},
-    {frame = 1, width = 20, height = 20, rgba_digest = "2cc6ed0d4606825e"},
-    {frame = 2, width = 20, height = 20, rgba_digest = "495c9a566871d47a"},
+    {frame = 0, width = 10, height = 10, rgba_digest = "78e95b0fa9a82ca0"},
+    {frame = 1, width = 10, height = 10, rgba_digest = "d3c5dfbc0d8d0534"},
+    {frame = 2, width = 10, height = 10, rgba_digest = "37ea2fd1c8e3baf0"},
 ]
 
 [[sprite_file]]
@@ -14038,29 +14038,29 @@ path = "src/games/brave-adventurer/src/brave_adventurer_papyrus/sprites/player.t
 [[sprite_file.animation]]
 name = "falling"
 frames = [
-    {frame = 0, width = 40, height = 56, rgba_digest = "e7aa7110f750df88"},
+    {frame = 0, width = 20, height = 28, rgba_digest = "a320003018c625fd"},
 ]
 
 [[sprite_file.animation]]
 name = "idle"
 frames = [
-    {frame = 0, width = 40, height = 56, rgba_digest = "886a02ebf4cdcd92"},
-    {frame = 1, width = 40, height = 56, rgba_digest = "77b50fc3e391588f"},
+    {frame = 0, width = 20, height = 28, rgba_digest = "4b7dc06fbd0d2c51"},
+    {frame = 1, width = 20, height = 28, rgba_digest = "060d4eeb5811022d"},
 ]
 
 [[sprite_file.animation]]
 name = "jumping"
 frames = [
-    {frame = 0, width = 40, height = 56, rgba_digest = "202bf31e45fba399"},
+    {frame = 0, width = 20, height = 28, rgba_digest = "e7c8819c381bdd13"},
 ]
 
 [[sprite_file.animation]]
 name = "running"
 frames = [
-    {frame = 0, width = 40, height = 56, rgba_digest = "56d985321447ef52"},
-    {frame = 1, width = 40, height = 56, rgba_digest = "a957f1c5d9cffa95"},
-    {frame = 2, width = 40, height = 56, rgba_digest = "9a441c0a924dd3c0"},
-    {frame = 3, width = 40, height = 56, rgba_digest = "7b4347d6243c959d"},
+    {frame = 0, width = 20, height = 28, rgba_digest = "076aafaf8eb5b840"},
+    {frame = 1, width = 20, height = 28, rgba_digest = "cb30759452dab656"},
+    {frame = 2, width = 20, height = 28, rgba_digest = "ced63117cadb039e"},
+    {frame = 3, width = 20, height = 28, rgba_digest = "60d31310e6be4710"},
 ]
 
 [[sprite_file]]
@@ -14069,10 +14069,10 @@ path = "src/games/brave-adventurer/src/brave_adventurer_papyrus/sprites/scarab.t
 [[sprite_file.animation]]
 name = "roll"
 frames = [
-    {frame = 0, width = 20, height = 16, rgba_digest = "65455c2bcf54183c"},
-    {frame = 1, width = 20, height = 16, rgba_digest = "5f4ff9218e4a680d"},
-    {frame = 2, width = 20, height = 16, rgba_digest = "f586d39470735fd5"},
-    {frame = 3, width = 20, height = 16, rgba_digest = "0b6e582b9f96d872"},
+    {frame = 0, width = 10, height = 8, rgba_digest = "87f11e62b1e402ef"},
+    {frame = 1, width = 10, height = 8, rgba_digest = "10b700ca8e75a4c2"},
+    {frame = 2, width = 10, height = 8, rgba_digest = "2291a102250f459c"},
+    {frame = 3, width = 10, height = 8, rgba_digest = "d3ee8b7c71cdaf95"},
 ]
 
 [[sprite_file]]
@@ -14081,10 +14081,10 @@ path = "src/games/brave-adventurer/src/brave_adventurer_papyrus/sprites/scorpion
 [[sprite_file.animation]]
 name = "walk"
 frames = [
-    {frame = 0, width = 28, height = 20, rgba_digest = "dddd1bf0b7298525"},
-    {frame = 1, width = 28, height = 20, rgba_digest = "883a772ee372df8a"},
-    {frame = 2, width = 28, height = 20, rgba_digest = "01914008c60f9a65"},
-    {frame = 3, width = 28, height = 20, rgba_digest = "883a772ee372df8a"},
+    {frame = 0, width = 14, height = 10, rgba_digest = "6f8e7feae3106902"},
+    {frame = 1, width = 14, height = 10, rgba_digest = "20be2d71764ecefe"},
+    {frame = 2, width = 14, height = 10, rgba_digest = "d94abdf41fd49d07"},
+    {frame = 3, width = 14, height = 10, rgba_digest = "20be2d71764ecefe"},
 ]
 
 [[sprite_file]]
