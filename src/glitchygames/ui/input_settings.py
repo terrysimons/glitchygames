@@ -43,7 +43,12 @@ import weakref
 
 import pygame
 
-from glitchygames.engine_context import ContextSlot, current_context
+from glitchygames.engine_context import (
+    ContextSlot,
+    SlotRestore,
+    capture_dict_items,
+    current_context,
+)
 from glitchygames.render_target import is_inner_context
 
 
@@ -89,10 +94,40 @@ class InputSettingsLedger:
     holds_begun: int = 0
 
 
+def _capture_input_settings(ledger: InputSettingsLedger) -> SlotRestore:
+    """Capture the context's ledger of SDL's input settings.
+
+    Rule 7 of glitchygames/engine_context.py.
+
+    Args:
+        ledger: The context's ledger.
+
+    Returns:
+        Puts it back in place.
+
+    """
+    text_input_is_on = ledger.text_input_is_on
+    game_key_repeat = ledger.game_key_repeat
+    game_text_input_is_on = ledger.game_text_input_is_on
+    holds_begun = ledger.holds_begun
+    restore_holders = capture_dict_items(ledger.holders)
+
+    def restore() -> None:
+        ledger.text_input_is_on = text_input_is_on
+        ledger.game_key_repeat = game_key_repeat
+        ledger.game_text_input_is_on = game_text_input_is_on
+        ledger.holds_begun = holds_begun
+        restore_holders()
+
+    return restore
+
+
 # Each engine context's ledger (glitchygames.engine_context): SDL's settings belong to the
 # context that owns the window, as an inner context does nothing here
 INPUT_SETTINGS_SLOT: ContextSlot[InputSettingsLedger] = ContextSlot(
-    name='glitchygames.ui.input_settings.ledger', factory=InputSettingsLedger
+    name='glitchygames.ui.input_settings.ledger',
+    factory=InputSettingsLedger,
+    capture=_capture_input_settings,
 )
 
 

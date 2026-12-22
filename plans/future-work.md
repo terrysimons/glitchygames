@@ -770,6 +770,41 @@ arc was lost. What follows is left.
 
 ## Engine context (2026-10-28, sub-plan 2)
 
+- **A failed engine build still changes the process** (found 2026-12-19 in the failed-build
+  sweep; the context's own slots are put back since
+  bugs/2026-12-21-failed-engine-build-left-its-writes-in-the-context.md, but the owner,
+  2026-12-21, left these for later). Read from `GameEngine.__init__`, not measured: a build that
+  raises after the step leaves it changed.
+  - SDL's driver variables set by `_choose_sdl_drivers` (`--headless`, `--video-driver`):
+    `_restore_sdl_driver_variables` runs only in `start()`'s `finally`.
+  - `pygame.register_quit(self.quit_game)` (`_register_quit_with_pygame`): the failed engine
+    stays registered, and pygame cannot unregister it.
+  - `GameEngine.USE_FASTEVENTS` (class state), `os.environ.setdefault` of
+    `SDL_MOUSE_FOCUS_CLICKTHROUGH` and the no-signal-handlers hint, `sys.setswitchinterval`,
+    faulthandler and `pygame.init()`.
+  - A failed live build's own doors: its `LiveSources` (open device registry, MIDI ports) and its
+    AI link (`create_link`), which nothing closes once the earlier doors are put back.
+  - A subclass's `__init__` that fails after `GameEngine.__init__` returned is past the
+    capture: the earlier run's audio engine and journal are closed by then and nothing is put
+    back.
+  - The display's size (re-review of 2026-12-21): a game flag tool's engine, built inside a
+    build that then fails, reopens the display at its own size (the reviewer's probe: an earlier
+    engine's 320x240 window came back 800x480). The display surface is the process's, the same
+    object, so the earlier run's screen and scene images change size with it; the failed-build
+    invariant compares the display surface by identity only.
+  - The earlier run's doors (review of 2026-12-21, M4): `reset_sources` calls their
+    `on_uninstalled` during the build (a replay's real-input block lifted, its rebuild's music
+    no longer followed, a playback scope's fast-forward silence ended), and a failed build puts
+    the same objects back without undoing it. `on_installed` is not the inverse (a playback
+    scope's restarts its pump state; a replay's takes another internal-post owner), so the fix
+    is to detach them as the journal is: `reset_sources` leaves the `on_uninstalled` calls on
+    the pending list, run once the outermost build has succeeded.
+  - A host built right after an engine whose sound plays (review of 2026-12-21, M5): the earlier
+    voices fade over 50 ms as the build begins, so a window that opens faster (headless) meets a
+    sounding channel at the host's partition and the build fails with `MixerBusyError` (as
+    before this change; measured). Stopping the earlier voices at once, not fading them, would
+    free the mixer; the owner's call, since it cuts a sound short.
+
 - **Process-wide pygame settings the leaked-state guard does not watch yet** (found 2026-12-10,
   #346, when it began watching `pygame.freetype`'s default resolution). The guard is
   `tests/leaked_state_guard.py` (`watch_process_state`, its `SETTINGS`; tested by

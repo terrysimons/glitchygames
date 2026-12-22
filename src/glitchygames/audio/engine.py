@@ -95,7 +95,7 @@ from glitchygames.audio.voices import (
     reserve_channels,
 )
 from glitchygames.audio.waves import current_wave_registry
-from glitchygames.engine_context import ContextSlot, current_context
+from glitchygames.engine_context import ContextSlot, SlotRestore, current_context
 from glitchygames.render_target import is_inner_context
 
 if TYPE_CHECKING:
@@ -1065,9 +1065,33 @@ class _AudioEngineHolder:
     engine: AudioEngine | None = None
 
 
+def _capture_audio_engine(holder: _AudioEngineHolder) -> SlotRestore:
+    """Capture the context's audio engine.
+
+    Rule 7 of glitchygames/engine_context.py: a build detaches the earlier run's engine
+    (``detach_audio_engine``) and closes it only once it cannot fail, so a failed build puts it
+    back still open.
+
+    Args:
+        holder: The context's value.
+
+    Returns:
+        Puts it back in place.
+
+    """
+    engine = holder.engine
+
+    def restore() -> None:
+        holder.engine = engine
+
+    return restore
+
+
 # Each engine context's audio engine (glitchygames.engine_context; impl spec 8, Access point)
 AUDIO_ENGINE_SLOT: ContextSlot[_AudioEngineHolder] = ContextSlot(
-    name='glitchygames.audio.engine.audio_engine', factory=_AudioEngineHolder
+    name='glitchygames.audio.engine.audio_engine',
+    factory=_AudioEngineHolder,
+    capture=_capture_audio_engine,
 )
 
 
@@ -1093,13 +1117,26 @@ def install_audio_engine(*, engine: AudioEngine) -> AudioEngine:
     return engine
 
 
+def detach_audio_engine() -> AudioEngine | None:
+    """Forget the current context's audio engine without closing it (a new engine's build).
+
+    The build closes it once nothing can fail; a failed build puts it back, still open (rule 7
+    of glitchygames/engine_context.py).
+
+    Returns:
+        The engine forgotten, open, or None when the context had none.
+    """
+    holder = current_context().value(slot=AUDIO_ENGINE_SLOT)
+    engine, holder.engine = holder.engine, None
+    return engine
+
+
 def discard_audio_engine(*, wait_seconds: float = SHUTDOWN_WAIT_SECONDS) -> None:
-    """Close the current context's audio engine and forget it (shutdown; a new engine's start).
+    """Close the current context's audio engine and forget it (shutdown).
 
     Args:
         wait_seconds: The longest wait for the fades (``AudioEngine.close``).
     """
-    holder = current_context().value(slot=AUDIO_ENGINE_SLOT)
-    engine, holder.engine = holder.engine, None
+    engine = detach_audio_engine()
     if engine is not None:
         engine.close(wait_seconds=wait_seconds)

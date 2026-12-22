@@ -32,7 +32,7 @@ from typing import TYPE_CHECKING
 
 import pygame
 
-from glitchygames.engine_context import ContextSlot, current_context
+from glitchygames.engine_context import ContextSlot, SlotRestore, current_context
 from glitchygames.opacity import make_opaque
 
 if TYPE_CHECKING:
@@ -118,9 +118,29 @@ class _BackgroundSettings:
     default_pattern: BackgroundPattern = DEFAULT_BACKGROUND_PATTERN
 
 
+def _capture_background_settings(settings: _BackgroundSettings) -> SlotRestore:
+    """Capture the context's default background (rule 7 of glitchygames/engine_context.py).
+
+    Args:
+        settings: The context's value.
+
+    Returns:
+        Puts it back in place.
+
+    """
+    default_pattern = settings.default_pattern
+
+    def restore() -> None:
+        settings.default_pattern = default_pattern
+
+    return restore
+
+
 # Each engine context's default background (glitchygames.engine_context)
 BACKGROUND_SETTINGS_SLOT: ContextSlot[_BackgroundSettings] = ContextSlot(
-    name='glitchygames.backgrounds.default_pattern', factory=_BackgroundSettings
+    name='glitchygames.backgrounds.default_pattern',
+    factory=_BackgroundSettings,
+    capture=_capture_background_settings,
 )
 
 

@@ -27,7 +27,13 @@ from glitchygames.debug.overlay import OVERLAY_KEYS, DebugPanel
 from glitchygames.dirty_marks import mark_dirty_for_redraw
 from glitchygames.effects.shake import ScreenShake, Shake, ShakeTarget
 from glitchygames.effects.tween import TweenManager
-from glitchygames.engine_context import ContextSlot, current_context
+from glitchygames.engine_context import (
+    ContextSlot,
+    SlotRestore,
+    capture_dict_items,
+    capture_list_items,
+    current_context,
+)
 from glitchygames.events.mouse import (
     MOUSE_BUTTON_LEFT,
     MOUSE_BUTTON_RIGHT,
@@ -490,12 +496,42 @@ def _no_scene_managers() -> dict[type[SceneManager], SceneManager | None]:
     return {}
 
 
+def _capture_scene_managers(
+    managers: dict[type[SceneManager], SceneManager | None],
+) -> SlotRestore:
+    """Capture which scene managers the context has, and each one's run state.
+
+    Rule 7 of glitchygames/engine_context.py: a manager made during a failed build is dropped
+    again, and an earlier run's manager gets back what the build changed
+    (``SceneManager.capture_run_state``).
+
+    Args:
+        managers: The context's managers, by class.
+
+    Returns:
+        Puts them back in place.
+
+    """
+    restores = [
+        capture_dict_items(managers),
+        *(manager.capture_run_state() for manager in managers.values() if manager is not None),
+    ]
+
+    def restore() -> None:
+        for restore_part in restores:
+            restore_part()
+
+    return restore
+
+
 # Each engine context's scene managers, by the class constructed (glitchygames.engine_context).
 # A class answers with its own entry, else its nearest base class's along its MRO, as the class
 # attribute SceneManager._instance it replaces did (a subclass without an entry of its own got
 # its base class's manager)
 SCENE_MANAGERS_SLOT: ContextSlot[dict[type[SceneManager], SceneManager | None]] = ContextSlot(
-    name='glitchygames.scenes.scene.scene_managers', factory=_no_scene_managers
+    name='glitchygames.scenes.scene.scene_managers',
+    factory=_no_scene_managers,
+    capture=_capture_scene_managers,
 )
 
 
@@ -1717,7 +1753,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         self._scope_control_event_handlers.clear()
         self._frame_control_events = []
 
-    def begin_run(self: Self) -> None:
+    def begin_run(self: Self) -> InstantReplayJournal | None:
         """Start a new run on this singleton: nothing an earlier run left carries over.
 
         ``GameEngine.__init__`` calls it (a second engine in one process, a recording and then
@@ -1727,6 +1763,13 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         the stale-display flag, a transition the last run ended in and the motion it held, a
         requested or finished playback scope's state and the instant-replay journal are cleared,
         and the game-frame clock starts afresh (glitchygames/game_frames.py).
+
+        The earlier run's instant-replay journal is detached, not closed: the caller closes it
+        once nothing can fail (a failed engine build puts it back open, rule 7 of
+        glitchygames/engine_context.py).
+
+        Returns:
+            The earlier run's journal, for the caller to close, or None when none was kept.
         """
         self.frame_number = 0
         restart_game_frame_clock()
@@ -1747,8 +1790,128 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         self._playback_requesting_scene = None
         self._last_playback_result = None
         self._last_playback_outcome = None
-        self._end_instant_replay_journal()
+        journal, self._instant_replay_journal = self._instant_replay_journal, None
         self._awaiting_first_logic_frame = True
+        return journal
+
+    def capture_run_state(self: Self) -> SlotRestore:
+        """Capture what an engine build changes on this manager (rule 7 of engine_context.py).
+
+        What ``begin_run`` clears, the supervision ``reset_supervision`` forgets, what the
+        build sets (the screen, the update type, the debug overlay's panel, a replay's
+        breakpoint handler) and whether it is initialized (``_reset``, which a game flag tool's
+        harness calls): a failed build puts it back, the earlier run's journal included.
+
+        Returns:
+            Puts it back in place.
+        """
+        # A game flag tool's harness, run inside the build, resets the singleton (_reset), which
+        # marks this manager uninitialized: put back, or the next SceneManager() call would
+        # initialize it afresh, its run state and journal dropped
+        initialized = self._initialized
+
+        def restore_initialized() -> None:
+            self._initialized = initialized
+
+        restores = [
+            restore_initialized,
+            self._capture_frame_state(),
+            self._capture_held_input_state(),
+            self._capture_scene_change_state(),
+            self.screen_shake.capture_state(),
+            capture_list_items(self._supervisors),
+            capture_list_items(self._scope_supervisors),
+            capture_dict_items(self._control_event_handlers),
+            *(capture_list_items(handlers) for handlers in self._control_event_handlers.values()),
+            capture_list_items(self._scope_control_event_handlers),
+        ]
+
+        def restore() -> None:
+            for restore_part in restores:
+                restore_part()
+
+        return restore
+
+    def _capture_frame_state(self: Self) -> SlotRestore:
+        """Capture the frame count, the screen and the frame's settings and flags.
+
+        Returns:
+            Puts them back.
+        """
+        frame_number = self.frame_number
+        screen = self.screen
+        update_type = self.update_type
+        debug_overlay_panel = self.debug_overlay.panel
+        quit_requested = self.quit_requested
+        timer_prev_deadline_ns = self._timer_prev_deadline_ns
+        display_is_stale = self._display_is_stale
+        awaiting_first_logic_frame = self._awaiting_first_logic_frame
+        frame_control_events = self._frame_control_events
+
+        def restore() -> None:
+            self.frame_number = frame_number
+            self.screen = screen
+            self.update_type = update_type
+            self.debug_overlay.panel = debug_overlay_panel
+            self.quit_requested = quit_requested
+            self._timer_prev_deadline_ns = timer_prev_deadline_ns
+            self._display_is_stale = display_is_stale
+            self._awaiting_first_logic_frame = awaiting_first_logic_frame
+            self._frame_control_events = frame_control_events
+
+        return restore
+
+    def _capture_held_input_state(self: Self) -> SlotRestore:
+        """Capture the held presses, the overlay's keys and the motion held for a transition.
+
+        Returns:
+            Puts the same objects back (``begin_run`` replaces them, never changes them).
+        """
+        held_presses = self._held_presses
+        overlay_keys_pressed = self._overlay_keys_pressed
+        motion_held_during_transition = self._motion_held_during_transition
+
+        def restore() -> None:
+            self._held_presses = held_presses
+            self._overlay_keys_pressed = overlay_keys_pressed
+            self._motion_held_during_transition = motion_held_during_transition
+
+        return restore
+
+    def _capture_scene_change_state(self: Self) -> SlotRestore:
+        """Capture the transitions, the active scene's asked changes, playback and the journal.
+
+        Returns:
+            Puts them back.
+        """
+        active_transition = self._active_transition
+        pending_transition = self._pending_transition
+        active_scene = self.active_scene
+        takeover_asked_for = None if active_scene is None else active_scene.takeover_asked_for
+        change_after_takeover = None if active_scene is None else active_scene.change_after_takeover
+        requested_playback = self._requested_playback
+        playback_requesting_scene = self._playback_requesting_scene
+        last_playback_result = self._last_playback_result
+        last_playback_outcome = self._last_playback_outcome
+        instant_replay_journal = self._instant_replay_journal
+
+        def restore() -> None:
+            self._active_transition = active_transition
+            self._pending_transition = pending_transition
+            # Only a change the build forgot is put back: a scene that had asked for none keeps
+            # its class's defaults (forget_changes_asked_for)
+            if active_scene is not None:
+                if active_scene.takeover_asked_for is not takeover_asked_for:
+                    active_scene.takeover_asked_for = takeover_asked_for
+                if active_scene.change_after_takeover is not change_after_takeover:
+                    active_scene.change_after_takeover = change_after_takeover
+            self._requested_playback = requested_playback
+            self._playback_requesting_scene = playback_requesting_scene
+            self._last_playback_result = last_playback_result
+            self._last_playback_outcome = last_playback_outcome
+            self._instant_replay_journal = instant_replay_journal
+
+        return restore
 
     def record_control_event(self: Self, *, kind: str, data: Mapping[str, Any]) -> None:
         """Record a supervisor action in this frame and hand it to its handlers.
@@ -6449,10 +6612,15 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         """Forget both the takeover and the departure, as the scene is left for good.
 
         The engine's own: games never call it, but set ``next_scene = None`` to stay. It is public
-        only because SceneManager calls it.
+        only because SceneManager calls it. A change never asked for is left as it is (the
+        class's default), so forgetting nothing changes nothing (``SceneManager.begin_run`` calls
+        it on every engine build, which a failed build must be able to put back: rule 7 of
+        glitchygames/engine_context.py).
         """
-        self.takeover_asked_for = None
-        self.change_after_takeover = None
+        if self.takeover_asked_for is not None:
+            self.takeover_asked_for = None
+        if self.change_after_takeover is not None:
+            self.change_after_takeover = None
 
     @property
     def change_asked_for(self: Self) -> tuple[Scene | None, Transition | None] | None:
