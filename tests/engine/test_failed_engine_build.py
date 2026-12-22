@@ -150,7 +150,8 @@ def c_level_fingerprint(value: object) -> object | None:
     state, so a draw is seen. A ``pygame.font.Font`` by its size and style, all pygame lets be
     read or changed after it opens (its file and glyph cache are not readable). A ``Surface`` by
     identity and size only: its pixels are the display's (outside the context), and a build
-    paints the display.
+    paints the display; the display surface itself by identity only, as its size is the
+    process's (a nested tool's engine reopens it).
 
     Returns:
         The fingerprint, or None.
@@ -171,6 +172,10 @@ def c_level_fingerprint(value: object) -> object | None:
             value.strikethrough,
         )
     if isinstance(value, pygame.Surface):
+        if value is pygame.display.get_surface():
+            # The display is the process's: a tool's inner engine reopens it at its own size,
+            # a to-do in plans/future-work.md under "A failed engine build still changes ..."
+            return ('display surface', id(value))
         return ('surface', id(value), value.get_size())
     return None
 
@@ -671,6 +676,12 @@ def test_a_failed_build_leaves_the_earlier_runs_sound_going_on_unheard(mocker):
             break
         clock.raw_sleep(0.01)
     assert not pygame.mixer.get_busy()
+    # Its next play is heard
+    next_handle = audio_engine.play(Instrument(wave='sine'), pitch='A4', length=4.0)
+    audio_engine.update(dt=0.0, active_scene=scene, previous_scene=None, active_transitions=())
+    assert next_handle is not None
+    assert next_handle.is_playing
+    assert pygame.mixer.get_busy()
 
 
 @pytest.mark.usefixtures('engine_run_environment')
@@ -782,3 +793,47 @@ def test_an_interrupted_close_still_closes_the_other_and_leaves_no_engine_curren
     assert audio_engine._closed
     with pytest.raises(NoRunningEngineError):
         current_engine()
+
+
+# The game flag tools that build their own engine inside the outer build, then end it (SystemExit)
+NESTING_TOOLS = [
+    pytest.param('--record-golden-trace', id='golden-trace', marks=pytest.mark.draws_frames),
+    pytest.param('--record-session', id='record-session', marks=pytest.mark.draws_frames),
+]
+
+
+@pytest.mark.usefixtures('engine_run_environment')
+@pytest.mark.parametrize('tool', NESTING_TOOLS)
+def test_a_real_game_flag_tool_inside_a_failed_build_leaves_every_slot_as_it_found_it(
+    mocker, tmp_path, tool
+):
+    """The real tool builds its own engine inside the outer one, which then ends (SystemExit).
+
+    The inner build succeeds and the tool's harness installs and uninstalls its own scene
+    manager (``GoldenTraceSceneManager``), which resets the earlier one's ``_initialized``: the
+    outer restore puts every slot back, so the next ``SceneManager()`` answers the earlier
+    manager with its run state and journal, the journal still open.
+    """
+    earlier_run = build_an_earlier_engine_with_audio_and_a_journal(mocker=mocker)
+    before = slot_fingerprints(stand_ins=earlier_run.stand_ins)
+    arguments = [
+        *ENGINE_ARGUMENTS,
+        tool,
+        str(tmp_path / 'tool.jsonl.gz'),
+        '--input-script',
+        'glitchygames.replay.tools.golden_traces:InputScript',
+        '--frame-count',
+        '1',
+    ]
+
+    with command_line(arguments), pytest.raises(SystemExit):
+        GoldenTraceEngine(game=QuickGame)
+
+    explanation = unchanged_or_explained(
+        before=before, after=slot_fingerprints(stand_ins=earlier_run.stand_ins)
+    )
+    assert not explanation, explanation
+    assert SceneManager() is earlier_run.engine.scene_manager
+    assert SceneManager()._instant_replay_journal is earlier_run.journal
+    assert not earlier_run.journal._is_closed
+    assert current_engine() is earlier_run.engine

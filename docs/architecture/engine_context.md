@@ -223,7 +223,10 @@ closes. A build may run inside another (a game-flag tool builds its own engine i
 `__init__`, `_run_game_flag_tool`): the slot counts the builds under way, and only the
 outermost, once its `__init__` has returned, closes what every build left
 (`_close_the_earlier_runs_resources`), so a failed outer build puts them back still open even
-after an inner one succeeded. Each close runs whatever the one before raised: an `Exception`
+after an inner one succeeded. The inner tool's run, in the same context, touches the earlier
+run's state too: its harness resets the scene manager singleton (the earlier manager's
+`_initialized`, captured with its run state) and its frames join the performance manager's FPS
+statistics (captured by `AdaptiveClamping.capture_state`); both are put back. Each close runs whatever the one before raised: an `Exception`
 is logged (the new run stands), an interruption propagates after the rest have closed, and the
 new engine then stops being current. `_stop_being_the_current_engine` runs otherwise only at
 shutdown.

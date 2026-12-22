@@ -1797,14 +1797,24 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
     def capture_run_state(self: Self) -> SlotRestore:
         """Capture what an engine build changes on this manager (rule 7 of engine_context.py).
 
-        What ``begin_run`` clears, the supervision ``reset_supervision`` forgets, and what the
+        What ``begin_run`` clears, the supervision ``reset_supervision`` forgets, what the
         build sets (the screen, the update type, the debug overlay's panel, a replay's
-        breakpoint handler): a failed build puts it back, the earlier run's journal included.
+        breakpoint handler) and whether it is initialized (``_reset``, which a game flag tool's
+        harness calls): a failed build puts it back, the earlier run's journal included.
 
         Returns:
             Puts it back in place.
         """
+        # A game flag tool's harness, run inside the build, resets the singleton (_reset), which
+        # marks this manager uninitialized: put back, or the next SceneManager() call would
+        # initialize it afresh, its run state and journal dropped
+        initialized = self._initialized
+
+        def restore_initialized() -> None:
+            self._initialized = initialized
+
         restores = [
+            restore_initialized,
             self._capture_frame_state(),
             self._capture_held_input_state(),
             self._capture_scene_change_state(),

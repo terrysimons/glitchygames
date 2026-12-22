@@ -16,7 +16,13 @@ from enum import Enum
 from typing import TYPE_CHECKING, Any, ClassVar, Self, cast
 
 from glitchygames import clock
-from glitchygames.engine_context import ContextSlot, capture_dict_items, current_context
+from glitchygames.engine_context import (
+    ContextSlot,
+    SlotRestore,
+    capture_dict_items,
+    capture_list_items,
+    current_context,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -123,6 +129,50 @@ class AdaptiveClamping:
             self._statistical_sample_size = 1000000  # Target 1M samples for 5 9s reliability
             self._sampling_interval = 10  # Sample every 10th frame for statistical aggregates
             self._initialized = True
+
+    def capture_state(self: Self) -> SlotRestore:
+        """Capture the statistics and settings (rule 7 of glitchygames/engine_context.py).
+
+        A game flag tool's engine, built inside a build that then fails, runs frames in the same
+        context: its FPS samples would join the earlier run's report.
+
+        Returns:
+            Puts them back in place, into the same containers.
+        """
+        settings = (
+            self._last_performance_log_time,
+            self._fps_log_interval_ms,
+            self._current_scene,
+            self._target_fps,
+            self._trim_percent,
+            self._histogram_mode,
+            self._max_fps_history,
+            self._statistical_sample_size,
+            self._sampling_interval,
+        )
+        restores = [
+            capture_list_items(self._dt_history),
+            _capture_deque_items(self._fps_history),
+            capture_dict_items(self._scene_data),
+            *(_capture_scene_data(scene_data) for scene_data in self._scene_data.values()),
+        ]
+
+        def restore() -> None:
+            (
+                self._last_performance_log_time,
+                self._fps_log_interval_ms,
+                self._current_scene,
+                self._target_fps,
+                self._trim_percent,
+                self._histogram_mode,
+                self._max_fps_history,
+                self._statistical_sample_size,
+                self._sampling_interval,
+            ) = settings
+            for restore_part in restores:
+                restore_part()
+
+        return restore
 
     def get_adaptive_dt(self: Self, dt: float) -> float:
         """Get adaptively adjusted delta time based on performance.
@@ -937,12 +987,73 @@ class AdaptiveClamping:
         LOG.info('=' * 80)
 
 
+def _capture_deque_items(value: deque[Any]) -> SlotRestore:
+    """Capture a deque's items, in order, into the same deque.
+
+    Returns:
+        Puts them back.
+    """
+    items = list(value)
+
+    def restore() -> None:
+        value.clear()
+        value.extend(items)
+
+    return restore
+
+
+def _capture_scene_data(scene_data: dict[str, Any]) -> SlotRestore:
+    """Capture one scene's FPS history, histogram, frame times and aggregates, in place.
+
+    Returns:
+        Puts them back.
+    """
+    aggregates: dict[str, Any] = scene_data['statistical_aggregates']
+    restores = [
+        capture_dict_items(scene_data),
+        _capture_deque_items(scene_data['fps_history']),
+        capture_dict_items(scene_data['fps_histogram']),
+        _capture_deque_items(scene_data['frame_times']),
+        capture_dict_items(aggregates),
+        _capture_deque_items(aggregates['sampled_fps_history']),
+    ]
+
+    def restore() -> None:
+        for restore_part in restores:
+            restore_part()
+
+    return restore
+
+
+def _capture_performance_managers(
+    managers: dict[type[AdaptiveClamping], AdaptiveClamping],
+) -> SlotRestore:
+    """Capture the context's managers and each one's statistics (rule 7 of engine_context.py).
+
+    Args:
+        managers: The context's value.
+
+    Returns:
+        Puts them back in place.
+    """
+    restores = [
+        capture_dict_items(managers),
+        *(manager.capture_state() for manager in managers.values()),
+    ]
+
+    def restore() -> None:
+        for restore_part in restores:
+            restore_part()
+
+    return restore
+
+
 # Each engine context's performance managers, by the class constructed
 # (glitchygames.engine_context): each game counts its own frames and has its own report
 PERFORMANCE_MANAGERS_SLOT: ContextSlot[dict[type[AdaptiveClamping], AdaptiveClamping]] = (
     ContextSlot(
         name='glitchygames.performance.adaptive_clamping.managers',
         factory=dict,
-        capture=capture_dict_items,
+        capture=_capture_performance_managers,
     )
 )

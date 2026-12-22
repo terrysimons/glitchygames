@@ -74,9 +74,24 @@
     150 ms to open (measured; before this change the close's 50 ms fade let it partition). The
     earlier voices now fade out of the mixer as the engine is detached. Regression test:
     `tests/audio/test_audio_engine_integration.py`, a host built after a sounding engine.
+- **Re-review fixes** (2026-12-21):
+  - N1: the real `--record-golden-trace` tool, nested in an outer build that fails, installs and
+    uninstalls its own scene manager (`GoldenTraceSceneManager`), whose `SceneManager._reset()`
+    marks the earlier manager uninitialized; `capture_run_state` did not capture
+    `_initialized`, so the next `SceneManager()` re-initialized the earlier manager, wiping its
+    run state and dropping its journal unclosed. Test gap: the nested tests patched
+    `_run_game_flag_tool`, so no real tool ran. Now captured and restored. `_reset()` writes
+    nothing else (the scene managers slot is captured by its own items).
+  - The real `--record-session` tool nested the same way showed another gap: its engine's frames
+    joined the earlier run's FPS statistics (`AdaptiveClamping`, whose slot captured only which
+    managers exist). Each manager's statistics and settings are now captured
+    (`AdaptiveClamping.capture_state`).
+  - Regression test: `test_a_real_game_flag_tool_inside_a_failed_build_leaves_every_slot_as_it_found_it`
+    (both real tools, the whole invariant); both cases failed on the earlier code, and each fix
+    alone leaves the cases that need the other failing.
 - **Not covered** (outside the context, in plans/future-work.md, "Engine context"): what a failed
   build changes in the process. That is the SDL driver variables, `pygame.register_quit`,
   `GameEngine.USE_FASTEVENTS`, the environment hints, the GIL switch interval, `pygame.init()`, and
   the devices and AI link of a failed live build's doors. Also the earlier run's doors'
   `on_uninstalled`, which a failed build does not undo (M4), and a host built within the 50 ms
-  fade of an earlier engine's sound (M5).
+  fade of an earlier engine's sound (M5), and the display's size a nested tool's engine changes.

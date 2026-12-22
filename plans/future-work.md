@@ -786,6 +786,11 @@ arc was lost. What follows is left.
   - A subclass's `__init__` that fails after `GameEngine.__init__` returned is past the
     capture: the earlier run's audio engine and journal are closed by then and nothing is put
     back.
+  - The display's size (re-review of 2026-12-21): a game flag tool's engine, built inside a
+    build that then fails, reopens the display at its own size (the reviewer's probe: an earlier
+    engine's 320x240 window came back 800x480). The display surface is the process's, the same
+    object, so the earlier run's screen and scene images change size with it; the failed-build
+    invariant compares the display surface by identity only.
   - The earlier run's doors (review of 2026-12-21, M4): `reset_sources` calls their
     `on_uninstalled` during the build (a replay's real-input block lifted, its rebuild's music
     no longer followed, a playback scope's fast-forward silence ended), and a failed build puts
