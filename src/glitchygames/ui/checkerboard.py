@@ -45,7 +45,7 @@ from glitchygames.color import (
     MAX_COLOR_CHANNEL_VALUE,
     RGBA_COMPONENT_COUNT,
 )
-from glitchygames.engine_context import ContextSlot, current_context
+from glitchygames.engine_context import ContextSlot, SlotRestore, current_context
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -64,9 +64,31 @@ class TransparencyBackdrop(BaseModel):
     magenta: bool = False
 
 
+def _capture_transparency_backdrop(backdrop: TransparencyBackdrop) -> SlotRestore:
+    """Capture whether transparency shows as magenta (rule 7 of glitchygames/engine_context.py).
+
+    Args:
+        backdrop: The context's value.
+
+    Returns:
+        Puts it back in place.
+
+    """
+    magenta = backdrop.magenta
+
+    def restore() -> None:
+        # Only when the build changed it: assigning a pydantic field marks it set
+        if backdrop.magenta is not magenta:
+            backdrop.magenta = magenta
+
+    return restore
+
+
 # Each engine context's backdrop, made on first use there (the checkerboard)
 TRANSPARENCY_BACKDROP_SLOT: ContextSlot[TransparencyBackdrop] = ContextSlot(
-    name='glitchygames.ui.checkerboard.transparency_backdrop', factory=TransparencyBackdrop
+    name='glitchygames.ui.checkerboard.transparency_backdrop',
+    factory=TransparencyBackdrop,
+    capture=_capture_transparency_backdrop,
 )
 
 

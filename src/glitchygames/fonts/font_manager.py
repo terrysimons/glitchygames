@@ -33,7 +33,12 @@ import pygame.freetype
 from pydantic import BaseModel, ConfigDict
 
 from glitchygames.checks import required
-from glitchygames.engine_context import ContextSlot, current_context
+from glitchygames.engine_context import (
+    ContextSlot,
+    capture_dict_items,
+    capture_set_items,
+    current_context,
+)
 from glitchygames.fonts.fallback import fallback_for_name, pygame_default_font_path
 from glitchygames.fonts.resolver import (
     CorruptBundledFontError,
@@ -204,7 +209,9 @@ class InkExtentKey(BaseModel):
 # of INK_MEASURED_TEXT (about 20 to 50 ms for Noto Sans at 14 pt), so every text box and every
 # later scene in the same font reuses one measurement
 INK_EXTENTS_SLOT: ContextSlot[dict[InkExtentKey, InkExtent]] = ContextSlot(
-    name='glitchygames.fonts.font_manager.ink_extents', factory=dict
+    name='glitchygames.fonts.font_manager.ink_extents',
+    factory=dict,
+    capture=capture_dict_items,
 )
 
 
@@ -418,7 +425,9 @@ class FontSettings:
 # FontManager sets them from its game's options, so a game in another context never draws with
 # this one's font, size, style or font system
 FONT_OPTIONS_SLOT: ContextSlot[dict[str, Any]] = ContextSlot(
-    name='glitchygames.fonts.font_manager.options', factory=dict
+    name='glitchygames.fonts.font_manager.options',
+    factory=dict,
+    capture=capture_dict_items,
 )
 
 
@@ -441,7 +450,9 @@ FALLBACK_FONT_ID = 'vera'
 # name no catalog has (a system font). Resolving parses a catalog and hashes the file (about
 # 0.7 ms), and get_font asks every frame, so each name resolves once per context and game.
 RESOLVED_FONT_PATHS_SLOT: ContextSlot[dict[tuple[str, str | None], Path | None]] = ContextSlot(
-    name='glitchygames.fonts.font_manager.resolved_paths', factory=dict
+    name='glitchygames.fonts.font_manager.resolved_paths',
+    factory=dict,
+    capture=capture_dict_items,
 )
 
 
@@ -577,7 +588,9 @@ def _default_font_path() -> Path:
 # font of that file (font_source_file); remembered so SysFont is not asked again on every call.
 # A failed system font is remembered for the life of the context (SysFont is never asked again).
 SYSTEM_FONT_FALLBACKS_SLOT: ContextSlot[set[str]] = ContextSlot(
-    name='glitchygames.fonts.font_manager.system_font_fallbacks', factory=set
+    name='glitchygames.fonts.font_manager.system_font_fallbacks',
+    factory=set,
+    capture=capture_set_items,
 )
 
 

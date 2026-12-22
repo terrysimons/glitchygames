@@ -2,13 +2,16 @@
 paths:
   - "tests/**"
   - "src/**/tests/**"
+  - "src/**/sprites/**"
+  - "scripts/*.toml"
 ---
 
 # Testing (the test harness's rules)
 
 Claude Code loads this rule when it reads or edits a test (the `paths` above), so `CLAUDE.md`
 stays within its size limit (`tests/test_claude_md.py`). It is the home for test-harness rules
-that `CLAUDE.md`'s Testing Guidelines have no room for.
+that `CLAUDE.md`'s Testing Guidelines have no room for. It also loads for sprite files and the
+sprite engine (`src/**/sprites/**`, `scripts/*.toml`), for its section on pixel fingerprints.
 
 ## No module first imported under a faked `sys.platform`
 
@@ -162,3 +165,16 @@ meant to test.
 - `RunningEditor.mouse_position` is where the frame shows the pointer. Only a motion moves it,
   as only a motion moves SDL's polled position; a button's `pos` does not. `run_frame` fails if
   it and the posted input disagree.
+
+## Sprite files have pixel fingerprints
+
+Every frame of every tracked sprite file has a fingerprint (size and a digest of the RGBA pixels
+the sprite draws for it: its `image` with that frame shown) in
+`tests/fixtures/sprite_pixel_fingerprints.toml`, checked by
+`tests/test_repository_sprite_pixel_fingerprints.py`. A sprite file you add, remove or change, or
+an engine change to the surface a sprite draws (`AnimatedSprite._create_optimized_surface`), fails
+it, naming the file, animation and frame. Re-take them only for an intended change, as a golden is
+re-recorded, and review the diff: `uv run python -m scripts.record_sprite_fingerprints` (add a new
+sprite file to git first). A tomlkit upgrade that changes its layout fails the writer-text test
+with no art change: re-take then too. Never re-take them to make an unintended change pass.
+Details: docs/architecture/playback/testing.md.

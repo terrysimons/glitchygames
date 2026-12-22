@@ -448,11 +448,12 @@ local branches are deleted. The decisions made on the way, for the record:
   - **Bitmappy's Ctrl shortcuts repeat (Ctrl+Z, Ctrl+Y, ...): the owner's call.** Arrow keys
     repeating is wanted in an editor; a held Ctrl+Z undoing step after step may be too (most
     editors do), or may not.
-  - **Menus may opt into repeats: the owner's call.** Brave Adventurer's title (previous/next on the
-    arrows) and the sound board's rows (up/down) now move once per press; a held arrow walking down
-    a menu is a common choice (`bind(..., key_repeats=True)` on those arrows). Zombies' roster and
-    feature card bind no arrows in their ActionMaps. The invariant
-    (tests/replay/test_held_keys_act_once_per_press.py) follows each binding's setting.
+  - ~~**Menus may opt into repeats: the owner's call.**~~ Done 2026-12-19, the owner's decision:
+    Brave Adventurer's title (previous/next on the arrows) and the sound board's rows (up/down) bind
+    their movement arrows with `key_repeats=True`, so a held arrow keeps moving the selection; their
+    choose, quit and note keys still act once. Zombies' roster and feature card bind no arrows in
+    their ActionMaps. The invariant (tests/replay/test_held_keys_act_once_per_press.py) follows each
+    binding's setting.
 - ~~**A key held since before a demo's scene, which repeats in a ride or on a pause screen, ends the demo
   early**~~ Fixed 2026-12-16: the playback counts what the recording's polled input says was down as a
   scene's (the bug record above). A recording from before key codes were recorded plays as it did.
@@ -768,6 +769,41 @@ arc was lost. What follows is left.
   member from its folder. Member runs should read the root's coverage settings.
 
 ## Engine context (2026-10-28, sub-plan 2)
+
+- **A failed engine build still changes the process** (found 2026-12-19 in the failed-build
+  sweep; the context's own slots are put back since
+  bugs/2026-12-21-failed-engine-build-left-its-writes-in-the-context.md, but the owner,
+  2026-12-21, left these for later). Read from `GameEngine.__init__`, not measured: a build that
+  raises after the step leaves it changed.
+  - SDL's driver variables set by `_choose_sdl_drivers` (`--headless`, `--video-driver`):
+    `_restore_sdl_driver_variables` runs only in `start()`'s `finally`.
+  - `pygame.register_quit(self.quit_game)` (`_register_quit_with_pygame`): the failed engine
+    stays registered, and pygame cannot unregister it.
+  - `GameEngine.USE_FASTEVENTS` (class state), `os.environ.setdefault` of
+    `SDL_MOUSE_FOCUS_CLICKTHROUGH` and the no-signal-handlers hint, `sys.setswitchinterval`,
+    faulthandler and `pygame.init()`.
+  - A failed live build's own doors: its `LiveSources` (open device registry, MIDI ports) and its
+    AI link (`create_link`), which nothing closes once the earlier doors are put back.
+  - A subclass's `__init__` that fails after `GameEngine.__init__` returned is past the
+    capture: the earlier run's audio engine and journal are closed by then and nothing is put
+    back.
+  - The display's size (re-review of 2026-12-21): a game flag tool's engine, built inside a
+    build that then fails, reopens the display at its own size (the reviewer's probe: an earlier
+    engine's 320x240 window came back 800x480). The display surface is the process's, the same
+    object, so the earlier run's screen and scene images change size with it; the failed-build
+    invariant compares the display surface by identity only.
+  - The earlier run's doors (review of 2026-12-21, M4): `reset_sources` calls their
+    `on_uninstalled` during the build (a replay's real-input block lifted, its rebuild's music
+    no longer followed, a playback scope's fast-forward silence ended), and a failed build puts
+    the same objects back without undoing it. `on_installed` is not the inverse (a playback
+    scope's restarts its pump state; a replay's takes another internal-post owner), so the fix
+    is to detach them as the journal is: `reset_sources` leaves the `on_uninstalled` calls on
+    the pending list, run once the outermost build has succeeded.
+  - A host built right after an engine whose sound plays (review of 2026-12-21, M5): the earlier
+    voices fade over 50 ms as the build begins, so a window that opens faster (headless) meets a
+    sounding channel at the host's partition and the build fails with `MixerBusyError` (as
+    before this change; measured). Stopping the earlier voices at once, not fading them, would
+    free the mixer; the owner's call, since it cuts a sound short.
 
 - **Process-wide pygame settings the leaked-state guard does not watch yet** (found 2026-12-10,
   #346, when it began watching `pygame.freetype`'s default resolution). The guard is
@@ -2284,7 +2320,15 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
   so dev-only tools (yamllint, pyinstaller) need exceptions under a policy written for what
   ships. A runtime-only SBOM for the policy is the other option. (Its platform half is done:
   since the cleanup branch, 2026-10-28, syft scans `uv.lock`, so the SBOM is the same on every
-  platform; `scripts/generate_sbom.py`'s docstring.)
+  platform; `scripts/generate_sbom.py`'s docstring.) Done 2026-12-19: the license check covers
+  every lock file git tracks (`scripts/lock_files.py`; infra/, services/ai-service/ and
+  src/quicklook/'s locks were never checked before), and done 2026-12-21: grype scans every lock's
+  SBOM too, by the same `.grype.yaml` (the other locks' SBOMs are written in the session, not
+  committed). Left: lock files inside the git
+  submodule third_party/pygame-ce are not seen, since `git ls-files` does not descend into a
+  submodule and the submodule is its own project (not checked out in every checkout, so
+  `--recurse-submodules` would cover it only in some). Check its locks, if it has any, when the
+  submodule's own dependencies are bundled.
 - **Stamp each game's build with its own revision** (found 2026-10-26, Part 3 Stage D, Task D3
   review).
   - Since D3, every recorded run names its game's source revision

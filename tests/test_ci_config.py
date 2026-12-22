@@ -4702,6 +4702,61 @@ def test_taplo_leaves_the_files_the_engine_writes_alone():
     assert left_to_taplo == []
 
 
+def _taplo_leaves_unchanged(*, taplo: str, files: list[str], crlf: bool) -> bool:
+    """Say whether ``taplo format --check`` passes the files, run from the repository's root.
+
+    Only its exit status is read (bugs/2026-12-19-taplo-drops-its-report-under-load.md).
+    """
+    completed = run_command(
+        command=[taplo, 'format', '--check', '--option', f'crlf={str(crlf).lower()}', *files],
+        environment=dict(os.environ),
+        timeout_seconds=120,
+        capture_output=OutputCapture.TOGETHER,
+        working_directory=PROJECT_ROOT,
+    )
+    return completed.returncode == 0
+
+
+def test_taplo_would_rewrite_no_tracked_toml_file_it_formats():
+    """Every tracked TOML file outside taplo's excludes is already in taplo's format.
+
+    The format hook (``nox -s format``, pre-push) rewrites any it isn't in. A file written by its
+    own writer, whose exact text a test requires, then fails that test, in the gate rather than
+    here: the sprite fingerprints did (bugs/2026-12-21-taplo-rewrote-the-sprite-fingerprints.md),
+    after the sprite files and the sound render fixture
+    (bugs/2026-12-08-taplo-format-rewrites-engine-written-files.md). Judged by what taplo does to
+    the committed files, so a new writer's file is caught without anyone listing it: exclude it
+    (``.taplo.toml``), or make its writer produce taplo's format. Each file is checked with its
+    own line ending, so a checkout's line endings are never what taplo objects to.
+    """
+    taplo = shutil.which('taplo')
+    if taplo is None:
+        pytest.skip('taplo is not installed (it has no Linux ARM wheel)')
+    configuration = tomllib.loads((PROJECT_ROOT / '.taplo.toml').read_text(encoding='utf-8'))
+    patterns = configuration['exclude']
+    tracked = git(repository=PROJECT_ROOT, arguments=['ls-files', '-z', '--', '*.toml'])
+    formatted_by_taplo = [
+        relative
+        for relative in tracked.split('\0')
+        if relative and not any(PurePosixPath(relative).full_match(pattern) for pattern in patterns)
+    ]
+    by_line_ending: dict[bool, list[str]] = {False: [], True: []}
+    for relative in formatted_by_taplo:
+        by_line_ending[b'\r\n' in (PROJECT_ROOT / relative).read_bytes()].append(relative)
+
+    # One run per line ending; only when one fails is each of its files run alone, to name them
+    rewritten = [
+        relative
+        for crlf, files in by_line_ending.items()
+        if files and not _taplo_leaves_unchanged(taplo=taplo, files=files, crlf=crlf)
+        for relative in files
+        if not _taplo_leaves_unchanged(taplo=taplo, files=[relative], crlf=crlf)
+    ]
+
+    assert formatted_by_taplo
+    assert rewritten == []
+
+
 # Every Linux job's memory guard limit, in MiB (tests/memory_guard.py; the owner, 2026-11-23)
 LINUX_MEMORY_LIMIT_MB = 1500
 
@@ -5087,12 +5142,16 @@ def test_nothing_runs_safety_or_pip_audit():
 
 
 class SecurityScanSession(LoggingRecordingSession):
-    """A recording session for ``nox -s security-scan``: warnings kept, git status answered."""
+    """A recording security-scan session: warnings kept, git and the lock listing answered."""
 
-    def __init__(self, *, git_status: str) -> None:
-        """Answer ``git status --porcelain`` with ``git_status``."""
+    def __init__(
+        self, *, git_status: str, lock_files: str = '', lock_files_stderr: str = ''
+    ) -> None:
+        """Answer ``git status --porcelain`` and ``scripts.lock_files`` with these."""
         super().__init__(posargs=[])
         self.git_status = git_status
+        self.lock_files = lock_files or lock_listing(['uv.lock'])
+        self.lock_files_stderr = lock_files_stderr
         self.warnings: list[str] = []
         self.virtualenv = type(
             'Virtualenv', (), {'location': '/checkout/.nox/security-scan-3-15'}
@@ -5103,13 +5162,19 @@ class SecurityScanSession(LoggingRecordingSession):
         self.warnings.append(message)
 
     def run(self, *command: str, **options: object) -> str | None:  # type: ignore[override]
-        """Record the command; answer git status.
+        """Record the command; answer git status and the lock file listing.
 
         Returns:
-            The git status output for a git command, else None.
+            The git status output for a git command, the listing for ``scripts.lock_files``,
+            else None.
 
         """
         super().run(*command, **options)
+        if command == LOCK_FILES_COMMAND:
+            # As nox does: a silent run captures standard error with standard output unless
+            # it is given its own stderr (None: the terminal's)
+            stderr_apart = 'stderr' in options and options['stderr'] is None
+            return self.lock_files if stderr_apart else self.lock_files_stderr + self.lock_files
         return self.git_status if command[0] == 'git' else None
 
 
@@ -5124,6 +5189,8 @@ def tools_on_path(*, mocker, present: set[str]) -> None:
     )
 
 
+# How security-scan lists every lock file git tracks (scripts/lock_files.py)
+LOCK_FILES_COMMAND = ('python', '-m', 'scripts.lock_files')
 # security-scan's bandit runs: every check at medium and up, then B101 (assert_used) alone
 BANDIT_RUNS = 2
 SECURITY_SCAN_COMMANDS = [
@@ -5145,7 +5212,16 @@ SECURITY_SCAN_COMMANDS = [
         '--config',
         '.grype.yaml',
     ),
-    ('python', '-m', 'scripts.check_licenses', '--sbom', 'docs/sbom.cyclonedx.json'),
+    (
+        'python',
+        '-m',
+        'scripts.check_licenses',
+        '--sbom',
+        'docs/sbom.cyclonedx.json',
+        '--lock',
+        'uv.lock',
+    ),
+    LOCK_FILES_COMMAND,
 ]
 
 
@@ -5220,6 +5296,404 @@ def test_missing_syft_or_grype_fails_in_ci(mocker, monkeypatch, variable):
 
     with pytest.raises(AssertionError, match='syft and grype not found on PATH'):
         noxfile.security_scan(session)
+
+
+def lock_listing(lock_files: list[str]) -> str:
+    """Return ``python -m scripts.lock_files``' answer for these lock files.
+
+    Returns:
+        Its JSON, each lock with the uv project to sync for it.
+
+    """
+    from scripts.lock_files import uv_project_to_sync
+
+    return json.dumps([
+        {'lock': lock_file, 'uv_project': uv_project_to_sync(lock_file)} for lock_file in lock_files
+    ])
+
+
+def git_tracked_lock_files(*, repository: Path) -> list[str]:
+    """Return every file git tracks in a repository whose name is a lock file's, sorted.
+
+    What a lock file is comes from scripts/lock_files.py's one definition (``is_lock_file``), the
+    scan's own, so the scan and this test agree on it; the listing is this test's own
+    ``git ls-files``.
+
+    Returns:
+        Their repository-relative paths.
+
+    """
+    from scripts.lock_files import is_lock_file
+
+    tracked = git(repository=repository, arguments=['ls-files', '-z']).split('\0')
+    return sorted(path for path in tracked if path and is_lock_file(PurePosixPath(path)))
+
+
+def lock_files_not_license_checked(
+    *, lock_files: list[str], commands: list[tuple[str, ...]]
+) -> list[str]:
+    """Return the lock files whose licenses a security-scan run did not check.
+
+    A lock is checked when the run wrote an SBOM from it (scripts.generate_sbom ``--lock``) and
+    ran scripts.check_licenses on that SBOM, naming the lock.
+
+    Returns:
+        The lock files not checked, in the order given.
+
+    """
+    unchecked = []
+    for lock_file in lock_files:
+        written = sboms_written_from(lock_file=lock_file, commands=commands)
+        checked = any(
+            command[:3] == ('python', '-m', 'scripts.check_licenses')
+            and {'--sbom', '--lock'} <= set(command)
+            and option_value(command, '--sbom') in written
+            and option_value(command, '--lock') == lock_file
+            for command in commands
+        )
+        if not checked:
+            unchecked.append(lock_file)
+    return unchecked
+
+
+def sboms_written_from(*, lock_file: str, commands: list[tuple[str, ...]]) -> set[str]:
+    """Return the SBOMs a security-scan run wrote from a lock (scripts.generate_sbom ``--lock``).
+
+    Returns:
+        Their ``--output`` paths.
+
+    """
+    return {
+        option_value(command, '--output')
+        for command in commands
+        if command[:3] == ('python', '-m', 'scripts.generate_sbom')
+        and {'--lock', '--output'} <= set(command)
+        and option_value(command, '--lock') == lock_file
+    }
+
+
+def lock_files_not_grype_scanned(
+    *, lock_files: list[str], commands: list[tuple[str, ...]]
+) -> list[str]:
+    """Return the lock files a security-scan run did not scan with grype by .grype.yaml's rules.
+
+    A lock is scanned when grype ran on an SBOM written from it, failing on high and up, with the
+    one .grype.yaml (the rules the root lock's scan has).
+
+    Returns:
+        The lock files not scanned, in the order given.
+
+    """
+    unscanned = []
+    for lock_file in lock_files:
+        written = sboms_written_from(lock_file=lock_file, commands=commands)
+        scanned = any(
+            command == ('grype', f'sbom:{sbom}', '--fail-on', 'high', '--config', '.grype.yaml')
+            for command in commands
+            for sbom in written
+        )
+        if not scanned:
+            unscanned.append(lock_file)
+    return unscanned
+
+
+def security_scan_commands(*, mocker, monkeypatch, lock_files: str) -> list[tuple[str, ...]]:
+    """Run security-scan with syft and grype present and the lock listing answered.
+
+    Returns:
+        Every command it ran.
+
+    """
+    import noxfile
+
+    tools_on_path(mocker=mocker, present={'syft', 'grype'})
+    monkeypatch.delenv('CI', raising=False)
+    monkeypatch.delenv('CIRCLECI', raising=False)
+    session = SecurityScanSession(git_status='', lock_files=lock_files)
+    noxfile.security_scan(session)
+    return session.commands
+
+
+def test_the_security_scan_checks_the_licenses_of_every_lock_file_git_tracks(mocker, monkeypatch):
+    """The invariant: every tracked lock file, by git ls-files, is license-checked and scanned.
+
+    The listing the scan acts on is scripts/lock_files.py's own, run on this repository; a lock
+    whose licenses are checked is grype-scanned too, by the same .grype.yaml (the owner,
+    2026-12-21).
+    """
+    from scripts.lock_files import tracked_lock_files
+
+    lock_files = git_tracked_lock_files(repository=PROJECT_ROOT)
+    # Found on 2026-12-19, when the check covered only the root uv.lock
+    assert {
+        'uv.lock',
+        'infra/uv.lock',
+        'services/ai-service/uv.lock',
+        'src/quicklook/Package.resolved',
+    } <= set(lock_files)
+    listing = lock_listing(tracked_lock_files(project_root=PROJECT_ROOT))
+
+    commands = security_scan_commands(mocker=mocker, monkeypatch=monkeypatch, lock_files=listing)
+
+    assert lock_files_not_license_checked(lock_files=lock_files, commands=commands) == []
+    assert lock_files_not_grype_scanned(lock_files=lock_files, commands=commands) == []
+
+
+def test_a_lock_file_planted_in_a_tree_is_checked_and_a_stale_listing_misses_it(
+    mocker, monkeypatch, tmp_path: Path
+):
+    """A lock added anywhere is checked from git's listing; a list kept by hand would miss it."""
+    from scripts.lock_files import tracked_lock_files
+
+    git(repository=tmp_path, arguments=['init', '--quiet'])
+    planted = ['uv.lock', 'tools/new-project/uv.lock', 'apple/Package.resolved']
+    for relative_path in planted:
+        (tmp_path / relative_path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / relative_path).write_text('', encoding='utf-8')
+    git(repository=tmp_path, arguments=['add', '--', *planted])
+    lock_files = git_tracked_lock_files(repository=tmp_path)
+    listing = lock_listing(tracked_lock_files(project_root=tmp_path))
+
+    from_git = security_scan_commands(mocker=mocker, monkeypatch=monkeypatch, lock_files=listing)
+    by_hand = security_scan_commands(
+        mocker=mocker, monkeypatch=monkeypatch, lock_files=lock_listing(['uv.lock'])
+    )
+
+    assert lock_files == sorted(planted)
+    assert lock_files_not_license_checked(lock_files=lock_files, commands=from_git) == []
+    assert lock_files_not_grype_scanned(lock_files=lock_files, commands=from_git) == []
+    assert lock_files_not_license_checked(lock_files=lock_files, commands=by_hand) == [
+        'apple/Package.resolved',
+        'tools/new-project/uv.lock',
+    ]
+    assert lock_files_not_grype_scanned(lock_files=lock_files, commands=by_hand) == [
+        'apple/Package.resolved',
+        'tools/new-project/uv.lock',
+    ]
+
+
+def test_a_lock_license_checked_but_not_grype_scanned_is_found(mocker, monkeypatch):
+    """The scanned check finds a lock whose licenses were checked but whose SBOM grype skipped.
+
+    Planted on the scan's own commands: drop the grype run on infra/uv.lock's SBOM.
+    """
+    commands = security_scan_commands(
+        mocker=mocker,
+        monkeypatch=monkeypatch,
+        lock_files=lock_listing(['infra/uv.lock', 'uv.lock']),
+    )
+    (infra_sbom,) = sboms_written_from(lock_file='infra/uv.lock', commands=commands)
+    without_its_scan = [
+        command for command in commands if command[:2] != ('grype', f'sbom:{infra_sbom}')
+    ]
+
+    assert (
+        lock_files_not_license_checked(lock_files=['infra/uv.lock'], commands=without_its_scan)
+        == []
+    )
+    assert lock_files_not_grype_scanned(lock_files=['infra/uv.lock'], commands=commands) == []
+    assert lock_files_not_grype_scanned(
+        lock_files=['infra/uv.lock'], commands=without_its_scan
+    ) == ['infra/uv.lock']
+
+
+def test_each_other_lock_is_synced_into_its_own_environment_then_scanned_and_checked(
+    mocker, monkeypatch
+):
+    """A uv lock is synced, written with --environment, grype-scanned and checked; so is Swift's."""
+    import noxfile
+
+    commands = security_scan_commands(
+        mocker=mocker,
+        monkeypatch=monkeypatch,
+        lock_files=lock_listing(['infra/uv.lock', 'src/quicklook/Package.resolved', 'uv.lock']),
+    )
+
+    folder = Path('/checkout/.nox/security-scan-3-15') / 'lock-files'
+    infra_sbom = str(folder / 'infra/uv.lock' / 'sbom.cyclonedx.json')
+    infra_environment = str(folder / 'infra/uv.lock' / 'environment')
+    quicklook_sbom = str(folder / 'src/quicklook/Package.resolved' / 'sbom.cyclonedx.json')
+    sync = (
+        *('uv', 'sync', '--frozen', '--all-packages', '--all-extras', '--all-groups'),
+        *('--project', 'infra', '--python', *noxfile.PINNED_PYTHONS),
+    )
+    assert commands[commands.index(LOCK_FILES_COMMAND) + 1 :] == [
+        sync,
+        (
+            *('python', '-m', 'scripts.generate_sbom', '--lock', 'infra/uv.lock'),
+            *('--output', infra_sbom, '--environment', infra_environment),
+        ),
+        ('grype', f'sbom:{infra_sbom}', '--fail-on', 'high', '--config', '.grype.yaml'),
+        ('python', '-m', 'scripts.check_licenses', '--sbom', infra_sbom, '--lock', 'infra/uv.lock'),
+        (
+            *('python', '-m', 'scripts.generate_sbom', '--lock', 'src/quicklook/Package.resolved'),
+            *('--output', quicklook_sbom),
+        ),
+        ('grype', f'sbom:{quicklook_sbom}', '--fail-on', 'high', '--config', '.grype.yaml'),
+        (
+            *('python', '-m', 'scripts.check_licenses', '--sbom', quicklook_sbom),
+            *('--lock', 'src/quicklook/Package.resolved'),
+        ),
+    ]
+
+
+def test_the_lock_sync_runs_isolated_into_its_own_environment(mocker, monkeypatch):
+    """The caller's uv project variables are dropped; the environment is the lock's own."""
+    import noxfile
+
+    tools_on_path(mocker=mocker, present={'syft', 'grype'})
+    monkeypatch.delenv('CI', raising=False)
+    monkeypatch.delenv('CIRCLECI', raising=False)
+    session = SecurityScanSession(
+        git_status='', lock_files=lock_listing(['infra/uv.lock', 'uv.lock'])
+    )
+
+    noxfile.security_scan(session)
+
+    [sync] = [command for command in session.commands if command[:2] == ('uv', 'sync')][-1:]
+    assert '--project' in sync
+    environment = session.environments[sync]
+    assert environment == {
+        **noxfile._AI_SERVICE_ENVIRONMENT,
+        'UV_PROJECT_ENVIRONMENT': str(
+            Path('/checkout/.nox/security-scan-3-15')
+            / 'lock-files'
+            / 'infra/uv.lock'
+            / 'environment'
+        ),
+    }
+    assert session.options[sync]['external'] is True
+
+
+UV_LOCKS_LISTING_COMMAND = "git ls-files --stage -- ':(glob)**/uv.lock' > test-results/uv-locks"
+POSIX_UV_CACHE_KEY = 'uv-cache-v3-{{ arch }}-{{ checksum "test-results/uv-locks" }}'
+
+
+def command_steps(*, configuration: dict[str, Any], name: str) -> list[Any]:
+    """Return a reusable command's steps from the parsed CircleCI configuration.
+
+    Returns:
+        The steps, as YAML gives them.
+
+    """
+    return configuration['commands'][name]['steps']
+
+
+def step_named(steps: list[Any], *, step: str) -> list[dict[str, Any]]:
+    """Return the steps of one kind (``save_cache``, ``restore_cache``, ``run``), their bodies.
+
+    Returns:
+        Each such step's mapping, in order.
+
+    """
+    return [entry[step] for entry in steps if isinstance(entry, dict) and step in entry]
+
+
+def test_the_posix_uv_cache_key_covers_every_uv_lock_the_scan_syncs():
+    """Both posix uv cache steps key on every tracked uv.lock's blob, not the root's alone.
+
+    security-scan syncs every tracked uv lock (infra/'s, the AI service's) for its license
+    check, so a change to any of them must make a new cache. Read step by step: the restore
+    command lists the locks before it restores, and the save command's own save_cache step has
+    the same key.
+    """
+    from scripts.lock_files import LockKind, lock_kind, tracked_lock_files
+
+    configuration = yaml.safe_load(CIRCLECI_CONFIG_PATH.read_text(encoding='utf-8'))
+    restore_steps = command_steps(configuration=configuration, name='restore-uv-cache-posix')
+    save_steps = command_steps(configuration=configuration, name='save-uv-cache-posix')
+    first_step = restore_steps[0]
+
+    assert list(first_step) == ['run']
+    assert UV_LOCKS_LISTING_COMMAND in first_step['run']['command']
+    assert [step['keys'][0] for step in step_named(restore_steps, step='restore_cache')] == [
+        POSIX_UV_CACHE_KEY
+    ]
+    assert [step['key'] for step in step_named(save_steps, step='save_cache')] == [
+        POSIX_UV_CACHE_KEY
+    ]
+    pathspec = shlex.split(UV_LOCKS_LISTING_COMMAND)[4]
+    listed = [
+        line.split('\t', 1)[1]
+        for line in git(
+            repository=PROJECT_ROOT, arguments=['ls-files', '--stage', '--', pathspec]
+        ).splitlines()
+    ]
+    assert sorted(listed) == [
+        lock_file
+        for lock_file in tracked_lock_files(project_root=PROJECT_ROOT)
+        if lock_kind(PurePosixPath(lock_file)) is LockKind.UV
+    ]
+
+
+def test_every_job_that_saves_the_posix_uv_cache_restored_it_first():
+    """The save's key reads test-results/uv-locks, which only the restore command writes."""
+    configuration = yaml.safe_load(CIRCLECI_CONFIG_PATH.read_text(encoding='utf-8'))
+    saving = 0
+
+    for name, job in configuration['jobs'].items():
+        steps = [step if isinstance(step, str) else next(iter(step)) for step in job['steps']]
+        if 'save-uv-cache-posix' not in steps:
+            continue
+        saving += 1
+        assert 'restore-uv-cache-posix' in steps, name
+        assert steps.index('restore-uv-cache-posix') < steps.index('save-uv-cache-posix'), name
+
+    assert saving
+
+
+def test_a_warning_on_the_lock_listings_standard_error_is_not_read_as_its_json(mocker, monkeypatch):
+    """Standard error goes to the terminal: the scan reads only the listing's JSON."""
+    import noxfile
+
+    tools_on_path(mocker=mocker, present={'syft', 'grype'})
+    monkeypatch.delenv('CI', raising=False)
+    monkeypatch.delenv('CIRCLECI', raising=False)
+    session = SecurityScanSession(
+        git_status='',
+        lock_files=lock_listing(['infra/uv.lock', 'uv.lock']),
+        lock_files_stderr='DeprecationWarning: something in an imported package\n',
+    )
+
+    noxfile.security_scan(session)
+
+    assert session.options[LOCK_FILES_COMMAND]['stderr'] is None
+    assert any(
+        option_value(command, '--lock') == 'infra/uv.lock'
+        for command in session.commands
+        if '--lock' in command
+    )
+
+
+@pytest.mark.parametrize(
+    ('listing', 'reason'),
+    [
+        ('Traceback (most recent call last):', 'Expecting value'),
+        ('{"lock": "uv.lock"}', 'not a JSON array'),
+        ('[{"lock": 1, "uv_project": null}]', 'an entry without its lock and uv_project'),
+        ('[{"lock": "uv.lock", "uv_project": 2}]', 'an entry without its lock and uv_project'),
+        ('["uv.lock"]', 'an entry without its lock and uv_project'),
+    ],
+)
+def test_a_lock_listing_that_is_not_its_json_fails_the_scan_showing_it(
+    mocker, monkeypatch, listing: str, reason: str
+):
+    """Garbage fails with the reason and the raw output, never a bare decode error."""
+    with pytest.raises(AssertionError) as raised:
+        security_scan_commands(mocker=mocker, monkeypatch=monkeypatch, lock_files=listing)
+
+    message = str(raised.value)
+    assert 'scripts.lock_files wrote no listing this can read' in message
+    assert reason in message
+    assert repr(listing) in message
+
+
+def test_a_lock_listing_without_the_root_lock_fails_the_scan(mocker, monkeypatch):
+    """A listing that misses uv.lock is a broken listing, never a pass over what it holds."""
+    with pytest.raises(AssertionError, match=r'did not list uv\.lock'):
+        security_scan_commands(
+            mocker=mocker, monkeypatch=monkeypatch, lock_files=lock_listing(['infra/uv.lock'])
+        )
 
 
 def circleci_job_definition(*, name: str) -> str:

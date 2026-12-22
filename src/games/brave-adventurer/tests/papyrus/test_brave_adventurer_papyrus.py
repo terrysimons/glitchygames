@@ -155,9 +155,8 @@ class TestPapyrusFacingLeftHitbox:
         assert get_sprite_collision_rect(player).left == 0
 
 
-# The player's foot row in its native 40x56 TOML (the 2026-11-23 rework drew it at twice the old
-# 20x28, whose foot row was 27, and set SPRITE_SCALE to 1 so the on-screen height is unchanged)
-PLAYER_NATIVE_FOOT_ROW = 54
+# The player's foot row in its native 20x28 TOML, drawn at SPRITE_SCALE (2)
+PLAYER_NATIVE_FOOT_ROW = 27
 
 
 class TestPapyrusFeetAnchoring:
@@ -476,7 +475,6 @@ class TestPapyrusSpriteUtilities:
         prepare_papyrus_sprite(sprite)
 
         assert sprite.image is image
-        # 2026-11-23 rework: the scale is the constant (now 1), not a literal
         assert sprite.scale == SPRITE_SCALE
 
     def test_scale_one_draws_the_frame_itself(self):
@@ -589,10 +587,7 @@ class TestPapyrusSpriteUtilities:
         ids=['player', 'cobra', 'scarab', 'scorpion'],
     )
     def test_the_rect_is_the_scaled_images_size(self, make_sprite):
-        """A scaled sprite's rect is its drawn image's size, not the native frame's (BUGS.md #59).
-
-        Since the 2026-11-23 rework the scale is SPRITE_SCALE (1), applied to the double-size art.
-        """
+        """A 2x sprite's rect is its drawn image's size, not the native frame's (BUGS.md #59)."""
         _start_display()
         sprite = make_sprite(pygame.sprite.LayeredDirty())
         native_size = required(
@@ -607,25 +602,29 @@ class TestPapyrusSpriteUtilities:
 
 
 @pytest.mark.parametrize(
-    ('make_sprite', 'on_screen_height'),
+    ('make_sprite', 'native_height'),
     [
-        (lambda groups: PapyrusPlayer(world_x=100.0, world_y=100.0, groups=groups), 56),
-        (lambda groups: PapyrusCobra(world_x=100.0, groups=groups), 32),
-        (lambda groups: PapyrusScarab(world_x=100.0, groups=groups), 16),
-        (lambda groups: PapyrusScorpion(world_x=100.0, groups=groups), 20),
+        (lambda groups: PapyrusPlayer(world_x=100.0, world_y=100.0, groups=groups), 28),
+        (lambda groups: PapyrusCobra(world_x=100.0, groups=groups), 16),
+        (lambda groups: PapyrusScarab(world_x=100.0, groups=groups), 8),
+        (lambda groups: PapyrusScorpion(world_x=100.0, groups=groups), 10),
     ],
     ids=['player', 'cobra', 'scarab', 'scorpion'],
 )
-def test_on_screen_size_is_what_it_was_before_the_8_bit_plus_rework(make_sprite, on_screen_height):
-    """Each sprite is as tall on screen as before the 2026-11-23 rework (2x art drawn at 1x).
+def test_the_original_art_is_drawn_at_twice_its_size(make_sprite, native_height):
+    """Each sprite is its original art (player 28 rows, cobra 16, scarab 8, scorpion 10) at 2x.
 
-    The literals are the old native rows times the old scale of 2 (28*2, 16*2, 8*2, 10*2); the
-    PAPYRUS_*_HEIGHT foot constants (27/16/8/10 old rows times 2) are unchanged too.
+    The owner returned Papyrus to its original sprites (2026-12-19) after #346's 8-bit+ redraws at
+    twice the size, drawn at scale 1: the on-screen heights (56, 32, 16, 20) and the
+    PAPYRUS_*_HEIGHT foot lines (27/16/8/10 rows times 2) are the same under both.
     """
     _start_display()
     sprite = make_sprite(pygame.sprite.LayeredDirty())
+    native_frame = required(sprite.get_current_frame(), what="the sprite's current frame")
 
-    assert sprite.rect.height == on_screen_height
+    assert native_frame.image.get_height() == native_height
+    assert SPRITE_SCALE == 2
+    assert sprite.rect.height == native_height * 2
     assert PAPYRUS_PLAYER_HEIGHT == 54
     assert (PAPYRUS_COBRA_HEIGHT, PAPYRUS_SCARAB_HEIGHT, PAPYRUS_SCORPION_HEIGHT) == (32, 16, 20)
 

@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import importlib.util
+import inspect
 import logging
 import os
 import sys
@@ -1576,6 +1578,10 @@ WRITING_OPEN_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_T
 OPEN_AUDIT_EVENT = 'open'
 MAKE_FOLDER_AUDIT_EVENT = 'os.mkdir'
 OPEN_AUDIT_FLAGS_INDEX = 2
+# Where Python's import system caches a module's bytecode (``__pycache__`` and its ``.pyc``): the
+# module and function every such write passes through, on every Python this project runs
+IMPORT_SYSTEM_MODULE = 'importlib._bootstrap_external'
+BYTECODE_CACHE_FUNCTION = '_cache_bytecode'
 
 
 class WriteWatch:
@@ -1594,17 +1600,39 @@ class WriteWatch:
 def _note_writes(event: str, arguments: tuple[object, ...]) -> None:
     """The audit hook: note a file opened to write, or a folder made, while a test watches.
 
-    It never raises: an exception in an audit hook would fail the audited call itself.
+    It never raises: an exception in an audit hook would fail the audited call itself. The stack
+    is read only once the event is known to be a write: reading it raises an audit event of its
+    own (``sys._getframe``), which comes back here and must return at once.
     """
     noted = WriteWatch.noted
     if noted is None or not arguments:
         return
     if event == OPEN_AUDIT_EVENT and len(arguments) > OPEN_AUDIT_FLAGS_INDEX:
         flags = arguments[OPEN_AUDIT_FLAGS_INDEX]
-        if isinstance(flags, int) and flags & WRITING_OPEN_FLAGS:
-            noted.append(str(arguments[0]))
-    elif event == MAKE_FOLDER_AUDIT_EVENT:
+        is_a_write = isinstance(flags, int) and bool(flags & WRITING_OPEN_FLAGS)
+    else:
+        is_a_write = event == MAKE_FOLDER_AUDIT_EVENT
+    if is_a_write and not _written_by_the_import_systems_bytecode_cache():
         noted.append(str(arguments[0]))
+
+
+def _written_by_the_import_systems_bytecode_cache() -> bool:
+    """Say whether the audited call is Python's import system caching a module's bytecode.
+
+    A module first imported while a test watches gets its ``__pycache__`` folder and ``.pyc``
+    written by the import system, not by the code under test. Judged by the code making the call
+    (``_cache_bytecode`` in ``importlib._bootstrap_external`` is on the stack), never by the
+    path's shape, so a ``.pyc`` the code under test wrote itself is still noted.
+    """
+    frame = inspect.currentframe()
+    while frame is not None:
+        if (
+            frame.f_code.co_name == BYTECODE_CACHE_FUNCTION
+            and frame.f_globals.get('__name__') == IMPORT_SYSTEM_MODULE
+        ):
+            return True
+        frame = frame.f_back
+    return False
 
 
 @contextlib.contextmanager
@@ -1616,6 +1644,8 @@ def files_opened_for_writing() -> Generator[list[str]]:
     whole-or-nothing writes), with the os-level flags it opens with; and ``os.mkdir``. A file
     written and removed again inside the ``with`` is noted too. Not seen: a file C code opens
     itself (SDL, ``pygame.image.save``); a test's folder comparisons catch one that is left.
+    Not noted: Python's import system caching a module's bytecode, which is not the code's own
+    write (``_written_by_the_import_systems_bytecode_cache``).
 
     Yields:
         list[str]: The paths, in order.
@@ -1630,6 +1660,59 @@ def files_opened_for_writing() -> Generator[list[str]]:
         yield noted
     finally:
         WriteWatch.noted = None
+
+
+def _import_from_its_file(*, module_file: Path) -> None:
+    """Import a module from its file as Python's import system does, caching its bytecode."""
+    spec = required(
+        importlib.util.spec_from_file_location(module_file.stem, module_file),
+        what=f'an import spec for {module_file}',
+    )
+    loader = required(spec.loader, what=f'a loader for {module_file}')
+    loader.exec_module(importlib.util.module_from_spec(spec))
+
+
+class TestTheWriteWatch:
+    """``files_opened_for_writing`` notes what the code under test writes, not Python's own caches.
+
+    A module first imported while a test watches has its bytecode cached by the import system
+    (``__pycache__`` and a ``.pyc``): the shuffled gate once saw ``numpy.ma``'s, in the gate's
+    fresh environment, as the editor's writes
+    (bugs/2026-12-21-the-write-watch-counted-pythons-bytecode-cache.md).
+    """
+
+    def test_the_import_systems_bytecode_cache_is_not_noted(self, tmp_path, monkeypatch):
+        """Importing a module for the first time writes its bytecode cache, unnoted."""
+        monkeypatch.setattr(sys, 'dont_write_bytecode', False)
+        module_file = tmp_path / 'first_imported_while_watching.py'
+        module_file.write_text('VALUE = 1\n', encoding='utf-8')
+
+        with files_opened_for_writing() as opened:
+            _import_from_its_file(module_file=module_file)
+
+        assert opened == []
+        # The control: the import did write its cache, so nothing noted means it was skipped
+        assert list((tmp_path / '__pycache__').glob('first_imported_while_watching.*.pyc'))
+
+    def test_a_file_opened_to_write_is_noted(self, tmp_path):
+        """A write of the code's own is noted, as the editor's would be."""
+        written = tmp_path / 'written.toml'
+
+        with files_opened_for_writing() as opened:
+            written.write_text('a = 1\n', encoding='utf-8')
+
+        assert opened == [str(written)]
+
+    def test_a_bytecode_cache_written_by_other_code_is_noted(self, tmp_path):
+        """Only the import system's own cache writes are skipped, not files shaped like them."""
+        cache_folder = tmp_path / '__pycache__'
+        cache_file = cache_folder / 'written_by_hand.cpython-315.pyc'
+
+        with files_opened_for_writing() as opened:
+            cache_folder.mkdir()
+            cache_file.write_bytes(b'')
+
+        assert opened == [str(cache_folder), str(cache_file)]
 
 
 @pytest.mark.draws_frames

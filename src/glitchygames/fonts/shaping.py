@@ -36,7 +36,7 @@ import pygame
 import pygame.font
 from pydantic import BaseModel, ConfigDict
 
-from glitchygames.engine_context import ContextSlot, current_context
+from glitchygames.engine_context import ContextSlot, capture_dict_items, current_context
 from glitchygames.fonts.capabilities import front_end_capabilities
 from glitchygames.fonts.scripts import (
     RIGHT_TO_LEFT_SCRIPTS,
@@ -49,11 +49,16 @@ from glitchygames.fonts.scripts import (
 if TYPE_CHECKING:
     from pathlib import Path
 
+
 # The pygame.font objects opened for shaping, per engine context, keyed on (font file, point
 # size, script, direction): a game's own font wins in that game only, so two contexts never share
 # an object (master decision 5). None as the file is pygame's default font.
 SHAPED_FONTS_SLOT: ContextSlot[dict[tuple[Path | None, int, str | None, int], pygame.font.Font]] = (
-    ContextSlot(name='glitchygames.fonts.shaping.fonts', factory=dict)
+    ContextSlot(
+        name='glitchygames.fonts.shaping.fonts',
+        factory=dict,
+        capture=capture_dict_items,
+    )
 )
 
 _SHAPING_SCRIPTS: frozenset[str] = SHAPED_SCRIPTS | RIGHT_TO_LEFT_SCRIPTS

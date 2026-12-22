@@ -84,7 +84,12 @@ import pygame
 from pydantic import BaseModel, ConfigDict, model_validator
 
 from glitchygames.checks import required
-from glitchygames.engine_context import ContextSlot, current_context
+from glitchygames.engine_context import (
+    ContextSlot,
+    capture_dict_items,
+    capture_set_items,
+    current_context,
+)
 from glitchygames.fonts.catalog import (
     BundledSource,
     FontCatalog,
@@ -111,10 +116,14 @@ GAME_FONT_CATALOG: Final[str] = 'fonts/catalog.toml'
 # Formats tried, in order. Never WOFF2: its probe crashed the interpreter on Windows (the owner,
 # 2026-12-09, #346); a crash-safe probe comes back with cataloging WOFF2 (plans/future-work.md)
 PREFERRED_FORMATS: Final[tuple[str, ...]] = ('ttf', 'otf', 'woff')
+
+
 # The game font catalogs that could not be read, per engine context (``<package>/fonts/
 # catalog.toml``): each gets its one WARNING the first time it is read there
 UNREADABLE_GAME_CATALOGS_SLOT: ContextSlot[set[str]] = ContextSlot(
-    name='glitchygames.fonts.resolver.unreadable_game_catalogs', factory=set
+    name='glitchygames.fonts.resolver.unreadable_game_catalogs',
+    factory=set,
+    capture=capture_set_items,
 )
 # The face id of pygame's own font, which draws when Vera, the fallback chain's last face, cannot
 # be used (glitchygames/fonts/fallback.py, rule 2d); a recording may name it as a fallback
@@ -193,7 +202,9 @@ class FontRecord(BaseModel):
 # A replay's pinned fonts, per engine context: each recorded font id to how the recorded run drew
 # it (``pin_fonts``; ``resolve_font`` answers a pinned id with it)
 PINNED_FONTS_SLOT: ContextSlot[dict[str, FontRecord]] = ContextSlot(
-    name='glitchygames.fonts.resolver.pinned_fonts', factory=dict
+    name='glitchygames.fonts.resolver.pinned_fonts',
+    factory=dict,
+    capture=capture_dict_items,
 )
 
 

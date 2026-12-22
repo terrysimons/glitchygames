@@ -15,7 +15,14 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Final, Protocol
 
-from glitchygames.engine_context import ContextSlot, current_context
+from glitchygames.engine_context import (
+    ContextSlot,
+    SlotRestore,
+    capture_dict_items,
+    capture_list_items,
+    capture_set_items,
+    current_context,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -93,6 +100,35 @@ class OnionSkinningManager:
         self.onion_transparency = 0.5
 
         LOG.debug('OnionSkinningManager initialized')
+
+    def capture_state(self) -> SlotRestore:
+        """Capture every mark, the followed frames and the settings.
+
+        Rule 7 of glitchygames/engine_context.py.
+
+        Returns:
+            Puts them back into the same dicts, sets and lists.
+        """
+        restores = [
+            capture_dict_items(self.onion_skinning_enabled),
+            *(capture_dict_items(marks) for marks in self.onion_skinning_enabled.values()),
+            capture_dict_items(self._hand_marked),
+            *(capture_set_items(marked) for marked in self._hand_marked.values()),
+            capture_dict_items(self._frames_seen),
+            *(capture_list_items(frames) for frames in self._frames_seen.values()),
+        ]
+        frame_source = self._frame_source
+        global_onion_skinning_enabled = self.global_onion_skinning_enabled
+        onion_transparency = self.onion_transparency
+
+        def restore() -> None:
+            for restore_items in restores:
+                restore_items()
+            self._frame_source = frame_source
+            self.global_onion_skinning_enabled = global_onion_skinning_enabled
+            self.onion_transparency = onion_transparency
+
+        return restore
 
     def follow_frames(self, *, source: FrameSource) -> None:
         """Follow the edited sprite's frames: the marks set now are on its frames as they are.
@@ -373,7 +409,9 @@ class OnionSkinningManager:
 
 # Each engine context's onion skinning manager, made on first use there
 ONION_SKINNING_MANAGER_SLOT: ContextSlot[OnionSkinningManager] = ContextSlot(
-    name='bitmappy.onion_skinning.manager', factory=OnionSkinningManager
+    name='bitmappy.onion_skinning.manager',
+    factory=OnionSkinningManager,
+    capture=OnionSkinningManager.capture_state,
 )
 
 

@@ -1,0 +1,967 @@
+"""A failed engine build leaves its context as it found it (rule 7 of engine_context.py).
+
+``GameEngine.__init__`` captures every slot the context holds before it writes anything and
+puts them all back if it raises (``_clear_a_half_made_engine``). The invariant here fingerprints
+every slot the context holds, enumerated from the context itself (``capture_slots``), never from
+a hand list: each value's identity and, through its attributes and items, the state below it.
+Engines fail at several points of the build, live and replaying, with and without an earlier
+engine, with an earlier run's audio engine and instant-replay journal present; every slot must
+come out as it went in. A planted build write that is not restored shows the check fails.
+"""
+
+from __future__ import annotations
+
+import itertools
+import random
+import weakref
+from collections import deque
+from typing import TYPE_CHECKING, Any, cast
+
+import numpy as np
+import pygame
+import pytest
+from pydantic import BaseModel, ConfigDict
+
+from glitchygames import clock
+from glitchygames.audio import Instrument
+from glitchygames.audio.engine import existing_audio_engine
+from glitchygames.engine import NoRunningEngineError, current_engine
+from glitchygames.engine_context import (
+    capture_dict_items,
+    capture_nothing_in_place,
+    current_context,
+)
+from glitchygames.fonts.resolver import pinned_font
+from glitchygames.game_frames import GAME_FRAME_CLOCK_SLOT
+from glitchygames.input.state import IDLE_INPUT
+from glitchygames.instant_replay import InstantReplayJournal
+from glitchygames.performance.adaptive_clamping import (
+    PERFORMANCE_MANAGERS_SLOT,
+    AdaptiveClamping,
+)
+from glitchygames.randomness import (
+    ENGINE_RANDOM_STATE_SLOT,
+    engine_random_seed,
+    numpy_stream,
+    random_stream,
+)
+from glitchygames.recording import INTERNAL_POSTS_SLOT
+from glitchygames.replay.tools.golden_traces import GoldenTraceEngine, command_line
+from glitchygames.scenes import Scene, SceneManager
+from glitchygames.sources import SOURCES_REGISTRY_SLOT
+from tests import demo_runs
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Generator
+    from pathlib import Path
+
+    from pytest_mock import MockerFixture
+
+ENGINE_ARGUMENTS = ('--headless', '--resolution', '320x240', '--log-level', 'warning')
+
+# How far below each slot's value the fingerprint looks: past the scene manager a registry
+# holds (slot value, registry, manager, its attributes, theirs)
+FINGERPRINT_DEPTH = 5
+
+# The build's steps a failure is planted at, in build order: before the replay starts, after it
+# started (seed, pins and flags written), after the scene manager's run began and the earlier
+# run's audio engine and journal were detached, and the build's last step
+FAILURE_POINTS = (
+    '_refuse_a_bad_font_downloads_variable',
+    '_register_quit_with_pygame',
+    'initialize_display',
+    '_partition_a_host_now',
+)
+
+# Live, or replaying a recording (whose recorded run draws frames)
+REPLAYING = (
+    pytest.param(False, id='live'),
+    pytest.param(True, id='replay', marks=pytest.mark.draws_frames),
+)
+
+
+class PlantedBuildFailureError(RuntimeError):
+    """Raised by a build step a test makes fail."""
+
+
+class QuickGame(Scene):
+    """A game that quits on its first frame (for the recording a replay build reads)."""
+
+    NAME = 'Failed Build Quick Game'
+
+    def dt_tick(self, dt: float) -> None:
+        """Quit."""
+        super().dt_tick(dt)
+        self.scene_manager.quit()
+
+
+@pytest.fixture
+def engine_run_environment(mocker: MockerFixture) -> Generator[None]:
+    """Let a test build and start real engines, leaving pygame usable for later tests.
+
+    Yields:
+        None, while the environment is in place.
+
+    """
+    yield from demo_runs.engine_run_environment(mocker)
+
+
+def fingerprint(
+    value: object,
+    *,
+    depth: int = 0,
+    seen: frozenset[int] = frozenset(),
+    stand_ins: frozenset[int] = frozenset(),
+) -> object:
+    """Return a comparable picture of ``value``: its identity and the state below it.
+
+    Plain values compare by value; containers by identity and items; other objects by identity
+    and their attributes, to ``FINGERPRINT_DEPTH``. A test tool: the engine itself never reads
+    state this way (rule 7 of glitchygames/engine_context.py names each capture's fields).
+
+    State kept in C has no attributes to read, so it is read through each type's own API
+    (``c_level_fingerprint``). A stand-in the test planted (``stand_ins``, by id) is compared by
+    identity: its own record of calls is the stand-in's, not the context's.
+
+    Returns:
+        The fingerprint.
+
+    """
+    if value is None or isinstance(value, (bool, int, float, str, bytes)):
+        return value
+    if id(value) in stand_ins:
+        return ('stand-in', id(value))
+    if id(value) in seen or depth >= FINGERPRINT_DEPTH:
+        return ('object', type(value).__name__, id(value))
+    below = seen | {id(value)}
+
+    def inner(item: object) -> object:
+        return fingerprint(item, depth=depth + 1, seen=below, stand_ins=stand_ins)
+
+    c_level = c_level_fingerprint(value, inner=inner)
+    if c_level is not None:
+        return c_level
+    if isinstance(value, (dict, list, tuple, deque, set, frozenset, weakref.WeakSet)):
+        return container_fingerprint(value, inner=inner)
+    attributes: dict[str, Any] = dict(getattr(value, '__dict__', {}))
+    for name in getattr(type(value), '__slots__', ()):
+        if hasattr(value, name):
+            attributes[name] = getattr(value, name)
+    return (
+        type(value).__name__,
+        id(value),
+        tuple(sorted((name, inner(item)) for name, item in attributes.items())),
+    )
+
+
+def c_level_fingerprint(value: object, *, inner: Callable[[object], object]) -> object | None:
+    """Fingerprint an object whose state is kept in C, or return None for any other.
+
+    Such an object has no ``__dict__`` or ``__slots__`` to read, so without this it would be
+    compared by identity only: its state is read through its own type's API instead. Types a
+    survey of the invariant's slots found compared by identity and left so: functions, methods
+    and descriptors, classes' mapping proxies (the class's, the process's), ``VidInfo`` (the
+    display's), paths and datetimes (immutable), and a log file's writer (the process's).
+
+    Returns:
+        The fingerprint, or None.
+
+    """
+    stream_or_counter = stream_or_counter_fingerprint(value)
+    if stream_or_counter is not None:
+        return stream_or_counter
+    return pygame_fingerprint(value, inner=inner)
+
+
+def stream_or_counter_fingerprint(value: object) -> object | None:
+    """Fingerprint a random stream or a counter by its state, or return None for any other.
+
+    A ``random.Random`` by ``getstate()`` and a numpy ``Generator`` by its bit generator's
+    state, so a draw is seen; an ``itertools.count`` by its repr (the next number: reading it
+    draws nothing).
+
+    Returns:
+        The fingerprint, or None.
+
+    """
+    if isinstance(value, random.Random):
+        return ('random stream', id(value), value.getstate())
+    if isinstance(value, np.random.Generator):
+        return ('numpy stream', id(value), repr(value.bit_generator.state))
+    if isinstance(value, itertools.count):
+        return ('count', id(value), repr(value))
+    return None
+
+
+def pygame_fingerprint(value: object, *, inner: Callable[[object], object]) -> object | None:
+    """Fingerprint a pygame object by what pygame lets be read, or return None for any other.
+
+    Input (``pygame_input_fingerprint``) or drawing (``pygame_drawing_fingerprint``).
+
+    Returns:
+        The fingerprint, or None.
+
+    """
+    input_fingerprint = pygame_input_fingerprint(value, inner=inner)
+    if input_fingerprint is not None:
+        return input_fingerprint
+    return pygame_drawing_fingerprint(value)
+
+
+def pygame_input_fingerprint(value: object, *, inner: Callable[[object], object]) -> object | None:
+    """Fingerprint pygame key states or an event, or return None for any other.
+
+    Key states (a ``ScancodeWrapper``: an ``InputSnapshot``'s cached ``pressed_keys``) by identity:
+    the tuple refuses iteration, and it is immutable and derived from its snapshot's own fields,
+    so identity is all a build can change
+    (bugs/2026-12-21-the-invariant-could-not-read-key-states.md). An ``Event`` by its type and
+    attributes (its dict).
+
+    Returns:
+        The fingerprint, or None.
+
+    """
+    if isinstance(value, pygame.key.ScancodeWrapper):
+        return ('key states', id(value))
+    if isinstance(value, pygame.event.Event):
+        return ('event', id(value), value.type, inner(value.dict))
+    return None
+
+
+def pygame_drawing_fingerprint(value: object) -> object | None:
+    """Fingerprint a pygame rect, font or surface, or return None for any other.
+
+    A ``Rect`` or ``FRect`` by its position and size. A ``Font`` by its size and style, all pygame
+    lets be read or changed after it opens (its file and glyph cache are not readable). A
+    ``Surface`` by identity and size only: its pixels are the display's (outside the context), and
+    a build paints the display; the display surface itself by identity only, as its size is the
+    process's (a nested tool's engine reopens it).
+
+    Returns:
+        The fingerprint, or None.
+
+    """
+    if isinstance(value, (pygame.Rect, pygame.FRect)):
+        return ('rect', id(value), tuple(value))
+    if isinstance(value, pygame.font.Font):
+        return (
+            'font',
+            id(value),
+            value.point_size,
+            value.bold,
+            value.italic,
+            value.underline,
+            value.strikethrough,
+        )
+    if isinstance(value, pygame.Surface):
+        if value is pygame.display.get_surface():
+            # The display is the process's: a tool's inner engine reopens it at its own size,
+            # a to-do in plans/future-work.md under "A failed engine build still changes ..."
+            return ('display surface', id(value))
+        return ('surface', id(value), value.get_size())
+    return None
+
+
+def container_fingerprint(value: object, *, inner: Callable[[object], object]) -> object:
+    """Fingerprint a container: its identity and its items (each through ``inner``).
+
+    Returns:
+        The fingerprint.
+
+    """
+    if isinstance(value, dict):
+        return (
+            'dict',
+            id(value),
+            tuple(sorted((repr(key), inner(item)) for key, item in value.items())),
+        )
+    if isinstance(value, (list, tuple)):
+        return (type(value).__name__, id(value), tuple(inner(item) for item in value))
+    if isinstance(value, deque):
+        # Like a list, with its bound: a capture puts items back into the same deque
+        return ('deque', id(value), value.maxlen, tuple(inner(item) for item in value))
+    if isinstance(value, weakref.WeakSet):
+        # By the objects it holds: each read of a WeakSet makes new weak references
+        return ('weak set', id(value), tuple(sorted(id(item) for item in value)))
+    members = cast('set[object] | frozenset[object]', value)
+    return ('set', id(value), tuple(sorted(repr(item) for item in members)))
+
+
+def slot_fingerprints(*, stand_ins: tuple[object, ...] = ()) -> dict[str, object]:
+    """Fingerprint every slot the current context holds, enumerated from the context.
+
+    Args:
+        stand_ins: Objects the test planted, compared by identity.
+
+    Returns:
+        Each held slot's fingerprint, by slot name.
+
+    """
+    held = current_context().capture_slots().held
+    stand_in_ids = frozenset(id(stand_in) for stand_in in stand_ins)
+    return {
+        slot.name: fingerprint(value, stand_ins=stand_in_ids)
+        for slot, (value, _restore) in held.items()
+    }
+
+
+def changed_slots(*, before: dict[str, object], after: dict[str, object]) -> list[str]:
+    """Return the slots whose fingerprints differ, or that only one side holds.
+
+    Returns:
+        Their names, sorted.
+
+    """
+    return sorted(
+        name for name in before.keys() | after.keys() if before.get(name) != after.get(name)
+    )
+
+
+def _is_named_items(fingerprinted: tuple[object, ...]) -> bool:
+    """Tell whether a fingerprint part is (name, fingerprint) pairs: attributes or dict items.
+
+    Returns:
+        True for a non-empty tuple of such pairs.
+
+    """
+    return bool(fingerprinted) and all(
+        isinstance(item, tuple) and len(item) == 2 and isinstance(item[0], str)
+        for item in fingerprinted
+    )
+
+
+def differences(*, before: object, after: object, path: str) -> list[str]:
+    """Return where two fingerprints differ, as readable paths (for a failure's message).
+
+    Returns:
+        One line per difference found, its path first.
+
+    """
+    if before == after:
+        return []
+    if (
+        isinstance(before, tuple)
+        and isinstance(after, tuple)
+        and _is_named_items(before)
+        and _is_named_items(after)
+    ):
+        named_before = dict(before)
+        named_after = dict(after)
+        found = []
+        for name in sorted(named_before.keys() | named_after.keys(), key=repr):
+            found.extend(
+                differences(
+                    before=named_before.get(name, '<absent>'),
+                    after=named_after.get(name, '<absent>'),
+                    path=f'{path}.{name}',
+                )
+            )
+        return found
+    if (
+        isinstance(before, tuple)
+        and isinstance(after, tuple)
+        and len(before) == len(after)
+        and before[:1] == after[:1]
+    ):
+        found: list[str] = []
+        for index, (item_before, item_after) in enumerate(zip(before, after, strict=True)):
+            found.extend(differences(before=item_before, after=item_after, path=f'{path}[{index}]'))
+        return found
+    return [f'{path}: {before!r:.300} -> {after!r:.300}']
+
+
+def unchanged_or_explained(*, before: dict[str, object], after: dict[str, object]) -> str:
+    """Return each changed slot with where it changed, or an empty string when none did.
+
+    Returns:
+        The explanation.
+
+    """
+    lines = []
+    for name in changed_slots(before=before, after=after):
+        lines.append(name)
+        lines.extend(
+            f'    {line}'
+            for line in differences(before=before.get(name), after=after.get(name), path='')[:6]
+        )
+    return '\n'.join(lines)
+
+
+def record_a_run(*, tmp_path: Path) -> Path:
+    """Record a one-frame run of QuickGame.
+
+    Returns:
+        The recording.
+
+    """
+    recording = tmp_path / 'run.jsonl.gz'
+    with command_line([*ENGINE_ARGUMENTS, '--record-trace', str(recording)]):
+        GoldenTraceEngine(game=QuickGame).start()
+    return recording
+
+
+class EarlierRun(BaseModel):
+    """An earlier engine whose run has gone on: what a failed build must leave as it was."""
+
+    model_config = ConfigDict(frozen=True, extra='forbid', arbitrary_types_allowed=True)
+
+    engine: GoldenTraceEngine
+    journal: InstantReplayJournal
+    stand_ins: tuple[object, ...]
+
+
+def build_an_earlier_engine_with_audio_and_a_journal(*, mocker: MockerFixture) -> EarlierRun:
+    """Build an engine whose run has an audio engine, a journal and run state everywhere.
+
+    Every field the next build resets (``begin_run``, ``reset_sources``, the internal-post
+    tracker, the game-frame clock) is given a value other than the one it resets to
+    (``put_the_run_where_a_build_resets_it``), so a restore that misses one is seen.
+
+    Returns:
+        The engine, its journal and the stand-ins planted in its state.
+
+    """
+    with command_line([*ENGINE_ARGUMENTS]):
+        engine = GoldenTraceEngine(game=QuickGame)
+    engine.install_game(scene_class=QuickGame)
+    manager = engine.scene_manager
+    # The scene manager makes the context's audio engine on first use
+    _ = manager.audio
+    scene = manager.active_scene
+    assert scene is not None
+    journal = InstantReplayJournal(scene=scene, game=None)
+    manager._instant_replay_journal = journal
+    # Streams the run drew from, so a draw during a build changes a state the fingerprint reads
+    random_stream('earlier run').random()
+    numpy_stream('earlier run').random()
+    stand_ins = put_the_run_where_a_build_resets_it(engine=engine, mocker=mocker)
+    return EarlierRun(engine=engine, journal=journal, stand_ins=stand_ins)
+
+
+def put_the_run_where_a_build_resets_it(
+    *, engine: GoldenTraceEngine, mocker: MockerFixture
+) -> tuple[object, ...]:
+    """Set every field a build resets to a value it does not reset to, and check each is.
+
+    Stand-ins (``mocker`` mocks) take the place of objects too costly to make for real (a
+    transition, a playback request, a supervisor, a scope's doors).
+
+    Returns:
+        The stand-ins, for the fingerprint to compare by identity.
+
+    """
+    stand_ins = {
+        name: mocker.Mock(name=name)
+        for name in (
+            'active transition',
+            'pending transition',
+            'requested playback',
+            'playback requesting scene',
+            'last playback result',
+            'last playback outcome',
+            'supervisor',
+            'scope supervisor',
+            'control event handler',
+            'scope control event handler',
+            'control event',
+            'running shake',
+            'scoped sources',
+            'redelivered event',
+            'observer',
+        )
+    }
+    manager = engine.scene_manager
+    manager.frame_number = 7
+    manager.quit_requested = True
+    manager._timer_prev_deadline_ns = 12_345
+    manager._display_is_stale = True
+    manager._awaiting_first_logic_frame = False
+    manager._active_transition = stand_ins['active transition']
+    manager._pending_transition = stand_ins['pending transition']
+    manager._requested_playback = stand_ins['requested playback']
+    manager._playback_requesting_scene = stand_ins['playback requesting scene']
+    manager._last_playback_result = stand_ins['last playback result']
+    manager._last_playback_outcome = stand_ins['last playback outcome']
+    manager._motion_held_during_transition = [(pygame.event.Event(pygame.MOUSEMOTION), 'held')]
+    manager._overlay_keys_pressed = {pygame.K_F3}
+    manager._supervisors.append(stand_ins['supervisor'])
+    manager._scope_supervisors.append(stand_ins['scope supervisor'])
+    manager._control_event_handlers['planted'] = [stand_ins['control event handler']]
+    manager._scope_control_event_handlers.append((
+        'planted',
+        stand_ins['scope control event handler'],
+    ))
+    manager._frame_control_events = [stand_ins['control event']]
+    manager.screen_shake._active.append(stand_ins['running shake'])
+    registry = current_context().value(slot=SOURCES_REGISTRY_SLOT)
+    registry.scoped.append(stand_ins['scoped sources'])
+    registry.frames_started = True
+    registry.frame_clock_seconds = 2.5
+    registry.redelivered_events.append(stand_ins['redelivered event'])
+    registry.discarded_scope_posts.append((pygame.USEREVENT, {'discarded': True}))
+    registry.save_store_observers.add(stand_ins['observer'])
+    registry.device_answer_observers.add(stand_ins['observer'])
+    posts = current_context().value(slot=INTERNAL_POSTS_SLOT)
+    posts.pending.append((pygame.USEREVENT, {'pending': True}))
+    posts.live_game_posts.append((pygame.USEREVENT, {'live game': True}))
+    posts.input_posts.append((pygame.USEREVENT, {'input': True}))
+    posts.live_game_code_running = True
+    frame_clock = current_context().value(slot=GAME_FRAME_CLOCK_SLOT)
+    frame_clock.game_frames_begun = 4
+    frame_clock.shown_game_frame = 3
+    frame_clock.is_game_frame = True
+
+    # The positive precondition: nothing here holds what a build resets it to
+    reset_values = {
+        'frame number': (manager.frame_number, 0),
+        'quit requested': (manager.quit_requested, False),
+        'pacing deadline': (manager._timer_prev_deadline_ns, None),
+        'stale display': (manager._display_is_stale, False),
+        'awaiting the first logic frame': (manager._awaiting_first_logic_frame, True),
+        'active transition': (manager._active_transition, None),
+        'pending transition': (manager._pending_transition, None),
+        'requested playback': (manager._requested_playback, None),
+        'playback requesting scene': (manager._playback_requesting_scene, None),
+        'last playback result': (manager._last_playback_result, None),
+        'last playback outcome': (manager._last_playback_outcome, None),
+        'motion held during a transition': (manager._motion_held_during_transition, []),
+        'overlay keys pressed': (manager._overlay_keys_pressed, set()),
+        'supervisors': (manager._supervisors, []),
+        'scope supervisors': (manager._scope_supervisors, []),
+        'control event handlers': (manager._control_event_handlers, {}),
+        'scope control event handlers': (manager._scope_control_event_handlers, []),
+        'frame control events': (manager._frame_control_events, []),
+        'running shakes': (manager.screen_shake.is_active, False),
+        'journal': (manager._instant_replay_journal, None),
+        'scoped sources': (registry.scoped, []),
+        'frames started': (registry.frames_started, False),
+        'frame clock': (registry.frame_clock_seconds, 0.0),
+        'redelivered events': (registry.redelivered_events, []),
+        'discarded scope posts': (registry.discarded_scope_posts, []),
+        'save store observers': (len(registry.save_store_observers), 0),
+        'device answer observers': (len(registry.device_answer_observers), 0),
+        'pending internal posts': (posts.pending, []),
+        'live game posts': (posts.live_game_posts, []),
+        'input posts': (posts.input_posts, []),
+        'live game code running': (posts.live_game_code_running, False),
+        'game frames begun': (frame_clock.game_frames_begun, 0),
+        'shown game frame': (frame_clock.shown_game_frame, None),
+        'is a game frame': (frame_clock.is_game_frame, False),
+    }
+    assert [name for name, (held, reset) in reset_values.items() if held == reset] == []
+    return tuple(stand_ins.values())
+
+
+def fail_a_build(
+    *, mocker: MockerFixture, failure_point: str, replay: Path | None
+) -> pytest.ExceptionInfo[PlantedBuildFailureError]:
+    """Build an engine that raises at ``failure_point``; replaying ``replay`` when given.
+
+    Returns:
+        The failure, raised out of the build.
+
+    """
+    planted = mocker.patch.object(
+        GoldenTraceEngine, failure_point, side_effect=PlantedBuildFailureError
+    )
+    arguments = (
+        [*ENGINE_ARGUMENTS]
+        if replay is None
+        else [*ENGINE_ARGUMENTS, '--replay-trace', str(replay)]
+    )
+    with command_line(arguments), pytest.raises(PlantedBuildFailureError) as failure:
+        GoldenTraceEngine(game=QuickGame)
+    mocker.stop(planted)
+    return failure
+
+
+@pytest.mark.usefixtures('engine_run_environment')
+@pytest.mark.parametrize('failure_point', FAILURE_POINTS)
+@pytest.mark.parametrize('replaying', REPLAYING)
+@pytest.mark.parametrize('earlier', [False, True], ids=['first-engine', 'earlier-engine'])
+def test_a_failed_build_leaves_every_slot_as_it_found_it(
+    mocker, tmp_path, failure_point, replaying, earlier
+):
+    """The invariant: every slot the context holds, unchanged, whatever the build reached."""
+    replay = record_a_run(tmp_path=tmp_path) if replaying else None
+    stand_ins: tuple[object, ...] = ()
+    if earlier:
+        stand_ins = build_an_earlier_engine_with_audio_and_a_journal(mocker=mocker).stand_ins
+    before = slot_fingerprints(stand_ins=stand_ins)
+
+    fail_a_build(mocker=mocker, failure_point=failure_point, replay=replay)
+
+    explanation = unchanged_or_explained(
+        before=before, after=slot_fingerprints(stand_ins=stand_ins)
+    )
+    assert not explanation, explanation
+
+
+@pytest.mark.draws_frames
+@pytest.mark.usefixtures('engine_run_environment')
+def test_a_build_write_left_unrestored_is_found(mocker, tmp_path):
+    """The plant: the streams' capture puts nothing back, so the failed build's seed stays."""
+    replay = record_a_run(tmp_path=tmp_path)
+    stand_ins = build_an_earlier_engine_with_audio_and_a_journal(mocker=mocker).stand_ins
+    mocker.patch.object(ENGINE_RANDOM_STATE_SLOT, 'capture', capture_nothing_in_place)
+    before = slot_fingerprints(stand_ins=stand_ins)
+
+    fail_a_build(mocker=mocker, failure_point='_partition_a_host_now', replay=replay)
+
+    assert changed_slots(before=before, after=slot_fingerprints(stand_ins=stand_ins)) == [
+        ENGINE_RANDOM_STATE_SLOT.name
+    ]
+
+
+@pytest.mark.usefixtures('engine_run_environment')
+def test_a_snapshot_whose_key_states_were_read_is_fingerprinted():
+    """The process's idle snapshot, its key states once read, is fingerprinted, not refused.
+
+    ``InputSnapshot.pressed_keys`` is cached on first read, and pygame-ce's ``ScancodeWrapper``
+    refuses iteration. Any earlier test on the worker that asked ``IDLE_INPUT`` for a key left
+    one in its ``__dict__``, and the invariant then raised ``TypeError`` in every case: Bundle 4's
+    shuffled gate, seed 387137117 (bugs/2026-12-21-the-invariant-could-not-read-key-states.md).
+    """
+    pygame.init()
+    assert IDLE_INPUT.key_pressed(pygame.K_a) is False  # as an earlier test may have
+    assert 'pressed_keys' in vars(IDLE_INPUT)
+
+    assert fingerprint(IDLE_INPUT) == fingerprint(IDLE_INPUT)
+
+
+def test_a_deque_write_left_unrestored_during_the_build_is_found(mocker):
+    """The fingerprint reads a deque's items and bound: a write no capture puts back is seen.
+
+    The performance managers' capture is planted back to their items only (as before
+    ``AdaptiveClamping.capture_state``), and the planted step adds an FPS sample to the earlier
+    run's history, a deque, then fails.
+    """
+    stand_ins = build_an_earlier_engine_with_audio_and_a_journal(mocker=mocker).stand_ins
+    fps_history = AdaptiveClamping()._fps_history
+    mocker.patch.object(PERFORMANCE_MANAGERS_SLOT, 'capture', capture_dict_items)
+    before = slot_fingerprints(stand_ins=stand_ins)
+
+    def add_a_sample_then_fail(*_arguments: object, **_keywords: object) -> None:
+        fps_history.append(60.0)
+        raise PlantedBuildFailureError
+
+    mocker.patch.object(GoldenTraceEngine, '_partition_a_host_now', add_a_sample_then_fail)
+    with command_line([*ENGINE_ARGUMENTS]), pytest.raises(PlantedBuildFailureError):
+        GoldenTraceEngine(game=QuickGame)
+
+    # Other slots reach the same manager (the engine and the scene manager hold it), so they
+    # change too; the managers' own slot is the one whose capture was planted
+    assert PERFORMANCE_MANAGERS_SLOT.name in changed_slots(
+        before=before, after=slot_fingerprints(stand_ins=stand_ins)
+    )
+
+
+@pytest.mark.usefixtures('engine_run_environment')
+@pytest.mark.parametrize('stream_kind', ['random', 'numpy'])
+def test_a_draw_from_a_stream_during_the_build_is_found(mocker, stream_kind):
+    """The fingerprint reads a stream's state: a draw the build makes, restore or not, is seen.
+
+    A stream's state is in C (no attributes): read by ``getstate()`` and a numpy generator's
+    ``bit_generator.state``. The planted step draws from one of the earlier run's streams, then
+    fails; the streams' restore puts the same objects back, not their state, so the draw shows.
+    """
+    stand_ins = build_an_earlier_engine_with_audio_and_a_journal(mocker=mocker).stand_ins
+    # The earlier run's own streams: by the planted step the build has reseeded the context's
+    earlier_stream = random_stream('earlier run')
+    earlier_numpy_stream = numpy_stream('earlier run')
+    before = slot_fingerprints(stand_ins=stand_ins)
+
+    def draw_then_fail(*_arguments: object, **_keywords: object) -> None:
+        if stream_kind == 'random':
+            earlier_stream.random()
+        else:
+            earlier_numpy_stream.random()
+        raise PlantedBuildFailureError
+
+    mocker.patch.object(GoldenTraceEngine, '_partition_a_host_now', draw_then_fail)
+    with command_line([*ENGINE_ARGUMENTS]), pytest.raises(PlantedBuildFailureError):
+        GoldenTraceEngine(game=QuickGame)
+
+    assert changed_slots(before=before, after=slot_fingerprints(stand_ins=stand_ins)) == [
+        ENGINE_RANDOM_STATE_SLOT.name
+    ]
+
+
+@pytest.mark.draws_frames
+@pytest.mark.usefixtures('engine_run_environment')
+def test_a_failed_replay_build_leaves_no_font_pin_and_the_earlier_seed(mocker, tmp_path):
+    """The replay's pins and seed (start_replay's writes) go with the failed build."""
+    replay = record_a_run(tmp_path=tmp_path)
+    with command_line([*ENGINE_ARGUMENTS, '--random-seed', '7']):
+        GoldenTraceEngine(game=QuickGame)
+
+    fail_a_build(mocker=mocker, failure_point='initialize_display', replay=replay)
+
+    assert pinned_font(font_id='vera') is None
+    assert engine_random_seed() == 7
+
+
+@pytest.mark.draws_frames
+@pytest.mark.usefixtures('engine_run_environment')
+def test_a_failed_replay_build_gives_its_internal_post_owner_back(mocker, tmp_path):
+    """The replay's tracking owner is given back: tracking can stop again after the failure.
+
+    A replay build adds an owner on top of the run's (its sources' tracking), so before the fix
+    each failed replay build left one more owner. Recorded in
+    bugs/2026-12-21-failed-engine-build-left-its-writes-in-the-context.md. A live build resets
+    the count before taking its owner, so only a replay showed the leak.
+    """
+    replay = record_a_run(tmp_path=tmp_path)
+    with command_line([*ENGINE_ARGUMENTS]):
+        GoldenTraceEngine(game=QuickGame)
+    owners_before = current_context().value(slot=INTERNAL_POSTS_SLOT).owner_count
+
+    fail_a_build(mocker=mocker, failure_point='_partition_a_host_now', replay=replay)
+
+    assert current_context().value(slot=INTERNAL_POSTS_SLOT).owner_count == owners_before
+
+
+@pytest.mark.usefixtures('engine_run_environment')
+def test_the_earlier_engine_is_current_again_after_a_failed_build(mocker):
+    """Not cleared to none: the engine that was current before the build is put back."""
+    with command_line([*ENGINE_ARGUMENTS]):
+        earlier_engine = GoldenTraceEngine(game=QuickGame)
+
+    fail_a_build(mocker=mocker, failure_point='initialize_display', replay=None)
+
+    assert current_engine() is earlier_engine
+
+
+@pytest.mark.usefixtures('engine_run_environment')
+def test_a_first_engine_that_fails_leaves_no_engine_current(mocker):
+    """With no engine before the build, none is current after it."""
+    fail_a_build(mocker=mocker, failure_point='initialize_display', replay=None)
+
+    with pytest.raises(NoRunningEngineError):
+        current_engine()
+
+
+@pytest.mark.usefixtures('engine_run_environment')
+def test_a_change_the_active_scene_asked_for_is_put_back_after_a_failed_build(mocker):
+    """begin_run forgets the earlier run's asked changes; a failed build asks them again."""
+    engine = build_an_earlier_engine_with_audio_and_a_journal(mocker=mocker).engine
+    scene = engine.scene_manager.active_scene
+    assert scene is not None
+    takeover = (None, None)
+    departure = (None, None)
+    scene.takeover_asked_for = takeover
+    scene.change_after_takeover = departure
+
+    fail_a_build(mocker=mocker, failure_point='_partition_a_host_now', replay=None)
+
+    assert scene.takeover_asked_for is takeover
+    assert scene.change_after_takeover is departure
+
+
+@pytest.mark.usefixtures('engine_run_environment')
+def test_a_failed_build_puts_the_earlier_runs_audio_engine_and_journal_back_open(mocker):
+    """Detached by the build, but closed only once it cannot fail: so never, here."""
+    earlier_run = build_an_earlier_engine_with_audio_and_a_journal(mocker=mocker)
+    engine, journal = earlier_run.engine, earlier_run.journal
+    audio_engine = existing_audio_engine()
+
+    fail_a_build(mocker=mocker, failure_point='_partition_a_host_now', replay=None)
+
+    assert audio_engine is not None
+    assert existing_audio_engine() is audio_engine
+    assert not audio_engine._closed
+    # Read directly: the public property answers None until the scene's first logic frame
+    assert SceneManager()._instant_replay_journal is journal
+    assert not journal._is_closed
+    assert current_engine() is engine
+
+
+@pytest.mark.usefixtures('engine_run_environment')
+def test_a_failed_build_leaves_the_earlier_runs_sound_going_on_unheard(mocker):
+    """The one write a failed build keeps: the earlier run's voices faded out of the mixer.
+
+    The build fades them as it begins (a host's partition needs the mixer quiet, BUGS.md #145),
+    which no restore can undo: the engine is back open and its voices go on by frame time, as
+    the game sees them, but nothing under way is heard again; its next plays are heard.
+    """
+    earlier_run = build_an_earlier_engine_with_audio_and_a_journal(mocker=mocker)
+    audio_engine = existing_audio_engine()
+    assert audio_engine is not None
+    scene = earlier_run.engine.scene_manager.active_scene
+    handle = audio_engine.play(Instrument(wave='sine'), pitch='A4', length=4.0)
+    audio_engine.update(dt=0.0, active_scene=scene, previous_scene=None, active_transitions=())
+    assert handle is not None
+    assert pygame.mixer.get_busy()
+
+    fail_a_build(mocker=mocker, failure_point='_partition_a_host_now', replay=None)
+
+    assert existing_audio_engine() is audio_engine
+    assert not audio_engine._closed
+    assert handle.is_playing
+    # The fade is 50 ms of the mixer's own time: waited for, at most a second
+    for _poll in range(100):
+        if not pygame.mixer.get_busy():
+            break
+        clock.raw_sleep(0.01)
+    assert not pygame.mixer.get_busy()
+    # Its next play is heard
+    next_handle = audio_engine.play(Instrument(wave='sine'), pitch='A4', length=4.0)
+    audio_engine.update(dt=0.0, active_scene=scene, previous_scene=None, active_transitions=())
+    assert next_handle is not None
+    assert next_handle.is_playing
+    assert pygame.mixer.get_busy()
+
+
+@pytest.mark.usefixtures('engine_run_environment')
+def test_a_build_that_succeeds_closes_the_earlier_runs_audio_engine_and_journal(mocker):
+    """The success path: the next run starts without them, and both are closed."""
+    journal = build_an_earlier_engine_with_audio_and_a_journal(mocker=mocker).journal
+    audio_engine = existing_audio_engine()
+
+    with command_line([*ENGINE_ARGUMENTS]):
+        GoldenTraceEngine(game=QuickGame)
+
+    assert audio_engine is not None
+    assert audio_engine._closed
+    assert existing_audio_engine() is not audio_engine
+    assert journal._is_closed
+    assert SceneManager()._instant_replay_journal is None
+
+
+@pytest.mark.usefixtures('engine_run_environment')
+def test_a_failed_build_around_an_inner_build_that_succeeded_puts_both_back_open(mocker):
+    """A game flag tool builds its own engine inside the outer build, then exits (SystemExit).
+
+    The inner build succeeds, but it is not the outermost: the earlier run's audio engine and
+    journal, which it detached, wait for the outer build, whose failure puts them back open
+    (before the fix the inner build closed them, and the outer restore handed them back closed).
+    """
+    earlier_run = build_an_earlier_engine_with_audio_and_a_journal(mocker=mocker)
+    audio_engine = existing_audio_engine()
+    inner_engines: list[GoldenTraceEngine] = []
+
+    def build_an_engine_then_exit(*_arguments: object, **_keywords: object) -> None:
+        inner_build = mocker.patch.object(GoldenTraceEngine, '_run_game_flag_tool')
+        with command_line([*ENGINE_ARGUMENTS]):
+            inner_engines.append(GoldenTraceEngine(game=QuickGame))
+        mocker.stop(inner_build)
+        raise SystemExit(0)
+
+    mocker.patch.object(GoldenTraceEngine, '_run_game_flag_tool', build_an_engine_then_exit)
+    with command_line([*ENGINE_ARGUMENTS]), pytest.raises(SystemExit):
+        GoldenTraceEngine(game=QuickGame)
+
+    assert len(inner_engines) == 1
+    assert audio_engine is not None
+    assert existing_audio_engine() is audio_engine
+    assert not audio_engine._closed
+    assert SceneManager()._instant_replay_journal is earlier_run.journal
+    assert not earlier_run.journal._is_closed
+    assert current_engine() is earlier_run.engine
+
+
+@pytest.mark.usefixtures('engine_run_environment')
+def test_a_build_around_an_inner_build_closes_the_earlier_run_once_it_succeeds(mocker):
+    """Both builds succeed: the outermost closes what both detached, each once, at its end."""
+    earlier_run = build_an_earlier_engine_with_audio_and_a_journal(mocker=mocker)
+    audio_engine = existing_audio_engine()
+    closed_when_the_inner_build_returned: list[bool] = []
+
+    def build_an_engine(*_arguments: object, **_keywords: object) -> None:
+        inner_build = mocker.patch.object(GoldenTraceEngine, '_run_game_flag_tool')
+        with command_line([*ENGINE_ARGUMENTS]):
+            GoldenTraceEngine(game=QuickGame)
+        mocker.stop(inner_build)
+        assert audio_engine is not None
+        closed_when_the_inner_build_returned.append(audio_engine._closed)
+        closed_when_the_inner_build_returned.append(earlier_run.journal._is_closed)
+
+    mocker.patch.object(GoldenTraceEngine, '_run_game_flag_tool', build_an_engine)
+    with command_line([*ENGINE_ARGUMENTS]):
+        GoldenTraceEngine(game=QuickGame)
+
+    assert closed_when_the_inner_build_returned == [False, False]
+    assert audio_engine is not None
+    assert audio_engine._closed
+    assert earlier_run.journal._is_closed
+
+
+@pytest.mark.expected_log(
+    'ERROR', 'game.engine', "Closing the earlier run's instant-replay journal failed"
+)
+@pytest.mark.usefixtures('engine_run_environment')
+def test_a_close_that_raises_still_closes_the_other_and_keeps_the_new_engine(mocker):
+    """Past the commit point: the journal's close raising is logged; the audio engine closes."""
+    build_an_earlier_engine_with_audio_and_a_journal(mocker=mocker)
+    audio_engine = existing_audio_engine()
+    journal_close = mocker.patch.object(
+        InstantReplayJournal, 'close', side_effect=OSError('planted')
+    )
+
+    with command_line([*ENGINE_ARGUMENTS]):
+        engine = GoldenTraceEngine(game=QuickGame)
+
+    assert audio_engine is not None
+    assert audio_engine._closed
+    assert current_engine() is engine
+    journal_close.assert_called_once_with()
+
+
+@pytest.mark.usefixtures('engine_run_environment')
+def test_an_interrupted_close_still_closes_the_other_and_leaves_no_engine_current(mocker):
+    """Ctrl-C in a close: the rest still close, then the new engine stops being current."""
+    build_an_earlier_engine_with_audio_and_a_journal(mocker=mocker)
+    audio_engine = existing_audio_engine()
+    mocker.patch.object(InstantReplayJournal, 'close', side_effect=KeyboardInterrupt)
+
+    with command_line([*ENGINE_ARGUMENTS]), pytest.raises(KeyboardInterrupt):
+        GoldenTraceEngine(game=QuickGame)
+
+    assert audio_engine is not None
+    assert audio_engine._closed
+    with pytest.raises(NoRunningEngineError):
+        current_engine()
+
+
+# The game flag tools that build their own engine inside the outer build, then end it (SystemExit)
+NESTING_TOOLS = [
+    pytest.param('--record-golden-trace', id='golden-trace', marks=pytest.mark.draws_frames),
+    pytest.param('--record-session', id='record-session', marks=pytest.mark.draws_frames),
+]
+
+
+@pytest.mark.usefixtures('engine_run_environment')
+@pytest.mark.parametrize('tool', NESTING_TOOLS)
+def test_a_real_game_flag_tool_inside_a_failed_build_leaves_every_slot_as_it_found_it(
+    mocker, tmp_path, tool
+):
+    """The real tool builds its own engine inside the outer one, which then ends (SystemExit).
+
+    The inner build succeeds and the tool's harness installs and uninstalls its own scene
+    manager (``GoldenTraceSceneManager``), which resets the earlier one's ``_initialized``: the
+    outer restore puts every slot back, so the next ``SceneManager()`` answers the earlier
+    manager with its run state and journal, the journal still open.
+    """
+    earlier_run = build_an_earlier_engine_with_audio_and_a_journal(mocker=mocker)
+    before = slot_fingerprints(stand_ins=earlier_run.stand_ins)
+    arguments = [
+        *ENGINE_ARGUMENTS,
+        tool,
+        str(tmp_path / 'tool.jsonl.gz'),
+        '--input-script',
+        'glitchygames.replay.tools.golden_traces:InputScript',
+        '--frame-count',
+        '1',
+    ]
+
+    with command_line(arguments), pytest.raises(SystemExit):
+        GoldenTraceEngine(game=QuickGame)
+
+    explanation = unchanged_or_explained(
+        before=before, after=slot_fingerprints(stand_ins=earlier_run.stand_ins)
+    )
+    assert not explanation, explanation
+    assert SceneManager() is earlier_run.engine.scene_manager
+    assert SceneManager()._instant_replay_journal is earlier_run.journal
+    assert not earlier_run.journal._is_closed
+    assert current_engine() is earlier_run.engine

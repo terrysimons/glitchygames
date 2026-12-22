@@ -17,7 +17,7 @@ import sys
 import time
 import tomllib
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import nox
 from nox.command import CommandFailed
@@ -3820,6 +3820,10 @@ def bandit_scan(session: nox.Session) -> None:
 # grype read it) and grype's reviewed exceptions
 _SBOM_PATH = 'docs/sbom.cyclonedx.json'
 _GRYPE_CONFIG_PATH = '.grype.yaml'
+# The lock the committed SBOM is written from; every other lock file git tracks
+# (scripts/lock_files.py lists them) gets an SBOM in the session, for the same grype scan and
+# license check
+_ROOT_LOCK_PATH = 'uv.lock'
 _SUPPLY_CHAIN_TOOLS = ('syft', 'grype')
 
 
@@ -3851,6 +3855,11 @@ def _supply_chain_scan(session: nox.Session) -> None:
     dependency upgrade reports its CVE and license findings too, rather than stopping at
     "commit the SBOM": it fails when the regenerated SBOM differs from the committed one (the
     dependencies changed without it). Commit the regenerated SBOM with its uv.lock change.
+
+    Every other lock file git tracks is scanned by grype and has its licenses checked too, by
+    the same .grype.yaml and the same license policy (``_check_every_other_lock_file``; the
+    owner, 2026-12-19 and 2026-12-21), before the drift check: every lock goes through
+    ``_scan_lock_sbom``, so no lock is license-checked without its grype scan.
     """
     missing_tools = [tool for tool in _SUPPLY_CHAIN_TOOLS if shutil.which(tool) is None]
     if missing_tools:
@@ -3871,16 +3880,8 @@ def _supply_chain_scan(session: nox.Session) -> None:
     drifted = [line.strip() for line in str(drift_report or '').splitlines() if line.strip()]
     for drifted_file in drifted:
         session.warn(f'SBOM drift: {drifted_file}')
-    session.run(
-        'grype',
-        f'sbom:{_SBOM_PATH}',
-        '--fail-on',
-        'high',
-        '--config',
-        _GRYPE_CONFIG_PATH,
-        external=True,
-    )
-    session.run('python', '-m', 'scripts.check_licenses', '--sbom', _SBOM_PATH)
+    _scan_lock_sbom(session, sbom=_SBOM_PATH, lock_file=_ROOT_LOCK_PATH)
+    _check_every_other_lock_file(session)
     if drifted:
         session.error(
             f'{_SBOM_PATH} differs from the committed one: the dependencies changed without '
@@ -3888,9 +3889,129 @@ def _supply_chain_scan(session: nox.Session) -> None:
         )
 
 
+def _scan_lock_sbom(session: nox.Session, *, sbom: str, lock_file: str) -> None:
+    """Scan one lock's SBOM with grype, then check its licenses: the one path every lock takes.
+
+    grype fails on a high or critical finding .grype.yaml does not list (the same rules for
+    every lock); scripts/check_licenses.py fails on a license its policy refuses, or when the
+    SBOM does not hold exactly the packages the lock pins.
+
+    Args:
+        session: The security-scan session.
+        sbom: The CycloneDX SBOM written from the lock.
+        lock_file: The lock it was written from.
+
+    """
+    session.run(
+        *('grype', f'sbom:{sbom}', '--fail-on', 'high', '--config', _GRYPE_CONFIG_PATH),
+        external=True,
+    )
+    session.run('python', '-m', 'scripts.check_licenses', '--sbom', sbom, '--lock', lock_file)
+
+
+def _parse_lock_file_listing(listing: str) -> dict[str, str | None]:
+    """Read ``python -m scripts.lock_files``' JSON: each lock, and the uv project to sync for it.
+
+    Args:
+        listing: Its standard output.
+
+    Returns:
+        The uv project folder (None: not a uv lock) by lock file, in the listing's order. Output
+        that is not JSON raises ``json.JSONDecodeError`` (a ``ValueError``).
+
+    Raises:
+        TypeError: When it is not an array of ``{"lock": str, "uv_project": str or null}``.
+
+    """
+    entries: object = json.loads(listing)
+    if not isinstance(entries, list):
+        message = 'not a JSON array'
+        raise TypeError(message)
+    uv_projects: dict[str, str | None] = {}
+    for entry in cast('list[object]', entries):
+        fields = cast('dict[str, object]', entry) if isinstance(entry, dict) else {}
+        lock, uv_project = fields.get('lock'), fields.get('uv_project')
+        if not isinstance(lock, str) or not (uv_project is None or isinstance(uv_project, str)):
+            message = f'an entry without its lock and uv_project: {entry!r}'
+            raise TypeError(message)
+        uv_projects[lock] = uv_project
+    return uv_projects
+
+
+def _check_every_other_lock_file(session: nox.Session) -> None:
+    """Scan and license-check every lock file git tracks besides the root uv.lock.
+
+    ``python -m scripts.lock_files`` lists them from ``git ls-files`` (it fails on a lock file of
+    a kind the check cannot read yet), so a lock file added later is checked without editing
+    this session. Each gets an SBOM written by scripts/generate_sbom.py into this session's
+    folder, never committed (infra/ deploys the website, services/ai-service/ is installed by
+    Ansible, src/quicklook/ builds a local macOS extension; none ships in the package the
+    committed SBOM and its drift check are for), which grype scans by the same .grype.yaml as
+    the root's (the owner, 2026-12-21); grype matches SwiftPM packages through GitHub's Swift
+    advisories only (checked 2026-12-21: swift-nio 2.0.0 gives a Critical). A uv lock is first
+    synced into a virtualenv of its own (``uv sync --frozen``: exactly what it pins, every extra
+    and group, on the session's Python), from which its packages' metadata licenses are read, as
+    the root lock's are from this session's virtualenv. ``_scan_lock_sbom`` then scans it with
+    grype and checks it with scripts/check_licenses.py, which skips the lock's own projects and
+    fails unless the SBOM holds exactly the packages the lock pins.
+
+    Which locks are uv locks is scripts/lock_files.py's to say (each entry's ``uv_project``),
+    never this file's: the noxfile runs in nox's own environment, which need not have
+    ``packaging`` or the engine that scripts/lock_files.py imports, so it reads the listing's
+    JSON instead of importing it.
+
+    The two syncs need the network, or a uv cache that already holds their wheels: the pre-push
+    hook's run too (CircleCI keys its uv cache on every tracked uv.lock).
+
+    Args:
+        session: The security-scan session.
+
+    """
+    # stderr=None: its standard error goes to the terminal, never into the JSON read here (nox's
+    # silent run captures standard error with standard output unless told otherwise)
+    listing = str(session.run('python', '-m', 'scripts.lock_files', silent=True, stderr=None))
+    try:
+        uv_projects = _parse_lock_file_listing(listing)
+    except (ValueError, TypeError) as error:
+        session.error(f'scripts.lock_files wrote no listing this can read ({error}): {listing!r}')
+    lock_files = list(uv_projects)
+    if _ROOT_LOCK_PATH not in lock_files:
+        session.error(
+            f'scripts.lock_files did not list {_ROOT_LOCK_PATH}: the license check would miss '
+            f'the lock files it found ({", ".join(lock_files) or "none"})'
+        )
+    for lock_file in lock_files:
+        if lock_file == _ROOT_LOCK_PATH:
+            continue
+        folder = Path(session.virtualenv.location) / 'lock-files' / lock_file
+        sbom = str(folder / 'sbom.cyclonedx.json')
+        environment_arguments: list[str] = []
+        uv_project = uv_projects[lock_file]
+        if uv_project is not None:
+            environment = str(folder / 'environment')
+            session.run(
+                *('uv', 'sync', '--frozen', '--all-packages', '--all-extras', '--all-groups'),
+                *('--project', uv_project, '--python', *PINNED_PYTHONS),
+                # The same isolation as the AI service's sessions, into a virtualenv of its own
+                env={**_AI_SERVICE_ENVIRONMENT, 'UV_PROJECT_ENVIRONMENT': environment},
+                external=True,
+            )
+            environment_arguments = ['--environment', environment]
+        session.run(
+            *('python', '-m', 'scripts.generate_sbom', '--lock', lock_file, '--output', sbom),
+            *environment_arguments,
+        )
+        _scan_lock_sbom(session, sbom=sbom, lock_file=lock_file)
+
+
 @nox.session(python=PINNED_PYTHONS, reuse_venv=False, name='security-scan', default=False)
 def security_scan(session: nox.Session) -> None:
-    """Run all security scans: bandit, then the syft SBOM, grype CVEs and the license check."""
+    """Run all security scans: bandit, then the syft SBOM, grype CVEs and the license check.
+
+    The grype scan and the license check cover every lock file git tracks
+    (scripts/lock_files.py): the root uv.lock's committed SBOM, and an SBOM written in the
+    session for each other one.
+    """
     _install_from_lockfile(session)
     _bandit_scan(session)
     _supply_chain_scan(session)

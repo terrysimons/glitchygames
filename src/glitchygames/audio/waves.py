@@ -23,7 +23,12 @@ from typing import TYPE_CHECKING, Final, Self, override
 import numpy as np
 
 from glitchygames.audio.pitch import SUPPORTED_HIGH_HZ, SUPPORTED_LOW_HZ
-from glitchygames.engine_context import ContextSlot, current_context
+from glitchygames.engine_context import (
+    ContextSlot,
+    SlotRestore,
+    capture_dict_items,
+    current_context,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -707,9 +712,26 @@ class WaveRegistry:
         """
         return name in self._waves or name in BUILT_IN_WAVE_NAMES
 
+    def capture_state(self) -> SlotRestore:
+        """Capture the registered and built-in waves (rule 7 of glitchygames/engine_context.py).
+
+        Returns:
+            Puts the same waves back.
+        """
+        restore_waves = capture_dict_items(self._waves)
+        restore_built_ins = capture_dict_items(self._built_ins)
+
+        def restore() -> None:
+            restore_waves()
+            restore_built_ins()
+
+        return restore
+
 
 WAVE_REGISTRY_SLOT: ContextSlot[WaveRegistry] = ContextSlot(
-    name='glitchygames.audio.waves.registry', factory=WaveRegistry
+    name='glitchygames.audio.waves.registry',
+    factory=WaveRegistry,
+    capture=WaveRegistry.capture_state,
 )
 
 

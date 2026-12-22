@@ -70,7 +70,8 @@ plans/2026-12-19-feature-flags.md (kinds and effects). Rules:
      replaces it. The engine stops being current before its scenes clean up, and a clean-up must
      not find a feature on that the player turned off.
    - **An engine that fails as it is made** never ran: the context's whole answers before it
-     (``FlagAnswers``: what was asked and what an earlier replay served) are put back.
+     (``FlagAnswers``: what was asked and what an earlier replay served) are put back, with
+     every other slot of the context (rule 7 of glitchygames/engine_context.py).
    - **An inner game** (glitchygames/inner_game.py) has a context of its own, and its engine reads
      its own command line, which holds the outer game's arguments, then its host's: so
      ``--no-lucid-circuit`` on the outer game reaches each inner one, and a host's own wins.
@@ -101,7 +102,7 @@ from typing import TYPE_CHECKING, Any, Self
 from pydantic import BaseModel, ConfigDict, model_validator
 
 from glitchygames import browser_platform
-from glitchygames.engine_context import ContextSlot, current_context
+from glitchygames.engine_context import ContextSlot, SlotRestore, current_context
 
 if TYPE_CHECKING:
     from glitchygames.replay.tools.registry import ArgumentContainer
@@ -651,8 +652,31 @@ class FlagOptions:
         return self.answers.recorded
 
 
+def capture_flag_options(flag_options: FlagOptions) -> SlotRestore:
+    """Capture the context's flag answers: what was asked and what a replay served.
+
+    Rule 7 of glitchygames/engine_context.py; the answers are one immutable value, replaced,
+    never changed in place (rule 5 of this module).
+
+    Args:
+        flag_options: The context's value.
+
+    Returns:
+        Puts it back in place.
+
+    """
+    answers = flag_options.answers
+
+    def restore() -> None:
+        flag_options.answers = answers
+
+    return restore
+
+
 FLAG_OPTIONS_SLOT: ContextSlot[FlagOptions] = ContextSlot(
-    name='glitchygames.feature_flags.options', factory=FlagOptions
+    name='glitchygames.feature_flags.options',
+    factory=FlagOptions,
+    capture=capture_flag_options,
 )
 
 

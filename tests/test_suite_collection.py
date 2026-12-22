@@ -1427,7 +1427,11 @@ SCRIPT_TEST_FILES: dict[str, tuple[str, ...]] = {
     'tests/test_build_sprite_glyphs.py': ('scripts/build_sprite_glyphs.py',),
     'tests/test_build_info.py': ('scripts/write_build_stamp.py',),
     'tests/test_build_sdl_x11.py': ('scripts/build_sdl_x11.py',),
-    'tests/test_check_licenses.py': ('scripts/check_licenses.py', 'scripts/workspace_packages.py'),
+    'tests/test_check_licenses.py': (
+        'scripts/check_licenses.py',
+        'scripts/lock_files.py',
+        'scripts/workspace_packages.py',
+    ),
     'tests/test_check_rebaselined_recordings.py': ('scripts/check_rebaselined_recordings.py',),
     'tests/test_mark_drawing_tests.py': ('scripts/mark_drawing_tests.py',),
     'tests/test_compare_driver_frames.py': ('scripts/compare_driver_frames.py',),
@@ -1438,7 +1442,8 @@ SCRIPT_TEST_FILES: dict[str, tuple[str, ...]] = {
     'tests/test_driver_frame_matrix.py': ('scripts/driver_frame_matrix.py',),
     'tests/test_frame_phase_probe.py': ('scripts/frame_phase_probe.py',),
     'tests/test_gen_ref_pages.py': ('scripts/gen_ref_pages.py',),
-    'tests/test_generate_sbom.py': ('scripts/generate_sbom.py',),
+    'tests/test_generate_sbom.py': ('scripts/generate_sbom.py', 'scripts/lock_files.py'),
+    'tests/test_lock_files.py': ('scripts/lock_files.py', 'scripts/git_checkout.py'),
     'tests/test_generate_complexity_graphs.py': (
         'scripts/generate_complexity_graphs.py',
         'scripts/mkdocs_hooks.py',
@@ -1488,6 +1493,7 @@ SCRIPT_TEST_FILES: dict[str, tuple[str, ...]] = {
         'scripts/golden_inputs.py',
         'scripts/record_scripted_session.py',
     ),
+    'tests/test_record_sprite_fingerprints.py': ('scripts/record_sprite_fingerprints.py',),
     'tests/test_replay_schedule.py': ('scripts/replay_schedule.py',),
     'tests/test_reproduce_import_keyerror.py': ('scripts/reproduce_import_keyerror.py',),
     'tests/test_reproduce_killpg_fork_race.py': ('scripts/reproduce_killpg_fork_race.py',),
@@ -1568,6 +1574,10 @@ REPOSITORY_TEST_FILES: dict[str, str] = {
     'tests/test_process_state_guard.py': SOURCE_GUARD_REASON,
     'tests/test_pump_seam_guard.py': SOURCE_GUARD_REASON,
     'tests/test_quit_post_source_guard.py': SOURCE_GUARD_REASON,
+    'tests/test_repository_sprite_pixel_fingerprints.py': (
+        "checks every tracked sprite file's pixels against the fingerprints "
+        'scripts/record_sprite_fingerprints.py records'
+    ),
     'tests/test_shared_font_cache_guard.py': SOURCE_GUARD_REASON,
     'tests/test_sprite_classes_are_root_sprites.py': SOURCE_GUARD_REASON,
     'tests/test_suite_collection.py': (

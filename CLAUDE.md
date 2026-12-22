@@ -66,9 +66,9 @@ Nox (`nox -l` lists all; each session's docstring explains it):
   docs/quality/driver_comparison.md), `test-linux-x11`, `test-linux-ci` (CircleCI Linux job, Docker)
 - `replay-metrics` (measure every golden and demo into the pending ledger), `timer-report`,
   `measure-staged` (measure, upload the rows), `performance-upload` (upload what it left)
-- `security-scan` (bandit, syft SBOM `docs/sbom.cyclonedx.json`, grype, license check; commit
-  the regenerated SBOM with any `uv.lock` change; exceptions in `.grype.yaml` and
-  `scripts/check_licenses.py` are the owner's)
+- `security-scan` (bandit, syft SBOM `docs/sbom.cyclonedx.json`; grype and license check: every
+  tracked lock file; commit the regenerated SBOM with any `uv.lock` change; exceptions in
+  `.grype.yaml` and `scripts/check_licenses.py` are the owner's)
 - `build`, `build-wheel`, `build-binary` (stamp the commit into `_build_info.json` around the build)
 - `coverage-combine-3.15` (a split CI job's machines' coverage data, `coverage-data/` or
   `-- DIRECTORY`, combined on the job's Python and held to 100%; installs only uv.lock's coverage)

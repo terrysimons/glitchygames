@@ -23,9 +23,9 @@ scratch context for building a file's waves (`src/glitchygames/audio/assets.py`)
 ## Rules
 
 1. Per-context state is a `ContextSlot` (`src/glitchygames/engine_context.py`), declared once at
-   module level with a unique dotted name and a factory. `ContextSlot` is internal to the
-   engine: only engine modules declare slots, and games keep their state on their scenes. The
-   tests' `COUNTER_SLOT` exists only to test the class.
+   module level with a unique dotted name, a factory and a capture (rule 8). `ContextSlot` is
+   internal to the engine: only engine modules declare slots, and games keep their state on
+   their scenes. The tests' `COUNTER_SLOT` exists only to test the class.
 2. Code reads a slot when it needs it, `current_context().value(slot=...)`, never as its module
    is imported: the test suite scans the engine and every workspace member for such reads.
 3. A context makes each value with the slot's factory the first time it is read there.
@@ -43,7 +43,20 @@ scratch context for building a file's waves (`src/glitchygames/audio/assets.py`)
    process and shared by every context as read-only samples; each context makes its own `Sound`
    over them).
 7. `current_engine()` (`glitchygames.engine`) is the engine made last in the current context,
-   until it shuts down; with none running it raises `NoRunningEngineError`.
+   until it shuts down, or until a build fails and puts back the one before it; with none
+   running it raises `NoRunningEngineError`.
+8. Every slot declares a `capture` (a required keyword of `ContextSlot`, so a slot cannot be
+   declared without one): it reads the value's state, naming its fields, and returns the
+   function that puts it back in place, into the same object. `EngineContext.capture_slots()`
+   captures every slot the context holds and `restore_slots(captured=...)` puts them all back;
+   a slot first read after the capture is emptied again. Every restore runs even when one
+   raises (`run_each_in_turn`): the last error propagates with each earlier one as its
+   `__context__`, so no slot is left unrestored and no error is lost (chosen over an
+   `ExceptionGroup`: a failed build's own error stays at the start of the chain, and callers
+   that catch a build's error by type still see an ordinary exception). A value nothing changes in place
+   declares `capture_nothing_in_place`; plain containers declare `capture_dict_items`,
+   `capture_list_items` or `capture_set_items`. A failed engine build is the user: see
+   "A failed build" below.
 
 !!! warning "Read a slot when you need it, never at import"
     A module-level, class-body or default-argument read of `current_context().value(slot=...)`
@@ -196,6 +209,52 @@ Ten stand-in inner games stepped once per outer frame cost about 0.29 ms on the 
 measured on (`test_ten_inner_games_per_outer_frame`, an Apple M4 Max, 2026-11-12); what demo
 players of the real bundled demos cost is under Performance.
 
+## A failed build
+
+`GameEngine.__init__` captures every slot the context holds before it writes anything, and if
+it raises (a refused replay, a game-flag tool's `SystemExit`, any error) puts every slot back
+(`_clear_a_half_made_engine` in `src/glitchygames/engine/game_engine.py`): the engine that was
+current before it is current again (or none), with its flag answers, seed and streams, font
+pins, doors, scene manager, internal-post owners and audio engine; a slot first made during the
+build is emptied. Two of the build's writes cannot be undone, so the build only detaches them:
+the earlier run's audio engine (`detach_audio_engine`) and instant-replay journal
+(`SceneManager.begin_run` returns it), each left on the current-engine slot's list of pending
+closes. A build may run inside another (a game-flag tool builds its own engine inside the outer
+`__init__`, `_run_game_flag_tool`): the slot counts the builds under way, and only the
+outermost, once its `__init__` has returned, closes what every build left
+(`_close_the_earlier_runs_resources`), so a failed outer build puts them back still open even
+after an inner one succeeded. The inner tool's run, in the same context, touches the earlier
+run's state too: its harness resets the scene manager singleton (the earlier manager's
+`_initialized`, captured with its run state) and its frames join the performance manager's FPS
+statistics (captured by `AdaptiveClamping.capture_state`); both are put back. Each close runs whatever the one before raised: an `Exception`
+is logged (the new run stands), an interruption propagates after the rest have closed, and the
+new engine then stops being current. `_stop_being_the_current_engine` runs otherwise only at
+shutdown.
+
+The order on success: the build begins the run (detaching both), opens the window, and a host
+(`Scene.INNER_GAMES`) partitions the mixer, before the earlier ones are closed. The earlier
+audio engine's voices fade out of the mixer as it is detached (`fade_out_of_the_mixer`, the
+same 50 ms fade its close made there before), because a host's partition must grow the mixer
+and refuses to while a channel sounds (`MixerBusyError`, BUGS.md #145). Measured 2026-12-21 with
+a voice playing and a window that took 150 ms to open: left sounding until the close, the
+host's build failed; faded at the detach, it partitions. So a failed build puts the audio engine
+back open with its voices going on by frame time but unheard (the one change to the earlier run
+it keeps); its next plays are heard. A window that opens within the 50 ms fade (headless) still
+meets a sounding channel, as it did before this change: a to-do.
+
+What a failed build changes outside the context (SDL's driver variables,
+`pygame.register_quit`, the environment hints, the GIL switch interval, a failed live build's
+devices and AI link) is not put back, nor are the earlier run's doors told they are the run's
+doors again: `reset_sources` already called their `on_uninstalled` (a replay's real-input block
+lifted, its rebuild's music no longer followed, a playback scope's fast-forward silence ended),
+and the restore puts the same objects back without undoing that. Calling `on_installed` again is
+not the inverse (a playback scope's restarts its pump state and notes the live posts anew, and a
+replay's takes another internal-post owner the restore already counted), so it is left as a
+to-do in `plans/future-work.md` ("Engine context"), with the design that would fix it:
+detach the doors like the journal and tell them only once the outermost build succeeds. The invariant is
+`tests/engine/test_failed_engine_build.py`; the bug it closed is
+`bugs/2026-12-21-failed-engine-build-left-its-writes-in-the-context.md`.
+
 ## Read-only views
 
 The class attributes that held one game's state are now read-only views. Each is read-only, the
@@ -255,6 +314,11 @@ Read on an instance, a class view answers that object's own state (`engine.OPTIO
   font: `tests/fonts/test_font_manager.py`'s
   `test_every_cached_font_is_keyed_on_the_file_it_was_made_from`.
 - `tests/test_suite_collection.py`: no living document writes a read-only view.
+- `tests/engine/test_failed_engine_build.py`: every slot the context holds (enumerated from the
+  context, never a hand list) is unchanged after engine builds failing at four points, live and
+  replaying, with and without an earlier engine that has an audio engine and a journal; a
+  planted capture that puts nothing back fails it. A member's slot proves its capture in its own
+  tests (Bitmappy's onion skinning manager: `test_bitmappy_onion_skinning.py`).
 
 Each game's performance report covers that game alone (its context's `AdaptiveClamping()`); an
 outer game that steps others (the Arcade's wrapper) reports the aggregate of every game it steps.

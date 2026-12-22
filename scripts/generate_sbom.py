@@ -1,4 +1,4 @@
-"""Regenerate the committed CycloneDX SBOM, docs/sbom.cyclonedx.json, from uv.lock.
+"""Write a lock file's CycloneDX SBOM: the committed docs/sbom.cyclonedx.json from uv.lock.
 
 Adapted from exoneris scripts/generate_sbom.py (the owner's project, 2026-10-28: "swap syft/grype
 for safety and pip-audit", wired the way exoneris does it). What differs here: one lock file, not
@@ -17,7 +17,8 @@ The lock records no licenses, and syft's own license lookup for Python packages 
 (``python.search-remote-licenses``: the network, never offline), so each component's license is
 added here, from one of two deterministic sources:
 
-1. ``scripts/check_licenses.py``'s ``PACKAGE_LICENSE_OVERRIDES``, the reviewed table, which wins.
+1. ``scripts/check_licenses.py``'s overrides (``license_override``: PyPI's by name, SwiftPM's
+   pinned to a version), the reviewed tables, which win.
 2. Otherwise the installed distribution's metadata in the environment running this script (the
    nox session's virtualenv, or the development one): its ``License-Expression``, else a
    one-line ``License`` field. Its version must equal the lock's, or the run fails naming it.
@@ -41,11 +42,24 @@ license) changed. ``nox -s security-scan`` fails when the regenerated file diffe
 committed one (its drift check), so commit the regenerated SBOM with the uv.lock change that
 caused it.
 
-Exit codes: 0 when the SBOM was written; 1 when syft is missing, the lock does not exist, syft
-failed or its output was not JSON, or a component's license has no deterministic source.
+Every other lock file the repository tracks (scripts/lock_files.py) gets an SBOM the same way,
+for the license check alone, written to the session's temporary folder and never committed
+(``nox -s security-scan``; the owner, 2026-12-19: the license check covers every lock file):
+
+- Another uv lock (infra/uv.lock, services/ai-service/uv.lock): its packages are not in the
+  session's virtualenv, so ``--environment`` names the virtualenv the session synced from that
+  lock, and metadata is read from its site-packages instead of this process's. The same rules
+  hold: overrides win, and a package installed only somewhere needs one.
+- A SwiftPM ``Package.resolved`` (src/quicklook/): syft's Swift cataloger reads it; it records
+  no license and nothing is installed to read one from, so every package needs an override.
+
+Exit codes: 0 when the SBOM was written; 1 when syft is missing, the lock does not exist or is of
+a kind this cannot read, the environment has no site-packages, syft failed or its output was not
+JSON, or a component's license has no deterministic source.
 
 Usage:
     python -m scripts.generate_sbom [--lock uv.lock] [--output docs/sbom.cyclonedx.json]
+        [--environment VIRTUALENV]
 """
 
 from __future__ import annotations
@@ -64,10 +78,11 @@ from packaging.markers import Marker
 from packaging.utils import canonicalize_name
 from packaging.version import Version
 
-from scripts.check_licenses import PACKAGE_LICENSE_OVERRIDES
+from scripts.check_licenses import StaleLicenseOverrideError, license_override
+from scripts.lock_files import SYFT_CATALOGERS, LockKind, lock_kind
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SBOM_PATH = PROJECT_ROOT / 'docs' / 'sbom.cyclonedx.json'
@@ -298,14 +313,15 @@ def name_scanned_lock(*, sbom: dict[str, Any], name: str) -> dict[str, Any]:
     return sbom
 
 
-def scan_lock(*, lock: Path) -> dict[str, Any]:
-    """Run syft over a uv lock file and return its CycloneDX document.
+def scan_lock(*, lock: Path, kind: LockKind) -> dict[str, Any]:
+    """Run syft over a lock file and return its CycloneDX document.
 
-    ``--override-default-catalogers python`` keeps syft to its Python catalogers (the one that
-    reads ``uv.lock`` among them).
+    ``--override-default-catalogers`` keeps syft to the catalogers of the lock's kind
+    (``SYFT_CATALOGERS``: ``python`` reads ``uv.lock``, ``swift`` reads ``Package.resolved``).
 
     Args:
         lock: The lock file.
+        kind: Its kind.
 
     Returns:
         The parsed document, unstripped.
@@ -323,7 +339,7 @@ def scan_lock(*, lock: Path) -> dict[str, Any]:
             'cyclonedx-json',
             '--quiet',
             '--override-default-catalogers',
-            'python',
+            SYFT_CATALOGERS[kind],
         ],
         check=False,
         capture_output=True,
@@ -499,33 +515,74 @@ def installed_distributions(
     return installed
 
 
+def _metadata_license_entry(
+    *,
+    component: dict[str, Any],
+    installed_everywhere: frozenset[str],
+    installed: Mapping[str, tuple[str, dict[str, Any] | None]],
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Return a uv-locked component's license from installed metadata, or why it has no source.
+
+    Returns:
+        The license entry (None when the metadata declares none) and None, or None and the
+        problem: installed only somewhere, not installed here, or at another version.
+
+    """
+    raw_name = str(component.get('name', ''))
+    name = canonicalize_name(raw_name)
+    version = str(component.get('version', ''))
+    if name not in installed_everywhere:
+        return None, (
+            f'{raw_name} {version}: uv.lock installs it on some platforms or Python versions '
+            'only, so its license must come from PACKAGE_LICENSE_OVERRIDES '
+            "(scripts/check_licenses.py), not from one platform's metadata"
+        )
+    if name not in installed:
+        return None, (
+            f'{raw_name} {version}: not installed in this environment (uv sync --all-extras '
+            '--all-groups --all-packages), so its license cannot be read'
+        )
+    installed_version, license_entry = installed[name]
+    if Version(installed_version) != Version(version):
+        return None, (
+            f'{raw_name}: uv.lock pins {version} but {installed_version} is installed '
+            '(sync the environment with the lock)'
+        )
+    return license_entry, None
+
+
 def add_licenses(
     *,
     sbom: dict[str, Any],
+    kind: LockKind,
     installed_everywhere: frozenset[str],
     installed: Mapping[str, tuple[str, dict[str, Any] | None]],
-    overrides: Mapping[str, tuple[str, str]],
+    overrides: Callable[[dict[str, Any]], tuple[str, str] | None],
 ) -> dict[str, Any]:
     """Give each library component its license from the override table or installed metadata.
 
-    An override wins and is written as an SPDX ``expression``. Otherwise the package must be one
-    the lock installs everywhere, installed here at the lock's version, and its metadata's
-    license (if it declares one) is written; a component whose metadata declares none keeps no
-    license (the license check reports it).
+    An override wins and is written as an SPDX ``expression``. Otherwise, from a uv lock, the
+    package must be one the lock installs everywhere, installed here at the lock's version, and
+    its metadata's license (if it declares one) is written; a component whose metadata declares
+    none keeps no license (the license check reports it). Any other kind of lock has no metadata
+    to read, so every package needs an override.
 
     Args:
         sbom: The stripped document; changed in place.
+        kind: The scanned lock's kind.
         installed_everywhere: ``packages_installed_everywhere``'s answer.
         installed: ``installed_distributions``' answer.
-        overrides: ``PACKAGE_LICENSE_OVERRIDES``.
+        overrides: Finds a component's override (``check_licenses.license_override``); it may
+            raise ``StaleLicenseOverrideError`` for one read at another version.
 
     Returns:
         The same document.
 
     Raises:
         LicenseSourceError: Naming every component whose license has no deterministic source:
-            installed only somewhere without an override, not installed here, or installed at
-            another version than the lock's.
+            installed only somewhere without an override, not installed here, installed at
+            another version than the lock's, locked by another kind of lock without one, or
+            with an override read at another version.
 
     """
     problems: list[str] = []
@@ -533,34 +590,27 @@ def add_licenses(
         if component.get('type') != 'library':
             continue
         component.pop('licenses', None)
-        raw_name = str(component.get('name', ''))
-        name = canonicalize_name(raw_name)
-        version = str(component.get('version', ''))
-        override = overrides.get(raw_name) or overrides.get(name)
+        try:
+            override = overrides(component)
+        except StaleLicenseOverrideError as error:
+            problems.append(str(error))
+            continue
         if override is not None:
             component['licenses'] = [{'expression': override[0]}]
             continue
-        if name not in installed_everywhere:
+        if kind is not LockKind.UV:
             problems.append(
-                f'{raw_name} {version}: uv.lock installs it on some platforms or Python versions '
-                'only, so its license must come from PACKAGE_LICENSE_OVERRIDES '
-                "(scripts/check_licenses.py), not from one platform's metadata"
+                f'{component.get("name", "")} {component.get("version", "")}: {kind.value} records '
+                'no license and installs no metadata to read one from, so its license must come '
+                "from an override (scripts/check_licenses.py, its ecosystem's table)"
             )
             continue
-        if name not in installed:
-            problems.append(
-                f'{raw_name} {version}: not installed in this environment (uv sync --all-extras '
-                '--all-groups --all-packages), so its license cannot be read'
-            )
-            continue
-        installed_version, license_entry = installed[name]
-        if Version(installed_version) != Version(version):
-            problems.append(
-                f'{raw_name}: uv.lock pins {version} but {installed_version} is installed '
-                '(sync the environment with the lock)'
-            )
-            continue
-        if license_entry is not None:
+        license_entry, problem = _metadata_license_entry(
+            component=component, installed_everywhere=installed_everywhere, installed=installed
+        )
+        if problem is not None:
+            problems.append(problem)
+        elif license_entry is not None:
             component['licenses'] = [license_entry]
     if problems:
         message = 'No deterministic license source for:\n' + '\n'.join(
@@ -568,6 +618,63 @@ def add_licenses(
         )
         raise LicenseSourceError(message)
     return sbom
+
+
+def environment_site_packages(*, environment: Path) -> list[str]:
+    """Return a virtualenv's site-packages folders, to read its installed metadata from.
+
+    ``lib/python3.X/site-packages`` on macOS and Linux, ``Lib/site-packages`` on Windows.
+
+    Args:
+        environment: The virtualenv's folder.
+
+    Returns:
+        The folders that exist, sorted (none when it is no virtualenv).
+
+    """
+    return sorted(
+        str(folder)
+        for folder in (
+            *environment.glob('lib/python*/site-packages'),
+            environment / 'Lib' / 'site-packages',
+        )
+        if folder.is_dir()
+    )
+
+
+def license_sources(
+    *, lock: Path, kind: LockKind, environment: Path | None
+) -> tuple[frozenset[str], dict[str, tuple[str, dict[str, Any] | None]]]:
+    """Return where a lock's packages may take their licenses from metadata, and that metadata.
+
+    A uv lock: the packages it installs everywhere, and the distributions installed in
+    ``environment`` (None: this process's own). Any other kind: none of either, so every package
+    needs an override (``add_licenses``).
+
+    Args:
+        lock: The lock file.
+        kind: Its kind.
+        environment: The virtualenv synced from it, or None.
+
+    Returns:
+        ``packages_installed_everywhere``'s and ``installed_distributions``' answers.
+
+    Raises:
+        LicenseSourceError: When ``environment`` has no site-packages.
+
+    """
+    if kind is not LockKind.UV:
+        return frozenset(), {}
+    search_path: list[str] | None = None
+    if environment is not None:
+        search_path = environment_site_packages(environment=environment)
+        if not search_path:
+            message = f'No site-packages in {environment}: is it a virtualenv synced from {lock}?'
+            raise LicenseSourceError(message)
+    return (
+        packages_installed_everywhere(lock=tomllib.loads(lock.read_text(encoding='utf-8'))),
+        installed_distributions(search_path=search_path),
+    )
 
 
 def write_sbom(*, sbom: dict[str, Any], output: Path) -> None:
@@ -601,6 +708,13 @@ def main(arguments: Sequence[str] | None = None) -> int:
     parser.add_argument(
         '--output', type=Path, default=SBOM_PATH, help=f'the SBOM to write (default {SBOM_PATH})'
     )
+    parser.add_argument(
+        '--environment',
+        type=Path,
+        default=None,
+        help="the virtualenv synced from a uv lock, to read its packages' metadata from "
+        "(default: this process's own)",
+    )
     options = parser.parse_args(arguments)
     if shutil.which('syft') is None:
         sys.stderr.write('syft is not on PATH: brew install syft (or direnv allow)\n')
@@ -609,16 +723,23 @@ def main(arguments: Sequence[str] | None = None) -> int:
     if not lock.is_file():
         sys.stderr.write(f'No lock file at {lock}\n')
         return 1
+    kind = lock_kind(lock)
+    if kind is None:
+        supported = ', '.join(supported_kind.value for supported_kind in LockKind)
+        sys.stderr.write(f'{lock} is no lock file this can read (supported: {supported})\n')
+        return 1
     try:
+        installed_everywhere, installed = license_sources(
+            lock=lock, kind=kind, environment=options.environment
+        )
         sbom = add_licenses(
             sbom=name_scanned_lock(
-                sbom=strip_volatile_fields(scan_lock(lock=lock)), name=lock.name
+                sbom=strip_volatile_fields(scan_lock(lock=lock, kind=kind)), name=lock.name
             ),
-            installed_everywhere=packages_installed_everywhere(
-                lock=tomllib.loads(lock.read_text(encoding='utf-8'))
-            ),
-            installed=installed_distributions(),
-            overrides=PACKAGE_LICENSE_OVERRIDES,
+            kind=kind,
+            installed_everywhere=installed_everywhere,
+            installed=installed,
+            overrides=license_override,
         )
     except (SyftError, LicenseSourceError) as error:
         sys.stderr.write(f'{error}\n')

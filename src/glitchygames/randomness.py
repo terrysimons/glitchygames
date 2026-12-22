@@ -60,7 +60,12 @@ from typing import Any
 
 import numpy as np
 
-from glitchygames.engine_context import ContextSlot, current_context
+from glitchygames.engine_context import (
+    ContextSlot,
+    SlotRestore,
+    capture_dict_items,
+    current_context,
+)
 
 # Bits drawn from secrets when no seed is given
 SEED_BITS = 64
@@ -93,9 +98,38 @@ class EngineRandomState:
     numpy_streams: dict[str, np.random.Generator] = dataclasses.field(default_factory=dict)
 
 
+def capture_engine_random_state(engine_state: EngineRandomState) -> SlotRestore:
+    """Capture the master seed and which streams exist (rule 7 of glitchygames/engine_context.py).
+
+    The streams themselves are kept by identity: a build reseeds by dropping them
+    (``reset_streams``), never by drawing from them.
+
+    Args:
+        engine_state: The context's seed and streams.
+
+    Returns:
+        Puts the seeds and the same stream objects back.
+
+    """
+    seed = engine_state.seed
+    drawn_seed = engine_state.drawn_seed
+    restore_random_streams = capture_dict_items(engine_state.random_streams)
+    restore_numpy_streams = capture_dict_items(engine_state.numpy_streams)
+
+    def restore() -> None:
+        engine_state.seed = seed
+        engine_state.drawn_seed = drawn_seed
+        restore_random_streams()
+        restore_numpy_streams()
+
+    return restore
+
+
 # Each engine context's master seed and streams (glitchygames.engine_context)
 ENGINE_RANDOM_STATE_SLOT: ContextSlot[EngineRandomState] = ContextSlot(
-    name='glitchygames.randomness.streams', factory=EngineRandomState
+    name='glitchygames.randomness.streams',
+    factory=EngineRandomState,
+    capture=capture_engine_random_state,
 )
 
 
