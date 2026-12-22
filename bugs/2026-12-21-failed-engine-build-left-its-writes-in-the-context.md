@@ -33,8 +33,9 @@
   flag answers and `_stop_being_the_current_engine`, which now runs only at shutdown). The earlier
   engine is current again. The two writes that cannot be undone are now deferred. The build detaches
   the earlier run's audio engine (`detach_audio_engine`) and instant-replay journal
-  (`SceneManager.begin_run` returns it) where it did before, but closes them only after `__init__`
-  returns (`close_the_earlier_runs_detached_resources`). A failed build puts them back still open.
+  (`SceneManager.begin_run` returns it) where it did before, but closes them only after the
+  outermost build returns (`_close_the_earlier_runs_resources`). A failed build puts them back
+  still open.
   `Scene.forget_changes_asked_for` no longer writes a change never asked for, so a failed build
   leaves a scene's class defaults as they were.
 - **Root Cause**: the failed-build cleanup restored the slots someone had named, one at a time (the
@@ -47,7 +48,35 @@
   without an earlier engine that has an audio engine and a journal), and requires them unchanged.
   A planted capture that puts nothing back fails it. A slot cannot be declared without a capture
   (a required keyword, type-checked).
+- **Review fixes** (2026-12-21, the review's I1, I2, M1 to M5):
+  - I1: a game-flag tool's own engine, built inside the outer `__init__`, succeeded and closed
+    the earlier run's audio engine and journal; the tool's `SystemExit` then made the outer
+    restore hand them back closed. Test gap: no test nested a build. Now the current-engine slot
+    counts the builds under way and keeps the pending closes; only the outermost closes them.
+    Regression tests: a failed build around an inner build that succeeded (both back open), and
+    one that succeeds (closed once, after the inner build). Both failed before the fix.
+  - I2: the invariant's earlier engine never ran, so its state was what the build resets it to,
+    and restores could be removed unseen. Now the earlier run sets every field the build resets
+    (a transition, a playback request, supervisors, a shake, scoped doors, pending internal
+    posts, a shown game frame, ...) and asserts each differs from its reset value. Removing the
+    restore of `_active_transition`, `_requested_playback`, the registry's scoped doors or the
+    internal posts' pending list now fails 7 cases each. `shown_game_frame`'s field restore is
+    not needed by a build: `begin_run` replaces the game-frame clock with a new object, and the
+    slot's object restore puts the earlier one back untouched.
+  - M1: each close runs whatever the other raised (`run_each_in_turn`); an `Exception` is logged,
+    an interruption propagates after the rest closed and the new engine stops being current.
+  - M2: `restore_slots` runs every restore even when one raises; the last error propagates with
+    the earlier ones chained.
+  - M3: the test fingerprint reads random streams by `getstate()` and numpy generators by their
+    bit generator's state; a draw during a build is found.
+  - M5: with the earlier engine detached, its voices played on through the build, and a host's
+    partition (which must grow the mixer) failed with `MixerBusyError` after a window that took
+    150 ms to open (measured; before this change the close's 50 ms fade let it partition). The
+    earlier voices now fade out of the mixer as the engine is detached. Regression test:
+    `tests/audio/test_audio_engine_integration.py`, a host built after a sounding engine.
 - **Not covered** (outside the context, in plans/future-work.md, "Engine context"): what a failed
   build changes in the process. That is the SDL driver variables, `pygame.register_quit`,
   `GameEngine.USE_FASTEVENTS`, the environment hints, the GIL switch interval, `pygame.init()`, and
-  the devices and AI link of a failed live build's doors.
+  the devices and AI link of a failed live build's doors. Also the earlier run's doors'
+  `on_uninstalled`, which a failed build does not undo (M4), and a host built within the 50 ms
+  fade of an earlier engine's sound (M5).

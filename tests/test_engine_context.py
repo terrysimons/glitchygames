@@ -202,6 +202,13 @@ COUNTER_SLOT_NAME = 'tests.engine_context.counter'
 COUNTER_SLOT: ContextSlot[list[int]] = ContextSlot(
     name=COUNTER_SLOT_NAME, factory=list, capture=capture_list_items
 )
+# Two more, for a restore that raises between others (restore_slots)
+SECOND_COUNTER_SLOT: ContextSlot[list[int]] = ContextSlot(
+    name='tests.engine_context.second_counter', factory=list, capture=capture_list_items
+)
+THIRD_COUNTER_SLOT: ContextSlot[list[int]] = ContextSlot(
+    name='tests.engine_context.third_counter', factory=list, capture=capture_list_items
+)
 
 # The functions that read an engine context (rule 2 of glitchygames.engine_context)
 CONTEXT_READERS = frozenset({'current_context', 'default_context'})
@@ -688,6 +695,54 @@ def test_another_contexts_capture_is_refused():
 
     with pytest.raises(ValueError, match=re.escape("captured in EngineContext(name='first')")):
         second.restore_slots(captured=first.capture_slots())
+
+
+class FirstRestoreError(Exception):
+    """Raised by the first slot's planted restore."""
+
+
+class ThirdRestoreError(Exception):
+    """Raised by the third slot's planted restore."""
+
+
+def test_a_restore_that_raises_leaves_no_other_slot_unrestored(mocker):
+    """Every slot is put back, whatever a restore raises; no error is lost.
+
+    The first and third slots' restores raise (each after putting its items back): the second
+    is still restored, the last error propagates and the first is chained as its context.
+    """
+    context = EngineContext(name='restores that raise')
+    slots = (COUNTER_SLOT, SECOND_COUNTER_SLOT, THIRD_COUNTER_SLOT)
+    values = [context.value(slot=slot) for slot in slots]
+    for value in values:
+        value.append(1)
+
+    def raising_capture(error_type: type[Exception]) -> Callable[[list[int]], Callable[[], None]]:
+        def capture(items: list[int]) -> Callable[[], None]:
+            restore_items = capture_list_items(items)
+
+            def restore() -> None:
+                restore_items()
+                raise error_type
+
+            return restore
+
+        return capture
+
+    mocker.patch.object(COUNTER_SLOT, 'capture', raising_capture(FirstRestoreError))
+    mocker.patch.object(THIRD_COUNTER_SLOT, 'capture', raising_capture(ThirdRestoreError))
+    captured = context.capture_slots()
+    for slot in slots:
+        context.value(slot=slot).append(2)
+    # A slot replaced wholesale gets its captured object back too
+    context.reset_value(slot=SECOND_COUNTER_SLOT)
+
+    with pytest.raises(ThirdRestoreError) as raised:
+        context.restore_slots(captured=captured)
+
+    assert isinstance(raised.value.__context__, FirstRestoreError)
+    assert [context.value(slot=slot) for slot in slots] == [[1], [1], [1]]
+    assert all(context.value(slot=slot) is value for slot, value in zip(slots, values, strict=True))
 
 
 def test_the_container_captures_put_the_items_back_into_the_same_container():

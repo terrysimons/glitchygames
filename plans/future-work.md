@@ -786,6 +786,18 @@ arc was lost. What follows is left.
   - A subclass's `__init__` that fails after `GameEngine.__init__` returned is past the
     capture: the earlier run's audio engine and journal are closed by then and nothing is put
     back.
+  - The earlier run's doors (review of 2026-12-21, M4): `reset_sources` calls their
+    `on_uninstalled` during the build (a replay's real-input block lifted, its rebuild's music
+    no longer followed, a playback scope's fast-forward silence ended), and a failed build puts
+    the same objects back without undoing it. `on_installed` is not the inverse (a playback
+    scope's restarts its pump state; a replay's takes another internal-post owner), so the fix
+    is to detach them as the journal is: `reset_sources` leaves the `on_uninstalled` calls on
+    the pending list, run once the outermost build has succeeded.
+  - A host built right after an engine whose sound plays (review of 2026-12-21, M5): the earlier
+    voices fade over 50 ms as the build begins, so a window that opens faster (headless) meets a
+    sounding channel at the host's partition and the build fails with `MixerBusyError` (as
+    before this change; measured). Stopping the earlier voices at once, not fading them, would
+    free the mixer; the owner's call, since it cuts a sound short.
 
 - **Process-wide pygame settings the leaked-state guard does not watch yet** (found 2026-12-10,
   #346, when it began watching `pygame.freetype`'s default resolution). The guard is

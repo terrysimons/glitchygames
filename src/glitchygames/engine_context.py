@@ -43,11 +43,13 @@ state, the shared resources, the sub-plans). Rules:
    context holds (which object each holds, and each object's state); ``restore_slots`` puts it
    all back: a slot the context held gets its object again, then that object's state, and a
    slot it did not hold yet is emptied again (its factory makes a fresh value on the next
-   read). A failed engine build uses this to leave the context as it found it
-   (``GameEngine.__init__``, glitchygames/engine/game_engine.py). A capture names its value's
-   fields: no reflection and no deep copy. A value nothing changes in place after it is made
-   declares ``capture_nothing_in_place``; plain containers declare ``capture_dict_items``,
-   ``capture_list_items`` or ``capture_set_items`` (their items, not the items' own state).
+   read). Every restore runs even when one raises (``run_each_in_turn``): the last error
+   propagates, each earlier one its ``__context__``. A failed engine build uses this to leave
+   the context as it found it (``GameEngine.__init__``, glitchygames/engine/game_engine.py). A
+   capture names its value's fields: no reflection and no deep copy. A value nothing changes in
+   place after it is made declares ``capture_nothing_in_place``; plain containers declare
+   ``capture_dict_items``, ``capture_list_items`` or ``capture_set_items`` (their items, not the
+   items' own state).
    tests/engine/test_failed_engine_build.py proves every slot a context holds is put back after
    a build that fails at several points.
 
@@ -62,7 +64,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, Self, cast, override
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Mapping
+    from collections.abc import Callable, Generator, Mapping, Sequence
 
 # Puts a captured value's state back in place (rule 7): what a slot's capture returns
 type SlotRestore = Callable[[], None]
@@ -192,7 +194,11 @@ class EngineContext:
         """Put back what ``capture_slots`` captured (rule 7).
 
         A slot held then holds the same object again, in the state captured; a slot first read
-        since is emptied, so its factory makes a fresh value on the next read.
+        since is emptied, so its factory makes a fresh value on the next read. Every slot is put
+        back even if a restore raises: each slot gets its object first, then every restore runs,
+        in the order captured, whatever an earlier one raised. The last error propagates with
+        each earlier one chained as its ``__context__`` (and, on a failed build, the build's own
+        error at the chain's start), so none is lost.
 
         Args:
             captured: What this context's ``capture_slots`` returned.
@@ -211,9 +217,8 @@ class EngineContext:
         values = self._values
         for slot in [slot for slot in values if slot not in held]:
             del values[slot]
-        for slot, (value, restore) in held.items():
-            values[slot] = value
-            restore()
+        values.update((slot, value) for slot, (value, _restore) in held.items())
+        run_each_in_turn(calls=[restore for _value, restore in held.values()])
 
     @contextlib.contextmanager
     def active(self: Self) -> Generator[Self]:
@@ -269,6 +274,25 @@ class CapturedSlots:
 
 def _restore_nothing() -> None:
     """Put back nothing: the value's state is never changed in place (rule 7)."""
+
+
+def run_each_in_turn(*, calls: Sequence[Callable[[], None]]) -> None:
+    """Run each call in turn; one that raises never keeps the rest from running.
+
+    Each later call runs in a ``finally``, so an error it raises carries the earlier one as its
+    ``__context__``: the last error propagates, every one reachable from it. ``restore_slots``
+    runs its restores this way; the engine its closes of an earlier run's resources.
+
+    Args:
+        calls: The calls, in order.
+
+    """
+    if not calls:
+        return
+    try:
+        calls[0]()
+    finally:
+        run_each_in_turn(calls=calls[1:])
 
 
 def capture_nothing_in_place(_value: object) -> SlotRestore:
