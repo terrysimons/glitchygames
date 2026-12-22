@@ -4702,6 +4702,61 @@ def test_taplo_leaves_the_files_the_engine_writes_alone():
     assert left_to_taplo == []
 
 
+def _taplo_leaves_unchanged(*, taplo: str, files: list[str], crlf: bool) -> bool:
+    """Say whether ``taplo format --check`` passes the files, run from the repository's root.
+
+    Only its exit status is read (bugs/2026-12-19-taplo-drops-its-report-under-load.md).
+    """
+    completed = run_command(
+        command=[taplo, 'format', '--check', '--option', f'crlf={str(crlf).lower()}', *files],
+        environment=dict(os.environ),
+        timeout_seconds=120,
+        capture_output=OutputCapture.TOGETHER,
+        working_directory=PROJECT_ROOT,
+    )
+    return completed.returncode == 0
+
+
+def test_taplo_would_rewrite_no_tracked_toml_file_it_formats():
+    """Every tracked TOML file outside taplo's excludes is already in taplo's format.
+
+    The format hook (``nox -s format``, pre-push) rewrites any it isn't in. A file written by its
+    own writer, whose exact text a test requires, then fails that test, in the gate rather than
+    here: the sprite fingerprints did (bugs/2026-12-21-taplo-rewrote-the-sprite-fingerprints.md),
+    after the sprite files and the sound render fixture
+    (bugs/2026-12-08-taplo-format-rewrites-engine-written-files.md). Judged by what taplo does to
+    the committed files, so a new writer's file is caught without anyone listing it: exclude it
+    (``.taplo.toml``), or make its writer produce taplo's format. Each file is checked with its
+    own line ending, so a checkout's line endings are never what taplo objects to.
+    """
+    taplo = shutil.which('taplo')
+    if taplo is None:
+        pytest.skip('taplo is not installed (it has no Linux ARM wheel)')
+    configuration = tomllib.loads((PROJECT_ROOT / '.taplo.toml').read_text(encoding='utf-8'))
+    patterns = configuration['exclude']
+    tracked = git(repository=PROJECT_ROOT, arguments=['ls-files', '-z', '--', '*.toml'])
+    formatted_by_taplo = [
+        relative
+        for relative in tracked.split('\0')
+        if relative and not any(PurePosixPath(relative).full_match(pattern) for pattern in patterns)
+    ]
+    by_line_ending: dict[bool, list[str]] = {False: [], True: []}
+    for relative in formatted_by_taplo:
+        by_line_ending[b'\r\n' in (PROJECT_ROOT / relative).read_bytes()].append(relative)
+
+    # One run per line ending; only when one fails is each of its files run alone, to name them
+    rewritten = [
+        relative
+        for crlf, files in by_line_ending.items()
+        if files and not _taplo_leaves_unchanged(taplo=taplo, files=files, crlf=crlf)
+        for relative in files
+        if not _taplo_leaves_unchanged(taplo=taplo, files=[relative], crlf=crlf)
+    ]
+
+    assert formatted_by_taplo
+    assert rewritten == []
+
+
 # Every Linux job's memory guard limit, in MiB (tests/memory_guard.py; the owner, 2026-11-23)
 LINUX_MEMORY_LIMIT_MB = 1500
 
