@@ -4611,6 +4611,52 @@ def test_taplo_leaves_the_worktrees_nested_in_this_checkout_alone():
     assert '.claude/**' in configuration['exclude']
 
 
+def installed_taplo() -> str:
+    """Return the taplo program, which every platform with a wheel for it must have installed.
+
+    pyproject.toml's marker leaves taplo out on Linux ARM alone (no wheel, and its sdist fails to
+    build), and only there do the taplo tests skip. Everywhere else a missing taplo fails them:
+    the test sessions install every extra (``noxfile._install_from_lockfile``, so CircleCI's
+    macOS, Linux and Windows jobs have it), so a silent skip would hide a broken install.
+
+    Returns:
+        The path of the taplo program.
+
+    """
+    import noxfile
+
+    taplo = shutil.which('taplo')
+    if taplo is not None:
+        return taplo
+    if noxfile._taplo_has_no_wheel():
+        pytest.skip('taplo is not installed: it has no Linux ARM wheel')
+    pytest.fail('taplo is not installed, though this platform has a wheel for it (the dev extra)')
+
+
+@pytest.mark.parametrize(
+    ('has_no_wheel', 'expected'), [(True, pytest.skip.Exception), (False, pytest.fail.Exception)]
+)
+def test_a_missing_taplo_skips_only_where_it_has_no_wheel(mocker, has_no_wheel, expected):
+    """Without taplo on the path: a skip on Linux ARM, a failure on every other platform."""
+    import noxfile
+
+    mocker.patch.object(shutil, 'which', return_value=None)
+    mocker.patch.object(noxfile, '_taplo_has_no_wheel', return_value=has_no_wheel)
+
+    with pytest.raises(expected):
+        installed_taplo()
+
+
+def test_an_installed_taplo_is_returned_on_every_platform(mocker):
+    """A taplo on the path is used, whether or not the platform has a wheel for it."""
+    import noxfile
+
+    mocker.patch.object(shutil, 'which', return_value='/bin/taplo')
+    mocker.patch.object(noxfile, '_taplo_has_no_wheel', return_value=True)
+
+    assert installed_taplo() == '/bin/taplo'
+
+
 def taplo_check_exit_status(*, folder: Path, files: list[str]) -> int:
     """Write badly formatted TOML files and the project's taplo settings in a folder, check it.
 
@@ -4628,9 +4674,7 @@ def taplo_check_exit_status(*, folder: Path, files: list[str]) -> int:
         taplo's exit status: 0 when every file it checked is formatted.
 
     """
-    taplo = shutil.which('taplo')
-    if taplo is None:
-        pytest.skip('taplo is not installed (it has no Linux ARM wheel)')
+    taplo = installed_taplo()
     # Read and written as text, so the copy takes the platform's line ends whatever the checkout's
     (folder / '.taplo.toml').write_text(
         (PROJECT_ROOT / '.taplo.toml').read_text(encoding='utf-8'), encoding='utf-8'
@@ -4717,6 +4761,104 @@ def _taplo_leaves_unchanged(*, taplo: str, files: list[str], crlf: bool) -> bool
     return completed.returncode == 0
 
 
+class TrackedTomlFiles(BaseModel):
+    """The tracked TOML files taplo formats, sorted by what the format hook does to each.
+
+    The hook (``noxfile._format_toml``) runs ``taplo format`` with no options: LF line endings, the
+    working tree's files. So a file committed with CRLF is rewritten whatever its content.
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    committed_with_crlf: list[str]
+    deleted_in_the_working_tree: list[str]
+    to_check_with_lf: list[str]
+    to_check_with_crlf: list[str]
+
+
+def tracked_toml_files_taplo_formats(*, repository: Path, patterns: list[str]) -> TrackedTomlFiles:
+    """Sort a repository's tracked TOML files outside taplo's excludes by their line endings.
+
+    Read from ``git ls-files --eol`` (the index's line ending and the working tree's, per file),
+    never from the files: a tracked file deleted in the working tree has no bytes to read, and the
+    index's ending is what was committed, whatever the checkout's ``text=auto`` conversion made of
+    it (a Windows checkout has CRLF in the working tree of an LF commit, which is no defect).
+
+    Returns:
+        The files: committed with CRLF or mixed endings (the hook rewrites them to LF), deleted
+        in the working tree (the hook has nothing to format, so they are left out of the check),
+        and the rest to check, with the working tree's own ending so that is never what taplo
+        objects to.
+
+    """
+    listing = git(repository=repository, arguments=['ls-files', '--eol', '-z', '--', '*.toml'])
+    committed_with_crlf: list[str] = []
+    deleted: list[str] = []
+    with_lf: list[str] = []
+    with_crlf: list[str] = []
+    for entry in listing.split('\0'):
+        if not entry:
+            continue
+        description, _, relative = entry.partition('\t')
+        if any(PurePosixPath(relative).full_match(pattern) for pattern in patterns):
+            continue
+        index_ending, working_ending = description.split()[:2]
+        if working_ending == 'w/':
+            deleted.append(relative)
+        elif index_ending in {'i/crlf', 'i/mixed'}:
+            committed_with_crlf.append(relative)
+        elif working_ending == 'w/crlf':
+            with_crlf.append(relative)
+        else:
+            with_lf.append(relative)
+    return TrackedTomlFiles(
+        committed_with_crlf=committed_with_crlf,
+        deleted_in_the_working_tree=deleted,
+        to_check_with_lf=with_lf,
+        to_check_with_crlf=with_crlf,
+    )
+
+
+def test_the_tracked_toml_files_are_sorted_by_what_the_format_hook_does(tmp_path):
+    """CRLF in the commit is a rewrite, a deleted file is left out, working tree endings follow."""
+    git(repository=tmp_path, arguments=['init', '--quiet'])
+    git(repository=tmp_path, arguments=['config', 'core.autocrlf', 'false'])
+    (tmp_path / '.gitattributes').write_text('*.toml -text\n', encoding='utf-8', newline='')
+    for name, content in [
+        ('lf.toml', b'a = 1\n'),
+        ('crlf.toml', b'a = 1\r\n'),
+        ('mixed.toml', b'a = 1\r\nb = 2\n'),
+        ('deleted.toml', b'a = 1\n'),
+        ('excluded.toml', b'a = 1\r\n'),
+    ]:
+        (tmp_path / name).write_bytes(content)
+    git(repository=tmp_path, arguments=['add', '--all'])
+    (tmp_path / 'deleted.toml').unlink()
+
+    files = tracked_toml_files_taplo_formats(repository=tmp_path, patterns=['excluded.toml'])
+
+    assert files == TrackedTomlFiles(
+        committed_with_crlf=['crlf.toml', 'mixed.toml'],
+        deleted_in_the_working_tree=['deleted.toml'],
+        to_check_with_lf=['lf.toml'],
+        to_check_with_crlf=[],
+    )
+
+
+def test_a_checkout_with_crlf_of_an_lf_commit_is_checked_with_its_own_ending(tmp_path):
+    """An LF commit whose working tree has CRLF (a Windows checkout) is judged as it is there."""
+    git(repository=tmp_path, arguments=['init', '--quiet'])
+    git(repository=tmp_path, arguments=['config', 'core.autocrlf', 'false'])
+    (tmp_path / 'file.toml').write_bytes(b'a = 1\n')
+    git(repository=tmp_path, arguments=['add', '--all'])
+    (tmp_path / 'file.toml').write_bytes(b'a = 1\r\n')
+
+    files = tracked_toml_files_taplo_formats(repository=tmp_path, patterns=[])
+
+    assert files.to_check_with_crlf == ['file.toml']
+    assert files.committed_with_crlf == []
+
+
 def test_taplo_would_rewrite_no_tracked_toml_file_it_formats():
     """Every tracked TOML file outside taplo's excludes is already in taplo's format.
 
@@ -4726,23 +4868,19 @@ def test_taplo_would_rewrite_no_tracked_toml_file_it_formats():
     after the sprite files and the sound render fixture
     (bugs/2026-12-08-taplo-format-rewrites-engine-written-files.md). Judged by what taplo does to
     the committed files, so a new writer's file is caught without anyone listing it: exclude it
-    (``.taplo.toml``), or make its writer produce taplo's format. Each file is checked with its
-    own line ending, so a checkout's line endings are never what taplo objects to.
+    (``.taplo.toml``), or make its writer produce taplo's format. The hook runs ``taplo format``
+    with its default, LF, so a file committed with CRLF is rewritten and fails here
+    (``tracked_toml_files_taplo_formats``); the rest are checked with the working tree's own line
+    ending, so a checkout's line endings are never what taplo objects to. A tracked file deleted
+    in the working tree is left out: the hook has nothing to format, and it is not a defect of
+    the repository's files.
     """
-    taplo = shutil.which('taplo')
-    if taplo is None:
-        pytest.skip('taplo is not installed (it has no Linux ARM wheel)')
+    taplo = installed_taplo()
     configuration = tomllib.loads((PROJECT_ROOT / '.taplo.toml').read_text(encoding='utf-8'))
-    patterns = configuration['exclude']
-    tracked = git(repository=PROJECT_ROOT, arguments=['ls-files', '-z', '--', '*.toml'])
-    formatted_by_taplo = [
-        relative
-        for relative in tracked.split('\0')
-        if relative and not any(PurePosixPath(relative).full_match(pattern) for pattern in patterns)
-    ]
-    by_line_ending: dict[bool, list[str]] = {False: [], True: []}
-    for relative in formatted_by_taplo:
-        by_line_ending[b'\r\n' in (PROJECT_ROOT / relative).read_bytes()].append(relative)
+    tracked = tracked_toml_files_taplo_formats(
+        repository=PROJECT_ROOT, patterns=configuration['exclude']
+    )
+    by_line_ending = {False: tracked.to_check_with_lf, True: tracked.to_check_with_crlf}
 
     # One run per line ending; only when one fails is each of its files run alone, to name them
     rewritten = [
@@ -4753,7 +4891,8 @@ def test_taplo_would_rewrite_no_tracked_toml_file_it_formats():
         if not _taplo_leaves_unchanged(taplo=taplo, files=[relative], crlf=crlf)
     ]
 
-    assert formatted_by_taplo
+    assert tracked.to_check_with_lf or tracked.to_check_with_crlf
+    assert tracked.committed_with_crlf == []
     assert rewritten == []
 
 
