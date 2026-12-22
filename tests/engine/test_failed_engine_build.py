@@ -33,6 +33,7 @@ from glitchygames.engine_context import (
 )
 from glitchygames.fonts.resolver import pinned_font
 from glitchygames.game_frames import GAME_FRAME_CLOCK_SLOT
+from glitchygames.input.state import IDLE_INPUT
 from glitchygames.instant_replay import InstantReplayJournal
 from glitchygames.performance.adaptive_clamping import (
     PERFORMANCE_MANAGERS_SLOT,
@@ -195,19 +196,51 @@ def stream_or_counter_fingerprint(value: object) -> object | None:
 def pygame_fingerprint(value: object, *, inner: Callable[[object], object]) -> object | None:
     """Fingerprint a pygame object by what pygame lets be read, or return None for any other.
 
-    An ``Event`` by its type and attributes (its dict). A ``Rect`` or ``FRect`` by its position
-    and size. A ``Font`` by its size and style, all pygame lets be read or changed after it opens
-    (its file and glyph cache are not readable). A ``Surface`` by identity and size only: its
-    pixels are the display's (outside the context), and a build paints the display; the display
-    surface itself by identity only, as its size is the process's (a nested tool's engine
-    reopens it).
+    Input (``pygame_input_fingerprint``) or drawing (``pygame_drawing_fingerprint``).
 
     Returns:
         The fingerprint, or None.
 
     """
+    input_fingerprint = pygame_input_fingerprint(value, inner=inner)
+    if input_fingerprint is not None:
+        return input_fingerprint
+    return pygame_drawing_fingerprint(value)
+
+
+def pygame_input_fingerprint(value: object, *, inner: Callable[[object], object]) -> object | None:
+    """Fingerprint pygame key states or an event, or return None for any other.
+
+    Key states (a ``ScancodeWrapper``: an ``InputSnapshot``'s cached ``pressed_keys``) by identity:
+    the tuple refuses iteration, and it is immutable and derived from its snapshot's own fields,
+    so identity is all a build can change
+    (bugs/2026-12-21-the-invariant-could-not-read-key-states.md). An ``Event`` by its type and
+    attributes (its dict).
+
+    Returns:
+        The fingerprint, or None.
+
+    """
+    if isinstance(value, pygame.key.ScancodeWrapper):
+        return ('key states', id(value))
     if isinstance(value, pygame.event.Event):
         return ('event', id(value), value.type, inner(value.dict))
+    return None
+
+
+def pygame_drawing_fingerprint(value: object) -> object | None:
+    """Fingerprint a pygame rect, font or surface, or return None for any other.
+
+    A ``Rect`` or ``FRect`` by its position and size. A ``Font`` by its size and style, all pygame
+    lets be read or changed after it opens (its file and glyph cache are not readable). A
+    ``Surface`` by identity and size only: its pixels are the display's (outside the context), and
+    a build paints the display; the display surface itself by identity only, as its size is the
+    process's (a nested tool's engine reopens it).
+
+    Returns:
+        The fingerprint, or None.
+
+    """
     if isinstance(value, (pygame.Rect, pygame.FRect)):
         return ('rect', id(value), tuple(value))
     if isinstance(value, pygame.font.Font):
@@ -581,6 +614,21 @@ def test_a_build_write_left_unrestored_is_found(mocker, tmp_path):
 
 
 @pytest.mark.usefixtures('engine_run_environment')
+def test_a_snapshot_whose_key_states_were_read_is_fingerprinted():
+    """The process's idle snapshot, its key states once read, is fingerprinted, not refused.
+
+    ``InputSnapshot.pressed_keys`` is cached on first read, and pygame-ce's ``ScancodeWrapper``
+    refuses iteration. Any earlier test on the worker that asked ``IDLE_INPUT`` for a key left
+    one in its ``__dict__``, and the invariant then raised ``TypeError`` in every case: Bundle 4's
+    shuffled gate, seed 387137117 (bugs/2026-12-21-the-invariant-could-not-read-key-states.md).
+    """
+    pygame.init()
+    assert IDLE_INPUT.key_pressed(pygame.K_a) is False  # as an earlier test may have
+    assert 'pressed_keys' in vars(IDLE_INPUT)
+
+    assert fingerprint(IDLE_INPUT) == fingerprint(IDLE_INPUT)
+
+
 def test_a_deque_write_left_unrestored_during_the_build_is_found(mocker):
     """The fingerprint reads a deque's items and bound: a write no capture puts back is seen.
 
