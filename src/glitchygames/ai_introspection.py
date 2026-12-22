@@ -321,14 +321,21 @@ def with_paths_for_the_ai(*, value: object) -> object:
 def held_keys_for_the_ai(*, key_states: ScancodeWrapper) -> list[JsonValue]:
     """Send key states as the held scancodes, in order (empty when no key is held).
 
+    Capped like every list: the first ``MAXIMUM_ITEMS``, then how many more (a replayed or test
+    snapshot can hold every key).
+
     Args:
         key_states: pygame-ce's key states, which refuse iteration.
 
     Returns:
-        The held scancodes, sorted.
+        The held scancodes, sorted, and a ``... N more`` tail past the cap.
 
     """
-    return [*sorted(held_scancodes(pressed=key_states))]
+    held = sorted(held_scancodes(pressed=key_states))
+    shown: list[JsonValue] = list(held[:MAXIMUM_ITEMS])
+    if len(held) > MAXIMUM_ITEMS:
+        shown.append(f'... {len(held) - MAXIMUM_ITEMS} more')
+    return shown
 
 
 def key_text(*, key: object) -> str:

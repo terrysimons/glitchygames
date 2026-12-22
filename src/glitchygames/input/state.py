@@ -411,14 +411,14 @@ def held_scancodes(*, pressed: Sequence[bool]) -> frozenset[int]:
         The held scancodes.
 
     """
-    held_scancodes: list[int] = []
+    found: list[int] = []
     held_count = pressed.count(True)
     search_start = 0
-    while len(held_scancodes) < held_count:
+    while len(found) < held_count:
         scancode = pressed.index(True, search_start)
-        held_scancodes.append(scancode)
+        found.append(scancode)
         search_start = scancode + 1
-    return frozenset(held_scancodes)
+    return frozenset(found)
 
 
 def capture_live_snapshot(

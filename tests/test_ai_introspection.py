@@ -22,7 +22,7 @@ from glitchygames.fonts import FontManager
 from glitchygames.fonts.font_manager import DEFAULT_FONT_NAME, TextFont, bundled_font
 from glitchygames.game_objects.ball import BallSprite
 from glitchygames.game_objects.paddle import BasePaddle, HorizontalPaddle, VerticalPaddle
-from glitchygames.input.state import IDLE_INPUT, InputSnapshot
+from glitchygames.input.state import IDLE_INPUT, SCANCODE_COUNT, InputSnapshot
 from glitchygames.movement import Horizontal
 from glitchygames.removed_names import RemovedName
 from glitchygames.scenes import Scene
@@ -910,3 +910,10 @@ def test_key_states_are_read_as_the_held_scancodes():
         reading = as_json(read_object(value=keeper, depth=3))
         assert reading['pressed_keys'] == scancodes
         assert sorted(reading['input_snapshot']['pressed_scancodes']) == scancodes
+
+
+def test_a_wrapper_with_every_key_held_is_capped_like_any_list():
+    """A replayed or test snapshot can hold all keys: the first MAXIMUM_ITEMS, then the count."""
+    everything = dataclasses.replace(IDLE_INPUT, pressed_scancodes=frozenset(range(SCANCODE_COUNT)))
+    read = as_json(plain_value(value=everything.pressed_keys, depth=1, sprite_ids=None))
+    assert read == [*range(MAXIMUM_ITEMS), f'... {SCANCODE_COUNT - MAXIMUM_ITEMS} more']
