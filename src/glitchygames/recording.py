@@ -270,7 +270,12 @@ from typing import TYPE_CHECKING, Any, Protocol, Self, TypedDict, Unpack, cast
 import numpy as np
 import pygame
 
-from glitchygames.engine_context import ContextSlot, current_context
+from glitchygames.engine_context import (
+    ContextSlot,
+    SlotRestore,
+    capture_list_items,
+    current_context,
+)
 from glitchygames.events.base import (
     LEGACY_CUSTOM_EVENT_TYPES,
     NAMED_CUSTOM_EVENT_TYPES,
@@ -472,9 +477,39 @@ class InternalEventPosts:
         return self.owner_count > 0
 
 
+def _capture_internal_posts(posts: InternalEventPosts) -> SlotRestore:
+    """Capture the internal-post tracker: a failed build gives its owner back.
+
+    Rule 7 of glitchygames/engine_context.py.
+
+    Args:
+        posts: The context's tracker.
+
+    Returns:
+        Puts the owner count, the flag and the same entries back.
+
+    """
+    owner_count = posts.owner_count
+    live_game_code_running = posts.live_game_code_running
+    restore_pending = capture_list_items(posts.pending)
+    restore_live_game_posts = capture_list_items(posts.live_game_posts)
+    restore_input_posts = capture_list_items(posts.input_posts)
+
+    def restore() -> None:
+        posts.owner_count = owner_count
+        posts.live_game_code_running = live_game_code_running
+        restore_pending()
+        restore_live_game_posts()
+        restore_input_posts()
+
+    return restore
+
+
 # Each engine context's internal-post tracker (glitchygames.engine_context)
 INTERNAL_POSTS_SLOT: ContextSlot[InternalEventPosts] = ContextSlot(
-    name='glitchygames.recording.internal_posts', factory=InternalEventPosts
+    name='glitchygames.recording.internal_posts',
+    factory=InternalEventPosts,
+    capture=_capture_internal_posts,
 )
 
 
@@ -514,8 +549,30 @@ class PrivateEventQueue:
     events: list[pygame.event.Event] = dataclasses.field(default_factory=list)
 
 
+def _capture_private_event_queue(queue: PrivateEventQueue) -> SlotRestore:
+    """Capture the context's private event queue (rule 7 of glitchygames/engine_context.py).
+
+    Args:
+        queue: The context's queue.
+
+    Returns:
+        Puts its switch and the same events back.
+
+    """
+    enabled = queue.enabled
+    restore_events = capture_list_items(queue.events)
+
+    def restore() -> None:
+        queue.enabled = enabled
+        restore_events()
+
+    return restore
+
+
 PRIVATE_EVENT_QUEUE_SLOT: ContextSlot[PrivateEventQueue] = ContextSlot(
-    name='glitchygames.recording.private_event_queue', factory=PrivateEventQueue
+    name='glitchygames.recording.private_event_queue',
+    factory=PrivateEventQueue,
+    capture=_capture_private_event_queue,
 )
 
 

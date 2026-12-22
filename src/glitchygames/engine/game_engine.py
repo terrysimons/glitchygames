@@ -60,7 +60,7 @@ from glitchygames.crt_power_on import (
 )
 from glitchygames.display_mode import set_display_mode
 from glitchygames.engine.running_game import RunningGame
-from glitchygames.engine_context import ContextSlot, current_context
+from glitchygames.engine_context import ContextSlot, SlotRestore, current_context
 from glitchygames.events.app import AppEventManager
 from glitchygames.events.audio import AudioEventManager
 from glitchygames.events.controller import ControllerEventManager
@@ -76,7 +76,6 @@ from glitchygames.events.window import WindowEventManager
 from glitchygames.exit_codes import BUG_REPORT_HINT, ExitCode
 from glitchygames.feature_flags import (
     FEATURE_FLAG_GROUP_TITLE,
-    FLAG_OPTIONS_SLOT,
     REPLAY_OFF_REASON,
     add_flag_arguments,
     flag_state_lines,
@@ -227,12 +226,14 @@ if TYPE_CHECKING:
     from types import FrameType
 
     from glitchygames.ai_console import AiConsole
+    from glitchygames.audio.engine import AudioEngine
     from glitchygames.audio.startup import StartupSounds
     from glitchygames.audio.voices import ChannelPartition
     from glitchygames.crt_power_on_sound import CrtPowerOnSound
     from glitchygames.fonts.loader import FontStart, FontStartOutcome
     from glitchygames.input.devices import OpenedController, ReplayDeviceRegistry
     from glitchygames.input.state import InputSnapshot
+    from glitchygames.instant_replay import InstantReplayJournal
 
 LOG: logging.Logger = logging.getLogger('game.engine')
 LOG.addHandler(logging.NullHandler())
@@ -914,9 +915,31 @@ class _CurrentEngine:
     engine: GameEngine | None = None
 
 
+def _capture_current_engine(current: _CurrentEngine) -> SlotRestore:
+    """Capture the context's current engine (a failed build puts the earlier one back).
+
+    Rule 7 of glitchygames/engine_context.py.
+
+    Args:
+        current: The context's value.
+
+    Returns:
+        Puts it back in place.
+
+    """
+    engine = current.engine
+
+    def restore() -> None:
+        current.engine = engine
+
+    return restore
+
+
 # The engine running in each engine context (several games can run in one process: the Arcade)
 CURRENT_ENGINE_SLOT: ContextSlot[_CurrentEngine] = ContextSlot(
-    name='glitchygames.engine.game_engine.current_engine', factory=_CurrentEngine
+    name='glitchygames.engine.game_engine.current_engine',
+    factory=_CurrentEngine,
+    capture=_capture_current_engine,
 )
 
 
@@ -941,8 +964,11 @@ def current_engine() -> GameEngine:
 def _stop_being_the_current_engine(*, engine: GameEngine) -> None:
     """Clear the current context's engine when it is ``engine`` (``current_engine()``).
 
+    Only at shutdown: a build that fails puts back the engine that was current before it
+    (``_clear_a_half_made_engine``).
+
     Args:
-        engine: The engine that shut down, or failed to finish ``__init__``.
+        engine: The engine that shut down.
 
     """
     current = current_context().value(slot=CURRENT_ENGINE_SLOT)
@@ -970,14 +996,19 @@ def _running_engine_attribute[T](*, read: Callable[[GameEngine], T]) -> T | None
 def _clear_a_half_made_engine[EngineT: GameEngine, **InitParameters](
     initialize: Callable[Concatenate[EngineT, InitParameters], None],
 ) -> Callable[Concatenate[EngineT, InitParameters], None]:
-    """Wrap ``GameEngine.__init__``: if it raises, the half-made engine stops being current.
+    """Wrap ``GameEngine.__init__``: a failed build leaves the context as it found it.
 
-    ``__init__`` makes the engine current part way through (once its own state is set); a
-    failure after that (SystemExit from a game flag tool included) must not leave it current, or
-    leave its feature flags as the context's (rule 5 of glitchygames/feature_flags.py): the
-    context's whole flag answers (what was asked, and what an earlier replay served) are put back.
-    A decorator, not a ``try`` in ``__init__``: basedpyright then still sees the instance
-    variables the methods ``__init__`` calls set.
+    Every slot the context holds is captured before the build writes anything
+    (``EngineContext.capture_slots``, rule 7 of glitchygames/engine_context.py). If ``__init__``
+    raises (SystemExit from a game flag tool included), every slot is put back
+    (``restore_slots``): the earlier engine is current again (or none), and its feature flags
+    (rule 5 of glitchygames/feature_flags.py), seed and streams, font pins, doors, scene
+    manager, internal-post owners and audio engine are the context's again; a slot first made
+    during the build is emptied. The failed engine is never ``_stop_being_the_current_engine``'d:
+    the restore already put back the engine that was current. Only once ``__init__`` returns are
+    the earlier run's instant-replay journal and audio engine, which the build detached, closed:
+    a failed build puts them back still open. A decorator, not a ``try`` in ``__init__``:
+    basedpyright then still sees the instance variables the methods ``__init__`` calls set.
 
     Args:
         initialize: ``GameEngine.__init__``.
@@ -988,21 +1019,19 @@ def _clear_a_half_made_engine[EngineT: GameEngine, **InitParameters](
     """
 
     @functools.wraps(initialize)
-    def initialize_or_clear(
+    def initialize_or_restore(
         engine: EngineT, *args: InitParameters.args, **kwargs: InitParameters.kwargs
     ) -> None:
         context = current_context()
-        # The whole of the context's flag answers, one immutable value: what was asked and what
-        # an earlier replay served alike (rule 5 of glitchygames/feature_flags.py)
-        flag_answers_before = context.value(slot=FLAG_OPTIONS_SLOT).answers
+        captured = context.capture_slots()
         try:
             initialize(engine, *args, **kwargs)
         except BaseException:
-            _stop_being_the_current_engine(engine=engine)
-            context.value(slot=FLAG_OPTIONS_SLOT).answers = flag_answers_before
+            context.restore_slots(captured=captured)
             raise
+        engine.close_the_earlier_runs_detached_resources()
 
-    return initialize_or_clear
+    return initialize_or_restore
 
 
 class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[too-many-public-methods]
@@ -1954,13 +1983,16 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             self.replay_sources.controls.debug_overlay = self.scene_manager.debug_overlay
         # The singleton outlives an earlier engine in this process: this run starts fresh (its
         # frames numbered from 0, as reset_sources() above restarted the frame clock, and no
-        # supervision, quit request, shake or playback state left from an earlier run)
-        self.scene_manager.begin_run()
+        # supervision, quit request, shake or playback state left from an earlier run). The
+        # earlier run's journal is detached, closed once the build cannot fail, by
+        # _clear_a_half_made_engine
+        self._earlier_runs_journal: InstantReplayJournal | None = self.scene_manager.begin_run()
         # An earlier run's audio engine in this process (a test run, a recording and then its
-        # replay) plays on that run's partition: this run makes its own on first use
-        from glitchygames.audio.engine import discard_audio_engine
+        # replay) plays on that run's partition: this run makes its own on first use. Detached
+        # now, closed once the build cannot fail (a failed build puts it back open)
+        from glitchygames.audio.engine import detach_audio_engine
 
-        discard_audio_engine(wait_seconds=0.0)
+        self._earlier_runs_audio_engine: AudioEngine | None = detach_audio_engine()
         # A watched replay pauses at each recorded breakpoint, such as a saved bookmark (rule 16
         # of glitchygames/replay/driver.py); nobody could unpause a headless one
         if self.replay_sources is not None and not self.replay_sources.options.headless:
@@ -2043,6 +2075,20 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         self._device_events_followed_before_the_game = False
         # The live devices while a playback scope plays on its own (enter_playback_devices)
         self._live_devices_behind_scope: LiveDevicesBehindScope | None = None
+
+    def close_the_earlier_runs_detached_resources(self: Self) -> None:
+        """Close the earlier run's journal and audio engine this build detached.
+
+        The engine's own (public only because ``_clear_a_half_made_engine``, outside the class,
+        calls it): called once ``__init__`` has returned, so nothing after it can fail and put
+        them back. Each is closed once; a second call closes nothing.
+        """
+        journal, self._earlier_runs_journal = self._earlier_runs_journal, None
+        if journal is not None:
+            journal.close()
+        audio_engine, self._earlier_runs_audio_engine = self._earlier_runs_audio_engine, None
+        if audio_engine is not None:
+            audio_engine.close(wait_seconds=0.0)
 
     def initialize_display(self: Self) -> None:
         """Initialize the display."""

@@ -108,7 +108,12 @@ from pydantic import BaseModel, ConfigDict
 
 from glitchygames.audio.route import AUDIO_ROUTE_SLOT
 from glitchygames.checks import required
-from glitchygames.engine_context import ContextSlot, current_context
+from glitchygames.engine_context import (
+    ContextSlot,
+    SlotRestore,
+    capture_dict_items,
+    current_context,
+)
 from glitchygames.render_target import is_inner_context
 
 if TYPE_CHECKING:
@@ -771,10 +776,47 @@ class _InnerChannelsHolder:
     context_name: str = ''
 
 
+def _capture_inner_channels(holder: _InnerChannelsHolder) -> SlotRestore:
+    """Capture the context's inner-game channels (rule 7 of glitchygames/engine_context.py).
+
+    Args:
+        holder: The context's channels.
+
+    Returns:
+        Puts them back in place.
+
+    """
+    partition = holder.partition
+    live_pool_index = holder.live_pool_index
+    heard_set_index = holder.heard_set_index
+    generation = holder.generation
+    sounds_at_call_start = holder.sounds_at_call_start
+    restore_sounds_at_call_start = (
+        None if sounds_at_call_start is None else capture_dict_items(sounds_at_call_start)
+    )
+    context_name = holder.context_name
+    restore_plain_plays = capture_dict_items(holder.plain_plays)
+
+    def restore() -> None:
+        holder.partition = partition
+        holder.live_pool_index = live_pool_index
+        holder.heard_set_index = heard_set_index
+        holder.generation = generation
+        holder.sounds_at_call_start = sounds_at_call_start
+        if restore_sounds_at_call_start is not None:
+            restore_sounds_at_call_start()
+        holder.context_name = context_name
+        restore_plain_plays()
+
+    return restore
+
+
 # Each engine context's inner-game channels (glitchygames.engine_context; Arcade sub-plan 4,
 # decision 4): only an inner context takes any (GameEngine.reserved_channel_partition)
 INNER_CHANNELS_SLOT: ContextSlot[_InnerChannelsHolder] = ContextSlot(
-    name='glitchygames.audio.voices.inner_channels', factory=_InnerChannelsHolder
+    name='glitchygames.audio.voices.inner_channels',
+    factory=_InnerChannelsHolder,
+    capture=_capture_inner_channels,
 )
 
 

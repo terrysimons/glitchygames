@@ -1110,6 +1110,31 @@ class TestOnionMarksFollowTheirFrames:
         assert editor.marked_frames() == {7}
 
 
+def test_the_managers_capture_puts_its_marks_and_settings_back():
+    """Rule 7 of glitchygames/engine_context.py: a failed engine build puts the slot back.
+
+    The engine's own invariant (tests/engine/test_failed_engine_build.py) never imports a member,
+    so the member's slot proves its capture here: every mark, hand mark and setting changed after
+    the capture is as it was after the restore, in the same dicts and sets.
+    """
+    manager = OnionSkinningManager()
+    manager.toggle_frame_onion_skinning('walk', 2)
+    walk_marks = manager.onion_skinning_enabled['walk']
+    restore = manager.capture_state()
+
+    manager.toggle_frame_onion_skinning('walk', 2)
+    manager.toggle_frame_onion_skinning('walk', 5)
+    manager.toggle_frame_onion_skinning('run', 1)
+    manager.toggle_global_onion_skinning()
+    manager.set_transparency(0.25)
+    restore()
+
+    assert manager.onion_skinning_enabled == {'walk': {2: True}}
+    assert manager.onion_skinning_enabled['walk'] is walk_marks
+    assert manager.global_onion_skinning_enabled is False
+    assert manager.onion_transparency == 0.5
+
+
 # Every Bitmappy slot, with the check that proves its values never leak between contexts: the
 # member's own isolation checks, which tests/test_engine_context_source_guards.py finds in this
 # file by name (the engine's tests never import a member)

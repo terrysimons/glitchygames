@@ -16,7 +16,7 @@ from enum import Enum
 from typing import TYPE_CHECKING, Any, ClassVar, Self, cast
 
 from glitchygames import clock
-from glitchygames.engine_context import ContextSlot, current_context
+from glitchygames.engine_context import ContextSlot, capture_dict_items, current_context
 
 if TYPE_CHECKING:
     from collections.abc import Collection
@@ -940,5 +940,9 @@ class AdaptiveClamping:
 # Each engine context's performance managers, by the class constructed
 # (glitchygames.engine_context): each game counts its own frames and has its own report
 PERFORMANCE_MANAGERS_SLOT: ContextSlot[dict[type[AdaptiveClamping], AdaptiveClamping]] = (
-    ContextSlot(name='glitchygames.performance.adaptive_clamping.managers', factory=dict)
+    ContextSlot(
+        name='glitchygames.performance.adaptive_clamping.managers',
+        factory=dict,
+        capture=capture_dict_items,
+    )
 )

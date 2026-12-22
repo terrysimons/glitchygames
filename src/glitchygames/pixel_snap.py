@@ -7,7 +7,7 @@ import math
 from enum import Enum
 from typing import assert_never
 
-from glitchygames.engine_context import ContextSlot, current_context
+from glitchygames.engine_context import ContextSlot, SlotRestore, current_context
 
 # Fractional pixel at which NEAREST_HALF_UP snapping rounds up
 HALF_PIXEL = 0.5
@@ -68,9 +68,29 @@ class _SnapSettings:
     default_mode: PixelSnapMode = PixelSnapMode.NEAREST_HALF_UP
 
 
+def _capture_snap_settings(settings: _SnapSettings) -> SlotRestore:
+    """Capture the context's default snap mode (rule 7 of glitchygames/engine_context.py).
+
+    Args:
+        settings: The context's value.
+
+    Returns:
+        Puts it back in place.
+
+    """
+    default_mode = settings.default_mode
+
+    def restore() -> None:
+        settings.default_mode = default_mode
+
+    return restore
+
+
 # Each engine context's default snap mode (glitchygames.engine_context)
 SNAP_SETTINGS_SLOT: ContextSlot[_SnapSettings] = ContextSlot(
-    name='glitchygames.pixel_snap.default_mode', factory=_SnapSettings
+    name='glitchygames.pixel_snap.default_mode',
+    factory=_SnapSettings,
+    capture=_capture_snap_settings,
 )
 
 

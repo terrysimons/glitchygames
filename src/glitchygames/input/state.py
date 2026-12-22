@@ -39,7 +39,7 @@ from typing import TYPE_CHECKING, Any, cast, override
 import pygame
 from pygame.key import ScancodeWrapper
 
-from glitchygames.engine_context import ContextSlot, current_context
+from glitchygames.engine_context import ContextSlot, SlotRestore, current_context
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Sequence
@@ -334,9 +334,31 @@ class _CurrentInput:
     snapshot: InputSnapshot = IDLE_INPUT
 
 
+def _capture_current_input(current: _CurrentInput) -> SlotRestore:
+    """Capture the context's polled input (an immutable snapshot).
+
+    Rule 7 of glitchygames/engine_context.py.
+
+    Args:
+        current: The context's value.
+
+    Returns:
+        Puts it back in place.
+
+    """
+    snapshot = current.snapshot
+
+    def restore() -> None:
+        current.snapshot = snapshot
+
+    return restore
+
+
 # Each engine context's polled input (glitchygames.engine_context)
 CURRENT_INPUT_SLOT: ContextSlot[_CurrentInput] = ContextSlot(
-    name='glitchygames.input.state.current_input', factory=_CurrentInput
+    name='glitchygames.input.state.current_input',
+    factory=_CurrentInput,
+    capture=_capture_current_input,
 )
 
 

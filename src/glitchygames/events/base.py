@@ -29,7 +29,12 @@ from typing import (
 
 import pygame
 
-from glitchygames.engine_context import ContextSlot, current_context
+from glitchygames.engine_context import (
+    ContextSlot,
+    capture_dict_items,
+    capture_set_items,
+    current_context,
+)
 from glitchygames.render_target import is_inner_context
 
 if TYPE_CHECKING:
@@ -339,7 +344,9 @@ class GameOptionsProvider(Protocol):
 # The event types --debug-events has logged as unhandled, per engine context
 # (glitchygames.engine_context; audit C17): a second game in the process logs its own, once each
 UNHANDLED_EVENT_TYPES_SLOT: ContextSlot[set[int]] = ContextSlot(
-    name='glitchygames.events.base.unhandled_event_types', factory=set
+    name='glitchygames.events.base.unhandled_event_types',
+    factory=set,
+    capture=capture_set_items,
 )
 
 
@@ -452,7 +459,9 @@ def _initialize_once[**Parameters](
 # Each engine context's shared ResourceManager instances, by class (glitchygames.engine_context;
 # audit C12): a game in another context never gets this context's managers
 SHARED_INSTANCES_SLOT: ContextSlot[dict[type, Any]] = ContextSlot(
-    name='glitchygames.events.base.shared_instances', factory=dict
+    name='glitchygames.events.base.shared_instances',
+    factory=dict,
+    capture=capture_dict_items,
 )
 
 
