@@ -14,7 +14,17 @@
   `importlib._bootstrap_external`: the import system's own caching, judged by the code making the
   call, never by the path's shape, so a `.pyc` written by the code under test is still noted. The
   stack is read only after the event is known to be a write, because reading it raises an audit
-  event of its own (`sys._getframe`).
+  event of its own (`sys._getframe`). The import system's bytecode writes go through
+  `_cache_bytecode` (`SourceLoader.get_code`); `py_compile` and `compileall` write through
+  `_write_atomic` directly, are not imports, and stay noted, correctly. Pytest's assertion
+  rewriter caches the modules it rewrites its own way (`_write_pyc`: `open` plus `os.replace`;
+  `try_makedirs`: `os.makedirs`), never through `_cache_bytecode`; it is skipped the same way, by
+  those two functions on the stack (`BYTECODE_CACHE_WRITERS`). A renamed pytest function stops
+  being skipped, so its writes are noted again: a loud failure, not a silent one.
+- **Follow-up (2026-12-22, review of the fix)**: the import test's control looked for the `.pyc`
+  in `tmp_path/__pycache__`, a false failure when `PYTHONPYCACHEPREFIX` or `sys.pycache_prefix` is
+  set; it now finds the file as Python names it (`importlib.util.cache_from_source`). It passes
+  with the prefix set (an empty folder) and without.
 - **Root Cause**: the watch assumed every write during the `with` came from the code under test;
   importing is a writer too, whenever a module's bytecode is not cached yet.
 - **Test gap**: nothing imported a module for the first time inside the watch, so the import

@@ -17,6 +17,12 @@ this, in the mirror's clone and its copies. The rules:
    height]``, a surface by its size, a colour as its channels, and a sprite's animation frame
    (``SpriteFrame``) by its size and duration, never its pixels: those are the artwork, not game
    state (a Papyrus frame read as 352 KB with them; plans/lucid-circuit-4b-mirror.md, step 1).
+   Key states (pygame-ce's ``ScancodeWrapper``, from ``pygame.key.get_pressed()`` or
+   ``InputSnapshot.pressed_keys``) refuse iteration, so they are read through the engine's own
+   reader (``input.state.held_scancodes``) as the sorted list of held scancodes, empty when none.
+   Scancodes, not key names: they name the physical key whatever the keyboard layout, so a reading
+   means the same on every machine, and listing only the held ones keeps it small (the table of
+   several hundred flags would be mostly False).
    Lists, sets and dictionaries keep their first ``MAXIMUM_ITEMS`` and say how many more there
    were.
 4. Nested objects are read to a depth, and below it are named, never expanded: a sprite by its
@@ -51,7 +57,9 @@ from typing import TYPE_CHECKING, Any, cast
 
 import pygame
 from pydantic import BaseModel, ConfigDict
+from pygame.key import ScancodeWrapper
 
+from glitchygames.input.state import held_scancodes
 from glitchygames.removed_names import RemovedName
 from glitchygames.sprites.frame import SpriteFrame
 
@@ -303,9 +311,31 @@ def with_paths_for_the_ai(*, value: object) -> object:
                 value=item
             )
         return mapped
+    if isinstance(value, ScancodeWrapper):
+        return held_keys_for_the_ai(key_states=value)
     if isinstance(value, (list, tuple)):
         return [with_paths_for_the_ai(value=item) for item in cast('Iterable[object]', value)]
     return value
+
+
+def held_keys_for_the_ai(*, key_states: ScancodeWrapper) -> list[JsonValue]:
+    """Send key states as the held scancodes, in order (empty when no key is held).
+
+    Capped like every list: the first ``MAXIMUM_ITEMS``, then how many more (a replayed or test
+    snapshot can hold every key).
+
+    Args:
+        key_states: pygame-ce's key states, which refuse iteration.
+
+    Returns:
+        The held scancodes, sorted, and a ``... N more`` tail past the cap.
+
+    """
+    held = sorted(held_scancodes(pressed=key_states))
+    shown: list[JsonValue] = list(held[:MAXIMUM_ITEMS])
+    if len(held) > MAXIMUM_ITEMS:
+        shown.append(f'... {len(held) - MAXIMUM_ITEMS} more')
+    return shown
 
 
 def key_text(*, key: object) -> str:
@@ -367,6 +397,8 @@ SCALAR_CONVERSIONS: tuple[tuple[type | tuple[type, ...], Callable[[Any], JsonVal
     (pygame.Color, list),
     (pygame.Surface, lambda value: {'surface': list(value.get_size())}),
     (SpriteFrame, _sprite_frame_value),
+    # A tuple that refuses iteration: before any container walk, so it is never iterated
+    (ScancodeWrapper, lambda value: held_keys_for_the_ai(key_states=value)),
 )
 
 
