@@ -45,4 +45,9 @@
 - **Not covered**: the custom events `discard_custom_events_queued_before_the_run` drops from
   SDL's queue during a build stay dropped after a failed one (process state outside the
   context; `plans/future-work.md`, "Engine context"). A playback scope's silence after a failed
-  build is left as it was; the build's mixer start was not probed against it.
+  build is left as it was; the build's mixer start was not probed against it. The re-apply
+  (`EventTypeBlock.reassert`) blocks only the block's own event types: types game code blocked
+  or allowed outside that set are not restored if a failed build reset SDL's flags (only
+  `pygame.quit()` followed by `init()` resets them, which was not isolated here). No workspace
+  member (`src/games`, `src/demos`, `src/apps`) implements `EngineSources`, so none lacks the
+  two hooks.

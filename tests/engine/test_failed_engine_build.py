@@ -33,6 +33,7 @@ from glitchygames.engine_context import (
 )
 from glitchygames.fonts.resolver import pinned_font
 from glitchygames.game_frames import GAME_FRAME_CLOCK_SLOT
+from glitchygames.host import HostSources
 from glitchygames.input.state import IDLE_INPUT
 from glitchygames.instant_replay import InstantReplayJournal
 from glitchygames.performance.adaptive_clamping import (
@@ -45,7 +46,7 @@ from glitchygames.randomness import (
     numpy_stream,
     random_stream,
 )
-from glitchygames.recording import INTERNAL_POSTS_SLOT
+from glitchygames.recording import INTERNAL_POSTS_SLOT, GameplayRecorder
 from glitchygames.replay.tools.golden_traces import GoldenTraceEngine, command_line
 from glitchygames.scenes import Scene, SceneManager
 from glitchygames.sources import SOURCES_REGISTRY_SLOT
@@ -1228,3 +1229,68 @@ def test_a_door_that_raises_when_told_it_is_back_is_logged_and_the_rest_are_told
 
     scoped_failure.assert_called_once_with()
     installed_return.assert_called_once_with()
+
+
+@pytest.mark.usefixtures('engine_run_environment')
+def test_an_inner_build_that_fails_tells_only_the_doors_it_detached_they_are_back(mocker):
+    """A failed inner build re-applies its own detached doors, not the outer build's earlier ones.
+
+    The outer build detached the earlier run's doors; its inner build (a game flag tool's
+    engine) then detached the outer's new doors and failed. Only those are told they are back:
+    the earlier run's are still detached by the outer build, which stands.
+    """
+    build_an_earlier_engine_with_audio_and_a_journal(mocker=mocker)
+    registry = current_context().value(slot=SOURCES_REGISTRY_SLOT)
+    earlier_installed = registry.installed
+    earlier_scoped = registry.scoped[-1]
+    earlier_installed_return = mocker.spy(earlier_installed, 'on_returned_after_a_failed_build')
+    earlier_scoped_return = mocker.spy(earlier_scoped, 'on_returned_after_a_failed_build')
+    host_return = mocker.spy(HostSources, 'on_returned_after_a_failed_build')
+    steps_run: list[object] = []
+
+    def build_an_inner_engine_that_fails(engine: object) -> None:
+        steps_run.append(engine)
+        if len(steps_run) > 1:
+            raise PlantedBuildFailureError
+        with command_line([*ENGINE_ARGUMENTS]), pytest.raises(PlantedBuildFailureError):
+            GoldenTraceEngine(game=QuickGame)
+
+    mocker.patch.object(
+        GoldenTraceEngine, '_partition_a_host_now', build_an_inner_engine_that_fails
+    )
+    with command_line([*ENGINE_ARGUMENTS]):
+        engine = GoldenTraceEngine(game=QuickGame)
+
+    assert current_engine() is engine
+    earlier_installed_return.assert_not_called()
+    earlier_scoped_return.assert_not_called()
+    # The inner build detached the outer build's own host doors, and only those come back
+    assert host_return.call_count == 1
+    assert host_return.call_args.args[0] is not earlier_installed
+
+
+@pytest.mark.draws_frames
+@pytest.mark.usefixtures('engine_run_environment')
+def test_an_earlier_replays_late_release_leaves_an_open_recorders_claim_in_place(mocker, tmp_path):
+    """The release by a non-owner at engine level: a recorder's claim and the new run's stay.
+
+    The earlier replay's claim is its own to give up; an open recorder (another owner) holds
+    its claim through the build, and the new run's claim is untouched.
+    """
+    replay = record_a_run(tmp_path=tmp_path)
+    with command_line([*ENGINE_ARGUMENTS, '--replay-trace', str(replay)]):
+        earlier_engine = GoldenTraceEngine(game=QuickGame)
+    recorder = GameplayRecorder(path=tmp_path / 'open.jsonl.gz', header={})
+    posts = current_context().value(slot=INTERNAL_POSTS_SLOT)
+    assert any(owner is recorder for owner in posts.owners)
+    assert any(owner is earlier_engine.replay_sources for owner in posts.owners)
+
+    with command_line([*ENGINE_ARGUMENTS]):
+        new_engine = GoldenTraceEngine(game=QuickGame)
+
+    assert [type(owner) for owner in posts.owners if owner is not recorder] == [GoldenTraceEngine]
+    assert any(owner is new_engine for owner in posts.owners)
+    assert any(owner is recorder for owner in posts.owners)
+    assert not any(owner is earlier_engine.replay_sources for owner in posts.owners)
+    recorder.close()
+    assert list(posts.owners) == [new_engine]

@@ -1142,6 +1142,16 @@ class TestInternalPostTracking:
         assert tracking_with_one_owner is True
         assert posts_are_tracked() is False
 
+    def test_a_release_by_a_non_owner_is_logged_at_debug_naming_the_owner(
+        self, event_queue, caplog
+    ):
+        with caplog.at_level(logging.DEBUG, logger='game.recording'):
+            stop_tracking_internal_posts(owner=SECOND_TRACKING_OWNER)
+
+        (record,) = [record for record in caplog.records if 'releas' in record.getMessage()]
+        assert record.levelno == logging.DEBUG
+        assert repr(SECOND_TRACKING_OWNER) in record.getMessage()
+
     def test_an_owner_claiming_twice_holds_one_claim(self, event_queue):
         start_tracking_internal_posts(owner=TRACKING_OWNER)
         start_tracking_internal_posts(owner=TRACKING_OWNER)

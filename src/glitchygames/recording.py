@@ -624,6 +624,8 @@ def stop_tracking_internal_posts(*, owner: object) -> None:
     internal_posts = _internal_posts()
     held_claims = [held for held in internal_posts.owners if held is not owner]
     if len(held_claims) == len(internal_posts.owners):
+        # Routine (a late release, a recorder closed twice): debug, so an unbalanced one is findable
+        LOG.debug('Post tracking: %r released a claim it does not hold', owner)
         return
     internal_posts.owners[:] = held_claims
     if not internal_posts.owners:
