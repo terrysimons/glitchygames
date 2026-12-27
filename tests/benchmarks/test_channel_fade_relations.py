@@ -20,6 +20,10 @@ after the recording is made also keeps it in ``test-results/channel-fade-failed/
 Measured 2026-11-02 (pygame-ce 2.5.8, SDL 2.32.10, SDL_mixer 2.8.2): ``play`` at once replaces
 the fading sound at the next chunk (worst step 10.3 times the tone's own), so the voice table
 keeps its one-frame delayed play; with the wait, the stealer starts after the fade's first chunk.
+Re-measured 2026-12-27 (same versions, pinned in uv.lock; tests/audio/measure_steal_cases.py): a
+bare ``play`` after ``fadeout(10)``, with no stop, replaced the fading sound at the next chunk in
+all 30 trials of 5 recordings (the worst step 10.5 times the tone's own), so the finding holds
+(``test_a_bare_play_after_fadeout_replaces_the_fading_sound``).
 """
 
 from __future__ import annotations
@@ -46,6 +50,7 @@ from tests.audio.channel_fade_analysis import (
     write_trial_report,
 )
 from tests.audio.channel_fade_probe import (
+    STEAL_BARE_PLAY,
     STEAL_DELAYED,
     STEAL_IMMEDIATE,
     STEALER_TONE_HZ,
@@ -115,6 +120,39 @@ def test_fadeout_then_play_at_once_cuts_the_stolen_voice(
             assert stolen[first_changed] <= ABSENT_LEVEL
             assert stealer[first_changed] > ABSENT_LEVEL
         assert worst_step_ratio(samples, case=STEAL_IMMEDIATE) > DISCONTINUITY_THRESHOLD
+
+
+def test_a_bare_play_after_fadeout_replaces_the_fading_sound(
+    benchmark, request, tmp_path_factory, capsys
+):
+    """Impl spec 7.1's open question, without the stop: a bare ``play`` after ``fadeout(10)``.
+
+    ``STEAL_IMMEDIATE`` starts the stealer with ``start_at_gains``, whose stop cuts the voice by
+    itself, so it no longer measures the call the 2026-11-02 finding was about. This case makes
+    exactly ``Channel.fadeout(10)`` then ``Channel.play`` (no stop, no mute, no gains): in every
+    trial the chunk where the stolen tone leaves full level already holds the stealer, the stolen
+    tone's fade tail sounds in no later chunk of the trial, and the switch steps far above the
+    metric. A play on a fading channel therefore still replaces the fade, and the voice table's
+    one-frame delayed play (src/glitchygames/audio/voices.py) is still what lets the fade sound.
+    """
+    directory = benchmark_recording_directory(request=request, tmp_path_factory=tmp_path_factory)
+    recording = recording_path(STEAL_BARE_PLAY, directory=directory)
+
+    with recording_kept_on_failure(recording, case=STEAL_BARE_PLAY):
+        samples = recorded(STEAL_BARE_PLAY, directory=directory, benchmark=benchmark)
+        report_every_trial(samples, case=STEAL_BARE_PLAY, request=request, capsys=capsys)
+        stolen = chunk_levels(samples, frequency=STOLEN_TONE_HZ)
+        stealer = chunk_levels(samples, frequency=STEALER_TONE_HZ)
+        recorded_trials = trial_chunks(samples, case=STEAL_BARE_PLAY)
+
+        assert trial_report_path(case=STEAL_BARE_PLAY).is_file()
+        assert len(recorded_trials) == TRIAL_COUNT
+        for chunks in recorded_trials:
+            first_changed = action_chunk(stolen, chunks)
+            assert stolen[first_changed] <= ABSENT_LEVEL
+            assert stealer[first_changed] > ABSENT_LEVEL
+            assert not np.any(stolen[first_changed + 1 : chunks.stop] > ABSENT_LEVEL)
+        assert worst_step_ratio(samples, case=STEAL_BARE_PLAY) > DISCONTINUITY_THRESHOLD
 
 
 def test_a_delayed_steal_starts_the_stealer_after_the_fades_first_chunk(

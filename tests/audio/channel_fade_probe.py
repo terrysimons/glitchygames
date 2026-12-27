@@ -13,6 +13,11 @@ plans/2026-11-02-sound-engine-m1-implementation.md):
 - ``steal-immediate``: ``Channel.fadeout(10)`` (a steal) and ``Channel.play`` of the stealer on
   the same channel at once.
 - ``steal-delayed``: the same with one frame between them (the voice table's delayed play).
+- ``steal-bare-play``: ``Channel.fadeout(10)`` then a bare ``Channel.play`` of the stealer at
+  once: no stop, no mute and no ``start_at_gains`` (the call impl spec 7.1 measured on 2026-11-02;
+  since #422 ``steal-immediate`` starts the stealer with ``start_at_gains``, whose stop cuts the
+  voice by itself). The stealer plays at the mixer's full volume, 1.414 of a centered tone, so
+  this case is not in the loudness check of tests/audio/test_channel_fades.py.
 - ``bus-fade``: the channel's gains stepped once per frame from 1 to 0 over 50 ms, as a volume
   or bus fade reaches the channel through ``Channel.set_volume`` (``VoiceTable.advance``).
 - ``crt-skip``: ``Channel.fadeout(20)`` on a 1 kHz tone (the CRT skip on the bars tone).
@@ -47,9 +52,10 @@ from glitchygames.timing import DEFAULT_TARGET_FPS
 
 STEAL_IMMEDIATE = 'steal-immediate'
 STEAL_DELAYED = 'steal-delayed'
+STEAL_BARE_PLAY = 'steal-bare-play'
 BUS_FADE = 'bus-fade'
 CRT_SKIP = 'crt-skip'
-CASES = (STEAL_IMMEDIATE, STEAL_DELAYED, BUS_FADE, CRT_SKIP)
+CASES = (STEAL_IMMEDIATE, STEAL_DELAYED, STEAL_BARE_PLAY, BUS_FADE, CRT_SKIP)
 # Not a channel fade of the voice table's but a check of its start (``record_stalled_start``)
 STALLED_START = 'stalled-start'
 
@@ -113,7 +119,7 @@ def tones_for(case: str) -> tuple[float, ...]:
     Returns:
         The frequencies in Hz.
     """
-    if case in {STEAL_IMMEDIATE, STEAL_DELAYED}:
+    if case in {STEAL_IMMEDIATE, STEAL_DELAYED, STEAL_BARE_PLAY}:
         return (STOLEN_TONE_HZ, STEALER_TONE_HZ)
     if case == CRT_SKIP:
         return (BARS_TONE_HZ,)
@@ -136,6 +142,11 @@ def act(case: str, *, channel: pygame.mixer.Channel, stealer: pygame.mixer.Sound
     if case == STEAL_IMMEDIATE:
         channel.fadeout(STEAL_FADE_MILLISECONDS)
         start(channel, required(stealer, what='the stealing tone (the steal cases have two)'))
+    elif case == STEAL_BARE_PLAY:
+        channel.fadeout(STEAL_FADE_MILLISECONDS)
+        channel.play(
+            required(stealer, what='the stealing tone (the steal cases have two)'), loops=-1
+        )
     elif case == STEAL_DELAYED:
         channel.fadeout(STEAL_FADE_MILLISECONDS)
         clock.raw_sleep(FRAME_SECONDS)
