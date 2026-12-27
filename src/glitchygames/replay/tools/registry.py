@@ -1212,8 +1212,8 @@ PUBLISHED_OPTION = ToolOption(
     kind='flag',
     help=(
         'with --performance-pages: build what a deploy publishes, leaving out rows measured on '
-        'uncommitted changes and row files whose code has not landed (default: a local build, '
-        'which shows them, labelled)'
+        'uncommitted changes and rows whose commit is not on the landed ref (default: a local '
+        'build, which shows them, labelled)'
     ),
     default=False,
 )

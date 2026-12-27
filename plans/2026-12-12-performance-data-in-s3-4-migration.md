@@ -7,9 +7,13 @@ uncommitted in named checkouts, only on gh-pages) and `.benchmarks/` into the bu
 placements manifest from today's placement logic, and refuses to finish until every object is
 verified.
 
+Decided 2026-12-13: the migration uses main's landing functions before the cutover; no copy.
+
 **Architecture:** `scripts/migrate_performance_rows.py` gathers rows from four sources into one
-de-duplicated set (by `LedgerRow.key`), computes each historical row's main commit with today's
-engine (`code_tree.landed_row_files` + `recording_metrics.landed_rows` for row files; the published
+de-duplicated set (by `LedgerRow.key`), computes each historical row's main commit with the
+engine's `code_tree.landed_row_files` + `recording_metrics.landed_rows` on main for row files
+(they go with sub-plan 2b at the cutover, so the migration runs and is verified before it; a
+rerun after it uses the pre-cutover commit; the published
 ledger's own commit for rows only on gh-pages), uploads through `performance_store`, writes
 `history/v1/placements.jsonl` once, then verifies counts per prefix and each object's SHA-256.
 The owner runs it; Claude runs it only against the fake.

@@ -70,6 +70,7 @@ try:
     import resource
 except ImportError:  # Windows has no resource module
     resource = None
+from glitchygames.code_tree import LandedHistoryError
 from glitchygames.process import run_command
 from glitchygames.replay.tools.performance_pages import UnreadableLedgerError
 
@@ -269,7 +270,8 @@ def generate_performance_graphs() -> None:
 
     Raises:
         PluginError: A file could not be read or written (a pending ledger that can't be read
-            too: ``UnreadableLedgerError``); the build stops.
+            too: ``UnreadableLedgerError``; a shallow clone or a missing landed ref:
+            ``LandedHistoryError``); the build stops.
 
     """
     performance_script = load_performance_script()
@@ -282,7 +284,7 @@ def generate_performance_graphs() -> None:
             pending_path=performance_script.PENDING_LEDGER_PATH,
             include_uncommitted_changes=BUILD_STATE.command in LOCAL_BUILD_COMMANDS,
         )
-    except (OSError, UnreadableLedgerError) as error:
+    except (OSError, UnreadableLedgerError, LandedHistoryError) as error:
         message = f'Could not generate the performance graphs: {error}'
         raise PluginError(message) from error
 

@@ -91,7 +91,8 @@ don't want to use lfs - we'll push them to s3 or something."
 - The docs build (`scripts/mkdocs_hooks.py` → `scripts/generate_performance_graphs.py` → the
   engine's `performance-pages`) merges the repository's row files (counted once the commit adding
   the file is on main: `code_tree.landed_row_files`, `recording_metrics.landed_rows`,
-  `performance_pages.merged_ledger`), the merged ledger published on gh-pages, and the local
+  `performance_pages.merged_ledger`; sub-plan 2b replaces the first two with `place_rows` and
+  `landed_commits` at the cutover), the merged ledger published on gh-pages, and the local
   pending ledger, on every build, pull requests included.
 - `.benchmarks/`: 24 old pytest-benchmark files; saving was removed 2026-11-24 (#291).
 - CircleCI: OIDC to AWS through `glitchy-games-site-deploy` (main jobs only). Self-hosted Pi
@@ -200,8 +201,9 @@ archive/benchmarks-2026/<the old .benchmarks/ path>       (one-time archive)
   line per row: its object key and its main commit). Rows the manifest names are placed by it;
   every other row by its recorded commit. The manifest is written once and never changed.
 - The engine's `performance-pages` is given (row, main commit) pairs by this project's script,
-  from either source; its git-history path (`landed_row_files`) is retired once the migration has
-  run. An engine change, but a small one.
+  from either source; its git-history path (`landed_row_files`) is removed at the cutover, in
+  sub-plan 2b,
+  after the migration has run on main's copy. An engine change, but a small one.
 
 ### Reading: the docs build pulls
 

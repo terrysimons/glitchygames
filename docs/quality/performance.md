@@ -95,17 +95,16 @@ changes". They stay in the pending file after a deploy, so they remain visible l
    with `--no-upload` (a Pi never holds a credential), the rows come back into this machine's
    outbox, and one upload follows after every Pi.
 2. **The site shows what landed on `main`.** Every docs build reads the repository's row files
-   and keeps each row whose code tree is the code tree of the commit that added its file: on
-   `main`, the squash merge, so each is shown under the commit its code landed in (code that
-   returns to an earlier tree is shown under the commit that brought it back). Rows of a
-   branch's intermediate commits name another tree and are left out. Each commit's tree is
-   taken with the measured paths its own `pyproject.toml` names, so changing them later never
-   drops earlier rows. A local build shows a branch's rows before
+   and shows each row at the commit it recorded when that commit is on `main` (`landed-ref`) and
+   it measured no uncommitted changes (`place_rows`, the same rule as the engine tool for any
+   project). A row of a branch's commit, which a squash merge does not bring into `main`, is left
+   out of a published build. A local build shows a branch's rows before
    it merges, each as its own point labelled `<commit> unlanded` (the commit it was measured on
-   top of); only `main` is ever published (`nox -s docs-deploy` refuses anything else).
-   This needs squash merges: a merge commit brings its branch's commits into `main`'s history,
-   and each that added rows would land its own (intermediate) code tree, so pull requests are
-   squash-merged only.
+   top of); only `main` is ever published (`nox -s docs-deploy` refuses anything else). The
+   build refuses (exit 65) when `origin/main` is missing, naming `git fetch`: with no `main`
+   to place against every row would silently drop, and a stale `origin/main` leaves out the
+   latest merged commits' rows. Rows from before rows named their code tree are placed the same
+   way, by their commit.
    After each merge to `main`, CircleCI deploys the site with them; CI never measures (its
    machines vary).
 3. The history measured before this (rows naming their commit) was moved into the repository

@@ -40,7 +40,7 @@ A new tool option, `--known-rows-directory`, feeds `known_rows`.
    edits): not shown (Task 2).
 3. A shallow clone (CircleCI checkouts are blobless, not shallow, but a local `--depth` clone is):
    the commit list refuses with `LandedHistoryError`, naming `git fetch --unshallow`, as
-   `landed_row_files` does (Task 1).
+   the shallow-clone check did (Task 1).
 4. A known-rows directory that holds the bucket's nested layout (`replay-rows/v1/.../*.json`):
    read recursively, never written to (Task 4).
 5. The same row placed twice (manifest and recorded commit both name it): placed once, the
@@ -59,7 +59,7 @@ A new tool option, `--known-rows-directory`, feeds `known_rows`.
   hash -> committer date (ISO 8601 with offset, `%cI`), every commit reachable from `landed_ref`;
   raises `LandedHistoryError` (a `RuntimeError`) naming `git fetch` when the ref is missing
   (`landed_ref_exists` false) and `git fetch --unshallow` on a shallow clone.
-  Decided 2026-12-13: missing ref refused (LandedHistoryError)
+  Decided 2026-12-13: missing ref refused (LandedHistoryError); the docs hook catches it.
 
 - [ ] **Step 1: Write the failing tests** (the existing helpers in `tests/ledger_repositories.py`
   build repositories): `test_landed_commits_lists_every_commit_on_the_landed_ref_with_its_date`
@@ -84,7 +84,7 @@ A new tool option, `--known-rows-directory`, feeds `known_rows`.
     `extra='forbid'`).
   - `relabelled_row(*, placed: PlacedRow) -> LedgerRow`: the row with its run relabelled as
     committed at the placed commit (today's `_landed_run` rule, which now takes `commit` and
-    `committed_at` instead of a `LandedRowFile`; `landed_rows` calls it the same way).
+    `committed_at` instead of a `LandedRowFile`).
   - `class PlacementCounts(BaseModel)`: `placed: int`, `dropped_off_main: int`,
     `dropped_uncommitted: int` (frozen, `extra='forbid'`).
   - `place_rows(*, rows: Iterable[LedgerRow], main_commits: Mapping[str, str]) ->
@@ -100,7 +100,6 @@ A new tool option, `--known-rows-directory`, feeds `known_rows`.
   - `test_a_relabelled_row_names_the_placed_commit_as_committed_code`: game revision commit and
     date replaced, `uncommitted_changes` false; an engine revision of the same commit relabelled
     too, another engine commit kept (today's `_landed_run` cases, now through `relabelled_row`).
-  - `test_landed_rows_still_place_as_before` (the existing `landed_rows` tests pass unchanged).
 - [ ] **Step 2: Run** `uv run pytest tests/test_recording_metrics.py -q --no-cov`. Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4: Run** the same. Expected: PASS.
@@ -181,9 +180,14 @@ Sub-plan 5's cutover needs it; it merges with that cutover.
 
 **Interfaces:**
 - `merged_ledger` without placed rows reads the `ledger-directory` row files and places them with
-  `place_rows(main_commits=landed_commits(...))` instead of `landed_row_files`/`landed_rows`;
-  `landed_row_files`, `LandedRowFile`, `landed_rows` and `_LANDED_COMMIT_CODE_TREES` are removed
-  (grep every user first, `tests/test_suite_collection.py` included).
+  `place_rows(main_commits=landed_commits(...))`; `landed_row_files`, `LandedRowFile`,
+  `landed_rows`, `_LANDED_COMMIT_CODE_TREES` and `_LOG_COMMIT_MARKER` are removed, with their tests
+  (the owner's yes, 2026-12-13; each test's replacement is in the Task 5 report).
+- With row files, a missing `landed-ref` or a shallow clone is refused: `landed_commits` raises
+  `LandedHistoryError`, which `performance_pages_in` reports as UNUSABLE_INPUT and
+  `scripts/mkdocs_hooks.py` catches as a `PluginError` (not `RuntimeError`: a `run_git` failure
+  still shows a traceback). Decided 2026-12-13: missing ref refused (LandedHistoryError); the
+  docs hook catches it.
 
 - [ ] **Step 1: Write the failing test** `test_the_tool_places_row_files_by_their_recorded_commit`
   (a row file of a main commit shown at it; a branch commit's row file left out of a published

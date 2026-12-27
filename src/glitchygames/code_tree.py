@@ -32,7 +32,7 @@ import os
 import shutil
 import tempfile
 import tomllib
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 from pydantic import BaseModel, ConfigDict
@@ -235,36 +235,12 @@ def commit_code_tree(*, repository: Path, commit: str, paths: CodeTreePaths) -> 
         return _measured_tree(repository=repository, index_file=index_file, paths=paths)
 
 
-# A commit's code tree never changes, so landed_row_files looks each up once per process:
-# (repository, full commit hash, paths) -> tree. A docs build asks for every row-adding commit
-# in the history, and `mkdocs serve` asks again on each rebuild
-_LANDED_COMMIT_CODE_TREES: dict[tuple[Path, str, CodeTreePaths], str] = {}
-# Marks a commit's line in landed_row_files' log (a file name never holds a NUL)
-_LOG_COMMIT_MARKER = '\x00'
 # The project's settings file and its keys for a code tree's paths, as
 # glitchygames/replay/tools/settings.py reads them (not imported from there: it imports this
 # module)
 PYPROJECT_FILE_NAME = 'pyproject.toml'
 MEASURED_PATHS_KEY = 'measured-paths'
 UNMEASURED_PATHS_KEY = 'unmeasured-paths'
-
-
-class LandedRowFile(BaseModel):
-    """The commit a row file landed in (the first that added it), and that commit's code tree.
-
-    Attributes:
-        commit: The full commit hash.
-        committed_at: Its commit date (ISO 8601 with its offset).
-        code_tree: Its code tree, by its own measured paths (``commit_code_tree_paths``): the
-            file's rows landed only if they measured this tree.
-
-    """
-
-    model_config = ConfigDict(frozen=True, extra='forbid')
-
-    commit: str
-    committed_at: str
-    code_tree: str
 
 
 def commit_code_tree_paths(
@@ -345,77 +321,6 @@ def _refuse_shallow_clone(*, repository: Path) -> None:
             f'commits would be left out. Fetch the full history first: git fetch --unshallow'
         )
         raise LandedHistoryError(message)
-
-
-def landed_row_files(
-    *, repository: Path, ledger_directory: str, paths: CodeTreePaths, revision: str = 'HEAD'
-) -> dict[str, LandedRowFile]:
-    """Return each row file that landed: the first commit that added it, and its code tree.
-
-    A row lands with the commit that adds its file (on main: the squash merge); the code it
-    measured landed only if that commit's code tree is the row's (``recording_metrics
-    .landed_rows`` compares them). Each row is dated by its own file's commit, so code that
-    returns to an earlier tree dates its new rows by the commit that brought them, not by the
-    tree's first landing (BUGS.md #220.3). A row of an intermediate commit or of a branch that
-    was behind main names another tree than its file's commit: it does not land.
-
-    Args:
-        repository: The repository's working directory.
-        ledger_directory: Where the row files are, relative to the repository
-            (``[tool.glitchygames]`` ``ledger-directory``).
-        paths: What a code tree holds now: a commit whose pyproject.toml names no measured
-            paths uses them (``commit_code_tree_paths``).
-        revision: Whose history (``HEAD``: the checkout's).
-
-    Returns:
-        Row file name (in the ledger directory) -> where it landed.
-
-    A shallow clone raises ``RuntimeError`` (``_refuse_shallow_clone``): its log stops at the
-    clone's depth, so rows of older commits would silently not land (BUGS.md #220.8). Any other
-    git failure raises ``RuntimeError`` too (``run_git``: the command and its output in the
-    message).
-
-    Each commit's tree is cached for the process (``_LANDED_COMMIT_CODE_TREES``): the log is read
-    every call, the trees only of commits not seen before.
-
-    """
-    _refuse_shallow_clone(repository=repository)
-    resolved_repository = repository.resolve()
-    output = run_git(
-        repository=repository,
-        arguments=[
-            'log',
-            # %x00: git writes the marker (a NUL cannot be in an argument itself)
-            '--format=%x00%H %cI',
-            '--name-only',
-            '--diff-filter=A',
-            revision,
-            '--',
-            ledger_directory,
-        ],
-    )
-    # Each commit's line, then the row files it added (newest commit first)
-    commits_with_files: list[tuple[str, str, list[str]]] = []
-    for line in output.splitlines():
-        if line.startswith(_LOG_COMMIT_MARKER):
-            commit, committed_at = line.removeprefix(_LOG_COMMIT_MARKER).split(' ', maxsplit=1)
-            commits_with_files.append((commit, committed_at, []))
-        elif line and commits_with_files:
-            commits_with_files[-1][2].append(PurePosixPath(line).name)
-    landed: dict[str, LandedRowFile] = {}
-    for commit, committed_at, file_names in reversed(commits_with_files):
-        commit_paths = commit_code_tree_paths(repository=repository, commit=commit, fallback=paths)
-        cache_key = (resolved_repository, commit, commit_paths)
-        tree = _LANDED_COMMIT_CODE_TREES.get(cache_key)
-        if tree is None:
-            tree = commit_code_tree(repository=repository, commit=commit, paths=commit_paths)
-            _LANDED_COMMIT_CODE_TREES[cache_key] = tree
-        for file_name in file_names:
-            # The first commit that added it (a file deleted and added again keeps its first)
-            landed.setdefault(
-                file_name, LandedRowFile(commit=commit, committed_at=committed_at, code_tree=tree)
-            )
-    return landed
 
 
 def _git_succeeds(*, repository: Path, arguments: list[str]) -> bool:
