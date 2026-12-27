@@ -1443,6 +1443,7 @@ SCRIPT_TEST_FILES: dict[str, tuple[str, ...]] = {
     'tests/test_frame_phase_probe.py': ('scripts/frame_phase_probe.py',),
     'tests/test_gen_ref_pages.py': ('scripts/gen_ref_pages.py',),
     'tests/test_generate_sbom.py': ('scripts/generate_sbom.py', 'scripts/lock_files.py'),
+    'tests/test_supply_chain_tools.py': ('scripts/supply_chain_tools.py',),
     'tests/test_lock_files.py': ('scripts/lock_files.py', 'scripts/git_checkout.py'),
     'tests/test_generate_complexity_graphs.py': (
         'scripts/generate_complexity_graphs.py',
