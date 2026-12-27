@@ -3083,7 +3083,9 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         midi_ports = [descriptor.to_json() for descriptor in registry.take_opened_midi_ports()]
         if midi_ports:
             header[MIDI_PORTS_HEADER_FIELD] = midi_ports
-        recorder = GameplayRecorder(path=path, header=header)
+        recorder = GameplayRecorder(
+            path=path, header=header, replace_existing=self.replaces_an_existing_recording
+        )
         install_sources(sources=RecordingSources(inner=inner, recorder=recorder))
         self.trace_recorder = recorder
         self.log.info('Recording gameplay to %s (random seed %s)', path, self.random_seed)

@@ -40,6 +40,7 @@ from glitchygames.input.devices import MIDI_INPUT_KIND, MidiPortDescriptor, Midi
 from glitchygames.input.stand_in_devices import StandInDeviceSources, stand_in_registry
 from glitchygames.input.state import IDLE_INPUT, SCANCODE_COUNT, held_key_codes
 from glitchygames.live_sources import LiveSources
+from glitchygames.output_files import partial_path
 from glitchygames.recording import (
     CONTROL_EVENTS_FIELD,
     DEVICE_ENUMERATION_FIELD,
@@ -1086,13 +1087,17 @@ class TestGameplayRecorder:
         assert posts_are_tracked() is False
 
     def test_unclosed_recording_reads_every_frame(self, tmp_path):
-        """A recorder never closed (the process was killed) leaves every frame readable."""
+        """A recorder never closed (the process was killed) leaves every frame readable.
+
+        They are in the partial file; the recording's own path is only written when it closes.
+        """
         path = tmp_path / 'play.jsonl.gz'
         recorder = GameplayRecorder(path=path, header={})
         for frame_number in range(5):
             recorder.record_frame(dt=0.01 * (frame_number + 1), scene=None)
 
-        result = read_trace_result(path=path)
+        result = read_trace_result(path=partial_path(destination=path))
+        assert not path.exists()
 
         assert [frame[DT_FIELD] for frame in result.trace['frames']] == [
             0.01,
@@ -1113,13 +1118,14 @@ class TestGameplayRecorder:
         for frame_number in range(4):
             sprite.rect.x = frame_number
             recorder.record_frame(dt=0.01, scene=scene)
-        complete_size = path.stat().st_size
+        partial = partial_path(destination=path)
+        complete_size = partial.stat().st_size
         # A long last frame, so cutting its flushed block still leaves part of its line
         recorder.record_event_batch(
             raw_events=[pygame.event.Event(pygame.USEREVENT, text='x' * 400)]
         )
         recorder.record_frame(dt=0.01, scene=scene)
-        file_bytes = path.read_bytes()
+        file_bytes = partial.read_bytes()
         cut_path = tmp_path / 'cut.jsonl.gz'
         cut_path.write_bytes(file_bytes[: complete_size + (len(file_bytes) - complete_size) // 2])
 

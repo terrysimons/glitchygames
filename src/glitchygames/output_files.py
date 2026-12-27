@@ -80,7 +80,32 @@ def write_aside_then_replace(
         replace_existing: False publishes without replacing: the partial file is hard-linked to
             the destination name, which fails when anything is there (``FileExistsError``; the
             destination is untouched). A file system that cannot link fails the same way: there is
-            no fall back to replacing.
+            no fall back to replacing. Failures are those of ``publish_aside``
+            (``FileExistsError``, ``NoReplaceWriteUnsupportedError``).
+
+    """
+    aside = partial_path(destination=destination)
+    try:
+        write(aside)
+        publish_aside(aside=aside, destination=destination, replace_existing=replace_existing)
+    finally:
+        aside.unlink(missing_ok=True)
+
+
+def publish_aside(*, aside: Path, destination: Path, replace_existing: bool) -> None:
+    """Move a finished partial file into place: the one publish step every output shares.
+
+    The partial file is not removed when this fails (``write_aside_then_replace`` removes it
+    itself; a recording keeps its finished partial file so its frames are not lost). When it
+    succeeds the partial file is gone: renamed over the destination, or unlinked after the link.
+
+    Args:
+        aside: The finished partial file.
+        destination: The output's file.
+        replace_existing: True replaces whatever is at the destination (a rename, atomic: the old
+            file or the new is there, never half of either). False hard-links the partial file to
+            the destination name, which fails when anything is there (a dangling symbolic link
+            included), so a file that appears at any moment is never lost.
 
     Raises:
         FileExistsError: ``replace_existing`` is False and the destination name is taken.
@@ -88,21 +113,17 @@ def write_aside_then_replace(
             link.
 
     """
-    aside = partial_path(destination=destination)
+    if replace_existing:
+        aside.replace(destination)
+        return
     try:
-        write(aside)
-        if replace_existing:
-            aside.replace(destination)
-        else:
-            try:
-                os.link(aside, destination)
-            except FileExistsError:
-                raise
-            except OSError as error:
-                message = f'{destination}: its file system cannot link ({error.strerror or error})'
-                raise NoReplaceWriteUnsupportedError(message) from error
-    finally:
-        aside.unlink(missing_ok=True)
+        os.link(aside, destination)
+    except FileExistsError:
+        raise
+    except OSError as error:
+        message = f'{destination}: its file system cannot link ({error.strerror or error})'
+        raise NoReplaceWriteUnsupportedError(message) from error
+    aside.unlink(missing_ok=True)
 
 
 def write_text_whole(*, destination: Path, text: str) -> None:

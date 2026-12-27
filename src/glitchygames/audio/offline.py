@@ -153,6 +153,7 @@ def render_to_file(  # ruff: ignore[too-many-arguments] - impl spec 8's signatur
     stems: bool = False,
     parameter_timeline: Mapping[str, Sequence[tuple[float, float]]] | None = None,
     events: Sequence[OfflineEvent] = (),
+    replace_existing: bool = True,
 ) -> RenderReport:
     """Render a sound (and any events) to a WAV file, opening no audio device.
 
@@ -169,6 +170,9 @@ def render_to_file(  # ruff: ignore[too-many-arguments] - impl spec 8's signatur
         stems: Also write each bus's events to a file of its own (the output is then stereo).
         parameter_timeline: Live parameters over time; must be None until live sounds (M2).
         events: More sounds placed in the mix.
+        replace_existing: False never replaces: the file is published by a hard link that fails
+            when the name is taken (``write_aside_then_replace``), so a file that appears at any
+            moment is kept and ``FileExistsError`` is raised.
 
     Returns:
         What was written.
@@ -196,14 +200,26 @@ def render_to_file(  # ruff: ignore[too-many-arguments] - impl spec 8's signatur
         tail_seconds=tail_seconds,
     )
     mix = mix[:end]
-    write_wave_file(destination, mix, sample_rate=rate, sample_format=sample_format)
+    write_wave_file(
+        destination,
+        mix,
+        sample_rate=rate,
+        sample_format=sample_format,
+        replace_existing=replace_existing,
+    )
     stem_paths: list[Path] = []
     if stems:
         for bus in sorted({entry.bus for entry in placed}):
             stem_path = destination.with_name(f'{destination.stem}.{bus}{destination.suffix}')
             on_the_bus = [entry for entry in placed if entry.bus == bus]
             stem = _mixed(on_the_bus, total=total, stereo=True)[:end]
-            write_wave_file(stem_path, stem, sample_rate=rate, sample_format=sample_format)
+            write_wave_file(
+                stem_path,
+                stem,
+                sample_rate=rate,
+                sample_format=sample_format,
+                replace_existing=replace_existing,
+            )
             stem_paths.append(stem_path)
     return RenderReport(
         path=destination,
@@ -382,7 +398,12 @@ def _render_end(
 
 
 def write_wave_file(
-    destination: Path, frames: FloatArray, *, sample_rate: int, sample_format: str
+    destination: Path,
+    frames: FloatArray,
+    *,
+    sample_rate: int,
+    sample_format: str,
+    replace_existing: bool = True,
 ) -> None:
     """Write mono or stereo float frames as a WAV file, aside first, then moved into place.
 
@@ -395,6 +416,8 @@ def write_wave_file(
         frames: Mono samples, or stereo frames (one column per channel).
         sample_rate: Frames per second.
         sample_format: ``'int16'`` (PCM) or ``'float32'`` (IEEE float, overs kept).
+        replace_existing: False publishes without replacing (``write_aside_then_replace``):
+            ``FileExistsError`` when the name is taken, the file there untouched.
     """
     channels = 1 if frames.ndim == 1 else frames.shape[1]
     if sample_format == 'int16':
@@ -408,7 +431,9 @@ def write_wave_file(
                 wave_file.setframerate(sample_rate)
                 wave_file.writeframes(data)
 
-        write_aside_then_replace(destination=destination, write=write_pcm)
+        write_aside_then_replace(
+            destination=destination, write=write_pcm, replace_existing=replace_existing
+        )
         return
     data = frames.astype('<f4').tobytes()
     block_align = channels * FLOAT32_SAMPLE_WIDTH_BYTES
@@ -429,4 +454,8 @@ def write_wave_file(
         b'data' + struct.pack('<I', len(data)) + data,
     ))
     riff = b'RIFF' + struct.pack('<I', len(b'WAVE') + len(chunks)) + b'WAVE' + chunks
-    write_aside_then_replace(destination=destination, write=lambda aside: aside.write_bytes(riff))
+    write_aside_then_replace(
+        destination=destination,
+        write=lambda aside: aside.write_bytes(riff),
+        replace_existing=replace_existing,
+    )

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import collections
+import errno
 import gzip
 import importlib.metadata
 import itertools
@@ -97,6 +98,7 @@ from glitchygames.replay.audit import (
     environment_reaches_children,
     frame_digest,
     read_digest_file,
+    write_digest_file,
 )
 from glitchygames.replay.controls import CONTROL_TICK_SECONDS, FIRST_PAUSED_FRAME
 from glitchygames.replay.driver import (
@@ -7619,3 +7621,33 @@ class TestAReplayInAStateItsCodeNeverReaches:
 
         with pytest.raises(MissingValueError, match=r'^the shown game frame is missing$'):
             sources._hand_frame_to_sink(surface=pygame.Surface((1, 1)))
+
+
+def test_a_digest_file_replaces_the_one_there_whole(tmp_path):
+    """``--replay-digest`` over a file that is there replaces it, through a side file."""
+    digest_path = tmp_path / 'digests.jsonl'
+    digest_path.write_text('the old digests\n', encoding='utf-8')
+
+    write_digest_file(path=digest_path, digests=['a', 'b'], divergence=None)
+
+    assert read_digest_file(path=digest_path) == (['a', 'b'], None)
+    assert sorted(entry.name for entry in tmp_path.iterdir()) == [digest_path.name]
+
+
+def test_a_digest_write_that_fails_part_way_leaves_the_old_file_whole(tmp_path, mocker):
+    """A failure while writing: the old digests keep their bytes, no side file is left."""
+    digest_path = tmp_path / 'digests.jsonl'
+    digest_path.write_text('the old digests\n', encoding='utf-8')
+
+    def write_text_then_fail(target, text, encoding=None):
+        # The disk fills after the file was opened for writing: whatever it names is cut short
+        target.write_bytes(text.encode(encoding or 'utf-8')[:3])
+        raise OSError(errno.ENOSPC, 'No space left')
+
+    mocker.patch.object(Path, 'write_text', new=write_text_then_fail)
+
+    with pytest.raises(OSError, match='No space left'):
+        write_digest_file(path=digest_path, digests=['a'], divergence=None)
+
+    assert digest_path.read_text(encoding='utf-8') == 'the old digests\n'
+    assert sorted(entry.name for entry in tmp_path.iterdir()) == [digest_path.name]

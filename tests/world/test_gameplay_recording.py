@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Self, override
 import pygame
 import pytest
 
+from glitchygames import tracing as tracing_module
 from glitchygames.effects.shake import Shake, ShakeStyle
 from glitchygames.engine import game_engine as game_engine_module
 from glitchygames.events import FPSEVENT
@@ -1227,6 +1228,43 @@ class TestARecordingIsANewFile:
         assert refusals[0].exc_info is None
         assert recording_path.read_bytes() == b'an earlier recording'
         assert Script.logic_dts == []
+
+    @pytest.mark.draws_frames
+    @pytest.mark.expected_log('ERROR', 'game.recording', 'already exists; not replacing it')
+    @pytest.mark.parametrize('appears_as', ['file', 'dangling-link'])
+    def test_a_file_that_appears_during_the_run_is_kept_and_the_recording_is_not_lost(
+        self, mocker, tmp_path, caplog, appears_as
+    ):
+        """A name taken between the pre-run check and the end of the run is never replaced.
+
+        The recording streams into ``PATH.partial`` and is linked into place only when the run
+        ends: the run exits CANNOT_WRITE_OUTPUT, the file (or the dangling link, not followed)
+        stays as it was, and the finished recording is kept as the partial file.
+        """
+        recording_path = tmp_path / 'appears.jsonl.gz'
+        link_target = tmp_path / 'link-target'
+        real_publish = tracing_module.publish_aside
+
+        def publish_after_the_name_is_taken(**arguments):
+            if appears_as == 'file':
+                recording_path.write_bytes(b'made in between')
+            else:
+                recording_path.symlink_to(link_target)
+            return real_publish(**arguments)
+
+        mocker.patch.object(tracing_module, 'publish_aside', publish_after_the_name_is_taken)
+        with engine_run_environment(mocker):
+            _schedule_quit_in_arrival()
+            with pytest.raises(SystemExit) as exit_info:
+                run_engine('--record-trace', str(recording_path))
+        assert exit_info.value.code == ExitCode.CANNOT_WRITE_OUTPUT
+        assert f'{recording_path}: already exists; not replacing it' in caplog.text
+        assert not link_target.exists()
+        if appears_as == 'file':
+            assert recording_path.read_bytes() == b'made in between'
+        else:
+            assert recording_path.is_symlink()
+        assert read_trace_result(path=tmp_path / 'appears.jsonl.gz.partial').is_complete
 
     @pytest.mark.draws_frames
     def test_a_recording_to_a_new_path_is_written_as_before(self, mocker, tmp_path):

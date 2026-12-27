@@ -350,6 +350,43 @@ def test_sound_render_refuses_to_replace_a_file_that_is_already_there(tmp_path, 
     ])
 
 
+@pytest.mark.parametrize('appears_as', ['file', 'dangling-link'])
+def test_sound_render_refuses_a_file_that_appears_while_it_renders(
+    tmp_path, capsys, mocker, appears_as
+):
+    """A name taken after the pre-run check and before the publish is kept, not replaced."""
+    sound_file = tmp_path / 'pickups.toml'
+    sound_file.write_text(COIN_FILE, encoding='utf-8')
+    output = tmp_path / 'coin.wav'
+    link_target = tmp_path / 'link-target'
+    real_to_pcm16 = audio_offline.to_pcm16
+
+    def convert_then_let_the_name_be_taken(frames):
+        if appears_as == 'file':
+            output.write_bytes(b'made in between')
+        else:
+            output.symlink_to(link_target)
+        return real_to_pcm16(frames)
+
+    mocker.patch.object(audio_offline, 'to_pcm16', side_effect=convert_then_let_the_name_be_taken)
+
+    status = command.main(['sound-render', f'{sound_file}#coin', '--sound-output', str(output)])
+
+    captured = capsys.readouterr()
+    assert status == ExitCode.CANNOT_WRITE_OUTPUT
+    assert f'{output}: already exists; not replacing it' in captured.err
+    assert not captured.out
+    assert not link_target.exists()
+    if appears_as == 'file':
+        assert output.read_bytes() == b'made in between'
+    else:
+        assert output.is_symlink()
+    assert sorted(path.name for path in tmp_path.iterdir()) == sorted([
+        sound_file.name,
+        output.name,
+    ])
+
+
 def test_sound_render_without_an_output_is_refused(tmp_path):
     """``--sound-output`` is required: without it the tool is refused, OPTIONS_REFUSED."""
     sound_file = tmp_path / 'pickups.toml'

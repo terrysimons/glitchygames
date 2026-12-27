@@ -137,9 +137,16 @@ def sound_render(*, source: str, output: Path, sample_format: str) -> ExitCode:
         sys.stderr.write(f'{source}: {error}\n')
         return ExitCode.UNUSABLE_INPUT
     try:
-        report = render_to_file(sound, output, sample_format=sample_format)
+        report = render_to_file(sound, output, sample_format=sample_format, replace_existing=False)
     except OSError as error:
-        sys.stderr.write(f'{output} cannot be written ({error.strerror or error})\n')
+        # A FileExistsError is a file that appeared after output_refusal looked: the publish
+        # never replaces it
+        message = (
+            already_exists_message(path=output)
+            if isinstance(error, FileExistsError)
+            else f'{output} cannot be written ({error.strerror or error})'
+        )
+        sys.stderr.write(f'{message}\n')
         return ExitCode.CANNOT_WRITE_OUTPUT
     sys.stdout.write(
         f'wrote {report.path}: {report.frames} frames at {sound.sample_rate} Hz, '

@@ -3,7 +3,7 @@
 - **Description**: `<game> --record-trace PATH` (and `glitchygames record-trace GAME PATH`) and
   `glitchygames sound-render SOURCE --sound-output PATH` silently replaced a file already at PATH.
   `--record-trace` truncated it the moment the recorder opened it.
-- **Status**: Fixed 2026-12-27 (golden-tool decision still open, see below)
+- **Status**: Fixed 2026-12-27
 - **Priority**: Medium. A recording or a rendered WAV is lost with no warning.
 - **Root Cause**: both asked `output_refusal` (glitchygames/output_files.py) whether the path could be
   written. It opens for append, so it accepts an existing file; `TraceWriter.__init__` then opened
@@ -29,18 +29,33 @@
   `test_sound_render_refuses_to_replace_a_file_that_is_already_there` (tests/replay/tools/test_sound_tools.py)
   and the `replace_existing=False` cases in tests/test_output_files.py; the first two failed before the fix.
 - **Test gap**: tests covered an output that is a directory and one that is new, never an existing file.
-- **Defect class**: a tool writes a file the user named without asking whether it exists (see the sound-migrate
-  record). Remaining members, outputs that are replaced on purpose, owner's decision (row in plans/future-work.md):
-
-  | Tool | Writes | Replaces today | Write |
-  | --- | --- | --- | --- |
-  | `record-golden-trace` | the golden trace (`write_trace`) | yes | truncates in place (`TraceWriter` opens `'wb'`) |
-  | `record-session` | the recording, through the engine's `--record-trace` | yes (kept by `replaces_an_existing_recording`) | truncates in place |
-  | `--rebaseline NEW` | `NEW.partial`, then `Path.replace` onto NEW | yes | atomic (partial, then move) |
-  | `--replay-digest` | the digest file (`write_digest_file`, `Path.write_text`) | yes | truncates in place |
-  | `scripts/record_golden_traces.py`, `record_scripted_session.py` | goldens and demos | yes | the first truncates in place (`write_trace`); the second goes through the engine, as `record-session` |
-  | bookmarked copy (`write_aside_then_replace`) | a copy of a recording | yes | atomic |
-- **Not covered**: `render_to_file` still publishes by replacing, so a file that appears between the check and
-  the publish is replaced (sound-migrate's hard-link publish closes that window; not done here).
+- **Window between check and write** (review finding): the pre-run check alone left a window: a file
+  that appeared after it was truncated by `TraceWriter` (`'wb'`) or replaced by `render_to_file`, and a
+  dangling symbolic link was followed. Every output now goes through ONE publish step,
+  `output_files.publish_aside` (`write_aside_then_replace` is that step after writing a side file):
+  `replace_existing=True` renames the side file over the destination (atomic), `False` hard-links it, which
+  fails on any name taken (`FileExistsError`) and never follows a link. `TraceWriter` streams into
+  `<path>.partial` and publishes on close; `render_to_file(replace_existing=False)` (sound-render) publishes
+  the same way and `sound_render` turns `FileExistsError` into the one-line refusal and exit 73. A new-file
+  recording whose name is taken meanwhile exits 73 and keeps the finished recording as `PATH.partial`.
+- **Owner decision, 2026-12-27**: the re-recording tools keep replacing, atomically, with no new option.
+  Built: `record-golden-trace` and `scripts/record_golden_traces.py` (`write_trace`), `record-session` and
+  `scripts/record_scripted_session.py` (the engine's recording with `replaces_an_existing_recording`), and
+  `--replay-digest` (`write_digest_file`) write a side file and swap it in; a failure while writing leaves
+  the old file's bytes and no side file (a re-recording that failed discards its partial file). Tests:
+  `TestATraceIsWrittenAsideAndMovedIntoPlace` (tests/test_tracing.py), the `..._whole` and
+  `..._replaces_the_file_there_whole` tests in tests/replay/tools/test_golden_trace_harness.py and
+  test_scripted_sessions.py, and the digest pair in tests/world/test_gameplay_replay.py.
+  `--rebaseline` was already atomic. Behavior changes: a killed `--record-trace` run leaves its frames in
+  `PATH.partial`, not at PATH; the no-replace publish needs a file system that can hard-link
+  (FAT/exFAT and some cloud-sync mounts fail closed with exit 73, as sound-migrate does).
+- **More tests**: `TestAPlainEngineRecordsOnlyANewFile` (a plain `GameEngine`, which every game builds, refuses
+  an existing file; a planted class default of True failed it), `test_a_file_that_appears_during_the_run_is_kept_...`
+  and `test_sound_render_refuses_a_file_that_appears_while_it_renders` (file and dangling link).
+- **Defect class**: a tool writes a file the user named without asking whether it exists, or truncates the
+  file it will replace before the new content is whole (see the sound-migrate record). Sweep: the new-file
+  outputs (`--record-trace`, `sound-render`, `sound-migrate`) never replace; the re-recording outputs
+  replace atomically; the bookmarked copy and `--rebaseline` already did. Covered. Not swept: other
+  writers that truncate in place and are not outputs a command line names (ledger files, caches).
 - **Reporter**: the Ledger
 - **Date Reported**: 2026-12-17 (owner's to-do); fixed 2026-12-27

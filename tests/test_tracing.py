@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import copy
 import dataclasses
+import errno
 import gc
 import gzip
 import json
@@ -593,7 +594,7 @@ class TestTraceReader:
         path = tmp_path / 'live.jsonl.gz'
         writer = TraceWriter(path=path, header={'source': 'recording'})
         writer.write_frame(frame_record=_frame(0, BALL))
-        with TraceReader(path=path) as reader:
+        with TraceReader(path=writer.partial_path) as reader:
             assert list(reader) == [_frame(0, BALL)]
         assert reader.is_complete is False
         writer.close()
@@ -667,9 +668,10 @@ class TestTraceWriter:
         frames = [_frame(0, BALL), _frame(1, _sprite('Ball#0', [12, 20, 4, 4]))]
         for frame in frames:
             writer.write_frame(frame_record=frame)
-        result = read_trace_result(path=path)
+        result = read_trace_result(path=writer.partial_path)
         assert result.trace == {'source': 'recording', 'frame_seconds': None, 'frames': frames}
         assert result.is_complete is False
+        assert not path.exists()
         assert result.dropped_partial_line is None
         writer.close()
         assert read_trace_result(path=path).is_complete is True
@@ -898,3 +900,72 @@ class TestFormatVersionThree:
             trace_file.write(json.dumps({'format_version': 4, 'game': 'demo'}) + '\n')
         with pytest.raises(TraceFormatError, match='format_version 4'):
             TraceReader(path=path)
+
+
+class TestATraceIsWrittenAsideAndMovedIntoPlace:
+    """``TraceWriter`` streams into ``PATH.partial`` and publishes it when it closes.
+
+    A re-recording tool replaces a file that is there (``replace_existing=True``) and a
+    new-file output never does (``False``); a stop before the close leaves the old file whole.
+    """
+
+    @staticmethod
+    def partial_files(directory):
+        return sorted(path.name for path in directory.iterdir() if path.name.endswith('.partial'))
+
+    def test_a_success_replaces_the_old_file_and_leaves_no_partial_file(self, tmp_path):
+        path = tmp_path / 'golden.jsonl.gz'
+        path.write_bytes(b'the old golden')
+
+        write_trace(trace={'source': 'recording', 'frames': [_frame(0, BALL)]}, path=path)
+
+        assert read_trace_result(path=path).is_complete
+        assert self.partial_files(tmp_path) == []
+
+    def test_a_write_that_fails_part_way_keeps_the_old_file_and_leaves_no_partial_file(
+        self, tmp_path, mocker
+    ):
+        path = tmp_path / 'golden.jsonl.gz'
+        path.write_bytes(b'the old golden')
+        mocker.patch.object(
+            TraceWriter, 'write_frame', side_effect=OSError(errno.ENOSPC, 'No space left')
+        )
+
+        with pytest.raises(OSError, match='No space left'):
+            write_trace(trace={'source': 'recording', 'frames': [_frame(0, BALL)]}, path=path)
+
+        assert path.read_bytes() == b'the old golden'
+        assert self.partial_files(tmp_path) == []
+
+    def test_a_writer_never_closed_leaves_the_old_file_untouched(self, tmp_path):
+        """A killed run: the old file is whole and the frames so far are in the partial file."""
+        path = tmp_path / 'golden.jsonl.gz'
+        path.write_bytes(b'the old golden')
+        writer = TraceWriter(path=path, header={'source': 'recording'})
+        writer.write_frame(frame_record=_frame(0, BALL))
+
+        assert path.read_bytes() == b'the old golden'
+        assert self.partial_files(tmp_path) == ['golden.jsonl.gz.partial']
+        writer.abandon()
+
+    def test_a_new_file_writer_never_replaces_and_keeps_its_finished_partial_file(self, tmp_path):
+        path = tmp_path / 'run.jsonl.gz'
+        writer = TraceWriter(path=path, header={'source': 'recording'}, replace_existing=False)
+        writer.write_frame(frame_record=_frame(0, BALL))
+        path.write_bytes(b'made in between')
+
+        with pytest.raises(FileExistsError):
+            writer.close()
+
+        assert path.read_bytes() == b'made in between'
+        assert read_trace_result(path=writer.partial_path).is_complete
+
+    def test_a_new_file_writer_publishes_when_the_name_is_free(self, tmp_path):
+        path = tmp_path / 'run.jsonl.gz'
+        with TraceWriter(
+            path=path, header={'source': 'recording'}, replace_existing=False
+        ) as writer:
+            writer.write_frame(frame_record=_frame(0, BALL))
+
+        assert read_trace_result(path=path).is_complete
+        assert self.partial_files(tmp_path) == []

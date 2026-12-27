@@ -262,8 +262,21 @@ supervisor actions replay exactly. A future cheat device will use this hook and 
 `--record-trace` writes a new file: a PATH that is already there (a dangling symbolic link too)
 is refused before the game runs, with one line (`PATH: already exists; not replacing it`) and
 `CANNOT_WRITE_OUTPUT` (73), and nothing is opened, so the file keeps every byte. Move or delete
-the old recording first. The tools that re-record a file on purpose (`record-session`, the golden
-harness, `--rebaseline`, `--replay-digest`) still replace theirs (bugs/2026-12-27-record-trace-and-sound-render-replace-a-file.md).
+the old recording first.
+
+A recording streams into `PATH.partial` and is moved to `PATH` when the run ends (the same
+publish step as every output: `glitchygames.output_files.publish_aside`). A killed run therefore
+leaves the frames so far, readable, in `PATH.partial` and nothing at `PATH`; a name taken
+meanwhile is kept, the run exits `CANNOT_WRITE_OUTPUT` (73) and the finished recording stays as
+`PATH.partial`. A file system that cannot hard-link (FAT, exFAT, some network and cloud-sync
+mounts) refuses the final move the same way, and exit 73 names that cause.
+
+The tools that re-record a file on purpose (`record-golden-trace`, `record-session`,
+`--replay-digest`, `scripts/record_golden_traces.py`, `scripts/record_scripted_session.py`) keep
+replacing it, but atomically (owner, 2026-12-27; `--rebaseline` already did): they write the side
+file and swap it in at the end, so a crash or a full disk mid-record leaves the old file whole and
+no side file behind. There is no option to turn this off or on
+(bugs/2026-12-27-record-trace-and-sound-render-replace-a-file.md).
 
 A recording is a gzip JSON Lines trace (format version 3; versions 2 and 3 can be read): a
 header line, then exactly one line per main-loop frame. Each frame holds its `dt`, every event
