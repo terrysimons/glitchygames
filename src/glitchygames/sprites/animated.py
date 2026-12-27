@@ -1885,6 +1885,26 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             'is_looping': self._loop_flags.get(animation_name, self._is_looping),
         }
 
+    def animation_loop_flag(self: Self, animation_name: str) -> bool | None:
+        """Return an animation's own ``loop`` flag, or None when it has none.
+
+        Unlike ``get_animation_metadata``'s ``is_looping``, which falls back to the runtime
+        flag, this says whether the animation (its ``[[animation]]`` table) set one at all.
+
+        Args:
+            animation_name: The animation.
+
+        Returns:
+            bool | None: The flag, or None for an animation with no flag of its own.
+
+        Raises:
+            ValueError: If the animation name is not found.
+
+        """
+        if animation_name not in self._animations:
+            raise ValueError(ERR_ANIMATION_NOT_FOUND.format(animation_name))
+        return self._loop_flags.get(animation_name)
+
     def set_animation_metadata(
         self: Self,
         animation_name: str,
