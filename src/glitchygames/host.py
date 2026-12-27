@@ -218,6 +218,14 @@ class HostSources:  # ruff: ignore[too-many-public-methods] - every EngineSource
         """Tell ``inner`` it stopped being the run's doors."""
         self.inner.on_uninstalled()
 
+    def on_retired_after_a_build(self: Self) -> None:
+        """Tell ``inner`` a new run's build detached it and stands."""
+        self.inner.on_retired_after_a_build()
+
+    def on_returned_after_a_failed_build(self: Self) -> None:
+        """Tell ``inner`` a failed build that detached it put it back."""
+        self.inner.on_returned_after_a_failed_build()
+
     def pump_events(self: Self) -> list[pygame.event.Event]:
         """Return ``inner``'s next batch, without the losses a window got back within it.
 

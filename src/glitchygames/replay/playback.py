@@ -719,7 +719,7 @@ def _add_scope_post(
         internal_events.append(event)
 
 
-class PlaybackSources:
+class PlaybackSources:  # ruff: ignore[too-many-public-methods] - every EngineSources member
     """A playback scope's doors (implements glitchygames.sources.EngineSources; rule 5).
 
     Attributes:
@@ -857,6 +857,19 @@ class PlaybackSources:
         """Let the replay give up the post tracker; end a fast-forward's silence (rule 6)."""
         self._silencer.finish()
         self.replay.on_uninstalled()
+
+    def on_retired_after_a_build(self: Self) -> None:
+        """Drop the scope's own state once a new run's build stands; unpause no music.
+
+        The silencer stops following the game's music calls and forgets what it spared; the
+        music it paused belongs to the mixer the new run's build set up.
+        """
+        self._silencer.retire()
+        self.replay.on_retired_after_a_build()
+
+    def on_returned_after_a_failed_build(self: Self) -> None:
+        """Let the replay block real input again."""
+        self.replay.on_returned_after_a_failed_build()
 
     def pump_events(self: Self) -> list[pygame.event.Event]:
         """Pump the installed doors once; serve the replay's batch plus the window's QUIT (rule 5).

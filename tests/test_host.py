@@ -81,7 +81,7 @@ SAVED_JITTER_SEEDS: tuple[int, ...] = (
 )
 
 
-class RecordingDoors:
+class RecordingDoors:  # ruff: ignore[too-many-public-methods] - every EngineSources member
     """Stand-in inner doors that record every call and return a distinct answer for each."""
 
     def __init__(self: Self) -> None:
@@ -117,6 +117,12 @@ class RecordingDoors:
 
     def on_uninstalled(self: Self) -> None:
         self._record('on_uninstalled')
+
+    def on_retired_after_a_build(self: Self) -> None:
+        self._record('on_retired_after_a_build')
+
+    def on_returned_after_a_failed_build(self: Self) -> None:
+        self._record('on_returned_after_a_failed_build')
 
     def pump_events(self: Self) -> list[pygame.event.Event]:
         self._record('pump_events')
@@ -189,6 +195,8 @@ class TestHostSources:
         assert host.stop_requested is True
         host.on_installed()
         host.on_uninstalled()
+        host.on_retired_after_a_build()
+        host.on_returned_after_a_failed_build()
         (event,) = host.pump_events()
         assert event.marker == 'pumped'
         assert host.frame_seconds(measured=0.5) == 1.0
@@ -221,6 +229,8 @@ class TestHostSources:
             ('stop_requested', {}),
             ('on_installed', {}),
             ('on_uninstalled', {}),
+            ('on_retired_after_a_build', {}),
+            ('on_returned_after_a_failed_build', {}),
             ('pump_events', {}),
             ('frame_seconds', {'measured': 0.5}),
             ('performance_frame_seconds', {'measured': 0.5, 'frame_seconds': 0.25}),

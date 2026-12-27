@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from glitchygames.supervision import ControlEvent
 
 
-class LiveSources:
+class LiveSources:  # ruff: ignore[too-many-public-methods] - every EngineSources member
     """The live doors (implements glitchygames.sources.EngineSources)."""
 
     def __init__(
@@ -91,6 +91,12 @@ class LiveSources:
 
     def on_uninstalled(self: Self) -> None:
         """Nothing to stop for live play."""
+
+    def on_retired_after_a_build(self: Self) -> None:
+        """Nothing of its own to drop for live play."""
+
+    def on_returned_after_a_failed_build(self: Self) -> None:
+        """Nothing to apply again for live play."""
 
     def pump_events(self: Self) -> list[pygame.event.Event]:
         """Take every event from SDL's queue, but a playback scope's posts left behind.

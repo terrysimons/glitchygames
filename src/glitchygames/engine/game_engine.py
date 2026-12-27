@@ -127,18 +127,17 @@ from glitchygames.recording import (
     RecordingSources,
     RecordingWriteError,
     TraceRecordingAlreadyStartedError,
+    begin_tracking_internal_posts_for_a_run,
     custom_event_types_header,
     discard_custom_events_queued_before_the_run,
     discard_events_left_at_the_runs_end,
     fonts_header,
     forget_pending_posts,
     json_safe_value,
-    keeping_the_post_tracking_as_it_is,
     pending_internal_posts,
     post_event,
     post_input_event,
-    reset_internal_post_tracking,
-    start_tracking_internal_posts,
+    stop_tracking_internal_posts,
 )
 from glitchygames.recording_history import (
     CONTENT_HASH_SCHEME,
@@ -928,6 +927,8 @@ class _CurrentEngine:
     engine: GameEngine | None = None
     build_depth: int = 0
     pending_closes: list[tuple[str, Callable[[], None]]] = field(default_factory=list)
+    # The earlier run's doors the builds detached, for a failed build to tell they are back
+    detached_doors: list[EngineSources] = field(default_factory=list)
 
 
 def _capture_current_engine(current: _CurrentEngine) -> SlotRestore:
@@ -947,11 +948,13 @@ def _capture_current_engine(current: _CurrentEngine) -> SlotRestore:
     engine = current.engine
     build_depth = current.build_depth
     restore_pending_closes = capture_list_items(current.pending_closes)
+    restore_detached_doors = capture_list_items(current.detached_doors)
 
     def restore() -> None:
         current.engine = engine
         current.build_depth = build_depth
         restore_pending_closes()
+        restore_detached_doors()
 
     return restore
 
@@ -967,25 +970,39 @@ def _close_after_the_build(*, what: str, close: Callable[[], None]) -> None:
     current_context().value(slot=CURRENT_ENGINE_SLOT).pending_closes.append((what, close))
 
 
-def _uninstall_after_the_build(sources: EngineSources) -> None:
-    """Leave one of the earlier run's doors to be told it is uninstalled once the build stands.
+def _retire_after_the_build(sources: EngineSources) -> None:
+    """Leave one of the earlier run's doors to be retired once the build stands.
 
-    Told as the journal is closed (``_close_after_the_build``), because ``on_installed`` is not
-    the inverse of ``on_uninstalled`` (a playback scope's restarts its pump state; a replay's
-    takes another internal-post owner), so a failed build, which puts the same doors back,
-    could not undo it. The call leaves the internal-post tracker as the new run has it: the
-    build's reset already forgot the owner an earlier replay's ``on_uninstalled`` gives up.
+    Told as the journal is closed (``_close_after_the_build``), by ``on_retired_after_a_build``,
+    which drops only the door's own state: SDL's blocked event types and the mixer are the new
+    run's by then, and its internal-post claim is its own, so nothing of the new run is undone.
+    A failed build, which puts the same doors back, tells them
+    (``on_returned_after_a_failed_build``) to apply again what it reset under them.
+    ``on_installed`` is not the inverse of ``on_uninstalled`` (a playback scope's restarts its
+    pump state; a replay's takes another internal-post claim), hence neither is called then.
 
     Args:
         sources: The door that stopped being the run's.
 
     """
+    current_context().value(slot=CURRENT_ENGINE_SLOT).detached_doors.append(sources)
+    _close_after_the_build(what='doors', close=sources.on_retired_after_a_build)
 
-    def uninstall() -> None:
-        with keeping_the_post_tracking_as_it_is():
-            sources.on_uninstalled()
 
-    _close_after_the_build(what='doors', close=uninstall)
+def _return_the_doors_after_a_failed_build(*, doors: list[EngineSources]) -> None:
+    """Tell the doors a failed build detached that they are back (after the slots' restore).
+
+    A door that raises is logged and the rest are still told; the build's own failure goes on.
+
+    Args:
+        doors: The doors this build (and any inner build) detached.
+
+    """
+    for sources in doors:
+        try:
+            sources.on_returned_after_a_failed_build()
+        except Exception:
+            LOG.exception("Re-applying the earlier run's doors after a failed build failed")
 
 
 def _close_the_earlier_runs_resources(
@@ -1060,7 +1077,8 @@ def current_engine() -> GameEngine:
 def _stop_being_the_current_engine(*, engine: GameEngine) -> None:
     """Clear the current context's engine when it is ``engine`` (``current_engine()``).
 
-    Only at shutdown: a build that fails puts back the engine that was current before it
+    Also gives up the engine's claim on the internal-post tracker. Only at shutdown: a build
+    that fails puts back the engine that was current before it
     (``_clear_a_half_made_engine``).
 
     Args:
@@ -1070,6 +1088,8 @@ def _stop_being_the_current_engine(*, engine: GameEngine) -> None:
     current = current_context().value(slot=CURRENT_ENGINE_SLOT)
     if current.engine is engine:
         current.engine = None
+    # The run is over: its claim on the internal-post tracker goes with it (its owner's alone)
+    stop_tracking_internal_posts(owner=engine)
 
 
 def _running_engine_attribute[T](*, read: Callable[[GameEngine], T]) -> T | None:
@@ -1105,7 +1125,9 @@ def _clear_a_half_made_engine[EngineT: GameEngine, **InitParameters](
     journal and audio engine, which a build detaches (``_close_after_the_build``), are closed
     only once the outermost build in the context has returned (``build_depth``: a game flag
     tool's own engine, built inside this one, leaves its closes to it), by
-    ``_close_the_earlier_runs_resources``; a failed build puts them back still open. A decorator,
+    ``_close_the_earlier_runs_resources``; a failed build puts them back still open. The doors it
+    detached are told they are back (``on_returned_after_a_failed_build``: a replay blocks real
+    input at SDL again, as the build reset SDL's flags). A decorator,
     not a ``try`` in ``__init__``: basedpyright then still sees the instance variables the methods
     ``__init__`` calls set.
 
@@ -1124,17 +1146,28 @@ def _clear_a_half_made_engine[EngineT: GameEngine, **InitParameters](
         context = current_context()
         captured = context.capture_slots()
         current = context.value(slot=CURRENT_ENGINE_SLOT)
+        if current.build_depth == 0 and current.engine is not None:
+            # The earlier engine's claim on the internal-post tracker is released with the rest
+            # of the earlier run, once the outermost build stands
+            current.pending_closes.append((
+                'post tracking claim',
+                functools.partial(stop_tracking_internal_posts, owner=current.engine),
+            ))
+        doors_detached_before = len(current.detached_doors)
         current.build_depth += 1
         try:
             initialize(engine, *args, **kwargs)
         except BaseException:
+            doors_this_build_detached = current.detached_doors[doors_detached_before:]
             context.restore_slots(captured=captured)
+            _return_the_doors_after_a_failed_build(doors=doors_this_build_detached)
             raise
         current.build_depth -= 1
         if current.build_depth > 0:
             # An inner build (a game flag tool's own engine): the outermost build closes
             return
         closes, current.pending_closes = current.pending_closes, []
+        current.detached_doors.clear()
         _close_the_earlier_runs_resources(closes=closes, engine=engine)
 
     return initialize_or_restore
@@ -2035,17 +2068,17 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
 
         # Fresh doors for this run (glitchygames/sources.py): the replay's when --replay-trace
         # is given, else live ones
-        # The earlier run's doors are told they are uninstalled once the build cannot fail
+        # The earlier run's doors are retired once the build cannot fail
         # (_clear_a_half_made_engine): a failed build puts the same doors back
-        reset_sources(leave_uninstalling_to=_uninstall_after_the_build)
+        reset_sources(leave_uninstalling_to=_retire_after_the_build)
         # reset_sources() leaves the polled input alone (glitchygames/sources.py is a leaf)
         reset_current_input()
-        # ...and the internal-post tracker (glitchygames/recording.py): no owners, none pending.
-        # Then the engine owns it for the whole run, so every code-posted event's origin is
-        # known whenever it is needed (an instant-replay journal begun mid-run, a recording
-        # started late); _pump_events forgets the posts after each pump
-        reset_internal_post_tracking()
-        start_tracking_internal_posts()
+        # ...and the internal-post tracker (glitchygames/recording.py): none pending, and this
+        # engine claims it for the whole run, so every code-posted event's origin is known
+        # whenever it is needed (an instant-replay journal begun mid-run, a recording started
+        # late); _pump_events forgets the posts after each pump. An earlier run's claims stay
+        # with their owners (the earlier engine's is released once the build stands)
+        begin_tracking_internal_posts_for_a_run(owner=self)
         # No custom event queued now is this run's: an earlier run in this process left it,
         # and a recording or replay would take it for the run's own post (BUGS.md #276)
         discard_custom_events_queued_before_the_run()

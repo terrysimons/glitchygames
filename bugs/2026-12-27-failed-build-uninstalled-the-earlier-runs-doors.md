@@ -16,20 +16,33 @@
 - **Defect class**: a side effect the build runs on something it only borrowed from the earlier
   run, which the slot restore cannot undo because the effect is not state the slot holds.
 - **Status**: Fixed.
-- **Fix**: `reset_sources(leave_uninstalling_to=...)` hands each door to the caller instead of
-  uninstalling it; the engine leaves the call on the same pending list as the instant-replay
-  journal and the audio engine (`_close_after_the_build`), run once the outermost build has
-  succeeded and dropped by a failed one. Told late, a replay's `on_uninstalled` gives up an
-  internal-post owner the build's reset had already forgotten, which switched the new run's
-  tracking off (planted and seen: owner count 0, not 1), so each call runs inside
-  `recording.keeping_the_post_tracking_as_it_is`.
-- **Tests** (`tests/engine/test_failed_engine_build.py`): the invariant also watches every earlier
-  door's `on_uninstalled` (all failure points, live and replaying, with and without an earlier
-  engine); a failed build tells no door; a successful one tells each once; nested builds tell them
-  only when the outermost succeeds, and not at all when it fails; a real earlier replay's real-input
-  block stays active after a failed build and is lifted after a successful one; the new run's
-  tracking owner survives telling an earlier replay.
+- **Fix** (owner's decision, 2026-12-27: fix the root): the build never calls the earlier doors'
+  `on_uninstalled`. `reset_sources(leave_uninstalling_to=...)` hands each door to the engine,
+  which retires it once the outermost build has succeeded (`on_retired_after_a_build`: only the
+  door's own state; nothing of SDL or the mixer, which the new run's build set) and, after a
+  failed build and its restore, tells it it is back (`on_returned_after_a_failed_build`: a replay
+  blocks real input at SDL again, which the build's pygame start had reset: `pygame.init()` or the display start, not isolated). A first version
+  held the plain `on_uninstalled` back and wrapped it in `keeping_the_post_tracking_as_it_is`;
+  review found it fragile (it papered over an unbalanced release) and wrong for SDL (the late
+  restore re-allowed SYSWMEVENT the new run blocks: measured, failing on that branch, passing on
+  main). Both are gone: the internal-post tracker is keyed by owner (a release is the owner's
+  own, a non-owner's is a no-op), and a block retired late calls no SDL.
+- **Tests** (`tests/engine/test_failed_engine_build.py` unless named): the invariant also watches
+  every earlier door (`on_uninstalled` and `on_retired_after_a_build`) at every failure point; a
+  failed build calls neither; a successful one retires each once and never uninstalls; nested
+  builds retire only when the outermost succeeds; a real earlier replay's real-input block is
+  active and blocked at SDL after a failed build, and retired without a call to SDL after a
+  successful one; E1 (an earlier game asked for SYSWMEVENT, the new run blocks it) keeps it
+  blocked; the new run's post-tracking claim survives the earlier replay's late release; a door
+  whose retire raises is logged at ERROR and the rest still run. Unit tests: owner-keyed claims
+  (`tests/test_recording.py`), `reset_sources` callback and order (`tests/engine/
+  test_engine_sources.py`), silencer retire (`tests/replay/test_rebuild.py`), scope retire and
+  return (`tests/replay/test_playback_scope.py`).
+- **Sibling sweep** of the doors' teardown for process-wide effects: the replay's post claim
+  (keyed), its real-input block (SDL; retired without a call, re-applied after a failure), its
+  rebuild's music following (own registry entry), the playback silencer's music unpause (mixer;
+  retired without it); live, recording and host doors have none and forward.
 - **Not covered**: the custom events `discard_custom_events_queued_before_the_run` drops from
-  SDL's queue during a build stay dropped after a failed one, and SDL's blocked-event flags are
-  reset by the build's `pygame.init()`; both are process state outside the context, with the
-  items already in `plans/future-work.md`, "Engine context".
+  SDL's queue during a build stay dropped after a failed one (process state outside the
+  context; `plans/future-work.md`, "Engine context"). A playback scope's silence after a failed
+  build is left as it was; the build's mixer start was not probed against it.

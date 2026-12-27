@@ -82,7 +82,7 @@ class NoScopedSourcesError(RuntimeError):
     """pop_scoped_sources() was called with no scoped sources pushed."""
 
 
-class EngineSources(Protocol):
+class EngineSources(Protocol):  # ruff: ignore[too-many-public-methods] - every EngineSources member
     """The doors (see the module docstring)."""
 
     random_seed: int
@@ -114,6 +114,24 @@ class EngineSources(Protocol):
 
     def on_uninstalled(self) -> None:
         """Called by reset_sources() when these sources stop being the run's doors."""
+        ...
+
+    def on_retired_after_a_build(self) -> None:
+        """Called once a new run's engine build stands, for the doors that build detached.
+
+        Their ``on_uninstalled`` told late: drop only what is the sources' own (their claim on
+        the post tracker, the music they follow), and touch nothing the process shares (SDL's
+        blocked event types, the mixer, a paused music): the new run's build has set those, and
+        a late reset would undo its choices.
+        """
+        ...
+
+    def on_returned_after_a_failed_build(self) -> None:
+        """Called when a build that detached these doors failed and the restore put them back.
+
+        Apply again to the process what the build reset under them (SDL's blocked event types):
+        their own state came back with the restore.
+        """
         ...
 
     def pump_events(self) -> list[pygame.event.Event]:

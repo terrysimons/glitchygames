@@ -81,7 +81,7 @@ scratch context for building a file's waves (`src/glitchygames/audio/assets.py`)
     | `'glitchygames.audio.waves.registry'` | `src/glitchygames/audio/waves.py` | `current_wave_registry` (the named waves a sound file or `Wave` registers; `AudioEngine.waves`) |
     | `'glitchygames.audio.engine.audio_engine'` | `src/glitchygames/audio/engine.py` | `SceneManager.audio`, `existing_audio_engine`, `install_audio_engine`, `discard_audio_engine` |
     | `'glitchygames.engine.game_engine.current_engine'` | `src/glitchygames/engine/game_engine.py` | `current_engine()` (the engine made last in the context; the `GameEngine` views read it) |
-    | `'glitchygames.recording.internal_posts'` | `src/glitchygames/recording.py` | `post_event`, `post_input_event`, `start_tracking_internal_posts`, `stop_tracking_internal_posts`, `reset_internal_post_tracking`, `forget_pending_posts`, `pending_internal_posts`, `live_game_posts`, `pending_code_post_count` |
+    | `'glitchygames.recording.internal_posts'` | `src/glitchygames/recording.py` | `post_event`, `post_input_event`, `start_tracking_internal_posts`, `stop_tracking_internal_posts`, `begin_tracking_internal_posts_for_a_run`, `reset_internal_post_tracking`, `forget_pending_posts`, `pending_internal_posts`, `live_game_posts`, `pending_code_post_count` |
     | `'glitchygames.performance.adaptive_clamping.managers'` | `src/glitchygames/performance/adaptive_clamping.py` | `AdaptiveClamping()` (the context's performance manager: its FPS statistics and shutdown report) |
     | `'glitchygames.events.base.shared_instances'` | `src/glitchygames/events/base.py` | `ResourceManager()` subclasses (the shared event managers and the `FontManager`: one per class per engine context), `ResourceManager.release_shared_instances`, `release_shared_instance` |
     | `'glitchygames.fonts.font_manager.options'` | `src/glitchygames/fonts/font_manager.py` | `FontManager.OPTIONS` (a view of it), `FontManager.set_font_system`, `get_font_system` |
@@ -243,21 +243,33 @@ it keeps); its next plays are heard. A window that opens within the 50 ms fade (
 meets a sounding channel, as it did before this change: a to-do.
 
 What a failed build changes outside the context (SDL's driver variables,
-`pygame.register_quit`, the environment hints, the GIL switch interval, SDL's own blocked-event
-flags (`pygame.init()` resets them), the custom events the build discards from SDL's queue, a
-failed live build's devices and AI link) is not put back.
+`pygame.register_quit`, the environment hints, the GIL switch interval, the custom events the
+build discards from SDL's queue, a failed live build's devices and AI link) is not put back.
+The one process-wide effect that is: SDL's blocked event types, which the build resets (`pygame.init()` or the display start; not isolated)
+resets, are blocked again by the earlier replay (below).
 
 The earlier run's doors are detached as the journal is: `reset_sources` is given
-`leave_uninstalling_to`, so each door's `on_uninstalled` (a replay's real-input block lifted, its
-rebuild's music no longer followed, a playback scope's fast-forward silence ended) is left on
-the pending list and told once the outermost build has succeeded; a failed build drops those
-calls, and the restore puts the doors back exactly as they were. `on_installed` is not the
-inverse (a playback scope's restarts its pump state, a replay's takes another internal-post
-owner), which is why the call is held back, not undone. Told late, a replay's `on_uninstalled`
-gives up an internal-post owner the build's reset had already forgotten, so each call runs inside
-`keeping_the_post_tracking_as_it_is` and cannot switch the new run's tracking off. The invariant
-is `tests/engine/test_failed_engine_build.py` (it also watches every earlier door's
-`on_uninstalled`); the bugs it closed are
+`leave_uninstalling_to`, so the build never calls their `on_uninstalled`. Once the outermost
+build has succeeded each is told `on_retired_after_a_build`, which drops only the door's own
+state and calls nothing the process shares: a replay gives up its own claim on the internal-post
+tracker, stops its rebuild following the music and drops its block of real input
+(`EventTypeBlock.retire`) without calling SDL, because the build set SDL's blocked types for the
+new run (`allow_every_event_type`); a playback scope's silencer stops following the music and
+unpauses none (`FrameSilencer.retire`). A failed build drops those calls; the restore puts the
+doors back, and each is told `on_returned_after_a_failed_build`, which makes a replay block real
+input at SDL again (`EventTypeBlock.reassert`). `on_installed` is not the inverse of
+`on_uninstalled` (a playback scope's restarts its pump state), which is why neither is called.
+
+The internal-post tracker is keyed by owner (`InternalEventPosts.owners`): the engine for its
+run, each open recorder, a replay's sources while installed. A claim is released by its own
+owner only (`stop_tracking_internal_posts(owner=...)`; a release by a non-owner is a no-op, not
+an error, because a claim can be gone before its owner releases it and a release past the
+build's commit point must not fail the build), so a build begins its run's tracking without
+forgetting earlier claims (`begin_tracking_internal_posts_for_a_run`), and the earlier run's
+late release leaves the new run's claim and posts untouched. The earlier engine's claim is
+released as the build stands, or at its shutdown. The invariant is
+`tests/engine/test_failed_engine_build.py` (it also watches every earlier door's
+`on_uninstalled` and `on_retired_after_a_build`); the bugs it closed are
 `bugs/2026-12-21-failed-engine-build-left-its-writes-in-the-context.md` and
 `bugs/2026-12-27-failed-build-uninstalled-the-earlier-runs-doors.md`.
 

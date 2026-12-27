@@ -1572,7 +1572,7 @@ def first_frame_difference(
     )
 
 
-class ReplaySources:
+class ReplaySources:  # ruff: ignore[too-many-public-methods] - every EngineSources member
     """The replay's doors (implements glitchygames.sources.EngineSources; module docstring).
 
     Attributes:
@@ -1825,17 +1825,32 @@ class ReplaySources:
 
     def on_installed(self: Self) -> None:
         """Own the internal-post tracker while installed (internal events pass through)."""
-        start_tracking_internal_posts()
+        start_tracking_internal_posts(owner=self)
 
     def on_uninstalled(self: Self) -> None:
         """Give up the internal-post tracker and restore the blocked state of real input.
 
         A rebuild still running stops following the game's music calls (rule 15).
         """
-        stop_tracking_internal_posts()
+        stop_tracking_internal_posts(owner=self)
         self._real_input_block.restore()
         if self._rebuild is not None:
             self._rebuild.stop_following_music()
+
+    def on_retired_after_a_build(self: Self) -> None:
+        """Give up only this replay's own claims, once a new run's build stands.
+
+        Its post-tracker claim and its rebuild's music following are its own; SDL's blocked
+        event types are the new run's now (``EventTypeBlock.retire`` calls nothing of SDL's).
+        """
+        stop_tracking_internal_posts(owner=self)
+        self._real_input_block.retire()
+        if self._rebuild is not None:
+            self._rebuild.stop_following_music()
+
+    def on_returned_after_a_failed_build(self: Self) -> None:
+        """Block real input at SDL again if it was blocked: the build reset SDL's flags."""
+        self._real_input_block.reassert()
 
     def pump_events(
         self: Self, *, real_events: list[pygame.event.Event] | None = None

@@ -339,6 +339,16 @@ class FrameSilencer:
                 _stop_with_its_queue(channel)
                 _tell_the_audio_engine(channel_index=channel_index)
 
+    def retire(self: Self) -> None:
+        """Drop this silencer's own state without touching the mixer (a late end of the scope).
+
+        For a scope ended after another run's engine build stands (``GameEngine.__init__``):
+        the music it paused is not unpaused, as the mixer is the new run's.
+        """
+        self.stop_following_music()
+        self._spared_sounds = {}
+        self._paused_music = False
+
     def finish(self: Self) -> None:
         """End the silence: music the silencer paused plays on, unless the game paused it last."""
         self.stop_following_music()

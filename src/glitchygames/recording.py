@@ -257,7 +257,6 @@ them.
 
 from __future__ import annotations
 
-import contextlib
 import dataclasses
 import logging
 import math
@@ -301,7 +300,7 @@ from glitchygames.state.sandbox import save_namespace_snapshot
 from glitchygames.tracing import StableSpriteIds, TraceFormatError, TraceWriter, sample_scene_frame
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Iterable, Sequence
+    from collections.abc import Callable, Iterable, Sequence
     from pathlib import Path
     from types import TracebackType
 
@@ -452,8 +451,10 @@ class InternalEventPosts:
     (plans/2026-10-25-engine-context.md).
 
     Attributes:
-        owner_count: How many owners want posts tracked: each open ``GameplayRecorder``, and a
-            replay's sources while installed (``start_tracking_internal_posts``).
+        owners: Who wants posts tracked, each claim held by the object that made it: the engine
+            for its run, each open ``GameplayRecorder``, and a replay's sources while installed
+            (``start_tracking_internal_posts``). A claim is released only by its own owner, so
+            an earlier run's late release never takes the new run's.
         pending: (type, attributes) of each tracked post, in posting order.
         live_game_code_running: True while a supervisor or control event handler the live
             game added runs inside a playback scope (``SceneManager._run_live_or_scope_code``):
@@ -466,7 +467,7 @@ class InternalEventPosts:
 
     """
 
-    owner_count: int = 0
+    owners: list[object] = dataclasses.field(default_factory=list)
     pending: list[tuple[int, dict[str, Any]]] = dataclasses.field(default_factory=list)
     live_game_code_running: bool = False
     live_game_posts: list[tuple[int, dict[str, Any]]] = dataclasses.field(default_factory=list)
@@ -475,7 +476,12 @@ class InternalEventPosts:
     @property
     def is_tracking(self) -> bool:
         """True while at least one owner holds the tracker."""
-        return self.owner_count > 0
+        return len(self.owners) > 0
+
+    @property
+    def owner_count(self) -> int:
+        """How many owners hold the tracker."""
+        return len(self.owners)
 
 
 def _capture_internal_posts(posts: InternalEventPosts) -> SlotRestore:
@@ -487,17 +493,17 @@ def _capture_internal_posts(posts: InternalEventPosts) -> SlotRestore:
         posts: The context's tracker.
 
     Returns:
-        Puts the owner count, the flag and the same entries back.
+        Puts the owners, the flag and the same entries back.
 
     """
-    owner_count = posts.owner_count
+    restore_owners = capture_list_items(posts.owners)
     live_game_code_running = posts.live_game_code_running
     restore_pending = capture_list_items(posts.pending)
     restore_live_game_posts = capture_list_items(posts.live_game_posts)
     restore_input_posts = capture_list_items(posts.input_posts)
 
     def restore() -> None:
-        posts.owner_count = owner_count
+        restore_owners()
         posts.live_game_code_running = live_game_code_running
         restore_pending()
         restore_live_game_posts()
@@ -587,56 +593,68 @@ def private_event_queue() -> PrivateEventQueue:
     return current_context().value(slot=PRIVATE_EVENT_QUEUE_SLOT)
 
 
-def start_tracking_internal_posts() -> None:
-    """Become one more owner of the internal-post tracker (tracking runs from the first owner).
+def start_tracking_internal_posts(*, owner: object) -> None:
+    """Claim the internal-post tracker for ``owner`` (tracking runs from the first claim).
 
-    A ``GameplayRecorder`` owns it while open, and a replay's sources while installed, so
-    closing a recorder never switches tracking off under a live replay.
+    A ``GameplayRecorder`` claims it while open, a replay's sources while installed, and the
+    engine for its run, so closing a recorder never switches tracking off under a live replay.
+    A claim is the owner's own: claiming twice is one claim.
+
+    Args:
+        owner: The object holding the claim, the one to release it (compared by identity).
+
     """
-    _internal_posts().owner_count += 1
-
-
-def stop_tracking_internal_posts() -> None:
-    """Give up one ownership; at zero owners tracking stops and pending posts are forgotten."""
     internal_posts = _internal_posts()
-    internal_posts.owner_count = max(0, internal_posts.owner_count - 1)
-    if internal_posts.owner_count == 0:
+    if not any(held is owner for held in internal_posts.owners):
+        internal_posts.owners.append(owner)
+
+
+def stop_tracking_internal_posts(*, owner: object) -> None:
+    """Release ``owner``'s claim; with no claim left tracking stops and pending posts go.
+
+    An owner that holds no claim changes nothing, not raises: a claim can be gone before its
+    owner releases it (a failed build's restore, a recorder closed twice), and a release made
+    past a build's commit point (an earlier replay told it is uninstalled) must never take
+    another run's claim nor fail the build.
+
+    Args:
+        owner: The object that claimed the tracker.
+
+    """
+    internal_posts = _internal_posts()
+    held_claims = [held for held in internal_posts.owners if held is not owner]
+    if len(held_claims) == len(internal_posts.owners):
+        return
+    internal_posts.owners[:] = held_claims
+    if not internal_posts.owners:
         internal_posts.pending.clear()
         internal_posts.live_game_posts.clear()
         internal_posts.input_posts.clear()
 
 
-@contextlib.contextmanager
-def keeping_the_post_tracking_as_it_is() -> Generator[None]:
-    """Leave the internal-post tracker as it stands, whatever is called inside.
+def begin_tracking_internal_posts_for_a_run(*, owner: object) -> None:
+    """Start the run's tracking: no post pending, the run's claim held, earlier claims left.
 
-    A call that gives up an ownership the tracker no longer counts (``on_uninstalled`` of an
-    earlier run's replay, told after the new run's build reset the owners and took its own)
-    must not take the new run's ownership, nor, at zero, its pending posts. The owner count and
-    the pending posts are put back as they stood.
+    An earlier run's claims (its engine, an open recorder, a replay still installed) stay with
+    their owners, who release them (a failed build puts them back; a successful one releases
+    them once it stands), so this never forgets a claim it did not make.
 
-    Yields:
-        None, while the call runs.
+    Args:
+        owner: The engine whose run it is.
 
     """
     internal_posts = _internal_posts()
-    owner_count = internal_posts.owner_count
-    pending = list(internal_posts.pending)
-    live_game_posts = list(internal_posts.live_game_posts)
-    input_posts = list(internal_posts.input_posts)
-    try:
-        yield
-    finally:
-        internal_posts.owner_count = owner_count
-        internal_posts.pending[:] = pending
-        internal_posts.live_game_posts[:] = live_game_posts
-        internal_posts.input_posts[:] = input_posts
+    internal_posts.pending.clear()
+    internal_posts.live_game_code_running = False
+    internal_posts.live_game_posts.clear()
+    internal_posts.input_posts.clear()
+    start_tracking_internal_posts(owner=owner)
 
 
 def reset_internal_post_tracking() -> None:
-    """Forget every owner and every pending post (a new run, or a test)."""
+    """Forget every owner and every pending post (a test, an engine context starting over)."""
     internal_posts = _internal_posts()
-    internal_posts.owner_count = 0
+    internal_posts.owners.clear()
     internal_posts.pending.clear()
     internal_posts.live_game_code_running = False
     internal_posts.live_game_posts.clear()
@@ -1564,7 +1582,7 @@ class GameplayRecorder:
         self._previous_scene: Scene | None = None
         self._is_closed = False
         self.write_failed = False
-        start_tracking_internal_posts()
+        start_tracking_internal_posts(owner=self)
 
     @property
     def path(self) -> Path:
@@ -1678,7 +1696,7 @@ class GameplayRecorder:
         if self._is_closed:
             return
         self._is_closed = True
-        stop_tracking_internal_posts()
+        stop_tracking_internal_posts(owner=self)
         self._previous_scene = None
         failure: OSError | None = None
         try:
@@ -1718,7 +1736,7 @@ class GameplayRecorder:
         self.close()
 
 
-class RecordingSources:
+class RecordingSources:  # ruff: ignore[too-many-public-methods] - every EngineSources member
     """Doors that record everything passing through them (implements EngineSources).
 
     ``GameEngine.start_trace_recording`` installs them around the run's doors (``inner``)
@@ -1808,6 +1826,14 @@ class RecordingSources:
     def on_uninstalled(self) -> None:
         """Tell ``inner`` it stopped being the run's doors."""
         self.inner.on_uninstalled()
+
+    def on_retired_after_a_build(self) -> None:
+        """Tell ``inner`` a new run's build detached it and stands."""
+        self.inner.on_retired_after_a_build()
+
+    def on_returned_after_a_failed_build(self) -> None:
+        """Tell ``inner`` a failed build that detached it put it back."""
+        self.inner.on_returned_after_a_failed_build()
 
     def pump_events(self) -> list[pygame.event.Event]:
         """Return ``inner``'s next batch, recorded exactly as returned.

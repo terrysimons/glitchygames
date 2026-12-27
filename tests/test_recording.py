@@ -60,6 +60,7 @@ from glitchygames.recording import (
     RecordingSources,
     RecordingWriteError,
     UnrepresentableValue,
+    begin_tracking_internal_posts_for_a_run,
     custom_event_type_remap,
     custom_event_types_header,
     discard_custom_events_queued_before_the_run,
@@ -71,7 +72,6 @@ from glitchygames.recording import (
     is_input_post,
     is_live_game_post,
     json_safe_value,
-    keeping_the_post_tracking_as_it_is,
     live_game_code_running,
     live_game_posts,
     pending_code_post_count,
@@ -122,6 +122,9 @@ TEST_JOYSTICK_INSTANCE_ID = 7
 # The event type posts_are_tracked() probes the tracker with: its own, so taking the probe back
 # out of SDL's queue never takes a test's own USEREVENTs (review M-8)
 PROBE_EVENT_TYPE = pygame.event.custom_type()
+# Who claims the internal-post tracker in these tests (a claim is released only by its owner)
+TRACKING_OWNER = object()
+SECOND_TRACKING_OWNER = object()
 
 
 class Gamepad:
@@ -739,7 +742,7 @@ class TestEventOrigin:
 
     def test_an_input_post_is_told_from_an_equal_code_post(self, event_queue):
         """Matched by identity: an equal post_event queued first is still the game's own."""
-        start_tracking_internal_posts()
+        start_tracking_internal_posts(owner=TRACKING_OWNER)
         post_event(pygame.event.Event(pygame.USEREVENT, {'goal': 1}))
         post_input_event(pygame.event.Event(pygame.USEREVENT, {'goal': 1}))
         pending = pending_internal_posts()
@@ -747,20 +750,20 @@ class TestEventOrigin:
 
         assert event_origin(event=first, pending=pending) == INTERNAL_ORIGIN
         assert event_origin(event=second, pending=pending) == EXTERNAL_ORIGIN
-        stop_tracking_internal_posts()
+        stop_tracking_internal_posts(owner=TRACKING_OWNER)
 
     def test_pending_code_posts_leave_out_input_posts(self, event_queue):
         """A scene start's earlier internal events are the game's own posts only."""
-        start_tracking_internal_posts()
+        start_tracking_internal_posts(owner=TRACKING_OWNER)
         post_event(pygame.event.Event(pygame.USEREVENT, {'goal': 1}))
         post_input_event(pygame.event.Event(pygame.USEREVENT, {'goal': 2}))
 
         assert len(pending_internal_posts()) == 2
         assert pending_code_post_count() == 1
-        stop_tracking_internal_posts()
+        stop_tracking_internal_posts(owner=TRACKING_OWNER)
 
     def test_forgetting_pending_posts_forgets_input_posts(self, event_queue):
-        start_tracking_internal_posts()
+        start_tracking_internal_posts(owner=TRACKING_OWNER)
         post_input_event(pygame.event.Event(pygame.USEREVENT, {'goal': 1}))
         input_post = pending_internal_posts()[0]
         assert is_input_post(post=input_post) is True
@@ -768,7 +771,7 @@ class TestEventOrigin:
 
         assert pending_internal_posts() == []
         assert is_input_post(post=input_post) is False
-        stop_tracking_internal_posts()
+        stop_tracking_internal_posts(owner=TRACKING_OWNER)
 
     def test_input_posts_are_not_tracked_without_a_recorder(self, event_queue):
         """With no recording open, post_input_event only posts."""
@@ -1130,37 +1133,102 @@ class TestInternalPostTracking:
 
     def test_tracking_runs_until_the_last_owner_stops(self, event_queue):
         """A second owner keeps tracking on after the first one stops."""
-        start_tracking_internal_posts()
-        start_tracking_internal_posts()
-        stop_tracking_internal_posts()
+        start_tracking_internal_posts(owner=TRACKING_OWNER)
+        start_tracking_internal_posts(owner=SECOND_TRACKING_OWNER)
+        stop_tracking_internal_posts(owner=TRACKING_OWNER)
         tracking_with_one_owner = posts_are_tracked()
-        stop_tracking_internal_posts()
+        stop_tracking_internal_posts(owner=SECOND_TRACKING_OWNER)
 
         assert tracking_with_one_owner is True
         assert posts_are_tracked() is False
 
+    def test_an_owner_claiming_twice_holds_one_claim(self, event_queue):
+        start_tracking_internal_posts(owner=TRACKING_OWNER)
+        start_tracking_internal_posts(owner=TRACKING_OWNER)
+        stop_tracking_internal_posts(owner=TRACKING_OWNER)
+
+        assert posts_are_tracked() is False
+
+    def test_a_release_by_a_non_owner_changes_nothing(self, event_queue):
+        """Not an error: a late release (an earlier replay told it is uninstalled) is a no-op.
+
+        The other owner's claim, and every post its run has pending, stay as they were.
+        """
+        start_tracking_internal_posts(owner=TRACKING_OWNER)
+        post_event(pygame.event.Event(pygame.QUIT))
+        pending_before = list(pending_internal_posts())
+
+        stop_tracking_internal_posts(owner=SECOND_TRACKING_OWNER)
+
+        assert posts_are_tracked() is True
+        assert pending_internal_posts() == pending_before
+        stop_tracking_internal_posts(owner=TRACKING_OWNER)
+
+    def test_an_earlier_runs_late_release_leaves_the_new_runs_tracking_untouched(self, event_queue):
+        """The new run's build kept the earlier claim; its late release takes only that claim.
+
+        Owners and every post list are the new run's, as they were before the release.
+        """
+        start_tracking_internal_posts(owner=SECOND_TRACKING_OWNER)
+        begin_tracking_internal_posts_for_a_run(owner=TRACKING_OWNER)
+        post_event(pygame.event.Event(pygame.QUIT))
+        post_input_event(pygame.event.Event(pygame.USEREVENT, {'goal': 1}))
+        set_live_game_code_running(running=True)
+        post_event(pygame.event.Event(pygame.USEREVENT, {'goal': 2}))
+        set_live_game_code_running(running=False)
+        posts = current_context().value(slot=recording.INTERNAL_POSTS_SLOT)
+        before = (
+            list(posts.owners),
+            list(posts.pending),
+            list(posts.live_game_posts),
+            list(posts.input_posts),
+        )
+        assert before[2]
+        assert before[3]
+
+        stop_tracking_internal_posts(owner=SECOND_TRACKING_OWNER)
+
+        assert posts.owners == [TRACKING_OWNER]
+        assert (list(posts.pending), list(posts.live_game_posts), list(posts.input_posts)) == (
+            before[1],
+            before[2],
+            before[3],
+        )
+        stop_tracking_internal_posts(owner=TRACKING_OWNER)
+
+    def test_beginning_a_run_forgets_the_pending_posts_but_no_claim(self, event_queue):
+        start_tracking_internal_posts(owner=SECOND_TRACKING_OWNER)
+        post_event(pygame.event.Event(pygame.QUIT))
+
+        begin_tracking_internal_posts_for_a_run(owner=TRACKING_OWNER)
+
+        assert pending_internal_posts() == []
+        posts = current_context().value(slot=recording.INTERNAL_POSTS_SLOT)
+        assert posts.owners == [SECOND_TRACKING_OWNER, TRACKING_OWNER]
+        reset_internal_post_tracking()
+
     def test_closing_a_recorder_leaves_another_owner_tracking(self, tmp_path, event_queue):
         """A recorder closing never switches tracking off under another owner (a replay)."""
-        start_tracking_internal_posts()
+        start_tracking_internal_posts(owner=TRACKING_OWNER)
         GameplayRecorder(path=tmp_path / 'play.jsonl.gz', header={}).close()
         post_event(pygame.event.Event(pygame.QUIT))
 
         assert posts_are_tracked() is True
         assert pending_internal_posts() == [(pygame.QUIT, {})]
-        stop_tracking_internal_posts()
+        stop_tracking_internal_posts(owner=TRACKING_OWNER)
 
     def test_stopping_with_no_owner_stays_at_zero(self, event_queue):
-        """An unmatched stop cannot make the count negative (a later start still tracks)."""
-        stop_tracking_internal_posts()
-        start_tracking_internal_posts()
+        """An unmatched stop changes nothing (a later start still tracks)."""
+        stop_tracking_internal_posts(owner=TRACKING_OWNER)
+        start_tracking_internal_posts(owner=TRACKING_OWNER)
 
         assert posts_are_tracked() is True
-        stop_tracking_internal_posts()
+        stop_tracking_internal_posts(owner=TRACKING_OWNER)
         assert posts_are_tracked() is False
 
     def test_reset_forgets_owners_and_pending_posts(self, event_queue):
         """reset_internal_post_tracking: no owners and nothing pending (a new run, a test)."""
-        start_tracking_internal_posts()
+        start_tracking_internal_posts(owner=TRACKING_OWNER)
         post_event(pygame.event.Event(pygame.QUIT))
         reset_internal_post_tracking()
 
@@ -1169,7 +1237,7 @@ class TestInternalPostTracking:
 
     def test_pending_posts_are_the_trackers_own_list(self, event_queue):
         """event_origin removes a match from pending_internal_posts() (a replay's pump does)."""
-        start_tracking_internal_posts()
+        start_tracking_internal_posts(owner=TRACKING_OWNER)
         post_event(pygame.event.Event(pygame.QUIT))
         pending = pending_internal_posts()
         (pumped,) = pygame.event.get()
@@ -1186,15 +1254,15 @@ class TestInternalPostTracking:
         first = EngineContext(name='first')
         second = EngineContext(name='second')
         with first.active():
-            start_tracking_internal_posts()
+            start_tracking_internal_posts(owner=TRACKING_OWNER)
             post_event(pygame.event.Event(pygame.QUIT))
         with second.active():
-            start_tracking_internal_posts()
+            start_tracking_internal_posts(owner=TRACKING_OWNER)
             forget_pending_posts()
-            stop_tracking_internal_posts()
+            stop_tracking_internal_posts(owner=TRACKING_OWNER)
         with first.active():
             first_pending = list(pending_internal_posts())
-            stop_tracking_internal_posts()
+            stop_tracking_internal_posts(owner=TRACKING_OWNER)
         pygame.event.clear()
 
         assert first_pending == [(pygame.QUIT, {})]
@@ -1203,90 +1271,15 @@ class TestInternalPostTracking:
         """reset_internal_post_tracking (every GameEngine.__init__) resets only its context."""
         first = EngineContext(name='first')
         with first.active():
-            start_tracking_internal_posts()
+            start_tracking_internal_posts(owner=TRACKING_OWNER)
         with EngineContext(name='second').active():
             reset_internal_post_tracking()
         with first.active():
             first_still_tracks = posts_are_tracked()
-            stop_tracking_internal_posts()
+            stop_tracking_internal_posts(owner=TRACKING_OWNER)
 
         assert first_still_tracks is True
-        stop_tracking_internal_posts()
-
-
-class TestKeepingThePostTrackingAsItIs:
-    """``keeping_the_post_tracking_as_it_is`` puts the whole tracker back after what runs inside."""
-
-    @staticmethod
-    def tracker_state() -> tuple[int, list[object], list[object], list[object]]:
-        posts = current_context().value(slot=recording.INTERNAL_POSTS_SLOT)
-        return (
-            posts.owner_count,
-            list(posts.pending),
-            list(posts.live_game_posts),
-            list(posts.input_posts),
-        )
-
-    @staticmethod
-    def plant_posts() -> None:
-        posts = current_context().value(slot=recording.INTERNAL_POSTS_SLOT)
-        posts.owner_count = 1
-        pending = (pygame.USEREVENT, {'pending': True})
-        posts.pending.append(pending)
-        posts.live_game_posts.append(pending)
-        posts.input_posts.append((pygame.USEREVENT, {'input': True}))
-
-    def test_the_owner_count_and_every_post_list_come_back(self):
-        """A stop that reaches zero clears the lists and the owners: both are put back."""
-        self.plant_posts()
-        before = self.tracker_state()
-
-        with keeping_the_post_tracking_as_it_is():
-            stop_tracking_internal_posts()
-            assert self.tracker_state() == (0, [], [], [])
-
-        assert self.tracker_state() == before
-        assert before[1:] != ([], [], [])
-
-    def test_a_start_inside_is_given_back_too(self):
-        self.plant_posts()
-        before = self.tracker_state()
-
-        with keeping_the_post_tracking_as_it_is():
-            start_tracking_internal_posts()
-            start_tracking_internal_posts()
-
-        assert self.tracker_state() == before
-
-    def test_it_puts_the_tracker_back_when_what_runs_inside_raises(self):
-        self.plant_posts()
-        before = self.tracker_state()
-
-        def stop_then_fail() -> None:
-            with keeping_the_post_tracking_as_it_is():
-                stop_tracking_internal_posts()
-                message = 'planted'
-                raise RuntimeError(message)
-
-        with pytest.raises(RuntimeError, match='planted'):
-            stop_then_fail()
-
-        assert self.tracker_state() == before
-
-    def test_nested_uses_each_put_back_what_they_found(self):
-        self.plant_posts()
-        outermost = self.tracker_state()
-
-        with keeping_the_post_tracking_as_it_is():
-            start_tracking_internal_posts()
-            inner_found = self.tracker_state()
-            with keeping_the_post_tracking_as_it_is():
-                stop_tracking_internal_posts()
-                stop_tracking_internal_posts()
-            assert self.tracker_state() == inner_found
-            stop_tracking_internal_posts()
-
-        assert self.tracker_state() == outermost
+        stop_tracking_internal_posts(owner=TRACKING_OWNER)
 
 
 class TestDiscardCustomEventsQueuedBeforeTheRun:

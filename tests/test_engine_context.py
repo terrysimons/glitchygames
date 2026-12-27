@@ -1314,7 +1314,7 @@ def check_internal_post_tracker(*, first: EngineContext, second: EngineContext) 
     """Each context keeps its own internal-post tracker, and the default context its own."""
     default_running = live_game_code_running()
     with first.active():
-        start_tracking_internal_posts()
+        start_tracking_internal_posts(owner=first)
         set_live_game_code_running(running=True)
     with second.active():
         assert live_game_code_running() is False

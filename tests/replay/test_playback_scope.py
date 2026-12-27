@@ -919,6 +919,51 @@ class TestPlaybackSourcesDefersToTheInstalledDoors:
         assert base.stop_requested
         assert scope.stop_requested
 
+    def test_retiring_after_a_build_drops_its_own_state_and_calls_nothing_of_sdl(
+        self, mocker: MockerFixture
+    ):
+        """The scope and its replay are retired late: no SDL flag, no music, own claim only."""
+        scope, _base, played = self._scope_over_a_watched_replay(mocker=mocker)
+        played._real_input_block.block()
+        set_allowed = mocker.spy(pygame.event, 'set_allowed')
+        retire_silencer = mocker.spy(scope._silencer, 'retire')
+        finish_silencer = mocker.spy(scope._silencer, 'finish')
+
+        scope.on_retired_after_a_build()
+
+        retire_silencer.assert_called_once_with()
+        finish_silencer.assert_not_called()
+        assert not played._real_input_block.is_active
+        set_allowed.assert_not_called()
+
+    def test_retiring_a_replay_with_a_rebuild_stops_the_rebuild_following_the_music(
+        self, mocker: MockerFixture
+    ):
+        FakeMeasuredClock(mocker=mocker)
+        replay = minimal_sources(
+            frames=[recorded_frame(frame_number=index) for index in range(3)],
+            options=DEFAULT_REPLAY_OPTIONS.model_copy(update={'pause_at_frame': 2}),
+        )
+        assert replay._rebuild is not None
+        stop_following = mocker.spy(replay._rebuild, 'stop_following_music')
+
+        replay.on_retired_after_a_build()
+
+        stop_following.assert_called_once_with()
+
+    def test_returning_after_a_failed_build_blocks_real_input_at_sdl_again(
+        self, mocker: MockerFixture
+    ):
+        scope, _base, played = self._scope_over_a_watched_replay(mocker=mocker)
+        played._real_input_block.block()
+        pygame.event.set_allowed(list(played._real_input_block.event_types))
+
+        scope.on_returned_after_a_failed_build()
+
+        assert played._real_input_block.is_active
+        assert pygame.event.get_blocked(pygame.MOUSEMOTION)
+        played._real_input_block.restore()
+
     def test_end_frame_compares_then_lets_the_installed_doors_end_the_frame(
         self, mocker: MockerFixture
     ):
