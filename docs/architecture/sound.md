@@ -640,7 +640,9 @@ key never compiles anything.
 `glitchygames.audio.render_to_file(sound, path, ...)` writes a sound to a WAV file with no audio
 device; `glitchygames sound-render SOURCE --sound-output PATH [--sample-format int16|float32]`
 does the same from the command line (16-bit PCM by default; it prints the frames, rate, peak and
-how many samples clipped). A sound rendered alone is its compiled buffer, bit for bit.
+how many samples clipped). A sound rendered alone is its compiled buffer, bit for bit. The command
+line never replaces a file: an existing `--sound-output` is refused before anything is written,
+with `PATH: already exists; not replacing it` and exit `CANNOT_WRITE_OUTPUT` (73).
 
 ## Inside the package
 

@@ -44,7 +44,6 @@ migrated; ``OPTIONS_REFUSED`` when the migrated file would overwrite its input;
 
 from __future__ import annotations
 
-import os
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
@@ -70,6 +69,7 @@ from glitchygames.audio.waves import current_wave_registry
 from glitchygames.exit_codes import ExitCode
 from glitchygames.output_files import (
     NoReplaceWriteUnsupportedError,
+    already_exists_message,
     output_refusal,
     write_aside_then_replace,
 )
@@ -113,7 +113,7 @@ def sound_render(*, source: str, output: Path, sample_format: str) -> ExitCode:
     if not sound_path.is_file():
         sys.stderr.write(f'{sound_path}: no such sound file\n')
         return ExitCode.MISSING_INPUT
-    refusal = output_refusal(path=output)
+    refusal = output_refusal(path=output, replace_existing=False)
     if refusal is not None:
         sys.stderr.write(f'{refusal}\n')
         return ExitCode.CANNOT_WRITE_OUTPUT
@@ -200,40 +200,10 @@ def migrated_path(*, path: Path) -> Path:
     return path.with_name(f'{path.stem}{MIGRATED_SUFFIX}')
 
 
-def _already_exists_message(*, destination: Path) -> str:
-    """Name a refusal to replace a file.
-
-    Args:
-        destination: The file that is there.
-
-    Returns:
-        The one-line message.
-    """
-    return f'{destination}: already exists; not replacing it'
-
-
-def _destination_refusal(*, destination: Path) -> str | None:
-    """Say why the migrated file cannot be written: it exists, or ``output_refusal``'s reason.
-
-    A file already there is never replaced: it may have been edited by hand since an earlier
-    migration. A directory is left to ``output_refusal``, which names it as one.
-
-    Args:
-        destination: Where the version 1 file would go.
-
-    Returns:
-        The reason (one line, naming the path), or None when the file can be written.
-    """
-    if os.path.lexists(destination) and not destination.is_dir():
-        # lexists: a dangling symbolic link is a name taken too
-        return _already_exists_message(destination=destination)
-    return output_refusal(path=destination)
-
-
 def _publish_migrated(*, path: Path, destination: Path, text: str) -> ExitCode:
     """Write the migrated text beside its destination, check it loads, and publish it.
 
-    The publish never replaces: a file that appears after ``_destination_refusal`` looked is
+    The publish never replaces: a file that appears after ``output_refusal`` looked is
     refused too (``write_aside_then_replace`` with ``replace_existing=False``).
 
     Args:
@@ -255,7 +225,7 @@ def _publish_migrated(*, path: Path, destination: Path, text: str) -> ExitCode:
             destination=destination, write=write_checked, replace_existing=False
         )
     except FileExistsError:
-        sys.stderr.write(f'{_already_exists_message(destination=destination)}\n')
+        sys.stderr.write(f'{already_exists_message(path=destination)}\n')
         return ExitCode.CANNOT_WRITE_OUTPUT
     except NoReplaceWriteUnsupportedError:
         sys.stderr.write(
@@ -304,7 +274,7 @@ def sound_migrate(*, path: Path, output: Path | None) -> ExitCode:  # ruff: igno
         sys.stderr.write(f'{path} cannot be migrated to version {CURRENT_SCHEMA_VERSION} yet:\n')
         sys.stderr.writelines(f'  {problem}\n' for problem in problems)
         return ExitCode.UNUSABLE_INPUT
-    refusal = _destination_refusal(destination=destination)
+    refusal = output_refusal(path=destination, replace_existing=False)
     if refusal is not None:
         sys.stderr.write(f'{refusal}\n')
         return ExitCode.CANNOT_WRITE_OUTPUT

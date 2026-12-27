@@ -259,6 +259,12 @@ supervisor actions replay exactly. A future cheat device will use this hook and 
 
 ## Recording (`--record-trace PATH`)
 
+`--record-trace` writes a new file: a PATH that is already there (a dangling symbolic link too)
+is refused before the game runs, with one line (`PATH: already exists; not replacing it`) and
+`CANNOT_WRITE_OUTPUT` (73), and nothing is opened, so the file keeps every byte. Move or delete
+the old recording first. The tools that re-record a file on purpose (`record-session`, the golden
+harness, `--rebaseline`, `--replay-digest`) still replace theirs (bugs/2026-12-27-record-trace-and-sound-render-replace-a-file.md).
+
 A recording is a gzip JSON Lines trace (format version 3; versions 2 and 3 can be read): a
 header line, then exactly one line per main-loop frame. Each frame holds its `dt`, every event
 batch the engine read from SDL's queue (each event tagged `external` or `internal`) and the
@@ -944,7 +950,7 @@ writes what that code did to NEW: the same inputs and a new picture. The contrac
   the finished `NEW.partial` is kept, its path logged and printed, and the run exits
   `CANNOT_WRITE_OUTPUT` (73). NEW is never OLD, and `NEW.partial` is never OLD either. A
   `NEW.partial` that cannot be written at all is refused before the replay starts, with one
-  line and `CANNOT_WRITE_OUTPUT` (73), as is an unwritable `--record-trace` or
+  line and `CANNOT_WRITE_OUTPUT` (73), as is an unwritable `--record-trace` (or one that is already there) or
   `--replay-digest` file. NEW is an original, never a bookmarked copy (OLD's
   `bookmarked_copy_of` is dropped), so S on a replay of NEW never rewrites it.
 - It prints one line to stdout and exits `SUCCESS` (0), however many frames differ:
@@ -1067,7 +1073,7 @@ own git repository.
 | `clear-published` | no | `--clear-published [--pending PATH]` | `glitchygames clear-published [--pending PATH]` |
 | `report` | no | `--report PATH [--threshold PERCENT] [--minimum-ms MS] [--spans N]` | `glitchygames report PATH` with the same options |
 | `performance-pages` | no | `--performance-pages DIRECTORY [--published]` | `glitchygames performance-pages DIRECTORY [--published]` |
-| `sound-render` | no | `--sound-render SOURCE --sound-output PATH [--sample-format int16\|float32]` (SOURCE: `sounds/pickups.toml#coin` or a WAV file; offline, no audio device; `int16` by default; prints `wrote PATH: N frames at R Hz, peak P, C samples clipped`; exit 66 for a missing source, 65 for one that cannot be compiled, 73 when the output cannot be written) | `glitchygames sound-render SOURCE` with the same options |
+| `sound-render` | no | `--sound-render SOURCE --sound-output PATH [--sample-format int16\|float32]` (SOURCE: `sounds/pickups.toml#coin` or a WAV file; offline, no audio device; `int16` by default; prints `wrote PATH: N frames at R Hz, peak P, C samples clipped`; exit 66 for a missing source, 65 for one that cannot be compiled, 73 when the output already exists (never replaced) or cannot be written) | `glitchygames sound-render SOURCE` with the same options |
 | `sound-migrate` | no | `--sound-migrate FILE [--migrated-output PATH]` (a version 0 recipe file to version 1, default `<stem>.v1.toml` beside it, never over FILE or any existing file) | `glitchygames sound-migrate FILE [--migrated-output PATH]` |
 | `sound-cache-list` | no | `--sound-cache-list` (the game's own sound cache folders) | `glitchygames sound-cache-list [--game GAME ...]` (default: the whole cache root) |
 | `sound-cache-size` | no | `--sound-cache-size` | `glitchygames sound-cache-size [--game GAME ...]` (default: the whole cache root) |

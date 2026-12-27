@@ -330,6 +330,26 @@ def test_sound_render_to_an_unwritable_path_cannot_write_output(tmp_path, capsys
     assert f'{directory} is a directory' in capsys.readouterr().err
 
 
+def test_sound_render_refuses_to_replace_a_file_that_is_already_there(tmp_path, capsys):
+    """An existing --sound-output is refused (CANNOT_WRITE_OUTPUT) and left as it was."""
+    sound_file = tmp_path / 'pickups.toml'
+    sound_file.write_text(COIN_FILE, encoding='utf-8')
+    output = tmp_path / 'coin.wav'
+    output.write_bytes(b'an earlier render')
+
+    status = command.main(['sound-render', f'{sound_file}#coin', '--sound-output', str(output)])
+
+    captured = capsys.readouterr()
+    assert status == ExitCode.CANNOT_WRITE_OUTPUT
+    assert f'{output}: already exists; not replacing it' in captured.err
+    assert not captured.out
+    assert output.read_bytes() == b'an earlier render'
+    assert sorted(path.name for path in tmp_path.iterdir()) == sorted([
+        sound_file.name,
+        output.name,
+    ])
+
+
 def test_sound_render_without_an_output_is_refused(tmp_path):
     """``--sound-output`` is required: without it the tool is refused, OPTIONS_REFUSED."""
     sound_file = tmp_path / 'pickups.toml'

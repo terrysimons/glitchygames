@@ -1207,6 +1207,37 @@ class TestTheRecordingHeader:
         assert 'lexend-regular' in recorded_font_ids
 
 
+class TestARecordingIsANewFile:
+    """--record-trace writes a new file: one already there is refused, never replaced."""
+
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot write --record-trace')
+    def test_a_recording_over_a_file_already_there_is_refused_and_leaves_it_as_it_was(
+        self, mocker, tmp_path, caplog
+    ):
+        """--record-trace PATH with PATH there: CANNOT_WRITE_OUTPUT, one line, no byte changed."""
+        recording_path = tmp_path / 'earlier.jsonl.gz'
+        recording_path.write_bytes(b'an earlier recording')
+        caplog.clear()
+        with engine_run_environment(mocker), pytest.raises(SystemExit) as exit_info:
+            run_engine('--record-trace', str(recording_path))
+        assert exit_info.value.code == ExitCode.CANNOT_WRITE_OUTPUT
+        refusals = [record for record in caplog.records if 'Cannot write' in record.getMessage()]
+        assert len(refusals) == 1
+        assert f'{recording_path}: already exists; not replacing it' in refusals[0].getMessage()
+        assert refusals[0].exc_info is None
+        assert recording_path.read_bytes() == b'an earlier recording'
+        assert Script.logic_dts == []
+
+    @pytest.mark.draws_frames
+    def test_a_recording_to_a_new_path_is_written_as_before(self, mocker, tmp_path):
+        """--record-trace to a path that is not there writes the recording."""
+        recording_path = tmp_path / 'new.jsonl.gz'
+        with engine_run_environment(mocker):
+            _schedule_quit_in_arrival()
+            run_engine('--record-trace', str(recording_path))
+        assert read_trace_result(path=recording_path).is_complete
+
+
 class TestRecordingEdgeCases:
     """Recording set-up that the normal run does not reach."""
 

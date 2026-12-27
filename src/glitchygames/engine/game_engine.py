@@ -1208,6 +1208,11 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
     # RecordingSources it installs write to it. A class default so it reads None on an engine
     # whose __init__ did not run.
     trace_recorder: GameplayRecorder | None = None
+    # False: --record-trace PATH refuses a PATH that is already there (CANNOT_WRITE_OUTPUT,
+    # before anything is opened: bugs/2026-12-27-record-trace-and-sound-render-replace-a-file.md).
+    # A tool that re-records a file on purpose (record-session, the golden harness) sets it True
+    # on its engine before ``__init__`` runs, which is when the outputs are checked.
+    replaces_an_existing_recording: bool = False
     # True once a recording's file could not be written (GameplayRecorder.write_failed, read as
     # it is closed): the run then exits CANNOT_WRITE_OUTPUT (BUGS.md #82). Set on the instance
     # only; the class default reads False on an engine whose __init__ did not run.
@@ -3467,7 +3472,8 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         """Exit with ExitCode.CANNOT_WRITE_OUTPUT if an output file of the run cannot be written.
 
         Checked before any game code runs (``glitchygames.output_files.output_refusal``):
-        ``--record-trace``'s recording, ``--rebaseline``'s partial file (NEW itself is only
+        ``--record-trace``'s recording (refused when a file is already there, unless the tool
+        re-records on purpose), ``--rebaseline``'s partial file (NEW itself is only
         moved into place at the end: glitchygames/replay/rebaseline.py, rule 4) and
         ``--replay-digest``'s digest file. The refusal is logged on one line, without a
         traceback.
@@ -3476,18 +3482,29 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             options: The parsed options (a recording over a replay already refused).
 
         """
-        outputs: list[tuple[str, Path]] = []
+        # Each output with whether it may replace a file that is there. --record-trace means a
+        # new file unless a tool re-records one on purpose (``replaces_an_existing_recording``:
+        # ``record-session``); a rebaseline's partial file and a digest file are rewritten
+        outputs: list[tuple[str, Path, bool]] = []
         record_trace_path = options.get('record_trace')
         if record_trace_path is not None:
-            outputs.append(('--record-trace', Path(record_trace_path)))
+            outputs.append((
+                '--record-trace',
+                Path(record_trace_path),
+                self.replaces_an_existing_recording,
+            ))
         rebaseline_path = options.get('rebaseline')
         if rebaseline_path is not None:
-            outputs.append(('--rebaseline', partial_path(destination=Path(rebaseline_path))))
+            outputs.append((
+                '--rebaseline',
+                partial_path(destination=Path(rebaseline_path)),
+                True,
+            ))
         replay_digest_path = options.get('replay_digest')
         if replay_digest_path is not None:
-            outputs.append(('--replay-digest', Path(replay_digest_path)))
-        for flag, path in outputs:
-            refusal_reason = output_refusal(path=path)
+            outputs.append(('--replay-digest', Path(replay_digest_path), True))
+        for flag, path, replace_existing in outputs:
+            refusal_reason = output_refusal(path=path, replace_existing=replace_existing)
             if refusal_reason is not None:
                 self.log.error('Cannot write %s: %s', flag, refusal_reason)
                 exit_with(exit_code=ExitCode.CANNOT_WRITE_OUTPUT)

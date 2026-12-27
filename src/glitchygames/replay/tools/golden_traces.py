@@ -504,6 +504,7 @@ class GoldenTraceEngine(GameEngine):
         icon: pygame.Surface | Path | str | None = None,
         *,
         stand_in_devices: Sequence[DeviceDescriptor] | None = None,
+        replaces_an_existing_recording: bool = False,
     ) -> None:
         """Build the engine, its live doors serving the stand-in devices if any are given.
 
@@ -516,8 +517,13 @@ class GoldenTraceEngine(GameEngine):
             stand_in_devices: Devices that exist only in this run, plugged in from its start:
                 None (the default) for the live doors' real devices, an empty sequence for no
                 devices at all, a non-empty one for exactly those stand-ins.
+            replaces_an_existing_recording: True when the run re-records a file on purpose (a
+                golden or demo recording), so ``--record-trace`` does not refuse a path that is
+                there; False (the default) is a player's ``--record-trace``, which does.
 
         """
+        # Read by the outputs check, which GameEngine.__init__ runs
+        self.replaces_an_existing_recording = replaces_an_existing_recording
         # Read by build_live_sources, which GameEngine.__init__ calls
         self.stand_in_devices = stand_in_devices
         super().__init__(game=game, icon=icon)
@@ -632,7 +638,11 @@ def _start_game(
         *seed_arguments(random_seed=random_seed),
         *(extra_arguments or []),
     ]):
-        engine = GoldenTraceEngine(game=scene_class, stand_in_devices=stand_in_devices)
+        engine = GoldenTraceEngine(
+            game=scene_class,
+            stand_in_devices=stand_in_devices,
+            replaces_an_existing_recording=True,
+        )
     if engine.scene_manager is not manager:
         message = "The golden game's engine did not install the harness's scene manager"
         raise GoldenTraceSceneManagerError(message)

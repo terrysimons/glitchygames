@@ -1224,7 +1224,7 @@ SOUND_OUTPUT_OPTION = ToolOption(
     kind='path',
     metavar='PATH',
     required=True,
-    help='with --sound-render: the WAV file to write',
+    help='with --sound-render: the WAV file to write, never one already there',
 )
 SAMPLE_FORMAT_OPTION = ToolOption(
     flag='--sample-format',
@@ -1252,7 +1252,8 @@ TOOLS: tuple[Tool, ...] = (
         name='record-trace',
         help=(
             'record the session (sprites, frame times, input events, random seed) to a '
-            'gzip JSON Lines trace for inspection and later replay (default: off)'
+            'gzip JSON Lines trace for inspection and later replay; a file already there is '
+            f'refused, never replaced (exit {ExitCode.CANNOT_WRITE_OUTPUT:d}) (default: off)'
         ),
         options=(RANDOM_SEED_OPTION, HEADLESS_OPTION),
         runs_game=True,
@@ -1446,7 +1447,8 @@ TOOLS: tuple[Tool, ...] = (
             'render a sound offline to a WAV file, opening no audio device (the compiled '
             f'buffer bit for bit); exits {ExitCode.SUCCESS:d}, {ExitCode.MISSING_INPUT:d} for a '
             f'missing file, {ExitCode.UNUSABLE_INPUT:d} for a sound that cannot be read or '
-            f'compiled, {ExitCode.CANNOT_WRITE_OUTPUT:d} for an output that cannot be written; '
+            f'compiled, {ExitCode.CANNOT_WRITE_OUTPUT:d} for an output that exists or cannot be '
+            'written; '
             'runs no game (default: off)'
         ),
         options=(SOUND_OUTPUT_OPTION, SAMPLE_FORMAT_OPTION),

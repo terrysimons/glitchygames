@@ -3,9 +3,11 @@
 - ``output_refusal``: why an output file cannot be written, asked before a run starts
   (``--record-trace``'s recording, ``--rebaseline``'s partial file, ``--replay-digest``'s digest
   file), so the engine refuses it with ``ExitCode.CANNOT_WRITE_OUTPUT`` and one line before any
-  game code runs, instead of failing part way with a traceback. It creates the parent
-  directories (as the writers do) and opens the file for appending; a file the check created
-  is removed again. The parent directories it created stay (the writer would create them
+  game code runs, instead of failing part way with a traceback. With ``replace_existing=False``
+  (an output that means a new file: ``--record-trace``, ``sound-render``'s ``--sound-output``,
+  sound-migrate's file) a name already taken is refused before anything is opened. It creates
+  the parent directories (as the writers do) and opens the file for appending; a file the check
+  created is removed again. The parent directories it created stay (the writer would create them
   anyway), even when the run is then refused for another reason.
 - ``partial_path``: the file an output is written to before it is moved into place
   (``<name>.partial``, next to it).
@@ -127,11 +129,30 @@ def write_text_whole(*, destination: Path, text: str) -> None:
     write_aside_then_replace(destination=destination, write=write_and_sync)
 
 
-def output_refusal(*, path: Path) -> str | None:
+def already_exists_message(*, path: Path) -> str:
+    """Say, in one line naming the path, that an output is not replaced because it is there.
+
+    Args:
+        path: The file that is there.
+
+    Returns:
+        The one-line message.
+
+    """
+    return f'{path}: already exists; not replacing it'
+
+
+def output_refusal(*, path: Path, replace_existing: bool) -> str | None:
     """Say why an output file cannot be written, before the run that writes it starts.
+
+    Nothing is opened for writing when the path is refused: a file that is there is never
+    truncated by the check, or by a run the check refused.
 
     Args:
         path: The output's file.
+        replace_existing: True when the output is a file the tool rewrites on purpose (a golden
+            recording, a digest file, a partial file), False when it means a new file: a name
+            already taken (a dangling symbolic link too) is then refused.
 
     Returns:
         The reason (one line, naming the path), or None when the file can be written.
@@ -139,6 +160,9 @@ def output_refusal(*, path: Path) -> str | None:
     """
     if path.is_dir():
         return f'{path} is a directory'
+    if not replace_existing and os.path.lexists(path):
+        # lexists: a dangling symbolic link is a name taken too
+        return already_exists_message(path=path)
     existed = path.exists()
     try:
         path.parent.mkdir(parents=True, exist_ok=True)

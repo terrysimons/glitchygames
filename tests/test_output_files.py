@@ -34,7 +34,7 @@ class TestOutputRefusal:
         """A file the check created is removed again; the parent directories it made stay."""
         output_path = tmp_path / 'nested' / 'recording.jsonl.gz'
 
-        assert output_refusal(path=output_path) is None
+        assert output_refusal(path=output_path, replace_existing=True) is None
         assert not output_path.exists()
         assert output_path.parent.is_dir()
 
@@ -43,12 +43,40 @@ class TestOutputRefusal:
         output_path = tmp_path / 'recording.jsonl.gz'
         output_path.write_bytes(b'earlier contents')
 
-        assert output_refusal(path=output_path) is None
+        assert output_refusal(path=output_path, replace_existing=True) is None
         assert output_path.read_bytes() == b'earlier contents'
 
     def test_a_directory_is_refused(self, tmp_path: Path) -> None:
         """A directory cannot be an output file: the reason names the path."""
-        assert output_refusal(path=tmp_path) == f'{tmp_path} is a directory'
+        assert output_refusal(path=tmp_path, replace_existing=True) == f'{tmp_path} is a directory'
+        assert output_refusal(path=tmp_path, replace_existing=False) == f'{tmp_path} is a directory'
+
+    def test_a_new_file_means_a_new_file_so_a_file_there_is_refused_and_not_truncated(
+        self, tmp_path: Path
+    ) -> None:
+        """``replace_existing=False``: a name taken is refused naming it, its bytes untouched."""
+        output_path = tmp_path / 'recording.jsonl.gz'
+        output_path.write_bytes(b'earlier contents')
+
+        assert output_refusal(path=output_path, replace_existing=False) == (
+            f'{output_path}: already exists; not replacing it'
+        )
+        assert output_path.read_bytes() == b'earlier contents'
+
+    def test_a_dangling_symbolic_link_is_a_name_taken(self, tmp_path: Path) -> None:
+        """A link whose target is missing is refused too, and nothing is created through it."""
+        link = tmp_path / 'link.jsonl.gz'
+        link.symlink_to(tmp_path / 'missing-target')
+
+        assert output_refusal(path=link, replace_existing=False) is not None
+        assert not (tmp_path / 'missing-target').exists()
+
+    def test_a_new_path_is_accepted_when_new_files_are_meant(self, tmp_path: Path) -> None:
+        """No file there: nothing to refuse, and nothing left behind."""
+        output_path = tmp_path / 'fresh.jsonl.gz'
+
+        assert output_refusal(path=output_path, replace_existing=False) is None
+        assert not output_path.exists()
 
 
 class TestWriteAsideWithoutReplacing:
