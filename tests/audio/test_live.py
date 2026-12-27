@@ -52,6 +52,7 @@ from tests.audio.pending_callback import (
     landed_on_the_nothing_queued_side,
     spin_until,
     stage_until_observed,
+    undo_a_promoted_stage,
     until_idle_with_a_chunk_queued,
 )
 from tests.audio.voice_support import LIBRARY_CHANNELS, LIVE_POOL, start_reserved_mixer
@@ -1390,8 +1391,9 @@ class TestChannelStateFromTheTable:
         The chunk queued in it is promoted (gapless play, intended), so the table names it in the
         playing slot and the queue slot is empty: a stop must still leave nothing named or held.
         """
-        stream, channel = self._stream_in('ended, callback pending', state=VoiceState.PLAYING)
-        channel.pending = 'decide'
+        stream, channel = self._stream_in('playing', state=VoiceState.PLAYING)
+        channel.end_chunk(reads_queue_late=True)  # pending: the queue slot is read when it runs
+        assert channel.pending == 'decide'
         chunk = TableChunk('queued in the window')
         stream._held_chunks.append(chunk)
         channel.queue(chunk)
@@ -1612,10 +1614,9 @@ class TestPendingEndCallback:
             )
 
         def _undo():
-            pygame.mixer.Channel.stop(channel)  # the promoted chunk, playing: the table clears
-            stream._held_chunks[:] = [
-                held for held in stream._held_chunks if held is not staged[-1]
-            ]
+            undo_a_promoted_stage(
+                channel=channel, held_chunks=stream._held_chunks, chunk=staged[-1]
+            )
 
         stage_until_observed(stage_once=_stage_once, undo=_undo)
         return staged[-1]
@@ -1634,6 +1635,26 @@ class TestStagingBehindTheEndCallback:
 
         assert attempt == 3
         assert undone == [1, 2]
+
+    def test_a_miss_stops_the_channel_and_releases_the_chunk_before_the_next_attempt(self, mocker):
+        """The undo, from pygame's Channel contract: ``stop`` runs the end callback."""
+        channel = mocker.Mock(spec=pygame.mixer.Channel)
+        chunk, other = TableChunk('promoted'), TableChunk('held for another reason')
+        held_chunks = [other, chunk]
+        seen_before_each_attempt = []
+
+        def stage_once():
+            seen_before_each_attempt.append((channel.stop.call_count, list(held_chunks)))
+            return len(seen_before_each_attempt) == 2
+
+        stage_until_observed(
+            stage_once=stage_once,
+            undo=lambda: undo_a_promoted_stage(
+                channel=channel, held_chunks=held_chunks, chunk=chunk
+            ),
+        )
+
+        assert seen_before_each_attempt == [(0, [other, chunk]), (1, [other])]
 
     def test_a_staging_that_never_lands_fails_naming_its_attempts(self):
         attempts = []

@@ -91,6 +91,18 @@ def stage_until_observed(*, stage_once: Callable[[], bool], undo: Callable[[], N
     raise StagingError(message)
 
 
+def undo_a_promoted_stage[ChunkT](
+    *, channel: pygame.mixer.Channel, held_chunks: list[ChunkT], chunk: ChunkT
+) -> None:
+    """Undo a staging the callback promoted: stop the channel and release the chunk.
+
+    The stop runs the callback, which clears the playing slot; the chunk leaves the stream's held
+    list so the next attempt starts from a channel naming nothing.
+    """
+    channel.stop()
+    held_chunks[:] = [held for held in held_chunks if held is not chunk]
+
+
 def spin_until(condition: Callable[[], bool]) -> None:
     """Wait for a condition without giving up the GIL.
 

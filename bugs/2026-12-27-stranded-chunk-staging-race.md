@@ -24,11 +24,15 @@
   landed); forced on every attempt: 5/5 raise `StagingError` naming the 5 attempts.
 - **Test gap**: the model of the table (`TableChannel`) decided the callback at the chunk's end,
   so no test had the callback read the queue slot after the test filled it, and the real-mixer
-  helper reported a staged state it had not observed. Regression tests: `TableChannel.end_chunk(
-  reads_queue_late=True)` plus a stop that must leave the table and the held chunks empty
-  (`test_a_chunk_queued_in_the_window_the_callback_promotes_is_removed_by_a_stop`);
-  `TestStagingBehindTheEndCallback` (retry, bound, and what counts as landed). Planted defect:
-  a `stage_until_observed` that ignores the observation turns two of them red.
+  helper reported a staged state it had not observed. Tests: `TestStagingBehindTheEndCallback`
+  covers the helper (retry, the bound and its message, what counts as landed, and that the undo
+  stops the channel and releases the chunk before the next attempt; each planted defect turns one
+  red). `test_a_chunk_queued_in_the_window_the_callback_promotes_is_removed_by_a_stop`
+  (`TableChannel.end_chunk(reads_queue_late=True)`) is a product-behavior test of `stop_now`, not
+  a regression test of `_strand`. The real-mixer retry itself is exercised only by the
+  forced-window shim run above, never by the suite. If a miss were instead the callback not
+  having run yet (not a promote), `Channel.stop` starts the queued chunk and the next attempt
+  waits for it to end: self-healing, not exercised.
 - **Class**: a test helper that stages a real-mixer state after a *read* of a flag that the
   asynchronous actor sets before it has finished deciding, and then asserts the staged state
   without observing it. Swept: `until_idle_with_a_chunk_queued` users
