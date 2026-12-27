@@ -3770,6 +3770,9 @@ def performance_test(session: nox.Session) -> None:
         '-p',
         'no:xdist',
         '--benchmark-only',
+        # addopts' --log-cli-level=WARNING is cleared above: ask for ERROR records live, so a
+        # passing benchmark's ERROR (the steal-immediate benchmark's late stealers) shows in CI
+        '--log-cli-level=ERROR',
         *_BENCHMARK_PATHS,
     )
 

@@ -1916,6 +1916,15 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
 
 ## Performance and pacing
 
+- **Performance data in S3, sub-plan 2b (tool placement): in progress on its own branch, draft PR
+  to come** (the owner deferred it on 2026-12-15 and resumed it on 2026-12-27, merging main into
+  the branch first). Branch `feature/performance-data-in-s3-2b-tool-placement` (tip `02deddae6`
+  before that merge, 18 commits from 2026-12-13, 25 files, +1629/-559): it removes the
+  git-history placement code (`landed_row_files`, `landed_rows`) and adds `LandedHistoryError` for
+  a shallow clone or a missing landed ref, with plan alignments for sub-plans 2, 4 and 5. Not on
+  origin until its draft PR; the merge of main into it conflicts in 9 files. Still waiting with
+  it: #382's infra deploy and the S3 sync exit code. Master plan:
+  `plans/2026-12-12-performance-data-in-s3.md`.
 - **The performance store's waiting items** (sub-plan 3's final review, 2026-12-13;
   `plans/2026-12-12-performance-data-in-s3-3-store.md`):
   - `measure-on-raspberry-pi` sends each Pi's `history-*` rows again on every run. The store
@@ -2292,6 +2301,10 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
   (`xattr -w com.dropbox.ignored 1 <path>`).
 - Optional: lazy-import `speech_recognition` so the audio import chain doesn't load `aifc` (its
   deprecation warning is already filtered in `pyproject.toml`).
+- [ ] An `aifc` `DeprecationWarning` was seen once under `-W error` while the `standard-aifc`
+  package was installed (2026-12-27, while testing `tests/audio/test_live.py`; not reproduced
+  since). Investigate: which import reached `aifc` (`speech_recognition`, as above?), why the
+  `pyproject.toml` filter did not catch it, and whether `standard-aifc` should be a dependency.
 - **Bundle the dependencies' license texts into the Bitmappy binary** (found 2026-10-28 writing
   README.md's license obligations). `bitmappy.spec` freezes one executable and collects no
   license files, so a distributed build does not carry pygame-ce's LGPL-2.1, the MPL-2.0 and

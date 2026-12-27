@@ -18,9 +18,16 @@ from glitchygames import clock
 from tests.wait_for_work import WAIT_SECONDS
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator
+    from collections.abc import Callable, Generator, Sequence
 
     import pygame
+
+# How many times a test stages a chunk behind pygame's end callback before it fails. pygame-ce
+# 2.5.8's callback reads the queue slot after the channel reads idle, so a mixer thread preempted
+# in between promotes the chunk the test queued (bugs/2026-12-27-stranded-chunk-staging-race.md).
+# A real machine hits that window rarely and independently each time: five attempts fail only
+# where the window is hit every time, which is a broken staging, not a slow machine.
+MAXIMUM_STAGING_ATTEMPTS = 5
 
 # Never asked for the GIL within a test
 HELD_SWITCH_INTERVAL_SECONDS = 100.0
@@ -40,6 +47,60 @@ def gil_held() -> Generator[None]:
         yield
     finally:
         sys.setswitchinterval(previous_interval)
+
+
+class StagingError(RuntimeError):
+    """A chunk could not be staged behind pygame's end callback within the attempts allowed."""
+
+
+def landed_on_the_nothing_queued_side(
+    *, named: Sequence[object], playing: object, chunk: object
+) -> bool:
+    """Whether the end callback decided "nothing queued" before the test queued its chunk.
+
+    The table then names the chunk in the queue slot and nothing in the playing slot. The other
+    side, the playing slot naming the chunk, is the callback having promoted it: its read of the
+    queue slot came after the test's ``queue`` call.
+
+    Returns:
+        True when the table names only ``chunk``, in the queue slot.
+    """
+    return len(named) == 1 and named[0] is chunk and playing is None
+
+
+def stage_until_observed(*, stage_once: Callable[[], bool], undo: Callable[[], None]) -> int:
+    """Stage until ``stage_once`` reports it observed the staged state, bounded by attempts.
+
+    Success is only ever what ``stage_once`` observed: it returns whether the table showed the
+    staged state (``landed_on_the_nothing_queued_side``). Each miss is undone before the next try.
+
+    Returns:
+        The number of the attempt that landed, from 1.
+
+    Raises:
+        StagingError: When no attempt landed within ``MAXIMUM_STAGING_ATTEMPTS``.
+    """
+    for attempt in range(1, MAXIMUM_STAGING_ATTEMPTS + 1):
+        if stage_once():
+            return attempt
+        undo()
+    message = (
+        f"the staged state was never observed in {MAXIMUM_STAGING_ATTEMPTS} attempts: pygame's "
+        'end callback promoted the queued chunk every time'
+    )
+    raise StagingError(message)
+
+
+def undo_a_promoted_stage[ChunkT](
+    *, channel: pygame.mixer.Channel, held_chunks: list[ChunkT], chunk: ChunkT
+) -> None:
+    """Undo a staging the callback promoted: stop the channel and release the chunk.
+
+    The stop runs the callback, which clears the playing slot; the chunk leaves the stream's held
+    list so the next attempt starts from a channel naming nothing.
+    """
+    channel.stop()
+    held_chunks[:] = [held for held in held_chunks if held is not chunk]
 
 
 def spin_until(condition: Callable[[], bool]) -> None:

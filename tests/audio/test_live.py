@@ -46,8 +46,13 @@ from tests.audio import live_pan_probe, live_restart_probe
 from tests.audio.channel_fade_analysis import RECORDING_TIMEOUT_SECONDS, REPOSITORY_ROOT
 from tests.audio.library_support import start_mixer, stop_mixer
 from tests.audio.pending_callback import (
+    MAXIMUM_STAGING_ATTEMPTS,
+    StagingError,
     gil_held,
+    landed_on_the_nothing_queued_side,
     spin_until,
+    stage_until_observed,
+    undo_a_promoted_stage,
     until_idle_with_a_chunk_queued,
 )
 from tests.audio.voice_support import LIBRARY_CHANNELS, LIVE_POOL, start_reserved_mixer
@@ -1036,13 +1041,20 @@ class TableChannel:
         self.read_count = 0
         self.runs_after_read = 0  # the read after which the callback runs (0: none)
 
-    def end_chunk(self):
-        """SDL plays the chunk out, if it is playing one; the callback is then pending."""
+    def end_chunk(self, *, reads_queue_late=False):
+        """SDL plays the chunk out, if it is playing one; the callback is then pending.
+
+        ``reads_queue_late``: the callback reads the queue slot only when it runs, after whatever
+        the test queued meanwhile (pygame reads it after ``get_busy`` has gone False).
+        """
         if self.sdl_chunk is None or self.paused:
             return
         self.finished.append(self.sdl_chunk)
         self.sdl_chunk = None
-        self.pending = 'clear' if self.queued is None else 'promote'
+        if reads_queue_late:
+            self.pending = 'decide'
+        else:
+            self.pending = 'clear' if self.queued is None else 'promote'
 
     def give_up_the_gil(self):
         """A pending callback runs."""
@@ -1051,6 +1063,8 @@ class TableChannel:
             self._run(pending)
 
     def _run(self, callback):
+        if callback == 'decide':
+            callback = 'clear' if self.queued is None else 'promote'
         if callback == 'promote':
             self.sound, self.queued = self.queued, None
             self.sdl_chunk, self.paused = self.sound, False
@@ -1371,6 +1385,29 @@ class TestChannelStateFromTheTable:
 
         assert channel.sdl_chunk is rendered[0]
 
+    def test_a_chunk_queued_in_the_window_the_callback_promotes_is_removed_by_a_stop(self):
+        """The window: the callback reads the queue slot after the channel reads idle.
+
+        The chunk queued in it is promoted (gapless play, intended), so the table names it in the
+        playing slot and the queue slot is empty: a stop must still leave nothing named or held.
+        """
+        stream, channel = self._stream_in('playing', state=VoiceState.PLAYING)
+        channel.end_chunk(reads_queue_late=True)  # pending: the queue slot is read when it runs
+        assert channel.pending == 'decide'
+        chunk = TableChunk('queued in the window')
+        stream._held_chunks.append(chunk)
+        channel.queue(chunk)
+        channel.unpause()  # the callback runs and reads the queue slot
+        assert channel.sound is chunk
+        assert not landed_on_the_nothing_queued_side(
+            named=channel.named, playing=channel.get_sound(), chunk=chunk
+        )
+
+        stream.stop_now()
+
+        assert channel.named == []
+        assert stream.held_chunks == ()
+
     def test_a_chunk_that_starts_between_the_tables_two_reads_is_still_held(self):
         """Never let go: pygame's table would hold its last reference (#313)."""
         stream, channel = self._stream_in(
@@ -1548,11 +1585,15 @@ class TestPendingEndCallback:
     def _strand(stream, channel):
         """Queue a chunk on a channel whose end callback has found nothing queued.
 
+        pygame's callback reads the queue slot after ``get_busy`` has gone False, so a mixer
+        thread preempted in between promotes the queued chunk instead (the other side of the
+        race): that attempt is undone and staged again, ``MAXIMUM_STAGING_ATTEMPTS`` at most.
+
         Returns:
             The chunk, stranded.
         """
-        chunk = live.to_sound(np.full(RATE // 2, 0.5), volume=1.0)
         ending = live.to_sound(np.zeros(RATE // 5), volume=1.0)
+        staged = []
 
         def _end_is_pending():
             if channel.get_sound() is None:  # a stalled machine let it end and its callback run
@@ -1560,14 +1601,88 @@ class TestPendingEndCallback:
                 pygame.mixer.Channel.play(channel, ending)
             return not channel.get_busy() and channel.get_sound() is not None
 
-        with gil_held():
-            spin_until(_end_is_pending)
-            stream._held_chunks.append(chunk)
-            channel.queue(chunk)
-        channel.unpause()  # the callback runs
-        assert _channel_slots(channel) == [chunk]
-        assert channel.get_sound() is None
-        return chunk
+        def _stage_once():
+            chunk = live.to_sound(np.full(RATE // 2, 0.5), volume=1.0)
+            staged.append(chunk)
+            with gil_held():
+                spin_until(_end_is_pending)
+                stream._held_chunks.append(chunk)
+                channel.queue(chunk)
+            channel.unpause()  # the callback runs
+            return landed_on_the_nothing_queued_side(
+                named=_channel_slots(channel), playing=channel.get_sound(), chunk=chunk
+            )
+
+        def _undo():
+            undo_a_promoted_stage(
+                channel=channel, held_chunks=stream._held_chunks, chunk=staged[-1]
+            )
+
+        stage_until_observed(stage_once=_stage_once, undo=_undo)
+        return staged[-1]
+
+
+class TestStagingBehindTheEndCallback:
+    """``stage_until_observed``: success is only ever the staged state, observed, and bounded."""
+
+    def test_a_window_hit_is_undone_and_staged_again(self):
+        results = iter([False, False, True])
+        undone = []
+
+        attempt = stage_until_observed(
+            stage_once=lambda: next(results), undo=lambda: undone.append(len(undone) + 1)
+        )
+
+        assert attempt == 3
+        assert undone == [1, 2]
+
+    def test_a_miss_stops_the_channel_and_releases_the_chunk_before_the_next_attempt(self, mocker):
+        """The undo, from pygame's Channel contract: ``stop`` runs the end callback."""
+        channel = mocker.Mock(spec=pygame.mixer.Channel)
+        chunk, other = TableChunk('promoted'), TableChunk('held for another reason')
+        held_chunks = [other, chunk]
+        seen_before_each_attempt = []
+
+        def stage_once():
+            seen_before_each_attempt.append((channel.stop.call_count, list(held_chunks)))
+            return len(seen_before_each_attempt) == 2
+
+        stage_until_observed(
+            stage_once=stage_once,
+            undo=lambda: undo_a_promoted_stage(
+                channel=channel, held_chunks=held_chunks, chunk=chunk
+            ),
+        )
+
+        assert seen_before_each_attempt == [(0, [other, chunk]), (1, [other])]
+
+    def test_a_staging_that_never_lands_fails_naming_its_attempts(self):
+        attempts = []
+
+        with pytest.raises(StagingError, match=f'{MAXIMUM_STAGING_ATTEMPTS} attempts'):
+            stage_until_observed(stage_once=lambda: attempts.append(1) or False, undo=lambda: None)
+
+        assert len(attempts) == MAXIMUM_STAGING_ATTEMPTS
+
+    @pytest.mark.parametrize(
+        ('named_is_chunk', 'playing_is_chunk', 'queue_slot_empty', 'expected'),
+        [
+            (True, False, False, True),  # the callback saw nothing queued: stranded
+            (True, True, True, False),  # promoted: the playing slot names it
+            (False, False, True, False),  # the table names nothing: not staged at all
+            (False, False, False, False),  # something else is named
+        ],
+    )
+    def test_only_the_chunk_alone_in_the_queue_slot_counts_as_landed(
+        self, named_is_chunk, playing_is_chunk, queue_slot_empty, expected
+    ):
+        chunk, other = TableChunk('chunk'), TableChunk('other')
+        named = [chunk] if named_is_chunk else ([] if queue_slot_empty else [other])
+        playing = chunk if playing_is_chunk else None
+
+        assert (
+            landed_on_the_nothing_queued_side(named=named, playing=playing, chunk=chunk) is expected
+        )
 
 
 def _wait_until_idle(channel):

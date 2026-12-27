@@ -179,6 +179,18 @@ def test_a_pixel_the_colorkey_hides_counts_as_clear():
     assert sprite_fingerprints.frame_rgba_bytes(surface=surface) == bytes([*CLEAR, 5, 6, 7, 255])
 
 
+def test_the_pixels_as_stored_keep_the_color_of_a_clear_pixel():
+    """``frame_rgba_pixels`` is the surface as stored: a clear pixel keeps its color."""
+    surface = pygame.Surface((2, 1), pygame.SRCALPHA)
+    surface.set_at((0, 0), (255, 0, 255, 0))
+    surface.set_at((1, 0), (1, 2, 3, 255))
+
+    assert sprite_fingerprints.frame_rgba_pixels(surface=surface) == [
+        [255, 0, 255, 0],
+        [1, 2, 3, 255],
+    ]
+
+
 def test_the_bytes_are_the_same_on_every_surface_format():
     """The same picture on a 24-bit, a 32-bit and a per-pixel alpha surface gives the same bytes."""
     pictures = [

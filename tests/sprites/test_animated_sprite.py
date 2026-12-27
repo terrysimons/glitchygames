@@ -1622,6 +1622,22 @@ class TestAnimatedSpriteAnimationMetadata:
         assert abs(metadata['total_duration'] - (FRAME_DURATION * 2)) < 1e-9
         assert metadata['is_looping'] is False
 
+    def test_animation_loop_flag_is_none_without_a_loaded_flag(self, sprite_with_animation):
+        """An animation built in code has no flag of its own, whatever the sprite's runtime flag."""
+        assert sprite_with_animation.animation_loop_flag(animation_name='idle') is None
+
+    def test_animation_loop_flag_is_the_animations_own_flag(self, sprite_with_animation):
+        """A flag set for one animation is read back for that animation, true or false."""
+        sprite_with_animation.set_animation_metadata('idle', {'is_looping': True})
+        assert sprite_with_animation.animation_loop_flag(animation_name='idle') is True
+        sprite_with_animation.set_animation_metadata('idle', {'is_looping': False})
+        assert sprite_with_animation.animation_loop_flag(animation_name='idle') is False
+
+    def test_animation_loop_flag_of_an_unknown_animation_raises(self):
+        """Asking for an animation the sprite lacks is an error, as for the metadata."""
+        with pytest.raises(ValueError, match='not found'):
+            AnimatedSprite().animation_loop_flag(animation_name='nonexistent')
+
     def test_get_animation_metadata_invalid_raises(self):
         """Test get_animation_metadata raises for invalid animation."""
         sprite = AnimatedSprite()

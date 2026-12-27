@@ -378,8 +378,11 @@ frames (11.6 ms) at 44.1 kHz. Measured through SDL's disk audio driver
 (`tests/audio/test_channel_fades.py`; the steal's ordering, which depends on when the mixer
 thread runs, in `tests/benchmarks/test_channel_fade_relations.py` under `--benchmark-only`):
 
-- `Channel.fadeout(10)` (a steal) is one plateau or an immediate halt, and `Channel.play` straight
-  after it replaces the fading sound at the next chunk, so the engine keeps its one-frame wait.
+- `Channel.fadeout(10)` (a steal) is one plateau or an immediate halt. Measured on 2026-11-02,
+  before #422, `Channel.play` straight after it replaced the fading sound at the next chunk, which
+  is why the engine has its one-frame wait. The benchmark repeats it without the stop
+  (`test_a_bare_play_after_fadeout_replaces_the_fading_sound`; 2026-12-27: still the case, in 30
+  of 30 trials), so the wait is still what lets the fade sound.
 - The wait orders the fade before the stealer only if the mixer thread mixes a chunk during that
   frame. A mixer thread kept off the CPU for longer than a frame mixes the stealer into the fade's
   first chunk, the same cut as playing at once, so the delayed benchmark needs only
@@ -387,6 +390,19 @@ thread runs, in `tests/benchmarks/test_channel_fade_relations.py` under `--bench
   every trial, passing or not (the action chunk, both tones' levels in it, and whether the
   stealer is absent from it and sounds after it), to `test-results/channel-fade-steal-delayed.md`
   and `channel-fade-steal-immediate.md`, so a flaky run can be diagnosed afterwards.
+- The steal-immediate recording's action chunk (the first chunk below the stolen tone's full
+  level) may be silent in both tones. The probe starts the stealer with `start_at_gains` (stop,
+  mute, play, gains), so a mixer chunk mixed anywhere between the stop and the gains plays it
+  muted; the stealer then arrives in the next chunk (CircleCI jobs 8845 and 8978). The benchmark
+  accepts the stealer in the action chunk or the next and requires it to keep sounding, but
+  only a minority of trials may be late: at least `MINIMUM_ON_TIME_STEAL_TRIALS` (4 of 6) must
+  have it in the action chunk itself, so a steal that is always a chunk late (a delay that came
+  back) fails. Each trial whose stealer arrives a chunk late is logged at ERROR level (case,
+  trial, action chunk, arrival chunk) and shown in the report's arrival column, so the runs'
+  output counts how often the mute window happens. That recording shows that stop-then-play
+  cuts the stolen voice; it cannot tell a bare `play` from it. The bare `play` after
+  `fadeout(10)` is the separate steal-bare-play recording (the probe's call is bare by its act
+  branch, not by anything the recording shows).
 - A volume or bus fade stepped once per frame over 50 ms reaches the channel as three gain steps
   of a third, each at a chunk boundary.
 - The CRT skip's `Channel.fadeout(20)` is one or two plateaus and then a halt.
