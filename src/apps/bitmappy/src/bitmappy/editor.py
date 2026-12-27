@@ -81,7 +81,7 @@ if TYPE_CHECKING:
         ControllerPositionOperationTracker,
         FilmStripOperationTracker,
     )
-    from .history.undo_redo import UndoRedoManager
+    from .history.undo_redo import DroppedStep, UndoRedoManager
     from .masterhub_push import MasterHubPush
 
 
@@ -1490,8 +1490,47 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         if self.undo_redo_manager.undo_latest_step():
             self.log.info('Undo successful')
             self._after_a_history_step(frames_before=frames_before)
+        elif self.undo_redo_manager.dropped_step is not None:
+            self._tell_a_step_was_dropped(self.undo_redo_manager.dropped_step)
+            self._after_a_history_step(frames_before=frames_before)
         else:
-            self.log.debug('Nothing to undo, or the undo failed')
+            self.log.debug('Nothing to undo')
+
+    def _tell_a_step_was_dropped(self, dropped: DroppedStep) -> None:
+        """Tell the player a step failed and left the history, in the debug text box.
+
+        The step may have changed part of the sprite before it failed (the history cannot roll
+        it back), so the canvas and film strips are brought up to date with the sprite after.
+
+        Args:
+            dropped: The step the undo or redo dropped.
+
+        """
+        if dropped.action == 'undo':
+            message = (
+                f"Couldn't undo '{dropped.description}': it is dropped from the history."
+                ' Ctrl+Z now undoes the step before it.'
+            )
+        else:
+            after_it = (
+                f' with the {dropped.redo_steps_dropped} undone step(s) after it'
+                if dropped.redo_steps_dropped
+                else ''
+            )
+            message = (
+                f"Couldn't redo '{dropped.description}': it is dropped from the history{after_it}."
+            )
+        self.log.info('A %s step failed and left the history: %s', dropped.action, message)
+        self._show_history_message(message)
+
+    def _show_history_message(self, message: str) -> None:
+        """Tell the user about the history, in the debug text box (where a refusal is told too).
+
+        Args:
+            message: The message to show.
+
+        """
+        self.debug_text.text = message
 
     def _frames_of_the_canvas_animation(self) -> list[SpriteFrame] | None:
         """The frame list of the animation on the canvas: the animation itself, whatever its name.
@@ -1609,8 +1648,11 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         if self.undo_redo_manager.redo_latest_step():
             self.log.info('Redo successful')
             self._after_a_history_step(frames_before=frames_before)
+        elif self.undo_redo_manager.dropped_step is not None:
+            self._tell_a_step_was_dropped(self.undo_redo_manager.dropped_step)
+            self._after_a_history_step(frames_before=frames_before)
         else:
-            self.log.debug('Nothing to redo, or the redo failed')
+            self.log.debug('Nothing to redo')
 
     @classmethod
     def args(cls, parser: argparse.ArgumentParser) -> None:

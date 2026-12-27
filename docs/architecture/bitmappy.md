@@ -679,6 +679,16 @@ wherever that frame is then. A new step after undoing starts a new history, so i
 the editor's and every frame's
 (bugs/2026-11-29-undo-jumped-back-past-later-steps-on-another-frame.md).
 
+A step that fails to be undone or redone (its command raises or answers False) leaves the history
+(the owner, 2026-12-27; it reverses the earlier rule that history is never lost, as a failed step
+kept as the latest was retried by every Ctrl+Z and the history behind it could not be reached): the
+manager drops it from its stack and timeline with no redo, and `UndoRedoManager.dropped_step` names
+it so the editor tells the player in the debug text box and redraws what the sprite holds. A failed
+redo also drops the steps undone after it (they rest on a result it never brought back). The manager
+cannot roll back what a step changed before failing. Each dropped step is also logged at ERROR (so
+at any log level), naming undo or redo, the step, and its exception with the traceback. The next
+Ctrl+Z undoes the step before it (bugs/2026-12-27-a-failed-undo-step-blocked-the-history-behind-it.md).
+
 ## Sprite Load/Save Pipeline
 
 How sprites are loaded from TOML files, saved back, and imported via drag-and-drop. Inside each
