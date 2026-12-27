@@ -120,6 +120,38 @@ class SpriteFingerprint(BaseModel):
     load_error: str = ''
 
 
+def _stored_rgba(*, surface: pygame.Surface) -> np.ndarray:
+    """Return a surface's pixels as stored, a writable (pixel count, 4) array of RGBA.
+
+    Returns:
+        np.ndarray: The pixels, row by row.
+
+    """
+    return (
+        np
+        .frombuffer(pygame.image.tobytes(surface, 'RGBA'), dtype=np.uint8)
+        .reshape(-1, RGBA_CHANNEL_COUNT)
+        .copy()
+    )
+
+
+def frame_rgba_pixels(*, surface: pygame.Surface) -> list[list[int]]:
+    """Return a surface's pixels as stored, as [r, g, b, a] rows of pixels, row by row.
+
+    Unlike ``frame_rgba_bytes`` nothing is normalized: a pixel of alpha 0 keeps its color
+    (the sprite format's key is (255, 0, 255, 0)), which is what QuickLook's golden data holds
+    (``src/quicklook/tools/dump_engine_frames.py``).
+
+    Args:
+        surface: The frame's surface.
+
+    Returns:
+        list[list[int]]: One [r, g, b, a] per pixel.
+
+    """
+    return _stored_rgba(surface=surface).tolist()
+
+
 def frame_rgba_bytes(*, surface: pygame.Surface) -> bytes:
     """Return the RGBA bytes a frame's surface draws, the same on every display.
 
@@ -133,12 +165,7 @@ def frame_rgba_bytes(*, surface: pygame.Surface) -> bytes:
         bytes: The pixels.
 
     """
-    rgba = (
-        np
-        .frombuffer(pygame.image.tobytes(surface, 'RGBA'), dtype=np.uint8)
-        .reshape(-1, RGBA_CHANNEL_COUNT)
-        .copy()
-    )
+    rgba = _stored_rgba(surface=surface)
     colorkey = surface.get_colorkey()
     if colorkey is not None:
         keyed = np.all(rgba[:, :ALPHA_CHANNEL] == tuple(colorkey)[:ALPHA_CHANNEL], axis=1)
