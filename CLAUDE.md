@@ -58,17 +58,17 @@ basedpyright                # pyrightconfig.json; the gate (enough heap): nox -s
 ```
 
 Nox (`nox -l` lists all; each session's docstring explains it):
-- `format`, `lint` (aggregates), `static-analysis` (basedpyright + ty), `test`
-  (`test-3.15`), `test-random` (shuffled order, the pre-push hook; `-- SEED` repeats one), `performance-test`
-- `compare-drivers` (N-way driver matrix, 4 workers per run, `-- --workers auto` for every
-  core; pre-push runs `-- --drivers native --fail-on-difference --workers auto
+- `format`, `lint` (aggregates), `static-analysis` (basedpyright + ty), `test` (`test-3.15`),
+  `test-random` (shuffled order, the pre-push hook; `-- SEED` repeats one), `performance-test`
+- `compare-drivers` (N-way driver matrix, 4 workers per run, `-- --workers auto` for every core;
+  pre-push runs `-- --drivers native --fail-on-difference --workers auto
   --skip-when-frames-cannot-change`, skipped when every pushed path is docs, plans or CI config;
-  docs/quality/driver_comparison.md), `test-linux-x11`, `test-linux-ci` (CircleCI's Linux job
-  in Docker)
-- `replay-metrics` (measure every golden and demo into the pending ledger), `timer-report`
-- `security-scan` (bandit, syft SBOM `docs/sbom.cyclonedx.json`, grype, license check; commit
-  the regenerated SBOM with any `uv.lock` change; exceptions in `.grype.yaml` and
-  `scripts/check_licenses.py` are the owner's)
+  docs/quality/driver_comparison.md), `test-linux-x11`, `test-linux-ci` (CircleCI Linux job, Docker)
+- `replay-metrics` (measure every golden and demo into the pending ledger), `timer-report`,
+  `measure-staged` (measure, upload the rows), `performance-upload` (upload what it left)
+- `security-scan` (bandit, syft SBOM `docs/sbom.cyclonedx.json`; grype and license check: every
+  tracked lock file; commit the regenerated SBOM with any `uv.lock` change; exceptions in
+  `.grype.yaml` and `scripts/check_licenses.py` are the owner's)
 - `build`, `build-wheel`, `build-binary` (stamp the commit into `_build_info.json` around the build)
 - `coverage-combine-3.15` (a split CI job's machines' coverage data, `coverage-data/` or
   `-- DIRECTORY`, combined on the job's Python and held to 100%; installs only uv.lock's coverage)
@@ -94,9 +94,9 @@ with a tool option. Reference: docs/architecture/gameplay_replay.md.
 
 ### Local AI service
 
-Installed by Ansible (`ansible/ai_service.yml`; plans/lucid-circuit.md, which links the Linux plan),
-its own project in `services/ai-service/` (own tests, lock file, 100% coverage) sharing no code with
-the engine. Games reach it only over 127.0.0.1:23231 through `src/glitchygames/ai_link.py` (its
+Installed by Ansible (`ansible/ai_service.yml`; plans/lucid-circuit.md links the Linux plan), its
+own project in `services/ai-service/` (own lock; `nox -s {lint,test}-ai-service`) sharing no code
+with the engine. Games reach it only over 127.0.0.1:23231 through `src/glitchygames/ai_link.py` (its
 docstring: where the service is, `service_locations()`, and Linux's core pinning) and `ai_host.py`:
 on by default; off with `--no-lucid-circuit` (`feature_flags.py`: never a constant, never read at
 import), `--headless`, in a replay or browser; the harness points it at nowhere
@@ -255,7 +255,7 @@ present. Check rendering on the real driver with `SDL_VIDEODRIVER=cocoa uv run p
 `active_sources().pump_events()` → `GameEngine.process_events()` → `SceneManager.on_*_event()` →
 `Scene.on_*_event()` → `Sprite.on_*_event()`. Handlers get immutable `HashableEvent`s
 (`events/base.py`; change one with `event.with_fields(...)`). Unhandled events raise under
-`--no-unhandled-events` (on in every test). Docs: docs/architecture/event_system.md.
+`--no-unhandled-events` (on in tests, off for players). Docs: docs/architecture/event_system.md.
 
 ### Sprites, animation and collision
 
@@ -319,8 +319,8 @@ Space and quit with Esc, so a game's own pause must not be on Esc (Mr. Muncher's
   `tests/input/stand_in_devices.py`); fonts come read-only from what `nox -s font-cache` fills.
 - Driver comparison: outside CI, `pytest` also runs the drawing tests on the native driver and
   fails on any differing frame. A test that draws carries `@pytest.mark.draws_frames` (the plugin
-  fails it otherwise); one whose frames vary also `frames_vary(reason=...)`.
-  Docs: docs/quality/driver_comparison.md.
+  fails it otherwise); one whose frames vary also `frames_vary(reason=...)`. Live frames take a
+  fixed dt unless `measured_frame_time(reason=...)`. Docs: docs/quality/driver_comparison.md.
 - A test that leaves a process running fails (`tests/child_process_guard.py`, the harness's
   autouse `no_child_process_left_running`, BUGS.md #275). Stop a child you start with its whole
   group (`process.stop_command`, never a hand-written `os.killpg`: macOS can miss a process forked
@@ -335,9 +335,9 @@ Space and quit with Esc, so a game's own pause must not be on Esc (Mr. Muncher's
 - `GLITCHYGAMES_TEST_SPLIT=circleci` (split CI jobs only: it needs `circleci tests split` and
   `CIRCLE_NODE_*`) runs one machine's share: whole files by timings, the `heavy_replay` files'
   tests dealt out, coverage off (`tests/circleci_test_split.py`; a new marked file joins its list).
-- Coverage is 100% with no configured exclusions; a deliberate defensive line carries
-  `# pragma: no cover` with its reason.
-- Run the linters after modifying files.
+- Coverage is 100% (browser/ too) with one configured exclusion, browser/boot.py (pyproject.toml
+  says why); a deliberate defensive line carries `# pragma: no cover` with its reason.
+- Run the linters after modifying files (a new file kind joins ruff's `include`: `tests/test_ruff_scope.py`).
 - A new autouse fixture that resets engine state must join a group in `tests/harness.py` (see
   `tests/test_engine_context.py`).
 - Check for real bugs before assuming a test failure is a test issue.

@@ -8,7 +8,15 @@ from types import SimpleNamespace
 
 import pygame
 import pytest
+from src.apps.bitmappy.tests.film_strip_support import make_real_animated_sprite
 from src.apps.bitmappy.tests.real_editor_support import open_sprite
+from src.apps.bitmappy.tests.running_editor_support import (
+    PAD_EDITOR_INPUT_MODE,
+    UndoingEditor,
+    running_editor_manager,
+    running_editor_with_devices,
+    running_editor_with_posted_input,
+)
 
 from bitmappy.animated_canvas import AnimatedCanvasSprite
 from bitmappy.controllers.manager import ControllerInfo, ControllerStatus
@@ -22,6 +30,8 @@ from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.display_mode import set_display_mode
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 from glitchygames.ui.checkerboard import CHECKERBOARD_DARK, CHECKERBOARD_LIGHT
+from tests.input.stand_in_devices import STAND_IN_PAD
+from tests.running_game_support import pad_button
 
 # A stand-in controller's instance id (the manager is told about it; no real device)
 INDICATOR_INSTANCE = 12
@@ -67,9 +77,72 @@ def _open_in_editor(editor: BitmapEditorScene, tmp_path, frame_counts: dict[str,
     open_sprite(editor=editor, directory=tmp_path, frame_counts=frame_counts)
 
 
+def _on_screen_part_of(rect: pygame.Rect) -> tuple[int, int]:
+    """Return the center of the part of a rect on the screen (a scroll arrow sits half above it).
+
+    Returns:
+        tuple[int, int]: The position.
+
+    """
+    on_screen = rect.clip(pygame.Rect(0, 0, 800, 480))
+    return on_screen.center
+
+
 # ---------------------------------------------------------------------------
 # Fixtures
 # ---------------------------------------------------------------------------
+
+# The stand-in pad's instance id; the editor gives it slot 0 when it finds it
+PAD = STAND_IN_PAD.instance_id
+# What a test running the real editor on the stand-in pad needs: it draws, and reads no screen
+ON_STAND_INS = pytest.mark.black_frame_expected(
+    reason='the controller tests inspect controller state, not the screen'
+)
+
+
+@pytest.fixture
+def idle_editor():
+    """The real editor running in the engine's frame harness, settled.
+
+    Each event its tests send is posted as a player's input (``post_input_event``) and
+    delivered by the engine's own frame (``process_events``).
+
+    Yields:
+        UndoingEditor: The editor.
+
+    """
+    with running_editor_with_posted_input(UndoingEditor) as editor:
+        editor.settle()
+        yield editor
+
+
+@pytest.fixture
+def pad_editor():
+    """The real editor running with the stand-in pad plugged in (auto input mode), settled.
+
+    Yields:
+        DeviceDrivenEditor: The editor.
+
+    """
+    with running_editor_with_devices(descriptors=[STAND_IN_PAD]) as editor:
+        editor.settle()
+        yield editor
+
+
+def _assigned_in_mode(editor, mode: ControllerMode):
+    """Make the pad's slot (0) assigned and in a mode, as presses would leave it.
+
+    Returns:
+        The mode's strategy, the one the pad's presses reach.
+
+    """
+    scene = editor.scene
+    manager = scene.multi_controller_manager
+    manager.controllers[PAD].status = ControllerStatus.ACTIVE
+    manager.assigned_controllers[PAD] = 0
+    scene.mode_switcher.unregister_controller(0)
+    scene.mode_switcher.register_controller(0, mode)
+    return scene.mode_switcher.get_strategy(0)
 
 
 @pytest.fixture(autouse=True)
@@ -160,7 +233,6 @@ def mock_editor(mocker):  # ruff: ignore[too-many-statements]
     editor.canvas_operation_tracker = mocker.Mock()
     editor.controller_position_operation_tracker = mocker.Mock()
     editor.current_pixel_changes_dict = {}
-    editor._is_drag_operation = False
     editor.applying_undo_redo = False
     editor.selection_recording_paused = False
 
@@ -213,6 +285,9 @@ def mock_editor(mocker):  # ruff: ignore[too-many-statements]
 
     # -- All sprites --
     editor.all_sprites = pygame.sprite.LayeredDirty()
+    # Scene's pointer capture, as Scene.__init__ starts it: no press noted, no kept release
+    editor.forget_mouse_presses()
+    editor._kept_event_being_delivered = None
 
     # -- Scene manager --
     editor.scene_manager = mocker.Mock()
@@ -370,8 +445,7 @@ class TestOnSliderEvent:
         trigger = mocker.Mock()
         trigger.name = 'R'
         trigger.value = 200
-        event = _make_event()
-        mock_editor.on_slider_event(event, trigger)
+        mock_editor.on_slider_event(trigger)
         assert mock_editor.red_slider.value == 200
 
     def test_green_slider_updated(self, mock_editor, mocker):
@@ -380,8 +454,7 @@ class TestOnSliderEvent:
         trigger = mocker.Mock()
         trigger.name = 'G'
         trigger.value = 150
-        event = _make_event()
-        mock_editor.on_slider_event(event, trigger)
+        mock_editor.on_slider_event(trigger)
         assert mock_editor.green_slider.value == 150
 
     def test_blue_slider_updated(self, mock_editor, mocker):
@@ -390,8 +463,7 @@ class TestOnSliderEvent:
         trigger = mocker.Mock()
         trigger.name = 'B'
         trigger.value = 100
-        event = _make_event()
-        mock_editor.on_slider_event(event, trigger)
+        mock_editor.on_slider_event(trigger)
         assert mock_editor.blue_slider.value == 100
 
     def test_alpha_slider_updated(self, mock_editor, mocker):
@@ -400,8 +472,7 @@ class TestOnSliderEvent:
         trigger = mocker.Mock()
         trigger.name = 'A'
         trigger.value = 128
-        event = _make_event()
-        mock_editor.on_slider_event(event, trigger)
+        mock_editor.on_slider_event(trigger)
         assert mock_editor.alpha_slider.value == 128
 
     def test_clamps_below_min(self, mock_editor, mocker):
@@ -410,8 +481,7 @@ class TestOnSliderEvent:
         trigger = mocker.Mock()
         trigger.name = 'R'
         trigger.value = -5
-        event = _make_event()
-        mock_editor.on_slider_event(event, trigger)
+        mock_editor.on_slider_event(trigger)
         assert mock_editor.red_slider.value == 0
 
     def test_clamps_above_max(self, mock_editor, mocker):
@@ -420,8 +490,7 @@ class TestOnSliderEvent:
         trigger = mocker.Mock()
         trigger.name = 'R'
         trigger.value = 300
-        event = _make_event()
-        mock_editor.on_slider_event(event, trigger)
+        mock_editor.on_slider_event(trigger)
         assert mock_editor.red_slider.value == 255
 
     def test_updates_color_well_and_canvas(self, mock_editor, mocker):
@@ -430,8 +499,7 @@ class TestOnSliderEvent:
         trigger = mocker.Mock()
         trigger.name = 'R'
         trigger.value = 200
-        event = _make_event()
-        mock_editor.on_slider_event(event, trigger)
+        mock_editor.on_slider_event(trigger)
         assert mock_editor.color_well.active_color == (200, 64, 32, 255)
         assert mock_editor.canvas.active_color == (200, 64, 32, 255)
 
@@ -460,145 +528,189 @@ class TestOnTabChangeEvent:
 class TestOnLeftMouseButtonDownEvent:
     """Tests for on_left_mouse_button_down_event."""
 
-    def test_deactivates_slider_text_boxes(self, mock_editor, mocker):
-        """Clicking outside sliders deactivates slider text boxes."""
-        mocker.patch.object(mock_editor, 'sprites_at_position', return_value=[])
-        mocker.patch.object(mock_editor._slider_manager, 'detect_clicked_slider', return_value=None)
-        mocker.patch.object(mock_editor._slider_manager, 'commit_slider_text_boxes')
-        mocker.patch.object(
-            mock_editor.film_strip_coordinator,
-            'is_mouse_in_film_strip_area',
-            return_value=False,
-        )
-        event = _make_event(pos=(400, 300))
-        mock_editor.on_left_mouse_button_down_event(event)
-        mock_editor._slider_manager.commit_slider_text_boxes.assert_called_once_with(
-            event=event, clicked_slider=None
-        )
+    @pytest.mark.draws_frames
+    def test_deactivates_slider_text_boxes(self):
+        """A press on the canvas ends the editing in a slider's text box."""
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            box = editor.scene.red_slider.text_sprite
+            editor.click(box.rect.center)
+            assert box.is_active is True
 
-    def test_starts_film_strip_drag(self, mock_editor, mocker):
+            editor.click(editor.canvas_point(x=5, y=5))
+
+            assert box.is_active is False
+            assert box.text == '255'
+
+    @pytest.mark.draws_frames
+    def test_starts_film_strip_drag(self, idle_editor):
         """Clicking in film strip area starts drag scrolling."""
-        mocker.patch.object(mock_editor, 'sprites_at_position', return_value=[])
-        mocker.patch.object(mock_editor._slider_manager, 'detect_clicked_slider', return_value=None)
-        mocker.patch.object(mock_editor._slider_manager, 'commit_slider_text_boxes')
-        mocker.patch.object(
-            mock_editor.film_strip_coordinator,
-            'is_mouse_in_film_strip_area',
-            return_value=True,
-        )
-        event = _make_event(pos=(500, 200))
-        mock_editor.on_left_mouse_button_down_event(event)
-        assert mock_editor.is_dragging_film_strips is True
-        assert mock_editor.film_strip_drag_start_y == 200
+        position = idle_editor.strip_position_off_frames_and_previews('strip_1')
+        assert idle_editor.scene.film_strip_coordinator.is_mouse_in_film_strip_area(position)
 
-    def test_scroll_arrow_up_navigates(self, mock_editor, mocker):
-        """Clicking visible up scroll arrow navigates to previous animation."""
-        arrow = ScrollArrowSprite(direction='up')
-        arrow.visible = True
-        mocker.patch.object(mock_editor, 'sprites_at_position', return_value=[arrow])
-        mocker.patch.object(mock_editor.film_strip_coordinator, 'scroll_to_current_animation')
-        mocker.patch.object(
-            mock_editor.film_strip_coordinator,
-            'update_film_strips_for_animated_sprite_update',
+        idle_editor.mouse_down(position)
+
+        assert idle_editor.scene.is_dragging_film_strips is True
+        assert idle_editor.scene.film_strip_drag_start_y == position[1]
+        idle_editor.mouse_up(position)
+
+    @pytest.mark.draws_frames
+    def test_scroll_arrow_up_navigates(self, idle_editor, mocker):
+        """Clicking visible up scroll arrow navigates to previous animation.
+
+        Four animations, the last one shown, so the up arrow shows over the strips.
+        """
+        scene = idle_editor.scene
+        scene.film_strip_coordinator.on_sprite_loaded(
+            make_real_animated_sprite(frame_counts={'idle': 2, 'walk': 2, 'jump': 2, 'attack': 2})
         )
-        event = _make_event(pos=(500, 50))
-        mock_editor.on_left_mouse_button_down_event(event)
-        mock_editor.canvas.previous_animation.assert_called_once()
+        idle_editor.settle()
+        for _ in range(3):
+            idle_editor.press_key(pygame.K_DOWN)
+        idle_editor.settle()
+        (arrow,) = [
+            sprite
+            for sprite in scene.all_sprites
+            if isinstance(sprite, ScrollArrowSprite) and sprite.direction == 'up' and sprite.visible
+        ]
+        previous_animation = mocker.spy(scene.canvas, 'previous_animation')
+
+        idle_editor.click(_on_screen_part_of(arrow.rect))
+
+        previous_animation.assert_called_once()
 
 
 class TestOnLeftMouseButtonUpEvent:
     """Tests for on_left_mouse_button_up_event."""
 
-    def test_stops_film_strip_drag(self, mock_editor, mocker):
+    @pytest.mark.draws_frames
+    def test_stops_film_strip_drag(self, idle_editor):
         """Mouse up stops film strip drag scrolling."""
-        mock_editor.is_dragging_film_strips = True
-        mock_editor.film_strip_drag_start_y = 200
-        mock_editor.film_strip_drag_start_offset = 0
-        mocker.patch.object(mock_editor, 'sprites_at_position', return_value=[])
-        event = _make_event(pos=(500, 250))
-        mock_editor.on_left_mouse_button_up_event(event)
-        assert mock_editor.is_dragging_film_strips is False
-        assert mock_editor.film_strip_drag_start_y is None
+        position = idle_editor.strip_position_off_frames_and_previews('strip_1')
+        idle_editor.mouse_down(position)
+        assert idle_editor.scene.is_dragging_film_strips is True
 
-    def test_delegates_to_sprites(self, mock_editor, mocker):
-        """Mouse up event is forwarded to sprites at position."""
-        sprite_mock = mocker.Mock()
-        mocker.patch.object(mock_editor, 'sprites_at_position', return_value=[sprite_mock])
-        event = _make_event(pos=(100, 100))
-        mock_editor.on_left_mouse_button_up_event(event)
-        sprite_mock.on_left_mouse_button_up_event.assert_called_once_with(event)
+        idle_editor.mouse_up(position)
+
+        assert idle_editor.scene.is_dragging_film_strips is False
+        assert idle_editor.scene.film_strip_drag_start_y is None
+
+    @pytest.mark.draws_frames
+    def test_delegates_to_sprites(self, idle_editor, mocker):
+        """Mouse up event is forwarded to the sprites the press was handed to.
+
+        The film strip under the press gets it (``hand_press_to_sprites``), so it gets the
+        release too.
+        """
+        strip = idle_editor.strip_sprite('strip_1')
+        position = idle_editor.strip_position_off_frames_and_previews('strip_1')
+        released = mocker.spy(strip, 'on_left_mouse_button_up_event')
+        idle_editor.mouse_down(position)
+
+        idle_editor.mouse_up(position)
+
+        released.assert_called_once()
+        assert released.call_args.args[0].pos == position
 
 
 class TestOnLeftMouseDragEvent:
     """Tests for on_left_mouse_drag_event."""
 
-    def test_film_strip_drag_scroll(self, mock_editor, mocker):
+    @pytest.mark.draws_frames
+    def test_film_strip_drag_scroll(self, idle_editor, mocker):
         """Drag during film strip scroll calls handler."""
-        mock_editor.is_dragging_film_strips = True
-        mocker.patch.object(mock_editor.film_strip_coordinator, 'handle_film_strip_drag_scroll')
-        event = _make_event(pos=(500, 250))
-        trigger = mocker.Mock()
-        mock_editor.on_left_mouse_drag_event(event, trigger)
-        mock_editor.film_strip_coordinator.handle_film_strip_drag_scroll.assert_called_once_with(
-            250,
-        )
+        scene = idle_editor.scene
+        position = idle_editor.strip_position_off_frames_and_previews('strip_1')
+        idle_editor.mouse_down(position)
+        drag_scroll = mocker.spy(scene.film_strip_coordinator, 'handle_film_strip_drag_scroll')
 
-    def test_canvas_drag_bypasses_sprite_iteration(self, mock_editor, mocker):
+        idle_editor.move_mouse((position[0], position[1] + 50), buttons=(1, 0, 0))
+
+        drag_scroll.assert_called_once_with(position[1] + 50)
+        idle_editor.mouse_up((position[0], position[1] + 50))
+
+    @pytest.mark.draws_frames
+    def test_canvas_drag_bypasses_sprite_iteration(self, idle_editor, mocker):
         """Drag on canvas skips expensive sprite iteration."""
-        mock_editor.is_dragging_film_strips = False
-        mock_editor.canvas.rect = pygame.Rect(0, 24, 320, 320)
-        event = _make_event(pos=(100, 100))
-        trigger = mocker.Mock()
-        mock_editor.on_left_mouse_drag_event(event, trigger)
-        mock_editor.canvas.on_left_mouse_drag_event.assert_called_once_with(event, trigger)
+        scene = idle_editor.scene
+        start = idle_editor.canvas_point(x=1, y=1)
+        idle_editor.mouse_down(start)
+        canvas_drag = mocker.spy(scene.canvas, 'on_left_mouse_drag_event')
+
+        idle_editor.move_mouse((100, 100), buttons=(1, 0, 0))
+
+        canvas_drag.assert_called_once()
+        assert canvas_drag.call_args.args[0].pos == (100, 100)
+        idle_editor.mouse_up((100, 100))
 
 
 class TestOnMouseMotionEvent:
     """Tests for on_mouse_motion_event."""
 
-    def test_updates_slider_hover_effects(self, mock_editor, mocker):
+    @pytest.mark.draws_frames
+    def test_updates_slider_hover_effects(self, idle_editor, mocker):
         """Mouse motion updates slider hover effects."""
-        mocker.patch.object(mock_editor._slider_manager, 'update_slider_hover_effects')
-        mock_editor.all_sprites = []
-        event = _make_event(pos=(400, 300))
-        mock_editor.on_mouse_motion_event(event)
-        mock_editor._slider_manager.update_slider_hover_effects.assert_called_once_with((400, 300))
+        hover = mocker.spy(idle_editor.scene._slider_manager, 'update_slider_hover_effects')
+
+        idle_editor.move_mouse((400, 300))
+
+        hover.assert_called_once_with((400, 300))
 
 
 class TestOnMouseButtonUpEvent:
     """Tests for on_mouse_button_up_event."""
 
-    def test_submits_pixel_changes(self, mock_editor, mocker):
-        """Mouse button up submits pixel changes and resets drag flag."""
-        mock_editor.debug_text = mocker.Mock()
-        mock_editor.debug_text.rect = pygame.Rect(0, 0, 10, 10)
-        mock_editor.all_sprites = []
-        mocker.patch.object(
-            mock_editor._frame_operations,
-            'submit_pixel_changes_if_ready',
-        )
-        event = _make_event(pos=(400, 300))
-        mock_editor.on_mouse_button_up_event(event)
-        mock_editor._frame_operations.submit_pixel_changes_if_ready.assert_called_once()
-        assert mock_editor._is_drag_operation is False
+    @pytest.mark.draws_frames
+    def test_submits_pixel_changes(self, idle_editor, mocker):
+        """The left button's release submits pixel changes."""
+        position = idle_editor.empty_place()
+        idle_editor.mouse_down(position)
+        submit = mocker.spy(idle_editor.scene._frame_operations, 'submit_pixel_changes_if_ready')
 
-    def test_releases_stuck_sliders(self, mock_editor, mocker):
-        """Mouse button up releases sliders that are in dragging state."""
-        mock_editor.debug_text = mocker.Mock()
-        mock_editor.debug_text.rect = pygame.Rect(0, 0, 10, 10)
-        mock_editor.all_sprites = []
-        mock_editor.red_slider.dragging = True
-        mock_editor.green_slider.dragging = True
-        mock_editor.blue_slider.dragging = True
-        mocker.patch.object(
-            mock_editor._frame_operations,
-            'submit_pixel_changes_if_ready',
-        )
-        event = _make_event(pos=(400, 300))
-        mock_editor.on_mouse_button_up_event(event)
-        assert mock_editor.red_slider.dragging is False
-        assert mock_editor.green_slider.dragging is False
-        assert mock_editor.blue_slider.dragging is False
+        idle_editor.mouse_up(position)
+
+        submit.assert_called_once()
+
+    @pytest.mark.draws_frames
+    def test_a_release_with_no_stroke_is_submitted_by_the_editor_alone(self, idle_editor, mocker):
+        """A left release with no stroke in progress is submitted once, by the editor alone.
+
+        The canvas is handed every left release (a drag let go outside it must still end), and
+        ``end_stroke`` does nothing with no stroke in progress: it used to submit anyway, so every
+        left release submitted twice
+        (bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md).
+        """
+        scene = idle_editor.scene
+        position = idle_editor.empty_place()
+        assert not scene.canvas.rect.collidepoint(position)
+        idle_editor.mouse_down(position)
+        submit = mocker.spy(scene._frame_operations, 'submit_pixel_changes_if_ready')
+        canvas_release = mocker.spy(scene.canvas, 'on_left_mouse_button_up_event')
+        canvas_submit = mocker.spy(scene, 'submit_pixel_changes_if_ready')
+
+        idle_editor.mouse_up(position)
+
+        # The release reached the canvas, and only the editor's own handler submitted
+        canvas_release.assert_called_once()
+        canvas_submit.assert_not_called()
+        submit.assert_called_once()
+
+    @pytest.mark.draws_frames
+    def test_releases_stuck_sliders(self, idle_editor):
+        """The left button's release releases sliders that are in dragging state."""
+        scene = idle_editor.scene
+        position = idle_editor.empty_place()
+        idle_editor.mouse_down(position)
+        scene.red_slider.dragging = True
+        scene.green_slider.dragging = True
+        scene.blue_slider.dragging = True
+
+        idle_editor.mouse_up(position)
+
+        assert scene.red_slider.dragging is False
+        assert scene.green_slider.dragging is False
+        assert scene.blue_slider.dragging is False
 
 
 # ===========================================================================
@@ -609,163 +721,139 @@ class TestOnMouseButtonUpEvent:
 class TestOnKeyDownEvent:
     """Tests for on_key_down_event."""
 
-    def test_debug_text_active_handles_input(self, mock_editor, mocker):
+    @pytest.mark.draws_frames
+    def test_debug_text_active_handles_input(self, idle_editor, mocker):
         """When debug text is active, key events route to it."""
-        mock_editor.debug_text = mocker.Mock()
-        mock_editor.debug_text.is_active = True
-        event = mocker.Mock()
-        event.key = pygame.K_a
-        result = mock_editor.on_key_down_event(event)
-        mock_editor.debug_text.on_key_down_event.assert_called_once_with(event)
-        assert result is None
+        scene = idle_editor.scene
+        scene.debug_text.is_active = True
+        box_keys = mocker.spy(scene.debug_text, 'on_key_down_event')
+        key_down = mocker.spy(scene, 'on_key_down_event')
 
-    def test_slider_text_input_handled(self, mock_editor, mocker):
+        idle_editor.key_down(pygame.K_a)
+
+        box_keys.assert_called_once()
+        assert box_keys.call_args.args[0].key == pygame.K_a
+        assert key_down.spy_return is None
+        idle_editor.key_up(pygame.K_a)
+
+    @pytest.mark.draws_frames
+    def test_slider_text_input_handled(self, idle_editor, mocker):
         """When slider text is active, key events route to slider."""
-        mock_editor.debug_text = mocker.Mock()
-        mock_editor.debug_text.is_active = False
-        mocker.patch.object(
-            mock_editor._slider_manager,
-            'handle_slider_text_input',
-            return_value=None,
-        )
-        event = mocker.Mock()
-        event.key = pygame.K_a
-        result = mock_editor.on_key_down_event(event)
-        assert result is None
+        scene = idle_editor.scene
+        box = scene.red_slider.text_sprite
+        idle_editor.click(box.rect.center)
+        assert box.is_active is True
+        slider_text = mocker.spy(scene._slider_manager, 'handle_slider_text_input')
+        key_down = mocker.spy(scene, 'on_key_down_event')
 
-    def test_film_strip_text_input_handled(self, mock_editor, mocker):
-        """When film strip text is active, key events route to film strip."""
-        mock_editor.debug_text = mocker.Mock()
-        mock_editor.debug_text.is_active = False
-        mocker.patch.object(
-            mock_editor._slider_manager,
-            'handle_slider_text_input',
-            return_value=False,
-        )
-        mocker.patch.object(mock_editor, '_handle_film_strip_text_input', return_value=None)
-        event = mocker.Mock()
-        event.key = pygame.K_a
-        result = mock_editor.on_key_down_event(event)
-        assert result is None
+        idle_editor.press_key(pygame.K_1)
 
-    def test_onion_skinning_toggle(self, mock_editor, mocker):
+        slider_text.assert_called_once()
+        assert key_down.spy_return is None
+
+    @pytest.mark.draws_frames
+    def test_film_strip_text_input_handled(self, idle_editor, mocker):
+        """When film strip text is active, key events route to film strip.
+
+        Clicking the animation's name opens its rename box, as a player opens it.
+        """
+        scene = idle_editor.scene
+        strip = idle_editor.strip_sprite('strip_1')
+        label = strip.film_strip_widget.animation_layouts['strip_1']
+        idle_editor.click((strip.rect.x + label.centerx, strip.rect.y + label.centery))
+        assert strip.film_strip_widget.editing_animation == 'strip_1'
+        strip_text = mocker.spy(scene, '_handle_film_strip_text_input')
+        key_down = mocker.spy(scene, 'on_key_down_event')
+
+        idle_editor.press_key(pygame.K_a)
+
+        assert strip_text.spy_return is None
+        assert key_down.spy_return is None
+
+    @pytest.mark.draws_frames
+    def test_onion_skinning_toggle(self, idle_editor):
         """O key toggles onion skinning; the canvas's next update redraws it without the layer.
 
         O only asks for the repaint (marks the canvas): its update() makes it, once a frame.
+        In the running editor that update is the frame's own, and the repaint is read on the
+        screen. Frame 0 is the new canvas's (transparent, the key) and frame 1 is added from
+        the film strip's tab and filled white with a Control-click.
         """
         from bitmappy import onion_skinning
 
-        # The test's own manager (fresh: the conftest resets it), so the toggle does not leak
         onion_manager = onion_skinning.get_onion_skinning_manager()
-        canvas = _make_two_frame_canvas(
-            first_frame_color=TRANSPARENCY_KEY_COLOR,
-            second_frame_color=(255, 255, 255, 255),
-        )
-        onion_manager.toggle_frame_onion_skinning('idle', 1)
+        idle_editor.click_tab(animation='strip_1', tab_class_name='FilmTabWidget')
+        idle_editor.click_frame(animation='strip_1', frame=1)
+        idle_editor.choose_color((255, 255, 255))
+        idle_editor.key_down(pygame.K_LCTRL)
+        idle_editor.click(idle_editor.canvas_point(x=0, y=0))
+        idle_editor.key_up(pygame.K_LCTRL)
+        idle_editor.click_frame(animation='strip_1', frame=0)
+        onion_manager.toggle_frame_onion_skinning('strip_1', 1)
         # Onion skinning starts off: on here, as a first O leaves it, so this O turns it off
         onion_manager.toggle_global_onion_skinning()
-        canvas.force_redraw()
+        idle_editor.scene.canvas.force_redraw()
+        idle_editor.settle()
         checkerboard_colors = {CHECKERBOARD_LIGHT, CHECKERBOARD_DARK}
         # Frame 0 is transparent (the key), so frame 1 shows through as an onion layer
-        onion_rgb = tuple(canvas.image.get_at((5, 5)))[:3]
-        assert onion_rgb not in checkerboard_colors
-        mock_editor.canvas = canvas
-        mock_editor.debug_text = mocker.Mock()
-        mock_editor.debug_text.is_active = False
-        mocker.patch.object(
-            mock_editor._slider_manager,
-            'handle_slider_text_input',
-            return_value=False,
-        )
-        mocker.patch.object(mock_editor, '_handle_film_strip_text_input', return_value=False)
-        event = mocker.Mock()
-        event.key = pygame.K_o
-        # Drawn already: nothing is marked until O asks for the repaint
-        canvas.dirty = 0
+        assert idle_editor.canvas_screen_rgb(x=5, y=5) not in checkerboard_colors
 
-        result = mock_editor.on_key_down_event(event)
+        idle_editor.press_key(pygame.K_o)
+        idle_editor.settle()
 
-        assert result is None
         assert onion_manager.is_global_onion_skinning_enabled() is False
-        assert canvas.dirty == 1
-        canvas.update()
         # Redrawn without the onion layer: only the checkerboard remains
-        assert tuple(canvas.image.get_at((5, 5)))[:3] in checkerboard_colors
+        assert idle_editor.canvas_screen_rgb(x=5, y=5) in checkerboard_colors
 
-    def test_ctrl_z_calls_undo(self, mock_editor, mocker):
+    @pytest.mark.draws_frames
+    def test_ctrl_z_calls_undo(self, idle_editor, mocker):
         """Ctrl+Z triggers undo."""
-        mock_editor.debug_text = mocker.Mock()
-        mock_editor.debug_text.is_active = False
-        mocker.patch.object(
-            mock_editor._slider_manager,
-            'handle_slider_text_input',
-            return_value=False,
-        )
-        mocker.patch.object(mock_editor, '_handle_film_strip_text_input', return_value=False)
-        mocker.patch.object(mock_editor, '_handle_ctrl_key_shortcuts', return_value=True)
-        event = mocker.Mock()
-        event.key = pygame.K_z
-        event.mod = pygame.KMOD_CTRL
-        result = mock_editor.on_key_down_event(event)
-        assert result is None
+        scene = idle_editor.scene
+        shortcuts = mocker.spy(scene, '_handle_ctrl_key_shortcuts')
+        undo = mocker.spy(scene, 'handle_undo')
+        key_down = mocker.spy(scene, 'on_key_down_event')
 
-    def test_up_arrow_navigates_animation(self, mock_editor, mocker):
+        idle_editor.press_with_control(pygame.K_z)
+
+        assert shortcuts.spy_return is True
+        undo.assert_called_once()
+        assert key_down.spy_return is None
+
+    @pytest.mark.draws_frames
+    def test_up_arrow_navigates_animation(self, idle_editor, mocker):
         """UP arrow navigates to previous animation."""
-        mock_editor.debug_text = mocker.Mock()
-        mock_editor.debug_text.is_active = False
-        mocker.patch.object(
-            mock_editor._slider_manager,
-            'handle_slider_text_input',
-            return_value=False,
-        )
-        mocker.patch.object(mock_editor, '_handle_film_strip_text_input', return_value=False)
-        mocker.patch.object(
-            mock_editor._slider_manager,
-            'is_any_controller_in_slider_mode',
-            return_value=False,
-        )
-        mocker.patch.object(mock_editor, '_handle_arrow_key_navigation', return_value=True)
-        event = mocker.Mock()
-        event.key = pygame.K_UP
-        event.mod = 0
-        result = mock_editor.on_key_down_event(event)
-        assert result is None
+        scene = idle_editor.scene
+        arrows = mocker.spy(scene, '_handle_arrow_key_navigation')
+        key_down = mocker.spy(scene, 'on_key_down_event')
 
-    def test_routes_to_canvas_when_no_special_handling(self, mock_editor, mocker):
+        idle_editor.press_key(pygame.K_UP)
+
+        assert arrows.spy_return is True
+        assert key_down.spy_return is None
+
+    @pytest.mark.draws_frames
+    def test_routes_to_canvas_when_no_special_handling(self, idle_editor, mocker):
         """Non-special keys route to canvas."""
-        mock_editor.debug_text = mocker.Mock()
-        mock_editor.debug_text.is_active = False
-        mocker.patch.object(
-            mock_editor._slider_manager,
-            'handle_slider_text_input',
-            return_value=False,
-        )
-        mocker.patch.object(mock_editor, '_handle_film_strip_text_input', return_value=False)
-        mocker.patch.object(
-            mock_editor._slider_manager,
-            'is_any_controller_in_slider_mode',
-            return_value=False,
-        )
-        mocker.patch.object(mock_editor, '_handle_arrow_key_navigation', return_value=False)
-        mocker.patch.object(mock_editor, '_route_to_canvas_or_parent')
-        event = mocker.Mock()
-        event.key = pygame.K_x
-        event.mod = 0
-        mock_editor.on_key_down_event(event)
-        mock_editor._route_to_canvas_or_parent.assert_called_once()
+        route = mocker.spy(idle_editor.scene, '_route_to_canvas_or_parent')
+
+        idle_editor.press_key(pygame.K_x)
+
+        route.assert_called_once()
 
 
 class TestOnKeyUpEvent:
     """Tests for on_key_up_event."""
 
-    def test_non_ctrl_shift_arrow_passes_to_parent(self, mock_editor, mocker):
+    @pytest.mark.draws_frames
+    def test_non_ctrl_shift_arrow_passes_to_parent(self, idle_editor, mocker):
         """Non-Ctrl+Shift key releases pass to parent."""
-        mocker.patch.object(BitmapEditorScene.__bases__[0], 'on_key_up_event', create=True)
-        event = mocker.Mock()
-        event.key = pygame.K_a
-        event.mod = 0
+        parent_key_up = mocker.spy(BitmapEditorScene.__bases__[0], 'on_key_up_event')
+        idle_editor.key_down(pygame.K_a)
+
         # Should not raise
-        mock_editor.on_key_up_event(event)
+        idle_editor.key_up(pygame.K_a)
+
+        parent_key_up.assert_called_once()
 
 
 # ===========================================================================
@@ -1143,61 +1231,53 @@ class TestOnControllerButtonDownEvent:
     """Tests for on_controller_button_down_event."""
 
     def test_no_controller_info_returns(self, mock_editor, mocker):
-        """No controller info for instance_id returns early."""
+        """No controller info for instance_id returns early.
+
+        It calls the handler itself: the engine drops a controller event from an instance
+        that is not a device, so a posted press never arrives.
+        """
         mock_editor.multi_controller_manager.get_controller_info.return_value = None
         event = mocker.Mock()
         event.instance_id = 42
         mock_editor.on_controller_button_down_event(event)
         # Should not crash
 
-    def test_connected_controller_assigned(self, mock_editor, mocker):
+    @pytest.mark.draws_frames
+    @ON_STAND_INS
+    def test_connected_controller_assigned(self, pad_editor):
         """Connected controller gets assigned on first press."""
-        controller_info = ControllerInfo(
-            controller_id=0, instance_id=42, status=ControllerStatus.CONNECTED
-        )
-        mock_editor.multi_controller_manager.get_controller_info.return_value = controller_info
-        mock_editor.multi_controller_manager.assign_controller.return_value = 0
-        mock_editor.multi_controller_manager.get_controller_id.return_value = 0
-        mock_strategy = mocker.Mock()
-        mock_editor.mode_switcher.get_strategy.return_value = mock_strategy
-        event = mocker.Mock()
-        event.instance_id = 42
-        event.button = pygame.CONTROLLER_BUTTON_A
-        mock_editor.on_controller_button_down_event(event)
-        assert 0 in mock_editor.controller_selections
+        scene = pad_editor.scene
+        assert scene.multi_controller_manager.controllers[PAD].status == ControllerStatus.CONNECTED
 
-    def test_canvas_mode_dispatches_to_strategy(self, mock_editor, mocker):
+        pad_editor.controller_press(instance_id=PAD, button=pygame.CONTROLLER_BUTTON_A)
+
+        assert 0 in scene.controller_selections
+        assert scene.multi_controller_manager.assigned_controllers == {PAD: 0}
+
+    @pytest.mark.draws_frames
+    @ON_STAND_INS
+    def test_canvas_mode_dispatches_to_strategy(self, pad_editor, mocker):
         """Canvas mode dispatches to strategy's handle_button_down."""
-        controller_info = ControllerInfo(
-            controller_id=0, instance_id=42, status=ControllerStatus.ACTIVE
-        )
-        mock_editor.multi_controller_manager.get_controller_info.return_value = controller_info
-        mock_editor.multi_controller_manager.get_controller_id.return_value = 0
-        mock_strategy = mocker.Mock()
-        mock_editor.mode_switcher.get_strategy.return_value = mock_strategy
-        event = mocker.Mock()
-        event.instance_id = 42
-        event.button = pygame.CONTROLLER_BUTTON_A
-        mock_editor.on_controller_button_down_event(event)
-        mock_strategy.handle_button_down.assert_called_once_with(
+        strategy = _assigned_in_mode(pad_editor, ControllerMode.CANVAS)
+        button_down = mocker.spy(strategy, 'handle_button_down')
+
+        pad_editor.controller_press(instance_id=PAD, button=pygame.CONTROLLER_BUTTON_A)
+
+        button_down.assert_called_once_with(
             0,
             pygame.CONTROLLER_BUTTON_A,
         )
 
-    def test_slider_mode_dispatches_to_strategy(self, mock_editor, mocker):
+    @pytest.mark.draws_frames
+    @ON_STAND_INS
+    def test_slider_mode_dispatches_to_strategy(self, pad_editor, mocker):
         """Slider mode dispatches to strategy's handle_button_down."""
-        controller_info = ControllerInfo(
-            controller_id=0, instance_id=42, status=ControllerStatus.ACTIVE
-        )
-        mock_editor.multi_controller_manager.get_controller_info.return_value = controller_info
-        mock_editor.multi_controller_manager.get_controller_id.return_value = 0
-        mock_strategy = mocker.Mock()
-        mock_editor.mode_switcher.get_strategy.return_value = mock_strategy
-        event = mocker.Mock()
-        event.instance_id = 42
-        event.button = pygame.CONTROLLER_BUTTON_DPAD_LEFT
-        mock_editor.on_controller_button_down_event(event)
-        mock_strategy.handle_button_down.assert_called_once_with(
+        strategy = _assigned_in_mode(pad_editor, ControllerMode.R_SLIDER)
+        button_down = mocker.spy(strategy, 'handle_button_down')
+
+        pad_editor.controller_press(instance_id=PAD, button=pygame.CONTROLLER_BUTTON_DPAD_LEFT)
+
+        button_down.assert_called_once_with(
             0,
             pygame.CONTROLLER_BUTTON_DPAD_LEFT,
         )
@@ -1527,47 +1607,81 @@ class TestHandleSliderButtonPress:
 class TestOnControllerButtonUpEvent:
     """Tests for on_controller_button_up_event."""
 
-    def test_no_controller_id_returns(self, mock_editor, mocker):
-        """Unknown instance_id returns early."""
-        mock_editor.multi_controller_manager.get_controller_id.return_value = None
-        event = mocker.Mock()
-        event.instance_id = 42
-        event.button = pygame.CONTROLLER_BUTTON_A
-        mock_editor.on_controller_button_up_event(event)
+    @pytest.mark.draws_frames
+    @ON_STAND_INS
+    def test_no_controller_id_returns(self, pad_editor, mocker):
+        """An instance with no controller id (the pad, not yet assigned) returns early."""
+        button_up = mocker.spy(pad_editor.scene.controller_handler, 'on_controller_button_up_event')
 
-    def test_dispatches_to_strategy(self, mock_editor, mocker):
+        pad_editor.run_frame(
+            pad_button(
+                input_mode=PAD_EDITOR_INPUT_MODE,
+                pad=STAND_IN_PAD,
+                button=pygame.CONTROLLER_BUTTON_A,
+                pressed=False,
+            )
+        )
+
+        button_up.assert_called_once()
+
+    @pytest.mark.draws_frames
+    @ON_STAND_INS
+    def test_dispatches_to_strategy(self, pad_editor, mocker):
         """Button release dispatches to strategy's handle_button_up."""
-        mock_editor.multi_controller_manager.get_controller_id.return_value = 0
-        mock_strategy = mocker.Mock()
-        mock_editor.mode_switcher.get_strategy.return_value = mock_strategy
-        event = mocker.Mock()
-        event.instance_id = 42
-        event.button = pygame.CONTROLLER_BUTTON_DPAD_LEFT
-        mock_editor.on_controller_button_up_event(event)
-        mock_strategy.handle_button_up.assert_called_once_with(
+        strategy = _assigned_in_mode(pad_editor, ControllerMode.FILM_STRIP)
+        button_up = mocker.spy(strategy, 'handle_button_up')
+
+        pad_editor.run_frame(
+            pad_button(
+                input_mode=PAD_EDITOR_INPUT_MODE,
+                pad=STAND_IN_PAD,
+                button=pygame.CONTROLLER_BUTTON_DPAD_LEFT,
+                pressed=False,
+            )
+        )
+
+        button_up.assert_called_once_with(
             0,
             pygame.CONTROLLER_BUTTON_DPAD_LEFT,
         )
 
-    def test_a_button_release_dispatches_to_strategy(self, mock_editor, mocker):
+    @pytest.mark.draws_frames
+    @ON_STAND_INS
+    def test_a_button_release_dispatches_to_strategy(self, pad_editor, mocker):
         """A button release dispatches to strategy's handle_button_up."""
-        mock_editor.multi_controller_manager.get_controller_id.return_value = 0
-        mock_strategy = mocker.Mock()
-        mock_editor.mode_switcher.get_strategy.return_value = mock_strategy
-        event = mocker.Mock()
-        event.instance_id = 42
-        event.button = pygame.CONTROLLER_BUTTON_A
-        mock_editor.on_controller_button_up_event(event)
-        mock_strategy.handle_button_up.assert_called_once_with(0, pygame.CONTROLLER_BUTTON_A)
+        strategy = _assigned_in_mode(pad_editor, ControllerMode.FILM_STRIP)
+        button_up = mocker.spy(strategy, 'handle_button_up')
 
-    def test_no_strategy_no_crash(self, mock_editor, mocker):
+        pad_editor.run_frame(
+            pad_button(
+                input_mode=PAD_EDITOR_INPUT_MODE,
+                pad=STAND_IN_PAD,
+                button=pygame.CONTROLLER_BUTTON_A,
+                pressed=False,
+            )
+        )
+
+        button_up.assert_called_once_with(0, pygame.CONTROLLER_BUTTON_A)
+
+    @pytest.mark.draws_frames
+    @ON_STAND_INS
+    def test_no_strategy_no_crash(self, pad_editor, mocker):
         """No strategy for controller doesn't crash."""
-        mock_editor.multi_controller_manager.get_controller_id.return_value = 0
-        mock_editor.mode_switcher.get_strategy.return_value = None
-        event = mocker.Mock()
-        event.instance_id = 42
-        event.button = pygame.CONTROLLER_BUTTON_A
-        mock_editor.on_controller_button_up_event(event)
+        scene = pad_editor.scene
+        _assigned_in_mode(pad_editor, ControllerMode.FILM_STRIP)
+        scene.mode_switcher.unregister_controller(0)
+        button_up = mocker.spy(scene.controller_handler, 'on_controller_button_up_event')
+
+        pad_editor.run_frame(
+            pad_button(
+                input_mode=PAD_EDITOR_INPUT_MODE,
+                pad=STAND_IN_PAD,
+                button=pygame.CONTROLLER_BUTTON_A,
+                pressed=False,
+            )
+        )
+
+        button_up.assert_called_once()
 
 
 # ===========================================================================
@@ -1627,20 +1741,32 @@ class TestHandleControllerDragEnd:
 class TestOnControllerAxisMotionEvent:
     """Tests for on_controller_axis_motion_event."""
 
-    def test_trigger_axis_dispatches(self, mock_editor, mocker):
+    @pytest.mark.draws_frames
+    @ON_STAND_INS
+    def test_trigger_axis_dispatches(self, pad_editor, mocker):
         """Trigger axis events dispatch to trigger handler."""
-        mocker.patch.object(mock_editor.controller_handler, '_handle_trigger_axis_motion')
-        event = mocker.Mock()
-        event.axis = pygame.CONTROLLER_AXIS_TRIGGERLEFT
-        mock_editor.on_controller_axis_motion_event(event)
-        mock_editor.controller_handler._handle_trigger_axis_motion.assert_called_once_with(event)
+        trigger = mocker.spy(pad_editor.scene.controller_handler, '_handle_trigger_axis_motion')
 
-    def test_stick_axis_returns_early(self, mock_editor, mocker):
+        pad_editor.controller_axis(
+            instance_id=PAD, axis=pygame.CONTROLLER_AXIS_TRIGGERLEFT, value=32767
+        )
+
+        trigger.assert_called_once()
+        assert trigger.call_args.args[0].axis == pygame.CONTROLLER_AXIS_TRIGGERLEFT
+
+    @pytest.mark.draws_frames
+    @ON_STAND_INS
+    def test_stick_axis_returns_early(self, pad_editor, mocker):
         """Stick axis events are currently disabled and return early."""
-        event = mocker.Mock()
-        event.axis = pygame.CONTROLLER_AXIS_LEFTX
+        handler = pad_editor.scene.controller_handler
+        axis_motion = mocker.spy(handler, 'on_controller_axis_motion_event')
+        trigger = mocker.spy(handler, '_handle_trigger_axis_motion')
+
         # Should not raise
-        mock_editor.on_controller_axis_motion_event(event)
+        pad_editor.controller_axis(instance_id=PAD, axis=pygame.CONTROLLER_AXIS_LEFTX, value=32767)
+
+        axis_motion.assert_called_once()
+        trigger.assert_not_called()
 
 
 # ===========================================================================
@@ -2184,9 +2310,11 @@ class TestCleanup:
         mocker.patch.object(mock_editor._ai_integration, 'cleanup')
         mocker.patch.object(mock_editor, '_cleanup_voice_recognition')
         mocker.patch.object(BitmapEditorScene.__bases__[0], 'cleanup', create=True)
+        mock_editor.debug_text = mocker.Mock()
         mock_editor.cleanup()
         mock_editor._ai_integration.cleanup.assert_called_once()
         mock_editor._cleanup_voice_recognition.assert_called_once()
+        mock_editor.debug_text.deactivate.assert_called_once()
 
 
 # ===========================================================================
@@ -2330,3 +2458,148 @@ class TestUpdateCanvasIndicators:
         assert image_with_the_marker is not image_before
         assert tuple(image_with_the_marker.get_at((31, 41)))[:3] == (255, 0, 0)
         assert canvas.image is image_with_the_marker
+
+
+# The side of the sprites TestSpritesWithOnlySomeMouseHandlers puts around an empty place
+SOME_HANDLERS_SPRITE_SIZE = 4
+
+
+class _MotionOnlySprite(pygame.sprite.DirtySprite):
+    """A pygame sprite with one mouse handler, motion: the hit test takes it, it has no other.
+
+    Attributes:
+        center: Where it was put, the center of its square.
+        calls: The handler's name, then the event's position, for each call.
+
+    """
+
+    def __init__(self, *, center: tuple[int, int]) -> None:
+        """Make it, an opaque square around ``center``."""
+        super().__init__()
+        image = pygame.Surface((SOME_HANDLERS_SPRITE_SIZE, SOME_HANDLERS_SPRITE_SIZE))
+        self.image = image
+        self.rect = image.get_rect(center=center)
+        self.center = center
+        self.calls: list[tuple[str, tuple[int, int]]] = []
+
+    def on_mouse_motion_event(self, event) -> None:
+        """Note the motion."""
+        self.calls.append(('on_mouse_motion_event', event.pos))
+
+
+class _NoLeftDragSprite(_MotionOnlySprite):
+    """A pygame sprite with each mouse handler the editor hands sprites but the left drag's."""
+
+    def on_mouse_drag_event(self, event, trigger) -> None:
+        """Note the drag."""
+        self.calls.append(('on_mouse_drag_event', event.pos))
+
+    def on_right_mouse_button_up_event(self, event) -> bool:
+        """Note the right release, and leave it to the editor.
+
+        Returns:
+            bool: False, the release was not taken.
+
+        """
+        self.calls.append(('on_right_mouse_button_up_event', event.pos))
+        return False
+
+    def on_mouse_button_up_event(self, event) -> None:
+        """Note the release."""
+        self.calls.append(('on_mouse_button_up_event', event.pos))
+
+
+class _EveryMouseHandlerSprite(_NoLeftDragSprite):
+    """A pygame sprite with each mouse handler the editor hands sprites, noting each call."""
+
+    def on_left_mouse_drag_event(self, event, trigger) -> None:
+        """Note the left drag."""
+        self.calls.append(('on_left_mouse_drag_event', event.pos))
+
+
+class _HandlersOwnAttributeError(AttributeError):
+    """The failure of a sprite's own left drag handler (a bug inside it, not a missing handler)."""
+
+
+class _LeftDragRaisingSprite(_NoLeftDragSprite):
+    """A pygame sprite whose own left drag handler fails with an AttributeError."""
+
+    def on_left_mouse_drag_event(self, event, trigger) -> None:
+        """Fail, as a bug in the handler would.
+
+        Raises:
+            _HandlersOwnAttributeError: Always.
+
+        """
+        raise _HandlersOwnAttributeError
+
+
+def _put_under_one_place(editor: UndoingEditor, *sprites: _MotionOnlySprite) -> None:
+    """Add sprites to the running editor's group, the first lowest, and check they are there."""
+    editor.scene.all_sprites.add(*sprites)
+    editor.settle()
+    place = sprites[0].center
+    assert editor.scene.sprites_at_position(pos=place) == list(sprites)
+
+
+class TestSpritesWithOnlySomeMouseHandlers:
+    """The editor asks each sprite under the pointer for a mouse handler before calling it.
+
+    bugs/2026-12-19-games-tick-every-sprite-of-their-scene-unasked.md: its right release, left
+    drag, drag, release and motion called the handler on each sprite there unasked, so a sprite
+    with only some of the handlers raised, or (the left drag, inside ``except AttributeError``)
+    silently cut the call short for every sprite above it.
+    """
+
+    @pytest.mark.draws_frames
+    def test_a_left_drag_reaches_each_sprite_past_one_without_its_handler(self, idle_editor):
+        place = idle_editor.empty_place()
+        no_left_drag = _NoLeftDragSprite(center=place)
+        every_handler = _EveryMouseHandlerSprite(center=place)
+        _put_under_one_place(idle_editor, no_left_drag, every_handler)
+        dragged_to = (place[0] + 1, place[1])
+        idle_editor.mouse_down(place)
+
+        idle_editor.move_mouse(dragged_to, buttons=(1, 0, 0))
+
+        assert ('on_left_mouse_drag_event', dragged_to) in every_handler.calls
+        assert ('on_mouse_drag_event', dragged_to) in no_left_drag.calls
+        idle_editor.mouse_up(dragged_to)
+
+    @pytest.mark.draws_frames
+    def test_a_drag_motion_and_release_pass_over_a_sprite_without_their_handlers(self, idle_editor):
+        place = idle_editor.empty_place()
+        motion_only = _MotionOnlySprite(center=place)
+        every_handler = _EveryMouseHandlerSprite(center=place)
+        _put_under_one_place(idle_editor, motion_only, every_handler)
+        dragged_to = (place[0] + 1, place[1])
+
+        idle_editor.mouse_down(place)
+        idle_editor.move_mouse(dragged_to, buttons=(1, 0, 0))
+        idle_editor.mouse_up(dragged_to)
+
+        assert ('on_mouse_drag_event', dragged_to) in every_handler.calls
+        assert ('on_left_mouse_drag_event', dragged_to) in every_handler.calls
+        assert ('on_mouse_button_up_event', dragged_to) in every_handler.calls
+        assert ('on_mouse_motion_event', dragged_to) in motion_only.calls
+
+    @pytest.mark.draws_frames
+    def test_a_right_release_reaches_each_sprite_past_one_without_its_handler(self, idle_editor):
+        place = idle_editor.empty_place()
+        motion_only = _MotionOnlySprite(center=place)
+        every_handler = _EveryMouseHandlerSprite(center=place)
+        _put_under_one_place(idle_editor, motion_only, every_handler)
+
+        idle_editor.press_button(place, button=3)
+
+        assert ('on_right_mouse_button_up_event', place) in every_handler.calls
+
+    @pytest.mark.draws_frames
+    def test_a_left_drag_handlers_own_attribute_error_reaches_the_editor(self, idle_editor):
+        """A handler's own AttributeError is a bug in it: the editor neither hides nor skips it."""
+        place = idle_editor.empty_place()
+        _put_under_one_place(idle_editor, _LeftDragRaisingSprite(center=place))
+        idle_editor.mouse_down(place)
+
+        with pytest.raises(_HandlersOwnAttributeError):
+            idle_editor.move_mouse((place[0] + 1, place[1]), buttons=(1, 0, 0))

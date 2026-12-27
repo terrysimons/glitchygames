@@ -16,6 +16,7 @@ import pygame
 from glitchygames.events import (
     WINDOW_EVENTS,
     ResourceManager,
+    WindowDisplayChangedEvent,
     WindowEvent,
     WindowEvents,
     WindowGeometryEvent,
@@ -206,6 +207,16 @@ class WindowEventManager(ResourceManager):
 
             """
             self.game.on_window_take_focus_event(event)
+
+        @override
+        def on_window_display_changed_event(self: Self, event: WindowDisplayChangedEvent) -> None:
+            """Handle the window display changed event.
+
+            Args:
+                event (WindowDisplayChangedEvent): The event to handle.
+
+            """
+            self.game.on_window_display_changed_event(event)
 
     def __init__(self: Self, game: object = None) -> None:
         """Initialize the window event manager.

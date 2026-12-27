@@ -9,6 +9,10 @@ import math
 
 import pygame
 import pytest
+from src.apps.bitmappy.tests.running_editor_support import (
+    RunningEditor,
+    running_editor_with_posted_input,
+)
 
 from bitmappy.editor import BitmapEditorScene
 from bitmappy.history.undo_redo import OperationType
@@ -66,14 +70,9 @@ class TestFrameCopyPaste:
             object: The newly created mock scene.
 
         """
-        # A stand-in scene: only the copy/paste and key-routing methods are real
+        # A stand-in scene: only the copy/paste methods are real (its keyboard shortcuts are
+        # tested on the running editor, the keys posted as the player's input)
         scene = self._mocker.Mock()
-
-        # Add the key down handler for testing keyboard shortcuts
-        scene.on_key_down_event = BitmapEditorScene.on_key_down_event.__get__(
-            scene,
-            BitmapEditorScene,
-        )
 
         # Initialize frame operations manager (extracted subsystem)
         from bitmappy.frame_operations import FrameOperationManager
@@ -208,74 +207,49 @@ class TestFrameCopyPaste:
         # Should not raise exception, just log warning
         scene._frame_operations.handle_paste_frame()
 
+    @pytest.mark.draws_frames
     def test_keyboard_shortcuts_copy(self):
-        """Test Ctrl+C keyboard shortcut for copying: the selected frame goes to the clipboard."""
-        from glitchygames import events
+        """Test Ctrl+C keyboard shortcut for copying: the selected frame goes to the clipboard.
 
-        scene = BitmapEditorScene(options={'size': '8x8'})
-        frame = scene.canvas.animated_sprite.animation_data[scene.selected_animation][0]
-        frame.set_pixel_data([(255, 0, 0, 255)] * 64)
+        The real running editor on an 8x8 canvas; the keys are posted as a player's input
+        (``post_input_event``) and delivered by the engine's own frame (``process_events``).
+        """
+        with running_editor_with_posted_input(
+            RunningEditor, extra_arguments=['--size', '8x8']
+        ) as editor:
+            editor.settle()
+            scene = editor.scene
+            frame = scene.canvas.animated_sprite.animation_data[scene.selected_animation][0]
+            frame.set_pixel_data([(255, 0, 0, 255)] * 64)
 
-        scene.on_key_down_event(
-            events.KeyEvent(pygame.KEYDOWN, key=pygame.K_c, mod=pygame.KMOD_CTRL)
-        )
+            editor.key_down(pygame.K_LCTRL)
+            editor.key_down_with(pygame.K_c, modifiers=pygame.KMOD_LCTRL)
+            editor.key_up_with(pygame.K_c, modifiers=pygame.KMOD_LCTRL)
+            editor.key_up(pygame.K_LCTRL)
 
-        clipboard = scene._frame_operations._frame_clipboard
-        assert clipboard is not None
-        assert clipboard['pixels'] == [(255, 0, 0, 255)] * 64
-        assert (clipboard['width'], clipboard['height']) == (8, 8)
+            clipboard = scene._frame_operations._frame_clipboard
+            assert clipboard is not None
+            assert clipboard['pixels'] == [(255, 0, 0, 255)] * 64
+            assert (clipboard['width'], clipboard['height']) == (8, 8)
 
+    @pytest.mark.draws_frames
     def test_keyboard_shortcuts_paste(self):
-        """Test Ctrl+V keyboard shortcut for pasting."""
-        scene = self.create_mock_scene()
+        """Test Ctrl+V keyboard shortcut for pasting.
 
-        # Set up scene state
-        scene.canvas = self._mocker.Mock()
-        scene.canvas.animated_sprite = self._mocker.Mock()
-        scene.selected_animation = 'test_anim'
-        scene.selected_frame = 0
+        The real running editor; the keys are posted as a player's input and delivered by the
+        engine's own frame. Only the paste itself is spied on: the shortcut must reach it.
+        """
+        with running_editor_with_posted_input(RunningEditor) as editor:
+            editor.settle()
+            paste = self._mocker.spy(editor.scene._frame_operations, 'handle_paste_frame')
 
-        # Ensure no early returns by mocking attributes that might cause them
-        scene.debug_text = self._mocker.Mock()
-        scene.debug_text.is_active = False
+            editor.key_down(pygame.K_LCTRL)
+            editor.key_down_with(pygame.K_v, modifiers=pygame.KMOD_LCTRL)
+            editor.key_up_with(pygame.K_v, modifiers=pygame.KMOD_LCTRL)
+            editor.key_up(pygame.K_LCTRL)
 
-        # Bind the intermediate methods from BitmapEditorScene so that
-        # on_key_down_event can route through to _handle_ctrl_key_shortcuts.
-        # Without these, the mock object's auto-generated methods return truthy
-        # Mock objects instead of False, causing early returns.
-        scene._slider_manager = self._mocker.Mock()
-        scene._slider_manager.handle_slider_text_input = self._mocker.Mock(return_value=False)
-        scene._slider_manager.is_any_controller_in_slider_mode = self._mocker.Mock(
-            return_value=False,
-        )
-        scene._handle_film_strip_text_input = (
-            BitmapEditorScene._handle_film_strip_text_input.__get__(scene, BitmapEditorScene)
-        )
-        scene._handle_key_down_actions = BitmapEditorScene._handle_key_down_actions.__get__(
-            scene,
-            BitmapEditorScene,
-        )
-        scene._handle_ctrl_key_shortcuts = BitmapEditorScene._handle_ctrl_key_shortcuts.__get__(
-            scene,
-            BitmapEditorScene,
-        )
-
-        # Mock the paste method on the frame operations manager
-        scene._frame_operations.handle_paste_frame = self._mocker.Mock()
-
-        # Create Ctrl+V event
-        event = self._mocker.Mock()
-        event.key = pygame.K_v
-        event.mod = pygame.KMOD_CTRL
-
-        # Mock film_strips to prevent early return from film strip editing check
-        scene.film_strips = {}
-
-        # Test keyboard event handling
-        scene.on_key_down_event(event)
-
-        # Verify paste was called
-        scene._frame_operations.handle_paste_frame.assert_called_once()
+            # Verify paste was called
+            paste.assert_called_once()
 
     def test_undo_redo_integration(self):
         """Test that copy/paste operations are properly integrated with undo/redo."""

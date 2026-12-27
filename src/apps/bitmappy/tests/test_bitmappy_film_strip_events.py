@@ -291,6 +291,7 @@ class TestInsertFrameAtTab:
         assert len(bitmap_editor.undo_redo_manager.undo_stack) == undo_steps_before + 1
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestHandleRemovalButtonClick:
     """Test FilmStripEventHandler.handle_removal_button_click."""
 

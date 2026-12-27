@@ -22,7 +22,7 @@ from __future__ import annotations
 
 from typing import Self
 
-from glitchygames.engine_context import ContextSlot, current_context
+from glitchygames.engine_context import ContextSlot, SlotRestore, current_context
 
 
 class AudioRoute:
@@ -41,8 +41,28 @@ class AudioRoute:
         self.audible: bool = True
 
 
+def capture_audio_route(route: AudioRoute) -> SlotRestore:
+    """Capture whether the context's sound is heard (rule 7 of glitchygames/engine_context.py).
+
+    Args:
+        route: The context's value.
+
+    Returns:
+        Puts it back in place.
+
+    """
+    audible = route.audible
+
+    def restore() -> None:
+        route.audible = audible
+
+    return restore
+
+
 AUDIO_ROUTE_SLOT: ContextSlot[AudioRoute] = ContextSlot(
-    name='glitchygames.audio.route.audio_route', factory=AudioRoute
+    name='glitchygames.audio.route.audio_route',
+    factory=AudioRoute,
+    capture=capture_audio_route,
 )
 
 

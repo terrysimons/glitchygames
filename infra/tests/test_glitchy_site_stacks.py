@@ -8,7 +8,7 @@ from __future__ import annotations
 import dataclasses
 import operator
 import re
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 import aws_cdk
 import pytest
@@ -26,10 +26,8 @@ from glitchy_site.settings import (
 )
 from glitchy_site.site_stack import SiteStack
 
-if TYPE_CHECKING:
-    from pathlib import Path
-
 TEST_ENVIRONMENT = aws_cdk.Environment(account='123456789012', region='us-east-1')
+WEBSITE_DIRECTORY = Path(__file__).resolve().parents[2] / 'src' / 'website'
 
 
 def zones_stack(*, app: aws_cdk.App) -> DnsZonesStack:
@@ -101,7 +99,12 @@ def distribution_config(*, template: Template) -> dict:
 
 
 def test_the_site_bucket_is_private_and_versioned():
-    """Only CloudFront reads the bucket; old versions of overwritten files go after 30 days."""
+    """Only CloudFront reads the bucket; old versions go after 7 days, then their delete markers.
+
+    Versions are for rolling a bad deploy back within days (the next merge publishes over it in
+    any case), and they count toward the Free plan's 5 GB of S3: about 15 MB of engine archives
+    change per merge, at up to 10 merges a day.
+    """
     bucket = only_resource(template=site_templates().site, resource_type='AWS::S3::Bucket')
 
     properties = bucket['Properties']
@@ -112,10 +115,34 @@ def test_the_site_bucket_is_private_and_versioned():
         'RestrictPublicBuckets': True,
     }
     assert properties['VersioningConfiguration'] == {'Status': 'Enabled'}
-    assert {'NoncurrentVersionExpiration': {'NoncurrentDays': 30}, 'Status': 'Enabled'} in (
-        properties['LifecycleConfiguration']['Rules']
-    )
+    assert properties['LifecycleConfiguration']['Rules'] == [
+        {
+            'ExpiredObjectDeleteMarker': True,
+            'NoncurrentVersionExpiration': {'NoncurrentDays': 7},
+            'Status': 'Enabled',
+        }
+    ]
     assert bucket['DeletionPolicy'] == 'Retain'
+
+
+def test_a_missing_file_gets_the_sites_404_page():
+    """S3 answers a missing key with 403 (CloudFront may not list the bucket): shown as 404.
+
+    Without this a visitor saw S3's AccessDenied XML. The page is src/website/404.html, kept
+    briefly in the cache so a fixed link shows within a minute.
+    """
+    config = distribution_config(template=site_templates().site)
+
+    assert sorted(config['CustomErrorResponses'], key=operator.itemgetter('ErrorCode')) == [
+        {
+            'ErrorCachingMinTTL': 60,
+            'ErrorCode': status,
+            'ResponseCode': 404,
+            'ResponsePagePath': '/404.html',
+        }
+        for status in (403, 404)
+    ]
+    assert (WEBSITE_DIRECTORY / '404.html').is_file()
 
 
 def test_the_site_distribution_serves_the_three_glitchy_games_names():
@@ -659,6 +686,11 @@ def performance_role_statements(*, template: Template, role_name: str) -> tuple[
     return role_id, policy['Properties']['PolicyDocument']['Statement']
 
 
+def as_list(value: str | list[str]) -> list[str]:
+    """Return an IAM Action or Resource value as a list."""
+    return [value] if isinstance(value, str) else value
+
+
 def test_both_performance_roles_trust_only_this_projects_main_branch():
     """Both roles trust the same main-branch jobs of this project as the deploy role.
 
@@ -718,8 +750,28 @@ def test_the_read_role_reads_only_rows_and_history():
     assert sorted(get_statement['Resource'], key=repr) == sorted([rows_arn, history_arn], key=repr)
 
 
+def test_the_write_role_reads_only_the_rows_so_a_retried_upload_can_compare():
+    """The write role allows s3:GetObject on exactly the rows prefix (HeadObject needs it too).
+
+    After a 412 the upload compares the stored row's checksum with the local body; without
+    GetObject that comparison is a 403 and the row stays in the outbox.
+    """
+    template = stack_template(app=built_app(context=COMPLETE_CONTEXT), stack_name=PERFORMANCE_STACK)
+    _, (rows_arn, history_arn) = bucket_resources(template=template)
+
+    _, statements = performance_role_statements(
+        template=template, role_name='glitchygames-performance-write'
+    )
+
+    read_statements = [
+        statement for statement in statements if 's3:GetObject' in as_list(statement['Action'])
+    ]
+    assert read_statements == [{'Action': 's3:GetObject', 'Effect': 'Allow', 'Resource': rows_arn}]
+    assert str(history_arn) not in str(read_statements)
+
+
 def test_the_write_role_writes_rows_once_and_never_deletes():
-    """The write role lists the bucket and puts rows only with If-None-Match: no delete."""
+    """The write role lists, reads rows, and puts rows only with If-None-Match: no delete."""
     template = stack_template(app=built_app(context=COMPLETE_CONTEXT), stack_name=PERFORMANCE_STACK)
     bucket_arn, (rows_arn, _) = bucket_resources(template=template)
 
@@ -735,7 +787,12 @@ def test_the_write_role_writes_rows_once_and_never_deletes():
             'Resource': rows_arn,
             'Condition': {'Null': {'s3:if-none-match': 'false'}},
         },
+        {'Action': 's3:GetObject', 'Effect': 'Allow', 'Resource': rows_arn},
     ]
+    allowed_actions = {
+        action for statement in statements for action in as_list(statement['Action'])
+    }
+    assert allowed_actions == {'s3:ListBucket', 's3:PutObject', 's3:GetObject'}
 
 
 def test_the_performance_roles_reuse_an_existing_circleci_provider():

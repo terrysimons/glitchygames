@@ -22,3 +22,8 @@
       heading_level: 2
       inherited_members: true
       show_submodules: false
+
+::: glitchygames.scenes.builtin_scene
+    options:
+      heading_level: 2
+      show_submodules: false

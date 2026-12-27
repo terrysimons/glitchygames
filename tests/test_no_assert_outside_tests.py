@@ -16,7 +16,9 @@ there is one definition of "a test file", not a second copy here.
 from __future__ import annotations
 
 import ast
+import json
 import os
+import sys
 import tomllib
 from pathlib import Path, PurePosixPath
 
@@ -36,8 +38,36 @@ PLAIN_SOURCE = 'VALUE = 1\n'
 STAND_IN_TEST_GLOBS = ('tests/**/*.py', 'src/games/*/tests/**/*.py')
 
 
+def rule_spellings(*, code: str) -> frozenset[str]:
+    """Return every spelling a ruff configuration may use for a rule: its code and its name.
+
+    ruff 0.17 prefers names (``assert`` for S101) and accepts both, and ``ruff check --fix`` on
+    a configuration respells codes as names (RUF201), so a reader of the configuration must take
+    either. The pair comes from ruff itself (``ruff rule CODE``), not from a copy here.
+
+    Returns:
+        The code and the name.
+
+    Raises:
+        RuntimeError: When ruff does not know the code.
+
+    """
+    completed = run_command(
+        command=[sys.executable, '-m', 'ruff', 'rule', code, '--output-format', 'json'],
+        environment=os.environ,
+        working_directory=PROJECT_ROOT,
+        capture_output=OutputCapture.APART,
+        timeout_seconds=GIT_TIMEOUT_SECONDS,
+    )
+    if completed.returncode != 0:
+        message = f'ruff does not know the rule {code}: {completed.stderr}'
+        raise RuntimeError(message)
+    rule = json.loads(completed.stdout)
+    return frozenset({rule['code'], rule['name']})
+
+
 def globs_allowing_asserts(*, project_root: Path, files: list[str]) -> tuple[str, ...]:
-    """Return ruff's per-file-ignore globs whose ignores hold S101: where tests live.
+    """Return ruff's per-file-ignore globs whose ignores hold S101 (or its name): where tests live.
 
     Each tracked pyproject.toml with ruff per-file ignores contributes its globs, made relative
     to the repository (ruff reads a nested project's globs relative to its own folder).
@@ -50,6 +80,7 @@ def globs_allowing_asserts(*, project_root: Path, files: list[str]) -> tuple[str
         The globs, by configuration file, each in its file's order.
 
     """
+    spellings = rule_spellings(code=ASSERT_RULE)
     globs: list[str] = []
     for name in sorted(files):
         if PurePosixPath(name).name != 'pyproject.toml':
@@ -62,7 +93,7 @@ def globs_allowing_asserts(*, project_root: Path, files: list[str]) -> tuple[str
         globs.extend(
             (folder / glob).as_posix()
             for glob, rules in per_file_ignores.items()
-            if ASSERT_RULE in rules
+            if spellings.intersection(rules)
         )
     return tuple(globs)
 
@@ -167,6 +198,26 @@ def test_a_nested_projects_globs_are_read_relative_to_its_folder(tmp_path: Path)
     assert globs_allowing_asserts(project_root=tmp_path, files=files) == (
         'tests/**/*.py',
         'services/helper/tests/**',
+    )
+
+
+def test_a_rule_is_taken_by_its_code_or_its_name(tmp_path: Path):
+    """Planted: the globs are found whether the configuration spells the rule S101 or assert."""
+    assert rule_spellings(code=ASSERT_RULE) == {'S101', 'assert'}
+    files = write_stand_in_project(
+        project_root=tmp_path,
+        files={
+            'pyproject.toml': (
+                '[tool.ruff.lint.per-file-ignores]\n'
+                '"tests/**/*.py" = ["assert"]\n"checks/**/*.py" = ["S101"]\n'
+                '"tools/*.py" = ["print"]\n'
+            ),
+        },
+    )
+
+    assert globs_allowing_asserts(project_root=tmp_path, files=files) == (
+        'tests/**/*.py',
+        'checks/**/*.py',
     )
 
 

@@ -17,5 +17,5 @@ Brave Adventurer mechanics:
 - Score: the furthest distance reached divided by 10, plus 100 per gold scarab collected.
 - Lives: 3. Losing one respawns you 200 px back. At 0 lives the game ends and the score is saved.
 - The camera follows about 250 px behind the player.
-- Controls: Right and Left arrows move, Space or Up jumps, Esc pauses, Q quits. Gamepad: D-pad moves,
+- Controls: Right and Left arrows move, Space or Up jumps, P pauses, Q quits. Gamepad: D-pad moves,
   A jumps.

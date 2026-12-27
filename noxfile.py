@@ -17,7 +17,7 @@ import sys
 import time
 import tomllib
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import nox
 from nox.command import CommandFailed
@@ -128,9 +128,20 @@ _CODE_DIRS = [
     'tests',
     # The browser page's own modules, copied into each bundle (the owner, 2026-12-08)
     'browser',
-    # The website's CDK app and publisher: its own uv project (docs/specs/2026-10-27-glitchy-games-
-    # website-design.md), formatted and linted by the same ruff rules
+    # The website's CDK app and publisher: its own uv project
+    # (docs/specs/2026-10-27-glitchy-games-website-design.md), formatted and linted by the same ruff
+    # rules
     'infra',
+    # Files that sat outside ruff's include list, so no gate saw them (the owner, 2026-12-19: ruff
+    # 0.17's RUF201 left 128 findings in pyproject.toml; an `include` of only *.py globs replaces
+    # ruff's default, which has pyproject.toml and *.pyi). tests/test_ruff_scope.py keeps every
+    # tracked .py, .pyi and pyproject.toml file inside [tool.ruff] include
+    'pyproject.toml',
+    'conftest.py',
+    'vulture_whitelist.py',
+    'typings',
+    'ansible',
+    'src/quicklook',
 ]
 # The source packages vulture and bandit scan: the engine's and each workspace member's (every
 # package in a member's src/ is its wheel's: tests/test_workspace_config.py). Listed here, not read
@@ -221,8 +232,9 @@ def _run_awake(
     """Run a command that runs the suite, keeping a Mac awake until it ends (``session.run``).
 
     The one path by which every suite-running session (test, test-random, compare-drivers,
-    performance-test, test-markdown, and the Docker runs of test-linux-x11 and test-linux-ci)
-    runs its ``pytest``; tests/test_ci_config.py holds every ``pytest`` run in this file to it
+    performance-test, test-markdown, and the Docker runs of test-linux-x11 and test-linux-ci) and
+    test-ai-service, the local AI service's own tests, run their ``pytest``;
+    tests/test_ci_config.py holds every ``pytest`` run in this file to it
     (infra-test's own project excepted). Elsewhere than macOS, or without caffeinate, the
     command is run as given. On macOS with caffeinate it runs through ``_STAY_AWAKE_SCRIPT``:
     nox's Ctrl-C, SIGTERM and SIGKILL reach the command itself, and caffeinate ends with it.
@@ -759,14 +771,17 @@ def replay_metrics(session: nox.Session) -> None:
 
 @nox.session(venv_backend='none', name='measure-on-raspberry-pi', default=False)
 def measure_on_raspberry_pi(session: nox.Session) -> None:
-    """Measure HEAD's replays on the Raspberry Pi too, and stage the rows it sends back here.
+    """Measure HEAD's replays on the Raspberry Pis too, and upload the rows they send back.
 
-    The pre-push hook ``raspberry-pi-replay-metrics`` runs this, on what is being pushed. The rows
-    land in quality/replay-ledger/ (scripts/measure_on_raspberry_pi.py has the rules).
+    By hand only (no hook runs it). Each Pi measures with ``measure-staged -- --no-upload`` (a Pi
+    holds no credential and never uploads); the rows of HEAD's code tree come back into this
+    machine's ``.cache/performance-outbox``, which is uploaded once after every Pi. Needs the
+    store target (``GLITCHYGAMES_AWS_ACCOUNT_ID``, ``GLITCHYGAMES_PERFORMANCE_BUCKET``) and a login
+    (``aws login --region us-east-1 --profile glitchygames``); a failed upload leaves the rows in
+    the outbox for ``nox -s performance-upload``. scripts/measure_on_raspberry_pi.py has the rules.
 
     Usage:
-        nox -s measure-on-raspberry-pi   # Measure there, unless the Pi already has
-        git commit                       # The rows it staged
+        nox -s measure-on-raspberry-pi   # Measure there, unless the Pi already has; upload
     """
     session.run(
         'uv', 'run', '--locked', 'python', '-m', 'scripts.measure_on_raspberry_pi', external=True
@@ -775,27 +790,59 @@ def measure_on_raspberry_pi(session: nox.Session) -> None:
 
 @nox.session(venv_backend='none', name='measure-staged', default=False)
 def measure_staged(session: nox.Session) -> None:
-    """Measure the replays on the staged code, and stage the rows for the commit to carry.
+    """Measure the replays on the staged code and upload the rows to the performance store.
 
-    The pre-commit hook ``replay-metrics`` runs this; run it by hand after updating a branch, or on
-    a machine without the hook, then commit. This, not ``replay-metrics`` (the local pending file),
-    is what puts a machine on the Performance page: the page shows quality/replay-ledger/ rows that
-    landed on main (scripts/measure_staged_replays.py has the rules). ``--locked``: a stale uv.lock
-    fails saying so, where a plain uv run would rewrite the lock, and pre-commit would then fail
-    the hook for modifying files.
+    Run it by hand after updating a branch, or on a machine that should be on the Performance
+    page; no hook runs it and nothing is staged (scripts/measure_staged_replays.py has the flow).
+    It syncs this machine's rows for the code tree from the bucket, measures what is lacking into
+    ``.cache/performance-outbox`` and uploads that. Not logged in (``aws login --region
+    us-east-1 --profile glitchygames``) or offline: the rows stay in the outbox, it exits
+    non-zero, and ``nox -s performance-upload`` uploads them later. ``-- --no-upload`` measures
+    into the outbox only. ``--locked``: a stale uv.lock fails saying so, where a plain uv run
+    would rewrite the lock.
 
     First ``glitchygames font-cache-fill``, into the root the measurement reads, as
-    ``replay-metrics`` does (the Raspberry Pi's measurement, ``measure-on-raspberry-pi``, runs this
-    session there, so it fills there too).
+    ``replay-metrics`` does (the Raspberry Pis' measurement, ``measure-on-raspberry-pi``, runs this
+    session there with ``--no-upload``, so it fills there too).
 
     Usage:
-        git add ...                  # What the commit will hold
-        nox -s measure-staged        # Measure it, unless this machine already has
-        git commit
+        nox -s measure-staged                  # Measure, unless this machine already has; upload
+        nox -s measure-staged -- --no-upload   # Measure into the outbox only
     """
     _glitchygames(session, *_FONT_CACHE_FILL[1:])
     session.run(
-        'uv', 'run', '--locked', 'python', '-m', 'scripts.measure_staged_replays', external=True
+        'uv',
+        'run',
+        '--locked',
+        'python',
+        '-m',
+        'scripts.measure_staged_replays',
+        *session.posargs,
+        external=True,
+    )
+
+
+@nox.session(venv_backend='none', name='performance-upload', default=False)
+def performance_upload(session: nox.Session) -> None:
+    """Upload the rows waiting in ``.cache/performance-outbox`` to the performance store.
+
+    What ``measure-staged`` leaves behind when it could not upload (offline, logged out). Log in
+    first: ``aws login --region us-east-1 --profile glitchygames``. The account and the bucket
+    come from ``GLITCHYGAMES_AWS_ACCOUNT_ID`` and ``GLITCHYGAMES_PERFORMANCE_BUCKET``
+    (``.envrc.local``). A row file is deleted only once every row in it is stored.
+
+    Usage:
+        nox -s performance-upload
+    """
+    session.run(
+        'uv',
+        'run',
+        '--locked',
+        'python',
+        '-m',
+        'scripts.performance_store',
+        'upload',
+        external=True,
     )
 
 
@@ -873,6 +920,32 @@ def docs_deploy(session: nox.Session) -> None:
         _glitchygames(session, 'clear-published')
     else:
         session.log(f'No pending rows in {pending_ledger}: nothing published to clear.')
+
+
+@nox.session(python=PINNED_PYTHONS, reuse_venv=False, name='browser-load-check', default=False)
+def browser_load_check(session: nox.Session) -> None:
+    """Check that every browser game loads in headless Chrome and reaches its first frame.
+
+    ``python -m scripts.check_browser_games_load`` (its docstring is the contract) builds the
+    games site as the docs deploy does (``python -m scripts.build_browser_bundle all``, into
+    build/browser-load-check/site, never the published build/browser/site), loads each game the
+    site lists in its own headless Chrome, and fails on any page error, a font loader screen the
+    game does not expect, or no first frame within the timeout. It needs Chrome (or Chromium),
+    the pygame-ce WebAssembly wheel (built from the submodule as ``nox -s browser`` builds it, or
+    ``-- --wheel PATH``) and the network: the page loads PyScript and Pyodide from their CDNs, and
+    offline each game fails naming what it could not fetch. CircleCI's deploy-docs runs it
+    before ``docs-deploy``, so a game that no longer starts stops the deploy before anything is
+    published, and the browser-load-check job runs it in a branch's pipeline when the change
+    touches a browser bundle's input (scripts/ci_change_scope.py).
+
+    Usage:
+        nox -s browser-load-check                                # Every game
+        nox -s browser-load-check -- --game mr-muncher           # One game
+        nox -s browser-load-check -- --wheel PATH --echo-console # Another wheel; the console
+        nox -s browser-load-check -- --in-container              # Chrome in Docker (CircleCI)
+    """
+    _install_from_lockfile(session)
+    session.run('python', '-m', 'scripts.check_browser_games_load', *session.posargs)
 
 
 # mkdocs serve's address when no --dev-addr is given (zensical.yml sets no dev_addr)
@@ -1310,13 +1383,12 @@ def test(session: nox.Session) -> None:
         half_cpus = _usable_cpu_count() // 2
         args.extend(['-n', str(half_cpus if half_cpus > 1 else 0)])
 
-    # Live log output: pyproject.toml's addopts stream every DEBUG record as tests run. In CI
-    # that is only WARNING and above (a serial run printed every debug line into the job log);
-    # PYTEST_LOG_CLI_LEVEL overrides it (e.g. DEBUG, to re-run a failing job with full logs).
-    # A test's captured logs are still reported when it fails.
+    # Live log output: pyproject.toml's addopts stream WARNING and above as tests run, locally
+    # and in CI alike (at DEBUG every test paid for records nobody read, and a serial CI run
+    # printed every debug line into the job log). PYTEST_LOG_CLI_LEVEL overrides it (e.g. DEBUG,
+    # to re-run a failing job with full logs). A failing test's captured logs are still reported,
+    # at the run's level.
     log_cli_level = os.environ.get('PYTEST_LOG_CLI_LEVEL')
-    if log_cli_level is None and os.environ.get('CI') == 'true':
-        log_cli_level = 'WARNING'
     if log_cli_level is not None:
         args.append(f'--log-cli-level={log_cli_level}')
 
@@ -1410,6 +1482,9 @@ MARKDOWN_NAMED_BUT_NOT_READ_TEST_FILES = {
     ),
     'tests/test_pinned_font_licenses_attributes.py': (
         'names COPYRIGHT.md as a tool-written license path; reads no repository Markdown'
+    ),
+    'tests/test_split_reference_path_guard.py': (
+        'names bug records only as sample comments and in its docstring; scans Python comments'
     ),
 }
 
@@ -1836,6 +1911,120 @@ def test_random(session: nox.Session) -> None:
         session.error(_font_cache_fill_failure())
 
 
+# The local AI service: its own uv project with its own lock (not a workspace member), as infra/
+_AI_SERVICE_PROJECT = 'services/ai-service'
+# What the caller's environment must not choose for its sessions (nox drops a variable set to None).
+# VIRTUAL_ENV: the hook's own environment is the repository's, and uv would warn. PYTHONPATH: any
+# copy of the service there is imported before this one. The rest are uv's
+# (https://docs.astral.sh/uv/reference/environment/): UV_NO_EDITABLE tests a copy built earlier,
+# UV_NO_SYNC and UV_NO_PROJECT leave packages the lock doesn't name, and UV_PROJECT_ENVIRONMENT and
+# UV_PROJECT empty another project's environment (--exact)
+_AI_SERVICE_ENVIRONMENT = {
+    'VIRTUAL_ENV': None,
+    'PYTHONPATH': None,
+    'UV_NO_EDITABLE': None,
+    'UV_NO_PROJECT': None,
+    'UV_NO_SYNC': None,
+    'UV_PROJECT': None,
+    'UV_PROJECT_ENVIRONMENT': None,
+}
+# What basedpyright --stats says of the files it checked, as opposed to read for their types
+_BASEDPYRIGHT_FILES_CHECKED = re.compile(r'^Total files checked: (\d+)$', flags=re.MULTILINE)
+
+
+def _in_the_ai_service(*command: str) -> tuple[str, ...]:
+    """Return the command that runs a program in the AI service's folder and locked environment.
+
+    Run it with ``env=_AI_SERVICE_ENVIRONMENT``. ``--exact``: nothing the service's uv.lock doesn't
+    name is there; ``--locked``: a lock that no longer matches pyproject.toml fails, unchanged.
+    The Python is the one every other session runs on.
+
+    Returns:
+        The command.
+
+    """
+    return (
+        *('uv', 'run', '--directory', _AI_SERVICE_PROJECT, '--locked', '--exact'),
+        *('--python', *PINNED_PYTHONS, *command),
+    )
+
+
+def _ai_service_files(session: nox.Session) -> list[str]:
+    """List the AI service's Python files, source and tests, relative to its folder.
+
+    A folder without any fails the session: the checkers would all pass on nothing.
+
+    Returns:
+        Their paths, sorted within each folder.
+
+    """
+    project = _REPOSITORY / _AI_SERVICE_PROJECT
+    files: list[str] = []
+    for folder in ('src', 'tests'):
+        found = sorted((project / folder).rglob('*.py'))
+        if not found:
+            session.error(f'No Python file in {_AI_SERVICE_PROJECT}/{folder}: nothing to check')
+        files.extend(path.relative_to(project).as_posix() for path in found)
+    return files
+
+
+@nox.session(venv_backend='none', name='lint-ai-service', default=False)
+def lint_ai_service(session: nox.Session) -> None:
+    """Check the local AI service (services/ai-service): ruff, its format, basedpyright and ty.
+
+    The pre-push hook and CircleCI's checks-linux job both run this. The tools are the ones the
+    service's uv.lock pins, under its own settings (pyproject.toml, pyrightconfig.json), on its
+    source and tests. Each tool exits 0 when it finds no file, so ruff and ty are given every file
+    by name (``--no-force-exclude``: whatever the settings leave out), and basedpyright, whose
+    settings can leave out a named file, must say that it checked them all.
+
+    Usage:
+        nox -s lint-ai-service
+    """
+    files = _ai_service_files(session)
+    for checker in (('ruff', 'check'), ('ruff', 'format', '--check'), ('ty', 'check')):
+        session.run(
+            *_in_the_ai_service(*checker, '--no-force-exclude', *files),
+            external=True,
+            env=_AI_SERVICE_ENVIRONMENT,
+        )
+    # silent: returned, to be read; nox prints it itself when the command fails
+    output = str(
+        session.run(
+            *_in_the_ai_service('basedpyright', '--stats', *files),
+            external=True,
+            silent=True,
+            env=_AI_SERVICE_ENVIRONMENT,
+        )
+    )
+    session.log(output)
+    if _BASEDPYRIGHT_FILES_CHECKED.findall(output) != [str(len(files))]:
+        session.error(f'basedpyright did not check all {len(files)} files of the AI service')
+
+
+@nox.session(venv_backend='none', name='test-ai-service', default=False)
+def test_ai_service(session: nox.Session) -> None:
+    """Run the local AI service's own tests (services/ai-service), held to its 100% coverage.
+
+    The pre-push hook and CircleCI's checks-linux job both run this. The service's pyproject.toml
+    holds the pytest settings and the coverage rule, and its uv.lock the environment
+    (``_in_the_ai_service``). Run from the service's folder, so its coverage data stays there,
+    apart from the suite's; only the JUnit report goes beside the suite's. No test collected fails
+    the session: the coverage rule's failure, or pytest's exit status 5 without it.
+
+    Usage:
+        nox -s test-ai-service
+    """
+    _run_awake(
+        session,
+        *_in_the_ai_service(
+            'pytest', f'--junitxml={_REPOSITORY / "test-results" / "junit-ai-service.xml"}'
+        ),
+        external=True,
+        env=_AI_SERVICE_ENVIRONMENT,
+    )
+
+
 # The Linux X11 test image and the X server it draws on (XQuartz's display :0, over TCP)
 _LINUX_X11_IMAGE = 'glitchygames-linux-x11'
 _LINUX_X11_VENV_VOLUME = 'glitchygames-linux-venv'
@@ -1961,8 +2150,10 @@ def _start_pulseaudio(session: nox.Session) -> bool:
     return False
 
 
-# The container's setup before its command: the locked dev dependencies into the venv volume
-_LINUX_X11_SYNC = 'uv sync --frozen --extra dev --all-packages --no-install-package taplo --quiet'
+# The container's setup before its command: the locked dev dependencies into the venv volume.
+# taplo is left to pyproject.toml's marker, which leaves it out on Linux ARM (the arm64 container)
+# and installs it on amd64, where tests/test_ci_config.py's taplo guard needs it
+_LINUX_X11_SYNC = 'uv sync --frozen --extra dev --all-packages --quiet'
 # The container's font cache fill, into the mounted checkout's default folder, which its harness
 # reads (tests/filled_font_cache.py): as every test session, before the tests
 _LINUX_X11_FONT_CACHE_FILL = (
@@ -2719,6 +2910,8 @@ _COMPARE_DRIVERS_WORKERS = '4'
 _WORKERS_OPTION = '--workers'
 _EVERY_CORE = 'auto'
 _COMPARE_DRIVERS_SEED = 20261023
+# Seeded tests derive their fresh seeds from it (glitchygames/testing/regressed_seeds.py)
+_FRESH_SEED_KEY_OPTION = '--fresh-seed-key'
 _FRAME_FINGERPRINTS_PLUGIN = 'glitchygames.testing.frame_fingerprints'
 # The plugin's option that runs only the tests marked draws_frames: the others present nothing
 # and leave the canvas, so they have no frame to compare (the plugin fails a test whose marker
@@ -2936,17 +3129,17 @@ class _DifferingTests:
 # NATIVE_CONFIGURATIONS; the noxfile cannot import it, CI's nox lacks the project's packages)
 _NATIVE_CONFIGURATION_NAMES = ('cocoa', 'windows', 'wayland', 'x11')
 # A test on the native run that takes longer than this fails (pytest-timeout, the thread method).
-# Native runs only, never CI or a plain pytest: on 2026-11-20 a hung
-# pygame.mixer.init (SDL's audio thread crashed and pygame-ce's parachute handler spun on it,
-# #252) held the native run until it was killed by hand. A crash now fails at once; this limit
-# still catches a hang that is not a crash. It is longer than any test's own wait on a child
-# (300 s at most; tests/test_per_test_limit.py checks it), so under load a test's own timeout,
-# which stops and reaps its child, fires first: at 120 s, at a load average of 176, the limit
-# ended a test waiting on its Mr. Muncher replay (bugs/2026-11-20-process-stop-tests-failed-
-# under-load.md). The thread method ends the worker process (xdist reports the crash and
-# replaces the worker) where the signal method would not interrupt a call stuck inside a C
-# library. `os._exit` runs no fixture teardown, so tests/per_test_limit.py kills and reaps the
-# test's children first (it left them running: reproduced 2026-11-22; the bug record
+# Native runs only, never CI or a plain pytest: on 2026-11-20 a hung pygame.mixer.init (SDL's audio
+# thread crashed and pygame-ce's parachute handler spun on it, #252) held the native run until it
+# was killed by hand. A crash now fails at once; this limit still catches a hang that is not a
+# crash. It is longer than any test's own wait on a child (300 s at most;
+# tests/test_per_test_limit.py checks it), so under load a test's own timeout, which stops and reaps
+# its child, fires first: at 120 s, at a load average of 176, the limit ended a test waiting on its
+# Mr. Muncher replay, as bugs/2026-11-20-process-stop-tests-failed-under-load.md records. The thread
+# method ends the worker process (xdist reports the crash and replaces the worker) where the signal
+# method would not interrupt a call stuck inside a C library. `os._exit` runs no fixture teardown,
+# so tests/per_test_limit.py kills and reaps the test's children first (it left them running:
+# reproduced 2026-11-22; the bug record
 # bugs/2026-11-20-native-run-burned-two-hours-on-a-broken-coreaudio.md)
 _NATIVE_RUN_TIMEOUT_SECONDS = 360
 # Ten seconds before that, faulthandler (pytest's faulthandler_timeout) writes every thread's
@@ -2968,12 +3161,16 @@ class _RunSettings:
 
     Attributes:
         workers: Each run's xdist workers (``--workers``: a whole number, or ``auto``).
+        fresh_seed_key: The comparison's key for seeded tests' fresh seeds
+            (``--fresh-seed-key``): every run, and every re-run, of a test plays the same game
+            (glitchygames/testing/regressed_seeds.py), and each comparison draws a new one.
         container_audio_driver: The Linux container's audio driver (``dummy`` or
             ``pulseaudio``).
 
     """
 
     workers: str
+    fresh_seed_key: str
     container_audio_driver: str = 'dummy'
 
 
@@ -3012,6 +3209,7 @@ def _run_fingerprinted_tests(
         _FRAME_FINGERPRINTS_PLUGIN,
         f'--frame-fingerprints={directory}',
         f'--frame-fingerprints-seed={_COMPARE_DRIVERS_SEED}',
+        f'{_FRESH_SEED_KEY_OPTION}={settings.fresh_seed_key}',
         _DRAWS_FRAMES_ONLY_OPTION,
         *(
             _NATIVE_RUN_TIMEOUT_ARGUMENTS
@@ -3356,6 +3554,9 @@ def _compare_driver_configurations(
     )
     settings = _RunSettings(
         workers=options.workers,
+        # Drawn once: the dummy runs, the native ones and the re-runs all play each fresh-seeded
+        # test's same game (bugs/2026-12-16-driver-comparison-compared-two-different-games.md)
+        fresh_seed_key=secrets.token_hex(8),
         container_audio_driver=_prepare_driver_configurations(
             session, configurations=configurations, sound=options.sound
         ),
@@ -3385,6 +3586,8 @@ def _compare_driver_configurations(
         ),
         f'--output={output}',
         f'--run-seconds={run_seconds_path}',
+        # Named in the summary, with the command replaying each differing test's game
+        f'{_FRESH_SEED_KEY_OPTION}={settings.fresh_seed_key}',
     ]
     request = output / 'image-request.json'
     summary = session.run(*matrix_command, f'--image-request={request}', external=True, silent=True)
@@ -3547,10 +3750,10 @@ def performance_test(session: nox.Session) -> None:
     """Run performance benchmarks; pass or fail, saving nothing into the repository.
 
     The results table goes to the log only. ``--benchmark-save`` wrote a run into the tracked
-    ``.benchmarks/`` on every run, which nothing reads (plans/2026-11-04-performance-page-
-    comparison.md, Step 3; the owner, 2026-11-23: no file a benchmark writes may get committed).
-    The font cache fill comes first (``_fill_font_cache``): the benchmarks run under the harness,
-    which reads the folder it fills.
+    ``.benchmarks/`` on every run, which nothing reads
+    (plans/2026-11-04-performance-page-comparison.md, Step 3; the owner, 2026-11-23: no file a
+    benchmark writes may get committed). The font cache fill comes first (``_fill_font_cache``): the
+    benchmarks run under the harness, which reads the folder it fills.
     """
     _install_from_lockfile(session)
     if not _fill_font_cache(session):
@@ -3619,6 +3822,10 @@ def bandit_scan(session: nox.Session) -> None:
 # grype read it) and grype's reviewed exceptions
 _SBOM_PATH = 'docs/sbom.cyclonedx.json'
 _GRYPE_CONFIG_PATH = '.grype.yaml'
+# The lock the committed SBOM is written from; every other lock file git tracks
+# (scripts/lock_files.py lists them) gets an SBOM in the session, for the same grype scan and
+# license check
+_ROOT_LOCK_PATH = 'uv.lock'
 _SUPPLY_CHAIN_TOOLS = ('syft', 'grype')
 
 
@@ -3650,6 +3857,11 @@ def _supply_chain_scan(session: nox.Session) -> None:
     dependency upgrade reports its CVE and license findings too, rather than stopping at
     "commit the SBOM": it fails when the regenerated SBOM differs from the committed one (the
     dependencies changed without it). Commit the regenerated SBOM with its uv.lock change.
+
+    Every other lock file git tracks is scanned by grype and has its licenses checked too, by
+    the same .grype.yaml and the same license policy (``_check_every_other_lock_file``; the
+    owner, 2026-12-19 and 2026-12-21), before the drift check: every lock goes through
+    ``_scan_lock_sbom``, so no lock is license-checked without its grype scan.
     """
     missing_tools = [tool for tool in _SUPPLY_CHAIN_TOOLS if shutil.which(tool) is None]
     if missing_tools:
@@ -3670,16 +3882,8 @@ def _supply_chain_scan(session: nox.Session) -> None:
     drifted = [line.strip() for line in str(drift_report or '').splitlines() if line.strip()]
     for drifted_file in drifted:
         session.warn(f'SBOM drift: {drifted_file}')
-    session.run(
-        'grype',
-        f'sbom:{_SBOM_PATH}',
-        '--fail-on',
-        'high',
-        '--config',
-        _GRYPE_CONFIG_PATH,
-        external=True,
-    )
-    session.run('python', '-m', 'scripts.check_licenses', '--sbom', _SBOM_PATH)
+    _scan_lock_sbom(session, sbom=_SBOM_PATH, lock_file=_ROOT_LOCK_PATH)
+    _check_every_other_lock_file(session)
     if drifted:
         session.error(
             f'{_SBOM_PATH} differs from the committed one: the dependencies changed without '
@@ -3687,9 +3891,129 @@ def _supply_chain_scan(session: nox.Session) -> None:
         )
 
 
+def _scan_lock_sbom(session: nox.Session, *, sbom: str, lock_file: str) -> None:
+    """Scan one lock's SBOM with grype, then check its licenses: the one path every lock takes.
+
+    grype fails on a high or critical finding .grype.yaml does not list (the same rules for
+    every lock); scripts/check_licenses.py fails on a license its policy refuses, or when the
+    SBOM does not hold exactly the packages the lock pins.
+
+    Args:
+        session: The security-scan session.
+        sbom: The CycloneDX SBOM written from the lock.
+        lock_file: The lock it was written from.
+
+    """
+    session.run(
+        *('grype', f'sbom:{sbom}', '--fail-on', 'high', '--config', _GRYPE_CONFIG_PATH),
+        external=True,
+    )
+    session.run('python', '-m', 'scripts.check_licenses', '--sbom', sbom, '--lock', lock_file)
+
+
+def _parse_lock_file_listing(listing: str) -> dict[str, str | None]:
+    """Read ``python -m scripts.lock_files``' JSON: each lock, and the uv project to sync for it.
+
+    Args:
+        listing: Its standard output.
+
+    Returns:
+        The uv project folder (None: not a uv lock) by lock file, in the listing's order. Output
+        that is not JSON raises ``json.JSONDecodeError`` (a ``ValueError``).
+
+    Raises:
+        TypeError: When it is not an array of ``{"lock": str, "uv_project": str or null}``.
+
+    """
+    entries: object = json.loads(listing)
+    if not isinstance(entries, list):
+        message = 'not a JSON array'
+        raise TypeError(message)
+    uv_projects: dict[str, str | None] = {}
+    for entry in cast('list[object]', entries):
+        fields = cast('dict[str, object]', entry) if isinstance(entry, dict) else {}
+        lock, uv_project = fields.get('lock'), fields.get('uv_project')
+        if not isinstance(lock, str) or not (uv_project is None or isinstance(uv_project, str)):
+            message = f'an entry without its lock and uv_project: {entry!r}'
+            raise TypeError(message)
+        uv_projects[lock] = uv_project
+    return uv_projects
+
+
+def _check_every_other_lock_file(session: nox.Session) -> None:
+    """Scan and license-check every lock file git tracks besides the root uv.lock.
+
+    ``python -m scripts.lock_files`` lists them from ``git ls-files`` (it fails on a lock file of
+    a kind the check cannot read yet), so a lock file added later is checked without editing
+    this session. Each gets an SBOM written by scripts/generate_sbom.py into this session's
+    folder, never committed (infra/ deploys the website, services/ai-service/ is installed by
+    Ansible, src/quicklook/ builds a local macOS extension; none ships in the package the
+    committed SBOM and its drift check are for), which grype scans by the same .grype.yaml as
+    the root's (the owner, 2026-12-21); grype matches SwiftPM packages through GitHub's Swift
+    advisories only (checked 2026-12-21: swift-nio 2.0.0 gives a Critical). A uv lock is first
+    synced into a virtualenv of its own (``uv sync --frozen``: exactly what it pins, every extra
+    and group, on the session's Python), from which its packages' metadata licenses are read, as
+    the root lock's are from this session's virtualenv. ``_scan_lock_sbom`` then scans it with
+    grype and checks it with scripts/check_licenses.py, which skips the lock's own projects and
+    fails unless the SBOM holds exactly the packages the lock pins.
+
+    Which locks are uv locks is scripts/lock_files.py's to say (each entry's ``uv_project``),
+    never this file's: the noxfile runs in nox's own environment, which need not have
+    ``packaging`` or the engine that scripts/lock_files.py imports, so it reads the listing's
+    JSON instead of importing it.
+
+    The two syncs need the network, or a uv cache that already holds their wheels: the pre-push
+    hook's run too (CircleCI keys its uv cache on every tracked uv.lock).
+
+    Args:
+        session: The security-scan session.
+
+    """
+    # stderr=None: its standard error goes to the terminal, never into the JSON read here (nox's
+    # silent run captures standard error with standard output unless told otherwise)
+    listing = str(session.run('python', '-m', 'scripts.lock_files', silent=True, stderr=None))
+    try:
+        uv_projects = _parse_lock_file_listing(listing)
+    except (ValueError, TypeError) as error:
+        session.error(f'scripts.lock_files wrote no listing this can read ({error}): {listing!r}')
+    lock_files = list(uv_projects)
+    if _ROOT_LOCK_PATH not in lock_files:
+        session.error(
+            f'scripts.lock_files did not list {_ROOT_LOCK_PATH}: the license check would miss '
+            f'the lock files it found ({", ".join(lock_files) or "none"})'
+        )
+    for lock_file in lock_files:
+        if lock_file == _ROOT_LOCK_PATH:
+            continue
+        folder = Path(session.virtualenv.location) / 'lock-files' / lock_file
+        sbom = str(folder / 'sbom.cyclonedx.json')
+        environment_arguments: list[str] = []
+        uv_project = uv_projects[lock_file]
+        if uv_project is not None:
+            environment = str(folder / 'environment')
+            session.run(
+                *('uv', 'sync', '--frozen', '--all-packages', '--all-extras', '--all-groups'),
+                *('--project', uv_project, '--python', *PINNED_PYTHONS),
+                # The same isolation as the AI service's sessions, into a virtualenv of its own
+                env={**_AI_SERVICE_ENVIRONMENT, 'UV_PROJECT_ENVIRONMENT': environment},
+                external=True,
+            )
+            environment_arguments = ['--environment', environment]
+        session.run(
+            *('python', '-m', 'scripts.generate_sbom', '--lock', lock_file, '--output', sbom),
+            *environment_arguments,
+        )
+        _scan_lock_sbom(session, sbom=sbom, lock_file=lock_file)
+
+
 @nox.session(python=PINNED_PYTHONS, reuse_venv=False, name='security-scan', default=False)
 def security_scan(session: nox.Session) -> None:
-    """Run all security scans: bandit, then the syft SBOM, grype CVEs and the license check."""
+    """Run all security scans: bandit, then the syft SBOM, grype CVEs and the license check.
+
+    The grype scan and the license check cover every lock file git tracks
+    (scripts/lock_files.py): the root uv.lock's committed SBOM, and an SBOM written in the
+    session for each other one.
+    """
     _install_from_lockfile(session)
     _bandit_scan(session)
     _supply_chain_scan(session)
@@ -3933,10 +4257,11 @@ def infra_deploy(session: nox.Session) -> None:
     """Deploy the website's stacks (cdk deploy) from the owner's Mac, with admin credentials.
 
     Deploy GlitchyGamesDnsZones first and set its name servers at Namecheap: the other stacks'
-    certificates validate through those zones (docs/specs/2026-10-27-glitchy-games-website-
-    design.md, Manual steps). A change that widens IAM permissions asks for approval first.
-    A named stack also deploys the stacks it depends on, unless ``--exclusively`` follows it.
-    Every CDK command needs GLITCHYGAMES_AWS_ACCOUNT_ID, as infra-diff says.
+    certificates validate through those zones
+    (docs/specs/2026-10-27-glitchy-games-website-design.md, Manual steps). A change that widens IAM
+    permissions asks for approval first. A named stack also deploys the stacks it depends on, unless
+    ``--exclusively`` follows it. Every CDK command needs GLITCHYGAMES_AWS_ACCOUNT_ID, as infra-diff
+    says.
 
     Usage (GLITCHYGAMES_AWS_ACCOUNT_ID and GLITCHY_SITE_BUDGET_EMAIL set):
         nox -s infra-deploy -- GlitchyGamesDnsZones
@@ -3956,32 +4281,79 @@ def _require_head_on_origin_main(session: nox.Session) -> None:
     session.run('git', 'merge-base', '--is-ancestor', 'HEAD', 'origin/main', external=True)
 
 
-# What site-publish publishes when given nothing: the website (for now its page and the mockup)
-# (docs/specs/2026-10-27-glitchy-games-website-design.md, What gets published at launch)
+# What site-publish publishes when given nothing: the website (for now its page, its 404 page and
+# the mockup) as the site's root, with the browser games at games/
+# (docs/specs/2026-10-27-glitchy-games-website-design.md, What gets published)
 _SITE_DEFAULT_SOURCE = 'src/website'
+# The games site python -m scripts.build_browser_bundle all writes (deploy-site attaches the one
+# deploy-docs built)
+_SITE_DEFAULT_GAMES = 'build/browser/site'
+
+
+def _site_publish_arguments(session: nox.Session) -> list[str]:
+    """Return the publisher's arguments: the defaults filled in, and HEAD as ``--commit``.
+
+    Args:
+        session: The nox session.
+
+    ``--option=value`` is split into ``--option value`` first, so the defaults and the refusal
+    of a typed ``--commit`` see both forms.
+
+    Returns:
+        The arguments for ``python -m glitchy_site.publish``.
+
+    """
+    arguments: list[str] = []
+    for argument in session.posargs:
+        if argument == '--allow-unmerged':
+            continue
+        # --games=DIR is read as --games DIR, so the checks below see every option however it
+        # is written (argparse takes both forms, and keeps the last of a repeated option)
+        if argument.startswith('--') and '=' in argument:
+            arguments.extend(argument.split('=', 1))
+        else:
+            arguments.append(argument)
+    if '--commit' in arguments:
+        session.error(
+            'site-publish passes HEAD as --commit itself: games are published only with the '
+            'commit they were built from'
+        )
+    if '--source' not in arguments:
+        arguments = ['--source', _SITE_DEFAULT_SOURCE, *arguments]
+    if '--without-games' not in arguments and '--games' not in arguments:
+        arguments = [*arguments, '--games', _SITE_DEFAULT_GAMES]
+    if '--games' in arguments:
+        head = session.run('git', 'rev-parse', 'HEAD', external=True, silent=True)
+        arguments = [*arguments, '--commit', str(head).strip()]
+    return arguments
 
 
 @nox.session(venv_backend='none', name='site-publish', default=False)
 def site_publish(session: nox.Session) -> None:
-    """Publish a directory to play.glitchy.games (glitchy_site.publish); needs AWS credentials.
+    """Publish the site to play.glitchy.games (glitchy_site.publish); needs AWS credentials.
 
-    CircleCI's deploy-site job runs it after a merge to main (OIDC credentials); the owner can
-    run it from the Mac with their own profile.
+    CircleCI's deploy-site job runs it after a merge to main (OIDC credentials), with the games
+    deploy-docs built; the owner can run it from the Mac with their own profile, after
+    ``uv run python -m scripts.build_browser_bundle all``.
 
-    A publish is refused unless HEAD is on origin/main and the source has no uncommitted changes:
-    the docs and the site deploy side by side, each under its own lock (the owner, 2026-11-20), so
-    only what main holds may reach the site. ``--dry-run`` changes nothing and skips the checks;
-    ``--allow-unmerged`` skips them on purpose, for a preview from a branch.
+    The site is src/website with the browser games (build/browser/site) at games/: the publisher
+    refuses games not built from HEAD (passed as ``--commit``; never typed) or short a game
+    their stamp lists. ``--without-games`` publishes the source alone, deleting any games the
+    bucket holds. A publish is refused unless HEAD is on origin/main and the source has no
+    uncommitted changes, so only what main holds may reach the site. ``--dry-run`` changes
+    nothing and skips the checks; ``--allow-unmerged`` skips them on purpose, for a preview
+    from a branch.
 
     Usage:
-        nox -s site-publish                                   # src/website
-        nox -s site-publish -- --source build/browser/site    # Another directory
+        nox -s site-publish                                   # src/website + the games
+        nox -s site-publish -- --games DIR                    # Another games build (of HEAD)
+        nox -s site-publish -- --without-games                # src/website alone
+        nox -s site-publish -- --source DIR --without-games   # Another directory alone
+        nox -s site-publish -- --upload-all                   # Unchanged files too
         nox -s site-publish -- --dry-run                      # Print the plan, change nothing
         nox -s site-publish -- --allow-unmerged               # Publish a branch's preview
     """
-    arguments = [argument for argument in session.posargs if argument != '--allow-unmerged']
-    if '--source' not in arguments:
-        arguments = ['--source', _SITE_DEFAULT_SOURCE, *arguments]
+    arguments = _site_publish_arguments(session)
     if '--allow-unmerged' not in session.posargs and '--dry-run' not in arguments:
         _require_head_on_origin_main(session)
         source = arguments[arguments.index('--source') + 1]

@@ -17,6 +17,7 @@ other way.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import math
 import sys
 from typing import TYPE_CHECKING, cast
@@ -27,7 +28,6 @@ import pytest
 
 import mascot_demo
 from glitchygames.checks import required
-from glitchygames.events import KeyEvent
 from glitchygames.exit_codes import ExitCode
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.lighting.lights import point_identity
@@ -57,12 +57,15 @@ from tests.demo_runs import (
 )
 from tests.display_canvas import show_canvas_on_new_display
 from tests.replay.replay_helpers import replay_through_engine, rewrite_recording
+from tests.running_game_support import GameStart, running_game_from
 
 if TYPE_CHECKING:
     from collections.abc import Generator
     from pathlib import Path
 
     from pytest_mock import MockerFixture
+
+    from tests.running_game_support import RunningGame
 
 DEMO_DISPLAY_SIZE = (1728, 972)
 WINDOW_SIZES = [DEMO_DISPLAY_SIZE, (1366, 768), (800, 480)]
@@ -204,6 +207,41 @@ def light_at_level(scene: mascot_demo.Game, mocker: MockerFixture, *, level: int
     scene.dt_tick(FRAME_SECONDS)
     scene.update()
     scene.light_sprites()
+
+
+@contextlib.contextmanager
+def running_on(size: tuple[int, int]) -> Generator[tuple[RunningGame, mascot_demo.Game]]:
+    """Run the demo on a window of that size: one firefly, flying, its streams seeded.
+
+    The floor light is at its default (on). Everything is asked for as a player asks
+    (``--resolution``, ``--fireflies 1``, ``--firefly-flight``). A frame takes no game time
+    unless the test runs it with ``run_frame_taking``.
+
+    Yields:
+        The running game and the demo's scene.
+
+    """
+    width, height = size
+    start = GameStart(
+        random_seed=TEST_SEED,
+        extra_arguments=(
+            '--resolution',
+            f'{width}x{height}',
+            '--fireflies',
+            '1',
+            '--firefly-flight',
+        ),
+    )
+    with running_game_from(scene_class=mascot_demo.Game, start=start) as (game, scene):
+        # The window asked for, checked: a case named for one window must never run on another
+        assert (scene.screen_width, scene.screen_height) == (width, height)
+        yield game, scene
+
+
+def run_frame_at_level(game: RunningGame, mocker: MockerFixture, *, level: int) -> None:
+    """Run a frame of the running game at a throb level (its logic, update and lighting step)."""
+    mocker.patch('glitchygames.clock.frame_clock_seconds', return_value=seconds_of_level(level))
+    game.run_frame_taking(FRAME_SECONDS)
 
 
 def render(scene: mascot_demo.Game) -> pygame.Surface:
@@ -528,32 +566,40 @@ def test_off_the_floor_light_is_there_unlit_and_shows_the_backdrop(mocker: Mocke
     assert screen.get_at(point)[:3] == backdrop_pixel[:3]
 
 
-def test_the_f_key_turns_the_floor_light_off_and_on(
-    scene: mascot_demo.Game, mocker: MockerFixture
-) -> None:
-    """F leaves the patch in place but unlit (its stored pixels), F again lights it again."""
-    event = KeyEvent(pygame.KEYDOWN, key=0, mod=0, unicode='', scancode=pygame.KSCAN_F)
-    patch = the_patch(scene)
-    light_at_level(scene, mocker, level=BRIGHTEST_LEVEL)
-    assert patch.lighting is not None
+@pytest.mark.draws_frames
+def test_the_f_key_turns_the_floor_light_off_and_on(mocker: MockerFixture) -> None:
+    """F leaves the patch in place but unlit (its stored pixels), F again lights it again.
 
-    scene.on_key_down_event(event)
-    light_at_level(scene, mocker, level=BRIGHTEST_LEVEL)
+    Each press acts; its release changes nothing.
+    """
+    with running_on(DEMO_DISPLAY_SIZE) as (game, scene):
+        patch = the_patch(scene)
+        run_frame_at_level(game, mocker, level=BRIGHTEST_LEVEL)
+        assert patch.lighting is not None
 
-    assert scene.floor_light_on is False
-    assert scene.floor_light is patch
-    assert patch in scene.all_sprites
-    assert patch.lighting is None
-    assert not scene.lighting.is_lit(sprite=patch)
+        game.key_down(pygame.K_f)
+        run_frame_at_level(game, mocker, level=BRIGHTEST_LEVEL)
 
-    scene.on_key_down_event(event)
-    light_at_level(scene, mocker, level=BRIGHTEST_LEVEL)
+        assert scene.floor_light_on is False
+        assert scene.floor_light is patch
+        assert patch in scene.all_sprites
+        assert patch.lighting is None
+        assert not scene.lighting.is_lit(sprite=patch)
+        game.key_up(pygame.K_f)
+        assert scene.floor_light_on is False
+        assert patch.lighting is None
 
-    assert scene.floor_light_on is True
-    assert scene.floor_light is patch
-    assert scene.all_sprites.get_layer_of_sprite(patch) == FLOOR_LIGHT_LAYER
-    assert scene.lighting.is_lit(sprite=patch)
-    assert patch.lighting is not None
+        game.key_down(pygame.K_f)
+        run_frame_at_level(game, mocker, level=BRIGHTEST_LEVEL)
+
+        assert scene.floor_light_on is True
+        assert scene.floor_light is patch
+        assert scene.all_sprites.get_layer_of_sprite(patch) == FLOOR_LIGHT_LAYER
+        assert scene.lighting.is_lit(sprite=patch)
+        assert patch.lighting is not None
+        game.key_up(pygame.K_f)
+        assert scene.floor_light_on is True
+        assert patch.lighting is not None
 
 
 def test_the_floor_light_is_lit_under_either_policy(scene: mascot_demo.Game) -> None:

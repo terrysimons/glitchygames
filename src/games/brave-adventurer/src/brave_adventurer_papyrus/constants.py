@@ -113,30 +113,27 @@ __all__ = [
     'STONE_WALL_WIDTH',
 ]
 
-# Display scale factor: the TOML sprites are drawn 1:1. Until the 2026-11-23 rework to 8-bit+ at
-# double resolution this was 2, with sprites drawn at half their present size (player 20x28,
-# cobra 12x16, scarab 10x8, scorpion 14x10, gold scarab 10x10) and scaled up 2x at runtime. The
-# sprites are now drawn at twice that, so each is the same size on screen at scale 1; every
-# on-screen size, position, foot line and hitbox is unchanged.
-SPRITE_SCALE = 1
+# Display scale factor: the TOML pixel art is drawn at half its on-screen size and scaled up 2x
+# at runtime. From #346 (2026-12-11) to 2026-12-19 the sprites were 8-bit+ redraws at twice the
+# size, drawn at scale 1; the owner returned them to the original art (2026-12-19), so every
+# on-screen size, position, foot line and hitbox is what it was under both.
+SPRITE_SCALE = 2
 
 # Magenta transparency key
 MAGENTA_KEY = (255, 0, 255)
 
-# Papyrus sprite heights (native TOML size * SPRITE_SCALE) place feet on the ground and walls.
-# The native sizes below are the 2026-11-23 double-resolution ones (see SPRITE_SCALE), so the
-# heights equal the old 27/16/8/10-row heights times the old scale of 2.
+# Papyrus sprite heights (native TOML size * SPRITE_SCALE) place feet on the ground and walls
 # (game.py); the engine culls world sprites by their rects, so no widths are needed.
 # Horizontal terrain contact and sprite-vs-sprite hits use each sprite's collision rect: the
 # TOML [hitbox] sections, scaled by AnimatedSprite.scale.
-# Player native image: 40x56. Visible feet end at row 54 in the tallest frames (idle),
-# row 50 in falling and rows 48-50 in running and jumping. The player sets
+# Player native image: 20x28. Visible feet end at row 27 in the tallest frames (idle),
+# row 25 in falling and rows 24-25 in running and jumping. The player sets
 # frame_anchor = FrameAnchor.BOTTOM: each frame is drawn lower so its feet sit on the
-# 54-row foot line, which is what the player stands on.
-PAPYRUS_PLAYER_HEIGHT = 54 * SPRITE_SCALE
-PAPYRUS_COBRA_HEIGHT = 32 * SPRITE_SCALE
-PAPYRUS_SCARAB_HEIGHT = 16 * SPRITE_SCALE
-PAPYRUS_SCORPION_HEIGHT = 20 * SPRITE_SCALE
+# 27-row foot line, which is what the player stands on.
+PAPYRUS_PLAYER_HEIGHT = 27 * SPRITE_SCALE
+PAPYRUS_COBRA_HEIGHT = 16 * SPRITE_SCALE
+PAPYRUS_SCARAB_HEIGHT = 8 * SPRITE_SCALE
+PAPYRUS_SCORPION_HEIGHT = 10 * SPRITE_SCALE
 
 # Path to TOML sprite files
 SPRITES_DIR = Path(__file__).parent / 'sprites'

@@ -83,12 +83,19 @@ from glitchygames.input.devices import (
     ReplayMidiInput,
     ReplayMidiOutput,
 )
-from glitchygames.input.input_devices import InputMode, RecordedDevices, recorded_devices
+from glitchygames.input.input_devices import (
+    DeviceLayer,
+    InputMode,
+    RecordedDevices,
+    dispatched_layer,
+    recorded_devices,
+)
 from glitchygames.live_sources import LiveSources
 from glitchygames.performance import AdaptiveClamping
-from glitchygames.recording import json_safe_value
+from glitchygames.recording import json_safe_value, post_input_event
 from glitchygames.replay.driver import apply_recorded_screen_size
 from glitchygames.scenes import Scene, SceneManager
+from glitchygames.scenes.scene import SCENE_MANAGERS_SLOT
 from glitchygames.screen_fit import FitScreen
 from glitchygames.sources import (
     active_sources,
@@ -252,13 +259,9 @@ SDL_JOYBATTERYUPDATED_VALUE = 0x607
 # fails test_every_event_type_pygame_names_is_handled_or_deliberately_ignored
 DELIBERATELY_IGNORED_EVENT_TYPES = {
     pygame.NOEVENT: 'SDL never delivers it: there is nothing to handle',
-    pygame.LOCALECHANGED: 'no game defines on_locale_changed_event; nothing could receive it',
-    pygame.CLIPBOARDUPDATE: 'no game defines on_clipboard_update_event; clipboard reads are pulled',
     pygame.RENDER_TARGETS_RESET: 'the engine draws on surfaces, not SDL render targets',
     pygame.RENDER_DEVICE_RESET: 'the engine draws on surfaces, not an SDL render device',
-    pygame.KEYMAPCHANGED: 'no handler exists for it; key bindings use scancodes, which it keeps',
     pygame.MULTIGESTURE: 'no handler exists for it; touch games read FINGER* events',
-    pygame.WINDOWDISPLAYCHANGED: 'no handler exists for it; the engine reads the display on use',
     pygame.WINDOWICCPROFCHANGED: 'no handler exists for it; the engine does no color management',
 }
 # Fields the handlers read, for the types whose handlers fail without them (a real SDL event
@@ -273,6 +276,7 @@ DISPATCH_FIELDS = {
     pygame.CONTROLLERDEVICEADDED: {'device_index': 77},
     pygame.CONTROLLERDEVICEREMOVED: {'instance_id': 77},
     pygame.CONTROLLERDEVICEREMAPPED: {'instance_id': 77},
+    pygame.WINDOWDISPLAYCHANGED: {'display_index': 0, 'window': None},
 }
 # SDL types pygame-ce 2.5.8 names nothing for, found arriving unnamed by pushing each with
 # SDL_PushEvent (bugs/2026-12-07-joystick-battery-event-counted-as-unhandled.md): the sweep's
@@ -528,6 +532,25 @@ def _on_a_driver_with_a_desktop(mocker, *, desktop_size: tuple[int, int]) -> Non
     mocker.patch('pygame.display.get_desktop_sizes', return_value=[desktop_size])
 
 
+def _on_a_driver_with_desktops(mocker, *, desktop_sizes: list[tuple[int, int]]) -> None:
+    """Make the window check see a real driver with several displays (the window stays dummy's)."""
+    mocker.patch('glitchygames.screen_fit.video_driver_name', return_value='cocoa')
+    mocker.patch('pygame.display.get_desktop_sizes', return_value=desktop_sizes)
+
+
+def _move_the_window_to_display(engine, *, display_index: int) -> None:
+    """Hand the engine the WINDOWDISPLAYCHANGED SDL sends when the window reaches a display."""
+    from glitchygames.events.window import WindowEventManager
+
+    engine.scene_manager.active_scene = EngineTestGame(options={})
+    engine.window_manager = WindowEventManager(game=engine.scene_manager)
+    engine.process_window_event(
+        events.WindowDisplayChangedEvent(
+            pygame.WINDOWDISPLAYCHANGED, display_index=display_index, window=None
+        )
+    )
+
+
 def _resize_the_window(engine, *, size: tuple[int, int]) -> None:
     """Resize the open window, then hand the engine the WINDOWSIZECHANGED event SDL sends."""
     from glitchygames.backgrounds import paint_default_background
@@ -658,6 +681,86 @@ class TestTheWindowLargerThanTheDesktopWarning:
             set_render_target(surface=None)
 
         assert pygame.display.get_window_size()[0] > 640
+        assert _window_larger_than_desktop_warnings(caplog) == []
+
+
+class TestTheWindowMovedToAnotherDisplay:
+    """A window moved to another display is checked against that display's desktop.
+
+    pygame opens the window on display 0, and the check read display 0 for the whole run: a
+    window dragged to a smaller monitor ran off its edge unnoticed, and one dragged from a small
+    monitor to a large one was still judged by the small one (the 2026-12-13 event audit, gap 1).
+    """
+
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.engine',
+        'The window (800x600) is larger than the desktop (640x480)',
+    )
+    def test_moving_to_a_smaller_display_warns(self, mocker, caplog):
+        """An 800x600 window fits display 0 (1920x1080) and warns once moved to a 640x480 one."""
+        _on_a_driver_with_desktops(mocker, desktop_sizes=[(1920, 1080), (640, 480)])
+        engine = _make_engine(mocker)
+
+        with caplog.at_level(logging.WARNING):
+            assert _window_larger_than_desktop_warnings(caplog) == []
+            _move_the_window_to_display(engine, display_index=1)
+
+        warnings = _window_larger_than_desktop_warnings(caplog)
+        assert len(warnings) == 1
+        assert '640x480' in warnings[0].getMessage()
+
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.engine',
+        'The window (800x600) is larger than the desktop (640x480)',
+    )
+    def test_a_resize_after_the_move_is_checked_against_the_new_display(self, mocker, caplog):
+        """Opened on a 640x480 display 0 (warned), moved to a large display 1, a resize fits it."""
+        _on_a_driver_with_desktops(mocker, desktop_sizes=[(640, 480), (1920, 1080)])
+        engine = _make_engine(mocker)
+
+        with caplog.at_level(logging.WARNING):
+            _move_the_window_to_display(engine, display_index=1)
+            _resize_the_window(engine, size=(1000, 700))
+
+        # Only the opening's warning: neither the move nor the resize is past display 1's edge
+        assert len(_window_larger_than_desktop_warnings(caplog)) == 1
+
+    @pytest.mark.expected_log(
+        'WARNING', 'game.engine', 'The window (800x600) is larger than the desktop (640x480)'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.engine', 'The window (800x600) is larger than the desktop (700x500)'
+    )
+    def test_each_too_small_display_is_named_once(self, mocker, caplog):
+        """The same window on two displays too small for it warns once for each desktop.
+
+        The warnings were kept by window size alone, so the second display, as small, went
+        unreported and the only warning named the first display's desktop.
+        """
+        _on_a_driver_with_desktops(mocker, desktop_sizes=[(1920, 1080), (640, 480), (700, 500)])
+        engine = _make_engine(mocker)
+
+        with caplog.at_level(logging.WARNING):
+            _move_the_window_to_display(engine, display_index=1)
+            _move_the_window_to_display(engine, display_index=2)
+            _move_the_window_to_display(engine, display_index=1)
+
+        warnings = [record.getMessage() for record in _window_larger_than_desktop_warnings(caplog)]
+        assert [message.split('desktop ')[1][:9] for message in warnings] == [
+            '(640x480)',
+            '(700x500)',
+        ]
+
+    def test_a_display_this_machine_does_not_have_is_not_checked(self, mocker, caplog):
+        """A display index past this machine's displays (a recording's) neither warns nor fails."""
+        _on_a_driver_with_desktops(mocker, desktop_sizes=[(1920, 1080)])
+        engine = _make_engine(mocker)
+
+        with caplog.at_level(logging.WARNING):
+            _move_the_window_to_display(engine, display_index=3)
+
         assert _window_larger_than_desktop_warnings(caplog) == []
 
 
@@ -1344,7 +1447,7 @@ class TestSdlOnlyEvents:
         declined and not listed, which fails here; a listed type that a handler now takes is a
         stale entry, which fails too.
         """
-        engine, _scene = _engine_with_devices(mocker)
+        engine, _scene = _engine_with_devices(mocker, game_class=EveryTypeGame)
 
         declined = named_types_the_engine_does_not_handle(engine)
 
@@ -1356,7 +1459,7 @@ class TestSdlOnlyEvents:
     )
     def test_a_newly_named_type_nothing_handles_fails_the_invariant(self, mocker):
         """Planted: pygame-ce names an unused id after the engine built its table."""
-        engine, _scene = _engine_with_devices(mocker)
+        engine, _scene = _engine_with_devices(mocker, game_class=EveryTypeGame)
         real_event_name = pygame.event.event_name
         mocker.patch(
             'pygame.event.event_name',
@@ -1374,7 +1477,7 @@ class TestSdlOnlyEvents:
         'WARNING', 'game.input.devices', 'Device 77 is not in the recording; using a named stand-in'
     )
     def test_a_handler_taking_a_listed_type_makes_its_entry_stale(self, mocker):
-        engine, _scene = _engine_with_devices(mocker)
+        engine, _scene = _engine_with_devices(mocker, game_class=EveryTypeGame)
         mocker.patch.dict(engine.event_handlers, {pygame.MULTIGESTURE: lambda _event: True})
 
         declined = named_types_the_engine_does_not_handle(engine)
@@ -1553,8 +1656,11 @@ class TestUnhandledEventTracking:
         engine = _make_engine(mocker)
         mocker.patch('pygame.display.quit')
         mocker.patch('pygame.quit')
-        pygame.event.post(pygame.event.Event(pygame.QUIT))
-        pygame.event.post(pygame.event.Event(pygame.USEREVENT, left='over'))
+        post_input_event(pygame.event.Event(pygame.QUIT))
+        post_input_event(pygame.event.Event(pygame.USEREVENT, left='over'))
+        # The events are queued before the shutdown, or an empty queue after it shows nothing
+        assert pygame.event.peek(pygame.QUIT)
+        assert pygame.event.peek(pygame.USEREVENT)
 
         engine._shutdown()
 
@@ -2097,6 +2203,30 @@ class TestInitializeEventManagers:
             (STAND_IN_PAD.instance_id, None)
         ]
 
+    @pytest.mark.usefixtures('event_blocking_restored')
+    @pytest.mark.parametrize('input_mode', list(InputMode))
+    def test_a_controller_manager_exactly_when_the_mode_dispatches_controller_events(
+        self, mocker, input_mode
+    ):
+        """The engine's rule (input_devices.dispatched_layer) decides the controller manager.
+
+        Some device dispatches controller-layer events in the mode: a manager, and SDL's
+        controller events allowed. None does: no manager, and the events blocked.
+        """
+        engine = _make_engine(mocker, '--input-mode', input_mode.value)
+        engine.scene_manager.engine_options = engine.options
+        install_stand_in_devices(descriptors=[STAND_IN_PAD])
+        controller_layer_dispatched = DeviceLayer.CONTROLLER in {
+            dispatched_layer(input_mode=input_mode, mapped=mapped) for mapped in (True, False)
+        }
+
+        engine._initialize_event_managers()
+
+        assert (engine.controller_manager is not None) is controller_layer_dispatched
+        assert [
+            pygame.event.get_blocked(event_type) for event_type in events.CONTROLLER_EVENTS
+        ] == [not controller_layer_dispatched] * len(events.CONTROLLER_EVENTS)
+
 
 class TestStartMethod:
     """Test GameEngine.start method paths."""
@@ -2520,6 +2650,55 @@ class DeviceRecordingGame(EngineTestGame):
         self.received.append(('on_controller_device_remapped_event', event))
 
 
+class EveryTypeGame(DeviceRecordingGame):
+    """The game of the sweep over every event type: it ignores the types Scene leaves to games."""
+
+    def on_mouse_motion_event(self, event):
+        """Ignore it: the sweep asks the engine's table, not the scene."""
+
+    def on_mouse_button_up_event(self, event):
+        """Ignore it: the sweep asks the engine's table, not the scene."""
+
+    def on_mouse_wheel_event(self, event):
+        """Ignore it: the sweep asks the engine's table, not the scene."""
+
+    def on_drop_begin_event(self, event):
+        """Ignore it: the sweep asks the engine's table, not the scene."""
+
+    def on_drop_file_event(self, event):
+        """Ignore it: the sweep asks the engine's table, not the scene."""
+
+    def on_drop_text_event(self, event):
+        """Ignore it: the sweep asks the engine's table, not the scene."""
+
+    def on_drop_complete_event(self, event):
+        """Ignore it: the sweep asks the engine's table, not the scene."""
+
+    def on_app_terminating_event(self, event):
+        """Ignore it: the sweep asks the engine's table, not the scene."""
+
+    def on_app_low_memory_event(self, event):
+        """Ignore it: the sweep asks the engine's table, not the scene."""
+
+    def on_app_will_enter_background_event(self, event):
+        """Ignore it: the sweep asks the engine's table, not the scene."""
+
+    def on_app_did_enter_background_event(self, event):
+        """Ignore it: the sweep asks the engine's table, not the scene."""
+
+    def on_app_will_enter_foreground_event(self, event):
+        """Ignore it: the sweep asks the engine's table, not the scene."""
+
+    def on_app_did_enter_foreground_event(self, event):
+        """Ignore it: the sweep asks the engine's table, not the scene."""
+
+    def on_midi_in_event(self, event):
+        """Ignore it: the sweep asks the engine's table, not the scene."""
+
+    def on_midi_out_event(self, event):
+        """Ignore it: the sweep asks the engine's table, not the scene."""
+
+
 def received_handler_names(scene: DeviceRecordingGame) -> list[str]:
     """Return the handlers a DeviceRecordingGame had called so far, in order.
 
@@ -2549,8 +2728,10 @@ def event_blocking_restored():
             pygame.event.set_allowed(event_type)
 
 
-def _engine_with_devices(mocker, *, input_mode='auto', plugged_in_at_start=True):
-    """Build the engine's real managers on stand-in devices, with DeviceRecordingGame active.
+def _engine_with_devices(
+    mocker, *, input_mode='auto', plugged_in_at_start=True, game_class=DeviceRecordingGame
+):
+    """Build the engine's real managers on stand-in devices, with ``game_class`` active.
 
     The devices are STAND_IN_STICK (unmapped) and STAND_IN_PAD (a mapped game pad), through
     the devices door (tests/input/stand_in_devices.py).
@@ -2566,7 +2747,7 @@ def _engine_with_devices(mocker, *, input_mode='auto', plugged_in_at_start=True)
         descriptors=[STAND_IN_STICK, STAND_IN_PAD], plugged_in_at_start=plugged_in_at_start
     )
     engine._initialize_event_managers()
-    scene = DeviceRecordingGame(options=engine.options)
+    scene = game_class(options=engine.options)
     engine.scene_manager.switch_to_scene(scene)
     return engine, scene
 
@@ -2985,6 +3166,55 @@ class TestPlaybackDevices:
             slot=events_base.SHARED_INSTANCES_SLOT
         )
 
+    @pytest.mark.parametrize('recorded_mode', list(InputMode))
+    @pytest.mark.parametrize(
+        'live_input_mode', ['auto', 'joystick'], ids=['live-manager', 'no-live-manager']
+    )
+    def test_a_scope_has_a_controller_manager_exactly_when_its_mode_dispatches_controller_events(
+        self, mocker, recorded_mode, live_input_mode
+    ):
+        """The recording's mode decides by the engine's rule (input_devices.dispatched_layer).
+
+        The scope uses the live manager when there is one and it is needed, makes its own when
+        it is needed and there is none (released as the scope ends), and has none otherwise;
+        the live game's manager, or none, is back after the scope.
+        """
+        engine, _scene = _engine_with_devices(mocker, input_mode=live_input_mode)
+        live_controller_manager = engine.controller_manager
+        registry = _playback_door(
+            mocker,
+            descriptors=[RECORDED_PAD],
+            answers=[
+                EnumerationAnswer(call=CONTROLLER_COUNT_CALL, device_index=None, value=1),
+                EnumerationAnswer(call=IS_CONTROLLER_CALL, device_index=0, value=True),
+                EnumerationAnswer(call=JOYSTICK_COUNT_CALL, device_index=None, value=1),
+            ],
+        )
+        controller_layer_dispatched = DeviceLayer.CONTROLLER in {
+            dispatched_layer(input_mode=recorded_mode, mapped=mapped) for mapped in (True, False)
+        }
+
+        engine.enter_playback_devices(
+            recorded=RecordedDevices(input_mode=recorded_mode, scene_start_devices=None),
+            registry=registry,
+        )
+
+        scope_controller_manager = engine.controller_manager
+        assert (scope_controller_manager is not None) is controller_layer_dispatched
+        assert (
+            live_controller_manager is not None
+            and scope_controller_manager is live_controller_manager
+        ) is (live_controller_manager is not None and controller_layer_dispatched)
+
+        engine.exit_playback_devices()
+
+        assert engine.controller_manager is live_controller_manager
+        # A manager the scope made is released with it; the live game's stays
+        assert (
+            ControllerEventManager
+            in current_context().value(slot=events_base.SHARED_INSTANCES_SLOT)
+        ) is (live_controller_manager is not None)
+
     def test_an_instant_replays_devices_are_adopted_asking_the_door_nothing(self, mocker):
         """The journal's devices become stand-ins: no count, open or is_controller is asked.
 
@@ -3323,12 +3553,28 @@ class TestGameEngineQuitGame:
     """Test GameEngine.quit_game class method."""
 
     def test_quit_game_posts_quit_event(self):
-        """quit_game puts one QUIT event on SDL's real queue."""
+        """With a scene manager in the context, quit_game puts one QUIT on SDL's real queue."""
+        SceneManager()
         pygame.event.clear(pygame.QUIT)
 
         GameEngine.quit_game()
 
         assert len(pygame.event.get(pygame.QUIT)) == 1
+
+    def test_quit_game_in_a_context_with_no_scene_manager_makes_none_and_posts_nothing(self):
+        """No run to end: no scene manager is made and no QUIT posted.
+
+        pygame calls quit_game at every ``pygame.quit()`` (``register_quit``), also in a context
+        with no manager, and a QUIT posted from there is lost with SDL's queue anyway.
+        """
+        fresh_context = EngineContext(name='no scene manager')
+        pygame.event.clear(pygame.QUIT)
+
+        with fresh_context.active():
+            GameEngine.quit_game()
+
+        assert fresh_context.value(slot=SCENE_MANAGERS_SLOT) == {}
+        assert pygame.event.get(pygame.QUIT) == []
 
 
 class TestGetAttrAttributeError:
@@ -4019,6 +4265,9 @@ class TestDebugEventsArgument:
         assert debug_events in diagnostics_group._group_actions
         assert 'unhandled event' in str(debug_events.help)
 
+    @pytest.mark.unhandled_events_allowed(
+        reason='--debug-events logs an unhandled event only in a run where one does not raise'
+    )
     @pytest.mark.expected_log(
         'WARNING', 'game.events', "Unhandled Event: UserEvent HashableEvent({'type': 65534})"
     )

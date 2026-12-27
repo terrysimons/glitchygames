@@ -922,6 +922,7 @@ def test_an_absurd_recorded_midi_port_count_is_no_ports_and_one_warning(caplog, 
 
 def test_the_largest_believable_recorded_midi_port_count_is_answered(caplog):
     """The bound itself is a count."""
+    caplog.set_level('WARNING', logger='game.input.devices')
     replay = ReplayDeviceRegistry(
         descriptors=[],
         enumeration_answers=[

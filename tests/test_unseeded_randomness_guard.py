@@ -14,7 +14,13 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from tests.ast_scanning import PROJECT_ROOT, dynamic_import_name, import_bindings, qualified_name
+from tests.ast_scanning import (
+    PROJECT_ROOT,
+    dynamic_import_name,
+    import_bindings,
+    qualified_name,
+    repository_test_files,
+)
 from tests.workspace_sources import scanned_source_files, write_project_with_member_module
 
 if TYPE_CHECKING:
@@ -27,6 +33,10 @@ pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 # for security, not gameplay (each --compare-trace child proves itself with it).
 UNSEEDED_RANDOMNESS_ALLOWED_MODULES: dict[str, str] = {
     'randomness.py': 'draws the master seed from secrets when no --random-seed is given',
+    'testing/regressed_seeds.py': (
+        "draws a seeded test's fresh case from the system in a plain run (a test's seed, never "
+        'gameplay; a driver comparison derives it from its key instead)'
+    ),
     'replay/tools/compare.py': (
         "draws each frame stream's token from secrets (a loopback connection proves it is "
         "OLD's child; never gameplay, never replayed)"
@@ -179,6 +189,11 @@ def unseeded_randomness(source_path: Path) -> list[str]:
 
     """
     tree = ast.parse(source_path.read_text(encoding='utf-8'), filename=str(source_path))
+    return [f'{source_path}:{line} {what}' for line, what in _positioned_unseeded_randomness(tree)]
+
+
+def _positioned_unseeded_randomness(tree: ast.Module) -> list[tuple[int, str]]:
+    """Return each use ``unseeded_randomness`` reports, as its line and what it is, in order."""
     bindings = import_bindings(tree=tree, watched_modules=WATCHED_MODULES)
     positioned_offenders = sorted(
         (node.lineno, node.col_offset, what)
@@ -186,7 +201,7 @@ def unseeded_randomness(source_path: Path) -> list[str]:
         if isinstance(node, (ast.stmt, ast.expr))
         for what in _unseeded_randomness_in_node(node, bindings)
     )
-    return [f'{source_path}:{line} {what}' for line, _column, what in positioned_offenders]
+    return [(line, what) for line, _column, what in positioned_offenders]
 
 
 @pytest.fixture
@@ -264,3 +279,163 @@ def test_unseeded_randomness_scan_finds_every_kind(offending_randomness_file):
         f'{path}:30 random.random',
         f'{path}:31 random.uniform',
     ]
+
+
+# The second guard: no drawing test draws its own seed. Beside the first, not in a file of its own:
+# it is the same rule (no randomness the run does not control) for the drawing tests, and it
+# finds the uses through the first guard's scan, so the two cannot drift apart
+
+# What a drawing test's module may use of what the scan finds: reading or restoring the global
+# generator's state draws nothing (a test that saves it and puts it back)
+STATE_ONLY_USES = frozenset({'random.getstate', 'random.setstate'})
+# A drawing test's module that draws its own seed, and one that takes it from the helper
+OWN_SEED_DRAWING_TEST_SOURCE = """\
+import os
+import random
+import secrets
+
+import pytest
+
+
+def chosen_seed():
+    return random.SystemRandom().randrange(2**31)
+
+
+@pytest.mark.draws_frames
+@pytest.mark.parametrize('seed_case', ['random', 7])
+def test_plays(seed_case):
+    seed = secrets.randbits(32) if seed_case == 'random' else seed_case
+    salt = os.urandom(4)
+    saved_state = random.getstate()
+    random.setstate(saved_state)
+    random.Random(seed)
+    random.Random()
+"""
+HELPER_SEED_DRAWING_TEST_SOURCE = """\
+import random
+
+import pytest
+
+from glitchygames.testing import regressed_seeds
+
+
+@pytest.mark.parametrize(
+    'seed_case', [pytest.param(case, marks=pytest.mark.draws_frames) for case in [7]]
+)
+def test_plays(seed_case, request):
+    seed = regressed_seeds.resolve_seed(seed_case, node=request.node, saved_in='here')
+    random.Random(seed)
+"""
+
+
+def marks_drawing_tests(tree: ast.Module) -> bool:
+    """Tell whether a test module marks any test ``draws_frames``.
+
+    A decorator, a class's or the module's ``pytestmark``, or ``pytest.param(..., marks=...)``:
+    each spells the marker as an attribute named ``draws_frames``.
+
+    Returns:
+        True when the module marks one.
+
+    """
+    return any(
+        isinstance(node, ast.Attribute) and node.attr == 'draws_frames' for node in ast.walk(tree)
+    )
+
+
+def own_seed_draws_in_drawing_tests(source_path: Path) -> list[str]:
+    """List each seed a drawing test's module draws itself instead of through the helper.
+
+    A drawing test (``draws_frames``) runs once per driver in a driver comparison, each run in a
+    process of its own: a seed it draws itself is another in each run, so the runs play different
+    games and the comparison fails with every test passing
+    (bugs/2026-12-16-driver-comparison-compared-two-different-games.md). Its fresh seed comes
+    from glitchygames/testing/regressed_seeds.py, the same in every run of a comparison.
+
+    The whole module counts, not only the marked test's body: a test draws its seed in a helper,
+    a fixture or a parametrize as often as in its body, and the module's other seeded tests take
+    their seeds from the helper too (the owner's rule: every seeded test). What counts is what
+    ``unseeded_randomness`` reports (``SystemRandom``, ``secrets``, ``os.urandom``, an unseeded
+    ``random.Random()`` or ``default_rng()``, the global generator's draws), less reading or
+    restoring the global generator's state, which draws nothing.
+
+    Not detected: a seed drawn in another module the test imports (only test modules and
+    conftests are scanned), and a module that marks its tests only through a name holding the
+    mark (``drawing = pytest.mark.draws_frames`` counts; ``mark = getattr(...)`` does not).
+
+    Args:
+        source_path: A test module or conftest.
+
+    Returns:
+        ``<path>:<line> <what>`` for each draw, in source order; none for a module that marks no
+        test ``draws_frames``.
+
+    """
+    tree = ast.parse(source_path.read_text(encoding='utf-8'), filename=str(source_path))
+    if not marks_drawing_tests(tree):
+        return []
+    return [
+        f'{source_path}:{line} {what}'
+        for line, what in _positioned_unseeded_randomness(tree)
+        if what not in STATE_ONLY_USES
+    ]
+
+
+def test_no_drawing_test_draws_its_own_seed():
+    """Every drawing test's module, the engine's and each member's, takes seeds from the helper."""
+    offenders = [
+        offender
+        for source_path in repository_test_files(project_root=PROJECT_ROOT)
+        for offender in own_seed_draws_in_drawing_tests(source_path)
+    ]
+
+    assert offenders == [], (
+        'a drawing test draws its own seed: take it from glitchygames.testing.regressed_seeds '
+        '(seed_cases, resolve_seed), which gives every run of a driver comparison the same seed'
+    )
+
+
+def test_the_drawing_test_scan_reads_the_drawing_tests():
+    """Not vacuous: it reads the engine's and the members' tests, and finds marked modules."""
+    scanned = repository_test_files(project_root=PROJECT_ROOT)
+    marked = [
+        path.relative_to(PROJECT_ROOT).as_posix()
+        for path in scanned
+        if marks_drawing_tests(ast.parse(path.read_text(encoding='utf-8')))
+    ]
+
+    assert 'tests/scenes/builtin_scenes/test_pause_screen.py' in marked
+    assert 'src/apps/bitmappy/tests/test_bitmappy_undo_redo_expected_behavior.py' in marked
+
+
+def test_a_planted_drawing_test_that_draws_its_own_seed_is_found(tmp_path):
+    """Each own draw is named, in a helper too; reading and restoring the state is not."""
+    path = tmp_path / 'test_planted.py'
+    path.write_text(OWN_SEED_DRAWING_TEST_SOURCE, encoding='utf-8')
+
+    # secrets is named at its import: every use of it is the module's own draw
+    assert own_seed_draws_in_drawing_tests(path) == [
+        f'{path}:3 import secrets',
+        f'{path}:9 random.SystemRandom',
+        f'{path}:16 os.urandom',
+        f'{path}:20 random.Random() without a seed',
+    ]
+
+
+def test_the_same_draws_in_a_module_that_draws_nothing_are_left_to_the_first_guard(tmp_path):
+    """A module that marks no drawing test is not this guard's (it runs once per run)."""
+    path = tmp_path / 'test_planted.py'
+    path.write_text(
+        OWN_SEED_DRAWING_TEST_SOURCE.replace('@pytest.mark.draws_frames\n', ''), encoding='utf-8'
+    )
+
+    assert own_seed_draws_in_drawing_tests(path) == []
+
+
+def test_a_drawing_test_taking_its_seed_from_the_helper_passes(tmp_path):
+    """A case marked on its pytest.param counts as drawing; the helper and a seeded Random pass."""
+    path = tmp_path / 'test_helper.py'
+    path.write_text(HELPER_SEED_DRAWING_TEST_SOURCE, encoding='utf-8')
+
+    assert marks_drawing_tests(ast.parse(HELPER_SEED_DRAWING_TEST_SOURCE))
+    assert own_seed_draws_in_drawing_tests(path) == []

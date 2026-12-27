@@ -108,7 +108,12 @@ from pydantic import BaseModel, ConfigDict
 
 from glitchygames.audio.route import AUDIO_ROUTE_SLOT
 from glitchygames.checks import required
-from glitchygames.engine_context import ContextSlot, current_context
+from glitchygames.engine_context import (
+    ContextSlot,
+    SlotRestore,
+    capture_dict_items,
+    current_context,
+)
 from glitchygames.render_target import is_inner_context
 
 if TYPE_CHECKING:
@@ -771,10 +776,47 @@ class _InnerChannelsHolder:
     context_name: str = ''
 
 
+def _capture_inner_channels(holder: _InnerChannelsHolder) -> SlotRestore:
+    """Capture the context's inner-game channels (rule 7 of glitchygames/engine_context.py).
+
+    Args:
+        holder: The context's channels.
+
+    Returns:
+        Puts them back in place.
+
+    """
+    partition = holder.partition
+    live_pool_index = holder.live_pool_index
+    heard_set_index = holder.heard_set_index
+    generation = holder.generation
+    sounds_at_call_start = holder.sounds_at_call_start
+    restore_sounds_at_call_start = (
+        None if sounds_at_call_start is None else capture_dict_items(sounds_at_call_start)
+    )
+    context_name = holder.context_name
+    restore_plain_plays = capture_dict_items(holder.plain_plays)
+
+    def restore() -> None:
+        holder.partition = partition
+        holder.live_pool_index = live_pool_index
+        holder.heard_set_index = heard_set_index
+        holder.generation = generation
+        holder.sounds_at_call_start = sounds_at_call_start
+        if restore_sounds_at_call_start is not None:
+            restore_sounds_at_call_start()
+        holder.context_name = context_name
+        restore_plain_plays()
+
+    return restore
+
+
 # Each engine context's inner-game channels (glitchygames.engine_context; Arcade sub-plan 4,
 # decision 4): only an inner context takes any (GameEngine.reserved_channel_partition)
 INNER_CHANNELS_SLOT: ContextSlot[_InnerChannelsHolder] = ContextSlot(
-    name='glitchygames.audio.voices.inner_channels', factory=_InnerChannelsHolder
+    name='glitchygames.audio.voices.inner_channels',
+    factory=_InnerChannelsHolder,
+    capture=_capture_inner_channels,
 )
 
 
@@ -1203,6 +1245,53 @@ def constant_power_gains(*, pan: float, gain: float) -> tuple[float, float]:
     """
     angle = (pan + 1.0) * math.pi / 4.0
     return gain * math.cos(angle), gain * math.sin(angle)
+
+
+# The one-argument volume a channel is held at from before its play until its gains are set
+SILENT_UNTIL_THE_GAINS = 0.0
+
+
+def start_at_gains(
+    channel: pygame.mixer.Channel,
+    sound: pygame.mixer.Sound,
+    *,
+    loops: int,
+    gains: tuple[float, float],
+) -> None:
+    """Play a sound on a channel at its left and right gains, never louder than them meanwhile.
+
+    The mixer thread may mix chunks between any two of these calls. pygame-ce's two-argument
+    ``Channel.set_volume`` is a pan effect (``Mix_SetPanning``) with the one-argument volume set to
+    full, and SDL_mixer drops a channel's effects when its sound ends or is replaced by a play, so
+    a play followed by the gains played every chunk mixed in between at gain 1.0 on both sides
+    (CircleCI's Windows job 8588: three chunks at 1.414 of a centered tone's level;
+    bugs/2026-11-24-channel-fade-step-off-a-chunk-boundary-on-windows.md). The one-argument
+    volume survives a play (measured, pygame-ce 2.5.8 and SDL_mixer 2.8.2), so the channel is
+    stopped, held at volume 0, played, then given its gains, which set the volume back to full:
+    a start the mixer runs into the middle of is late and silent, never loud.
+
+    The stop comes first because a fade-out still running on the device (a steal's 10 ms, or a
+    stop the table counted out in frame time before the device did) undoes the mute: SDL_mixer
+    writes a fading channel's volume at every chunk the fade mixes (``fade_volume`` scaled by the
+    time left) and puts the level before the fade back when it ends (``fade_volume_reset``). The
+    sound a play starts inherits that volume, so without the stop a stalled start on a fading
+    channel played at up to full volume on both sides (measured: 13055 against gains of 8159
+    while the fade ran, 16383 once it ended; and, the mute having cleared the pan, the old
+    sound's own fade tail rose above its gains). The stop ends the fade, putting its volume back
+    first, so the mute after it holds. A play replaces a playing sound at once anyway, so the
+    stop cuts nothing the play would have kept. Without it, tests/audio/test_channel_fades.py's
+    stalled start on a fading channel (``channel_fade_probe.record_stalled_start``) fails.
+
+    Args:
+        channel: The channel to start.
+        sound: What it plays.
+        loops: ``Channel.play``'s loop count (-1 loops forever).
+        gains: The (left, right) gains (``constant_power_gains``).
+    """
+    channel.stop()
+    channel.set_volume(SILENT_UNTIL_THE_GAINS)
+    channel.play(sound, loops=loops)
+    channel.set_volume(*gains)
 
 
 def _check_range(name: str, value: float, *, low: float, high: float) -> None:
@@ -2057,20 +2146,23 @@ class VoiceTable:
         self._steal_frames[self._shown_index(slot)] = self._frames_advanced
 
     def _start(self, slot: _Slot, voice: _Voice) -> None:
-        """Play a voice on its channel, then set its gains (pygame resets volume on play).
+        """Play a voice on its channel at its gains (``start_at_gains``: never louder meanwhile).
 
         In a silent context the voice starts in the table only, unheard for its whole life.
         """
         slot.heard = self.reaches_the_mixer
         if slot.heard:
-            channel = self._channel(slot)
-            channel.play(voice.mixer_sound, loops=-1 if voice.loop else 0)
+            start_at_gains(
+                self._channel(slot),
+                voice.mixer_sound,
+                loops=-1 if voice.loop else 0,
+                gains=self._gains(voice),
+            )
         slot.voice = voice
         slot.state = _SlotState.PLAYING
         slot.fade_seconds_left = 0.0
         slot.held_sounds = (voice.sound, voice.mixer_sound)
         slot.device_stopped = False
-        self._apply_gains(slot, voice)
         self._fade_out_release(slot, voice)
 
     def _stop_slot(self, slot: _Slot, *, fade_seconds: float) -> None:
@@ -2117,9 +2209,16 @@ class VoiceTable:
         """Set the channel's left and right gains from the voice and its bus (impl spec 7.2)."""
         if slot.state is _SlotState.WAITING or not self._sounds(slot):
             return  # applied when it starts; an unheard channel is never touched
+        self._channel(slot).set_volume(*self._gains(voice))
+
+    def _gains(self, voice: _Voice) -> tuple[float, float]:
+        """The voice's left and right gains: its volume and pan through its bus (impl spec 7.2).
+
+        Returns:
+            The (left, right) gains.
+        """
         gain = voice.volume * self._buses[voice.bus].effective_gain()
-        left, right = constant_power_gains(pan=voice.pan, gain=gain)
-        self._channel(slot).set_volume(left, right)
+        return constant_power_gains(pan=voice.pan, gain=gain)
 
     def _sounds(self, slot: _Slot) -> bool:
         """Whether the slot's channel may be touched: its voice was heard and still may be.

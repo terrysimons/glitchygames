@@ -142,7 +142,11 @@ from glitchygames.fonts.resolver import FontRequest, missing_fonts, resolve_font
 from glitchygames.fonts.session import FetchProgress, FontDownloadSession
 from glitchygames.input.devices import CONTROLLER_COUNT_CALL, JOYSTICK_COUNT_CALL, EnumerationAnswer
 from glitchygames.input.stand_in_devices import StandInDeviceRegistry, stand_in_registry
-from glitchygames.recording import DEVICE_ENUMERATION_FIELD, DEVICES_HEADER_FIELD
+from glitchygames.recording import (
+    DEVICE_ENUMERATION_FIELD,
+    DEVICES_HEADER_FIELD,
+    post_input_event,
+)
 from glitchygames.replay.tools import golden_traces as golden_traces_module
 from glitchygames.replay.tools.golden_traces import GoldenTraceEngine
 from glitchygames.sources import active_sources
@@ -900,7 +904,7 @@ def test_the_prompt_states_the_first_source_the_platform_can_read(tmp_path, monk
 
     assert planned_download_bytes(request=request) == 50 * BYTES_PER_KILOBYTE
     assert face_site(request=request) == 'github.com'
-    monkeypatch.setattr(sys, 'platform', 'emscripten')
+    monkeypatch.setattr(sys, 'platform', BROWSER_PLATFORM)
     assert planned_download_bytes(request=request) == len(FONT_CONTENT)
     assert face_site(request=request) == 'raw.githubusercontent.com'
 
@@ -1631,6 +1635,7 @@ class TestPrepareFonts:
         self, loading_game_package, hosts, cache_root, caplog
     ):
         """Not read at all: a damaged file warns nobody whose game asks nothing."""
+        caplog.set_level('WARNING', logger='game.fonts')
         damaged_consent_file(root=cache_root, damage='malformed')
         screens = RecordedScreens()
         start = start_for(package=loading_game_package, fonts=(FETCHED_ID,))
@@ -1830,7 +1835,7 @@ class TestTheDownloadClientLoadsOnlyForASession:
         it, are dropped so a fresh import would hit that.
         """
         monkeypatch.delenv(FONT_DOWNLOADS_VARIABLE, raising=False)
-        monkeypatch.setattr(sys, 'platform', 'emscripten')
+        monkeypatch.setattr(sys, 'platform', BROWSER_PLATFORM)
         mocker.patch.dict(sys.modules, {'httpx2': None})
         for client_module in ('glitchygames.fonts.session', 'glitchygames.fonts.fetch'):
             monkeypatch.delitem(sys.modules, client_module, raising=False)
@@ -1992,6 +1997,32 @@ def nobody_to_answer(mocker: MockerFixture) -> None:
     window is real but hidden, so a screen waiting for a press would wait forever.
     """
     mocker.patch.object(loader_module, 'player_can_answer', return_value=False)
+
+
+# The loading frames a quit test allows before it fails: a quit ends the loader in its first
+LOADER_FRAME_LIMIT = 200
+
+
+def fail_after_loader_frames(*, limit: int = LOADER_FRAME_LIMIT) -> Callable[..., Any]:
+    """Return a per-frame callback that fails the test once the loader runs past ``limit`` frames.
+
+    A loader whose quit never arrives runs on until the fonts are answered; this bounds it by a
+    count of frames, not by time.
+
+    Returns:
+        A callable taking any arguments, to stand in for what the loader calls once a frame.
+    """
+    frames = 0
+
+    def count_a_frame(*_arguments: object, **_keywords: object) -> float:
+        nonlocal frames
+        frames += 1
+        if frames > limit:
+            message = f'the loader ran {limit} frames and the quit never arrived'
+            raise AssertionError(message)
+        return 0.0
+
+    return count_a_frame
 
 
 def build_engine(
@@ -2166,10 +2197,10 @@ class TestTheEngineStart:
     def test_a_quit_during_loading_ends_the_run_normally_unbuilt(
         self, loading_game_package, hosts, mocker
     ):
-        mocker.patch('glitchygames.clock.raw_sleep')
+        mocker.patch('glitchygames.clock.raw_sleep', side_effect=fail_after_loader_frames())
         hosts.pace_bodies()
         engine = build_engine(mocker, game=loading_game(package=loading_game_package))
-        pygame.event.post(pygame.event.Event(pygame.QUIT))
+        post_input_event(pygame.event.Event(pygame.QUIT))
 
         engine.start()
 
@@ -2181,11 +2212,13 @@ class TestTheEngineStart:
     ):
         hosts.pace_bodies()
         engine = build_engine(mocker, game=loading_game(package=loading_game_package))
-        pygame.event.post(pygame.event.Event(pygame.QUIT))
+        post_input_event(pygame.event.Event(pygame.QUIT))
+
+        count_a_frame = fail_after_loader_frames()
 
         async def wait_for_tick() -> float:
             await asyncio.sleep(0)
-            return 0.0
+            return count_a_frame()
 
         asyncio.run(engine.start_async(wait_for_tick=wait_for_tick))
 
@@ -3990,7 +4023,7 @@ class PadAtTheScreen:
             self.device_at_first_call = self.engine.input_devices.get(
                 instance_id=STAND_IN_PAD.instance_id
             )
-            pygame.event.post(pad_press(self.button))
+            post_input_event(pad_press(self.button))
         self.calls += 1
         result = self.original(*arguments, **keyword_arguments)
         self.results.append(result)
@@ -4190,10 +4223,10 @@ class TestThePadIsOpenBeforeTheFontStep:
         ) -> str | None:
             if not posted:
                 instance_id = STAND_IN_PAD.instance_id
-                pygame.event.post(
+                post_input_event(
                     pygame.event.Event(pygame.CONTROLLERDEVICEREMOVED, instance_id=instance_id)
                 )
-                pygame.event.post(
+                post_input_event(
                     pygame.event.Event(pygame.JOYDEVICEREMOVED, instance_id=instance_id)
                 )
                 posted.append('removed')
@@ -4201,7 +4234,7 @@ class TestThePadIsOpenBeforeTheFontStep:
                 len(posted) == 1
                 and engine.input_devices.get(instance_id=STAND_IN_PAD.instance_id) is None
             ):
-                pygame.event.post(key_down(pygame.K_p))
+                post_input_event(key_down(pygame.K_p))
                 posted.append('answered')
             return original(screen, request=request, events=events)
 
@@ -4269,12 +4302,12 @@ class TestThePadIsOpenBeforeTheFontStep:
         )
         if change == 'pulled':
             instance_id = STAND_IN_PAD.instance_id
-            pygame.event.post(
+            post_input_event(
                 pygame.event.Event(pygame.CONTROLLERDEVICEREMOVED, instance_id=instance_id)
             )
-            pygame.event.post(pygame.event.Event(pygame.JOYDEVICEREMOVED, instance_id=instance_id))
+            post_input_event(pygame.event.Event(pygame.JOYDEVICEREMOVED, instance_id=instance_id))
         else:
-            pygame.event.post(
+            post_input_event(
                 pygame.event.Event(pygame.JOYDEVICEADDED, device_index=STAND_IN_STICK.device_index)
             )
         draws = mocker.spy(LoadingScreen, 'draw_progress')
@@ -4357,10 +4390,10 @@ class TestThePadIsOpenBeforeTheFontStep:
         reopen = mocker.spy(GoldenTraceEngine, 'open_input_devices_before_the_game')
         # A pad pulled before the build: the recorded run opens its devices again there
         instance_id = STAND_IN_PAD.instance_id
-        pygame.event.post(
+        post_input_event(
             pygame.event.Event(pygame.CONTROLLERDEVICEREMOVED, instance_id=instance_id)
         )
-        pygame.event.post(pygame.event.Event(pygame.JOYDEVICEREMOVED, instance_id=instance_id))
+        post_input_event(pygame.event.Event(pygame.JOYDEVICEREMOVED, instance_id=instance_id))
 
         engine.start()
 

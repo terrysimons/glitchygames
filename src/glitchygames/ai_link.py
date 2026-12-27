@@ -511,9 +511,9 @@ def reason_lucid_circuit_is_off(*, options: Mapping[str, Any], in_replay: bool) 
     replay_reason = reason_a_replay_forbids(in_replay=in_replay)
     if replay_reason is not None:
         return replay_reason
-    lucid_circuit = flag_state(name=LUCID_CIRCUIT)
-    if not lucid_circuit.on:
-        return lucid_circuit.reason
+    flag_reason = flag_state(name=LUCID_CIRCUIT).off_reason
+    if flag_reason is not None:
+        return flag_reason
     if not options.get(option_name(flag_name=LUCID_CIRCUIT)):
         return 'the options given do not turn it on'
     return reason_headless_forbids(options=options)

@@ -26,6 +26,13 @@ starts with SIGINT or SIGTERM ignored however it was launched. Windows' inherite
 Ctrl-C flag (``SetConsoleCtrlHandler(NULL, TRUE)``) is a different thing, which ``signal``
 cannot see; it does not matter here, because ``stop_command`` terminates a Windows child and
 sends it no signal.
+
+SIGHUP is noted, never a stop: ``nohup`` is a fair way to start a run, and ``start_command``
+passes an ignored SIGHUP on to the child on purpose. A test that ends a child with SIGHUP sets it
+to the default in that child, whatever the run inherited; the note
+(``note_how_sighup_was_inherited``, at the session's start, once under ``-n``) puts what the run
+inherited in its log, as a CI machine's run may start with it ignored
+(bugs/2026-12-16-hand-run-tools-leave-their-children-running.md).
 """
 
 from __future__ import annotations
@@ -70,6 +77,49 @@ def ignored_stop_signals_message(*, names: list[str]) -> str:
     return (
         f'This test run started with {" and ".join(names)} ignored. {IGNORED_STOP_SIGNALS_ADVICE}'
     )
+
+
+# What the run's log is told of how it inherited SIGHUP (POSIX)
+HANGUP_IGNORED_NOTE = (
+    'This test run started with SIGHUP ignored (as under nohup): each child it starts keeps it '
+    'ignored, so a test that ends a child with SIGHUP must set it to the default in that child.'
+)
+HANGUP_AT_ITS_DEFAULT_NOTE = 'This test run started with SIGHUP at its default.'
+HANGUP_HANDLED_NOTE = 'This test run started with a handler for SIGHUP.'
+
+
+def hangup_note(*, hangup_signal: int | None) -> str | None:
+    """Say how this process has SIGHUP: ignored, at its default, or handled.
+
+    Args:
+        hangup_signal: ``signal.SIGHUP``, or None where the platform has none (Windows).
+
+    Returns:
+        The note, or None where there is no SIGHUP.
+
+    """
+    if hangup_signal is None:
+        return None
+    handler = signal.getsignal(hangup_signal)
+    if handler == signal.SIG_IGN:
+        return HANGUP_IGNORED_NOTE
+    if handler == signal.SIG_DFL:
+        return HANGUP_AT_ITS_DEFAULT_NOTE
+    return HANGUP_HANDLED_NOTE
+
+
+def note_how_sighup_was_inherited(*, config: pytest.Config) -> None:
+    """Write how the run inherited SIGHUP to its terminal, once: not on an xdist worker.
+
+    Args:
+        config: pytest's configuration.
+
+    """
+    note = hangup_note(hangup_signal=getattr(signal, 'SIGHUP', None))
+    terminal = config.pluginmanager.get_plugin('terminalreporter')
+    if note is None or terminal is None or hasattr(config, 'workerinput'):
+        return
+    terminal.write_line(note)
 
 
 def stop_if_stop_signals_are_ignored() -> None:

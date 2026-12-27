@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 import pygame
 
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
-from glitchygames.engine_context import ContextSlot, current_context
+from glitchygames.engine_context import ContextSlot, capture_dict_items, current_context
 
 from .constants import DEFAULT_FILE_FORMAT
 from .pixel_utils import PADDING_GLYPH, normalize_pixel_rows
@@ -590,7 +590,10 @@ class BitmappySprite(Sprite):
             sprite = self._loaded_sprite or AnimatedSprite(groups=None)
             new_frame = SpriteFrame(pygame.Surface(size, pygame.SRCALPHA))
             new_frame.set_pixel_data(self.pixels)
-            sprite.add_animation(self.name or 'unnamed', [new_frame])
+            # A still picture: nobody chose its animation's name, so it is saved as one
+            animation_name = self.name or 'unnamed'
+            sprite.unchosen_animation_name = animation_name
+            sprite.add_animation(animation_name, [new_frame])
         sprite.name = self.name
         return sprite
 
@@ -938,7 +941,9 @@ class BitmappySprite(Sprite):
 # (glitchygames.engine_context; audit C15): a game in another context never gets this context's
 # singletons, and a subclass never gets its base's instance
 SINGLETONS_SLOT: ContextSlot[dict[type, object]] = ContextSlot(
-    name='glitchygames.sprites.bitmappy_sprite.singletons', factory=dict
+    name='glitchygames.sprites.bitmappy_sprite.singletons',
+    factory=dict,
+    capture=capture_dict_items,
 )
 
 

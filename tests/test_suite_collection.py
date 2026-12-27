@@ -1416,12 +1416,22 @@ SCRIPT_TEST_FILES: dict[str, tuple[str, ...]] = {
     'tests/sprites/test_legacy_sprite_glyphs.py': ('scripts/raw_sprite_loader.py',),
     'tests/sprites/test_sprite_color_map_limits.py': ('scripts/raw_sprite_loader.py',),
     'tests/test_browser_touch_controls.py': ('scripts/build_browser_bundle.py',),
-    'tests/test_ci_change_scope.py': ('scripts/ci_change_scope.py',),
+    'tests/test_ci_change_scope.py': (
+        'scripts/ci_change_scope.py',
+        'scripts/build_browser_bundle.py',
+        'scripts/check_browser_games_load.py',
+        'scripts/frame_phase_probe.py',
+        'scripts/measure_browser_frames.py',
+    ),
     'tests/test_build_browser_bundle.py': ('scripts/build_browser_bundle.py',),
     'tests/test_build_sprite_glyphs.py': ('scripts/build_sprite_glyphs.py',),
     'tests/test_build_info.py': ('scripts/write_build_stamp.py',),
     'tests/test_build_sdl_x11.py': ('scripts/build_sdl_x11.py',),
-    'tests/test_check_licenses.py': ('scripts/check_licenses.py', 'scripts/workspace_packages.py'),
+    'tests/test_check_licenses.py': (
+        'scripts/check_licenses.py',
+        'scripts/lock_files.py',
+        'scripts/workspace_packages.py',
+    ),
     'tests/test_check_rebaselined_recordings.py': ('scripts/check_rebaselined_recordings.py',),
     'tests/test_mark_drawing_tests.py': ('scripts/mark_drawing_tests.py',),
     'tests/test_compare_driver_frames.py': ('scripts/compare_driver_frames.py',),
@@ -1432,10 +1442,16 @@ SCRIPT_TEST_FILES: dict[str, tuple[str, ...]] = {
     'tests/test_driver_frame_matrix.py': ('scripts/driver_frame_matrix.py',),
     'tests/test_frame_phase_probe.py': ('scripts/frame_phase_probe.py',),
     'tests/test_gen_ref_pages.py': ('scripts/gen_ref_pages.py',),
-    'tests/test_generate_sbom.py': ('scripts/generate_sbom.py',),
+    'tests/test_generate_sbom.py': ('scripts/generate_sbom.py', 'scripts/lock_files.py'),
+    'tests/test_lock_files.py': ('scripts/lock_files.py', 'scripts/git_checkout.py'),
     'tests/test_generate_complexity_graphs.py': (
         'scripts/generate_complexity_graphs.py',
         'scripts/mkdocs_hooks.py',
+    ),
+    'tests/test_check_browser_games_load.py': (
+        'scripts/check_browser_games_load.py',
+        'scripts/measure_browser_frames.py',
+        'scripts/build_browser_bundle.py',
     ),
     'tests/test_generate_performance_graphs.py': (
         'scripts/generate_performance_graphs.py',
@@ -1455,7 +1471,10 @@ SCRIPT_TEST_FILES: dict[str, tuple[str, ...]] = {
         'scripts/measure_golden_trace_draw_order.py',
     ),
     'tests/test_measure_on_raspberry_pi.py': ('scripts/measure_on_raspberry_pi.py',),
-    'tests/test_measure_staged_replays.py': ('scripts/measure_staged_replays.py',),
+    'tests/test_measure_staged_replays.py': (
+        'scripts/measure_staged_replays.py',
+        'scripts/performance_store.py',
+    ),
     'tests/test_mirror_measurements.py': ('scripts/mirror_measurements/common.py',),
     'tests/test_microphone_capture_check.py': ('scripts/microphone_capture_check.py',),
     'tests/test_mkdocs_hooks_browser_games.py': ('scripts/mkdocs_hooks.py',),
@@ -1464,6 +1483,7 @@ SCRIPT_TEST_FILES: dict[str, tuple[str, ...]] = {
         'scripts/native_audio_health.py',
     ),
     'tests/test_patch_pre_push_hook.py': ('scripts/patch_pre_push_hook.py',),
+    'tests/test_performance_store.py': ('scripts/performance_store.py',),
     'tests/test_record_bundled_demos.py': (
         'scripts/record_bundled_demos.py',
         'scripts/demo_inputs.py',
@@ -1473,6 +1493,7 @@ SCRIPT_TEST_FILES: dict[str, tuple[str, ...]] = {
         'scripts/golden_inputs.py',
         'scripts/record_scripted_session.py',
     ),
+    'tests/test_record_sprite_fingerprints.py': ('scripts/record_sprite_fingerprints.py',),
     'tests/test_replay_schedule.py': ('scripts/replay_schedule.py',),
     'tests/test_reproduce_import_keyerror.py': ('scripts/reproduce_import_keyerror.py',),
     'tests/test_reproduce_killpg_fork_race.py': ('scripts/reproduce_killpg_fork_race.py',),
@@ -1539,14 +1560,24 @@ REPOSITORY_TEST_FILES: dict[str, str] = {
     'tests/test_engine_context_source_guards.py': SOURCE_GUARD_REASON,
     'tests/test_engine_doors.py': SOURCE_GUARD_REASON,
     'tests/test_event_blocking_source_guard.py': SOURCE_GUARD_REASON,
+    'tests/test_key_repeat_source_guard.py': SOURCE_GUARD_REASON,
+    'tests/test_every_escape_handling_scene_is_checked.py': (
+        "checks every member's key-handling scene has one Esc counted in its member's tests"
+    ),
     'tests/test_engine_wheel.py': (
         'checks the engine wheel holds no member (read from the workspace)'
     ),
     'tests/test_our_measured_recordings.py': "checks our games' recordings are all measured",
+    'tests/test_browser_literal_guard.py': SOURCE_GUARD_REASON,
     'tests/test_feature_flag_source_guard.py': SOURCE_GUARD_REASON,
     'tests/test_logger_level_source_guard.py': SOURCE_GUARD_REASON,
     'tests/test_process_state_guard.py': SOURCE_GUARD_REASON,
     'tests/test_pump_seam_guard.py': SOURCE_GUARD_REASON,
+    'tests/test_quit_post_source_guard.py': SOURCE_GUARD_REASON,
+    'tests/test_repository_sprite_pixel_fingerprints.py': (
+        "checks every tracked sprite file's pixels against the fingerprints "
+        'scripts/record_sprite_fingerprints.py records'
+    ),
     'tests/test_shared_font_cache_guard.py': SOURCE_GUARD_REASON,
     'tests/test_sprite_classes_are_root_sprites.py': SOURCE_GUARD_REASON,
     'tests/test_suite_collection.py': (

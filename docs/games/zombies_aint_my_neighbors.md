@@ -110,9 +110,9 @@ flowchart LR
 The title, the feature card, the neighborhood and the game over are `RosterScene`s
 (`roster_scene.py`): they keep the **join roster** and read the same controls (one `ActionMap`, `RosterScene._create_action_map`). Each says what a start press
 means (`_press_start`) and what an unplugged pad means (`_device_left`). `RosterScene` is a
-`PadTolerantScene` (`pad_tolerant.py`), which deliberately ignores the pad events the screens
-don't use (sticks, hats, touchpads, sensors, raw device events), so `--no-unhandled-events`
-never trips on a pad.
+`PadTolerantScene` (`pad_tolerant.py`), which deliberately ignores the pad movements the screens
+don't use (sticks, hats, trackballs, touchpads, sensors) and the mouse (motion, clicks and the
+wheel: the game has no mouse control), so `--no-unhandled-events` never trips on either. The raw device events need nothing: the engine's `Scene` handles them.
 
 While the card shows, it builds the coming stage's sprites (kids, TVs, zombies, zaps, neighbors,
 the gate) into a **sprite kit** (`sprite_kit.py`), one sprite a frame, and hands the kit to the
@@ -310,9 +310,11 @@ replay as JSON (`replay_arguments`).
 Pads already plugged in when the game starts are never announced to a scene (the engine
 synchronizes them before any scene exists), so joining reads only the press's instance id.
 
-The engine tells only the active scene that a device left, so a pad unplugged on the pause
-screen is caught when the title or the card plays on: unpausing drops every joined pad the engine no
-longer sees (`RosterScene.unpause`).
+A pad unplugged on the pause screen is caught when the title or the card plays on: the engine
+keeps the device change for the paused scene and tells it as it is handed back
+(`on_input_device_removed`, docs/architecture/event_system.md), and the scene frees the pad's
+slot as for any unplug. (The game's own `RosterScene.unpause` did this before the engine did; it
+was removed on 2026-12-14.)
 
 ## Drawing
 

@@ -36,6 +36,7 @@ from glitchygames.events import (
     SDL_ONLY_EVENT_TYPE_NAMES,
     allow_every_event_type,
 )
+from glitchygames.events.base import UnhandledEventError
 from glitchygames.events.sprite_spawn import SpriteSpawn, post_sprite_spawn
 from glitchygames.exit_codes import ExitCode
 from glitchygames.fonts.font_manager import (
@@ -167,6 +168,7 @@ from tests.replay.replay_helpers import (
 from tests.sdl_defaults import SDL_DRIVER_ENVIRONMENT_FOR_RUN
 from tests.sdl_driver_isolation import live_sdl_driver_state, restore_run_sdl_drivers
 from tests.stand_in_games import record_stand_in_game, use_stand_in_game, write_stand_in_game
+from tests.unhandled_events_raise import UNHANDLED_EVENTS_FLAG
 from tests.world import test_gameplay_recording as recording_test_module
 from tests.world.test_gameplay_recording import (
     FAKE_CLOCK_STEP_SECONDS,
@@ -1178,6 +1180,58 @@ class TestRoundTrip:
         assert engine.replay_sources is not None
         assert engine.replay_sources.result.divergence is None
         assert engine.replay_sources.result.end_reason == 'end_of_recording'
+
+
+# The display, clipboard, locale and keymap events, as SDL posts them (pygame-ce's own fields)
+DISPLAY_CLIPBOARD_LOCALE_KEYMAP_EVENTS = (
+    pygame.event.Event(pygame.WINDOWDISPLAYCHANGED, display_index=1, window=None),
+    pygame.event.Event(pygame.CLIPBOARDUPDATE),
+    pygame.event.Event(pygame.LOCALECHANGED),
+    pygame.event.Event(pygame.KEYMAPCHANGED),
+)
+DISPLAY_CLIPBOARD_LOCALE_KEYMAP_TYPES = {
+    event.type for event in DISPLAY_CLIPBOARD_LOCALE_KEYMAP_EVENTS
+}
+
+
+def post_display_clipboard_locale_keymap_events() -> None:
+    """Post the four events into SDL's queue, as the window system would during a frame."""
+    for event in DISPLAY_CLIPBOARD_LOCALE_KEYMAP_EVENTS:
+        pygame.event.post(event)
+
+
+class TestDisplayClipboardLocaleKeymapEvents:
+    """The four routed environment events are recorded, served and handled like their siblings.
+
+    Recording is generic by type (no format change): the replay serves them from the recording
+    and the engine routes them to the game's hooks again, so neither run counts them unhandled.
+    """
+
+    @pytest.mark.draws_frames
+    def test_they_are_recorded_and_replayed_to_the_game(self, mocker, tmp_path):
+        recording_path = record_session(
+            tmp_path=tmp_path,
+            mocker=mocker,
+            action=post_display_clipboard_locale_keymap_events,
+            action_frame=ACTION_FRAME,
+        )
+        recorded_types = set(_recorded_event_types(recording_path=recording_path))
+        assert recorded_types >= DISPLAY_CLIPBOARD_LOCALE_KEYMAP_TYPES
+        pump_spy = mocker.spy(GoldenTraceEngine, '_pump_events')
+
+        engine = replay_session(recording_path=recording_path, mocker=mocker)
+
+        assert engine.replay_sources is not None
+        assert engine.replay_sources.result.divergence is None
+        served = [
+            event
+            for event in delivered_events(pump_spy=pump_spy)
+            if event.type in DISPLAY_CLIPBOARD_LOCALE_KEYMAP_TYPES
+        ]
+        assert [(event.type, event.dict) for event in served] == [
+            (event.type, event.dict) for event in DISPLAY_CLIPBOARD_LOCALE_KEYMAP_EVENTS
+        ]
+        assert not DISPLAY_CLIPBOARD_LOCALE_KEYMAP_TYPES & set(engine.unhandled_events)
 
 
 class TestDivergence:
@@ -2482,6 +2536,87 @@ def record_stick_drift(*, mocker, path: Path) -> None:
     )
 
 
+# The session TestUnhandledEventsRaiseByTheReplaysOwnFlag records: one mouse motion, on frame
+# UNHANDLED_MOUSE_MOTION_FRAME of UNHANDLED_MOUSE_MOTION_SESSION_FRAMES
+UNHANDLED_MOUSE_MOTION_SESSION_FRAMES = 6
+UNHANDLED_MOUSE_MOTION_FRAME = 2
+
+
+class MouseIgnoringScene(Scene):
+    """A stand-in game that declares no handler for the mouse's motion, which it is sent once."""
+
+    NAME = 'Mouse Ignoring'
+    VERSION = '1.0'
+
+
+def record_unhandled_mouse_motion(*, path: Path) -> None:
+    """Record a session in which one mouse motion reaches a scene with no handler for it."""
+    script = InputScript()
+    script.at(
+        UNHANDLED_MOUSE_MOTION_FRAME,
+        pygame.event.Event(pygame.MOUSEMOTION, pos=(8, 8), rel=(1, 0), buttons=(0, 0, 0)),
+    )
+    record_scripted_session(
+        scene_class=MouseIgnoringScene,
+        script=script,
+        frame_count=UNHANDLED_MOUSE_MOTION_SESSION_FRAMES,
+        path=path,
+        stand_in_devices=[],
+        random_seed=RANDOM_SEED,
+    )
+
+
+@pytest.mark.unhandled_events_allowed(
+    reason='each run has the flag, or does not, by its own command line'
+)
+class TestUnhandledEventsRaiseByTheReplaysOwnFlag:
+    """``--no-unhandled-events`` checks a run: a replay follows its own, never the recording's."""
+
+    @pytest.mark.expected_log(
+        'ERROR', 'game.engine', "Runtime error during game execution @ scene 'Mouse Ignoring'"
+    )
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'To report this, run the game again')
+    @pytest.mark.draws_frames
+    def test_the_flag_makes_the_replay_of_an_unchecked_recording_raise(
+        self, mocker, tmp_path, caplog
+    ):
+        mocker.patch('pygame.quit')
+        mocker.patch('pygame.display.quit')
+        recording_path = tmp_path / 'unchecked.jsonl.gz'
+        record_unhandled_mouse_motion(path=recording_path)
+        recorded_options = read_trace_result(path=recording_path).trace['options']
+        assert recorded_options['no_unhandled_events'] is False
+
+        replay = replay_through_engine(
+            mocker=mocker,
+            scene_class=MouseIgnoringScene,
+            path=recording_path,
+            extra_arguments=('--no-unhandled-events',),
+        )
+
+        assert replay.exit_status == ExitCode.INTERNAL_ERROR
+        raised = [record.exc_info[1] for record in caplog.records if record.exc_info]
+        assert [type(error) for error in raised] == [UnhandledEventError]
+
+    @pytest.mark.draws_frames
+    def test_a_recording_made_with_the_flag_replays_unchecked_without_it(self, mocker, tmp_path):
+        mocker.patch('pygame.quit')
+        mocker.patch('pygame.display.quit')
+        recording_path = tmp_path / 'checked.jsonl.gz'
+        record_unhandled_mouse_motion(path=recording_path)
+
+        def store_the_flag(trace: dict[str, Any]) -> None:
+            trace['options']['no_unhandled_events'] = True
+
+        rewrite_recording(recording_path=recording_path, change=store_the_flag)
+
+        replay = replay_through_engine(
+            mocker=mocker, scene_class=MouseIgnoringScene, path=recording_path
+        )
+
+        assert replay.exit_status == ExitCode.SUCCESS
+
+
 class TestRecordedAxisDeadzone:
     """``--axis-deadzone`` decides gameplay, so a replay plays the recording's, never its own.
 
@@ -3159,6 +3294,7 @@ class TestHeadless:
 
     def test_headless_leaves_a_display_and_mixer_already_on_dummy_drivers(self, mocker, caplog):
         # --headless sets the SDL driver variables; the test's own values come back afterwards
+        caplog.set_level('WARNING', logger='game.engine')
         mocker.patch.dict(os.environ)
         mocker.patch.object(pygame.display, 'get_init', return_value=True)
         mocker.patch.object(pygame.display, 'get_driver', return_value='dummy')
@@ -6230,6 +6366,7 @@ class TestAuditOption:
         self, mocker, tmp_path, caplog
     ):
         """An audit needs the whole recording: its children would only replay to the cut-off."""
+        caplog.set_level('INFO', logger='game.replay')
         recording_path = record_session(tmp_path=tmp_path, mocker=mocker)
         cut_off_after_frame(recording_path=recording_path, frame_number=2)
         audit_spy = mocker.patch.object(game_engine_module, 'audit_recording')
@@ -6306,6 +6443,7 @@ class TestAuditOption:
             '--resolution',
             '320x240',
             '--headless',
+            UNHANDLED_EVENTS_FLAG,
         ]
         record_run = run_child(
             command=[*common, '--record-trace', str(recording_path)],

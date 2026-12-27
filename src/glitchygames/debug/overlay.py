@@ -12,13 +12,14 @@ import pygame
 
 from glitchygames.debug import panels
 from glitchygames.fonts.font_manager import TextFont, bundled_font
+from glitchygames.sprite_calls import sprite_method
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from glitchygames.camera import Camera2D
     from glitchygames.debug.panels import DebugFrameInfo
-    from glitchygames.debug.protocols import DebugDrawable, InspectedScene
+    from glitchygames.debug.protocols import InspectedScene
 
 log: logging.Logger = logging.getLogger('game.debug.overlay')
 
@@ -370,13 +371,12 @@ class DebugOverlay:
         for hook_owner in hook_owners:
             if id(hook_owner) in self._disabled_hook_owners:
                 continue
-            hook: DebugDrawable | None = (
-                hook_owner if callable(getattr(hook_owner, 'debug_draw', None)) else None
-            )
-            if hook is None:
+            # A sprite of any kind may be in the group: asked first (glitchygames/sprite_calls.py)
+            debug_draw = sprite_method(hook_owner, 'debug_draw')
+            if debug_draw is None:
                 continue
             try:
-                hook.debug_draw(surface, camera)
+                debug_draw(surface, camera)
             except Exception:
                 log.exception('Debug hook %r failed; disabling it', hook_owner)
                 self._disabled_hook_owners[id(hook_owner)] = hook_owner

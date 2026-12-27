@@ -14,16 +14,22 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.testclient import TestClient
 
+from glitchygames_ai_service import workers
 from glitchygames_ai_service.app import create_app
 from glitchygames_ai_service.settings import ModelEntry, ModelRole, Settings
 
 if TYPE_CHECKING:
     from pathlib import Path
 
+    from anyio.from_thread import BlockingPortal
+    from starlette.datastructures import State
+
 SERVICE_KEY = 'service-token'
 WORKER_KEY = 'worker-token'
 AUTHORIZED = {'Authorization': f'Bearer {SERVICE_KEY}'}
 DIMENSIONS = 8
+# Longer than any test waits, so a health check never ends by its timeout
+PATIENT_HEALTH_SECONDS = 60.0
 
 
 class FakeWorker:
@@ -80,6 +86,18 @@ def fake_worker_app(*, worker: FakeWorker) -> FastAPI:
     return application
 
 
+def state_of(client: TestClient) -> State:
+    """What the running service keeps: the client types its app as any ASGI callable."""
+    assert isinstance(client.app, FastAPI)
+    return client.app.state
+
+
+def portal_of(client: TestClient) -> BlockingPortal:
+    """The way into the running service's event loop, which an entered client has."""
+    assert client.portal is not None
+    return client.portal
+
+
 def free_port() -> int:
     with socket.socket() as probe:
         probe.bind(('127.0.0.1', 0))
@@ -115,6 +133,16 @@ def worker(running_worker):
     fake.stream_started.clear()
     fake.stream_released.set()
     return fake
+
+
+@pytest.fixture(autouse=True)
+def patient_health_checks(request, mocker):
+    """Give a late health answer time: at the service's own 1 s, a starved machine gets a 503.
+
+    A test about that timeout keeps the real one with ``@pytest.mark.real_health_timeout``.
+    """
+    if request.node.get_closest_marker('real_health_timeout') is None:
+        mocker.patch.object(workers, 'HEALTH_TIMEOUT_SECONDS', PATIENT_HEALTH_SECONDS)
 
 
 @pytest.fixture

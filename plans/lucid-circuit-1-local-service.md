@@ -20,7 +20,7 @@ a sidecar Python and is the one thing games talk to:
 | Endpoint | Purpose | Token |
 |---|---|---|
 | `POST /v1/chat/completions` | Bonsai text and images, streaming, cancelled by disconnecting | Yes |
-| `POST /v1/embeddings` | Qwen vectors | Yes |
+| `POST /v1/embeddings` | Qwen vectors, cancelled by disconnecting | Yes |
 | `GET /v1/models` | Each model's size, capabilities and state | Yes |
 | `GET /v1/status` | Live sessions and model states | Yes |
 | `WS /v1/session` | One game's live link: hello, ping, later observations and proposals | Yes |
@@ -41,6 +41,14 @@ a sidecar Python and is the one thing games talk to:
   model answers, none is loading; 10 minutes of loading count as settled), so a slow first load
   doesn't count; a claim cancels it, and a start after an unload arms it again
   (bugs/2026-12-12-ai-service-models-stay-loaded-when-no-session-opens.md).
+- **A client that leaves ends its work.** Every request that needs a model, streamed or not, goes through
+  `answer_from_a_model` (`app.py`), which watches the client's connection beside the model's answer: when
+  the client closes it, the service closes its own connection to the model server and gives the claim back.
+  `llama-server` looks at that connection every second while it has no result, and cancels the task
+  (`server_response_reader::next` and `stop`, [server-queue.cpp at
+  b12167](https://github.com/ggml-org/llama.cpp/blob/b12167/tools/server/server-queue.cpp)). Never send it
+  `X-Conversation-Id`, which makes a stream outlive its connection. A new endpoint that asks a model takes
+  the same path and joins the table in `tests/test_client_leaves.py`.
 - **Two tokens.** Clients use `service-api-key`, and only the service holds `worker-api-key`.
 - **Ask for a role, get what's running.** `model` may be `reasoning`, `vision` or `embedding`, which
   resolve to the running size, or an exact alias such as `bonsai-2-27b`. Asking for a size that isn't
@@ -61,7 +69,8 @@ three above, the throttle (Stage 5), and moving `glitchygames.api`.
 ## Evidence (2026-11-06)
 
 - 67 tests at 100% coverage, against a real local fake model server (`cd services/ai-service && uv run
-  pytest`).
+  pytest`; since 2026-12-16 `nox -s test-ai-service`, in the pre-push hook and CI's `checks-linux`,
+  beside `nox -s lint-ai-service`: ruff, basedpyright and ty).
 - `ai_sidecar` builds a 91 MB sidecar, and checks that it uses nothing outside itself. The `.pkg` is 34 MB.
 - From the `.pkg`, as a plain user, with real models: nothing runs after install; chat, streaming and
   embeddings answer correctly; a session is welcomed and a website refused; and everything stopped by
@@ -74,6 +83,5 @@ three above, the throttle (Stage 5), and moving `glitchygames.api`.
 
 - `/docs` shows Scalar's cloud buttons ("Ask AI", "Generate SDK", "Deploy API"). Nothing reaches out until
   one is clicked, as far as the load shows; hide them or replace the page before players see it.
-- The SBOM and license check read the root `uv.lock`, so they don't cover the service's own lock file yet,
-  and nothing in CI runs the service's tests yet.
+- The SBOM and license check read the root `uv.lock`, so they don't cover the service's own lock file yet.
 - Agents surviving a crash and a reboot, and an install on another Mac or account.

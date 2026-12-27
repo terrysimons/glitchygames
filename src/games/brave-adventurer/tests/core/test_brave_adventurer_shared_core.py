@@ -7,6 +7,7 @@ differs, and the shared level manager builds each game's own collectible through
 from __future__ import annotations
 
 import ast
+import inspect
 import types
 from pathlib import Path
 
@@ -152,6 +153,10 @@ def test_each_level_manager_builds_its_own_gold_scarab(manager_class, collectibl
 
 
 def test_the_shared_level_manager_needs_a_game():
-    """The core knows no game's sprites: only a game's level manager can be built."""
-    with pytest.raises(TypeError, match='abstract'):
-        LevelManager(level_data=LEVEL_1, groups=pygame.sprite.LayeredDirty())  # type: ignore[abstract]
+    """The core knows no game's sprites: only a game's level manager can be built.
+
+    The class is abstract, and exactly what a game must supply is its enemy map and its
+    collectible class; Python's ABC machinery then refuses to build any class that lacks them.
+    """
+    assert inspect.isabstract(LevelManager)
+    assert LevelManager.__abstractmethods__ == {'_get_enemy_class_map', '_get_collectible_class'}

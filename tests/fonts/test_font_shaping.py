@@ -255,6 +255,7 @@ def test_vera_asked_for_arabic_draws_without_error_or_logs(
     shaping_build: None, caplog: pytest.LogCaptureFixture
 ):
     """A face without the script draws what it has (boxes): no crash, nothing logged."""
+    caplog.set_level('DEBUG')
     vera = bundled_font_path(font_name='vera')
     caplog.clear()
 

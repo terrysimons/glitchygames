@@ -27,7 +27,13 @@ import pygame
 
 from glitchygames.checks import required
 from glitchygames.dirty_marks import mark_dirty_for_redraw
-from glitchygames.engine_context import ContextSlot, current_context
+from glitchygames.engine_context import (
+    ContextSlot,
+    SlotRestore,
+    capture_dict_items,
+    capture_list_items,
+    current_context,
+)
 from glitchygames.read_only_views import ReadOnlyView, ReadOnlyViewsABC
 from glitchygames.render_target import display_surface
 
@@ -59,10 +65,47 @@ class SpriteCounters:
     count: int = 0
 
 
+def _capture_sprite_counters(sprite_counters: SpriteCounters) -> SlotRestore:
+    """Capture the context's sprite counters and breakpoints.
+
+    Rule 7 of glitchygames/engine_context.py.
+
+    Each type's counters are a dict changed in place as sprites are made, so each is captured
+    too.
+
+    Args:
+        sprite_counters: The context's counters.
+
+    Returns:
+        Puts them back in place.
+
+    """
+    count = sprite_counters.count
+    breakpoints = sprite_counters.breakpoints
+    restore_breakpoints = None if breakpoints is None else capture_list_items(breakpoints)
+    restore_counters = capture_dict_items(sprite_counters.counters)
+    restore_each_types_counters = [
+        capture_dict_items(type_counters) for type_counters in sprite_counters.counters.values()
+    ]
+
+    def restore() -> None:
+        sprite_counters.count = count
+        sprite_counters.breakpoints = breakpoints
+        if restore_breakpoints is not None:
+            restore_breakpoints()
+        restore_counters()
+        for restore_type_counters in restore_each_types_counters:
+            restore_type_counters()
+
+    return restore
+
+
 # Each engine context's sprite counters (glitchygames.engine_context; audit C18): a game in
 # another context never counts this context's sprites in its report, nor stops at its breakpoints
 SPRITE_COUNTERS_SLOT: ContextSlot[SpriteCounters] = ContextSlot(
-    name='glitchygames.sprites.sprite.counters', factory=SpriteCounters
+    name='glitchygames.sprites.sprite.counters',
+    factory=SpriteCounters,
+    capture=_capture_sprite_counters,
 )
 
 
@@ -371,7 +414,9 @@ class Sprite(RootSprite, metaclass=ReadOnlyViewsABC):  # ruff: ignore[too-many-p
 
         if self.callbacks:
             callback = self.callbacks.get('on_left_mouse_button_up_event', None)
-            if callback:
+            # A click is a press and its release over the sprite: one let go of elsewhere only
+            # ends the press (the scene hands the sprite its release wherever it is)
+            if callback and self.is_release_over_sprite(event=event):
                 callback(event=event, trigger=self)
         else:
             super().on_left_mouse_button_up_event(event)
@@ -387,7 +432,9 @@ class Sprite(RootSprite, metaclass=ReadOnlyViewsABC):  # ruff: ignore[too-many-p
         # MOUSEBUTTONUP    pos, button
         if self.callbacks:
             callback = self.callbacks.get('on_right_mouse_button_up_event', None)
-            if callback:
+            # A click is a press and its release over the sprite: one let go of elsewhere only
+            # ends the press (the scene hands the sprite its release wherever it is)
+            if callback and self.is_release_over_sprite(event=event):
                 callback(event=event, trigger=self)
         else:
             super().on_right_mouse_button_up_event(event)

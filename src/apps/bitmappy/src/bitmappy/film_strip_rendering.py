@@ -169,7 +169,9 @@ class FilmStripRendering:
             )
 
         # Draw frame number at the bottom center
-        self._draw_frame_number(frame_surface, frame_index)
+        self._draw_frame_number(
+            surface=frame_surface, animation_name=animation_name, frame_index=frame_index
+        )
 
         # Draw onion skinning indicator
         self._draw_onion_skinning_indicator(frame_surface, animation_name, frame_index)
@@ -186,29 +188,34 @@ class FilmStripRendering:
         # No background fill - transparent so only the 3D beveled border shows
         return pygame.Surface((self.widget.frame_width, self.widget.frame_height), pygame.SRCALPHA)
 
-    def _draw_frame_number(self, surface: pygame.Surface, frame_index: int) -> None:
+    def _draw_frame_number(
+        self, surface: pygame.Surface, animation_name: str, frame_index: int
+    ) -> None:
         """Draw the frame number at the bottom center of the frame."""
         # Thumbnail text is decoration: a font failure must never stop the film strip drawing
         try:
-            self._render_frame_number(surface, frame_index)
+            self._render_frame_number(
+                surface=surface, animation_name=animation_name, frame_index=frame_index
+            )
         except Exception:
             # Log font rendering failures
             LOG.exception('Font rendering failed')
 
-    def _render_frame_number(self, surface: pygame.Surface, frame_index: int) -> None:
-        """Render the "current/total" frame number at the bottom center of the frame."""
+    def _render_frame_number(
+        self, surface: pygame.Surface, animation_name: str, frame_index: int
+    ) -> None:
+        """Render the "current/total" frame number at the bottom center of the frame.
+
+        The total is the thumbnail's own animation's: the widget's current animation is blank
+        for a strip the editor is not on after some actions, which counted its frames as one
+        (bugs/2026-12-16-a-strip-after-a-delete-counted-its-frames-as-one.md).
+        """
         font = _counter_font(12)  # Small font size
 
-        # Get total frames for current animation
+        # Get total frames for the thumbnail's animation
         total_frames = 1  # Default fallback
-        if (
-            self.widget.animated_sprite
-            and self.widget.current_animation
-            and self.widget.current_animation in self.widget.animated_sprite.animations
-        ):
-            total_frames = len(
-                self.widget.animated_sprite.animations[self.widget.current_animation]
-            )
+        if self.widget.animated_sprite and animation_name in self.widget.animated_sprite.animations:
+            total_frames = len(self.widget.animated_sprite.animations[animation_name])
 
         # Render frame number text in format "current+1/total"
         frame_text = f'{frame_index + 1}/{total_frames}'

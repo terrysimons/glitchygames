@@ -1,4 +1,4 @@
-"""Enforce the project's license policy against the committed SBOM, docs/sbom.cyclonedx.json.
+"""Enforce the project's license policy against an SBOM of each lock file the repository tracks.
 
 Adapted from exoneris scripts/check_licenses.py (the owner, 2026-10-28: "use the audit script
 there for license pinning"). What differs here: one SBOM, not exoneris's three (no sidecars);
@@ -14,13 +14,27 @@ component's license string is normalized to an SPDX identifier and checked again
 
 - ``ALLOWLIST``: permissive licenses (attribution at most), accepted without review.
 - ``DENYLIST``: strong copyleft (GPL, AGPL), refused.
-- ``EXCEPTIONS``: packages the owner reviewed and cleared by name, with reviewer and date.
+- ``EXCEPTIONS``: PyPI packages the owner reviewed and cleared by name, with reviewer and date.
+  They apply only to ``pkg:pypi`` components, the Python packages each was written for (the
+  owner, 2026-12-21): another ecosystem's package of the same name is checked like any other.
 
 Anything else, LGPL and MPL included, is unreviewed and fails: a new package with unclear
 license metadata surfaces to a reviewer rather than slipping in. Exits non-zero on any violation.
 
+The SBOMs checked: the committed docs/sbom.cyclonedx.json (the root uv.lock), and, written in
+the session for this check alone, one per other tracked lock file (scripts/lock_files.py lists
+them from git; the owner, 2026-12-19: "the license check covers infra/uv.lock and every lock
+file"). One policy and
+one set of exceptions for all. ``--lock`` names the SBOM's lock: then only that lock's own
+projects are skipped, and the SBOM must hold exactly the packages the lock pins, so a lock syft
+read as empty or partly fails (bugs/2026-12-19-an-unread-lock-passed-the-license-check.md).
+
+Overrides are kept by ecosystem (a component's purl type): ``PACKAGE_LICENSE_OVERRIDES`` for PyPI
+by package name, ``SWIFT_PACKAGE_LICENSE_OVERRIDES`` for SwiftPM by location, pinned to the
+version and revision whose license was read: another version or revision fails until re-read.
+
 Usage:
-    python -m scripts.check_licenses [--sbom docs/sbom.cyclonedx.json]
+    python -m scripts.check_licenses [--sbom docs/sbom.cyclonedx.json] [--lock uv.lock]
 """
 
 from __future__ import annotations
@@ -33,10 +47,21 @@ import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
+from packaging.utils import canonicalize_name
+from pydantic import BaseModel, ConfigDict
+
+from scripts.lock_files import (
+    LockFileFormatError,
+    LockKind,
+    lock_kind,
+    locked_packages,
+    own_projects,
+    swift_pins,
+)
 from scripts.workspace_packages import ENGINE_PACKAGE, workspace_members
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SBOM_PATH = PROJECT_ROOT / 'docs' / 'sbom.cyclonedx.json'
@@ -132,7 +157,7 @@ EXCEPTIONS: dict[str, str] = {
         'imported or bundled (the owner: "Yeah dev group"; Terry Simons, 2026-11-16)'
     ),
 }
-"""Per-package exceptions to the allowlist and denylist, each reviewed."""
+"""Per-package exceptions to the allowlist and denylist, each reviewed: PyPI packages only."""
 
 PACKAGE_LICENSE_OVERRIDES: dict[str, tuple[str, str]] = {
     'arrow': ('Apache-2.0', 'classifier: License :: OSI Approved :: Apache Software License'),
@@ -176,7 +201,144 @@ PACKAGE_LICENSE_OVERRIDES: dict[str, tuple[str, str]] = {
     'tomli': ('MIT', 'METADATA License-Expression: MIT'),
     'ty': ('MIT', 'classifier: License :: OSI Approved :: MIT License'),
 }
-"""License strings the SBOM should have carried, by package (each from installed metadata)."""
+"""PyPI packages' license strings the SBOM should have carried, by name (from installed metadata).
+
+They apply only to ``pkg:pypi`` components: a package of another ecosystem by the same name is
+another package.
+"""
+
+
+class PinnedLicenseOverride(BaseModel):
+    """A license read from one version and revision of a package that installs no metadata."""
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    version: str
+    revision: str
+    license: str
+    source: str
+
+
+SWIFT_PACKAGE_LICENSE_OVERRIDES: dict[str, PinnedLicenseOverride] = {
+    # src/quicklook/Package.resolved. A Package.resolved records no license, so every Swift
+    # package needs an entry here, re-read whenever its pin moves
+    'github.com/dduan/tomldecoder': PinnedLicenseOverride(
+        version='0.4.5',
+        revision='a2bbd2796fe3064e107de18cb56031052c4fa899',
+        license='MIT',
+        source='LICENSE.md at the revision: The MIT License (MIT)',
+    ),
+}
+"""SwiftPM packages' licenses, by location (``lock_files.swift_package_key``), each pinned."""
+
+
+class StaleLicenseOverrideError(ValueError):
+    """A pinned override names another version or revision than the one locked: re-read it."""
+
+
+def _purl_type_and_path(component: dict[str, Any]) -> tuple[str, str]:
+    """Return a component's purl type and path (``('swift', 'github.com/dduan/tomldecoder')``).
+
+    Returns:
+        Both empty when it has no ``pkg:`` purl.
+
+    """
+    purl = str(component.get('purl') or '')
+    if not purl.startswith('pkg:'):
+        return '', ''
+    purl_type, _, rest = purl.removeprefix('pkg:').partition('/')
+    return purl_type, rest.partition('?')[0].partition('@')[0].lower()
+
+
+def license_override(
+    component: dict[str, Any],
+    *,
+    pypi_overrides: Mapping[str, tuple[str, str]] | None = None,
+    swift_overrides: Mapping[str, PinnedLicenseOverride] | None = None,
+) -> tuple[str, str] | None:
+    """Return the override for a component, by its ecosystem, or None.
+
+    Args:
+        component: A CycloneDX library component.
+        pypi_overrides: PyPI's, by name as written or canonical (None:
+            ``PACKAGE_LICENSE_OVERRIDES``).
+        swift_overrides: SwiftPM's (None: ``SWIFT_PACKAGE_LICENSE_OVERRIDES``).
+
+    Returns:
+        The license string and where it was read.
+
+    Raises:
+        StaleLicenseOverrideError: When a pinned override was read at another version.
+
+    """
+    pypi = PACKAGE_LICENSE_OVERRIDES if pypi_overrides is None else pypi_overrides
+    swift = SWIFT_PACKAGE_LICENSE_OVERRIDES if swift_overrides is None else swift_overrides
+    purl_type, path = _purl_type_and_path(component)
+    name = str(component.get('name', ''))
+    if purl_type == 'pypi':
+        return pypi.get(name) or pypi.get(canonicalize_name(name))
+    if purl_type == 'swift' and (pinned := swift.get(path)) is not None:
+        version = str(component.get('version', ''))
+        if version != pinned.version:
+            message = (
+                f'{path} {version}: its license override was read at {pinned.version} '
+                f'({pinned.revision}): re-read the license and update '
+                'SWIFT_PACKAGE_LICENSE_OVERRIDES'
+            )
+            raise StaleLicenseOverrideError(message)
+        return pinned.license, pinned.source
+    return None
+
+
+def stale_swift_overrides(
+    *, lock: Path, swift_overrides: Mapping[str, PinnedLicenseOverride] | None = None
+) -> list[str]:
+    """Return the pinned overrides a ``Package.resolved`` has moved past (version or revision).
+
+    Args:
+        lock: The Package.resolved.
+        swift_overrides: SwiftPM's (None: ``SWIFT_PACKAGE_LICENSE_OVERRIDES``).
+
+    Returns:
+        One line per stale override, naming what is locked and what was read.
+
+    """
+    swift = SWIFT_PACKAGE_LICENSE_OVERRIDES if swift_overrides is None else swift_overrides
+    stale: list[str] = []
+    for key, (version, revision) in sorted(swift_pins(lock=lock).items()):
+        pinned = swift.get(key)
+        if pinned is not None and (version, revision) != (pinned.version, pinned.revision):
+            stale.append(
+                f'{key}: locked at {version} ({revision}), its license read at '
+                f'{pinned.version} ({pinned.revision}): re-read it'
+            )
+    return stale
+
+
+def unlisted_packages(
+    *, sbom: dict[str, Any], lock: Path, own_packages: frozenset[str]
+) -> tuple[list[str], list[str]]:
+    """Compare an SBOM's libraries with the packages its lock pins (the conservation check).
+
+    Every package the lock pins must be in the SBOM, so the license check sees it, and the SBOM
+    holds nothing the lock does not pin. The lock's own projects are left out of both.
+
+    Args:
+        sbom: The CycloneDX document.
+        lock: Its lock file.
+        own_packages: The lock's own projects.
+
+    Returns:
+        The packages missing from the SBOM, and those it holds that the lock does not pin,
+        each sorted.
+
+    """
+    expected = locked_packages(lock=lock)
+    found = {
+        canonicalize_name(str(component.get('name', ''))) for component in library_components(sbom)
+    } - own_packages
+    return sorted(expected - found), sorted(found - expected)
+
 
 # ---------------------------------------------------------------------------
 # License normalization
@@ -287,7 +449,7 @@ def json_object(value: object) -> dict[str, Any] | None:
     """Return a parsed JSON value as an object, or None when it is not one.
 
     Kept apart from scripts/generate_sbom.py's (as exoneris keeps its two scripts): the generator
-    imports only ``PACKAGE_LICENSE_OVERRIDES`` from here, and this script nothing from it.
+    imports only the overrides from here, and this script nothing from it.
 
     Returns:
         The value, typed, or None.
@@ -507,6 +669,20 @@ def project_packages(*, project_root: Path) -> frozenset[str]:
     return frozenset({ENGINE_PACKAGE, *(member.distribution for member in members)})
 
 
+def is_excepted(component: dict[str, Any]) -> bool:
+    """Return whether the owner cleared a component in ``EXCEPTIONS``.
+
+    An exception names a PyPI package, so it applies to ``pkg:pypi`` components only (the owner,
+    2026-12-21); a component without a purl has no ecosystem and takes none.
+
+    Returns:
+        True for a PyPI package listed by name.
+
+    """
+    purl_type, _path = _purl_type_and_path(component)
+    return purl_type == 'pypi' and str(component.get('name', '')) in EXCEPTIONS
+
+
 def check_sbom(sbom: dict[str, Any], *, own_packages: frozenset[str]) -> list[Violation]:
     """Return every library component that violates the license policy.
 
@@ -523,10 +699,10 @@ def check_sbom(sbom: dict[str, Any], *, own_packages: frozenset[str]) -> list[Vi
         name = str(component.get('name', ''))
         if name in own_packages:
             continue
-        override = PACKAGE_LICENSE_OVERRIDES.get(name)
+        override = license_override(component)
         license_string = override[0] if override is not None else raw_license(component)
         normalized = normalize_license(license_string)
-        if normalized in ALLOWLIST or name in EXCEPTIONS:
+        if normalized in ALLOWLIST or is_excepted(component):
             continue
         violations.append(
             Violation(
@@ -589,6 +765,75 @@ def violation_report(violations: list[Violation]) -> str:
     return '\n'.join(lines)
 
 
+class UnreadableSbomError(RuntimeError):
+    """There is no SBOM at the path, or it is not a JSON object."""
+
+
+def read_sbom(sbom_path: Path) -> dict[str, Any]:
+    """Read an SBOM.
+
+    Returns:
+        The document.
+
+    Raises:
+        UnreadableSbomError: When there is none, or it is not JSON, or not a JSON object.
+
+    """
+    if not sbom_path.is_file():
+        message = (
+            f'No SBOM at {sbom_path}: run nox -s security-scan (scripts/generate_sbom.py) first'
+        )
+        raise UnreadableSbomError(message)
+    try:
+        sbom = json_object(json.loads(sbom_path.read_text(encoding='utf-8')))
+    except json.JSONDecodeError as error:
+        message = f'The SBOM at {sbom_path} is not JSON: {error}'
+        raise UnreadableSbomError(message) from error
+    if sbom is None:
+        message = f'The SBOM at {sbom_path} is not a JSON object'
+        raise UnreadableSbomError(message)
+    return sbom
+
+
+def lock_problems(*, sbom: dict[str, Any], lock: Path) -> list[str]:
+    """Return what keeps an SBOM from standing for its lock, if anything.
+
+    Args:
+        sbom: The CycloneDX document.
+        lock: Its lock file.
+
+    Returns:
+        One line per problem: no lock, an unreadable lock, packages missing from the SBOM or
+        extra in it, or a Swift override read at another version or revision.
+
+    """
+    if not lock.is_file():
+        return [f'No lock file at {lock}']
+    try:
+        own_packages = own_projects(lock=lock)
+        missing, extra = unlisted_packages(sbom=sbom, lock=lock, own_packages=own_packages)
+        stale = (
+            stale_swift_overrides(lock=lock)
+            if lock_kind(lock) is LockKind.SWIFT_PACKAGE_MANAGER
+            else []
+        )
+    except LockFileFormatError as error:
+        return [str(error)]
+    problems: list[str] = []
+    if missing:
+        problems.append(
+            f'The SBOM lacks {len(missing)} package(s) {lock.as_posix()} pins, so their licenses '
+            f'went unchecked (did syft read the lock?): {", ".join(missing)}'
+        )
+    if extra:
+        problems.append(
+            f'The SBOM holds {len(extra)} package(s) {lock.as_posix()} does not pin: '
+            f'{", ".join(extra)}'
+        )
+    problems.extend(stale)
+    return problems
+
+
 def main(arguments: Sequence[str] | None = None) -> int:
     """Check the SBOM against the policy and report.
 
@@ -603,28 +848,42 @@ def main(arguments: Sequence[str] | None = None) -> int:
     parser.add_argument(
         '--sbom', type=Path, default=SBOM_PATH, help=f'the SBOM to check (default {SBOM_PATH})'
     )
+    parser.add_argument(
+        '--lock',
+        type=Path,
+        default=None,
+        help="the SBOM's lock file: only its own projects (a uv lock's editable and virtual "
+        'packages) are skipped, and the SBOM must hold every package it pins (default: the '
+        "workspace's own projects are skipped, and nothing is compared)",
+    )
     options = parser.parse_args(arguments)
     sbom_path: Path = options.sbom
-    if not sbom_path.is_file():
-        sys.stderr.write(
-            f'No SBOM at {sbom_path}: run nox -s security-scan (scripts/generate_sbom.py) first\n'
-        )
-        return 1
     try:
-        sbom = json_object(json.loads(sbom_path.read_text(encoding='utf-8')))
-    except json.JSONDecodeError as error:
-        sys.stderr.write(f'The SBOM at {sbom_path} is not JSON: {error}\n')
+        sbom = read_sbom(sbom_path)
+    except UnreadableSbomError as error:
+        sys.stderr.write(f'{error}\n')
         return 1
-    if sbom is None:
-        sys.stderr.write(f'The SBOM at {sbom_path} is not a JSON object\n')
+    lock: Path | None = options.lock
+    if lock is None:
+        own_packages = project_packages(project_root=PROJECT_ROOT)
+    else:
+        problems = lock_problems(sbom=sbom, lock=lock)
+        if problems:
+            sys.stderr.write(''.join(f'{problem}\n' for problem in problems))
+            return 1
+        own_packages = own_projects(lock=lock)
+    try:
+        violations = check_sbom(sbom, own_packages=own_packages)
+    except StaleLicenseOverrideError as error:
+        sys.stderr.write(f'{error}\n')
         return 1
-    violations = check_sbom(sbom, own_packages=project_packages(project_root=PROJECT_ROOT))
     if violations:
         sys.stderr.write(violation_report(violations))
         sys.stderr.write(f'{len(violations)} package(s) fail the license policy\n')
         return 1
     library_count = len(library_components(sbom))
-    sys.stdout.write(f'License policy OK: {sbom_path.name}, {library_count} libraries\n')
+    checked = sbom_path.name if lock is None else f'{sbom_path.name} of {lock.as_posix()}'
+    sys.stdout.write(f'License policy OK: {checked}, {library_count} libraries\n')
     return 0
 
 

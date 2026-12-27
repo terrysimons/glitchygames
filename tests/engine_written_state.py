@@ -22,6 +22,9 @@ import os
 import pygame
 from pydantic import BaseModel, ConfigDict
 
+from glitchygames.engine_context import default_context
+from glitchygames.ui.input_settings import INPUT_SETTINGS_SLOT
+
 # SDL reads it as a hint: a click that focuses the window is also a button press
 CLICKTHROUGH_VARIABLE = 'SDL_MOUSE_FOCUS_CLICKTHROUGH'
 CLICKTHROUGH_FOR_RUN = os.environ.get(CLICKTHROUGH_VARIABLE)
@@ -97,6 +100,29 @@ def engine_written_state_for_run() -> EngineWrittenState:
             None if pygame.mixer.get_init() is None else pygame.mixer.get_num_channels()
         ),
     )
+
+
+def reset_input_settings() -> None:
+    """Put the input focus ledger and SDL's key repeat and text input back to their start.
+
+    Repeat off and text input on (SDL2's start). Run by tests/leaked_state_guard.py after its
+    checks, not with the reset above: that one runs before them and would hide a test that ends
+    with a widget still holding the focus, which the guard fails by name.
+    """
+    default_context().reset_value(slot=INPUT_SETTINGS_SLOT)
+    if pygame.display.get_init():
+        pygame.key.set_repeat()
+        pygame.key.start_text_input()
+
+
+def show_mouse_cursor() -> None:
+    """Show SDL's one mouse cursor again, as every test starts with it shown.
+
+    Run by tests/leaked_state_guard.py after its checks (a test that ends with it hidden is
+    failed by name there), with the input settings' reset.
+    """
+    if pygame.display.get_init():
+        pygame.mouse.set_visible(True)
 
 
 def reset_engine_written_state(*, run_state: EngineWrittenState) -> None:

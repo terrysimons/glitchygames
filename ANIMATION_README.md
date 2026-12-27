@@ -215,7 +215,8 @@ This compact representation allows developers to quickly visualize and understan
 The system provides a unified approach to handling both static and animated sprites:
 
 - **Single-frame sprites** are converted at load time into a single-frame animation named after `[sprite] name`
-- When saved, a sprite with one animation of one frame is written back in the terse static format
+- When saved, a still picture is written back in the terse static format: one animation of one frame whose name nobody chose (the sprite's own name, or the one a load or a new canvas gave it), shown for 0.5 seconds, with no loop flag
+- A one-frame sprite that holds more (a renamed animation, another duration, a loop flag, a frame hitbox that differs from the sprite's) is written with its `[[animation]]` table, because the static format has no place for it. Loading the saved file gives the same sprite back either way
 - This unified approach means the same animation system handles both static and animated sprites seamlessly
 
 #### AI-Assisted Generation
@@ -1128,7 +1129,7 @@ green = 255
 blue = 255
 ```
 
-Note that an animated file with one animation of one frame is saved back in the static format.
+A one-frame file with an `[[animation]]` table is saved back with it; a still picture is saved back in the static format.
 
 ### Code Changes
 

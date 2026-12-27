@@ -45,7 +45,13 @@ from glitchygames.ai_console import REASONING_EFFORT, SYSTEM_PROMPT
 from glitchygames.ai_link import ServiceLocations, service_locations
 from glitchygames.checks import required
 from glitchygames.exit_codes import ExitCode
-from glitchygames.process import OutputCapture, run_command, start_command, stop_command
+from glitchygames.process import (
+    OutputCapture,
+    StartOptions,
+    run_command,
+    start_command,
+    stop_command,
+)
 
 DATA_DIRECTORY = Path(__file__).with_name('ai_comparison')
 # The service holds 23231-23238
@@ -428,6 +434,8 @@ def running_server(
             ],
             environment=os.environ,
             output=log,
+            # It holds a model in memory until stopped, which a killed run cannot do
+            options=StartOptions(ends_with_this_process=True),
         )
         try:
             while clock.raw_counter_seconds() - started < SERVER_LOAD_TIMEOUT_SECONDS:

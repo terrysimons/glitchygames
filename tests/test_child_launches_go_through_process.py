@@ -5,8 +5,23 @@ reaped, however the wait ends (bugs/2026-11-20-process-stop-tests-failed-under-l
 ``subprocess.run`` answers Ctrl-C with SIGKILL and no wait, and ``glitchygames record-trace``
 exited with its game a zombie). A direct ``subprocess.run`` or ``Popen`` elsewhere would bring
 that back, so this fails on any call that starts a process (``subprocess``'s, ``os``'s spawns,
-forks and execs, ``asyncio``'s subprocesses) in a tracked Python file outside the tests, unless
+forks and execs, ``asyncio``'s subprocesses, ``multiprocessing``'s workers and the pool of
+``concurrent.futures``) in a tracked Python file outside the tests, unless
 it is in ALLOWED_LAUNCHES with its reason.
+
+``process.py`` starts no ``multiprocessing`` worker, so one is always an allowance. Its target must
+call ``process.end_with_the_parent`` first, or a killed parent leaves it running
+(bugs/2026-12-15-a-killed-bitmappy-leaves-its-ai-worker-running.md). That is checked for every start
+(``workers_that_may_outlive_their_parent``), each a ``multiprocessing.Process(target=NAME, ...)``
+whose ``NAME`` is a function of its own module or of one beside it: any other kind is refused, as
+nothing here could tell what it runs.
+
+``start_command``'s child is the long-lived kind, and outlives a killed starter unless it is started
+with ``options=StartOptions(ends_with_this_process=True)``. So each start without it is refused too,
+unless OUTLIVING_STARTS lists it with what else ends the child
+(bugs/2026-12-16-hand-run-tools-leave-their-children-running.md). ``start_command`` under another
+name is seen, and any use of it but a call (``partial``, a variable) is refused, as the options that
+reach it cannot be read. So is a ``WatchedChild`` made directly, which has no watcher.
 
 The tests (``tests/``, each member's ``tests/``) start processes as they need to; the AI service
 (``services/ai-service/``) is its own project that shares no code with the engine.
@@ -27,7 +42,15 @@ pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 GIT_TIMEOUT_SECONDS = 60
 # The modules whose process-starting calls are looked for
-WATCHED_MODULES = frozenset({'subprocess', 'os', 'asyncio'})
+WATCHED_MODULES = frozenset({
+    'subprocess',
+    'os',
+    'asyncio',
+    'multiprocessing',
+    # For ``import concurrent.futures``, which binds the first name
+    'concurrent',
+    'concurrent.futures',
+})
 # The calls that start a process
 LAUNCHING_CALLS = frozenset({
     'subprocess.run',
@@ -61,7 +84,17 @@ LAUNCHING_CALLS = frozenset({
     'os.execvpe',
     'asyncio.create_subprocess_exec',
     'asyncio.create_subprocess_shell',
+    'multiprocessing.Process',
+    'multiprocessing.Pool',
+    'multiprocessing.Manager',
+    # Its result has each of the three
+    'multiprocessing.get_context',
+    'concurrent.futures.ProcessPoolExecutor',
 })
+# Those that start a Python worker of this program, by their first names
+WORKER_MODULES = ('multiprocessing.', 'concurrent.futures.')
+# What such a worker's target calls before anything else (glitchygames.process)
+ENDS_WITH_ITS_PARENT = 'end_with_the_parent'
 # Where tracked Python files may start processes their own way: the tests, and the AI service
 UNSCANNED_GLOBS = ('tests/**', 'src/*/*/tests/**', 'services/**')
 # Each launch allowed outside process.py, by file: the calls, and why it is not process.py's
@@ -69,6 +102,10 @@ ALLOWED_LAUNCHES: dict[str, tuple[frozenset[str], str]] = {
     'src/glitchygames/process.py': (
         frozenset({'subprocess.run', 'subprocess.Popen'}),
         'the launchers themselves, start_command, and its one ps listing',
+    ),
+    'src/apps/bitmappy/src/bitmappy/ai_manager.py': (
+        frozenset({'multiprocessing.Process'}),
+        'the AI worker, which ends with the editor (ai_worker.run_ai_worker_process)',
     ),
     'ansible/roles/ai_service/files/smoke_test.py': (
         frozenset({'subprocess.run', 'subprocess.Popen'}),
@@ -98,6 +135,44 @@ ALLOWED_LAUNCHES: dict[str, tuple[frozenset[str], str]] = {
         'ssh fed through its standard input',
     ),
 }
+# The launcher whose child outlives a killed starter, the option with which it does not, and the
+# class only the launcher makes
+LONG_LIVED_LAUNCHER = 'glitchygames.process.start_command'
+ENDS_WITH_ITS_STARTER = 'ends_with_this_process'
+WATCHED_CHILD = 'glitchygames.process.WatchedChild'
+LAUNCHER_MODULES = frozenset({'glitchygames', 'glitchygames.process'})
+# How many starts each file makes without the option, and why they may
+OUTLIVING_STARTS: dict[str, tuple[int, str]] = {
+    'src/glitchygames/replay/tools/compare.py': (
+        1,
+        (
+            "the onion skin's replay of OLD: its next frame write fails and it stops; and the "
+            'option needs sys.executable to be Python, which it is not in a frozen app'
+        ),
+    ),
+    'scripts/ai_behaviour/paired.py': (
+        1,
+        'a paired worker: its input ends, and then it does, after at most the question in hand',
+    ),
+    'scripts/reproduce_killpg_fork_race.py': (
+        1,
+        (
+            'reproduces the stop of a child leading its own group, which the option changes; its '
+            'members sleep 30 s'
+        ),
+    ),
+    'scripts/reproduce_orphaned_test_processes.py': (
+        1,
+        'reproduces what a stopped pytest run leaves; the run is one test and ends by itself',
+    ),
+    'scripts/reproduce_process_stop_under_load.py': (
+        1,
+        (
+            'counts what a stopped pytest run leaves running: the option kills its group with no '
+            'grace, which would change the count'
+        ),
+    ),
+}
 # A file that starts a process each way the scan must see
 LAUNCHING_SOURCE = (
     'import os\n'
@@ -106,6 +181,11 @@ LAUNCHING_SOURCE = (
     'sp.Popen(["game"])\n'
     'run_it(["game"])\n'
     'os.system("game")\n'
+    'import multiprocessing\n'
+    'from concurrent.futures import ProcessPoolExecutor\n'
+    'multiprocessing.Process(target=print)\n'
+    'multiprocessing.get_context("spawn").Process(target=print)\n'
+    'ProcessPoolExecutor()\n'
 )
 
 
@@ -116,10 +196,19 @@ def launches(*, source: str) -> list[tuple[int, str]]:
         Each call's line and qualified name, in the source's order.
 
     """
-    tree = ast.parse(source)
+    return sorted((call.lineno, name) for call, name in launching_calls(tree=ast.parse(source)))
+
+
+def launching_calls(*, tree: ast.Module) -> list[tuple[ast.Call, str]]:
+    """Find every call in a parsed module that starts a process.
+
+    Returns:
+        Each call and its qualified name.
+
+    """
     bindings = import_bindings(tree=tree, watched_modules=WATCHED_MODULES)
-    found = [
-        (node.lineno, name)
+    return [
+        (node, name)
         for node in ast.walk(tree)
         if isinstance(node, ast.Call)
         and (
@@ -129,7 +218,130 @@ def launches(*, source: str) -> list[tuple[int, str]]:
         )
         in LAUNCHING_CALLS
     ]
-    return sorted(found)
+
+
+def has_the_option(*, call: ast.Call) -> bool:
+    """Tell whether a ``start_command`` call says, there in the call, that its child ends with it.
+
+    Returns:
+        True for ``options=StartOptions(..., ends_with_this_process=True)``.
+
+    """
+    return any(
+        keyword.arg == 'options'
+        and isinstance(keyword.value, ast.Call)
+        and any(
+            option.arg == ENDS_WITH_ITS_STARTER and ast.unparse(option.value) == 'True'
+            for option in keyword.value.keywords
+        )
+        for keyword in call.keywords
+    )
+
+
+def annotation_expressions(*, tree: ast.Module) -> list[ast.expr]:
+    """Find every annotation in a module: of arguments, returns and annotated assignments.
+
+    Returns:
+        The annotations' expressions.
+
+    """
+    found: list[ast.expr | None] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.arg):
+            found.append(node.annotation)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            found.append(node.returns)
+        elif isinstance(node, ast.AnnAssign):
+            found.append(node.annotation)
+    return [annotation for annotation in found if annotation is not None]
+
+
+def starts_that_may_outlive_their_starter(*, source: str) -> list[int]:
+    """Find each use of ``start_command`` whose child may outlive a killed starter.
+
+    Returns:
+        The line of each use that is not a call with the option (``has_the_option``), and of each
+        ``WatchedChild`` made directly.
+
+    """
+    tree = ast.parse(source)
+    bindings = import_bindings(tree=tree, watched_modules=LAUNCHER_MODULES)
+
+    def is_a(node: ast.expr, name: str) -> bool:
+        return name == qualified_name(
+            node=node, bindings=bindings, watched_modules=LAUNCHER_MODULES
+        )
+
+    calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)]
+    # Naming it in a type starts nothing
+    in_annotations = {
+        id(node)
+        for annotation in annotation_expressions(tree=tree)
+        for node in ast.walk(annotation)
+    }
+    with_the_option = {id(call.func) for call in calls if has_the_option(call=call)}
+    launchers = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, (ast.Name, ast.Attribute))
+        and is_a(node, LONG_LIVED_LAUNCHER)
+        and id(node) not in with_the_option
+        and id(node) not in in_annotations
+    ]
+    made_directly = [call for call in calls if is_a(call.func, WATCHED_CHILD)]
+    return sorted(node.lineno for node in (*launchers, *made_directly))
+
+
+def function_named(*, name: str, module: Path) -> ast.FunctionDef | None:
+    """Find a function a module defines, or imports from a module beside it.
+
+    Returns:
+        The function, or None when it is neither.
+
+    """
+    tree = ast.parse(module.read_text(encoding='utf-8'))
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name == name:
+            return node
+        if isinstance(node, ast.ImportFrom) and node.level == 1 and node.module is not None:
+            for alias in node.names:
+                beside = module.with_name(f'{node.module}.py')
+                if (alias.asname or alias.name) == name and beside.is_file():
+                    return function_named(name=alias.name, module=beside)
+    return None
+
+
+def ends_with_its_parent(*, function: ast.FunctionDef) -> bool:
+    """Tell whether a function's first statement, after its docstring, is the helper's call.
+
+    Returns:
+        True when it is ``end_with_the_parent()``.
+
+    """
+    statements = function.body[1:] if ast.get_docstring(function) is not None else function.body
+    return bool(statements) and ast.unparse(statements[0]) == f'{ENDS_WITH_ITS_PARENT}()'
+
+
+def workers_that_may_outlive_their_parent(*, module: Path) -> list[str]:
+    """Find the workers a module starts whose target does not first call the helper.
+
+    Returns:
+        Each one as "line: the call's name", one whose target cannot be read included.
+
+    """
+    found = []
+    for call, name in launching_calls(tree=ast.parse(module.read_text(encoding='utf-8'))):
+        if not name.startswith(WORKER_MODULES):
+            continue
+        targets = [keyword.value for keyword in call.keywords if keyword.arg == 'target']
+        function = (
+            function_named(name=targets[0].id, module=module)
+            if name == 'multiprocessing.Process' and targets and isinstance(targets[0], ast.Name)
+            else None
+        )
+        if function is None or not ends_with_its_parent(function=function):
+            found.append(f'{call.lineno}: {name}')
+    return found
 
 
 def scanned_files(*, project_root: Path) -> list[str]:
@@ -182,6 +394,132 @@ def test_every_child_process_outside_the_tests_is_started_through_process():
     assert found == {}, f'start these through glitchygames.process (file: line: call): {found}'
 
 
+def test_every_worker_ends_with_its_parent():
+    """Make ``end_with_the_parent()`` the first statement of the worker's target."""
+    found = {
+        name: workers
+        for name in scanned_files(project_root=PROJECT_ROOT)
+        if (workers := workers_that_may_outlive_their_parent(module=PROJECT_ROOT / name))
+    }
+
+    assert found == {}, f'these workers may outlive a killed parent (file: line: call): {found}'
+
+
+def test_every_long_lived_child_ends_with_its_starter():
+    """Give ``start_command`` ``options=StartOptions(ends_with_this_process=True)``.
+
+    A listed file's start that has gone, or has the option now, is taken off the list.
+    """
+    found = {
+        name: len(starts)
+        for name in scanned_files(project_root=PROJECT_ROOT)
+        if (
+            starts := starts_that_may_outlive_their_starter(
+                source=(PROJECT_ROOT / name).read_text(encoding='utf-8')
+            )
+        )
+    }
+
+    assert found == {name: count for name, (count, _reason) in OUTLIVING_STARTS.items()}
+
+
+@pytest.mark.parametrize(
+    ('options', 'found'),
+    [
+        pytest.param('', [2], id='no-options'),
+        pytest.param(', options=StartOptions(input_piped=True)', [2], id='another-option'),
+        pytest.param(', options=StartOptions(ends_with_this_process=False)', [2], id='off'),
+        pytest.param(', options=made_elsewhere', [2], id='not-readable-here'),
+        pytest.param(', options=StartOptions(ends_with_this_process=True)', [], id='on'),
+    ],
+)
+@pytest.mark.parametrize(
+    ('imported', 'launcher'),
+    [
+        ('from glitchygames.process import start_command', 'start_command'),
+        ('from glitchygames.process import start_command as begin', 'begin'),
+        ('from glitchygames import process', 'process.start_command'),
+        ('import glitchygames.process', 'glitchygames.process.start_command'),
+        ('import glitchygames.process as launchers', 'launchers.start_command'),
+    ],
+)
+def test_a_start_that_may_outlive_its_starter_is_found(imported, launcher, options, found):
+    """Under any name, and only the option, readable in the call itself, is enough."""
+    source = f'{imported}\n{launcher}(command=[]{options})'
+
+    assert starts_that_may_outlive_their_starter(source=source) == found
+
+
+@pytest.mark.parametrize(
+    'annotation',
+    [
+        'def launch(starter: type[start_command]) -> None: ...',
+        'def launcher() -> start_command: ...',
+        'chosen: start_command | None = None',
+        'def launch(*starters: start_command, **named: start_command) -> None: ...',
+    ],
+)
+def test_an_annotation_is_no_start(annotation):
+    """Naming it in a type starts nothing."""
+    source = f'from glitchygames.process import start_command\n{annotation}'
+
+    assert starts_that_may_outlive_their_starter(source=source) == []
+
+
+@pytest.mark.parametrize(
+    'use',
+    [
+        'partial(start_command, options=StartOptions(ends_with_this_process=True))',
+        'begin = start_command',
+        'WatchedChild(["game"])',
+    ],
+)
+def test_a_start_whose_options_cannot_be_read_is_found(use):
+    """A start handed on, or a child made without its launcher."""
+    source = f'from glitchygames.process import WatchedChild, start_command\n{use}'
+
+    assert starts_that_may_outlive_their_starter(source=source) == [2]
+
+
+@pytest.mark.parametrize(
+    ('start', 'may_outlive'),
+    [
+        pytest.param('Process(target=ends_first)', False, id='calls-it-first'),
+        pytest.param('Process(target=beside)', False, id='from-the-module-beside-it'),
+        pytest.param('Process(target=ends_later)', True, id='calls-it-later'),
+        pytest.param('Process(target=never_ends)', True, id='never-calls-it'),
+        pytest.param('Process(target=print)', True, id='a-function-not-read'),
+        pytest.param('Process(None, ends_first)', True, id='a-target-with-no-name'),
+        pytest.param('Pool(1)', True, id='a-pool'),
+        pytest.param('get_context("spawn").Process(target=ends_first)', True, id='a-context'),
+    ],
+)
+def test_a_worker_that_may_outlive_its_parent_is_found(tmp_path, start, may_outlive):
+    """Any start but a ``Process`` whose named target calls the helper first."""
+    (tmp_path / 'worker.py').write_text(
+        'def in_the_worker():\n    end_with_the_parent()\n', encoding='utf-8'
+    )
+    module = tmp_path / 'manager.py'
+    module.write_text(
+        'import multiprocessing\n'
+        'from .worker import in_the_worker as beside\n'
+        'def ends_first():\n    """Work."""\n    end_with_the_parent()\n    print()\n'
+        'def ends_later():\n    print()\n    end_with_the_parent()\n'
+        'def never_ends():\n    """Work."""\n'
+        f'multiprocessing.{start}\n',
+        encoding='utf-8',
+    )
+
+    assert bool(workers_that_may_outlive_their_parent(module=module)) is may_outlive
+
+
+def test_a_pool_is_found_through_the_packages_own_name():
+    """``import concurrent.futures`` binds only ``concurrent``."""
+    source = 'import concurrent.futures\nconcurrent.futures.ProcessPoolExecutor()\n'
+
+    assert launches(source=source) == [(2, 'concurrent.futures.ProcessPoolExecutor')]
+
+
 def test_every_allowed_launch_is_still_there():
     """An allowance whose launch has gone (moved to run_command) is removed, not left open."""
     files = scanned_files(project_root=PROJECT_ROOT)
@@ -200,6 +538,9 @@ def test_a_launch_is_found_however_it_is_imported():
         (4, 'subprocess.Popen'),
         (5, 'subprocess.run'),
         (6, 'os.system'),
+        (9, 'multiprocessing.Process'),
+        (10, 'multiprocessing.get_context'),
+        (11, 'concurrent.futures.ProcessPoolExecutor'),
     ]
 
 
@@ -220,8 +561,16 @@ def test_a_launch_outside_the_allowances_is_refused_and_one_inside_is_not(tmp_pa
             '4: subprocess.Popen',
             '5: subprocess.run',
             '6: os.system',
+            '9: multiprocessing.Process',
+            '10: multiprocessing.get_context',
+            '11: concurrent.futures.ProcessPoolExecutor',
         ],
-        'src/glitchygames/process.py': ['6: os.system'],
+        'src/glitchygames/process.py': [
+            '6: os.system',
+            '9: multiprocessing.Process',
+            '10: multiprocessing.get_context',
+            '11: concurrent.futures.ProcessPoolExecutor',
+        ],
     }
 
 

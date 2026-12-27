@@ -28,7 +28,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Self
 
-from glitchygames.engine_context import ContextSlot, current_context
+from glitchygames.engine_context import ContextSlot, SlotRestore, current_context
 
 if TYPE_CHECKING:
     from glitchygames.scenes import Scene
@@ -63,9 +63,33 @@ class GameFrameClock:
             self.game_frames_begun += 1
 
 
+def capture_game_frame_clock(frame_clock: GameFrameClock) -> SlotRestore:
+    """Capture the context's game-frame clock (rule 7 of glitchygames/engine_context.py).
+
+    Args:
+        frame_clock: The context's value.
+
+    Returns:
+        Puts it back in place.
+
+    """
+    game_frames_begun = frame_clock.game_frames_begun
+    shown_game_frame = frame_clock.shown_game_frame
+    is_game_frame = frame_clock.is_game_frame
+
+    def restore() -> None:
+        frame_clock.game_frames_begun = game_frames_begun
+        frame_clock.shown_game_frame = shown_game_frame
+        frame_clock.is_game_frame = is_game_frame
+
+    return restore
+
+
 # Each engine context's clock (glitchygames.engine_context)
 GAME_FRAME_CLOCK_SLOT: ContextSlot[GameFrameClock] = ContextSlot(
-    name='glitchygames.game_frames.clock', factory=GameFrameClock
+    name='glitchygames.game_frames.clock',
+    factory=GameFrameClock,
+    capture=capture_game_frame_clock,
 )
 
 

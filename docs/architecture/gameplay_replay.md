@@ -228,7 +228,9 @@ the same time are listed by name, so `list_slots()` gives the same order everywh
   replay that does not run it diverges. While a demo or instant replay plays, its input posts
   of SDL types (keys, buttons, device and window events) are the player's input: a press ends
   a demo that exits on input, a release is held for the live game, exactly as a replay of the session without the
-  supervisor serves them.
+  supervisor serves them. Tests post their input this way too:
+  `tests/test_tests_post_input_through_the_engine.py` fails a test's `pygame.event.post` outside
+  the files it lists.
 - A supervisor may post any event this way, game events (`GAMEEVENT`, `MENUEVENT`, any
   `pygame.event.custom_type()`) included. The rule: input of an SDL type posted during a demo
   or instant replay counts as the player's; everything else reaches the game (after the
@@ -277,7 +279,9 @@ rebuild a scene from its start: the scene's first logic frame (the first frame w
 runs on it) carries its `scene_start` (its class's module and qualified name, so two loaded
 scenes of the same name are told apart, `replay_arguments()`, every random stream's
 state and the frame clock as its `__init__` began and again as its first `setup()` began, the
-saves as they were before its `__init__` ran, and the state its first logic frame began in;
+saves as they were before its `__init__` ran, and the state its first logic frame began in, with
+the keys and buttons still down whose press no scene was given, when there are any (a transition
+dropped it, or it is a wheel notch pressed in a scene that takes none);
 `src/glitchygames/scene_start.py`). A playback starts there. Frame 0 holds the first scene's start when the run was started
 with `--record-trace` (or `--rebaseline`). Starts are captured only while they can be used
 (recording, playback, or a scene that opts into instant replay), so live play pays nothing. A
@@ -304,10 +308,38 @@ Draw random numbers only after `super().__init__()`: the capture begins there.
 ## Replay (`--replay-trace PATH`)
 
 At startup the replay reads the recording, applies its recorded options and seeds the random
-streams with its seed. A recorded `font_system: freetype` replays as `auto` unless the header
+streams with its seed. The options that decide how a run is watched, logged or checked, not what
+the game does, stay the replay's own (`REPLAY_LOCAL_OPTIONS`, `src/glitchygames/replay/driver.py`):
+`--no-unhandled-events` is one, so `--replay-trace PATH --no-unhandled-events` ends the replay at
+the first event its scene does not handle, whatever the recorded run had, and without it (the
+default) no recording turns that check on. A recorded `font_system: freetype` replays as `auto` unless the header
 holds `font_system_meaning: three-value` (recordings made before `--font-system` had `auto`
-record `freetype` for what is now `auto`; `recording-file.md` has the field). It refuses, logging the reason and exiting with one of the
-[exit codes](#exit-codes), when:
+record `freetype` for what is now `auto`; `recording-file.md` has the field).
+
+Feature flags are the replay's own (their options are in `REPLAY_LOCAL_OPTIONS`), but for a
+`gameplay` flag, which changes what the game does and so is served back (rule 4 of
+`src/glitchygames/feature_flags.py`; plans/2026-12-19-feature-flags.md, decisions 2 and 3): once
+the recorded options are in place, before any scene is built, each gameplay flag answers the value
+the recording holds, or its declared `value_when_unrecorded` when the recording holds none (one
+made before the flag existed), whatever the replay's command line says. Its state's reason is
+`RECORDED`, and a value typed on the replay's command line that differs gets one WARNING
+(`--no-NAME is overridden: the gameplay flag replays on, as the recording says`). A restarted
+replay is a replay of its own, in its own process, and an Arcade tile playing a recording is one
+in its own engine context: each is served the same way, and a live game in the same process keeps
+its own value. A playback scope inside a live run (an in-game demo; In-game playback, below) is
+served its recording's gameplay flag values the same way for the scope's length, and the live
+run's own answers are back as the scope ends, also when it ends by an error (the owner's decision,
+2026-12-19). A demo that holds a removed flag's other value, or a value that is not true or false,
+starts nothing, with one WARNING (`No demo: the recording cannot be replayed: ...`), as any demo
+that cannot be replayed: a title screen's demo never ends the game. An instant replay keeps the
+run's own values, as its journal is the same run. A recording holding options this build does not have, such as a gameplay flag a
+newer build declares, replays with one WARNING naming them (`The recording holds options this
+game does not have (...)`), as nothing replays them. An option the game's parser has that stores
+no value (`--help`, a game's `--version`) is not named: Paddle Slap's and Brave Adventurer's
+goldens and Paddle Slap's demo hold `version`, recorded when `--version` still stored one. No
+gameplay flag is declared yet.
+
+It refuses, logging the reason and exiting with one of the [exit codes](#exit-codes), when:
 
 - the recording is of another game (the header's `game` and each scene start's `scene` name
   their classes by logical names, `src/glitchygames/logical_names.py`: the layer, the module path
@@ -316,6 +348,10 @@ record `freetype` for what is now `auto`; `recording-file.md` has the field). It
   recording made before logical names is compared by its exact `game_module` and
   `scene_module`, and a `--rebaseline` of it writes the logical names), cannot be read (not gzip,
   no permission, a directory) or has an unsupported format version: `UNUSABLE_INPUT` (65);
+- the recording holds a removed gameplay flag at the value whose path was deleted
+  (`RETIRED_GAMEPLAY_FLAGS` in `src/glitchygames/feature_flags.py` keeps each removed one's kept
+  value), or a gameplay flag's value that is not true or false: `UNUSABLE_INPUT` (65), naming the
+  flag, rather than a replay that diverges for no visible reason;
 - the recording's game or scene has the same class name as the one loaded but another logical
   module (any class that moved to another logical module, for instance Bitmappy's scene, which
   left `glitchygames.bitmappy.editor` for `apps.bitmappy.editor:BitmapEditorScene`): a plain replay
@@ -1032,7 +1068,7 @@ own git repository.
 | `report` | no | `--report PATH [--threshold PERCENT] [--minimum-ms MS] [--spans N]` | `glitchygames report PATH` with the same options |
 | `performance-pages` | no | `--performance-pages DIRECTORY [--published]` | `glitchygames performance-pages DIRECTORY [--published]` |
 | `sound-render` | no | `--sound-render SOURCE --sound-output PATH [--sample-format int16\|float32]` (SOURCE: `sounds/pickups.toml#coin` or a WAV file; offline, no audio device; `int16` by default; prints `wrote PATH: N frames at R Hz, peak P, C samples clipped`; exit 66 for a missing source, 65 for one that cannot be compiled, 73 when the output cannot be written) | `glitchygames sound-render SOURCE` with the same options |
-| `sound-migrate` | no | `--sound-migrate FILE [--migrated-output PATH]` (a version 0 recipe file to version 1, default `<stem>.v1.toml` beside it, never over FILE) | `glitchygames sound-migrate FILE [--migrated-output PATH]` |
+| `sound-migrate` | no | `--sound-migrate FILE [--migrated-output PATH]` (a version 0 recipe file to version 1, default `<stem>.v1.toml` beside it, never over FILE or any existing file) | `glitchygames sound-migrate FILE [--migrated-output PATH]` |
 | `sound-cache-list` | no | `--sound-cache-list` (the game's own sound cache folders) | `glitchygames sound-cache-list [--game GAME ...]` (default: the whole cache root) |
 | `sound-cache-size` | no | `--sound-cache-size` | `glitchygames sound-cache-size [--game GAME ...]` (default: the whole cache root) |
 | `sound-cache-verify` | no | `--sound-cache-verify` (exit 65 for a damaged file) | `glitchygames sound-cache-verify [--game GAME ...]` (default: the whole cache root) |
@@ -1065,6 +1101,11 @@ own git repository.
   `LandedHistoryError`, naming `git fetch`): a row of a branch commit, or measured on
   uncommitted changes, is left out of a `--published` build and shown, marked unlanded, in a local
   one.
+- **`--known-rows-directory DIRECTORY`** (`measure`, `unmeasured`): row files held elsewhere (a
+  synced bucket copy) count as measured, so the tool does not measure them again. It is read
+  recursively and never written: the directory must exist (a missing or non-directory path is
+  refused, exit 65, as a mistyped path would re-measure everything), a row file that cannot be
+  read stops the tool naming it, and `--rows-directory` or `--pending` may not lie inside it.
 - **Rebaseline and audit are options of `replay-trace`** (`--rebaseline NEW`, `--audit`), since
   they take the same recording and find the game the same way; so is the onion skin
   (`--compare-trace OLD`, above). `--replay-frame-stream PORT:TOKEN` is a hidden option the
@@ -1237,8 +1278,11 @@ engine run (`src/glitchygames/replay/playback.py`'s docstring is the contract): 
 rebuilt from its start (see Scene starts above) on scoped doors that serve the recording, the
 live scene is stashed untouched, saves are a sandbox, the random streams, clocks and FPS timer
 are put back afterwards, and the live game's own posts and the player's releases (MIDI note-offs
-among them), device and window events, and where each MIDI control was left, are held and handed
-back when the scope ends. The live controllers and MIDI ports wait while the scope holds stand-ins
+among them), device events, window, app, clipboard, locale and keyboard layout changes, and where
+each stick axis, hat and MIDI control was left (only its latest value), are held and handed back
+when the scope ends, so the live game ends in the devices' real state. A session recorded before
+2026-12-13 that crossed a scope while a stick or hat moved may replay with one held motion more
+than it recorded, and diverge. The live controllers and MIDI ports wait while the scope holds stand-ins
 of its own, so nothing it rumbles or writes reaches a device. A `--record-trace` session that
 plays a scope records it, and replays it exactly. An error inside the scope ends the scope
 (logged) and the live game goes on. `scene_manager.last_playback_outcome` says how the last
@@ -1407,6 +1451,7 @@ self.all_sprites.add(ghost)            # never to a collision group
   Hide it with `ghost.hidden = True` (the game's own flag, as for every world sprite). With
   nothing to show (before the track's first sample, or a sample the game had hidden) its image
   is empty, so the engine culls it.
+- The mouse passes through a ghost to what is below it: a ghost takes no input and no focus.
 - A ghost in `all_sprites` is in a recording's sprite trace like any sprite. Store tracks in
   saves: a replay serves the saves the recording saw, so a session with a ghost replays
   exactly.

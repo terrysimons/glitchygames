@@ -26,6 +26,16 @@ not expected to match between runs or drivers (they hold measured frame times, o
 window's mouse focus, which the dummy driver always reports). A marker keeps the reason next to
 the test, where a review sees it, and moves with the test; a list kept apart would go stale.
 
+A seeded test's fresh case (glitchygames/testing/regressed_seeds.py) would draw its own seed in
+each run and so play another game on each driver (417 frames against 402,
+bugs/2026-12-16-driver-comparison-compared-two-different-games.md). The comparison takes one key
+as it starts, the one this run was given as ``--fresh-seed-key`` (a summary's replay command) or
+else a new one, and puts it in this process's environment (GLITCHYGAMES_FRESH_SEED_KEY), which
+this run's workers, the native run and the image re-runs inherit; the variable only carries the
+key to those children and is never read as a comparison's key. Each fresh seed is derived from
+the key and the test's node id: the same in every run of this comparison, new in the next one
+unless a key is given.
+
 The comparison is off (the run is dummy only, as before, and the summary says why) in CI (the
 ``CI`` variable is ``true``, as CircleCI and GitHub Actions set it), with ``--dummy-only`` (fast
 iteration), when the invoker set SDL_VIDEODRIVER or SDL_AUDIODRIVER (that driver alone runs:
@@ -38,6 +48,7 @@ with (``dummy`` checks the comparison itself).
 from __future__ import annotations
 
 import os
+import secrets
 import shutil
 import signal
 import sys
@@ -73,6 +84,11 @@ from glitchygames.testing.frame_fingerprints import (
     SEED_OPTION,
     SEED_VARIABLE,
     FrameImageRequest,
+)
+from glitchygames.testing.regressed_seeds import (
+    FRESH_SEED_KEY_OPTION,
+    FRESH_SEED_KEY_VARIABLE,
+    replay_lines,
 )
 from tests.child_process_guard import sweep_processes_naming
 from tests.sdl_defaults import SDL_DRIVER_VARIABLES, SDL_VARIABLES_DEFAULTED_AT_STARTUP
@@ -354,6 +370,7 @@ class DriverComparison:
         native: NativeDrivers,
         native_workers: int | None,
         output: Path,
+        fresh_seed_key: str,
     ) -> None:
         """Prepare a comparison (its directories are made when the session starts).
 
@@ -362,9 +379,12 @@ class DriverComparison:
             native: The native drivers.
             native_workers: The native run's xdist workers (None without xdist).
             output: The comparison's directory.
+            fresh_seed_key: The comparison's key for seeded tests' fresh seeds, named in the
+                summary.
 
         """
         self.config = config
+        self.fresh_seed_key = fresh_seed_key
         self.native = native
         self.native_workers = native_workers
         self.output = output
@@ -480,6 +500,14 @@ class DriverComparison:
         ]
         repeats, drivers = compare_labelled_runs(runs=runs)
         lines.extend(comparison_report(repeats=repeats, drivers=drivers).splitlines())
+        lines.extend(
+            replay_lines(
+                key=self.fresh_seed_key,
+                differing_nodeids=[
+                    difference.nodeid for driver in drivers for difference in driver.differences
+                ],
+            )
+        )
         request = image_request_for(drivers=drivers)
         if request.positions_by_test:
             self.failed = True
@@ -603,6 +631,16 @@ class DriverComparison:
             sys.stderr.write(f'{line}\n')
 
 
+def new_fresh_seed_key() -> str:
+    """Draw a comparison's fresh seed key: from the system, so each comparison plays new games.
+
+    Returns:
+        16 hexadecimal digits.
+
+    """
+    return secrets.token_hex(8)
+
+
 def pytest_addoption(parser: pytest.Parser) -> None:
     """Add ``--dummy-only``.
 
@@ -654,8 +692,22 @@ def pytest_configure(config: pytest.Config) -> None:
         config.option.tx = gateways[:dummy_workers]
         config.option.numprocesses = dummy_workers
     output = config.rootpath.joinpath(*OUTPUT_PARTS)
+    # One key for this comparison: every run of a seeded test's fresh case (this run's workers,
+    # the native run, the image re-runs: all inherit it) plays the same game
+    # (glitchygames/testing/regressed_seeds.py;
+    # bugs/2026-12-16-driver-comparison-compared-two-different-games.md). The key this run was
+    # given as an option (a summary's replay command), else a new one, so new games each
+    # comparison. Never the variable: it is only how this comparison's children get the key (one
+    # exported in a shell would fix every comparison's games)
+    comparison_key: str = (
+        config.getoption(FRESH_SEED_KEY_OPTION, default=None) or new_fresh_seed_key()
+    )
     comparison = DriverComparison(
-        config=config, native=native, native_workers=native_workers, output=output
+        config=config,
+        native=native,
+        native_workers=native_workers,
+        output=output,
+        fresh_seed_key=comparison_key,
     )
     # This run (and its workers) record the dummy frames; everything started from here on
     # runs its own driver only
@@ -664,6 +716,7 @@ def pytest_configure(config: pytest.Config) -> None:
     # tests (and the others' frames are not fingerprinted for nothing)
     os.environ[DRAWING_ONLY_VARIABLE] = '1'
     os.environ[SEED_VARIABLE] = str(COMPARISON_SEED)
+    os.environ[FRESH_SEED_KEY_VARIABLE] = comparison_key
     os.environ[OWNER_VARIABLE] = str(os.getpid())
     os.environ[COMPARISON_ACTIVE_VARIABLE] = '1'
     config.pluginmanager.register(comparison, name=SUMMARY_TITLE)

@@ -7,10 +7,16 @@ why that counts as a live run). Sprites are real AnimatedSprites loaded from TOM
 temporary file the manager writes goes to the test's tmp_path.
 """
 
+import contextlib
 import json
 import logging
 import os
 import queue
+import re
+import select
+import signal
+import socket
+import struct
 import sys
 import tempfile
 import textwrap
@@ -18,45 +24,64 @@ import tomllib
 from collections import deque
 from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING, override
+from typing import IO, TYPE_CHECKING, override
 
 import pygame
 import pytest
 from src.apps.bitmappy.tests.ai_run_support import WINDOWED_ARGUMENTS, make_engine
+from src.apps.bitmappy.tests.ai_worker_stand_ins import (
+    ASKED,
+    END,
+    REPORT,
+    SERVICE_PORT_ENVIRONMENT_VARIABLE,
+)
+from src.apps.bitmappy.tests.running_editor_support import UndoingEditor, running_editor_manager
 from src.apps.bitmappy.tests.training_library_support import use_training_library
 
 import bitmappy
 from bitmappy import ai_manager as ai_manager_module
+from bitmappy import ai_worker
 from bitmappy.ai_manager import (
     AI_WORKER_JOIN_TIMEOUT_SECONDS,
+    AI_WORKER_KILL_TIMEOUT_SECONDS,
     AIManager,
     ai_off_reason,
     shut_down_running_ai_workers,
 )
 from bitmappy.ai_worker import run_ai_worker_process
+from bitmappy.animated_canvas import AnimatedCanvasSprite
 from bitmappy.constants import (
     AI_VALIDATION_MAX_RETRIES,
     TRANSPARENT_GLYPH,
 )
 from bitmappy.models import AIRequest, AIRequestState, AIResponse
-from glitchygames import ai_link, feature_flags
+from glitchygames import ai_link, feature_flags, randomness
 from glitchygames.ai import build_refinement_messages, build_sprite_generation_messages
+from glitchygames.ai.request_log import draw_request_seed, retry_seed
 from glitchygames.audio import reserve_inner_game_channels
 from glitchygames.checks import MissingValueError, required
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.engine import ExitCode
 from glitchygames.engine_context import EngineContext
 from glitchygames.inner_game import InnerGame
-from glitchygames.process import OutputCapture, run_command
+from glitchygames.process import (
+    ErrorOutput,
+    ProcessGroupSurvivedError,
+    StartOptions,
+    start_command,
+    stop_command,
+)
 from glitchygames.sources import pop_scoped_sources, push_scoped_sources
 from glitchygames.sprites import SPRITE_GLYPHS, SpriteFactory
 from glitchygames.sprites.animated import AnimatedSprite
 from glitchygames.sprites.constants import DEFAULT_FILE_FORMAT
 from glitchygames.sprites.sprite_text import sprite_from_text, sprite_to_text
 from glitchygames.sprites.sprite_toml import CURRENT_SPRITE_FORMAT_VERSION, sprite_header_text
+from tests.wait_for_work import WAIT_SECONDS, wait_for_exit, wait_until
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    import subprocess
+    from collections.abc import Callable, Generator, Sequence
 
     from bitmappy.protocols import AICanvas
     from glitchygames.events import HashableEvent
@@ -94,6 +119,13 @@ NO_ENGINE_REASON = 'no game engine is running'
 NOWHERE = '/nonexistent/glitchygames-ai-service'
 # A child process's run: a cold interpreter, one real worker and its shutdown
 CHILD_TIMEOUT_SECONDS = 120.0
+# A run whose quit would hang if it regressed: far past the few seconds it takes
+QUIT_TIMEOUT_SECONDS = 60.0
+# What a multiprocessing pipe holds on each platform: more than this unread, and a write waits
+PIPE_BYTES = 64 * 1024
+# The longest command line Windows starts a process with
+WINDOWS_COMMAND_LINE_CHARACTERS = 32_767
+REPOSITORY_ROOT = Path(__file__).resolve().parents[4]
 
 DEFAULT_PROMPT_TEXT = 'Enter a description of the sprite you want to create:'
 
@@ -108,6 +140,7 @@ class FakeQueue[ItemT]:
         """Start empty and open."""
         self.items: deque[ItemT] = deque()
         self.closed = False
+        self.exit_waits_for_it = True
         self.put_error: BaseException | None = None
         self.get_error: BaseException | None = None
         self.close_error: BaseException | None = None
@@ -139,6 +172,10 @@ class FakeQueue[ItemT]:
         if self.close_error is not None:
             raise self.close_error
         self.closed = True
+
+    def cancel_join_thread(self) -> None:
+        """Let the exit go on without the queue's writing."""
+        self.exit_waits_for_it = False
 
 
 class FakeProcess:
@@ -196,6 +233,69 @@ class FakeProcess:
         self.calls.append('kill')
 
 
+class ProcessThatEndsLate(FakeProcess):
+    """A worker that ends some seconds after it is first told to stop, on the joins' own clock.
+
+    As on Windows, where terminate and kill are the same request, which returns before the process
+    has ended (and may be refused once it is ending): only waiting sees the end. No time passes
+    but the timeouts given to join.
+    """
+
+    def __init__(self, *, seconds_to_end: float, refusal: OSError | None = None) -> None:
+        """Remember how long the end takes, and what a request to stop raises."""
+        super().__init__()
+        self.seconds_to_end = seconds_to_end
+        self.refusal = refusal
+        self.told_to_stop = False
+        self.seconds_joined = 0.0
+        # Raised by the wait that follows the kill, as a signal's handler raises in it, and what
+        # is_alive raises from then on
+        self.interruption: BaseException | None = None
+        self.error_once_interrupted: BaseException | None = None
+
+    @override
+    def is_alive(self) -> bool:
+        """Answer from the time joined since it was told to stop.
+
+        Returns:
+            Whether the process is alive.
+
+        """
+        if self.is_alive_error is not None:
+            raise self.is_alive_error
+        return self.seconds_to_end > 0
+
+    @override
+    def join(self, timeout: float | None = None) -> None:
+        """Let the timeout pass, or only what the end still takes."""
+        super().join(timeout)
+        if self.interruption is not None and 'kill' in self.calls:
+            self.is_alive_error = self.error_once_interrupted
+            raise self.interruption
+        waited = required(timeout, what='a bounded wait')
+        if self.told_to_stop:
+            waited = min(waited, self.seconds_to_end)
+            self.seconds_to_end -= waited
+        self.seconds_joined += waited
+
+    def _take_the_request(self) -> None:
+        self.told_to_stop = True
+        if self.refusal is not None:
+            raise self.refusal
+
+    @override
+    def terminate(self) -> None:
+        """Start to end."""
+        super().terminate()
+        self._take_the_request()
+
+    @override
+    def kill(self) -> None:
+        """Start to end: the same request as terminate."""
+        super().kill()
+        self._take_the_request()
+
+
 class FakeCanvas:
     """A canvas that loads sprite files into a real AnimatedSprite (``protocols.AICanvas``)."""
 
@@ -223,13 +323,19 @@ class FakeCanvas:
 
     def on_load_file_event(
         self, event: HashableEvent | str, *, counts_as_saved: bool = True
-    ) -> None:
-        """Load the file (or the event's ``text``, the file) as the canvas sprite."""
+    ) -> bool:
+        """Load the file (or the event's ``text``, the file) as the canvas sprite.
+
+        Returns:
+            True: the load finished.
+
+        """
         path = event if isinstance(event, str) else str(event.text)
         self.loaded_paths.append(path)
         self.loads_counted_as_saved.append(counts_as_saved)
         self.loaded_contents.append(Path(path).read_text(encoding='utf-8'))
         self.animated_sprite = SpriteFactory.load_sprite(filename=path)
+        return True
 
     def request_redraw(self) -> None:
         """Count repaint requests and mark the canvas, as the real canvas's request does."""
@@ -437,6 +543,15 @@ class TestSetup:
         assert manager in ai_manager_module._RUNNING_AI_MANAGERS
         manager.cleanup()
 
+    def test_the_exit_does_not_wait_for_unread_requests_to_be_written(self, fake_process_class):
+        """From the start, so an exit that never reaches cleanup does not hang either."""
+        manager = AIManager(_editor())
+
+        manager.setup()
+
+        assert not _fake_requests(manager).exit_waits_for_it
+        manager.cleanup()
+
     @pytest.mark.expected_log(
         'ERROR', 'game.tools.bitmappy.ai_integration', 'Error initializing AI worker process'
     )
@@ -544,6 +659,29 @@ class TestCleanup:
             None,
         )
 
+    def test_a_second_cleanup_finds_nothing_to_do(self):
+        manager = _manager_with_queues(_editor())
+        request_queue = _fake_requests(manager)
+        process = FakeProcess()
+        manager.ai_process = process
+
+        manager.cleanup()
+        manager.cleanup()
+
+        assert list(request_queue.items) == [None]
+        assert process.calls == [f'join({AI_WORKER_JOIN_TIMEOUT_SECONDS})']
+
+    def test_a_manager_that_never_started_a_worker_cleans_up_nothing(self):
+        manager = AIManager(_editor())
+
+        manager.cleanup()
+
+        assert (manager.ai_process, manager.ai_request_queue, manager.ai_response_queue) == (
+            None,
+            None,
+            None,
+        )
+
     def test_worker_still_alive_after_join_is_terminated(self):
         """A worker that ignores the shutdown message is terminated."""
         manager = _manager_with_queues(_editor())
@@ -573,9 +711,122 @@ class TestCleanup:
             'terminate',
             'join(1.0)',
             'kill',
-            'join(0.5)',
+            f'join({AI_WORKER_KILL_TIMEOUT_SECONDS})',
         ]
 
+    def test_a_worker_that_ends_late_has_ended_when_cleanup_returns(self, caplog):
+        """Told to stop, it ends 4 s later: cleanup waits for it, and says it completed.
+
+        bugs/2026-12-15-bitmappy-quit-leaves-a-slow-ai-worker-running.md.
+        """
+        manager = _manager_with_queues(_editor())
+        process = ProcessThatEndsLate(seconds_to_end=4.0)
+        manager.ai_process = process
+
+        with caplog.at_level(logging.INFO, logger='game.tools.bitmappy.ai_integration'):
+            manager.cleanup()
+
+        assert not process.is_alive()
+        assert 'AI process cleanup completed' in caplog.messages
+
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'Killing the AI worker process 4242 was refused',
+    )
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error during AI process cleanup'
+    )
+    def test_a_worker_whose_stop_is_refused_is_still_waited_for(self):
+        """Windows refuses to terminate a process that is ending: the wait happens anyway."""
+        manager = _manager_with_queues(_editor())
+        process = ProcessThatEndsLate(
+            seconds_to_end=4.0, refusal=PermissionError('Access is denied')
+        )
+        manager.ai_process = process
+
+        manager.cleanup()
+
+        assert not process.is_alive()
+
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI worker process 4242 is still running: it was killed, and it did not end within 10.0 s',
+    )
+    def test_a_worker_that_never_ends_is_reported_after_a_bounded_wait(self, caplog):
+        """Cleanup returns, and does not say that it completed."""
+        manager = _manager_with_queues(_editor())
+        process = ProcessThatEndsLate(seconds_to_end=float('inf'))
+        manager.ai_process = process
+
+        with caplog.at_level(logging.INFO, logger='game.tools.bitmappy.ai_integration'):
+            manager.cleanup()
+
+        assert process.is_alive()
+        assert process.seconds_joined == (
+            AI_WORKER_JOIN_TIMEOUT_SECONDS + 1.0 + AI_WORKER_KILL_TIMEOUT_SECONDS
+        )
+        assert 'AI process cleanup completed' not in caplog.messages
+        assert manager.ai_process is None
+
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'is still running: killing it was refused, and it did not end within 10.0 s',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'Killing the AI worker process 4242 was refused',
+    )
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Error during AI process cleanup'
+    )
+    def test_a_worker_that_was_never_killed_is_not_reported_as_killed(self):
+        """The kill was refused and the worker stays: the warning says so."""
+        manager = _manager_with_queues(_editor())
+        process = ProcessThatEndsLate(
+            seconds_to_end=float('inf'), refusal=PermissionError('Access is denied')
+        )
+        manager.ai_process = process
+
+        manager.cleanup()
+
+        assert process.is_alive()
+
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'is still running: it was killed, and the wait for its end was interrupted',
+    )
+    @pytest.mark.parametrize('interruption', [KeyboardInterrupt(), SystemExit(143)])
+    def test_an_interrupted_last_wait_reports_the_worker_and_goes_on(self, interruption):
+        """A signal's exit is not swallowed, and the worker it leaves is not left unsaid."""
+        manager = _manager_with_queues(_editor())
+        process = ProcessThatEndsLate(seconds_to_end=float('inf'))
+        process.interruption = interruption
+        manager.ai_process = process
+
+        with pytest.raises(type(interruption)) as raised:
+            manager.cleanup()
+
+        assert raised.value is interruption
+
+    def test_an_interruption_goes_on_when_the_worker_cannot_be_asked(self):
+        """An error from the last look at the worker does not replace a signal's exit."""
+        manager = _manager_with_queues(_editor())
+        process = ProcessThatEndsLate(seconds_to_end=float('inf'))
+        process.interruption = SystemExit(143)
+        process.error_once_interrupted = RuntimeError('gone')
+        manager.ai_process = process
+
+        with pytest.raises(SystemExit):
+            manager.cleanup()
+
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'Could not tell whether the AI worker'
+    )
     @pytest.mark.expected_log(
         'ERROR', 'game.tools.bitmappy.ai_integration', 'Error during AI process cleanup'
     )
@@ -589,13 +840,20 @@ class TestCleanup:
 
         manager.cleanup()
 
-        assert process.calls == [f'join({AI_WORKER_JOIN_TIMEOUT_SECONDS})', 'kill']
+        assert process.calls == [
+            f'join({AI_WORKER_JOIN_TIMEOUT_SECONDS})',
+            'kill',
+            f'join({AI_WORKER_KILL_TIMEOUT_SECONDS})',
+        ]
         assert manager.ai_process is None
 
     @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'Could not tell whether the AI worker'
+    )
+    @pytest.mark.expected_log(
         'ERROR', 'game.tools.bitmappy.ai_integration', 'Error during AI process cleanup'
     )
-    def test_error_in_the_final_liveness_check_is_ignored(self):
+    def test_error_in_the_final_liveness_check_is_reported(self):
         """A process whose is_alive fails is still released."""
         manager = _manager_with_queues(_editor())
         process = FakeProcess()
@@ -660,6 +918,11 @@ class TestCheckResponses:
         'ERROR',
         'game.tools.bitmappy.ai_integration',
         'AI worker reported error: BadRequestError: no credit',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI request failed: BadRequestError: no credit',
     )
     def test_queued_responses_are_processed(self):
         """Each queued response is processed; an empty one reports the worker's error."""
@@ -731,11 +994,15 @@ class TestOnTextSubmitEvent:
         manager = _manager_with_queues(editor)
         manager.ai_process = FakeProcess()
         _fake_process(manager).alive_answers.append(True)
+        randomness.reset_streams(seed=77)
+        expected_seed = draw_request_seed()
+        randomness.reset_streams(seed=77)
 
         manager.on_text_submit_event('  a red ball  ')
 
         request = _queued_requests(manager)[0]
         assert isinstance(request, AIRequest)
+        assert request.seed == expected_seed
         assert request.messages == build_sprite_generation_messages(
             user_request='a red ball',
             training_examples=training_examples,
@@ -748,6 +1015,9 @@ class TestOnTextSubmitEvent:
             request.request_id: AIRequestState(
                 original_prompt='  a red ball  ',
                 training_examples=training_examples,
+                first_seed=expected_seed,
+                current_seed=expected_seed,
+                current_messages=request.messages,
             ),
         }
         assert _text_box(editor).text == f'Processing AI request... (ID: {request.request_id})'
@@ -987,6 +1257,9 @@ class TestProcessAiResponse:
         'game.tools.bitmappy.ai_integration',
         'AI response content is None, cannot save sprite',
     )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'AI response was empty'
+    )
     def test_empty_response_without_an_error_says_so(self):
         """An empty response with no error reports an empty answer."""
         editor = _editor()
@@ -1002,6 +1275,9 @@ class TestProcessAiResponse:
         'ERROR',
         'game.tools.bitmappy.ai_integration',
         'AI response content is None, cannot save sprite',
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'AI response was empty'
     )
     def test_empty_response_for_an_unknown_request_is_reported(self):
         """An empty response for a request no longer pending still updates the UI."""
@@ -1121,9 +1397,6 @@ class TestProcessAiResponse:
         'game.tools.bitmappy.ai_integration',
         'AI response validation failed: AI returned error message instead of',
     )
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy.ai_integration', 'message instead of sprite code'
-    )
     def test_invalid_response_after_the_last_retry_shows_the_error(self):
         """Out of retries, an apology is shown with the original prompt and not loaded."""
         canvas = FakeCanvas()
@@ -1159,15 +1432,13 @@ class TestProcessAiResponse:
         'game.tools.bitmappy.ai_integration',
         'AI response validation failed: Missing [colors] section',
     )
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy.ai_integration', 'message instead of sprite code'
-    )
     def test_invalid_response_after_the_last_retry_says_it_was_not_loaded(self, caplog):
         """Out of retries, the log and the text box say the sprite was not loaded.
 
         They said "loading sprite anyway", but loading validates the same content and
         rejects it, so nothing was ever loaded.
         """
+        caplog.set_level('DEBUG', logger='game.tools.bitmappy.ai_integration')
         canvas = FakeCanvas()
         editor = _editor(canvas=canvas)
         _text_box(editor).text = ''
@@ -1313,9 +1584,6 @@ class TestProcessAiResponse:
         'game.tools.bitmappy.ai_integration',
         'AI response validation failed: Missing [colors] section',
     )
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy.ai_integration', 'message instead of sprite code'
-    )
     def test_bitmappy_still_discards_other_failures(self):
         """Out of retries, any other failure is still not loaded."""
         canvas = FakeCanvas()
@@ -1333,6 +1601,327 @@ class TestProcessAiResponse:
 
         assert canvas.loaded_paths == []
         assert 'The sprite was not loaded.' in _text_box(editor).text
+
+
+class TestFailedAttemptRecords:
+    """A failed AI attempt logs its request, its whole reply and its seed; seeds are seeded."""
+
+    @pytest.mark.usefixtures('live_run_with_the_ai_on')
+    def test_a_submitted_request_carries_a_seed_from_the_named_stream(self):
+        """The first seed is the named stream's, so --random-seed repeats a request."""
+        randomness.reset_streams(seed=21)
+        manager = _manager_with_queues(_editor())
+
+        manager.on_text_submit_event('a ball')
+
+        request = _queued_requests(manager)[0]
+        randomness.reset_streams(seed=21)
+        assert request.seed == draw_request_seed()
+        request_state = manager.pending_ai_requests[request.request_id]
+        assert request_state.first_seed == request.seed
+        assert request_state.current_seed == request.seed
+        assert request_state.current_messages == request.messages
+
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response validation failed: Missing [colors] section',
+    )
+    @pytest.mark.usefixtures('live_run_with_the_ai_on')
+    def test_each_retry_sends_its_own_seed_derived_from_the_first(self):
+        """A retry's seed is derived from the first seed and its attempt number."""
+        manager = _manager_with_queues(_editor())
+        manager.on_text_submit_event('a ball')
+        first_request = _queued_requests(manager)[0]
+        bad_reply = AIResponse(content='[sprite]\nname = "x"\npixels = """\n#\n"""\n')
+
+        manager._process_ai_response(first_request.request_id, bad_reply)
+
+        retry_request = _queued_requests(manager)[1]
+        first_seed = required(first_request.seed, what='the first request seed')
+        assert retry_request.seed == retry_seed(first_seed=first_seed, attempt=1)
+        assert retry_request.seed != first_request.seed
+        request_state = manager.pending_ai_requests[first_request.request_id]
+        assert request_state.current_seed == retry_request.seed
+        assert request_state.first_seed == first_request.seed
+        assert request_state.current_messages == retry_request.messages
+
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response validation failed: Missing [colors] section',
+    )
+    @pytest.mark.usefixtures('live_run_with_the_ai_on')
+    def test_the_logged_parameters_are_what_the_worker_sent(self, caplog):
+        """The record's parameters equal the worker's call arguments but for the messages."""
+        manager = _manager_with_queues(_editor())
+        manager.on_text_submit_event('a ball')
+        request = _queued_requests(manager)[0]
+        sent = ai_worker._build_ai_api_arguments(request=request, log=logging.getLogger('test'))
+        sent_parameters = {name: value for name, value in sent.items() if name != 'messages'}
+
+        manager._process_ai_response(
+            request.request_id,
+            AIResponse(content='[sprite]\nname = "x"\npixels = """\n#\n"""\n'),
+        )
+
+        text = next(
+            record.getMessage()
+            for record in caplog.records
+            if record.getMessage().startswith('AI response validation failed')
+        )
+        assert f'parameters: {sent_parameters}\n' in text
+        assert 'seed' in sent_parameters
+
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response validation failed: Missing [colors] section',
+    )
+    @pytest.mark.usefixtures('live_run_with_the_ai_on')
+    def test_a_failed_attempt_logs_the_request_the_whole_reply_and_the_seed(self, caplog):
+        """The default-visible warning holds what was sent, all that came back and the seed."""
+        manager = _manager_with_queues(_editor())
+        manager.on_text_submit_event('a marker_prompt_text ball')
+        first_request = _queued_requests(manager)[0]
+        reply = '[sprite]\nname = "x"\npixels = """\n#\n"""\n# last_line_of_the_reply\n'
+
+        manager._process_ai_response(first_request.request_id, AIResponse(content=reply))
+
+        (record,) = [
+            logged
+            for logged in caplog.records
+            if logged.getMessage().startswith('AI response validation failed')
+        ]
+        assert record.levelno == logging.WARNING
+        text = record.getMessage()
+        assert f'seed: {first_request.seed}' in text
+        assert 'attempt: 1 of 3' in text
+        assert 'marker_prompt_text' in text
+        assert text.endswith(f'reply:\n{reply}')
+
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response validation failed: Missing [colors] section',
+    )
+    @pytest.mark.usefixtures('live_run_with_the_ai_on')
+    def test_a_request_made_without_a_seed_gets_its_chain_seeded_at_the_first_retry(self):
+        """A pending request that was not submitted here still retries with seeds."""
+        manager = _manager_with_queues(_editor())
+        manager.pending_ai_requests['request-1'] = AIRequestState(original_prompt='a ball')
+
+        manager._process_ai_response(
+            'request-1', AIResponse(content='[sprite]\nname = "x"\npixels = """\n#\n"""\n')
+        )
+
+        request_state = manager.pending_ai_requests['request-1']
+        assert request_state.first_seed is not None
+        assert _queued_requests(manager)[0].seed == retry_seed(
+            first_seed=request_state.first_seed, attempt=1
+        )
+
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Failed to load AI sprite'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'AI sprite load failed: bad sprite'
+    )
+    @pytest.mark.usefixtures('live_run_with_the_ai_on')
+    def test_a_reply_the_loader_refuses_logs_the_request_the_whole_reply_and_the_seed(self, caplog):
+        """A reply that validates but fails to load is a failed attempt like any other."""
+
+        class FailingCanvas(FakeCanvas):
+            def on_load_file_event(
+                self, event: HashableEvent | str, *, counts_as_saved: bool = True
+            ) -> bool:
+                msg = 'bad sprite'
+                raise ValueError(msg)
+
+        manager = _manager_with_queues(_editor(canvas=FailingCanvas()))
+        manager.on_text_submit_event('a marker_prompt_text ball')
+        request = _queued_requests(manager)[0]
+
+        manager._load_ai_sprite(request.request_id, ANIMATED_SPRITE_TOML)
+
+        text = next(
+            record.getMessage()
+            for record in caplog.records
+            if record.getMessage().startswith('AI sprite load failed')
+        )
+        assert f'seed: {request.seed}' in text
+        assert 'attempt: 1 of 3' in text
+        assert 'marker_prompt_text' in text
+        assert text.endswith(f'reply:\n{ANIMATED_SPRITE_TOML}')
+
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'AI sprite refused by the canvas'
+    )
+    @pytest.mark.usefixtures('live_run_with_the_ai_on')
+    def test_a_reply_the_canvas_refuses_logs_the_request_the_whole_reply_and_the_seed(self, caplog):
+        """A reply the canvas turns down (after its own error) is logged with request and seed."""
+
+        class RefusingCanvas(FakeCanvas):
+            def on_load_file_event(
+                self, event: HashableEvent | str, *, counts_as_saved: bool = True
+            ) -> bool:
+                return False
+
+        manager = _manager_with_queues(_editor(canvas=RefusingCanvas()))
+        manager.on_text_submit_event('a marker_prompt_text ball')
+        request = _queued_requests(manager)[0]
+
+        manager._load_ai_sprite(request.request_id, ANIMATED_SPRITE_TOML)
+
+        text = next(
+            record.getMessage()
+            for record in caplog.records
+            if record.getMessage().startswith('AI sprite refused by the canvas')
+        )
+        assert f'seed: {request.seed}' in text
+        assert 'attempt: 1 of 3' in text
+        assert 'marker_prompt_text' in text
+        assert text.endswith(f'reply:\n{ANIMATED_SPRITE_TOML}')
+
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response validation failed: AI returned error message instead of',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'Request gone not found in pending requests',
+    )
+    def test_an_unknown_request_logs_the_failure_without_a_request_or_seed(self, caplog):
+        """A failed reply of a request no longer pending says the request is not recorded."""
+        manager = _manager_with_queues(_editor())
+
+        manager._process_ai_response('gone', AIResponse(content="I'm sorry, no."))
+
+        text = next(
+            record.getMessage()
+            for record in caplog.records
+            if record.getMessage().startswith('AI response validation failed')
+        )
+        assert 'seed: None' in text
+        assert 'attempt: unknown' in text
+        assert '(not recorded)' in text
+        assert "reply:\nI'm sorry, no." in text
+
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.tools.bitmappy.ai_integration',
+        'Max retries (2) reached, the sprite was not loaded: AI returned error',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response validation failed: AI returned error message instead of',
+    )
+    def test_the_last_attempt_logs_its_own_seed_and_exhaustion_names_the_first(self, caplog):
+        """Out of retries, the failed last attempt logs its seed; the give-up names the first."""
+        manager = _manager_with_queues(_editor())
+        manager.pending_ai_requests['request-1'] = AIRequestState(
+            original_prompt='a red ball',
+            retry_count=AI_VALIDATION_MAX_RETRIES,
+            first_seed=500,
+            current_seed=retry_seed(first_seed=500, attempt=AI_VALIDATION_MAX_RETRIES),
+            current_messages=[{'role': 'user', 'content': 'the last request'}],
+        )
+
+        manager._process_ai_response('request-1', AIResponse(content="I'm sorry, no."))
+
+        texts = [record.getMessage() for record in caplog.records]
+        (attempt_text,) = [text for text in texts if text.startswith('AI response validation')]
+        assert f'seed: {retry_seed(first_seed=500, attempt=2)}' in attempt_text
+        assert 'attempt: 3 of 3' in attempt_text
+        assert 'the last request' in attempt_text
+        assert attempt_text.endswith("reply:\nI'm sorry, no.")
+        assert any('first seed 500' in text for text in texts)
+
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.sprites.animated',
+        'the response: pixel rows repaired: sprite: row widths differ (1, 2);',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'AI response pixel rows need repair: Pixel rows need repair: sprite',
+    )
+    @pytest.mark.usefixtures('live_run_with_the_ai_on')
+    def test_ragged_rows_log_the_request_the_whole_reply_and_the_seed(self, caplog):
+        """A reply whose rows need repair is a failed attempt: its record has all three."""
+        manager = _manager_with_queues(_editor())
+        manager.on_text_submit_event('a marker_prompt_text ball')
+        request = _queued_requests(manager)[0]
+
+        manager._process_ai_response(request.request_id, AIResponse(content=RAGGED_SPRITE_TOML))
+
+        (record,) = [
+            logged
+            for logged in caplog.records
+            if logged.getMessage().startswith('AI response pixel rows need repair')
+        ]
+        assert record.levelno == logging.WARNING
+        text = record.getMessage()
+        assert f'seed: {request.seed}' in text
+        assert 'attempt: 1 of 3' in text
+        assert 'marker_prompt_text' in text
+        assert text.endswith(f'reply:\n{RAGGED_SPRITE_TOML}')
+
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'AI response content is None'
+    )
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'AI worker reported error: Boom: 503'
+    )
+    @pytest.mark.usefixtures('live_run_with_the_ai_on')
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'AI request failed: Boom: 503'
+    )
+    def test_a_worker_error_logs_the_request_and_the_seed_with_no_reply(self, caplog):
+        """An answer with no content (the worker's error) still logs what was asked and the seed."""
+        manager = _manager_with_queues(_editor())
+        manager.on_text_submit_event('a marker_prompt_text ball')
+        request = _queued_requests(manager)[0]
+
+        manager._process_ai_response(
+            request.request_id, AIResponse(content=None, error='Boom: 503')
+        )
+
+        text = next(
+            record.getMessage()
+            for record in caplog.records
+            if record.getMessage().startswith('AI request failed')
+        )
+        assert text.startswith('AI request failed: Boom: 503\n')
+        assert f'seed: {request.seed}' in text
+        assert 'attempt: 1 of 3' in text
+        assert 'marker_prompt_text' in text
+        assert text.endswith('reply:\n(none)')
+
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'AI response content is None'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'AI response was empty'
+    )
+    def test_an_empty_answer_for_an_unknown_request_logs_that_it_is_not_recorded(self, caplog):
+        """With no pending request the record says so, and the attempt is unknown, not a guess."""
+        manager = _manager_with_queues(_editor())
+
+        manager._process_ai_response('gone', AIResponse(content=None))
+
+        text = next(
+            record.getMessage()
+            for record in caplog.records
+            if record.getMessage().startswith('AI response was empty')
+        )
+        assert 'attempt: unknown' in text
+        assert 'seed: None' in text
+        assert '(not recorded)' in text
 
 
 class TestLoadAiSprite:
@@ -1361,9 +1950,6 @@ class TestLoadAiSprite:
         'game.tools.bitmappy.ai_integration',
         'AI response validation failed: AI returned error message instead of',
     )
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy.ai_integration', 'message instead of sprite code'
-    )
     def test_error_message_replaces_an_empty_debug_text(self):
         """An apology with no prior text and no pending prompt is shown alone."""
         editor = _editor()
@@ -1377,9 +1963,6 @@ class TestLoadAiSprite:
         'game.tools.bitmappy.ai_integration',
         'AI response validation failed: AI returned error message instead of',
     )
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy.ai_integration', 'message instead of sprite code'
-    )
     def test_error_message_without_a_debug_text_is_only_logged(self):
         """With no debug text box, an apology only finishes the request."""
         manager = _manager_with_queues(_editor(with_debug_text=False))
@@ -1392,13 +1975,16 @@ class TestLoadAiSprite:
     @pytest.mark.expected_log(
         'ERROR', 'game.tools.bitmappy.ai_integration', 'Failed to load AI sprite'
     )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'AI sprite load failed'
+    )
     def test_load_failure_shows_the_error_prompt_and_response(self):
         """A sprite the canvas cannot load shows the error, the prompt and the AI answer."""
 
         class FailingCanvas(FakeCanvas):
             def on_load_file_event(
                 self, event: HashableEvent | str, *, counts_as_saved: bool = True
-            ) -> None:
+            ) -> bool:
                 msg = 'bad sprite'
                 raise ValueError(msg)
 
@@ -1417,6 +2003,9 @@ class TestLoadAiSprite:
     @pytest.mark.expected_log(
         'ERROR', 'game.tools.bitmappy.ai_integration', 'Failed to load AI sprite'
     )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'AI sprite load failed'
+    )
     def test_a_response_that_fails_to_load_keeps_its_temp_file(
         self, temporary_files_in_tmp_path, caplog
     ):
@@ -1425,7 +2014,7 @@ class TestLoadAiSprite:
         class FailingCanvas(FakeCanvas):
             def on_load_file_event(
                 self, event: HashableEvent | str, *, counts_as_saved: bool = True
-            ) -> None:
+            ) -> bool:
                 msg = 'bad sprite'
                 raise ValueError(msg)
 
@@ -1455,13 +2044,16 @@ class TestLoadAiSprite:
     @pytest.mark.expected_log(
         'ERROR', 'game.tools.bitmappy.ai_integration', 'Failed to load AI sprite', count=2
     )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'AI sprite load failed', count=2
+    )
     def test_load_failure_without_a_prompt_or_debug_text(self):
         """Without a pending prompt the error omits it; without a text box nothing is shown."""
 
         class FailingCanvas(FakeCanvas):
             def on_load_file_event(
                 self, event: HashableEvent | str, *, counts_as_saved: bool = True
-            ) -> None:
+            ) -> bool:
                 msg = 'bad sprite'
                 raise ValueError(msg)
 
@@ -1474,6 +2066,178 @@ class TestLoadAiSprite:
         silent_editor = _editor(canvas=FailingCanvas(), with_debug_text=False)
         _manager_with_queues(silent_editor)._load_ai_sprite('gone', ANIMATED_SPRITE_TOML)
         assert silent_editor.debug_text is None
+
+
+class TestAnAnswerTheCanvasRefuses:
+    """The running editor is sent an answer it can't open, while another sprite is open.
+
+    bugs/2026-12-16-a-one-frame-sprite-lost-its-name-and-duration-on-save.md
+    """
+
+    BLANK_PIXELS = '[sprite]\nname = "x"\npixels = ""\n\n[colors."#"]\nred = 9\ngreen = 9\nblue = 9'
+    BLANK_FRAME = (
+        '[sprite]\nname = "x"\n\n[[animation]]\nnamespace = "a"\nframe_interval = 0.5\n'
+        'loop = false\n\n[[animation.frame]]\nnamespace = "a"\nframe_index = 0\npixels = ""\n\n'
+        '[colors."#"]\nred = 9\ngreen = 9\nblue = 9'
+    )
+    # The sprite sent: one frame that does not loop, so an answer would be noted as grown from it
+    SENT = BLANK_FRAME.replace('pixels = ""', 'pixels = "#"')
+
+    def _answer_while_another_sprite_is_open(
+        self,
+        *,
+        answer: str,
+        directory: Path,
+        mocker,
+        before_the_answer: Callable[[], object] | None = None,
+    ) -> tuple[list[object], list[object], AIManager, str]:
+        """Open two frames that say loop = false, paint, and get the answer to another sprite.
+
+        ``before_the_answer`` runs once the editor holds the painted sprite, just before the
+        answer arrives (a test plants a failure there).
+
+        Returns:
+            tuple[list[object], list[object], AIManager, str]: What the editor held before and
+            after (the sprite, its saved file, the undo steps, whether a quit would ask), the
+            manager, and the text box's text.
+
+        """
+        saved = directory / 'saved.toml'
+        with running_editor_manager() as engine_manager:
+            editor = UndoingEditor(engine_manager)
+            editor.settle()
+            editor.click_tab(animation='strip_1', tab_class_name='FilmTabWidget')
+            canvas = editor.scene.canvas
+            canvas.on_save_file_event(str(saved))
+            saved.write_text(
+                saved.read_text(encoding='utf-8').replace('loop = true', 'loop = false'),
+                encoding='utf-8',
+            )
+            editor.scene.load_opened_file(saved)
+            editor.settle()
+            editor.paint(x=3, y=3, color=(200, 0, 0))
+
+            def what_the_editor_holds() -> list[object]:
+                canvas.on_save_file_event(str(saved))
+                return [
+                    canvas.animated_sprite,
+                    saved.read_bytes(),
+                    editor.undo_steps(),
+                    editor.canvas_screen_digest(),
+                ]
+
+            before = what_the_editor_holds()
+            manager = editor.scene._ai_integration
+            manager.pending_ai_requests['request-1'] = AIRequestState(
+                original_prompt='a red ball', last_sprite_content=self.SENT
+            )
+            # The answer's temp file lands here
+            answers = directory / 'answers'
+            answers.mkdir()
+            mocker.patch.object(tempfile, 'tempdir', str(answers))
+            if before_the_answer is not None:
+                before_the_answer()
+            manager._load_ai_sprite('request-1', answer)
+            editor.settle()
+            return before, what_the_editor_holds(), manager, editor.scene.debug_text.text
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('answer', [BLANK_PIXELS, BLANK_FRAME], ids=['no pixels', 'no frame'])
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'Error in on_load_file_event for animated sprite'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'AI sprite refused by the canvas'
+    )
+    def test_the_open_sprite_saves_as_before_and_the_user_is_told(self, answer, tmp_path, mocker):
+        """Nothing of the answer is taken over: not a field, not into the next request."""
+        before, after, manager, shown = self._answer_while_another_sprite_is_open(
+            answer=answer, directory=tmp_path, mocker=mocker
+        )
+
+        assert after == before
+        assert 'loop = false' in str(after[1])
+        (kept_file,) = (tmp_path / 'answers').iterdir()
+        assert f'{kept_file} has no pixels to draw' in shown
+        assert shown.endswith(
+            f'\n\n--- Original Prompt ---\na red ball\n\n--- AI Response ---\n{answer}'
+        )
+        assert manager.last_conversation_history is None
+        assert manager.last_successful_sprite_content is None
+
+    @pytest.mark.draws_frames
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'Failed to load AI sprite'
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.tools.bitmappy.ai_integration',
+        'Failed to add description to TOML content',
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'AI sprite load failed'
+    )
+    def test_an_unreadable_answer_changes_nothing_either(self, tmp_path, mocker):
+        """An answer the sprite loader can't read fails before it reaches the canvas."""
+        before, after, manager, shown = self._answer_while_another_sprite_is_open(
+            answer=self.SENT.replace('red = 9', 'red = "nine"'), directory=tmp_path, mocker=mocker
+        )
+
+        assert after == before
+        assert shown.startswith('Error loading AI sprite: ')
+        assert manager.last_conversation_history is None
+
+    @pytest.mark.draws_frames
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'Error in on_load_file_event for animated sprite'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'AI sprite refused by the canvas'
+    )
+    def test_an_answer_whose_load_fails_late_is_not_taken_as_loaded(self, tmp_path, mocker):
+        """The canvas takes the answer, then a later step fails: the error stays, nothing follows.
+
+        The check was whether the canvas still held its sprite, so a load that failed after the
+        canvas had taken the answer counted as loaded, and the prompt replaced the error
+        (bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md).
+        """
+        _, _, manager, shown = self._answer_while_another_sprite_is_open(
+            answer=self.SENT,
+            directory=tmp_path,
+            mocker=mocker,
+            before_the_answer=lambda: mocker.patch.object(
+                AnimatedCanvasSprite, '_update_ui_components', side_effect=ValueError('planted')
+            ),
+        )
+
+        (kept_file,) = (tmp_path / 'answers').iterdir()
+        assert shown.startswith(f'Error loading sprite: planted ({kept_file})')
+        assert manager.last_conversation_history is None
+        assert manager.last_successful_sprite_content is None
+
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'AI sprite refused by the canvas'
+    )
+    def test_an_editor_without_a_text_box_only_logs_it(self, caplog):
+        """With nowhere to show the refusal, the answer is still not counted as loaded."""
+
+        class RefusingCanvas(FakeCanvas):
+            def on_load_file_event(
+                self, event: HashableEvent | str, *, counts_as_saved: bool = True
+            ) -> bool:
+                """Keep the sprite, as the real canvas does after its own load error."""
+                return False
+
+        editor = _editor(canvas=RefusingCanvas(), with_debug_text=False)
+        manager = _manager_with_queues(editor)
+        manager.pending_ai_requests['request-1'] = AIRequestState(original_prompt='a red ball')
+
+        with caplog.at_level(logging.INFO):
+            manager._load_ai_sprite('request-1', ANIMATED_SPRITE_TOML)
+
+        assert 'Kept the AI response the canvas refused' in caplog.text
+        assert manager.last_conversation_history is None
+        assert editor.debug_text is None
 
 
 class TestPrepareAiContent:
@@ -1783,8 +2547,9 @@ class TestTemporaryFilesAndStaticLoad:
         class NoSpriteCanvas(FakeCanvas):
             def on_load_file_event(
                 self, event: HashableEvent | str, *, counts_as_saved: bool = True
-            ) -> None:
+            ) -> bool:
                 self.loaded_paths.append(event if isinstance(event, str) else str(event.text))
+                return True
 
         canvas = NoSpriteCanvas()
         editor = _editor(canvas=canvas)
@@ -2243,6 +3008,9 @@ class TestWithoutDebugText:
         'game.tools.bitmappy.ai_integration',
         'AI returned error message, cannot load sprite',
     )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'AI response was empty'
+    )
     def test_empty_and_unavailable_responses_need_no_debug_text(self):
         """Empty and 'not available' answers finish their requests silently."""
         manager = _manager_with_queues(_editor(with_debug_text=False))
@@ -2264,9 +3032,6 @@ class TestWithoutDebugText:
         'game.tools.bitmappy.ai_integration',
         'AI response validation failed: AI returned error message instead of',
         count=3,
-    )
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy.ai_integration', 'message instead of sprite code'
     )
     def test_retries_need_no_debug_text(self):
         """An invalid answer is retried, and finally given up on, without a text box."""
@@ -2297,13 +3062,16 @@ class TestRemainingBranches:
     @pytest.mark.expected_log(
         'ERROR', 'game.tools.bitmappy.ai_integration', 'Failed to load AI sprite'
     )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'AI sprite load failed'
+    )
     def test_valid_response_that_fails_to_load_finishes_the_request(self):
         """A valid answer the canvas rejects is still removed from the pending requests."""
 
         class FailingCanvas(FakeCanvas):
             def on_load_file_event(
                 self, event: HashableEvent | str, *, counts_as_saved: bool = True
-            ) -> None:
+            ) -> bool:
                 msg = 'cannot read'
                 raise OSError(msg)
 
@@ -2444,7 +3212,12 @@ class TestLucidCircuit:
         assert_the_ai_is_off(reason=reason)
 
     def test_a_browser_starts_nothing_and_says_why(self, mocker, fake_process_class):
-        mocker.patch.object(feature_flags, 'sys', mocker.Mock(platform='emscripten'))
+        # Only the flags' module sees a page, as their availability asks it
+        mocker.patch.object(
+            feature_flags,
+            'browser_platform',
+            mocker.Mock(in_browser=mocker.Mock(return_value=True)),
+        )
         make_engine('--lucid-circuit')
 
         assert_the_ai_is_off(reason=BROWSER_REASON)
@@ -2452,7 +3225,7 @@ class TestLucidCircuit:
     def test_with_no_engine_nothing_starts_though_the_flag_is_on(self, fake_process_class):
         """Ruling C: there is no run to ask, so it fails closed."""
         feature_flags.take_flag_options(options={'lucid_circuit': True})
-        assert feature_flags.flag_state(name='lucid-circuit').on
+        assert feature_flags.flag_state(name='lucid-circuit').value
 
         assert_the_ai_is_off(reason=NO_ENGINE_REASON)
 
@@ -2512,9 +3285,6 @@ class TestLucidCircuit:
         'WARNING',
         'game.tools.bitmappy.ai_integration',
         'AI response validation failed: Missing [colors] section',
-    )
-    @pytest.mark.expected_log(
-        'WARNING', 'game.tools.bitmappy.ai_integration', 'message instead of sprite code'
     )
     @pytest.mark.parametrize('with_debug_text', [True, False])
     def test_a_refused_retry_drops_an_answer_that_cannot_load(
@@ -2636,13 +3406,15 @@ class TestLucidCircuit:
 # One run in a process of its own, with real multiprocessing as main() sets it up: what it started
 REAL_RUN_PROGRAM = textwrap.dedent("""
     import json
+    import logging
     import multiprocessing
     import sys
     import threading
+    from pathlib import Path
     from types import SimpleNamespace
 
-    arguments = json.loads(sys.argv[1])
-    sys.argv = ['bitmappy', *arguments['command_line']]
+    arguments = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
+    sys.argv = ['bitmappy', '--no-unhandled-events', *arguments['command_line']]
 
     if __name__ == '__main__':
         from bitmappy.ai_manager import AIManager
@@ -2652,7 +3424,7 @@ REAL_RUN_PROGRAM = textwrap.dedent("""
 
         multiprocessing.set_start_method('spawn')
         if arguments['browser']:
-            feature_flags.sys = SimpleNamespace(platform='emscripten')
+            feature_flags.browser_platform = SimpleNamespace(in_browser=lambda: True)
         if arguments['engine']:
             GameEngine(game=BitmapEditorScene)
         editor = SimpleNamespace(canvas=None, debug_text=SimpleNamespace(text=''), all_sprites=[])
@@ -2666,6 +3438,10 @@ REAL_RUN_PROGRAM = textwrap.dedent("""
             'threads': len(set(threading.enumerate()) - threads_before),
             'shown': editor.debug_text.text,
         }
+        # Each step of the worker's shutdown, with its time, for a test that fails
+        logging.basicConfig(
+            level=logging.INFO, format='%(relativeCreated)d ms %(name)s: %(message)s', force=True
+        )
         manager.cleanup()
         result['children_after_cleanup'] = len(multiprocessing.active_children())
         print(json.dumps(result))
@@ -2676,8 +3452,10 @@ WHOLE_COMMAND_PROGRAM = textwrap.dedent("""
     import json
     import multiprocessing
     import sys
+    from pathlib import Path
 
-    sys.argv = ['bitmappy', *json.loads(sys.argv[1])]
+    command_line = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
+    sys.argv = ['bitmappy', '--no-unhandled-events', *command_line]
 
     if __name__ == '__main__':
         import bitmappy
@@ -2702,8 +3480,10 @@ ASKING_RUN_PROGRAM = textwrap.dedent("""
     import json
     import multiprocessing
     import sys
+    from pathlib import Path
 
-    sys.argv = ['bitmappy', *json.loads(sys.argv[1])]
+    command_line = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
+    sys.argv = ['bitmappy', '--no-unhandled-events', *command_line]
 
     if __name__ == '__main__':
         from bitmappy.ai_manager import shut_down_running_ai_workers
@@ -2735,28 +3515,186 @@ ASKING_RUN_PROGRAM = textwrap.dedent("""
 """)
 
 
-def run_in_a_child(*, program: str, argument: object) -> tuple[int, dict]:
-    """Run a program in a process of its own, on the dummy drivers, with the AI service nowhere.
+# A live run that asks the AI, with the training library its real requests hold, and quits
+ASK_AND_QUIT_PROGRAM = textwrap.dedent("""
+    import json
+    import multiprocessing
+    import signal
+    import sys
+    from multiprocessing.reduction import ForkingPickler
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    arguments = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
+    sys.argv = ['bitmappy', *arguments['command_line']]
+
+    if __name__ == '__main__':
+        from bitmappy import ai_manager
+        from bitmappy.editor import BitmapEditorScene
+        from bitmappy.sprite_inspection import load_ai_training_data
+        from glitchygames.engine import GameEngine
+        from glitchygames.engine.game_engine import exit_on_signal
+        from src.apps.bitmappy.tests.ai_worker_stand_ins import read_nothing
+
+        multiprocessing.set_start_method('spawn')
+        if arguments['worker_reads']:
+            # It ends by itself however slowly it starts
+            ai_manager.AI_WORKER_JOIN_TIMEOUT_SECONDS = 60.0
+        else:
+            # It never ends by itself
+            ai_manager.AI_WORKER_JOIN_TIMEOUT_SECONDS = 0.0
+            ai_manager.run_ai_worker_process = read_nothing
+        GameEngine(game=BitmapEditorScene)
+        load_ai_training_data()
+        editor = SimpleNamespace(canvas=None, debug_text=SimpleNamespace(text=''), all_sprites=[])
+        manager = ai_manager.AIManager(editor)
+        manager.setup()
+        worker = manager.ai_process
+        requests = manager.ai_request_queue
+        responses = manager.ai_response_queue
+
+        request_bytes = []
+        real_put = requests.put
+
+        def counted_put(item, **options):
+            request_bytes.append(len(ForkingPickler.dumps(item)))
+            real_put(item, **options)
+
+        requests.put = counted_put
+        for prompt in arguments['prompts']:
+            manager.on_text_submit_event(prompt)
+        if arguments['quits_once_written_to']:
+            requests._reader.poll(None)
+        if arguments['worker_reads']:
+            # Read below, after the shutdown: cleanup closes the queue it has
+            manager.ai_response_queue = None
+        if arguments['interrupted']:
+            signal.signal(signal.SIGTERM, exit_on_signal)
+            real_join = worker.join
+
+            def interrupted_join(timeout=None):
+                worker.join = real_join
+                signal.raise_signal(signal.SIGTERM)
+
+            worker.join = interrupted_join
+
+        result = {}
+        try:
+            if arguments['cleans_up']:
+                manager.cleanup()
+            result['answers'] = [
+                responses.get(timeout=30)[1].content
+                for _ in arguments['prompts']
+                if arguments['worker_reads']
+            ]
+        finally:
+            result['request_bytes'] = sum(request_bytes)
+            result['worker_exit_code'] = worker.exitcode
+            print(json.dumps(result))
+""")
+
+
+def ask_and_quit(
+    *,
+    prompts: Sequence[str],
+    worker_reads: bool = False,
+    quits_once_written_to: bool = True,
+    interrupted: bool = False,
+    cleans_up: bool = True,
+) -> tuple[int, dict]:
+    """Ask the AI and quit, in a process of its own that is stopped if the quit hangs.
+
+    Args:
+        prompts: What is asked.
+        worker_reads: The real worker runs, which answers at once that there is no service; False
+            is one that reads no request.
+        quits_once_written_to: The first request is being written to the worker's pipe as the run
+            quits; False quits at once, with all of them perhaps still to be written.
+        interrupted: A SIGTERM arrives in the shutdown's first wait for the worker.
+        cleans_up: False exits without the manager's cleanup, as a signal just before it does.
 
     Returns:
-        Its exit code, and the JSON its last line of output is.
+        The run's exit code, and what it saw.
 
     """
-    environment = {
+    return run_in_a_child(
+        program=ASK_AND_QUIT_PROGRAM,
+        argument={
+            'command_line': WINDOWED_ARGUMENTS,
+            'prompts': prompts,
+            'worker_reads': worker_reads,
+            'quits_once_written_to': quits_once_written_to,
+            'interrupted': interrupted,
+            'cleans_up': cleans_up,
+        },
+        # A worker that reads is waited for however slowly it starts
+        timeout_seconds=CHILD_TIMEOUT_SECONDS if worker_reads else QUIT_TIMEOUT_SECONDS,
+    )
+
+
+def child_environment() -> dict[str, str]:
+    """Return a child run's environment: the dummy drivers, and the AI service nowhere.
+
+    Returns:
+        The whole environment.
+
+    """
+    return {
         **os.environ,
         'PYGAME_HIDE_SUPPORT_PROMPT': '1',
         'SDL_VIDEODRIVER': 'dummy',
         'SDL_AUDIODRIVER': 'dummy',
         ai_link.INSTALL_ROOT_ENVIRONMENT_VARIABLE: NOWHERE,
     }
-    completed = run_command(
-        command=[sys.executable, '-c', program, json.dumps(argument)],
-        environment=environment,
-        timeout_seconds=CHILD_TIMEOUT_SECONDS,
-        capture_output=OutputCapture.APART,
-    )
-    assert completed.stdout.strip(), completed.stderr[-2000:]
-    return completed.returncode, json.loads(completed.stdout.splitlines()[-1])
+
+
+def run_in_a_child(
+    *, program: str, argument: object, timeout_seconds: float = CHILD_TIMEOUT_SECONDS
+) -> tuple[int, dict]:
+    """Run a program in a process of its own, on the dummy drivers, with the AI service nowhere.
+
+    Its standard error (and its workers', who share it) goes to this process's, which pytest shows
+    when the test fails. It is a file until then, so a child that hangs, which fails the test at
+    the time limit, has its log shown too: ``run_command``'s pipes lose it on Windows.
+
+    The program's argument is JSON in a file, whose path is its command line's only argument: a long
+    prompt does not fit a Windows command line.
+
+    Returns:
+        Its exit code, and the JSON its last line of output is.
+
+    """
+    with (
+        tempfile.TemporaryDirectory() as argument_folder,
+        tempfile.TemporaryFile(mode='w+', encoding='utf-8', errors='replace') as output_file,
+        tempfile.TemporaryFile(mode='w+', encoding='utf-8', errors='replace') as error_file,
+    ):
+        argument_path = Path(argument_folder) / 'argument.json'
+        argument_path.write_text(json.dumps(argument), encoding='utf-8')
+        command = [sys.executable, '-c', program, str(argument_path)]
+        # On every platform. Quoting at most doubles a part, and adds two quotes and a space
+        assert sum(2 * len(part) + 3 for part in command) < WINDOWS_COMMAND_LINE_CHARACTERS
+        child = start_command(
+            command=command,
+            environment=child_environment(),
+            output=output_file,
+            errors=ErrorOutput.TO_FILE,
+            # The root, which the child's workers import these tests' stand-ins from
+            options=StartOptions(error_file=error_file, working_directory=REPOSITORY_ROOT),
+        )
+        try:
+            exit_code = wait_for_exit(child=child, seconds=timeout_seconds)
+        finally:
+            try:
+                stop_command(process=child)
+            finally:
+                error_file.seek(0)
+                child_log = error_file.read()
+                sys.stderr.write(child_log)
+        output_file.seek(0)
+        output = output_file.read()
+    assert output.strip(), child_log[-2000:]
+    return exit_code, json.loads(output.splitlines()[-1])
 
 
 def run_with_real_processes(
@@ -2796,11 +3734,439 @@ def nothing_started(*, reason: str) -> dict[str, object]:
     }
 
 
+# A live run with the real worker, whose AI service is the test. Told to by the test, it ends with
+# no cleanup at all, as a killed editor does, or reads every answer and quits
+WATCHED_WORKER_PROGRAM = textwrap.dedent("""
+    import json
+    import multiprocessing
+    import os
+    import sys
+    from types import SimpleNamespace
+
+    arguments = json.loads(sys.argv[1])
+    sys.argv = ['bitmappy', '--no-unhandled-events', *arguments['command_line']]
+
+    if __name__ == '__main__':
+        from bitmappy import ai_manager
+        from bitmappy.editor import BitmapEditorScene
+        from glitchygames.engine import GameEngine
+        from src.apps.bitmappy.tests import ai_worker_stand_ins
+
+        ai_worker_stand_ins.log_where_it_hangs()
+        # Before its worker starts: the test takes the editor's connection first
+        test = ai_worker_stand_ins.connect_to_the_test()
+        multiprocessing.set_start_method('spawn')
+        ai_manager.run_ai_worker_process = (
+            ai_worker_stand_ins.run_with_the_test_as_its_service
+            if arguments['worker_connects']
+            else ai_worker_stand_ins.never_connect
+        )
+        # The worker ends by itself at a quit, however slow the machine
+        ai_manager.AI_WORKER_JOIN_TIMEOUT_SECONDS = 60.0
+        GameEngine(game=BitmapEditorScene)
+        editor = SimpleNamespace(canvas=None, debug_text=SimpleNamespace(text=''), all_sprites=[])
+        manager = ai_manager.AIManager(editor)
+        manager.setup()
+        worker = manager.ai_process
+        responses = manager.ai_response_queue
+        for _ in range(arguments['requests']):
+            manager.on_text_submit_event('a ball')
+        ai_worker_stand_ins.wait_to_be_told_to_end(lines=test, worker=worker)
+        if arguments['quits']:
+            answers = [
+                len(responses.get(timeout=60)[1].content) for _ in range(arguments['requests'])
+            ]
+            manager.cleanup()
+            print(json.dumps({'answers': answers, 'worker_exit_code': worker.exitcode}))
+        else:
+            if arguments['leaves_an_answer_unread']:
+                responses._reader.poll(None)
+            os._exit(arguments['exit_code'])
+""")
+# What the program above exits with when it ends with no cleanup: no other end gives it (1 is an
+# exception, and 3 is ``abort`` on Windows)
+ENDED_WITHOUT_CLEANUP = 97
+# How long a failing test waits for the editor to say how its worker is: it may still be starting
+REPORT_SECONDS = 30.0
+
+
+class WatchedEditor:
+    """The process that starts a watched worker, and the test's connection to it."""
+
+    def __init__(self, *, process: subprocess.Popen[str], connection: socket.socket) -> None:
+        """Take the editor's connection."""
+        connection.settimeout(REPORT_SECONDS)
+        self.process = process
+        self.connection = connection
+        self.lines = connection.makefile('r', encoding='utf-8', newline='\n')
+        # Not ``process.pid`` on Windows: that is the virtual environment's launcher
+        self.pid = int(self.lines.readline())
+
+    def tell_to_end(self) -> None:
+        """Send the line ``WATCHED_WORKER_PROGRAM`` waits for before it ends."""
+        self.connection.sendall(f'{END}\n'.encode())
+
+    def describe(self) -> str:
+        """Say whether it and its worker run, for a failure message.
+
+        Returns:
+            The description.
+
+        """
+        exit_code = self.process.poll()
+        if exit_code is not None:
+            return f'the editor, process {self.pid}, ended with {exit_code}'
+        try:
+            self.connection.sendall(f'{REPORT}\n'.encode())
+            report = self.lines.readline().strip() or 'nothing: it closed the connection'
+        except OSError as error:
+            report = f'nothing ({error!r})'
+        return f'the editor, process {self.pid}, runs, and asked about its worker says {report}'
+
+    def close(self) -> None:
+        """Close the connection."""
+        with self.connection, self.lines:
+            pass
+
+
+class WatchedWorker:
+    """The test's end of a real worker's connection: its AI service, and how its end is seen."""
+
+    def __init__(self, *, connection: socket.socket) -> None:
+        """Take the worker's connection, and read which process it is."""
+        connection.settimeout(WAIT_SECONDS)
+        self.connection = connection
+        self.lines = connection.makefile('r', encoding='utf-8', newline='\n')
+        self.pid = int(self.lines.readline())
+        self.has_ended = False
+
+    def wait_for_a_request(self) -> None:
+        """Wait until the worker starts on a request: it is then busy until it is answered."""
+        assert self.lines.readline() == f'{ASKED}\n'
+
+    def answer(self, *, characters: int) -> None:
+        """Answer the request it is waiting on."""
+        self.connection.sendall(f'{characters}\n'.encode())
+
+    def wait_for_its_end(self) -> None:
+        """Wait for the process to end: the system then closes its connection."""
+        try:
+            remaining = self.lines.read()
+        except TimeoutError:
+            pytest.fail(f'hung: the worker did not end within {WAIT_SECONDS} s', pytrace=False)
+        except ConnectionError:
+            # How Windows may close it
+            remaining = ''
+        self.has_ended = True
+        assert not remaining
+
+    def stop(self) -> None:
+        """End it if it still runs, and close the connection, whatever happened to the worker.
+
+        Its end is looked for first, as a test that failed early has not waited for it, and the
+        system may have given its process id to another process since. It may still end between
+        the look and the signal, which is then no error: a failing test's own error must show.
+        """
+        with self.connection, self.lines:
+            if not self.has_ended and not self._connection_has_ended():
+                # Windows has more than one error for a process that has gone
+                with contextlib.suppress(OSError):
+                    os.kill(self.pid, signal.SIGTERM)
+
+    def _connection_has_ended(self) -> bool:
+        """Look, without waiting, whether the worker's end of the connection is closed.
+
+        Returns:
+            True when it is; False while the worker holds it open.
+
+        """
+        self.connection.settimeout(0)
+        try:
+            while self.connection.recv(1024):
+                # Lines the test did not read
+                pass
+        except BlockingIOError:
+            return False
+        except ConnectionError:
+            # How Windows may close it
+            pass
+        return True
+
+
+def accept_from(
+    *,
+    listener: socket.socket,
+    process: subprocess.Popen[str],
+    who: str,
+    describe: Callable[[], str],
+    seconds: float,
+) -> socket.socket:
+    """Take the next connection, or fail with what runs instead; the log follows it.
+
+    Args:
+        listener: Where it connects.
+        process: The editor: once it has ended, nothing will connect.
+        who: Who connects, for the failure message.
+        describe: Says what runs, for the failure message.
+        seconds: The hang backstop.
+
+    Returns:
+        The connection.
+
+    """
+
+    def is_connecting() -> bool:
+        return bool(select.select([listener], [], [], 0)[0])
+
+    wait_until(
+        lambda: process.poll() is not None or is_connecting(),
+        what=lambda: f'{who} connecting ({describe()})',
+        seconds=seconds,
+    )
+    # Looked at again: an editor that has ended may have connected first
+    if not is_connecting():
+        pytest.fail(f'{who} never connected: {describe()}')
+    connection, _address = listener.accept()
+    return connection
+
+
+@contextlib.contextmanager
+def editor_with_a_watched_worker(
+    *,
+    requests: int,
+    quits: bool = False,
+    leaves_an_answer_unread: bool = False,
+    worker_connects: bool = True,
+    worker_seconds: float = WAIT_SECONDS,
+) -> Generator[tuple[WatchedEditor, WatchedWorker]]:
+    """Start a live run in a process of its own with a real worker, and stop both afterwards.
+
+    Args:
+        requests: How many requests it makes.
+        quits: Told to end, it reads an answer to each and quits; False ends it with ``os._exit``.
+        leaves_an_answer_unread: It ends only once the worker is writing an answer.
+        worker_connects: False starts a worker that does nothing, for the failure it gives.
+        worker_seconds: The hang backstop for the worker connecting.
+
+    Yields:
+        The running editor, and its worker.
+
+    """
+    with (
+        socket.create_server(('127.0.0.1', 0)) as listener,
+        tempfile.TemporaryFile(mode='w+', encoding='utf-8', errors='replace') as error_file,
+    ):
+        arguments = {
+            'command_line': WINDOWED_ARGUMENTS,
+            'requests': requests,
+            'quits': quits,
+            'leaves_an_answer_unread': leaves_an_answer_unread,
+            'worker_connects': worker_connects,
+            'exit_code': ENDED_WITHOUT_CLEANUP,
+        }
+        process = start_command(
+            command=[sys.executable, '-c', WATCHED_WORKER_PROGRAM, json.dumps(arguments)],
+            environment={
+                **child_environment(),
+                SERVICE_PORT_ENVIRONMENT_VARIABLE: str(listener.getsockname()[1]),
+            },
+            output=None,
+            errors=ErrorOutput.TO_FILE,
+            options=StartOptions(error_file=error_file, working_directory=REPOSITORY_ROOT),
+        )
+        with contextlib.ExitStack() as stops:
+            # Run last to first: the worker, its starter, then the log of both
+            stops.callback(lambda: sys.stderr.write(read_from_the_start(file=error_file)))
+            stops.callback(stop_command, process=process)
+            editor = WatchedEditor(
+                process=process,
+                connection=accept_from(
+                    listener=listener,
+                    process=process,
+                    who='the editor',
+                    describe=lambda: f'its exit status is {process.poll()}',
+                    seconds=WAIT_SECONDS,
+                ),
+            )
+            stops.callback(editor.close)
+            worker = WatchedWorker(
+                connection=accept_from(
+                    listener=listener,
+                    process=process,
+                    who='the worker',
+                    describe=editor.describe,
+                    seconds=worker_seconds,
+                )
+            )
+            stops.callback(worker.stop)
+            yield editor, worker
+
+
+def read_from_the_start(*, file: IO[str]) -> str:
+    """Read a file a child wrote through its descriptor.
+
+    Returns:
+        Its text.
+
+    """
+    file.seek(0)
+    return file.read()
+
+
+class TestAWatchedWorkerThatNeverConnects:
+    """The failure says what ran and shows its log: PR #406's Windows run left only a timeout."""
+
+    def test_one_that_runs_is_named(self):
+        with (
+            pytest.raises(pytest.fail.Exception, match='hung: the worker connecting') as failure,
+            editor_with_a_watched_worker(requests=0, worker_connects=False, worker_seconds=0),
+        ):
+            pytest.fail('the worker connected')
+
+        message = str(failure.value)
+        assert re.search(r'the editor, process \d+, runs', message)
+        assert re.search(r'"worker_pid": \d+, "worker_exit_code": null', message)
+
+    def test_an_editor_that_ended_is_not_waited_for(self, mocker, capsys):
+        mocker.patch.object(
+            sys.modules[__name__], 'WATCHED_WORKER_PROGRAM', "import sys; sys.exit('why')"
+        )
+
+        with (
+            pytest.raises(
+                pytest.fail.Exception, match='the editor never connected: its exit status is 1'
+            ),
+            editor_with_a_watched_worker(requests=0),
+        ):
+            pytest.fail('the editor connected')
+
+        assert capsys.readouterr().err == 'why\n'
+
+
+class TestStoppingAWatchedWorker:
+    """The tests' own cleanup signals only a worker that still runs, and raises nothing."""
+
+    @staticmethod
+    def watched_worker() -> tuple[socket.socket, WatchedWorker]:
+        """Connect a stand-in worker, whose process id is never signaled for real.
+
+        Returns:
+            The worker's end of the connection, and the test's.
+
+        """
+        workers_end, tests_end = socket.socketpair()
+        workers_end.sendall(b'123456789\n')
+        return workers_end, WatchedWorker(connection=tests_end)
+
+    def test_one_that_ended_unnoticed_is_not_signaled(self, mocker):
+        """Its process id may be another process's by now."""
+        kill = mocker.patch.object(os, 'kill')
+        workers_end, worker = self.watched_worker()
+        workers_end.sendall(f'{ASKED}\n'.encode())
+        workers_end.close()
+
+        worker.stop()
+
+        kill.assert_not_called()
+        assert worker.connection.fileno() == -1
+
+    def test_one_that_ends_before_the_signal_is_no_error(self, mocker):
+        kill = mocker.patch.object(os, 'kill', side_effect=ProcessLookupError)
+        workers_end, worker = self.watched_worker()
+        with workers_end:
+            worker.stop()
+
+        kill.assert_called_once_with(123456789, signal.SIGTERM)
+        assert worker.connection.fileno() == -1
+
+    def test_one_whose_connection_is_reset_has_ended(self, mocker):
+        """As Windows may end a killed process's connection."""
+        kill = mocker.patch.object(os, 'kill')
+        with socket.create_server(('127.0.0.1', 0)) as listener:
+            workers_end = socket.create_connection(listener.getsockname())
+            workers_end.sendall(b'123456789\n')
+            connection, _address = listener.accept()
+        worker = WatchedWorker(connection=connection)
+        # Closed with no time to linger, a connection is reset. Windows' structure has shorts
+        linger = struct.pack('hh' if sys.platform == 'win32' else 'ii', 1, 0)
+        workers_end.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, linger)
+        workers_end.close()
+
+        worker.wait_for_its_end()
+        worker.stop()
+
+        kill.assert_not_called()
+
+
 class TestRealWorker:
     """With real processes: a live run starts one, and no other run starts any.
 
     The worker that would start reports the AI service not installed: it is nowhere here.
     """
+
+    def test_a_child_gets_an_argument_longer_than_a_windows_command_line(self):
+        """Whole, whatever characters it holds (PR #394's Windows run could not start one)."""
+        argument = '"█\\ é"' * WINDOWS_COMMAND_LINE_CHARACTERS
+        program = (
+            'import json, sys; from pathlib import Path; '
+            "print(json.dumps(json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))))"
+        )
+
+        exit_code, received = run_in_a_child(program=program, argument=argument)
+
+        assert exit_code == ExitCode.SUCCESS
+        assert received == argument
+
+    def test_the_childs_log_is_shown_when_a_test_fails(self, capsys):
+        """Its standard error is this test's: a failure on CI left no word of the shutdown."""
+        run_in_a_child(
+            program="import sys; print('why', file=sys.stderr); print('{}')", argument={}
+        )
+
+        assert capsys.readouterr().err == 'why\n'
+
+    def test_the_log_of_a_child_that_hangs_is_shown(self, mocker, capsys):
+        """The time limit, here none at all once the child has written, does not lose its log."""
+        real_start_command = start_command
+
+        def started_and_hung(*, options, **rest):
+            child = real_start_command(options=options, **rest)
+            log_descriptor = required(options.error_file, what="the child's log").fileno()
+            wait_until(
+                lambda: os.fstat(log_descriptor).st_size > 0, what='the child writing its log'
+            )
+            return child
+
+        mocker.patch.object(sys.modules[__name__], 'start_command', side_effect=started_and_hung)
+        program = (
+            "import sys, threading; print('why', file=sys.stderr, flush=True); "
+            'threading.Event().wait()'
+        )
+
+        with pytest.raises(pytest.fail.Exception, match='hung: the child ending'):
+            run_in_a_child(program=program, argument={}, timeout_seconds=0)
+
+        assert capsys.readouterr().err == 'why\n'
+
+    def test_the_log_is_shown_when_the_child_cannot_be_stopped(self, mocker, capsys):
+        """An error from the stop, as from a group that outlives its kill, does not lose the log."""
+        real_stop_command = stop_command
+
+        def stopped_with_an_error(*, process):
+            real_stop_command(process=process)
+            message = 'planted'
+            raise ProcessGroupSurvivedError(message)
+
+        mocker.patch.object(
+            sys.modules[__name__], 'stop_command', side_effect=stopped_with_an_error
+        )
+
+        with pytest.raises(ProcessGroupSurvivedError, match='planted'):
+            run_in_a_child(
+                program="import sys; print('why', file=sys.stderr); print('{}')", argument={}
+            )
+
+        assert capsys.readouterr().err == 'why\n'
 
     def test_a_live_run_starts_one_worker(self):
         """The measure can see a worker."""
@@ -2810,6 +4176,106 @@ class TestRealWorker:
         assert result['queues'] is True
         assert str(result['shown']).startswith('Processing AI request')
         assert result['children_after_cleanup'] == 0
+
+    @pytest.mark.parametrize(
+        ('prompts', 'quits_once_written_to'),
+        [
+            pytest.param(['a ball'] * 3, True, id='three-requests'),
+            pytest.param(['a ball' + ' of wool' * 10_000], True, id='one-large-request'),
+            pytest.param(['a ball'] * 3, False, id='right-after-asking'),
+        ],
+    )
+    def test_a_quit_with_requests_unread_ends(self, prompts, quits_once_written_to):
+        """More is unread than the pipe holds, so a part can never be written.
+
+        bugs/2026-12-15-bitmappy-quit-hangs-with-ai-requests-unread.md.
+        """
+        exit_code, result = ask_and_quit(
+            prompts=prompts, quits_once_written_to=quits_once_written_to
+        )
+
+        assert result['request_bytes'] > PIPE_BYTES
+        assert exit_code == ExitCode.SUCCESS
+
+    def test_an_interrupted_quit_with_requests_unread_ends(self):
+        """A signal ends cleanup in its wait for the worker, and the process still exits."""
+        exit_code, result = ask_and_quit(prompts=['a ball'] * 3, interrupted=True)
+
+        assert result['request_bytes'] > PIPE_BYTES
+        assert 'answers' not in result
+        assert exit_code == ExitCode.TERMINATED
+
+    def test_an_exit_without_cleanup_with_requests_unread_ends(self):
+        """A second signal, before cleanup starts, skips it: nothing in it may be needed."""
+        exit_code, result = ask_and_quit(prompts=['a ball'] * 3, cleans_up=False)
+
+        assert result['request_bytes'] > PIPE_BYTES
+        assert exit_code == ExitCode.SUCCESS
+
+    def test_a_worker_that_answers_gets_every_request_and_the_shutdown_message(self):
+        """An exit that does not wait for the queue's writing loses nothing the worker reads."""
+        exit_code, result = ask_and_quit(
+            prompts=['a ball'] * 3, worker_reads=True, quits_once_written_to=False
+        )
+
+        assert result['request_bytes'] > PIPE_BYTES
+        assert result['answers'] == ['AI features not available'] * 3
+        # It ended by itself: stopped, it would have a signal's code
+        assert result['worker_exit_code'] == 0
+        assert exit_code == ExitCode.SUCCESS
+
+    def test_an_idle_worker_ends_with_an_editor_that_cleans_nothing_up(self):
+        """bugs/2026-12-15-a-killed-bitmappy-leaves-its-ai-worker-running.md."""
+        with editor_with_a_watched_worker(requests=0) as (editor, worker):
+            editor.tell_to_end()
+
+            assert wait_for_exit(child=editor.process) == ENDED_WITHOUT_CLEANUP
+            worker.wait_for_its_end()
+
+    def test_a_busy_worker_ends_with_an_editor_that_cleans_nothing_up(self):
+        """Its request is never answered: waiting on the queue alone would not see the end."""
+        with editor_with_a_watched_worker(requests=1) as (editor, worker):
+            worker.wait_for_a_request()
+            editor.tell_to_end()
+
+            assert wait_for_exit(child=editor.process) == ENDED_WITHOUT_CLEANUP
+            worker.wait_for_its_end()
+
+    def test_a_worker_with_an_unread_answer_ends_with_an_editor_that_cleans_nothing_up(self):
+        """More than its pipe holds: an ordinary exit would wait for it to be read."""
+        with editor_with_a_watched_worker(requests=1, leaves_an_answer_unread=True) as (
+            editor,
+            worker,
+        ):
+            worker.wait_for_a_request()
+            worker.answer(characters=4 * PIPE_BYTES)
+            editor.tell_to_end()
+
+            assert wait_for_exit(child=editor.process) == ENDED_WITHOUT_CLEANUP
+            worker.wait_for_its_end()
+
+    @pytest.mark.skipif(sys.platform == 'win32', reason='SIGSTOP and SIGCONT are POSIX')
+    def test_a_suspended_editor_keeps_its_worker(self):
+        """While it is stopped the worker answers one request and starts the next."""
+        with editor_with_a_watched_worker(requests=2, quits=True) as (editor, worker):
+            worker.wait_for_a_request()
+            os.kill(editor.process.pid, signal.SIGSTOP)
+            try:
+                _pid, status = os.waitpid(editor.process.pid, os.WUNTRACED)
+                assert os.WIFSTOPPED(status)
+                worker.answer(characters=1)
+                worker.wait_for_a_request()
+                worker.answer(characters=2)
+            finally:
+                os.kill(editor.process.pid, signal.SIGCONT)
+            editor.tell_to_end()
+            result = json.loads(required(editor.process.stdout, what="the editor's output").read())
+
+            assert wait_for_exit(child=editor.process) == ExitCode.SUCCESS
+            worker.wait_for_its_end()
+
+        # 0: it ended by itself, at the shutdown message
+        assert result == {'answers': [1, 2], 'worker_exit_code': 0}
 
     @pytest.mark.parametrize(('arguments', 'reason'), OFF_RUNS)
     def test_a_run_it_is_off_in_starts_no_process(self, arguments, reason):

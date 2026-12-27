@@ -773,7 +773,9 @@ def check_route_to_pickup(answered: Answered) -> tuple[bool, str]:
 
 
 def check_muncher_controls(answered: Answered) -> tuple[bool, str]:
-    """Judge an answer about muncher controls.
+    """Judge an answer about muncher controls: the move keys, and P to pause.
+
+    Esc is no pause key (the owner, 2026-12-19): it quits on the pause screen.
 
     Returns:
         Whether it passed, and if not, why.
@@ -781,7 +783,7 @@ def check_muncher_controls(answered: Answered) -> tuple[bool, str]:
     """
     return verdict(
         require(
-            answered.says(r'arrow|wasd|w.?a.?s.?d', r'\bp\b|esc'), 'should give move and pause keys'
+            answered.says(r'arrow|wasd|w.?a.?s.?d', r'\bp\b'), 'should give move and pause keys'
         )
     )
 

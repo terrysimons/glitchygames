@@ -34,7 +34,7 @@ from __future__ import annotations
 
 import pydantic
 
-from glitchygames.engine_context import ContextSlot, current_context
+from glitchygames.engine_context import ContextSlot, SlotRestore, current_context
 from glitchygames.lighting.lights import (
     AmbientLight,
 )
@@ -66,9 +66,33 @@ class _AmbientDeclarations(pydantic.BaseModel):
     declarations: tuple[AmbientDeclaration, ...] = ()
 
 
+def _capture_ambient_declarations(ambient: _AmbientDeclarations) -> SlotRestore:
+    """Capture the context's ambient declarations (an immutable tuple).
+
+    Rule 7 of glitchygames/engine_context.py.
+
+    Args:
+        ambient: The context's value.
+
+    Returns:
+        Puts it back in place.
+
+    """
+    declarations = ambient.declarations
+
+    def restore() -> None:
+        # Only when the build changed it: assigning a pydantic field marks it set
+        if ambient.declarations is not declarations:
+            ambient.declarations = declarations
+
+    return restore
+
+
 # Each engine context's ambient declarations (glitchygames.engine_context)
 AMBIENT_DECLARATIONS_SLOT: ContextSlot[_AmbientDeclarations] = ContextSlot(
-    name='glitchygames.lighting.ambient.ambient_declarations', factory=_AmbientDeclarations
+    name='glitchygames.lighting.ambient.ambient_declarations',
+    factory=_AmbientDeclarations,
+    capture=_capture_ambient_declarations,
 )
 
 

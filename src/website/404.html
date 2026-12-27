@@ -1,0 +1,44 @@
+<!doctype html>
+<!--
+  play.glitchy.games' "not found" page: CloudFront answers a missing file at any path with this
+  page and status 404 (glitchy_site.site_stack, the distribution's error responses). Links are
+  absolute paths, as the page is shown at any depth (/games/nope/). Self-contained: no outside
+  scripts, styles, fonts or images.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Not found: GlitchyGames</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --background: #111317;
+      --text: #e8e6e1;
+      --muted: #9a9890;
+      --accent: #e8b84a;
+    }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 1.25rem;
+      padding: 2rem 16px;
+      background: var(--background);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+    h1 { margin: 0; font-size: clamp(1.25rem, 3vw, 2rem); }
+    p { margin: 0; color: var(--muted); text-align: center; }
+    a { color: var(--accent); }
+  </style>
+</head>
+<body>
+  <h1>Nothing here</h1>
+  <p>This page doesn't exist, or it moved.</p>
+  <p><a href="/">GlitchyGames</a> &middot; <a href="/games/">The games</a></p>
+</body>
+</html>

@@ -16,10 +16,13 @@ from typing import TYPE_CHECKING, Self, assert_never
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
+from glitchygames.engine_context import capture_list_items
 from glitchygames.randomness import random_stream
 
 if TYPE_CHECKING:
     import random
+
+    from glitchygames.engine_context import SlotRestore
 
 DEFAULT_MAXIMUM_OFFSET = 32.0
 # The engine random stream shakes draw from (glitchygames/randomness.py)
@@ -311,6 +314,16 @@ class ScreenShake:
     def clear(self) -> None:
         """Stop every shake immediately."""
         self._active.clear()
+
+    def capture_state(self) -> SlotRestore:
+        """Capture the running shakes (a failed engine build puts them back).
+
+        Rule 7 of glitchygames/engine_context.py; the scene manager's run state holds this.
+
+        Returns:
+            Puts the same shakes back.
+        """
+        return capture_list_items(self._active)
 
     @property
     def offset(self) -> tuple[float, float]:

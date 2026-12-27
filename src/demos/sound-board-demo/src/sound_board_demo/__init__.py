@@ -184,8 +184,9 @@ class Game(Scene):
         action_map = ActionMap.from_engine_options(options)
         for action, scancode in zip(STEP_ACTIONS, STEP_SCANCODES, strict=True):
             action_map.bind(action, scancode=scancode)
-        action_map.bind(ACTION_ROW_UP, scancode=pygame.KSCAN_UP)
-        action_map.bind(ACTION_ROW_DOWN, scancode=pygame.KSCAN_DOWN)
+        # A held arrow keeps moving through the rows
+        action_map.bind(ACTION_ROW_UP, scancode=pygame.KSCAN_UP, key_repeats=True)
+        action_map.bind(ACTION_ROW_DOWN, scancode=pygame.KSCAN_DOWN, key_repeats=True)
         action_map.bind(ACTION_CYCLE_LABELS, scancode=pygame.KSCAN_L)
         action_map.bind(ACTION_CHORD, scancode=pygame.KSCAN_C)
         return action_map

@@ -1,7 +1,8 @@
 # Grype vulnerability-scan policy for glitchygames (adapted from exoneris .grype.yaml).
 #
 # nox -s security-scan runs `grype sbom:docs/sbom.cyclonedx.json --fail-on high --config
-# .grype.yaml`: a high or critical finding fails the session unless this file lists it.
+# .grype.yaml`, and the same on the SBOM it writes for every other tracked lock file: a high or
+# critical finding in any of them fails the session unless this file lists it.
 #
 # Reviewed exceptions follow the same convention as the license EXCEPTIONS in
 # scripts/check_licenses.py: every entry records WHAT is ignored, WHY it is safe in this project,

@@ -288,11 +288,13 @@ def test_the_dt_demo_script_presses_every_dt_demo_control():
     assert read_keys <= pressed_keys
 
 
-def test_the_text_input_script_types_and_submits():
+def test_the_text_input_script_types_and_submits(request):
     """The script focuses the box, clears its text, types GLITCHYGAMES and presses Return."""
     events = scripted_events_in_frame_order(script=text_input_demo_script())
     box = InputBox(x=0, y=0, width=200, height=20, text='Test')
     box.activate()
+    # The test's own box holds SDL's key repeat until it lets go, as the scene's cleanup would
+    request.addfinalizer(box.deactivate)
     submitted = False
     for event in events:
         if event.type == pygame.KEYDOWN:

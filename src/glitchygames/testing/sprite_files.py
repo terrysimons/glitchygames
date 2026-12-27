@@ -373,12 +373,12 @@ def check_animation_timings_survive_a_save_round_trip(
 
     """
     original_sprite = AnimatedSprite(str(sprite_file))
-    if original_sprite.get_total_frame_count() == 1:
-        pytest.skip('single-frame sprites are saved in the static format, without timing')
+    original_timings = _animation_timings(sprite_data=_read_sprite_data(sprite_file=sprite_file))
+    if not original_timings:
+        pytest.skip('a still picture is saved in the static format, without timing')
     saved_file = directory / sprite_file.name
     original_sprite.save(str(saved_file), 'toml')
 
-    original_timings = _animation_timings(sprite_data=_read_sprite_data(sprite_file=sprite_file))
     saved_timings = _animation_timings(sprite_data=_read_sprite_data(sprite_file=saved_file))
     if saved_timings != original_timings:
         message = f'{sprite_file}: saved timings {saved_timings} != original {original_timings}'
@@ -417,8 +417,6 @@ def check_hitboxes_survive_a_save_round_trip_unchanged(
     """
     original_sprite = AnimatedSprite(str(sprite_file))
     original_data = _read_sprite_data(sprite_file=sprite_file)
-    if original_sprite.get_total_frame_count() == 1 and 'animation' in original_data:
-        pytest.skip('a one-frame animation is saved in the static format')
     saved_file = directory / sprite_file.name
     original_sprite.save(str(saved_file), 'toml')
 
@@ -446,7 +444,7 @@ def check_pixels_survive_a_save_round_trip(*, sprite_file: Path, directory: Path
     )
     original_frames = _rgba_frames(sprite=original_sprite)
     reloaded_frames = list(_rgba_frames(sprite=reloaded_sprite).values())
-    # A one-frame sprite is saved in the static format, which may rename its animation
+    # A still picture's file holds no animation name, so its load may name it anew
     if len(reloaded_frames) != len(original_frames):
         message = (
             f'{sprite_file}: {len(reloaded_frames)} frames reloaded, '

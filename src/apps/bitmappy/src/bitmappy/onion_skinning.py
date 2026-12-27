@@ -15,7 +15,14 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Final, Protocol
 
-from glitchygames.engine_context import ContextSlot, current_context
+from glitchygames.engine_context import (
+    ContextSlot,
+    SlotRestore,
+    capture_dict_items,
+    capture_list_items,
+    capture_set_items,
+    current_context,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -94,6 +101,35 @@ class OnionSkinningManager:
 
         LOG.debug('OnionSkinningManager initialized')
 
+    def capture_state(self) -> SlotRestore:
+        """Capture every mark, the followed frames and the settings.
+
+        Rule 7 of glitchygames/engine_context.py.
+
+        Returns:
+            Puts them back into the same dicts, sets and lists.
+        """
+        restores = [
+            capture_dict_items(self.onion_skinning_enabled),
+            *(capture_dict_items(marks) for marks in self.onion_skinning_enabled.values()),
+            capture_dict_items(self._hand_marked),
+            *(capture_set_items(marked) for marked in self._hand_marked.values()),
+            capture_dict_items(self._frames_seen),
+            *(capture_list_items(frames) for frames in self._frames_seen.values()),
+        ]
+        frame_source = self._frame_source
+        global_onion_skinning_enabled = self.global_onion_skinning_enabled
+        onion_transparency = self.onion_transparency
+
+        def restore() -> None:
+            for restore_items in restores:
+                restore_items()
+            self._frame_source = frame_source
+            self.global_onion_skinning_enabled = global_onion_skinning_enabled
+            self.onion_transparency = onion_transparency
+
+        return restore
+
     def follow_frames(self, *, source: FrameSource) -> None:
         """Follow the edited sprite's frames: the marks set now are on its frames as they are.
 
@@ -151,6 +187,25 @@ class OnionSkinningManager:
         frames = self._frame_source.animations.get(animation)
         if frames is not None:
             self._frames_seen[animation] = list(frames)
+
+    def rename_animation(self, *, old_name: str, new_name: str) -> None:
+        """Move an animation's marks, and the frames they were set on, to its new name.
+
+        Called by the one place that moves the editor's name-keyed state when an animation is
+        renamed (``FilmStripCoordinator._move_name_keyed_state``), for the rename, its undo and its
+        redo.
+
+        Args:
+            old_name: The name the marks are under.
+            new_name: The name the animation has now.
+
+        """
+        if old_name in self.onion_skinning_enabled:
+            self.onion_skinning_enabled[new_name] = self.onion_skinning_enabled.pop(old_name)
+        if old_name in self._hand_marked:
+            self._hand_marked[new_name] = self._hand_marked.pop(old_name)
+        if old_name in self._frames_seen:
+            self._frames_seen[new_name] = self._frames_seen.pop(old_name)
 
     def toggle_frame_onion_skinning(self, animation: str, frame: int) -> bool:
         """Toggle onion skinning for a specific frame, by hand (a Shift+click, a controller's Y).
@@ -354,7 +409,9 @@ class OnionSkinningManager:
 
 # Each engine context's onion skinning manager, made on first use there
 ONION_SKINNING_MANAGER_SLOT: ContextSlot[OnionSkinningManager] = ContextSlot(
-    name='bitmappy.onion_skinning.manager', factory=OnionSkinningManager
+    name='bitmappy.onion_skinning.manager',
+    factory=OnionSkinningManager,
+    capture=OnionSkinningManager.capture_state,
 )
 
 

@@ -10,12 +10,12 @@ never leaves its area.
 from __future__ import annotations
 
 import math
-import secrets
 
 import pytest
 
 from glitchygames.physics import BoundsConstraint, PhysicsBehavior, PhysicsBody
 from glitchygames.randomness import random_stream, reset_streams
+from glitchygames.testing import regressed_seeds
 from mascot_demo.flight import FlightArea, WanderBehavior, WanderSettings
 
 AREA = FlightArea(left=100.0, top=50.0, right=400.0, bottom=250.0)
@@ -93,14 +93,19 @@ def test_the_path_is_the_same_for_the_same_seed_and_differs_for_another() -> Non
     assert max(math.dist(start, position) for position in first) > (AREA.right - AREA.left) / 10
 
 
-@pytest.mark.parametrize('seed', ['random', SEED, OTHER_SEED])
-def test_the_body_never_leaves_its_area_or_exceeds_its_speed(seed: int | str) -> None:
+@pytest.mark.parametrize('seed', regressed_seeds.seed_cases(saved=[SEED, OTHER_SEED]))
+def test_the_body_never_leaves_its_area_or_exceeds_its_speed(seed: int | str, request) -> None:
     """Over a minute of steps the body stays in its area, never faster than cruise speed.
 
     The speed bound allows the steering's one step of overshoot (its acceleration times dt). The
     ``random`` case draws a fresh seed each run and names it on failure.
     """
-    chosen_seed = secrets.randbits(64) if seed == 'random' else int(seed)
+    chosen_seed = regressed_seeds.resolve_seed(
+        seed,
+        node=request.node,
+        saved_in="beside SEED in this test's cases (test_mascot_demo_flight.py)",
+        bits=64,
+    )
     reset_streams(seed=chosen_seed)
     body = flying_body()
 

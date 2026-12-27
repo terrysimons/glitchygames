@@ -22,6 +22,7 @@ from glitchygames.events.base import (
     GameEvent,
     HashableEvent,
     VideoResizeEvent,
+    WindowDisplayChangedEvent,
     WindowEvent,
     WindowGeometryEvent,
     unhandled_event,
@@ -342,6 +343,22 @@ class WindowEvents(EventInterface):
         """
         # WINDOWTAKEFOCUS  none
 
+    @abc.abstractmethod
+    def on_window_display_changed_event(self: Self, event: WindowDisplayChangedEvent) -> None:
+        """Handle the window moving to another display (monitor).
+
+        The engine has already checked the window against the new display's desktop
+        (``GameEngine.process_window_event``). Refresh rate, scale and the fitted window size
+        are not re-read: pacing never follows the display's refresh rate and a ``FitScreen``
+        size is resolved once, as the run starts (glitchygames/screen_fit.py).
+
+        Args:
+            event (WindowDisplayChangedEvent): The event to handle; ``display_index`` is the
+                display SDL says the window is on now.
+
+        """
+        # WINDOWDISPLAYCHANGED display_index
+
 
 class WindowEventStubs(EventInterface):
     """Mixin for window events."""
@@ -504,6 +521,16 @@ class WindowEventStubs(EventInterface):
 
         """
         # WINDOWTAKEFOCUS  none
+        unhandled_event(self, event)
+
+    def on_window_display_changed_event(self: Self, event: WindowDisplayChangedEvent) -> None:
+        """Handle the window moving to another display (monitor).
+
+        Args:
+            event (WindowDisplayChangedEvent): The event to handle.
+
+        """
+        # WINDOWDISPLAYCHANGED display_index
         unhandled_event(self, event)
 
 
@@ -723,7 +750,10 @@ class GameEvents(EventInterface):
 
     @abc.abstractmethod
     def on_clipboard_update_event(self: Self, event: HashableEvent) -> None:
-        """Handle clipboard update events.
+        """Handle the clipboard changing (any program's copy, the game's own included).
+
+        The event carries no text: read the clipboard when it is needed. Live ones are dropped
+        during a replay; recorded ones are served.
 
         Args:
             event (HashableEvent): The event to handle.
@@ -733,7 +763,10 @@ class GameEvents(EventInterface):
 
     @abc.abstractmethod
     def on_locale_changed_event(self: Self, event: HashableEvent) -> None:
-        """Handle locale changed events.
+        """Handle the system's preferred locales changing.
+
+        The event carries no locale. Live ones are dropped during a replay; recorded ones are
+        served.
 
         Args:
             event (HashableEvent): The event to handle.
@@ -863,7 +896,7 @@ class GameEventStubs(EventInterface):
         unhandled_event(self, event)
 
     def on_clipboard_update_event(self: Self, event: HashableEvent) -> None:
-        """Handle clipboard update events.
+        """Handle the clipboard changing (any program's copy, the game's own included).
 
         Args:
             event (HashableEvent): The event to handle.
@@ -873,7 +906,7 @@ class GameEventStubs(EventInterface):
         unhandled_event(self, event)
 
     def on_locale_changed_event(self: Self, event: HashableEvent) -> None:
-        """Handle locale changed events.
+        """Handle the system's preferred locales changing.
 
         Args:
             event (HashableEvent): The event to handle.

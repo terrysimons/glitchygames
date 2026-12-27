@@ -314,6 +314,8 @@ class EditorSetup:
         # Use the proper method to set up animations with single frame
         animation_name = 'strip_1'  # Use a generic name for new sprites
         animated_sprite.animation_data = {animation_name: [frame1]}
+        # Nobody chose it: until a rename, one frame of it is saved as a still picture
+        animated_sprite.unchosen_animation_name = animation_name
         animated_sprite._is_looping = True  # type: ignore[reportPrivateUsage]  # Enable looping for the animation
 
         # Set up the frame manager properly
@@ -416,8 +418,9 @@ class EditorSetup:
             width=debug_width,
             height=debug_height,
             text='',  # Changed to empty string
-            parent=self.editor,  # Pass self as parent
+            parent=self.editor,
             groups=self.editor.all_sprites,
+            on_submit=self.editor.on_text_submit_event,
         )
 
     # ------------------------------------------------------------------
@@ -556,11 +559,9 @@ class EditorSetup:
             editor=self.editor,
         )
 
-        # The delegate initializes private editor attributes here because they are
+        # The delegate initializes the editor's undo/redo state here because it is
         # logically part of the undo/redo system setup. The delegate is tightly coupled
         # to BitmapEditorScene by design.
-        self.editor._is_drag_operation = False  # pyright: ignore[reportPrivateUsage]
-        self.editor.pixel_change_timer = None
         self.editor.applying_undo_redo = False
         self.editor.selection_recording_paused = False
 

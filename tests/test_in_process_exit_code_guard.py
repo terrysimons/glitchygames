@@ -3,8 +3,9 @@
 A game run in this process ends with SystemExit carrying its exit code: a headless replay's is
 ``REPLAY_DIVERGED`` when it stopped at its first divergence. Two tools once suppressed it
 (``contextlib.suppress(SystemExit)``), so a replay cut short by a divergence measured or watched
-only its first frames and said nothing (bugs/2026-12-07-in-process-replays-discarded-their-exit-
-code.md). The defect class, as a property: an in-process run's exit code is never discarded.
+only its first frames and said nothing
+(bugs/2026-12-07-in-process-replays-discarded-their-exit-code.md). The defect class, as a property:
+an in-process run's exit code is never discarded.
 
 So this scans every Python file of the repository's own code (the engine and members under
 ``src/``, ``scripts/``, ``tests/``, ``browser/``) for:

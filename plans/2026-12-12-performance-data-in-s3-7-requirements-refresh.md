@@ -7,7 +7,8 @@
 field as it is, so the change goes through a pull request.
 
 **Architecture:** `scripts/refresh_requirements.py` reads the synced mirror (sub-plan 3's
-`sync_down`), takes the shown rows (sub-plan 5's `bucket_placed_rows`) measured within
+`sync_down` with `include_placements=True`, as `performance_store sync --include-placements`
+runs it: placing rows needs the manifest), takes the shown rows (sub-plan 5's `bucket_placed_rows`) measured within
 `--from`/`--to`, groups them by platform (`cpu_model`) and recording, and rewrites only each
 measurement's computed fields and the file's `source`, `measured_from`, `measured_to`.
 
@@ -40,7 +41,8 @@ measurement's computed fields and the file's `source`, `measured_from`, `measure
 2. A platform whose `cpu_model` no row has (the 8 GB Raspberry Pi OS Pi before it measures):
    unchanged and named (Task 2).
 3. Rows of uncommitted or branch code inside the window: never counted (only shown rows) (Task 2).
-4. Running with no synced mirror: refuses naming `performance_store sync` (Task 2).
+4. Running with no synced mirror: refuses naming `performance_store sync --include-placements`
+   (Task 2).
 5. A rerun with the same window: byte-identical output (Task 2).
 
 ---

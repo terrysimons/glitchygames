@@ -8,10 +8,9 @@ frames and the undo history. Panning is tested in the real editor (test_bitmappy
 import pygame
 import pytest
 
-from bitmappy.constants import PIXEL_CHANGE_DEBOUNCE_SECONDS
+from bitmappy.film_strip_coordinator import FilmStripCoordinator
 from bitmappy.frame_operations import FrameOperationManager
 from bitmappy.history.undo_redo import UndoRedoManager
-from glitchygames import sources
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 
 FRAME_WIDTH = 2
@@ -98,7 +97,8 @@ class _RecordingFrameCommand:
 class _Editor:
     """Editor stand-in with the attributes FrameOperationManager reads."""
 
-    def __init__(self, animated_sprite):
+    def __init__(self, animated_sprite, film_strip_coordinator):
+        self.film_strip_coordinator = film_strip_coordinator
         self.applying_undo_redo = False
         self.canvas = _Canvas(animated_sprite)
         self.selected_animation = 'idle'
@@ -106,7 +106,6 @@ class _Editor:
         self.undo_redo_manager = UndoRedoManager(max_history=10)
         self.canvas_operation_tracker = _OperationTracker()
         self.current_pixel_changes_dict = {}
-        self.pixel_change_timer = None
 
 
 @pytest.fixture
@@ -123,14 +122,17 @@ def animated_sprite():
 
 
 @pytest.fixture
-def editor(animated_sprite):
+def editor(animated_sprite, mocker):
     """Build a stand-in editor around the sprite.
 
     Returns:
         _Editor: The editor.
 
     """
-    return _Editor(animated_sprite)
+    return _Editor(
+        animated_sprite,
+        film_strip_coordinator=mocker.create_autospec(FilmStripCoordinator, instance=True),
+    )
 
 
 @pytest.fixture
@@ -317,52 +319,3 @@ class TestSubmitPixelChanges:
 
         assert editor.canvas_operation_tracker.frame_submissions == []
         assert editor.canvas_operation_tracker.global_submissions == []
-
-
-class TestCheckSingleClickTimer:
-    """Test the single-click debounce timer."""
-
-    def test_single_pixel_is_submitted_after_debounce(self, editor, manager):
-        """A single changed pixel is submitted once the debounce time has passed."""
-        change = (0, 0, RED, GREEN)
-        editor.current_pixel_changes_dict = {(0, 0): change}
-        editor.pixel_change_timer = 0.0
-        sources.advance_frame_clock(seconds=PIXEL_CHANGE_DEBOUNCE_SECONDS * 2)
-
-        manager.check_single_click_timer()
-
-        assert editor.canvas_operation_tracker.frame_submissions == [('idle', 0, [change])]
-        assert editor.pixel_change_timer is None
-
-    def test_single_pixel_waits_during_debounce(self, editor, manager):
-        """A single pixel inside the debounce window is not submitted yet."""
-        editor.current_pixel_changes_dict = {(0, 0): (0, 0, RED, GREEN)}
-        editor.pixel_change_timer = 0.0
-
-        manager.check_single_click_timer()
-
-        assert editor.canvas_operation_tracker.frame_submissions == []
-        assert editor.pixel_change_timer == pytest.approx(0.0)
-
-    def test_several_pixels_are_left_for_the_drag(self, editor, manager):
-        """More than one pixel is a drag, which the timer does not submit."""
-        editor.current_pixel_changes_dict = {
-            (0, 0): (0, 0, RED, GREEN),
-            (1, 0): (1, 0, RED, GREEN),
-        }
-        editor.pixel_change_timer = 0.0
-        sources.advance_frame_clock(seconds=PIXEL_CHANGE_DEBOUNCE_SECONDS * 2)
-
-        manager.check_single_click_timer()
-
-        assert editor.canvas_operation_tracker.frame_submissions == []
-
-    def test_no_changes_submit_nothing(self, editor, manager):
-        """With nothing collected the timer does nothing."""
-        editor.pixel_change_timer = 0.0
-        sources.advance_frame_clock(seconds=PIXEL_CHANGE_DEBOUNCE_SECONDS * 2)
-
-        manager.check_single_click_timer()
-
-        assert editor.canvas_operation_tracker.frame_submissions == []
-        assert editor.pixel_change_timer == pytest.approx(0.0)

@@ -59,7 +59,7 @@ as the games do:
 |---|---|---|---|
 | choose the other game (wraps round) | Up or Left, Down or Right | D-pad | press |
 | start the chosen game | Space or Return | A or Start | release, after a press on this screen (as the pause and game-over screens go on), so the game never gets that release |
-| quit | Q | B or Back | press (Esc does nothing here, on press or release: the browser's touch Pause button sends it) |
+| quit | Q | B or Back | press (Esc and P do nothing here, on press or release: the browser's touch Pause button sends P) |
 
 Its text, like the games' HUD, is drawn in the game's font (see [Font](#font)).
 
@@ -80,7 +80,7 @@ place on every keyboard layout.
 | `move_right` | Right arrow | D-pad right | held: `is_held()` in `dt_tick` |
 | `move_left` | Left arrow | D-pad left | held: `is_held()` in `dt_tick` |
 | `jump` | Space or Up arrow | A | press: `get_action()` in the handler |
-| `pause` | Esc | none | press |
+| `pause` | P | none | press (never Esc: the pause screen quits on Esc, so Esc does nothing in the game) |
 | `quit` | Q | none | press: `scene_manager.quit()` posts QUIT |
 | `mic_toggle` (primitives edition only) | none | DualSense mic button (controller button 15, joystick button 16) | press starts listening, release answers |
 
@@ -161,7 +161,7 @@ flowchart TB
         direction TB
         start(["main#40;#41;: GameEngine#40;game=BraveAdventurerScene#41;.start#40;#41;"])
         play["BraveAdventurerScene<br/>the gameplay scene"]
-        fresh["a new BraveAdventurerScene<br/>type#40;previous_scene#41;#40;options=...#41;"]
+        fresh["a new BraveAdventurerScene<br/>the class that ended, same options"]
     end
     subgraph ENGINE_SCENES["Engine"]
         direction TB
@@ -171,7 +171,7 @@ flowchart TB
     end
 
     start --> play
-    play -->|"Esc: _pause_game#40;#41; sets next_scene"| pause
+    play -->|"P: _pause_game#40;#41; sets next_scene"| pause
     pause -->|"Space, Start or A released, or focus regained:<br/>resume#40;#41; switches back to the same scene"| play
     play -->|"last life lost: _player_die#40;#41;<br/>saves the high score, sets next_scene"| over
     over -->|"Space, Start or A released: resume#40;#41;"| fresh
@@ -185,7 +185,7 @@ where it stopped; a paused scene stays set up, so its `setup()` does not run aga
 so the debug overlay keeps showing the game's hitboxes over the frozen picture.
 
 The game-over screen does not resume the old scene: `GameOverScene.play_again()` builds a new
-instance of the previous scene's class with the same options, so a restart is a clean game
+instance of the ended game's class with the same options, so a restart is a clean game
 (and the Papyrus Edition restarts as the Papyrus Edition).
 
 ## The world
@@ -493,7 +493,8 @@ sequenceDiagram
 
 Held actions (`move_right`, `move_left`) are read once per frame in `dt_tick` with
 `is_held()`; one-shot actions (`jump`, `pause`, `quit`, `mic_toggle`) are read from the event
-in the handlers with `get_action()`. Every handler first calls `actions.handle_event(event)`,
+in the handlers with `get_action()`, which names them for a key's press only, never for its
+repeats: a held jump key jumps once. Every handler first calls `actions.handle_event(event)`,
 key-up and button-up handlers included, so the held state follows the device. The handlers are
 `on_key_down/up_event`, `on_controller_button_down/up_event`, `on_joy_button_down/up_event`
 and `on_joy_axis_motion_event` (which only feeds the map). A key that maps to no action falls
@@ -683,8 +684,8 @@ data, terrain, background drawing, sounds and constants with the classic edition
 | Shared with the classic edition (`brave_adventurer_core`, unchanged) | Changed in Papyrus |
 |---|---|
 | `LEVEL_1` and `ScreenData` (re-exported by its `levels.py`) | The player, the three enemies and the gold scarab are `AnimatedSprite`s loaded from TOML files in `sprites/` |
-| `GroundSegment` and `StoneWall` (variable-width primitives, which do not suit fixed pixel art) | Sprites are drawn at twice their former size (the 2026-11-23 8-bit+ rework) at `SPRITE_SCALE` = 1, the same on-screen size as before; TOML hitboxes are in native pixels |
-| The four parallax draw functions and the pits | The player stands on a fixed foot line, `PAPYRUS_PLAYER_HEIGHT` = 54 px below its snapped world y, instead of its hitbox bottom |
+| `GroundSegment` and `StoneWall` (variable-width primitives, which do not suit fixed pixel art) | Sprites are drawn at half their on-screen size and scaled up at `SPRITE_SCALE` = 2 (the original art: #346's 8-bit+ redraws at twice the size, drawn at scale 1, were reverted on 2026-12-19 at the owner's request, at the same on-screen sizes); TOML hitboxes are in native pixels |
+| The four parallax draw functions and the pits | The player stands on a fixed foot line, `PAPYRUS_PLAYER_HEIGHT` = 54 px (27 native rows at 2x) below its snapped world y, instead of its hitbox bottom |
 | The five sound effects (`sounds.py`) | Animation state machines come from the TOML `[[transition]]` sections (the player's, the cobra's timed strike) |
 | Physics, camera, layer, parallax, scoring and color constants (re-exported by its `constants.py`) | Its own save namespace (`brave-adventurer-papyrus`) and scene `NAME` |
 | The controls (move, jump, pause, quit) | No voice assistant and no mic binding |
@@ -747,7 +748,7 @@ classDiagram
     LevelManager <|-- ClassicLevelManager
     LevelManager <|-- PapyrusLevelManager
 
-    PauseScene <.. BraveAdventurerSceneBase : Esc creates
+    PauseScene <.. BraveAdventurerSceneBase : P creates
     GameOverScene <.. BraveAdventurerSceneBase : creates at game over
     ClassicLevelManager <.. BraveAdventurerScene : LEVEL_MANAGER_CLASS
     PapyrusLevelManager <.. PapyrusBraveAdventurerScene : LEVEL_MANAGER_CLASS
@@ -832,10 +833,11 @@ The Papyrus enemies and gold scarab
 `sprite_utils.py`
 :   `prepare_papyrus_sprite()` converts every loaded frame from the
     magenta color key to per-pixel alpha and sets the engine's `AnimatedSprite.scale` to
-    `SPRITE_SCALE`, which draws every frame, rect, hitbox and `draw_offset` at `SPRITE_SCALE` (1
-    since the 2026-11-23 sprite rework; 2 before, BUGS.md #144). The facing flip and the respawn
-    fade are the engine's look (`mirrored`, `alpha`), so they never stack or reach the engine's
-    cached surface (`refresh_drawn_image` is gone).
+    `SPRITE_SCALE`, which draws every frame, rect, hitbox and `draw_offset` at `SPRITE_SCALE` (2:
+    the original art is drawn at half its on-screen size, BUGS.md #144; #346's 8-bit+ redraws at
+    twice the size ran at 1 until the owner returned the original art on 2026-12-19). The facing
+    flip and the respawn fade are the engine's look (`mirrored`, `alpha`), so they never stack or
+    reach the engine's cached surface (`refresh_drawn_image` is gone).
 
 | Papyrus TOML sprite | Animations | Hitbox | State machine |
 |---|---|---|---|
@@ -891,7 +893,7 @@ names; and its one browser page, the title screen, ships all four archives, the 
 | `src/games/brave-adventurer/src/brave_adventurer_papyrus/enemies.py` | `PapyrusCobra`, `PapyrusScarab`, `PapyrusScorpion` |
 | `src/games/brave-adventurer/src/brave_adventurer_papyrus/terrain.py` | `PapyrusGoldScarab`; re-exports the shared `GroundSegment` and `StoneWall` |
 | `src/games/brave-adventurer/src/brave_adventurer_papyrus/levels.py` | `PapyrusLevelManager`; re-exports `LEVEL_1` |
-| `src/games/brave-adventurer/src/brave_adventurer_papyrus/sprite_utils.py` | Color key to alpha, `scale` set to 2x, per-tick image refresh |
+| `src/games/brave-adventurer/src/brave_adventurer_papyrus/sprite_utils.py` | Color key to alpha, `scale` set to `SPRITE_SCALE` (2x) |
 | `src/games/brave-adventurer/src/brave_adventurer_papyrus/constants.py` | Re-exports the shared constants; `SPRITE_SCALE`, the Papyrus heights, `SPRITES_DIR` |
 | `src/games/brave-adventurer/src/brave_adventurer_papyrus/sprites/*.toml` | The pixel art, hitboxes and state machines |
 | `src/glitchygames/scenes/builtin_scenes/pause_scene.py`, `game_over_scene.py` | The engine's pause and game-over screens |

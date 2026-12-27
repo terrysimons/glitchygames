@@ -126,6 +126,12 @@ class PerformanceDataStack(aws_cdk.Stack):
                 conditions={'Null': {'s3:if-none-match': 'false'}},
             )
         )
+        # A retried upload that S3 refuses with 412 (the key exists) compares the stored row's
+        # SHA-256 with the local body, by HeadObject then GetObject: both need s3:GetObject.
+        # Decided 2026-12-13 (owner). Rows only: no history/*, and still no delete or overwrite.
+        write_role.add_to_policy(
+            iam.PolicyStatement(actions=['s3:GetObject'], resources=[rows_arn])
+        )
 
         for output_name, role, variable in (
             ('PerformanceReadRoleArn', read_role, 'PERFORMANCE_READ_ROLE_ARN'),

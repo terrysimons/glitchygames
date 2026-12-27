@@ -7,6 +7,8 @@ everything (the owner, 2026-11-20, via the coordinator: docs-only PRs skip the t
 
 from __future__ import annotations
 
+import ast
+import inspect
 import json
 import os
 import re
@@ -183,6 +185,252 @@ def test_every_license_a_catalog_pins_or_its_tool_writes_is_never_markdown_only(
         assert ci_change_scope.choose_test_scope(branch='feature', paths=[markdown]) == 'all'
 
 
+# Changes a browser bundle or the load check is built from (BROWSER_PATH_PATTERNS)
+BROWSER_PATHS = (
+    'src/glitchygames/engine/__init__.py',
+    'src/games/brave-adventurer/src/brave_adventurer/scene.py',
+    'src/games/paddleslap/pyproject.toml',
+    'src/apps/bitmappy/src/bitmappy/resources/sprites/owl.toml',
+    'browser/index.html',
+    'browser/browser_boot.py',
+    'third_party/pygame-ce',
+    '.gitmodules',
+    'uv.lock',
+    'pyproject.toml',
+    'noxfile.py',
+    '.circleci/continue_config.yml',
+    'scripts/build_browser_bundle.py',
+    'scripts/measure_browser_frames.py',
+    'scripts/frame_phase_probe.py',
+    'scripts/check_browser_games_load.py',
+)
+# Changes no bundle holds and the check does not run: tests, other scripts, the infrastructure,
+# the AI service, the demos, docs that are not Markdown, quality records
+NON_BROWSER_PATHS = (
+    'tests/test_claude_md.py',
+    'conftest.py',
+    'scripts/ci_change_scope.py',
+    'scripts/record_scripted_session.py',
+    'infra/src/glitchy_site/deploy_role_stack.py',
+    'services/ai-service/pyproject.toml',
+    'ansible/ai_service.yml',
+    'src/demos/dt-demo/src/dt_demo/__init__.py',
+    'src/website/index.html',
+    'docs/images/arcade.png',
+    'quality/replay-ledger/pending.jsonl',
+    'zensical.yml',
+)
+
+
+def imported_module_names(*, path: Path) -> list[str]:
+    """Return every absolute module name a Python file imports, anywhere in it.
+
+    ``import a.b`` gives ``a.b``; ``from a import b`` gives ``a`` and ``a.b`` (``b`` may be a
+    module or a name). Relative imports are left out.
+
+    Returns:
+        The names, in the file's order.
+
+    """
+    names: list[str] = []
+    for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
+        if isinstance(node, ast.Import):
+            names.extend(alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.module is not None and node.level == 0:
+            names.extend([node.module, *(f'{node.module}.{alias.name}' for alias in node.names)])
+    return names
+
+
+def scripts_module_file(*, name: str) -> Path | None:
+    """Return the file of a ``scripts`` module (a module file or a package's ``__init__.py``).
+
+    Returns:
+        The file, or None when the name is not a module of ``scripts``.
+
+    """
+    parts = name.split('.')
+    if parts[0] != 'scripts' or len(parts) < 2:
+        return None
+    candidate = PROJECT_ROOT.joinpath('scripts', *parts[1:])
+    for path in (candidate.with_suffix('.py'), candidate / '__init__.py'):
+        if path.is_file():
+            return path.resolve()
+    return None
+
+
+def scripts_imported_from(*, entry_files: list[Path]) -> list[Path]:
+    """Return the entry files and every ``scripts`` module they import, followed transitively.
+
+    Read from each file's import statements anywhere in it (a function's, a ``TYPE_CHECKING``
+    block's too: ``imported_module_names``).
+
+    Returns:
+        The files, sorted.
+
+    """
+    found: set[Path] = set()
+    pending = [path.resolve() for path in entry_files]
+    while pending:
+        path = pending.pop()
+        if path in found:
+            continue
+        found.add(path)
+        for name in imported_module_names(path=path):
+            imported = scripts_module_file(name=name)
+            if imported is not None:
+                pending.append(imported)
+    return sorted(found)
+
+
+class TestBrowserLoadCheck:
+    """The pull-request job of the browser load check (the owner, 2026-12-19): run or skip."""
+
+    def test_a_change_to_a_browser_builds_input_runs_it(self):
+        for path in BROWSER_PATHS:
+            assert ci_change_scope.choose_browser_load_check(branch='feature', paths=[path]) == (
+                'run'
+            ), path
+            assert (
+                ci_change_scope.choose_browser_load_check(
+                    branch='feature', paths=[*NON_BROWSER_PATHS, path]
+                )
+                == 'run'
+            ), path
+
+    def test_a_change_to_nothing_a_bundle_holds_skips_it(self):
+        for path in NON_BROWSER_PATHS:
+            assert ci_change_scope.choose_browser_load_check(branch='feature', paths=[path]) == (
+                'skip'
+            ), path
+        assert (
+            ci_change_scope.choose_browser_load_check(
+                branch='feature', paths=list(NON_BROWSER_PATHS)
+            )
+            == 'skip'
+        )
+
+    def test_a_markdown_only_change_skips_it(self):
+        """Docs-only, even a member's README: the Markdown checks run, the browser check doesn't."""
+        markdown = [*MARKDOWN_PATHS, 'src/games/paddleslap/README.md']
+
+        assert ci_change_scope.choose_test_scope(branch='feature', paths=markdown) == 'markdown'
+        assert ci_change_scope.choose_browser_load_check(branch='feature', paths=markdown) == (
+            'skip'
+        )
+
+    def test_main_skips_it_as_deploy_docs_checks_there(self):
+        assert (
+            ci_change_scope.choose_browser_load_check(branch='main', paths=list(BROWSER_PATHS))
+            == 'skip'
+        )
+        assert ci_change_scope.choose_browser_load_check(branch='main', paths=None) == 'skip'
+
+    def test_a_change_it_cannot_read_runs_it(self):
+        """No list of paths, or no branch (a tag): it can't tell, so it checks."""
+        assert ci_change_scope.choose_browser_load_check(branch='feature', paths=None) == 'run'
+        assert ci_change_scope.choose_browser_load_check(branch=None, paths=['tests/a.py']) == (
+            'run'
+        )
+        assert ci_change_scope.choose_browser_load_check(branch='feature', paths=[]) == 'run'
+
+    def test_every_input_the_bundle_builder_reads_runs_it(self):
+        """Found from the builder and the check, not from the patterns: each input selects it.
+
+        Three kinds, each derived:
+
+        - every module of ``scripts`` the four entry scripts (the builder, the check, the
+          measurement, the probe) import, followed through the modules they import in turn
+          (``scripts_imported_from``: their ``import`` statements, wherever they are in the file);
+        - every absolute ``Path`` constant of the builder's inside the repository (the engine
+          package, the browser shell, the pygame-ce submodule, the lock): a file by its path, a
+          directory by a file in it, the submodule also by its own path, as git lists it. The
+          repository root is left out (everything is in it), as are paths outside it (a cache)
+          and relative ones (joined to another);
+        - every package of every game the site holds (``GAMES``' members, found as the builder
+          finds them) with its member's pyproject.toml.
+
+        A new helper module the builder imports, a new path constant of the builder's, or a game
+        in a new place fails here until ``BROWSER_PATH_PATTERNS`` names it. Not seen: a file the
+        builder reads through a path built at run time from something other than these.
+        """
+        from scripts import build_browser_bundle
+
+        root = PROJECT_ROOT.resolve()
+
+        def relative(path: Path) -> str:
+            return path.resolve().relative_to(root).as_posix()
+
+        modules = scripts_imported_from(
+            entry_files=[
+                root / 'scripts' / f'{name}.py'
+                for name in (
+                    'build_browser_bundle',
+                    'check_browser_games_load',
+                    'measure_browser_frames',
+                    'frame_phase_probe',
+                )
+            ]
+        )
+        inputs = [relative(module) for module in modules]
+        constants = [
+            value
+            for _, value in inspect.getmembers(
+                build_browser_bundle, lambda value: isinstance(value, Path)
+            )
+            if value.is_absolute()
+            and value.resolve() != root
+            and value.resolve().is_relative_to(root)
+        ]
+        for constant in constants:
+            # git lists a file, or a submodule (a gitlink, mode 160000) by its own path, but
+            # never a directory: a directory counts by a file in it
+            staged = git(
+                repository=PROJECT_ROOT, arguments=['ls-files', '--stage', '--', relative(constant)]
+            )
+            if not constant.is_dir() or staged.startswith('160000 '):
+                inputs.append(relative(constant))
+            if constant.is_dir():
+                inputs.append(f'{relative(constant)}/a_file.py')
+        for specification in build_browser_bundle.GAMES.values():
+            for package in specification.member_packages:
+                package_directory = build_browser_bundle.member_package_directory(
+                    import_package=package
+                )
+                inputs.append(relative(package_directory / '__init__.py'))
+                member = next(
+                    parent
+                    for parent in package_directory.parents
+                    if (parent / 'pyproject.toml').is_file()
+                )
+                inputs.append(relative(member / 'pyproject.toml'))
+
+        assert {'scripts/workspace_packages.py', 'scripts/git_checkout.py'} <= set(inputs)
+        assert {'uv.lock', 'browser/a_file.py', 'third_party/pygame-ce'} <= set(inputs)
+        assert len(modules) >= 6
+        for path in inputs:
+            assert ci_change_scope.changes_a_browser_build(paths=[path]), path
+
+    def test_the_noxfile_session_and_ci_job_run_it(self):
+        """The check's own session and the job that runs it are inputs too."""
+        assert ci_change_scope.changes_a_browser_build(paths=['noxfile.py'])
+        assert ci_change_scope.changes_a_browser_build(paths=['.circleci/continue_config.yml'])
+        assert ci_change_scope.changes_a_browser_build(paths=['.circleci/config.yml'])
+
+
+def test_the_setup_step_runs_the_browser_check_for_an_engine_change(repository, tmp_path):
+    """The step, as CircleCI runs it, chooses the browser check for a browser input's change."""
+    engine = repository / 'src' / 'glitchygames' / 'engine.py'
+    engine.parent.mkdir(parents=True)
+    engine.write_text('VALUE = 1\n', encoding='utf-8')
+    git(repository=repository, arguments=['add', '.'])
+    git(repository=repository, arguments=['commit', '--quiet', '-m', 'engine'])
+
+    printed, parameters = _run_the_setup_step(repository=repository, files_directory=tmp_path)
+
+    assert parameters == {'test-scope': 'all', 'browser-load-check': 'run'}
+    assert 'Browser load check: run' in printed
+
+
 def test_main_and_unknown_changes_run_everything():
     """Main always runs everything; so does no branch (a tag), no paths, or paths unread."""
     markdown = list(MARKDOWN_PATHS)
@@ -291,7 +539,7 @@ def test_the_setup_step_reads_the_branchs_change_since_it_left_main(repository, 
 
     printed, parameters = _run_the_setup_step(repository=repository, files_directory=tmp_path)
 
-    assert parameters == {'test-scope': 'markdown'}
+    assert parameters == {'test-scope': 'markdown', 'browser-load-check': 'skip'}
     assert 'Test scope: markdown' in printed
     assert 'notes.md' in printed
 
@@ -304,7 +552,7 @@ def test_the_setup_step_runs_everything_for_a_code_change(repository, tmp_path):
 
     _, parameters = _run_the_setup_step(repository=repository, files_directory=tmp_path)
 
-    assert parameters == {'test-scope': 'all'}
+    assert parameters == {'test-scope': 'all', 'browser-load-check': 'skip'}
 
 
 def test_a_code_file_renamed_to_markdown_runs_everything(repository, tmp_path):
@@ -314,7 +562,7 @@ def test_a_code_file_renamed_to_markdown_runs_everything(repository, tmp_path):
 
     printed, parameters = _run_the_setup_step(repository=repository, files_directory=tmp_path)
 
-    assert parameters == {'test-scope': 'all'}
+    assert parameters == {'test-scope': 'all', 'browser-load-check': 'skip'}
     assert 'engine.md, engine.py' in printed
 
 
@@ -333,7 +581,7 @@ def test_the_setup_step_takes_paths_bash_would_otherwise_split_or_unescape(repos
 
     _, parameters = _run_the_setup_step(repository=repository, files_directory=files_directory)
 
-    assert parameters == {'test-scope': 'markdown'}
+    assert parameters == {'test-scope': 'markdown', 'browser-load-check': 'skip'}
     assert (files_directory / 'changed-paths.txt').read_text(encoding='utf-8') == 'notes.md\n'
 
 
@@ -350,5 +598,8 @@ def test_no_list_of_changed_paths_runs_everything(tmp_path, monkeypatch, capsys)
     ])
 
     assert exit_code == 0
-    assert json.loads(output.read_text(encoding='utf-8')) == {'test-scope': 'all'}
+    assert json.loads(output.read_text(encoding='utf-8')) == {
+        'test-scope': 'all',
+        'browser-load-check': 'run',
+    }
     assert 'git could not tell' in capsys.readouterr().out

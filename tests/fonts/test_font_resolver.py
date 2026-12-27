@@ -309,6 +309,7 @@ def test_resolving_a_font_runs_no_capability_probe(
     The file order is fixed (``preferred_formats``, never WOFF2: #346), so the probe is not asked.
     Its cached answer is cleared and its file lookup made to fail; the game's face still resolves.
     """
+    caplog.set_level('WARNING')
     front_end_capabilities.cache_clear()
     mocker.patch(
         'glitchygames.fonts.capabilities.probe_file_path',

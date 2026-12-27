@@ -46,9 +46,7 @@ import re
 import sys
 import tomllib
 from pathlib import Path
-from typing import Any
-
-import pygame
+from typing import TYPE_CHECKING, Any
 
 from glitchygames.exit_codes import ExitCode
 from glitchygames.sprites.animated import AnimatedSprite
@@ -57,8 +55,10 @@ from glitchygames.sprites.pixel_utils import (
     compute_envelope_bounding_box,
     normalize_pixel_rows,
 )
-from glitchygames.testing import sprite_baseline
-from glitchygames.testing.sprite_files import repository_sprite_files
+from glitchygames.testing import sprite_baseline, sprite_fingerprints
+
+if TYPE_CHECKING:
+    import pygame
 
 log: logging.Logger = logging.getLogger('game.scripts.audit_hitboxes')
 
@@ -940,23 +940,18 @@ def run_stress_benchmark() -> None:
 def record_repository_sprites() -> list[sprite_baseline.SpriteRecord]:
     """Load every tracked sprite file with the engine as it is now and record every frame.
 
+    The fingerprints' repository walk and display (glitchygames.testing.sprite_fingerprints).
+
     Returns:
         list[sprite_baseline.SpriteRecord]: One record per file, named by its repository path.
 
     """
     os.environ.setdefault('SDL_VIDEODRIVER', 'dummy')
     os.environ.setdefault('SDL_AUDIODRIVER', 'dummy')
-    pygame.init()
-    pygame.display.set_mode((1, 1))
-    try:
-        return [
-            sprite_baseline.sprite_record(
-                sprite_file=sprite_file, name=sprite_file.relative_to(PROJECT_ROOT).as_posix()
-            )
-            for sprite_file in repository_sprite_files(repository_root=PROJECT_ROOT)
-        ]
-    finally:
-        pygame.quit()
+    with sprite_fingerprints.sprite_loading_display():
+        return sprite_fingerprints.repository_sprite_records(
+            repository_root=PROJECT_ROOT, record=sprite_baseline.sprite_record
+        )
 
 
 def run_baseline(*, record_to: Path | None, compare_with: Path | None) -> ExitCode:

@@ -33,6 +33,7 @@ from glitchygames.events import (
 )
 from glitchygames.input.action_map import DEFAULT_DEADZONE
 from glitchygames.input.devices import sdl_controller_module
+from glitchygames.input.input_devices import InputMode
 from glitchygames.input.state import current_input
 from glitchygames.sources import active_sources
 
@@ -469,8 +470,8 @@ class ControllerEventManager(ControllerEvents, ResourceManager):
 
         group.add_argument(
             '--input-mode',
-            choices=['auto', 'joystick', 'controller'],
-            default='auto',
+            choices=[input_mode.value for input_mode in InputMode],
+            default=InputMode.AUTO.value,
             help=(
                 'Which gamepads the game sees (default: auto, every device; a mapped pad sends'
                 ' controller events, any other device joystick events; joystick: every device'
@@ -614,8 +615,12 @@ class ControllerEventManager(ControllerEvents, ResourceManager):
         # The devices door stops polling it (tracked here or not)
         active_sources().devices().forget_device(instance_id=event.instance_id)
         if event.instance_id in self.controllers:
-            self.controllers[event.instance_id].on_controller_device_removed_event(event)
-            del self.controllers[event.instance_id]
+            # The proxy goes however the game's handler ends, as the door has already forgotten
+            # the device (bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md)
+            try:
+                self.controllers[event.instance_id].on_controller_device_removed_event(event)
+            finally:
+                del self.controllers[event.instance_id]
             self.log.debug('Removed Controller #%s', event.instance_id)
             self.log.debug(
                 'CONTROLLERDEVICEREMOVED triggered: on_controller_device_removed(%s)',

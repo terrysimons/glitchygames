@@ -7,6 +7,7 @@ import argparse
 import asyncio
 import json
 import re
+import sys
 import time
 from pathlib import Path
 
@@ -15,6 +16,11 @@ import websockets
 
 LOAD_TIMEOUT_SECONDS = 120.0
 REQUEST_TIMEOUT_SECONDS = 900.0
+
+
+def report(*parts: object) -> None:
+    """Write the parts to standard output, space separated and newline ended, as print does."""
+    sys.stdout.write(' '.join(str(part) for part in parts) + '\n')
 
 
 def wait_until_ready(*, base_url: str) -> None:
@@ -53,14 +59,14 @@ def check_embeddings(
     )
     if not embedding_model:
         code = response.json().get('error', {}).get('code')
-        print('embedding:', response.status_code, code)
+        report('embedding:', response.status_code, code)
         if response.status_code != httpx2.codes.SERVICE_UNAVAILABLE or code != 'no_embedding_model':
             return [f'a machine with no embedding model answered {response.status_code} {code}']
         return []
     if response.status_code != httpx2.codes.OK:
         return [f'the embedding request answered {response.status_code}: {response.text}']
     vector = response.json()['data'][0]['embedding']
-    print('embedding dimensions:', len(vector))
+    report('embedding dimensions:', len(vector))
     return [] if vector else ['the embedding was empty']
 
 
@@ -76,7 +82,7 @@ def check_rest(*, base_url: str, headers: dict[str, str], embedding_model: bool)
     if client.get('/v1/models').status_code != httpx2.codes.UNAUTHORIZED:
         problems.append('/v1/models answered without a token')
     models = client.get('/v1/models', headers=headers).json()['data']
-    print('models:', {model['id']: model['state'] for model in models})
+    report('models:', {model['id']: model['state'] for model in models})
 
     answer = client.post(
         '/v1/chat/completions',
@@ -89,7 +95,7 @@ def check_rest(*, base_url: str, headers: dict[str, str], embedding_model: bool)
             'reasoning_effort': 'medium',
         },
     ).json()['choices'][0]['message']['content']
-    print('chat:', answer.strip())
+    report('chat:', answer.strip())
     if not re.search(r'\b42\b', answer):
         problems.append(f'chat answered {answer!r}')
 
@@ -109,7 +115,7 @@ def check_rest(*, base_url: str, headers: dict[str, str], embedding_model: bool)
             if line.startswith('data: {'):
                 delta = json.loads(line[6:])['choices'][0]['delta']
                 streamed += delta.get('content') or ''
-    print('stream:', streamed.strip())
+    report('stream:', streamed.strip())
     if not re.search(r'\b42\b', streamed):
         problems.append(f'streaming answered {streamed!r}')
 
@@ -135,7 +141,7 @@ async def check_session(*, url: str, headers: dict[str, str]) -> list[str]:
     async with websockets.connect(url, additional_headers=headers) as session:
         await session.send(json.dumps({'type': 'hello', 'protocol_version': 1}))
         welcome = json.loads(await session.recv())
-        print('session:', welcome['type'], 'protocol', welcome['protocol_version'])
+        report('session:', welcome['type'], 'protocol', welcome['protocol_version'])
         if welcome['type'] != 'welcome':
             problems.append(f'hello answered {welcome}')
         await session.send(json.dumps({'type': 'ping', 'sequence': 1}))
@@ -147,7 +153,7 @@ async def check_session(*, url: str, headers: dict[str, str]) -> list[str]:
         ):
             problems.append('a website was let in')
     except websockets.InvalidStatus:
-        print('session from a website: refused')
+        report('session from a website: refused')
     return problems
 
 
@@ -176,7 +182,7 @@ def main() -> int:
         check_session(url=f'ws://127.0.0.1:{arguments.port}/v1/session', headers=headers)
     )
     for problem in problems:
-        print('PROBLEM:', problem)
+        report('PROBLEM:', problem)
     return 1 if problems else 0
 
 

@@ -11,6 +11,7 @@ from typing import Any, ClassVar
 import pygame
 import pytest
 
+from glitchygames import clock
 from glitchygames.audio import CacheMode, Instrument
 from glitchygames.audio import voices as voices_module
 from glitchygames.audio.accounting import CompileRecord
@@ -195,6 +196,40 @@ class TestSoundOptions:
             assert channel.get_queue() is not None
         finally:
             motor.cancel()
+            manager._pending_transition = None
+
+    @pytest.mark.parametrize('waits_behind', ['the pause screen', 'a demo on the pause screen'])
+    def test_the_motor_of_a_ride_waiting_behind_a_pause_is_paused_not_stopped(
+        self, mocker, waits_behind
+    ):
+        """Clockwork Keep's elevator, paused in the frame it starts, rides with its motor."""
+        from glitchygames.audio.live import LiveAudio
+
+        engine = build_engine(mocker, game=SoundingGame)
+        manager = engine.scene_manager
+        manager._live_audio = LiveAudio(channel_indices=(0,))
+        ride = Transition()
+        waiting_game = SoundingGame(options=engine.OPTIONS)
+        waiting_game.change_after_takeover = (None, ride)
+        if waits_behind == 'the pause screen':
+            manager._paused_scene = waiting_game
+        else:
+            manager._live_paused_scene_behind_scope = waiting_game
+        audio = manager.audio_for(game_engine=engine)
+        motor = audio.sound(Instrument(wave='saw', live=True), pitch='A1').start(owner=ride)
+        try:
+            manager._update_frame_services()
+            assert motor.is_playing
+            assert motor.is_paused
+
+            manager._paused_scene = manager._live_paused_scene_behind_scope = None
+            manager._pending_transition = (None, ride)
+            manager._update_frame_services()
+            assert motor.is_playing
+            assert not motor.is_paused
+        finally:
+            motor.cancel()
+            manager._paused_scene = manager._live_paused_scene_behind_scope = None
             manager._pending_transition = None
 
     def test_a_games_sounds_go_in_its_own_cache_folder(self, mocker, tmp_path, monkeypatch):
@@ -418,6 +453,11 @@ def test_a_first_audio_access_in_gameplay_is_a_gameplay_compile(mocker, caplog):
     assert 'Setup compiled sounds' not in caplog.text
 
 
+# A slow window's wait for the mixer to go quiet: at most a second
+MIXER_QUIET_POLLS = 100
+MIXER_QUIET_POLL_SECONDS = 0.01
+
+
 @pytest.mark.usefixtures('engine_run_environment')
 class TestTheReservedPartition:
     """GameEngine.reserved_channel_partition keeps only a partition made on a running mixer."""
@@ -462,6 +502,48 @@ class TestTheReservedPartition:
         set_num_channels.assert_not_called()
         assert pygame.mixer.get_num_channels() >= 116
         assert reserved_channel_count() == 36
+
+    def test_a_host_built_after_a_sounding_engine_partitions_once_its_voices_have_faded(
+        self, mocker
+    ):
+        """The earlier run's voices fade as the build begins, as when its engine was closed then.
+
+        The earlier engine is detached, not closed, until the build succeeds (rule 8 of
+        glitchygames/engine_context.py), but its voices fade at once: a host's partition, which
+        must grow the mixer and so needs it quiet (BUGS.md #145), comes after the window opens
+        (here a slow one, waiting at most a second for the mixer to go quiet), so the fade has
+        ended by then. Measured 2026-12-21: with the voices left playing until the close, the
+        host build failed with MixerBusyError.
+        """
+        earlier = build_engine(mocker, game=quiet_game())
+        earlier.install_game(scene_class=quiet_game())
+        audio = earlier.scene_manager.audio
+        audio.play(Instrument(wave='sine'), pitch='A4', length=4.0)
+        audio.update(
+            dt=0.0,
+            active_scene=earlier.scene_manager.active_scene,
+            previous_scene=None,
+            active_transitions=(),
+        )
+        assert pygame.mixer.get_busy()
+        open_the_window = GoldenTraceEngine.initialize_display
+
+        def open_a_slow_window(engine: GoldenTraceEngine) -> None:
+            for _poll in range(MIXER_QUIET_POLLS):
+                if not pygame.mixer.get_busy():
+                    break
+                clock.raw_sleep(MIXER_QUIET_POLL_SECONDS)
+            open_the_window(engine)
+
+        mocker.patch.object(GoldenTraceEngine, 'initialize_display', open_a_slow_window)
+        host_game = type(
+            'HostGame', (Scene,), {'NAME': 'HostGame', 'INNER_GAMES': 2, 'dt_tick': _quit_at_once}
+        )
+
+        build_engine(mocker, game=host_game)
+
+        assert inner_game_channels_declared()
+        assert audio._closed
 
     def test_a_second_host_engine_while_the_first_ones_inner_games_hold_channels_is_refused(
         self, mocker

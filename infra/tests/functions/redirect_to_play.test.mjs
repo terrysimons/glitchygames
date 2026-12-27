@@ -121,3 +121,27 @@ test('directory URLs on the canonical host fetch their index', () => {
     assert.equal(result.uri, expected, uri);
   }
 });
+
+test('the games site is served at /games/, its index and each game by directory URL', () => {
+  // glitchy_site.publish --games puts build/browser/site at games/: its index.html at
+  // games/index.html and each game's at games/<game>/index.html
+  const expectations = {
+    '/games/': '/games/index.html',
+    '/games/paddleslap/': '/games/paddleslap/index.html',
+    '/games/zombies-aint-my-neighbors/': '/games/zombies-aint-my-neighbors/index.html',
+    '/games/paddleslap/boot.py': '/games/paddleslap/boot.py',
+    '/games/site_build.json': '/games/site_build.json',
+  };
+  for (const [uri, expected] of Object.entries(expectations)) {
+    const result = handler(requestFor({ host: 'play.glitchy.games', uri }));
+
+    assert.equal(result.statusCode, undefined, uri);
+    assert.equal(result.uri, expected, uri);
+  }
+  for (const uri of ['/games', '/games/paddleslap']) {
+    const response = handler(requestFor({ host: 'play.glitchy.games', uri }));
+
+    assert.equal(response.statusCode, 301, uri);
+    assert.equal(response.headers.location.value, `https://play.glitchy.games${uri}/`, uri);
+  }
+});

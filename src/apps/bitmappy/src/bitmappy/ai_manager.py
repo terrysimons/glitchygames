@@ -29,6 +29,12 @@ from glitchygames.ai import (
 from glitchygames.ai import (
     clean_ai_response as ai_clean_response,
 )
+from glitchygames.ai.request_log import (
+    FailedAttempt,
+    draw_request_seed,
+    log_failed_attempt,
+    retry_seed,
+)
 from glitchygames.ai.sprite_generator import pixel_row_problems
 from glitchygames.ai_link import (
     log_lucid_circuit_off,
@@ -53,6 +59,7 @@ from glitchygames.sprites.sprite_toml import (
 from glitchygames.sprites.tags import TAGS_KEY, normalize_sprite_tags
 
 from .ai_worker import (
+    ai_call_parameters,
     build_retry_prompt,
     run_ai_worker_process,
     select_relevant_training_examples,
@@ -79,6 +86,11 @@ if TYPE_CHECKING:
 
 # How long cleanup waits for the worker to exit on its shutdown message before terminating it
 AI_WORKER_JOIN_TIMEOUT_SECONDS = 2.0
+
+# How long cleanup then waits for a killed worker to end before reporting that it is still running
+# (the grace glitchygames.process gives a child, STOP_GRACE_SECONDS). On Windows a kill only starts
+# the end, which a loaded machine can take seconds over
+AI_WORKER_KILL_TIMEOUT_SECONDS = 10.0
 
 # AIManagers whose worker process is running, so shut_down_running_ai_workers can reach them
 # after a signal; weak so a discarded editor's manager does not stay alive
@@ -198,6 +210,12 @@ class AIManager:
 
             try:
                 self.ai_request_queue = multiprocessing.Queue()
+                # Python's exit waits, with no limit, until all that was put on a queue is written,
+                # which never happens once the worker is gone and the pipe is full: the quit hung.
+                # Not waiting loses nothing the worker would read, as the writing goes on while
+                # cleanup waits for it. Here, not in cleanup, which a signal can end or prevent
+                # (bugs/2026-12-15-bitmappy-quit-hangs-with-ai-requests-unread.md)
+                self.ai_request_queue.cancel_join_thread()
                 self.ai_response_queue = multiprocessing.Queue()
 
                 self.ai_process = multiprocessing.Process(
@@ -241,8 +259,9 @@ class AIManager:
         """Shut down AI worker and clean up resources.
 
         Sends the worker its shutdown message, joins it for AI_WORKER_JOIN_TIMEOUT_SECONDS,
-        terminates (then kills) it only if it is still alive, and closes the queues. Safe to
-        call more than once: later calls find nothing to shut down.
+        terminates (then kills) it only if it is still alive, waits for a killed worker to end
+        for at most AI_WORKER_KILL_TIMEOUT_SECONDS, and closes the queues. Safe to call more than
+        once: later calls find nothing to shut down. Requests the worker has not read are dropped.
         """
         _RUNNING_AI_MANAGERS.discard(self)
         self._shutdown_ai_worker()
@@ -427,7 +446,10 @@ class AIManager:
         """
         request_id = f'{clock.wall_clock_epoch_seconds()}-{next(_AI_REQUEST_COUNTER)}'
 
-        request = AIRequest(prompt=str(messages), request_id=request_id, messages=messages)
+        first_seed = draw_request_seed()
+        request = AIRequest(
+            prompt=str(messages), request_id=request_id, messages=messages, seed=first_seed
+        )
         self.log.info('Submitting AI request: %s', request)
 
         ai_request_queue = required(self.ai_request_queue, what='the AI request queue')
@@ -444,6 +466,9 @@ class AIManager:
             training_examples=relevant_examples,
             conversation_history=conversation_history,
             last_sprite_content=last_sprite_content,
+            first_seed=first_seed,
+            current_seed=first_seed,
+            current_messages=messages,
         )
 
         self._show_ai_text(f'Processing AI request... (ID: {request_id})')
@@ -532,6 +557,12 @@ class AIManager:
         self.log.error('AI response content is None, cannot save sprite')
         if error:
             self.log.error('AI worker reported error: %s', error)
+        # The request and its seed too, as for every failed attempt (no reply came)
+        self._log_failed_attempt(
+            headline=f'AI request failed: {error}' if error else 'AI response was empty',
+            request_state=self.pending_ai_requests.get(request_id),
+            reply=None,
+        )
         self._show_ai_text(f'AI request failed: {error}' if error else 'AI response was empty')
         # Clean up
         if request_id in self.pending_ai_requests:
@@ -558,7 +589,11 @@ class AIManager:
         is_valid, validation_error = self._validate_ai_content(response.content)
 
         if not is_valid:
-            self.log.warning('AI response validation failed: %s', validation_error)
+            self._log_failed_attempt(
+                headline=f'AI response validation failed: {validation_error}',
+                request_state=request_state,
+                reply=response.content,
+            )
 
             # Check if we can retry
             if request_state.retry_count < AI_VALIDATION_MAX_RETRIES:
@@ -572,9 +607,10 @@ class AIManager:
             # anyway", but _load_ai_sprite validates the same content and rejects it, so nothing
             # was ever loaded
             self.log.error(
-                'Max retries (%s) reached, the sprite was not loaded: %s',
+                'Max retries (%s) reached, the sprite was not loaded: %s (first seed %s)',
                 AI_VALIDATION_MAX_RETRIES,
                 validation_error,
+                request_state.first_seed,
             )
             self._show_ai_text(
                 f'Failed after {AI_VALIDATION_MAX_RETRIES} retries:\n{validation_error}\n\n'
@@ -588,7 +624,9 @@ class AIManager:
         # repaired rather than thrown away (the owner, 2026-10-30): the repair only adds
         # transparent pixels, and the load says what it repaired
         pixel_rows_error = self._ai_pixel_row_problems(request_id, response.content)
-        if pixel_rows_error and self._retry_pixel_rows(request_id, request_state, pixel_rows_error):
+        if pixel_rows_error and self._retry_pixel_rows(
+            request_id, request_state, pixel_rows_error, response.content
+        ):
             return
 
         # Valid response - load the sprite
@@ -599,7 +637,7 @@ class AIManager:
             del self.pending_ai_requests[request_id]
 
     def _retry_pixel_rows(
-        self, request_id: str, request_state: AIRequestState, pixel_rows_error: str
+        self, request_id: str, request_state: AIRequestState, pixel_rows_error: str, reply: str
     ) -> bool:
         """Retry an answer whose rows need repair, unless it is the last there will be.
 
@@ -608,7 +646,11 @@ class AIManager:
             or the AI is off.
 
         """
-        self.log.warning('AI response pixel rows need repair: %s', pixel_rows_error)
+        self._log_failed_attempt(
+            headline=f'AI response pixel rows need repair: {pixel_rows_error}',
+            request_state=request_state,
+            reply=reply,
+        )
         if request_state.retry_count >= AI_VALIDATION_MAX_RETRIES:
             self.log.warning(
                 'Max retries (%s) reached, loading the sprite with its pixel rows repaired',
@@ -670,11 +712,21 @@ class AIManager:
             include_animation_hint=True,
         )
 
+        # Each attempt has its own seed, derived from the first one (so --random-seed repeats
+        # the whole chain)
+        if request_state.first_seed is None:
+            # A state made without one (the request was not submitted here): seed the chain now
+            request_state.first_seed = draw_request_seed()
+        seed = retry_seed(first_seed=request_state.first_seed, attempt=request_state.retry_count)
+        request_state.current_seed = seed
+        request_state.current_messages = messages
+
         # Create new request with same ID
         retry_request = AIRequest(
             prompt=str(messages),
             request_id=request_id,  # Reuse same ID
             messages=messages,
+            seed=seed,
         )
 
         # Submit retry
@@ -848,26 +900,39 @@ class AIManager:
             self.log.info('Saved AI response to temp file: %s', tmp_path)
             return tmp_path
 
-    def _load_animated_ai_sprite(self, tmp_path: str) -> None:
-        """Load animated AI sprite into canvas."""
+    def _load_animated_ai_sprite(self, tmp_path: str) -> bool:
+        """Load animated AI sprite into canvas.
+
+        Returns:
+            bool: Whether the canvas loaded it (when not, it has shown why).
+
+        """
         self.log.info('Loading animated sprite into existing animated canvas...')
 
         # Not a file of the user's (its temp file is deleted): the sprite stays unsaved
-        required(self.editor.canvas, what='the canvas').on_load_file_event(
+        if not required(self.editor.canvas, what='the canvas').on_load_file_event(
             tmp_path, counts_as_saved=False
-        )
+        ):
+            return False
 
         # Animation will be started by on_load_file_event, no need to start here
         self.log.info('AI animated sprite loaded successfully')
+        return True
 
-    def _load_static_ai_sprite(self, tmp_path: str) -> None:
-        """Load static AI sprite into canvas."""
+    def _load_static_ai_sprite(self, tmp_path: str) -> bool:
+        """Load static AI sprite into canvas.
+
+        Returns:
+            bool: Whether the canvas loaded it (when not, it has shown why).
+
+        """
         self.log.info('Loading static sprite into animated canvas...')
 
         # Load the static sprite into the current animated canvas
         canvas = required(self.editor.canvas, what='the canvas')
         # Not a file of the user's (its temp file is deleted): the sprite stays unsaved
-        canvas.on_load_file_event(tmp_path, counts_as_saved=False)
+        if not canvas.on_load_file_event(tmp_path, counts_as_saved=False):
+            return False
 
         # Animation will be started by on_load_file_event, no need to start here
         # Just verify the state after loading
@@ -890,6 +955,7 @@ class AIManager:
             sprite.dirty = 1
 
         self.log.info('AI static sprite loaded successfully into animated canvas')
+        return True
 
     def _update_ui_after_ai_load(self, request_id: str) -> None:
         """Update UI components after AI sprite load."""
@@ -1032,6 +1098,11 @@ class AIManager:
 
         # Copy the animation data
         new_sprite.animation_data = {current_animation: current_frames}
+        # A still picture stays one in the AI's example, as in the saved file
+        new_sprite.unchosen_animation_name = animated_sprite.unchosen_animation_name
+        # With no loop flag, it loops in the example as it would in the saved file
+        new_sprite.is_looping = animated_sprite.is_looping
+        new_sprite.looping_to_save = animated_sprite.looping_to_save
         # Set the animation order to only include this animation
         new_sprite._animation_order = [current_animation]  # type: ignore[reportPrivateUsage]
         # The sprite will automatically play the first (and only) animation
@@ -1201,6 +1272,35 @@ class AIManager:
             return True, ''
         return False, error_message
 
+    def _log_failed_attempt(
+        self, *, headline: str, request_state: AIRequestState | None, reply: str | None
+    ) -> None:
+        """Log a failed attempt with its request, the whole reply and its seed (one code path).
+
+        Args:
+            headline: What failed and why.
+            request_state: The request's state, or None when it is not (or no longer) pending:
+                then the request and the seed are not known.
+            reply: The reply received, whole, or None when none came.
+
+        """
+        seed = request_state.current_seed if request_state is not None else None
+        log_failed_attempt(
+            log=self.log,
+            failure=FailedAttempt(
+                headline=headline,
+                # The attempt number is known only from the request's state
+                attempt=request_state.retry_count + 1 if request_state is not None else None,
+                attempts_allowed=AI_VALIDATION_MAX_RETRIES + 1
+                if request_state is not None
+                else None,
+                messages=request_state.current_messages if request_state is not None else None,
+                reply=reply,
+                seed=seed,
+                parameters=ai_call_parameters(seed=seed),
+            ),
+        )
+
     def _is_ai_error_message(self, content: str) -> bool:
         """Check if an AI response is not valid sprite code.
 
@@ -1219,7 +1319,11 @@ class AIManager:
         is_valid, error_msg = self._validate_ai_content(content)
 
         if not is_valid:
-            self.log.warning('AI response validation failed: %s', error_msg)
+            self._log_failed_attempt(
+                headline=f'AI response validation failed: {error_msg}',
+                request_state=None,
+                reply=content,
+            )
             return True
 
         return False
@@ -1257,7 +1361,7 @@ class AIManager:
             content: The AI response content.
 
         """
-        self.log.warning('AI returned error/apology message instead of sprite code')
+        self.log.debug('AI returned error/apology message instead of sprite code')
         self.log.debug('Detected error message, content preview: %s...', content[:100])
 
         original_prompt = self._get_original_prompt_for_request(request_id)
@@ -1277,11 +1381,14 @@ class AIManager:
 
         self._cleanup_ai_request(request_id)
 
-    def _detect_and_load_ai_sprite(self, tmp_path: str) -> None:
+    def _detect_and_load_ai_sprite(self, tmp_path: str) -> bool:
         """Detect sprite type from a temp file and load it into the canvas.
 
         Args:
             tmp_path: Path to the temporary TOML file.
+
+        Returns:
+            bool: Whether the canvas loaded it (when not, it has shown why).
 
         """
         self.log.info('Detecting AI sprite type...')
@@ -1296,9 +1403,8 @@ class AIManager:
         self.log.debug('AI sprite is_playing: %s', sprite.is_playing)
 
         if is_animated:
-            self._load_animated_ai_sprite(tmp_path)
-        else:
-            self._load_static_ai_sprite(tmp_path)
+            return self._load_animated_ai_sprite(tmp_path)
+        return self._load_static_ai_sprite(tmp_path)
 
     def _update_sprite_description(self, original_prompt: str) -> None:
         """Update the loaded sprite's description with the original AI prompt.
@@ -1363,14 +1469,42 @@ class AIManager:
 
         """
         self.log.error('Failed to load AI sprite', exc_info=sprite_error)
+        self._log_failed_attempt(
+            headline=f'AI sprite load failed: {sprite_error}',
+            request_state=self.pending_ai_requests.get(request_id),
+            reply=content,
+        )
+        self._show_ai_sprite_load_error(
+            f'Error loading AI sprite: {sprite_error}', request_id, content
+        )
 
+    def _show_why_the_canvas_refused(self, request_id: str, content: str) -> None:
+        """Show the refused answer below the error the canvas has just put in the text box.
+
+        Args:
+            request_id: The AI request identifier.
+            content: The original AI response content.
+
+        """
+        text_box = self.editor.debug_text
+        if text_box is not None:
+            self._show_ai_sprite_load_error(text_box.text, request_id, content)
+
+    def _show_ai_sprite_load_error(self, error_text: str, request_id: str, content: str) -> None:
+        """Show why an answer was not loaded, then the original prompt and the answer.
+
+        Args:
+            error_text: Why it was not loaded.
+            request_id: The AI request identifier.
+            content: The original AI response content.
+
+        """
         original_prompt = self._get_original_prompt_for_request(request_id)
 
         if self.editor.debug_text is None:
             return
 
         # Show error with original prompt at the bottom
-        error_text = f'Error loading AI sprite: {sprite_error}'
         if original_prompt:
             error_text = error_text + '\n\n--- Original Prompt ---\n' + original_prompt
 
@@ -1378,6 +1512,23 @@ class AIManager:
         error_text = error_text + '\n\n--- AI Response ---\n' + content
 
         self._show_ai_text(error_text)
+
+    def _ai_was_sent_one_frame_that_stops(self, request_id: str) -> bool:
+        """Whether the sprite sent with a request was one frame written with loop = false.
+
+        A still picture's file says nothing of looping, so it is not one.
+
+        Returns:
+            bool: True for one frame in an [[animation]] that does not loop.
+
+        """
+        request_state = self.pending_ai_requests.get(request_id)
+        if request_state is None or not request_state.last_sprite_content:
+            return False
+        animations = tomllib.loads(request_state.last_sprite_content).get('animation', [])
+        return [
+            animation['loop'] for animation in animations for _ in animation.get('frame', [])
+        ] == [False]
 
     def _load_ai_sprite(self, request_id: str, content: str) -> None:
         """Load sprite from AI content using SpriteFactory APIs."""
@@ -1403,8 +1554,7 @@ class AIManager:
 
         # Detect sprite type and load appropriately
         try:
-            self._detect_and_load_ai_sprite(tmp_path)
-            self._update_sprite_description(original_prompt)
+            loaded = self._detect_and_load_ai_sprite(tmp_path)
         except (
             OSError,
             ValueError,
@@ -1417,6 +1567,26 @@ class AIManager:
             self.log.info('Kept the AI response that failed to load: %s', tmp_path)
             self._handle_ai_sprite_load_error(sprite_error, request_id, content)
             return
+
+        if not loaded:
+            # The canvas catches, logs and shows its own load errors. A refused answer leaves it
+            # its sprite, which is not the answer: nothing below may touch it, or count the
+            # answer as loaded. Its own answer, not whether it still holds the sprite it held: a
+            # load failing after the canvas took the answer counted as loaded, and the prompt
+            # hid the error (bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md)
+            self.log.info('Kept the AI response the canvas refused: %s', tmp_path)
+            self._log_failed_attempt(
+                headline='AI sprite refused by the canvas',
+                request_state=self.pending_ai_requests.get(request_id),
+                reply=content,
+            )
+            self._show_why_the_canvas_refused(request_id, content)
+            return
+
+        if self._ai_was_sent_one_frame_that_stops(request_id):
+            # An answer of several frames that repeats its loop = false would play once
+            required(self._canvas_sprite(), what="the canvas's sprite").was_one_frame = True
+        self._update_sprite_description(original_prompt)
 
         # Loaded: the canvas has the sprite, and the content is kept below, so the file goes
         # (each response used to leave one in the temp directory: BUGS.md #178 item 9)
@@ -1471,16 +1641,16 @@ class AIManager:
         except OSError, RuntimeError, AttributeError:
             self.log.exception('Error during AI process cleanup')
         finally:
-            # Ensure process is cleaned up (the check at the top made sure there is one)
+            # Also after an error above (the check at the top made sure there is a process)
             try:
-                if self.ai_process.is_alive():
-                    self.log.info('Force killing remaining AI process...')
-                    self.ai_process.kill()
+                self._kill_ai_process_and_wait(self.ai_process)
             except OSError, AttributeError, RuntimeError:
-                self.log.debug('Error during final AI process cleanup (ignored)')
+                self.log.warning(
+                    'Could not tell whether the AI worker process ended', exc_info=True
+                )
 
     def _stop_ai_process(self, ai_process: WorkerProcess) -> None:
-        """Join the worker, terminating and then killing it only if it does not exit.
+        """Join the worker, terminating it only if it does not exit on its shutdown message.
 
         Args:
             ai_process: The worker process (any step may raise OSError, RuntimeError or
@@ -1493,10 +1663,62 @@ class AIManager:
             self.log.info('AI process still alive, terminating...')
             ai_process.terminate()
             ai_process.join(timeout=1.0)  # Longer timeout for terminate
-            if ai_process.is_alive():
-                self.log.info('AI process still alive, force killing...')
-                ai_process.kill()  # Force kill if still alive
-                ai_process.join(timeout=0.5)  # Final cleanup
+
+    def _kill_ai_process_and_wait(self, ai_process: WorkerProcess) -> None:
+        """Kill the worker if it is still alive, wait for its end, and log whether it ended.
+
+        On Windows terminate and kill are the same request, which returns before the process has
+        ended, so only the wait can tell
+        (bugs/2026-12-15-bitmappy-quit-leaves-a-slow-ai-worker-running.md).
+
+        Args:
+            ai_process: The worker process.
+
+        Raises:
+            KeyboardInterrupt: From a signal during the wait, once the worker is reported.
+            SystemExit: The same.
+
+        """
+        if not ai_process.is_alive():
+            self.log.info('AI process cleanup completed')
+            return
+        self.log.info('AI process still alive, force killing...')
+        kill_outcome = 'it was killed'
+        try:
+            ai_process.kill()
+        except OSError:
+            # Windows may refuse to terminate a process that is already ending: wait for it
+            kill_outcome = 'killing it was refused'
+            self.log.warning(
+                'Killing the AI worker process %s was refused', ai_process.pid, exc_info=True
+            )
+        try:
+            ai_process.join(timeout=AI_WORKER_KILL_TIMEOUT_SECONDS)
+        except KeyboardInterrupt, SystemExit:
+            # A signal during the wait: it goes on, whatever this last look at the worker finds
+            with contextlib.suppress(OSError, AttributeError, RuntimeError):
+                self._report_ai_process_end(
+                    ai_process, why_not=f'{kill_outcome}, and the wait for its end was interrupted'
+                )
+            raise
+        self._report_ai_process_end(
+            ai_process,
+            why_not=f'{kill_outcome}, and it did not end within {AI_WORKER_KILL_TIMEOUT_SECONDS} s',
+        )
+
+    def _report_ai_process_end(self, ai_process: WorkerProcess, *, why_not: str) -> None:
+        """Log that the shutdown completed, or that the worker is still running and why.
+
+        Args:
+            ai_process: The worker process.
+            why_not: What was done to end it, for a worker that is still running.
+
+        """
+        if ai_process.is_alive():
+            self.log.warning(
+                'The AI worker process %s is still running: %s', ai_process.pid, why_not
+            )
+            return
         self.log.info('AI process cleanup completed')
 
     def _cleanup_queues(self) -> None:

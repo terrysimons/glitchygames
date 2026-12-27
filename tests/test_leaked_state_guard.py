@@ -96,6 +96,27 @@ PLANTED_LEAKS = {
         'pygame.key.get_repeat() == (0, 0)',
         'key repeat was (0, 0) and is (500, 50)',
     ),
+    'text input': (
+        'set_text_input(active=False)',
+        'text_input_is_on() is True',
+        'text input was on and is off',
+    ),
+    # A direct pygame call, as a game that skipped glitchygames/ui/input_settings.py would make
+    "text input stopped behind the helper's back": (
+        'pygame.key.stop_text_input()',
+        'sdl_text_input_is_active() is not False',
+        'text input was on and is off',
+    ),
+    'the mouse cursor hidden': (
+        'pygame.mouse.set_visible(False)',
+        'pygame.mouse.get_visible() is True',
+        'the mouse cursor was shown and is hidden',
+    ),
+    'a widget still holding the input focus': (
+        'gain_input_focus(holder=PLANTED_WIDGET, delay=200, text_input=True)',
+        'held_input_focus_names() == []',
+        "the input focus is still held by PlantedWidget 'planted-box'",
+    ),
     # A FontManager once set it from --font-dpi: every later font then drew twice the size (#346)
     "freetype's default resolution": (
         'pygame.freetype.set_default_resolution(144)',
@@ -240,9 +261,23 @@ import pygame.freetype
 
 from tests import leaked_state_guard
 from tests.leaked_state_guard import environment_holds
+from glitchygames.ui.input_settings import (
+    gain_input_focus,
+    held_input_focus_names,
+    set_text_input,
+    text_input_is_on,
+)
+from tests.sdl_text_input_probe import sdl_text_input_is_active
 from tests.test_leaked_state_guard import END_PLANTED_THREAD, environment_is_the_process_s
 
 SYS_PATH = sys.path
+
+
+class PlantedWidget:
+    name = 'planted-box'
+
+
+PLANTED_WIDGET = PlantedWidget()
 
 RANDOM_BEFORE = random.getstate()
 NUMPY_RANDOM_BEFORE = leaked_state_guard.numpy_random_state()

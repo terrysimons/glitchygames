@@ -17,7 +17,8 @@ unpaced (`GameHost.run_async`, `src/glitchygames/host.py`).
   it unpaced (`paced=False`): its wait for the next tick is the pacing, measured into the next
   frame's `dt`.
 - `should_run_frames` goes on while a scene is active, no quit was requested and the doors do
-  not ask to stop (`stop_requested`: a replay reached its end).
+  not ask to stop (`stop_requested`: a replay reached its end). `SceneManager.stop()` during a
+  frame requests the quit too, so the frame that asked runs, and is recorded, to its end.
 
 ## Before the first frame
 
@@ -68,7 +69,9 @@ asked to exit.
 4. Begin the game-frame clock (`src/glitchygames/game_frames.py`), which pairs onion-skin frames.
 5. Run the frame's contents (`_run_frame_contents`, inside the playback scope when one is in
    progress): a transition frame (the transition's update and render, its events, the
-   supervisor slot and frame services), or a scene frame (`_run_scene_frame`, below).
+   supervisor slot and frame services; the last one ends by delivering the stick, trigger and hat
+   motion held during the transition, `_finalize_transition`), or a scene frame
+   (`_run_scene_frame`, below).
 6. The processing time the doors get is the work since step 1, less the time spent presenting
    (`_frame_present_seconds`); the audio engine's account of the frame is taken with it.
 7. End the frame at the doors (`_end_frame_at_doors` -> `end_frame`): a recorder samples the
@@ -89,7 +92,7 @@ flowchart TD
     render["update_screen, then _render_scene:<br/>Scene.update(), Scene.light_sprites(),<br/>Scene.render(screen)"]
     shake["advance a still camera's shake"]
     present["_present_frame:<br/>presents_frames door"]
-    switch["start a pending transition,<br/>or the requested scene switch"]
+    switch["make the scene change asked for:<br/>a takeover (next_scene), else a pending<br/>transition, else next_scene"]
 
     cam --> tick --> events --> sup --> services --> aim --> render --> shake --> present --> switch
 ```
@@ -105,9 +108,15 @@ Points that matter for replay:
   services.
 - The supervisor slot runs after logic and events, before positioning, so what a supervisor
   changes is drawn this frame (`src/glitchygames/supervision.py`).
-- A scene switched to during the frame (resuming from the pause screen switches while events
-  are processed) ran no logic this frame, so its camera is neither aimed nor its still shake
-  advanced; its world sprites are still positioned for the render.
+- A scene switched to during the frame (resuming from the pause screen, or closing a dialog,
+  switches between two of the frame's events) ran no logic this frame, so its camera is neither
+  aimed nor its still shake advanced; its world sprites are still positioned for the render.
+- The frame's last step makes one scene change (`SceneManager._switch_to_requested_scene`). A
+  takeover (a pause screen, a dialog) goes first, and a change asked for beside it waits on the
+  scene for the resume
+  ([Two scene changes in one frame](../event_system.md#two-scene-changes-in-one-frame)). A scene
+  handed back in this step with such a change waiting leaves in the same step. All of it follows
+  from the events and the logic, so nothing more is recorded.
 - Presenting asks the doors (`presents_frames`): a watched replay's inner frames are not
   presented; the viewer's outer tick presents the latest one.
 - Lighting is one step of the render phase (`Scene.light_sprites()`, after `Scene.update()`,

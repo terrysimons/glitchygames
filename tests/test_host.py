@@ -50,6 +50,7 @@ from glitchygames.live_sources import LiveSources
 from glitchygames.scenes import Scene, SceneManager
 from glitchygames.sources import install_sources
 from glitchygames.state.sandbox import MemorySaveManager
+from glitchygames.testing import regressed_seeds
 from glitchygames.timing import DEFAULT_TARGET_FPS
 from tests.fonts.font_hosts import FontHosts
 
@@ -557,16 +558,18 @@ class TestTickPacer:
 
         assert collections.Counter(waited) == {2: len(waited)}
 
-    @pytest.mark.parametrize('seed_case', ['random', *SAVED_JITTER_SEEDS])
+    @pytest.mark.parametrize('seed_case', regressed_seeds.seed_cases(saved=SAVED_JITTER_SEEDS))
     def test_jittered_drifting_one_hundred_twenty_hertz_runs_a_frame_every_second_tick(
-        self, seed_case: str | int
+        self, seed_case: str | int, request
     ):
         """A minute of 119.5-120.5 Hz ticks, each up to 0.8 ms off, at 60.01 FPS: two ticks each.
 
         What a browser's animation frames look like (the recording above: 8.3 ms with 7.6-9.4 ms
         intervals). A fresh seed every run, then every seed that once failed (SAVED_JITTER_SEEDS).
         """
-        seed = random.SystemRandom().randrange(2**31) if seed_case == 'random' else int(seed_case)
+        seed = regressed_seeds.resolve_seed(
+            seed_case, node=request.node, saved_in='in SAVED_JITTER_SEEDS (test_host.py)'
+        )
         stream = random.Random(seed)
         tick_seconds = 1 / stream.uniform(119.5, 120.5)
         tick_times = [
@@ -668,6 +671,17 @@ class HostedCountingScene(Scene):
             self.scene_manager.quit_requested = True
 
 
+class HostedStoppingScene(HostedCountingScene):
+    """Ends the run in its first frame's logic, with ``stop``."""
+
+    NAME = 'HostedStoppingScene'
+
+    def dt_tick(self, dt: float) -> None:
+        """Count the frame, then stop."""
+        super().dt_tick(dt)
+        self.scene_manager.stop()
+
+
 @pytest.fixture
 def hosted_scene_manager(mocker):
     """A real scene manager running HostedCountingScene through host doors over live doors.
@@ -745,6 +759,31 @@ class TestGameHost:
         assert scene.frames_run == HostedCountingScene.QUIT_AFTER_FRAMES
         # Frame 1 on tick 1, then every second tick: frame 10 on tick 19
         assert len(ticks) == 19
+        assert manager.active_scene is None
+
+    @pytest.mark.draws_frames
+    def test_stop_in_a_frame_ends_the_awaited_run_after_that_frame(
+        self, hosted_scene_manager, mocker
+    ):
+        """The browser's loop: the stopping frame is the last, the scene is cleaned up once."""
+        manager, host = hosted_scene_manager
+        scene = HostedStoppingScene()
+        cleanup = mocker.spy(scene, 'cleanup')
+        present_frame = mocker.spy(manager, '_present_frame')
+        manager.switch_to_scene(scene)
+        ticks: list[float] = []
+
+        async def wait_for_tick() -> float:
+            await asyncio.sleep(0)
+            ticks.append(len(ticks) * HUNDRED_TWENTY_HERTZ_SECONDS)
+            limited(ticks)
+            return ticks[-1]
+
+        asyncio.run(host.run_async(scene_manager=manager, wait_for_tick=wait_for_tick))
+
+        assert scene.frames_run == 1
+        assert present_frame.call_count == 1
+        assert cleanup.call_count == 1
         assert manager.active_scene is None
 
     @pytest.mark.draws_frames

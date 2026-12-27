@@ -16,7 +16,9 @@ import random
 import re
 import sys
 import threading
+from datetime import date
 from pathlib import Path
+from types import MappingProxyType
 from typing import TYPE_CHECKING, Any, cast, override
 
 import numpy as np
@@ -61,6 +63,10 @@ from glitchygames.engine_context import (
     ContextSlot,
     DuplicateContextSlotError,
     EngineContext,
+    capture_dict_items,
+    capture_list_items,
+    capture_nothing_in_place,
+    capture_set_items,
     current_context,
     declared_context_slots,
     default_context,
@@ -72,7 +78,18 @@ from glitchygames.events import (
     unhandled_event,
 )
 from glitchygames.events.base import UNHANDLED_EVENT_TYPES_SLOT
-from glitchygames.feature_flags import FLAG_OPTIONS_SLOT, flag_state, take_flag_options
+from glitchygames.feature_flags import (
+    FEATURE_FLAGS,
+    FLAG_OPTIONS_SLOT,
+    FeatureFlag,
+    FlagEffect,
+    FlagKind,
+    FlagReason,
+    declare_flags,
+    flag_state,
+    serve_recorded_gameplay_flags,
+    take_flag_options,
+)
 from glitchygames.fonts import FontManager, GameFont, resolver
 from glitchygames.fonts.catalog import FontEntry, FontFile, FontsourceSource, engine_catalog
 from glitchygames.fonts.fallback import FALLBACK_ANSWERS_SLOT, fallback_path
@@ -159,6 +176,14 @@ from glitchygames.sprites import AnimatedSprite, Singleton, Sprite
 from glitchygames.sprites.bitmappy_sprite import SINGLETONS_SLOT
 from glitchygames.sprites.sprite import SPRITE_COUNTERS_SLOT, SpriteCounters
 from glitchygames.state import MemorySaveManager, SaveManager, open_saves
+from glitchygames.ui.input_settings import (
+    INPUT_SETTINGS_SLOT,
+    gain_input_focus,
+    holds_input_focus,
+    release_every_input_focus,
+    set_text_input,
+    text_input_is_on,
+)
 from tests import harness
 from tests.ast_scanning import PROJECT_ROOT
 from tests.engine_source import ENGINE_DIRECTORY
@@ -174,7 +199,16 @@ pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 # A slot of this test module's own (declared once, as the module is imported, like every slot)
 COUNTER_SLOT_NAME = 'tests.engine_context.counter'
-COUNTER_SLOT: ContextSlot[list[int]] = ContextSlot(name=COUNTER_SLOT_NAME, factory=list)
+COUNTER_SLOT: ContextSlot[list[int]] = ContextSlot(
+    name=COUNTER_SLOT_NAME, factory=list, capture=capture_list_items
+)
+# Two more, for a restore that raises between others (restore_slots)
+SECOND_COUNTER_SLOT: ContextSlot[list[int]] = ContextSlot(
+    name='tests.engine_context.second_counter', factory=list, capture=capture_list_items
+)
+THIRD_COUNTER_SLOT: ContextSlot[list[int]] = ContextSlot(
+    name='tests.engine_context.third_counter', factory=list, capture=capture_list_items
+)
 
 # The functions that read an engine context (rule 2 of glitchygames.engine_context)
 CONTEXT_READERS = frozenset({'current_context', 'default_context'})
@@ -529,7 +563,7 @@ def test_reset_value_gives_a_context_a_fresh_value():
 def test_a_second_slot_of_a_declared_name_is_refused():
     """Slot names are unique (rule 1)."""
     with pytest.raises(DuplicateContextSlotError, match=re.escape(COUNTER_SLOT_NAME)):
-        ContextSlot(name=COUNTER_SLOT_NAME, factory=list)
+        ContextSlot(name=COUNTER_SLOT_NAME, factory=list, capture=capture_list_items)
 
 
 def test_every_declared_slot_is_listed_once():
@@ -538,6 +572,209 @@ def test_every_declared_slot_is_listed_once():
 
     assert COUNTER_SLOT in declared_context_slots()
     assert len(names) == len(set(names))
+
+
+def test_restored_slots_hold_the_same_objects_in_the_captured_state():
+    """Rule 7: a held slot gets its object back, in place, and its captured items."""
+    context = EngineContext(name='captured')
+    counter = context.value(slot=COUNTER_SLOT)
+    counter.append(1)
+    captured = context.capture_slots()
+
+    counter.append(2)
+    context.reset_value(slot=COUNTER_SLOT).append(3)
+    context.restore_slots(captured=captured)
+
+    assert context.value(slot=COUNTER_SLOT) is counter
+    assert counter == [1]
+
+
+def test_every_declared_slot_puts_its_fresh_value_back_as_it_was():
+    """Rule 7, for every slot declared: its capture and restore run, and hold the same object.
+
+    Each value is made fresh in a new context, captured, and restored at once: what the
+    engine's failed-build invariant (tests/engine/test_failed_engine_build.py) checks for the
+    values a build changes, here for every slot whatever a test before it made.
+    """
+    context = EngineContext(name='every slot')
+    slots = declared_context_slots()
+    values = [context.value(slot=slot) for slot in slots]
+    captured = context.capture_slots()
+
+    context.restore_slots(captured=captured)
+
+    assert list(captured.held) == list(slots)
+    assert all(context.value(slot=slot) is value for slot, value in zip(slots, values, strict=True))
+
+
+def test_declarations_and_the_backdrop_changed_after_the_capture_are_put_back():
+    """Rule 7: glow, ambient and the transparency backdrop, each changed then restored."""
+
+    class Lit(AnimatedSprite):
+        """The sprite class the declarations are for."""
+
+    from glitchygames.ui.checkerboard import (
+        show_transparency_as_magenta,
+        transparency_shows_as_magenta,
+    )
+
+    context = EngineContext(name='declarations restored')
+    with context.active():
+        # Held before the capture, so each is changed in place and put back in place
+        assert glow_declarations() == ()
+        assert ambient_declarations() == ()
+        assert transparency_shows_as_magenta() is False
+        captured = context.capture_slots()
+        set_emissive(sprite_class=Lit, source_name='lit.toml', colors=[(250, 210, 40)])
+        set_ambient(sprite_class=Lit, source_name='lit.toml', ambient=AmbientLight(intensity=0.5))
+        show_transparency_as_magenta(magenta=True)
+        context.restore_slots(captured=captured)
+
+        assert glow_declarations() == ()
+        assert ambient_declarations() == ()
+        assert transparency_shows_as_magenta() is False
+
+
+def test_sprite_counters_breakpoints_and_a_followed_calls_sounds_are_put_back_in_place():
+    """Rule 7: the lists and dicts a value holds, when it holds them, get their items back."""
+    context = EngineContext(name='held containers restored')
+    sprite_counters = context.value(slot=SPRITE_COUNTERS_SLOT)
+    sprite_counters.breakpoints = ['Ball']
+    breakpoints = sprite_counters.breakpoints
+    ball_counters: dict[str, int | float] = {'count': 1}
+    sprite_counters.counters['Ball'] = ball_counters
+    channels = context.value(slot=INNER_CHANNELS_SLOT)
+    channels.sounds_at_call_start = {0: None}
+    sounds_at_call_start = channels.sounds_at_call_start
+    captured = context.capture_slots()
+
+    breakpoints.append('Paddle')
+    ball_counters['count'] = 2
+    sounds_at_call_start[1] = None
+    sprite_counters.breakpoints = None
+    channels.sounds_at_call_start = None
+    context.restore_slots(captured=captured)
+
+    assert sprite_counters.breakpoints is breakpoints
+    assert breakpoints == ['Ball']
+    assert sprite_counters.counters['Ball'] is ball_counters
+    assert ball_counters == {'count': 1}
+    assert channels.sounds_at_call_start is sounds_at_call_start
+    assert sounds_at_call_start == {0: None}
+
+
+def test_a_slot_first_read_after_the_capture_is_emptied_by_the_restore():
+    """Rule 7: its factory makes a fresh value on the next read."""
+    context = EngineContext(name='captured empty')
+    captured = context.capture_slots()
+    made_since = context.value(slot=COUNTER_SLOT)
+    made_since.append(1)
+
+    context.restore_slots(captured=captured)
+
+    assert context.value(slot=COUNTER_SLOT) == []
+    assert context.value(slot=COUNTER_SLOT) is not made_since
+
+
+def test_a_capture_names_its_context_and_every_slot_it_held():
+    """What capture_slots took is read-only and its own context's."""
+    context = EngineContext(name='named capture')
+    counter = context.value(slot=COUNTER_SLOT)
+    captured = context.capture_slots()
+
+    assert captured.context is context
+    assert list(captured.held) == [COUNTER_SLOT]
+    assert captured.held[COUNTER_SLOT][0] is counter
+    assert isinstance(captured.held, MappingProxyType)
+
+
+def test_another_contexts_capture_is_refused():
+    """A capture restores only the context it was taken in."""
+    first = EngineContext(name='first')
+    second = EngineContext(name='second')
+
+    with pytest.raises(ValueError, match=re.escape("captured in EngineContext(name='first')")):
+        second.restore_slots(captured=first.capture_slots())
+
+
+class FirstRestoreError(Exception):
+    """Raised by the first slot's planted restore."""
+
+
+class ThirdRestoreError(Exception):
+    """Raised by the third slot's planted restore."""
+
+
+def test_a_restore_that_raises_leaves_no_other_slot_unrestored(mocker):
+    """Every slot is put back, whatever a restore raises; no error is lost.
+
+    The first and third slots' restores raise (each after putting its items back): the second
+    is still restored, the last error propagates and the first is chained as its context.
+    """
+    context = EngineContext(name='restores that raise')
+    slots = (COUNTER_SLOT, SECOND_COUNTER_SLOT, THIRD_COUNTER_SLOT)
+    values = [context.value(slot=slot) for slot in slots]
+    for value in values:
+        value.append(1)
+
+    def raising_capture(error_type: type[Exception]) -> Callable[[list[int]], Callable[[], None]]:
+        def capture(items: list[int]) -> Callable[[], None]:
+            restore_items = capture_list_items(items)
+
+            def restore() -> None:
+                restore_items()
+                raise error_type
+
+            return restore
+
+        return capture
+
+    mocker.patch.object(COUNTER_SLOT, 'capture', raising_capture(FirstRestoreError))
+    mocker.patch.object(THIRD_COUNTER_SLOT, 'capture', raising_capture(ThirdRestoreError))
+    captured = context.capture_slots()
+    for slot in slots:
+        context.value(slot=slot).append(2)
+    # A slot replaced wholesale gets its captured object back too
+    context.reset_value(slot=SECOND_COUNTER_SLOT)
+
+    with pytest.raises(ThirdRestoreError) as raised:
+        context.restore_slots(captured=captured)
+
+    assert isinstance(raised.value.__context__, FirstRestoreError)
+    assert [context.value(slot=slot) for slot in slots] == [[1], [1], [1]]
+    assert all(context.value(slot=slot) is value for slot, value in zip(slots, values, strict=True))
+
+
+def test_the_container_captures_put_the_items_back_into_the_same_container():
+    """capture_dict_items, capture_list_items and capture_set_items: items, in place."""
+    table = {'a': 1}
+    items = [1, 2]
+    members = {1, 2}
+    restores = [capture_dict_items(table), capture_list_items(items), capture_set_items(members)]
+    table['b'] = 2
+    del table['a']
+    items.reverse()
+    items.append(3)
+    members.discard(1)
+    members.add(3)
+
+    for restore in restores:
+        restore()
+
+    assert table == {'a': 1}
+    assert items == [1, 2]
+    assert members == {1, 2}
+
+
+def test_a_value_never_changed_in_place_restores_nothing():
+    """capture_nothing_in_place: only which object the slot holds is put back."""
+    value = ['kept']
+    restore = capture_nothing_in_place(value)
+    value.append('changed')
+
+    restore()
+
+    assert value == ['kept', 'changed']
 
 
 def test_contexts_and_slots_name_themselves():
@@ -1387,6 +1624,31 @@ def check_sprite_counters(*, first: EngineContext, second: EngineContext) -> Non
     assert default_context().value(slot=SPRITE_COUNTERS_SLOT) == SpriteCounters()
 
 
+class InputFocusHolder:
+    """A stand-in widget that holds the input focus (a weak reference is taken of it)."""
+
+
+def check_input_settings(*, first: EngineContext, second: EngineContext) -> None:
+    """Each context keeps its own text input state and focus holders; the default context too."""
+    holder = InputFocusHolder()
+    with first.active():
+        set_text_input(active=False)
+        gain_input_focus(holder=holder, delay=200)
+    try:
+        with second.active():
+            assert text_input_is_on() is True
+            assert holds_input_focus(holder=holder) is False
+        with first.active():
+            assert text_input_is_on() is False
+            assert holds_input_focus(holder=holder) is True
+        assert text_input_is_on() is True
+        assert default_context().value(slot=INPUT_SETTINGS_SLOT).holders == {}
+    finally:
+        with first.active():
+            release_every_input_focus()
+            set_text_input(active=True)
+
+
 def check_render_target(*, first: EngineContext, second: EngineContext) -> None:
     """Each context keeps its own render target and hosted start, the default context none."""
     first_target = pygame.Surface((4, 3))
@@ -1511,17 +1773,41 @@ def check_ambient_declarations(*, first: EngineContext, second: EngineContext) -
 
 
 def check_flag_options(*, first: EngineContext, second: EngineContext) -> None:
-    """Each context answers as its own engine was asked; the default context was asked nothing."""
+    """Each context answers as its own engine was asked; the default context was asked nothing.
+
+    A gameplay flag too: an Arcade tile replaying a recording (``second``) answers the recorded
+    value while the outer game (``first``) answers what its own command line typed, so two games
+    in one process hold different values of one flag (section 5 of
+    plans/2026-12-19-feature-flags.md). The gameplay flag is a throwaway declaration.
+    """
+    rule = FeatureFlag(
+        name='rule',
+        summary='the rule',
+        default=True,
+        kind=FlagKind.RELEASE,
+        effect=FlagEffect.GAMEPLAY,
+        removal='delete it',
+        created=date(2026, 12, 19),
+        expires=date(2027, 1, 15),
+        value_when_unrecorded=False,
+    )
+    flags = MappingProxyType({**FEATURE_FLAGS, **declare_flags(rule)})
     with first.active():
-        take_flag_options(options={'lucid_circuit': False})
+        take_flag_options(options={'lucid_circuit': False, 'rule': True}, flags=flags)
     with second.active():
-        take_flag_options(options={'lucid_circuit': True})
+        take_flag_options(options={'lucid_circuit': True, 'rule': True}, flags=flags)
+        serve_recorded_gameplay_flags(options={}, recorded={'rule': False}, flags=flags)
 
     with first.active():
-        assert not flag_state(name='lucid-circuit').on
+        assert not flag_state(name='lucid-circuit').value
+        outer_rule = flag_state(name='rule', flags=flags)
+        assert (outer_rule.value, outer_rule.reason) == (True, FlagReason.STATIC)
     with second.active():
-        assert flag_state(name='lucid-circuit').on
+        assert flag_state(name='lucid-circuit').value
+        tile_rule = flag_state(name='rule', flags=flags)
+        assert (tile_rule.value, tile_rule.reason) == (False, FlagReason.RECORDED)
     assert default_context().value(slot=FLAG_OPTIONS_SLOT).asked == {}
+    assert default_context().value(slot=FLAG_OPTIONS_SLOT).recorded == {}
 
 
 def check_live_streams(*, first: EngineContext, second: EngineContext) -> None:
@@ -1581,6 +1867,7 @@ ISOLATION_CHECKS: dict[str, Callable[..., None]] = {
     'glitchygames.input.state.current_input': check_current_input,
     'glitchygames.randomness.streams': check_random_streams,
     'glitchygames.sources.registry': check_sources_registry,
+    'glitchygames.ui.input_settings.ledger': check_input_settings,
     'glitchygames.scenes.scene.scene_managers': check_scene_managers,
     'glitchygames.engine.game_engine.current_engine': check_current_engine,
     'glitchygames.recording.internal_posts': check_internal_post_tracker,

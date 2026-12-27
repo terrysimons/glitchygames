@@ -6,17 +6,19 @@ its real event managers and the real SceneManager to the active scene, which rec
 receives. Only the joystick hardware is stood in for (no test machine has one attached).
 """
 
+import contextlib
 import os
 import sys
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, override
 
 import pygame
 import pytest
 
 from glitchygames import events
+from glitchygames.checks import required
 from glitchygames.engine import GameEngine
 from glitchygames.engine_context import EngineContext
-from glitchygames.events import HashableEvent, KeyEvent
+from glitchygames.events import HashableEvent, KeyEvent, MouseButtonEvent
 from glitchygames.input.devices import (
     JOYSTICK_KIND,
     MIDI_READ_BATCH,
@@ -25,14 +27,17 @@ from glitchygames.input.devices import (
     MidiPortInfo,
 )
 from glitchygames.input.stand_in_devices import StandInDeviceSources, stand_in_registry
+from glitchygames.recording import post_input_event
 from glitchygames.render_target import set_render_target
 from glitchygames.replay.tools.golden_traces import GoldenTraceEngine
 from glitchygames.scenes import Scene, SceneManager
 from glitchygames.sources import active_sources
-from tests.input.stand_in_devices import install_stand_in_devices
+from glitchygames.sprites import Sprite
+from glitchygames.ui import InputDialog
+from tests.input.stand_in_devices import STAND_IN_PAD, STAND_IN_STICK, install_stand_in_devices
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Callable, Generator
 
 # GameEngine parses sys.argv when it is constructed: a small window (the conftest puts the
 # 800x600 test display back after the test), no frame pacing, quiet logs
@@ -155,6 +160,188 @@ class NativeWindowMessagesScene(RecordingScene):
     NATIVE_WINDOW_MESSAGES = True
 
 
+class EnvironmentRecordingScene(RecordingScene):
+    """A game that also records the display, clipboard, locale and keymap events."""
+
+    NAME = 'EnvironmentRecordingScene'
+
+    def on_window_display_changed_event(self, event: HashableEvent) -> None:
+        """Record the event."""
+        self.received.append(('on_window_display_changed_event', event))
+
+    def on_clipboard_update_event(self, event: HashableEvent) -> None:
+        """Record the event."""
+        self.received.append(('on_clipboard_update_event', event))
+
+    def on_locale_changed_event(self, event: HashableEvent) -> None:
+        """Record the event."""
+        self.received.append(('on_locale_changed_event', event))
+
+    def on_keymap_changed_event(self, event: HashableEvent) -> None:
+        """Record the event."""
+        self.received.append(('on_keymap_changed_event', event))
+
+
+class QuietScene(Scene):
+    """A game that defines no event handler of its own: Scene's defaults answer."""
+
+    NAME = 'QuietScene'
+    VERSION = '1.0'
+
+
+# A key pressed and released, then the window losing and regaining the focus (pygame posts an
+# ACTIVEEVENT with each change, whatever the game does)
+KEY_AND_FOCUS_EVENTS = (
+    pygame.event.Event(pygame.KEYDOWN, key=pygame.K_a, mod=0, unicode='a', scancode=4),
+    pygame.event.Event(pygame.KEYUP, key=pygame.K_a, mod=0, unicode='a', scancode=4),
+    pygame.event.Event(pygame.ACTIVEEVENT, gain=0, state=1),
+    pygame.event.Event(pygame.WINDOWFOCUSLOST, window=None),
+    pygame.event.Event(pygame.ACTIVEEVENT, gain=1, state=1),
+    pygame.event.Event(pygame.WINDOWFOCUSGAINED, window=None),
+)
+
+
+class QuietRunScene(QuietScene):
+    """A game with no event handler: one event of KEY_AND_FOCUS_EVENTS a frame, then it ends."""
+
+    NAME = 'QuietRunScene'
+
+    def __init__(self, options: dict[str, Any] | None = None, groups: Any = None) -> None:
+        """Start before the first event."""
+        super().__init__(options=options, groups=groups)
+        self.events_posted = 0
+
+    def dt_tick(self, dt: float) -> None:
+        """Post the next event; in the frame after the last one, end the run."""
+        super().dt_tick(dt)
+        if self.events_posted == len(KEY_AND_FOCUS_EVENTS):
+            self.scene_manager.quit()
+            return
+        post_input_event(KEY_AND_FOCUS_EVENTS[self.events_posted])
+        self.events_posted += 1
+
+
+class ChordRecordingScene(Scene):
+    """A game that acts on key chords: it notes each one's key and the keys held with it."""
+
+    NAME = 'ChordRecordingScene'
+    VERSION = '1.0'
+
+    def __init__(self, options: dict[str, Any] | None = None, groups: Any = None) -> None:
+        """Start with no chord received."""
+        super().__init__(options=options, groups=groups)
+        self.chords: list[tuple[str, int, list[int]]] = []
+
+    def on_key_chord_down_event(self, event: KeyEvent, keys: tuple[KeyEvent, ...]) -> None:
+        """Note the key pressed and the keys held."""
+        self.chords.append(('down', event.key, [held.key for held in keys]))
+
+    def on_key_chord_up_event(self, event: KeyEvent, keys: tuple[KeyEvent, ...]) -> None:
+        """Note the key released and the keys still held."""
+        self.chords.append(('up', event.key, [held.key for held in keys]))
+
+
+class DeviceRecordingScene(RecordingScene):
+    """A game that also records the raw device events (a pad plugged in, unplugged, remapped)."""
+
+    NAME = 'DeviceRecordingScene'
+
+    def on_joy_device_added_event(self, event: HashableEvent) -> None:
+        """Record the event."""
+        self.received.append(('on_joy_device_added_event', event))
+
+    def on_joy_device_removed_event(self, event: HashableEvent) -> None:
+        """Record the event."""
+        self.received.append(('on_joy_device_removed_event', event))
+
+    def on_controller_device_added_event(self, event: HashableEvent) -> None:
+        """Record the event."""
+        self.received.append(('on_controller_device_added_event', event))
+
+    def on_controller_device_removed_event(self, event: HashableEvent) -> None:
+        """Record the event."""
+        self.received.append(('on_controller_device_removed_event', event))
+
+    def on_controller_device_remapped_event(self, event: HashableEvent) -> None:
+        """Record the event."""
+        self.received.append(('on_controller_device_remapped_event', event))
+
+
+class DeviceHandlerError(RuntimeError):
+    """A game's raw device handler failing (the test's own error)."""
+
+
+class RaisingDeviceScene(Scene):
+    """A game whose raw device handlers raise."""
+
+    NAME = 'RaisingDeviceScene'
+    VERSION = '1.0'
+
+    def on_joy_device_removed_event(self, event: HashableEvent) -> None:
+        """Fail.
+
+        Raises:
+            DeviceHandlerError: Always.
+
+        """
+        raise DeviceHandlerError(event)
+
+    def on_controller_device_removed_event(self, event: HashableEvent) -> None:
+        """Fail.
+
+        Raises:
+            DeviceHandlerError: Always.
+
+        """
+        raise DeviceHandlerError(event)
+
+    def on_joy_device_added_event(self, event: HashableEvent) -> None:
+        """Fail.
+
+        Raises:
+            DeviceHandlerError: Always.
+
+        """
+        raise DeviceHandlerError(event)
+
+    def on_controller_device_added_event(self, event: HashableEvent) -> None:
+        """Fail.
+
+        Raises:
+            DeviceHandlerError: Always.
+
+        """
+        raise DeviceHandlerError(event)
+
+
+def _hot_plug_removals() -> list[pygame.event.Event]:
+    """Return what SDL posts as the stand-in stick and pad are unplugged (the pad: both layers)."""
+    return [
+        pygame.event.Event(pygame.JOYDEVICEREMOVED, instance_id=STAND_IN_STICK.instance_id),
+        pygame.event.Event(pygame.JOYDEVICEREMOVED, instance_id=STAND_IN_PAD.instance_id),
+        pygame.event.Event(pygame.CONTROLLERDEVICEREMOVED, instance_id=STAND_IN_PAD.instance_id),
+    ]
+
+
+def _hot_plug_additions() -> list[pygame.event.Event]:
+    """Return what SDL posts as the stand-in stick and pad are plugged in (the pad: both layers)."""
+    return [
+        pygame.event.Event(
+            pygame.JOYDEVICEADDED,
+            device_index=STAND_IN_STICK.device_index,
+            guid=STAND_IN_STICK.guid,
+        ),
+        pygame.event.Event(
+            pygame.JOYDEVICEADDED, device_index=STAND_IN_PAD.device_index, guid=STAND_IN_PAD.guid
+        ),
+        pygame.event.Event(
+            pygame.CONTROLLERDEVICEADDED,
+            device_index=STAND_IN_PAD.device_index,
+            guid=STAND_IN_PAD.guid,
+        ),
+    ]
+
+
 class MidiRecordingScene(RecordingScene):
     """A game that also records the MIDI events the engine routes to it."""
 
@@ -239,6 +426,30 @@ def midi_engine(mocker):
 
 
 @pytest.fixture
+def environment_engine(mocker):
+    """Construct a real engine for a game with the display, clipboard, locale and keymap hooks.
+
+    Yields:
+        GoldenTraceEngine: The engine, constructed (not started).
+
+    """
+    yield from constructed_engine(mocker=mocker, game=EnvironmentRecordingScene)
+
+
+@pytest.fixture
+def quiet_engine(mocker):
+    """Construct a real engine, failing on unhandled events, for a game with no handlers.
+
+    Yields:
+        GoldenTraceEngine: The engine, constructed (not started).
+
+    """
+    yield from constructed_engine(
+        mocker=mocker, game=QuietScene, arguments=('--no-unhandled-events',)
+    )
+
+
+@pytest.fixture
 def scene(engine):
     """Start the engine's event managers with RecordingScene active, as start() does.
 
@@ -261,7 +472,7 @@ def process_posted(engine, posted_events: list[pygame.event.Event]) -> bool:
 
     """
     for event in posted_events:
-        pygame.event.post(event)
+        post_input_event(event)
     return engine.process_events()
 
 
@@ -464,6 +675,69 @@ class TestEngineEventSystem:
         assert handled is True
         assert scene.received_handler_names() == ['on_window_take_focus_event']
 
+    def test_the_display_clipboard_locale_and_keymap_events_reach_the_scenes_handlers(
+        self, environment_engine
+    ):
+        """WINDOWDISPLAYCHANGED, CLIPBOARDUPDATE, LOCALECHANGED and KEYMAPCHANGED reach the scene.
+
+        Each was declined by the engine (counted as unhandled, never delivered), so a game could
+        not learn that its window moved to another display, the clipboard or the locale changed,
+        or the keyboard layout changed (the 2026-12-13 pygame event audit, gaps 1, 3 and 5).
+        """
+        environment_engine.install_game(scene_class=EnvironmentRecordingScene)
+        pygame.event.clear()
+        scene = environment_engine.scene_manager.active_scene
+
+        handled = process_posted(
+            environment_engine,
+            [
+                pygame.event.Event(pygame.WINDOWDISPLAYCHANGED, display_index=1, window=None),
+                pygame.event.Event(pygame.CLIPBOARDUPDATE),
+                pygame.event.Event(pygame.LOCALECHANGED),
+                pygame.event.Event(pygame.KEYMAPCHANGED),
+            ],
+        )
+
+        assert handled is True
+        assert scene.received_handler_names() == [
+            'on_window_display_changed_event',
+            'on_clipboard_update_event',
+            'on_locale_changed_event',
+            'on_keymap_changed_event',
+        ]
+        display_changed = scene.received[0][1]
+        assert isinstance(display_changed, events.WindowDisplayChangedEvent)
+        assert display_changed.display_index == 1
+        assert not set(environment_engine.unhandled_events) & {
+            pygame.WINDOWDISPLAYCHANGED,
+            pygame.CLIPBOARDUPDATE,
+            pygame.LOCALECHANGED,
+            pygame.KEYMAPCHANGED,
+        }
+
+    def test_a_game_without_those_handlers_takes_them_silently(self, quiet_engine):
+        """A game that defines none of the four hooks gets Scene's own, which never raise.
+
+        As for the window events and USEREVENT: these arrive whatever the game does (the player
+        copies text in another program, drags the window to another monitor), so under
+        ``--no-unhandled-events`` a game that ignores them must not fail.
+        """
+        assert quiet_engine.options['no_unhandled_events'] is True
+        quiet_engine.install_game(scene_class=QuietScene)
+        pygame.event.clear()
+
+        handled = process_posted(
+            quiet_engine,
+            [
+                pygame.event.Event(pygame.WINDOWDISPLAYCHANGED, display_index=0, window=None),
+                pygame.event.Event(pygame.CLIPBOARDUPDATE),
+                pygame.event.Event(pygame.LOCALECHANGED),
+                pygame.event.Event(pygame.KEYMAPCHANGED),
+            ],
+        )
+
+        assert handled is True
+
     def test_midi_events_reach_the_scenes_midi_handlers(self, midi_engine):
         """MIDIIN and MIDIOUT reach on_midi_in/out_event through the MIDI manager.
 
@@ -548,8 +822,718 @@ class TestEngineEventSystem:
         assert type(scene.received[0][1]) is HashableEvent
 
 
+class TestAPlainSceneWithUnhandledEventsRaising:
+    """Scene's defaults under ``--no-unhandled-events``: what a game may ignore, and what not.
+
+    bugs/2026-12-15-plain-scenes-raise-on-key-chords-and-window-focus.md.
+    """
+
+    @pytest.mark.draws_frames
+    def test_a_run_survives_its_start_a_key_and_the_focus_changing(self, mocker):
+        """A game with no handler runs from start() to its own end through every one of them."""
+        # GameEngine._shutdown quits pygame; later tests on this worker still need it
+        mocker.patch.object(pygame, 'quit')
+        mocker.patch.object(pygame.display, 'quit')
+        with contextlib.closing(
+            constructed_engine(
+                mocker=mocker, game=QuietRunScene, arguments=('--no-unhandled-events',)
+            )
+        ) as engine_construction:
+            engine = next(engine_construction)
+            assert engine.options['no_unhandled_events'] is True
+
+            engine.start()
+
+            game = engine.running_game.instance
+            assert isinstance(game, QuietRunScene)
+            assert game.events_posted == len(KEY_AND_FOCUS_EVENTS)
+
+    @pytest.mark.parametrize(
+        'posted_event',
+        KEY_AND_FOCUS_EVENTS,
+        ids=[
+            f'{index}-{pygame.event.event_name(event.type)}'
+            for index, event in enumerate(KEY_AND_FOCUS_EVENTS)
+        ],
+    )
+    def test_a_key_or_focus_event_it_does_not_handle_is_taken_silently(
+        self, quiet_engine, posted_event
+    ):
+        """Each of them alone: handled by Scene's default, none raises."""
+        quiet_engine.install_game(scene_class=QuietScene)
+        pygame.event.clear()
+
+        assert process_posted(quiet_engine, [posted_event]) is True
+
+    def test_mouse_motion_it_does_not_handle_still_raises(self, quiet_engine, mocker):
+        """The safety net stays for the mouse: a game that ignores it may have a real gap."""
+        quiet_engine.install_game(scene_class=QuietScene)
+        pygame.event.clear()
+        # Silence the expected error log
+        mocker.patch('glitchygames.events.base.LOG.error')
+
+        with pytest.raises(events.UnhandledEventError, match='MouseMotion'):
+            process_posted(
+                quiet_engine,
+                [pygame.event.Event(pygame.MOUSEMOTION, pos=(5, 5), rel=(1, 1), buttons=(0, 0, 0))],
+            )
+
+    def test_a_game_that_defines_the_chord_handlers_receives_the_key_and_the_held_keys(
+        self, mocker
+    ):
+        """Scene's defaults stand in only where a game defines nothing."""
+        with contextlib.closing(
+            constructed_engine(
+                mocker=mocker, game=ChordRecordingScene, arguments=('--no-unhandled-events',)
+            )
+        ) as engine_construction:
+            engine = next(engine_construction)
+            engine.install_game(scene_class=ChordRecordingScene)
+            pygame.event.clear()
+            scene = engine.scene_manager.active_scene
+            assert isinstance(scene, ChordRecordingScene)
+
+            process_posted(
+                engine,
+                [
+                    pygame.event.Event(event_type, key=key, mod=0, unicode='', scancode=0)
+                    for event_type, key in (
+                        (pygame.KEYDOWN, pygame.K_LCTRL),
+                        (pygame.KEYDOWN, pygame.K_z),
+                        (pygame.KEYUP, pygame.K_z),
+                        (pygame.KEYUP, pygame.K_LCTRL),
+                    )
+                ],
+            )
+
+            assert scene.chords == [
+                ('down', pygame.K_LCTRL, [pygame.K_LCTRL]),
+                ('down', pygame.K_z, [pygame.K_LCTRL, pygame.K_z]),
+                ('up', pygame.K_z, [pygame.K_LCTRL]),
+                ('up', pygame.K_LCTRL, []),
+            ]
+
+
+class ReleaseCountingSprite(Sprite):
+    """A widget that counts the releases it gets: from the generic handler, and a button's own."""
+
+    def __init__(self, *, x: int, groups) -> None:
+        """Stand at the top of the scene, with no release counted."""
+        super().__init__(x=x, y=0, width=20, height=20, groups=groups)
+        self.releases: list[HashableEvent] = []
+        self.own_releases: list[HashableEvent] = []
+        # Run as a button's own release arrives, as a button widget runs its callback
+        self.on_its_own_release: Callable[[], None] | None = None
+
+    @override
+    def on_mouse_button_up_event(self, event: MouseButtonEvent) -> None:
+        self.releases.append(event)
+
+    @override
+    def on_left_mouse_button_up_event(self, event: MouseButtonEvent) -> None:
+        self._take_its_own_release(event)
+
+    @override
+    def on_middle_mouse_button_up_event(self, event: MouseButtonEvent) -> None:
+        self._take_its_own_release(event)
+
+    @override
+    def on_right_mouse_button_up_event(self, event: MouseButtonEvent) -> None:
+        self._take_its_own_release(event)
+
+    def _take_its_own_release(self, event: MouseButtonEvent) -> None:
+        self.own_releases.append(event)
+        if self.on_its_own_release is not None:
+            self.on_its_own_release()
+
+
+class TwoWidgetScene(Scene):
+    """A plain scene, with two widgets side by side at its top and no event handler."""
+
+    NAME = 'TwoWidgetScene'
+    VERSION = '1.0'
+
+    @override
+    def setup(self) -> None:
+        super().setup()
+        self.first = ReleaseCountingSprite(x=0, groups=self.all_sprites)
+        self.second = ReleaseCountingSprite(x=100, groups=self.all_sprites)
+
+
+class ReleaseOverridingScene(TwoWidgetScene):
+    """The same scene, noting each release itself and then calling Scene's handler."""
+
+    NAME = 'ReleaseOverridingScene'
+
+    @override
+    def setup(self) -> None:
+        super().setup()
+        self.releases_noted = 0
+
+    @override
+    def on_mouse_button_up_event(self, event: MouseButtonEvent) -> None:
+        self.releases_noted += 1
+        super().on_mouse_button_up_event(event)
+
+
+class LeftReleaseOverridingScene(TwoWidgetScene):
+    """The same scene, opening a widget where the left button is let go, after Scene's handler."""
+
+    NAME = 'LeftReleaseOverridingScene'
+
+    @override
+    def setup(self) -> None:
+        super().setup()
+        self.opened: list[ReleaseCountingSprite] = []
+
+    @override
+    def on_left_mouse_button_up_event(self, event: MouseButtonEvent) -> None:
+        super().on_left_mouse_button_up_event(event)
+        self.opened.append(ReleaseCountingSprite(x=event.pos[0], groups=self.all_sprites))
+
+
+class PressOverridingScene(TwoWidgetScene):
+    """The same scene, handing every press to the sprites under it itself, not through Scene's."""
+
+    NAME = 'PressOverridingScene'
+
+    @override
+    def on_mouse_button_down_event(self, event: MouseButtonEvent) -> None:
+        for sprite in self.sprites_at_position(pos=event.pos):
+            sprite.on_mouse_button_down_event(event)
+
+
+FIRST_WIDGET = (5, 5)
+SECOND_WIDGET = (105, 5)
+NO_WIDGET = (60, 60)
+# Over no widget, at their height: a widget opened here is under the pointer
+BETWEEN_THE_WIDGETS = (60, 5)
+
+
+def _mouse_button(
+    event_type: int, *, pos: tuple[int, int], button: int = pygame.BUTTON_LEFT
+) -> pygame.event.Event:
+    return pygame.event.Event(event_type, pos=pos, button=button)
+
+
+class TestAPlainSceneHandsOverAMouseRelease:
+    """Scene hands a release to the sprites under it, once, and reports one over nothing.
+
+    bugs/2026-12-16-a-plain-scene-raises-on-a-release-its-widget-took.md.
+    """
+
+    @staticmethod
+    def _open(engine, scene_class):
+        """Make the scene the running game, with the flag on.
+
+        Returns:
+            The scene.
+
+        """
+        engine.install_game(scene_class=scene_class)
+        pygame.event.clear()
+        scene = engine.scene_manager.active_scene
+        assert isinstance(scene, scene_class)
+        assert engine.options['no_unhandled_events'] is True
+        return scene
+
+    @pytest.mark.parametrize('scene_class', [TwoWidgetScene, ReleaseOverridingScene])
+    def test_a_clicked_widget_gets_its_release_exactly_once(self, quiet_engine, scene_class):
+        """Also when the scene overrides the handler and calls Scene's: no second delivery."""
+        scene = self._open(quiet_engine, scene_class)
+
+        process_posted(
+            quiet_engine,
+            [
+                _mouse_button(pygame.MOUSEBUTTONDOWN, pos=FIRST_WIDGET),
+                _mouse_button(pygame.MOUSEBUTTONUP, pos=FIRST_WIDGET),
+            ],
+        )
+
+        assert (len(scene.first.releases), len(scene.first.own_releases)) == (1, 1)
+        assert (len(scene.second.releases), len(scene.second.own_releases)) == (0, 0)
+        if isinstance(scene, ReleaseOverridingScene):
+            assert scene.releases_noted == 1
+
+    def test_a_release_over_another_widget_goes_to_the_pressed_one_only(self, quiet_engine):
+        """Pressed on the first, let go on the second: the first gets it once (pointer capture).
+
+        bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md.
+        """
+        scene = self._open(quiet_engine, TwoWidgetScene)
+
+        process_posted(
+            quiet_engine,
+            [
+                _mouse_button(pygame.MOUSEBUTTONDOWN, pos=FIRST_WIDGET),
+                _mouse_button(pygame.MOUSEBUTTONUP, pos=SECOND_WIDGET),
+            ],
+        )
+
+        assert (len(scene.first.releases), len(scene.first.own_releases)) == (1, 1)
+        assert (len(scene.second.releases), len(scene.second.own_releases)) == (0, 0)
+
+    def test_a_widget_that_leaves_on_its_release_has_still_taken_it(self, quiet_engine):
+        """A button that removes itself as it is let go: nothing is under the release by then."""
+        scene = self._open(quiet_engine, TwoWidgetScene)
+        scene.first.on_its_own_release = scene.first.kill
+
+        process_posted(
+            quiet_engine,
+            [
+                _mouse_button(pygame.MOUSEBUTTONDOWN, pos=FIRST_WIDGET),
+                _mouse_button(pygame.MOUSEBUTTONUP, pos=FIRST_WIDGET),
+            ],
+        )
+
+        assert scene.first not in scene.all_sprites
+        assert len(scene.first.own_releases) == 1
+
+    @staticmethod
+    def _click(engine, *, pos, button=pygame.BUTTON_LEFT):
+        """Press and let go a button at one place."""
+        process_posted(
+            engine,
+            [
+                _mouse_button(pygame.MOUSEBUTTONDOWN, pos=pos, button=button),
+                _mouse_button(pygame.MOUSEBUTTONUP, pos=pos, button=button),
+            ],
+        )
+
+    @pytest.mark.parametrize(
+        'button',
+        [pygame.BUTTON_LEFT, pygame.BUTTON_MIDDLE, pygame.BUTTON_RIGHT],
+        ids=['left', 'middle', 'right'],
+    )
+    @pytest.mark.parametrize('scene_class', [TwoWidgetScene, ReleaseOverridingScene])
+    def test_a_widget_the_click_opens_does_not_get_its_release(
+        self, quiet_engine, scene_class, button
+    ):
+        """A button opens a widget under the pointer: it never saw the press, so no release."""
+        scene = self._open(quiet_engine, scene_class)
+        opened = []
+        scene.first.on_its_own_release = lambda: opened.append(
+            ReleaseCountingSprite(x=0, groups=scene.all_sprites)
+        )
+
+        self._click(quiet_engine, pos=FIRST_WIDGET, button=button)
+
+        assert [(len(widget.releases), len(widget.own_releases)) for widget in opened] == [(0, 0)]
+        assert (len(scene.first.releases), len(scene.first.own_releases)) == (1, 1)
+
+    def test_an_input_dialog_the_click_opens_keeps_the_keyboard(self, quiet_engine):
+        """Its box is active when it opens, and stays so: a release beside the box ends that."""
+        scene = self._open(quiet_engine, TwoWidgetScene)
+        opened = []
+
+        def open_the_dialog() -> None:
+            dialog = InputDialog(x=0, y=0, width=200, height=160, groups=scene.all_sprites)
+            dialog.input_box.activate()
+            opened.append(dialog)
+
+        scene.first.on_its_own_release = open_the_dialog
+
+        self._click(quiet_engine, pos=FIRST_WIDGET)
+
+        assert [dialog.input_box.is_active for dialog in opened] == [True]
+        opened[0].input_box.deactivate()
+
+    def test_a_button_that_opens_a_widget_and_leaves_has_taken_the_release(self, quiet_engine):
+        """The button is gone and the new widget gets nothing: the release is still not reported."""
+        scene = self._open(quiet_engine, TwoWidgetScene)
+        opened = []
+
+        def open_a_widget_and_leave() -> None:
+            opened.append(ReleaseCountingSprite(x=0, groups=scene.all_sprites))
+            scene.first.kill()
+
+        scene.first.on_its_own_release = open_a_widget_and_leave
+
+        self._click(quiet_engine, pos=FIRST_WIDGET)
+
+        assert (len(scene.first.releases), len(scene.first.own_releases)) == (0, 1)
+        assert [len(widget.releases) for widget in opened] == [0]
+
+    def test_overlapping_widgets_get_the_release_once_each(self, quiet_engine):
+        """Also when one of them leaves as it takes it: the other still gets both its calls."""
+        scene = self._open(quiet_engine, TwoWidgetScene)
+        over_the_first = ReleaseCountingSprite(x=0, groups=scene.all_sprites)
+        over_the_first.on_its_own_release = over_the_first.kill
+
+        self._click(quiet_engine, pos=FIRST_WIDGET)
+
+        assert (len(scene.first.releases), len(scene.first.own_releases)) == (1, 1)
+        assert (len(over_the_first.releases), len(over_the_first.own_releases)) == (0, 1)
+
+    def test_a_widget_that_moves_as_it_takes_the_release_gets_both_calls(self, quiet_engine):
+        """It swaps places with another as it takes it: the release stays the first one's."""
+        scene = self._open(quiet_engine, TwoWidgetScene)
+
+        def swap_places() -> None:
+            scene.first.rect.x, scene.second.rect.x = scene.second.rect.x, scene.first.rect.x
+
+        scene.first.on_its_own_release = swap_places
+
+        self._click(quiet_engine, pos=FIRST_WIDGET)
+
+        assert (len(scene.first.releases), len(scene.first.own_releases)) == (1, 1)
+        assert (len(scene.second.releases), len(scene.second.own_releases)) == (0, 0)
+
+    def test_a_scene_that_opens_a_widget_on_the_left_release(self, quiet_engine, mocker):
+        """After Scene's own handler: the new widget gets nothing, over a widget or not."""
+        scene = self._open(quiet_engine, LeftReleaseOverridingScene)
+
+        self._click(quiet_engine, pos=FIRST_WIDGET)
+
+        assert (len(scene.first.releases), len(scene.first.own_releases)) == (1, 1)
+        assert [len(widget.releases) for widget in scene.opened] == [0]
+
+        # Silence the expected error log
+        mocker.patch('glitchygames.events.base.LOG.error')
+        with pytest.raises(events.UnhandledEventError, match='MouseButtonUp'):
+            self._click(quiet_engine, pos=BETWEEN_THE_WIDGETS)
+
+        assert [len(widget.releases) for widget in scene.opened] == [0, 0]
+
+    def test_a_scene_that_keeps_the_left_release_still_hands_over_the_generic_one(
+        self, quiet_engine, mocker
+    ):
+        """Scene's left handler never ran, so its generic one finds the widget by itself."""
+        scene = self._open(quiet_engine, TwoWidgetScene)
+        mocker.patch.object(scene, 'on_left_mouse_button_up_event')
+
+        self._click(quiet_engine, pos=FIRST_WIDGET)
+        self._click(quiet_engine, pos=SECOND_WIDGET)
+
+        assert (len(scene.first.releases), len(scene.first.own_releases)) == (1, 0)
+        assert (len(scene.second.releases), len(scene.second.own_releases)) == (1, 0)
+
+    def test_a_release_kept_from_the_generic_handler_does_not_steer_the_next_one(
+        self, quiet_engine
+    ):
+        """Scene's left handler saw a release its generic one never got: the next is its own."""
+        scene = self._open(quiet_engine, TwoWidgetScene)
+        # Both presses reached the scene, as the scene manager notes them: a lone release reaches
+        # no sprite (bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md)
+        scene.record_mouse_press(button=1)
+        scene.record_mouse_press(button=6)
+
+        scene.on_left_mouse_button_up_event(
+            MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=FIRST_WIDGET, button=1)
+        )
+        scene.on_mouse_button_up_event(
+            MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=SECOND_WIDGET, button=6)
+        )
+
+        assert (len(scene.first.releases), len(scene.second.releases)) == (0, 1)
+
+    def test_each_click_is_handed_over_anew(self, quiet_engine):
+        """The widget a click opened gets the next click there, with the widget under it."""
+        scene = self._open(quiet_engine, TwoWidgetScene)
+        opened = []
+
+        def open_a_widget_once() -> None:
+            scene.first.on_its_own_release = None
+            opened.append(ReleaseCountingSprite(x=0, groups=scene.all_sprites))
+
+        scene.first.on_its_own_release = open_a_widget_once
+
+        self._click(quiet_engine, pos=FIRST_WIDGET)
+        self._click(quiet_engine, pos=FIRST_WIDGET)
+
+        assert (len(scene.first.releases), len(scene.first.own_releases)) == (2, 2)
+        assert [(len(widget.releases), len(widget.own_releases)) for widget in opened] == [(1, 1)]
+
+    def test_a_release_over_a_sprite_with_no_handlers_skips_it(self, quiet_engine):
+        """A plain pygame sprite, as a replay's ghost is, lies over the widget: only it is skipped.
+
+        The middle button: ``Scene``'s handler for any button is the one under test, and the left
+        button's own would call the plain sprite first.
+        """
+        scene = self._open(quiet_engine, TwoWidgetScene)
+        plain_sprite = pygame.sprite.DirtySprite()
+        plain_sprite.image = pygame.Surface((20, 20))
+        plain_sprite.rect = pygame.Rect(0, 0, 20, 20)
+        scene.all_sprites.add(plain_sprite)
+        # Its press reached the scene, as the scene manager notes it: a lone release reaches no
+        # sprite (bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md)
+        scene.record_mouse_press(button=2)
+
+        scene.on_mouse_button_up_event(
+            MouseButtonEvent(pygame.MOUSEBUTTONUP, pos=FIRST_WIDGET, button=2)
+        )
+
+        assert len(scene.first.releases) == 1
+
+    @pytest.mark.parametrize('scene_class', [TwoWidgetScene, ReleaseOverridingScene])
+    def test_a_release_over_nothing_still_raises(self, quiet_engine, scene_class, mocker):
+        """A release whose press went to no sprite, and that no sprite is under, is reported.
+
+        One pressed on a widget goes to it (pointer capture,
+        bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md).
+        """
+        self._open(quiet_engine, scene_class)
+        # Silence the expected error log
+        mocker.patch('glitchygames.events.base.LOG.error')
+
+        with pytest.raises(events.UnhandledEventError, match='MouseButtonUp'):
+            process_posted(
+                quiet_engine,
+                [
+                    _mouse_button(pygame.MOUSEBUTTONDOWN, pos=NO_WIDGET),
+                    _mouse_button(pygame.MOUSEBUTTONUP, pos=NO_WIDGET),
+                ],
+            )
+
+
+class TestAMousePressTheSceneWasGiven:
+    """The scene manager notes each press the scene got, and the scene forgets it when it is over.
+
+    bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md, the review's round.
+    """
+
+    @pytest.mark.parametrize(
+        'button',
+        [pygame.BUTTON_LEFT, pygame.BUTTON_MIDDLE, pygame.BUTTON_RIGHT],
+        ids=['left', 'middle', 'right'],
+    )
+    def test_a_widget_the_click_opens_gets_no_release_when_the_scene_hands_out_presses(
+        self, quiet_engine, button
+    ):
+        """No press noted for the generic handler: it goes where the button's own half went.
+
+        Not to the sprites under the release, which by then include the widget just opened
+        (#407's protection, bugs/2026-12-16-a-plain-scene-raises-on-a-release-its-widget-took.md).
+        """
+        scene = TestAPlainSceneHandsOverAMouseRelease._open(quiet_engine, PressOverridingScene)
+        opened = []
+        scene.first.on_its_own_release = lambda: opened.append(
+            ReleaseCountingSprite(x=0, groups=scene.all_sprites)
+        )
+
+        TestAPlainSceneHandsOverAMouseRelease._click(quiet_engine, pos=FIRST_WIDGET, button=button)
+
+        assert [(len(widget.releases), len(widget.own_releases)) for widget in opened] == [(0, 0)]
+        assert (len(scene.first.releases), len(scene.first.own_releases)) == (1, 1)
+
+    @staticmethod
+    def _post_a_lone_release(engine, mocker, *, pos):
+        """Let go of the left button with no press of it in the scene (one pressed before it).
+
+        It goes nowhere, quietly: no sprite gets it, even over one, and nothing is reported or
+        raised under --no-unhandled-events (the owner, 2026-12-17). Each caller checks the
+        sprites.
+        """
+        error_log = mocker.patch('glitchygames.events.base.LOG.error')
+        process_posted(engine, [_mouse_button(pygame.MOUSEBUTTONUP, pos=pos)])
+        error_log.assert_not_called()
+
+    def test_a_widget_gets_one_release_however_many_come(self, quiet_engine, mocker):
+        """A second release with no press between (one pressed before the scene) is not its."""
+        scene = TestAPlainSceneHandsOverAMouseRelease._open(quiet_engine, TwoWidgetScene)
+        process_posted(
+            quiet_engine,
+            [
+                _mouse_button(pygame.MOUSEBUTTONDOWN, pos=FIRST_WIDGET),
+                _mouse_button(pygame.MOUSEBUTTONUP, pos=NO_WIDGET),
+            ],
+        )
+
+        self._post_a_lone_release(quiet_engine, mocker, pos=SECOND_WIDGET)
+
+        assert (len(scene.first.releases), len(scene.first.own_releases)) == (1, 1)
+        assert (len(scene.second.releases), len(scene.second.own_releases)) == (0, 0)
+
+    def test_a_scene_left_while_a_widget_was_held_does_not_keep_it(self, quiet_engine, mocker):
+        """Pressed, left for a scene that gets the release, shown again: a release is not its."""
+        scene = TestAPlainSceneHandsOverAMouseRelease._open(quiet_engine, TwoWidgetScene)
+        held_widget = scene.first
+        process_posted(quiet_engine, [_mouse_button(pygame.MOUSEBUTTONDOWN, pos=FIRST_WIDGET)])
+        next_scene = TwoWidgetScene()
+        quiet_engine.scene_manager.switch_to_scene(next_scene)
+        self._post_a_lone_release(quiet_engine, mocker, pos=SECOND_WIDGET)
+        quiet_engine.scene_manager.switch_to_scene(scene)
+
+        self._post_a_lone_release(quiet_engine, mocker, pos=SECOND_WIDGET)
+
+        assert held_widget in scene.all_sprites
+        assert (len(held_widget.releases), len(held_widget.own_releases)) == (0, 0)
+        assert (len(scene.second.releases), len(scene.second.own_releases)) == (0, 0)
+        assert (len(next_scene.second.releases), len(next_scene.second.own_releases)) == (0, 0)
+
+
 KEYBOARD_PORT = MidiPortInfo(interface='CoreMIDI', name='Keys', is_input=True, is_output=False)
 NOTE_ON = [0x90, 60, 100, 0]
+
+
+class TestRawDeviceEvents:
+    """Raw device hot-plugs: Scene's defaults, a game's overrides, and the registry on a raise."""
+
+    def test_a_game_without_device_handlers_takes_hot_plugs_silently(self, quiet_engine):
+        """A pad unplugged, remapped and plugged in again reaches Scene's defaults: none raises.
+
+        A hot-plug arrives whatever the game does, as an audio device does, so under
+        ``--no-unhandled-events`` a game that ignores the raw device events must not fail; it
+        learns of the devices through ``on_input_device_added`` / ``_removed``, which follow the
+        registry (bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md).
+        """
+        assert quiet_engine.options['no_unhandled_events'] is True
+        install_stand_in_devices(descriptors=[STAND_IN_STICK, STAND_IN_PAD])
+        quiet_engine.install_game(scene_class=QuietScene)
+        pygame.event.clear()
+        devices_at_the_start = {device.instance_id for device in quiet_engine.input_devices}
+        if devices_at_the_start != {STAND_IN_STICK.instance_id, STAND_IN_PAD.instance_id}:
+            pytest.fail(f'The stand-ins were not both opened: {devices_at_the_start}')
+
+        handled = process_posted(
+            quiet_engine,
+            [
+                *_hot_plug_removals(),
+                pygame.event.Event(
+                    pygame.CONTROLLERDEVICEREMAPPED, instance_id=STAND_IN_PAD.instance_id
+                ),
+            ],
+        )
+        devices_after_the_removals = {device.instance_id for device in quiet_engine.input_devices}
+        handled_again = process_posted(quiet_engine, _hot_plug_additions())
+
+        assert handled is True
+        assert handled_again is True
+        assert devices_after_the_removals == set()
+        assert {device.instance_id for device in quiet_engine.input_devices} == (
+            devices_at_the_start
+        )
+
+    def test_a_game_that_overrides_the_device_handlers_still_receives_them(self, mocker):
+        """Scene's defaults stand in only where a game defines nothing: an override gets each."""
+        for device_engine in constructed_engine(
+            mocker=mocker, game=DeviceRecordingScene, arguments=('--no-unhandled-events',)
+        ):
+            install_stand_in_devices(descriptors=[STAND_IN_STICK, STAND_IN_PAD])
+            device_engine.install_game(scene_class=DeviceRecordingScene)
+            pygame.event.clear()
+            scene = device_engine.scene_manager.active_scene
+            assert isinstance(scene, DeviceRecordingScene)
+
+            process_posted(
+                device_engine,
+                [
+                    pygame.event.Event(
+                        pygame.CONTROLLERDEVICEREMAPPED, instance_id=STAND_IN_PAD.instance_id
+                    ),
+                    *_hot_plug_removals(),
+                ],
+            )
+            process_posted(device_engine, _hot_plug_additions())
+
+            assert scene.received_handler_names() == [
+                'on_controller_device_remapped_event',
+                'on_joy_device_removed_event',
+                'on_joy_device_removed_event',
+                'on_controller_device_removed_event',
+                'on_joy_device_added_event',
+                'on_joy_device_added_event',
+                'on_controller_device_added_event',
+            ]
+
+    @pytest.mark.parametrize(
+        'device_event',
+        [
+            pytest.param(
+                pygame.event.Event(pygame.JOYDEVICEREMOVED, instance_id=STAND_IN_STICK.instance_id),
+                id='joystick-removed',
+            ),
+            pytest.param(
+                pygame.event.Event(
+                    pygame.CONTROLLERDEVICEREMOVED, instance_id=STAND_IN_PAD.instance_id
+                ),
+                id='controller-removed',
+            ),
+        ],
+    )
+    def test_the_registry_follows_a_device_event_whose_scene_handler_raises(
+        self, mocker, device_event
+    ):
+        """The managers and ``input_devices`` forget an unplugged device however its handler ends.
+
+        The devices door forgets it before the scene's raw handler runs, so a raising handler
+        must not leave the managers or the registry holding a device the door has dropped
+        (bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md).
+        """
+        for device_engine in constructed_engine(mocker=mocker, game=RaisingDeviceScene):
+            install_stand_in_devices(descriptors=[STAND_IN_STICK, STAND_IN_PAD])
+            device_engine.install_game(scene_class=RaisingDeviceScene)
+            pygame.event.clear()
+            scene = device_engine.scene_manager.active_scene
+            assert isinstance(scene, RaisingDeviceScene)
+            gone = device_event.instance_id
+
+            with pytest.raises(DeviceHandlerError):
+                process_posted(device_engine, [device_event])
+
+            joysticks_held = set(device_engine.joystick_manager.joysticks)
+            controllers_held = set(
+                required(
+                    device_engine.controller_manager, what='the controller manager'
+                ).controllers
+            )
+            in_the_registry = {device.instance_id for device in device_engine.input_devices}
+            if device_event.type == pygame.JOYDEVICEREMOVED:
+                assert gone not in joysticks_held
+                assert gone not in in_the_registry
+            else:
+                # A mapped pad stays on its joystick layer until that layer's own removal
+                # (input_devices rule 3)
+                assert gone not in controllers_held
+            assert in_the_registry == joysticks_held | controllers_held
+
+    @pytest.mark.parametrize(
+        ('plugged_in', 'expected_joysticks', 'expected_controllers'),
+        [
+            pytest.param(
+                _hot_plug_additions()[:1],
+                {STAND_IN_STICK.instance_id},
+                set(),
+                id='joystick-added',
+            ),
+            pytest.param(
+                _hot_plug_additions()[1:],
+                {STAND_IN_PAD.instance_id},
+                {STAND_IN_PAD.instance_id},
+                id='controller-added',
+            ),
+        ],
+    )
+    def test_the_registry_follows_a_device_added_whose_scene_handler_raises(
+        self, mocker, plugged_in, expected_joysticks, expected_controllers
+    ):
+        """``input_devices`` holds a plugged-in device however the scene's raw handler ends.
+
+        The managers open the device before the scene's raw handler runs, so a raising handler
+        must not leave the registry missing a device the managers hold
+        (bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md).
+        """
+        for device_engine in constructed_engine(mocker=mocker, game=RaisingDeviceScene):
+            install_stand_in_devices(
+                descriptors=[STAND_IN_STICK, STAND_IN_PAD], plugged_in_at_start=False
+            )
+            device_engine.install_game(scene_class=RaisingDeviceScene)
+            pygame.event.clear()
+            assert not list(device_engine.input_devices)
+
+            for added in plugged_in:
+                with pytest.raises(DeviceHandlerError):
+                    process_posted(device_engine, [added])
+
+            joysticks_held = set(device_engine.joystick_manager.joysticks)
+            controllers_held = set(
+                required(
+                    device_engine.controller_manager, what='the controller manager'
+                ).controllers
+            )
+            in_the_registry = {device.instance_id for device in device_engine.input_devices}
+            assert (joysticks_held, controllers_held) == (expected_joysticks, expected_controllers)
+            assert in_the_registry == joysticks_held | controllers_held
 
 
 class TestMidiInputInTheFrame:

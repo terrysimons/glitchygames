@@ -124,6 +124,22 @@ local branches are deleted. The decisions made on the way, for the record:
 
 ## Input
 
+- **Decide the 25 sprite input handlers no dispatch reaches** (2026-12-18, the owner's call
+  pending): listed as "dead: to decide" in `UNREACHED_HANDLERS`
+  (`tests/test_sprite_input_handlers_are_reachable.py`): `Sprite`'s enter/exit, mouse chords,
+  joystick and system-event handlers, `BitmappySprite`'s mouse chords and wheel, the menus'
+  enter/exit chain (its `has_focus` outline draws nothing new) and wheel, and `InputDialog`'s
+  `on_input_box_cancel_event` and `on_input_box_submit_event`. Delete each (and its
+  does-not-raise test) or wire it; the list then shrinks. Also a removal candidate:
+  `InputDialog.on_mouse_button_up_event`, reachable but superseded in every dialog scene by
+  `_give_the_box_back_the_keys`.
+- **The unreached-handler guard checks names** (2026-12-18, a limitation for the owner to decide):
+  `tests/test_sprite_input_handlers_are_reachable.py` counts a handler name as reached for every
+  class once any sprite's dispatch reaches it, so a `MenuBar.on_key_down_event` (a menu bar is never
+  focused) passes, and `InputDialog`'s key handlers and `MenuItem`'s motion and left drag are
+  hidden behind other classes' names. It scans only the engine package (`src/glitchygames`):
+  Bitmappy's and the games' sprites are not checked. Per-class probing (each widget on the stage,
+  driven as a player would) would close the first; adding member packages, the second.
 - ~~**Move the example games' positional keys to scancode bindings**~~ **Done** 2026-10-21:
   every control of PaddleSlap (paddles W/S and Up/Down, pause Space), Clockwork Keep and both
   Brave Adventurer editions (movement, jump, interact, run, pause Esc, quit Q) binds a physical
@@ -156,6 +172,435 @@ local branches are deleted. The decisions made on the way, for the record:
   `SDL_DOLLARGESTURE` 0x800, `SDL_DOLLARRECORD` 0x801; each is counted as unhandled if it ever
   arrives. Name and route them (one line each in `SDL_ONLY_EVENT_TYPE_NAMES`) when a hand test
   shows one.
+- ~~**Route the monitor-change, clipboard, locale and keyboard-layout events**~~ **Done**
+  2026-12-13 (`feature/route-display-clipboard-keymap-events`; the 2026-12-13 pygame event
+  audit's gaps 1, 3 and 5). WINDOWDISPLAYCHANGED reaches `on_window_display_changed_event`,
+  CLIPBOARDUPDATE `on_clipboard_update_event`, LOCALECHANGED `on_locale_changed_event` and
+  KEYMAPCHANGED the scene's `on_keymap_changed_event`; `Scene` handles each silently. On a
+  display change the engine re-reads only the desktop the window is checked against
+  (docs/architecture/event_system.md, WindowEvents). Open, each the owner's call if wanted:
+  re-fit a `FitScreen` window on a new display (it would resize the window mid-run); follow a
+  new display's refresh rate in pacing (pacing reads none today; see "Refresh-aware rendering"
+  below); hand KEYMAPCHANGED to sprites too (a key-name label sprite; today the scene must pass
+  it on). Either display reaction needs a recorded display door first: the desktop and refresh
+  reads (`screen_fit.py`) go straight to pygame, which is acceptable only while they drive a log
+  line; a reaction that changes what is drawn would make replays differ by machine. The review
+  round (2026-12-13) also made the three new notifications held during a playback scope, with
+  the APP_* events the held set's comment always named (`PLAYBACK_HELD_EVENT_TYPES`), followed
+  the window's display from live events only, and dropped CLIPBOARDUPDATE and LOCALECHANGED in
+  the golden-trace harness (`ENVIRONMENT_EVENT_TYPES`; no committed recording held either).
+- ~~**ACTIVEEVENT gets a silent `Scene` default**~~ Done 2026-12-15, with the key chords
+  (bugs/2026-12-15-plain-scenes-raise-on-key-chords-and-window-focus.md); the raw device events
+  got theirs 2026-12-14. Still left to the stubs though they arrive whatever the game does:
+  APP_* and DROP* (the owner's call; mouse, MIDI, stick and hat events stay strict on purpose).
+- ~~**A stick or hat let go during a demo or instant replay stays held**~~ Fixed 2026-12-13 on
+  `feature/route-display-clipboard-keymap-events`: a playback scope holds the latest value of
+  each stick axis and hat (`PLAYBACK_LATEST_HELD_EVENT_TYPES`) and delivers it after the scope,
+  so the live game ends in the device's real state. The owner, 2026-12-13: the latest value per
+  axis and hat replaces the first fix (hold only motion back to rest);
+  bugs/2026-12-13-a-stick-let-go-during-a-playback-scope-stays-held.md.
+- ~~**A transition takes a joystick-layer trigger's half-way point for rest**~~ Fixed 2026-12-15
+  (the owner's option A): a transition holds each axis's and hat's latest value and delivers it as
+  the transition ends (bugs/2026-12-15-a-trigger-let-go-during-a-transition-stays-held.md).
+- ~~**`is_discarded_during_transition` still has the rest check nothing uses**~~ Done 2026-12-16 (the
+  owner): the function looks at the event's type only, and the test that pinned its old answers is
+  `test_motion_of_any_value_and_presses_are_not_delivered_at_once`.
+- **A control held since before a transition or a scene switch is unknown to the new scene** (found
+  2026-12-15): with no event during the transition or at the switch, a scene with its own
+  `ActionMap` reads a stick or trigger that is still pushed as at rest until it moves. (A shared
+  `ActionMap` already knows.) Reading the devices again as the scene arrives is not enough by
+  itself: an untouched trigger may poll 0.0 on the joystick layer, half pressed, and would fire on
+  arrival. Reproduced with stand-ins for transitions; the plain switch is by reading.
+- **Stand-in pads' triggers start half pressed in scripted sessions** (found 2026-12-15):
+  `PostedPolledInput` (`replay/tools/scripted_sessions.py`) starts every joystick-layer axis at 0.0,
+  a stick's rest, but a trigger rests at -1.0 there (BUGS.md #248). A game that polls such a trigger
+  in a scripted session sees it half pulled until it moves. Tools and tests only. A
+  `DeviceDescriptor` does not say which axes are triggers, so the fix needs each axis's rest value,
+  and changing it can change recorded snapshots.
+- ~~**Input changed while the pause screen is up is lost to the paused game**~~ Done
+  2026-12-13 (bugs/2026-12-13-input-changed-during-the-pause-screen-is-lost.md): a takeover
+  scene keeps releases, the latest stick and hat values and device changes for the scene
+  behind it, delivered at the hand-back (the owner's option 1; presses stay out).
+- ~~**Zombies' `RosterScene.unpause` work-around is now redundant**~~ Done 2026-12-14 (the
+  owner): the override and `_drop_pads_no_longer_connected` (#215) are removed; the engine
+  tells a handed-back scene of every device added or removed while it waited, and Zombies'
+  pause-unplug tests now guard the engine.
+- **A kept key release skips the chord-up handler** (2026-12-13, review round 1): a scene handed
+  back after a takeover gets a key let go there through `on_key_up_event` only; live, the
+  keyboard manager also calls `on_key_chord_up_event(event, keys held now)`. Delivering it needs
+  the keys held at the hand-back as the game saw them (not one line), so it waits until a game
+  listens to chord-ups (none does today). docs/architecture/event_system.md names the gap.
+- ~~**A scene switching away at once mid-event sends the rest of that event to the next scene**~~
+  Fixed 2026-12-15 (the owner): scenes change between events, never during one
+  (`SceneManager.deliver_event`), and a closing takeover hands back as its event ends. The kept-key
+  item above stays open.
+- ~~Any mouse button ends a stroke in Bitmappy~~ Fixed 2026-12-16 (a stroke and a slider drag end at
+  the left button's release only), with its sub-item:
+  bugs/2026-12-16-another-mouse-button-ends-a-stroke-in-bitmappy.md.
+  - ~~In the Delete Animation and Delete Frame dialogs a click beside the text box takes its keys for
+    good~~ Fixed 2026-12-16: the five dialogs with a text box give it back at any release, one path.
+- ~~A press held still before a drag makes the stroke two undo steps in Bitmappy~~ Fixed 2026-12-17:
+  any stroke over 0.1 s was split (moving or not); the single click timer is removed, and one press
+  to its release is one undo step:
+  bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md.
+- **Should the engine send releases for presses held through a focus loss or a transition?** (found
+  2026-12-17, review of the hold-still undo fix): SDL sends no release for a key or button held as
+  the window loses the focus, and a transition drops the releases of presses made before it
+  (`HeldPresses`, `src/glitchygames/scenes/scene.py`). Every game that acts at a release must end
+  its own gesture at those moments (Bitmappy does: `AnimatedCanvasSprite.end_stroke`). An engine
+  answer (a synthesized release, or one "input lost" call to the scene) would cover every game;
+  it touches recording and replay (a synthesized event must be recorded as the engine's own).
+- **Shoulder+A with no controller drag active paints pixels nothing submits in Bitmappy** (found
+  2026-12-17 in review, predates the hold-still fix; `controllers/strategies.py`, the shoulder
+  line fill): with A pressed while the selected frame is hidden, no controller drag starts, so a
+  later Shoulder+A line goes into the canvas's pending changes, where only the next mouse stroke's
+  end (or a focus loss) submits it, joined to that stroke's step. Reproduce first: hide the
+  selected frame, hold A, show the frame, press a shoulder button, then click once with the mouse
+  and Ctrl+Z.
+- **A mouse click while a controller holds A records its pixel in no undo step in Bitmappy** (found
+  2026-12-17, by reading, not reproduced): `AnimatedCanvasInterface._is_controller_drag_active` is
+  True while any controller holds A, and the canvas interface then records no pixel, the mouse
+  press's included. A mouse drag's later pixels still reach undo (the canvas's drag pixels), so the
+  stroke's first pixel is not undone with it. Reproduce first: a pad holding A on the canvas, then
+  a left click elsewhere on it, then Ctrl+Z.
+- **A left drag with another button's click in it gets no drop** (found 2026-12-16): the mouse
+  manager keeps one `mouse_dragging` flag and ends it, with a drop, at any button's release, so the
+  left release after it drops nothing unless the mouse moved in between. No Bitmappy code uses a
+  drop. Belongs with the mouse manager's release work (who gets a release).
+- **Tests post input straight to pygame** (the owner's rule, 2026-12-17: a test's input goes
+  through the engine's proxy, `recording.post_input_event`, delivered by the engine's own frame,
+  and no test calls an input handler itself). Bitmappy's tests moved first: `RunningEditor` posts
+  every event, drop included, with `post_input_event`; the 154 test functions that called a mouse,
+  keyboard, controller or joystick `on_*_event` handler themselves, and the helpers that did for
+  about 80 more (panning, painting, clipboard, frame clicks, a pad's presses and every file drop),
+  run on the real editor, but for 14. `tests/test_tests_post_input_through_the_engine.py` fails
+  any use of `pygame.event.post` (and `recording.post_event` of a player's input) under a
+  `tests/` folder outside its `ALLOWED_DIRECT_POSTS`, and any Bitmappy test calling an input
+  handler outside its `ALLOWED_HANDLER_CALLS`; both lists only shrink. `RunningEditor.run_frame`
+  fails any frame whose posted input was not delivered, but for a wheel notch's release and
+  discards a call declares with its reason.
+  Left:
+  - Outside Bitmappy, the 34 listed files (152 posts): the games' and the UI widgets' tests to
+    move (`NOT_YET_MOVED`), and the engine's event-path tests (`ENGINE_EVENT_PATH`, the recording
+    tests' `post_event` posts among them), whose reason was assigned from a look at each file,
+    not an audit: review which truly need an event in pygame's own queue. Their tests that call
+    a handler themselves are not scanned yet: only Bitmappy's are.
+  - 14 Bitmappy tests still call a handler, each saying why in its docstring. 11 test a handler's
+    own contract in a state the running editor never reaches: 5 presses outside a sprite's bounds
+    that the engine never hands it, 3 `BitmapPixelSprite` clicks (the editor places none), 2
+    controller presses from an instance that is no device (the engine delivers none), and an
+    unassigned slot with no selection (the frame's drawing sets one up again). 3 expect what the
+    running editor does not do, the owner's decision: 2 film strip clicks expect the frame shown
+    once (it is shown three times: the row below), and a slider click expects a film strip drag
+    (no place is both: rewrite it as "a slider click starts no strip drag", or drop that half).
+  - `DeviceDrivenEditor.unplug` and `plug_in` hand device events to the engine's own
+    `process_*_event`, not through the event queue.
+  - The scene callbacks a widget or dialog calls once the input reached it (`on_text_submit_event`,
+    `on_menu_item_event`, `on_slider_event`, `on_load_file_event`, ...) are not input, and were not
+    in scope.
+- **One film strip click shows the frame three times** (found 2026-12-17): in the running editor a
+  click on a frame reaches the canvas's `show_frame` through the coordinator
+  (`film_strip_events.py:68`, `editor.py:1678`, `film_strip_coordinator.py:1150`), then the strip
+  sprite's own `show_frame` (`film_strip_sprite.py:170`), then the sprite's scene notification again
+  (`film_strip_sprite.py:174`). The result is right, the work three times over, and a selection
+  step may be recorded per call. No test counts the shows on the real path: a fix needs a "one
+  selection, one show" test on the running editor, and two handler-contract tests in
+  test_bitmappy_film_strip_sprite.py expect one show on a strip with no scene.
+- **The BUGS.md #120 release route is reached only by strokes begun off the canvas** (found
+  2026-12-17): with real input, a press on the canvas gives it pointer capture
+  (`hand_release_to_pressed_sprites`), so the canvas gets the release anyway, and
+  `test_a_drag_released_outside_the_canvas_is_finished` (test_bitmappy_editor_scene.py) passes
+  with the route at `editor.py:764` removed; its docstring describes the old path. Three
+  animated-canvas tests still reach the route, none naming #120. Give #120 a test whose stroke
+  starts off the canvas (or name it in those tests), and decide whether the route is still needed.
+- **Each sprite load adds another up scroll arrow** (bugs/2026-12-17-each-load-adds-another-up-scroll-arrow.md):
+  `_create_scroll_arrows` makes a new one per load and never kills the old; one left visible by a
+  scrolled strip list stays drawn. Fix with the sweep the record names.
+- **A wheel notch is still a click in every scene but Bitmappy's and the dialogs** (found 2026-12-16):
+  one off a text box being edited ends the edit, and the text input demo's box opens on it. Setting
+  `Scene.WHEEL_NOTCHES_ARE_CLICKS` to False by default would end that for all. It changes what a game
+  sees and how a saved recording with the wheel in it replays, so it is the owner's decision; no game
+  here uses buttons 4 and 5.
+- **Mouse focus outlives a scene switch** (found 2026-12-15): the mouse manager keeps the sprite
+  under the pointer (`current_focus`, `events/mouse.py`) when the scene changes, so the next motion
+  calls `on_mouse_unfocus_event` on the old scene's sprite. Clearing it at a switch also removes the
+  named exception in `tests/scenes/test_one_event_one_scene.py` (`OLD_SPRITE_LOSES_FOCUS`).
+- **A controller leaves a slider's box and the rename box in editing** (found 2026-12-16): only a
+  mouse press takes the keyboard focus. With a value typed and not committed, A paints with the old
+  color, and the box goes on showing the typed text; with a name being typed, A selects a frame or
+  paints and the name stays open. Decide whether a controller's button should commit, as a press does.
+  - Closing the window commits neither box (run 2026-12-16), and the typed text is no unsaved change.
+    With nothing else unsaved the editor quits without asking, and the name or value is lost. With
+    other changes it asks; canceling leaves the box open with its text. Decide both together.
+- **A right-button drag can leave two text boxes open in Bitmappy** (found 2026-12-16 in review,
+  reproduced): press the right button on the name being typed, or in the slider box being edited, and
+  let go on another strip's name. The release opens that strip's rename box
+  (`FilmStripSprite.on_right_mouse_button_up_event`), but only a press takes the keyboard focus, so
+  both have it and the keys go to only one of them. The next click elsewhere ends both.
+- **The film strip's rename box lets keys through, and Tab does not commit** (found 2026-12-16,
+  reproduced): a slider's box takes every key and commits on Enter, the keypad's Enter and Tab.
+  While a name is typed, the keypad's Enter and Tab do nothing, Ctrl+Z undoes a step, and the up and
+  down arrows change the animation. If the step undone is an earlier rename of the same animation, the
+  typed name is lost: the box is gone from the screen, still holds the keys, and renames nothing.
+  `FilmStripEventHandler.handle_keyboard_input` returns False for a key it does not use, so the editor
+  goes on to its shortcuts.
+- ~~A plain scene raises on a mouse release under `--no-unhandled-events`, even one a widget took~~
+  Fixed 2026-12-16 (the owner's choice: `Scene` hands it to the sprites under it, and one over
+  nothing still raises): bugs/2026-12-16-a-plain-scene-raises-on-a-release-its-widget-took.md.
+- **A mouse release kept for a plain scene raises under `--no-unhandled-events`** (found 2026-12-16 in
+  review, reproduced with buttons 1, 4 and 6): a widget's press handler opens a dialog with
+  `switch_to_scene`, so the button is let go on the dialog. The release is kept for the scene, and at the
+  hand-back `Scene.on_mouse_button_up_event` reports it as over nothing, since a kept release is not
+  hit-tested. Off by default for players. Fix: don't report a kept release.
+  - The same with no dialog (found 2026-12-17 in the review of
+    bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md; on main too): a press made
+    in the game and let go while the pause screen is up is a kept release. No sprite gets it, so at
+    the resume it falls to the stub and raises (`Scene._receive_kept_mouse_release` in
+    `src/glitchygames/scenes/scene.py`; `test_the_generic_handler_does_not_hit_test_a_kept_release_either`
+    in `tests/scenes/builtin_scenes/test_pause_screen.py` is marked `unhandled_events_allowed` for
+    it). Letting go during a pause is a normal player action, so a kept release should count as
+    consumed, as a lone release does (`Scene.release_is_lone`).
+- ~~Bitmappy's editor raises on the mouse wheel under `--no-unhandled-events`~~ Fixed
+  2026-12-16: the editor says it ignores the wheel's turn, and is given no press of buttons 4 and 5
+  (`Scene.WHEEL_NOTCHES_ARE_CLICKS`). The engine's own scenes already did; a game's plain scene
+  still raises, by design. `tests/ui/test_widgets.py` and `tests/sprites/test_sprite_events.py` hold
+  every widget and sprite class to taking a press, its release and the wheel.
+- ~~A wheel notch in Bitmappy acts as a mouse release~~ Fixed 2026-12-16
+  (`Scene.WHEEL_NOTCHES_ARE_CLICKS`): bugs/2026-12-16-a-wheel-notch-counts-as-a-click-in-bitmappy.md.
+- ~~**The wheel never scrolls a `MultiLineTextBox`**~~ Fixed 2026-12-16: the mouse manager gives the
+  turn to the box under the pointer in every scene (`TAKES_MOUSE_WHEEL`), and its notch's press and
+  release reach no scene: bugs/2026-12-16-multi-line-text-box-ignores-the-wheel-and-a-new-width.md.
+- ~~**A widget pressed and let go elsewhere stays dragging or pressed**~~ Fixed 2026-12-16: pointer
+  capture, the sprites under a press get its release wherever it is, once, and no other sprite does
+  (bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md). Left open there, for the
+  owner:
+  - A release kept while a takeover was up reaches no sprite (the owner's ruling of 2026-12-13), so a
+    slider pressed, paused while held and let go of on the pause screen still drags after the resume.
+  - A scene switched away from with a widget held forgets the press at its cleanup, but the widget
+    stays drawn pressed.
+  - Three hit tests that should agree: `RootSprite.is_release_over_sprite`, `Scene.sprites_at_position`
+    and the replay-ghost fix's `sprites_under_pointer` (#408, landed): phrase the click test through
+    its rule.
+  - ~~`ConfirmationDialogScene` chooses the button under any left release, wherever its press was.~~
+    Fixed 2026-12-17 (bugs/2026-12-17-a-confirmation-dialog-chooses-the-button-under-any-release.md).
+  - Bitmappy's right release samples a color or toggles onion skin on the film strip under it,
+    wherever its press was; its editor's own `on_mouse_button_up_event` still hit-tests.
+  - ~~Motion is not captured: a slider dragged off its track stops following until the pointer is
+    back.~~ Fixed 2026-12-18: every button's drags and the drop go where the press went, and a text
+    box's hover ends at its unfocus (bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md).
+    Motion itself still goes only to the sprite under the pointer (the owner's option 1).
+  - Bitmappy's editor hands every motion and every generic drag to every visible sprite
+    (`BitmapEditorScene.on_mouse_motion_event`, `on_mouse_drag_event`) and its left drag to the
+    sprites under the pointer (`on_left_mouse_drag_event`). With drags captured in `Scene`, those
+    broadcasts could go: kept unchanged on purpose (2026-12-18); a cleanup candidate.
+  - The mouse manager keeps one `mouse_dragging` flag for every button (`events/mouse.py`): with
+    the left button held and moved, a right click with no motion gets the drop, and the later
+    left release gets none. Keep one per button (review of
+    bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md, Minor 5). (The scene's
+    note of where each release went is cleared at the button's next press, which needs no such
+    flag: Minor 1, fixed.)
+  - Owner's call: a drag of a press the active scene never got (after a switch, on a takeover)
+    still goes to the sprites under the pointer, while its release and drop go nowhere. Make it
+    strict? The reviewer recommends it (Minor 2).
+  - `MultiLineTextBox.on_mouse_motion_event` writes `dirty = 1` on a hover change, which unpins a
+    box at dirty 2: use `mark_dirty_for_redraw`, as its unfocus handler does (Minor 3,
+    pre-existing).
+- ~~**A mouse release or drag over a replay's ghost raises `AttributeError`**~~ Fixed 2026-12-16: the
+  same as "A mouse release, drag or drop over a replay's ghost crashes the game" below
+  (bugs/2026-12-16-a-mouse-release-over-a-replays-ghost-crashes.md).
+- ~~**A press only a takeover had, let go after the hand-back, reaches the game as a lone release**~~
+  Fixed 2026-12-17: a release whose press the scene never saw goes nowhere, quietly
+  (bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md). Found 2026-12-16 in the
+  review of bugs/2026-12-16-multi-line-text-box-ignores-the-wheel-and-a-new-width.md.
+- **A press in one scene let go in the next** (found 2026-12-15): the mouse manager's button state
+  also outlives a switch, so a scene switched to with a button held gets the drag, the release and
+  the drop of a press it never saw. Decide whether a new scene should get only the release, as a
+  transition delivers it, or nothing.
+- ~~**A press made and let go during a transition reaches the new scene as a lone release**~~ Fixed
+  2026-12-16 (the owner): a transition drops the release of a press it dropped (bugs/2026-12-16-a-press-made-during-a-transition-arrives-as-a-lone-release.md). Left open
+  there, for the owner:
+  - Widgets act on a release alone: a `CheckboxSprite` ticks on any left button release over it.
+    Since 2026-12-16 only on the release of its own press, or of one pressed before the scene began
+    (bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md).
+  - A finger or touchpad press made during a transition still arrives as a lone release (`FINGERUP`
+    reproduced; `CONTROLLERTOUCHPADUP` by reading).
+  - A key pressed and let go during a demo or instant replay reaches the live game as a lone release at
+    its end (reproduced): the playback scope drops the press and holds the release.
+- ~~**Key repeat on a pause screen or dialog leaves the game's key held**~~ Fixed 2026-12-16: one record
+  in the scene manager of who was given each press that is down
+  (bugs/2026-12-16-key-repeat-on-a-pause-screen-leaves-the-games-key-held.md).
+- ~~**A held key repeats its action (a held jump re-jumps on every landing)**~~ Fixed 2026-12-19:
+  an ActionMap acts on a key's press only, never on SDL's repeats, unless a binding asks for them
+  (`bind(key_repeats=True)`); the repeat answer is the scene manager's delivery-scoped one, shared
+  with the quit gate (bugs/2026-12-19-a-held-key-repeats-its-action.md). Its siblings, found in
+  the same sweep and not fixed:
+  - **Space held into the pause or game-over screen acts on its release** (by reading, not
+    reproduced): `PauseScene` and `GameOverScene` note Space on its key-down (`_space_pressed`) and
+    resume or restart on the release, so Space held since before the screen opened (PaddleSlap
+    pauses on Space's release; a jump held as the player dies) counts as pressed there on its
+    first repeat, and its release resumes or restarts unasked. The screens should count only a
+    press made while they are up (not a repeat: `is_key_repeat_in_the_current_context`).
+  - **`ConfirmationDialogScene` chooses on a repeat** (by reading): Enter, Space or Esc held as the
+    dialog opens chooses a button on the key's first repeat there. Same answer as above.
+  - **The mascot demo's emotes, switch and toggles act again on each repeat** (by reading): its
+    `on_key_down_event` (`src/demos/mascot-demo/src/mascot_demo/game.py`) reads keys directly. The
+    demo never turns key repeat on, so it matters only where another context did (a tile).
+  - **Bitmappy's Ctrl shortcuts repeat (Ctrl+Z, Ctrl+Y, ...): the owner's call.** Arrow keys
+    repeating is wanted in an editor; a held Ctrl+Z undoing step after step may be too (most
+    editors do), or may not.
+  - ~~**Menus may opt into repeats: the owner's call.**~~ Done 2026-12-19, the owner's decision:
+    Brave Adventurer's title (previous/next on the arrows) and the sound board's rows (up/down) bind
+    their movement arrows with `key_repeats=True`, so a held arrow keeps moving the selection; their
+    choose, quit and note keys still act once. Zombies' roster and feature card bind no arrows in
+    their ActionMaps. The invariant (tests/replay/test_held_keys_act_once_per_press.py) follows each
+    binding's setting.
+- ~~**A key held since before a demo's scene, which repeats in a ride or on a pause screen, ends the demo
+  early**~~ Fixed 2026-12-16: the playback counts what the recording's polled input says was down as a
+  scene's (the bug record above). A recording from before key codes were recorded plays as it did.
+- ~~**A mouse release, drag or drop over a replay's ghost crashes the game**~~ Fixed 2026-12-16: the hit
+  test leaves out a sprite with no mouse handlers
+  (bugs/2026-12-16-a-mouse-release-over-a-replays-ghost-crashes.md).
+- ~~**A ghost takes the mouse focus from the widget below it**~~ Fixed 2026-12-16 (the owner): the mouse
+  manager uses the same hit test (the bug record above).
+- ~~**Bitmappy's editor calls every sprite's mouse handlers unguarded**~~ Fixed 2026-12-19: its right release,
+  left drag, drag, release and motion ask each sprite first (`sprite_calls`), and the left drag no longer hides a
+  handler's own `AttributeError` (bugs/2026-12-19-games-tick-every-sprite-of-their-scene-unasked.md).
+- ~~**Games call `dt_tick` on every sprite of their scene unasked**~~ Fixed 2026-12-19: Paddle Slap, Brave
+  Adventurer and Clockwork Keep ask each sprite first (`sprite_calls.call_sprite_handler`), and a scan holds every
+  member's loops to it (bugs/2026-12-19-games-tick-every-sprite-of-their-scene-unasked.md).
+- **No dispatcher hands a menu an enter or exit** (found 2026-12-19, by the review of the plain-sprite fix):
+  `MenuBar.on_mouse_enter_event`, `MenuBar.on_mouse_exit_event` and `MenuItem`'s own (`src/glitchygames/ui/menus.py`)
+  are called only by the menus themselves on their sub-items, and by tests by hand; no engine input reaches the
+  bar's. Either wire them to the mouse manager's focus (`on_mouse_focus_event`, `on_mouse_unfocus_event`) or
+  retire them.
+- **A key held since a pause screen ends a demo early** (found 2026-12-16, reproduced, a strict xfail:
+  `test_one_pressed_on_a_pause_screen_left_for_the_scene_is_let_go_unseen` in
+  `tests/replay/test_instant_replay.py`): pressed on a pause screen that is left for a new scene, and let go on a
+  pause screen over that scene. The live scene rightly gets no release. A demo or instant replay that starts at
+  it doesn't know the press was a takeover's, gives it the release and ends as diverged. The live game goes on
+  untouched. Rare: the shared pause screen only resumes or quits.
+  - The fix would be a field in the scene's start, written only when needed, as `presses_dropped_before`
+    is: the controls down then that only a takeover was given. An engine from before it refuses those
+    starts only, but the key that leaves the pause screen is often still down then, so a game with such a choice
+    would write it often. The owner decides.
+  - Not the way without a field (count a takeover's keys as the scene's when a new scene begins): it
+    brings the lone release back to the live game.
+- **A pause screen over a pause screen never resumes the game** (found 2026-12-16, reproduced, a strict
+  xfail): bugs/2026-12-16-a-pause-screen-over-a-pause-screen-never-resumes-the-game.md.
+- ~~**A run stopped in mid-transition leaves its held stick, trigger and hat motion for the next run
+  on the same scene manager**~~ Fixed 2026-12-16: `SceneManager.begin_run` clears it, with the
+  leftover transition (`test_a_run_ended_during_a_transition_leaves_no_motion_for_the_next_run`).
+- **An ordinary `next_scene` switch can still quit on a one-frame Escape** (found 2026-12-15): a scene
+  that leaves on Escape's press through `next_scene` stays active until the frame's end, so a release
+  in the same frame reaches its `on_key_up_event`, which quits by default. Only a takeover's hand-back
+  to the scene waiting behind it was fixed
+  (bugs/2026-12-15-escape-pressed-and-let-go-in-one-frame-closes-the-dialog-and-the-game.md).
+  Measured: an input dialog opened over another dialog quits this way when Escape takes it back to
+  the first one (no workspace app opens one so). The games' own `next_scene` switches on a press are
+  not swept.
+- **A scene change asked for by a kept release is lost** (found 2026-12-15 in review; older than
+  `SceneManager.deliver_event`): a key is held, a takeover opens, the key is let go there, and the
+  takeover closes. The release is delivered during the hand-back, and if the game's release handler
+  calls `switch_to_scene` for another scene, the hand-back overwrites it. Reproduced with RIGHT held:
+  - the pause screen, resumed in an event (`unpause()`): the game resumes (or the switch asked for
+    after the `unpause()` is made) and the other scene is never set up (pinned by
+    `test_a_switch_a_kept_release_asks_for_is_not_made`). Outside an event, and before 2026-12-15
+    always: the game is cleaned up, the other scene set up and cleaned up, and the game set up again;
+  - a delete dialog (`switch_to_scene`) and an input dialog (`next_scene`): the dialog is cleaned up
+    twice, and the other scene is set up and never cleaned up, while the game is active. Whatever
+    its `setup()` started goes on.
+  A handler that sets `next_scene` instead works in all three. No workspace game does it. One way
+  out: make the change the release asked for once the hand-back is done. `switch_to_scene(None)`
+  asked for during an `unpause()` in an event is lost the same way; a `stop()` is not, however the
+  takeover closes (bugs/2026-12-15-stop-during-a-frame-crashes-or-is-ignored.md).
+- ~~**A transition asked for in the `setup()` of a scene a transition leads to is lost**~~ Fixed
+  2026-12-16 (bugs/2026-12-16-a-transition-asked-for-on-arrival-is-lost.md).
+- **`switch_to_scene` in a scene's `setup()` is ignored** (found 2026-12-16, older than that): a title
+  switches to an intro whose `setup()` calls `scene_manager.switch_to_scene(level)`, and the intro
+  stays. Reproduced on the real engine for each way to arrive (`next_scene`, a fade,
+  `switch_to_scene`). `next_scene = level` and `transition_to(level, ...)` in the same `setup()` work.
+  Nothing is logged, and the level was set up and is never cleaned up (run): the switch being made
+  sets its own scene active after the `setup()`, over the level. What to decide: make that switch once
+  the first one is done (`SceneManager._switch_in_progress` knows), or raise an error that names
+  `next_scene`. No workspace game does it.
+- **A direct switch drops a pause asked for in the same frame** (found 2026-12-16): `switch_to_scene`
+  acts at once, or as its event ends. So PAUSED never shows if `pause()` or a dialog was asked for
+  earlier in the frame, and whatever a handler asks for after calling it is lost (16 of the 125 pairs
+  in the triage; pinned by `test_a_direct_switch_is_made_at_once_and_alone` and
+  `test_what_a_handler_asks_for_after_a_direct_switch_is_lost` in
+  `tests/scenes/test_two_scene_changes_in_one_frame.py`). With `next_scene` or `transition_to` both
+  changes are kept (docs/architecture/event_system.md, "Two scene changes in one frame"). What to
+  decide: hold a direct switch back too when a takeover was asked for in its frame, or leave it as
+  documented.
+- **`sys.exit()` in a game skips its scenes' `cleanup()`** (found 2026-12-15, older than that): the
+  `SystemExit` leaves the frame loop, and `GameEngine.start` shuts pygame down without
+  `end_frames`, so no scene is cleaned up (run from 17 places; none was cleaned up). BUGS.md #52
+  worked around it for Bitmappy's signal handler. What to decide: clean the scenes up on the way out
+  (a `cleanup()` that saves or blocks would then run on a signal's exit too), or only say in the docs
+  that a game ends with `scene_manager.quit()`.
+- **`quit_requested = True` in a played scene closes the player's game** (found 2026-12-16 in review,
+  older than that): in a demo or an instant replay, `quit()` and `stop()` end only the playback, but
+  the attribute is the run's own flag (run). Likewise a `switch_to_scene(None)` by the live game's
+  control event handler, set off by a played scene's event handler, ends only the playback, where the
+  same handler's `stop()` ends the run. No shipped game does either. One way out: make
+  `quit_requested` read-only for games, with a method the harness and the engine set it through.
+- **`stop()` in the first scene's `__init__` is ignored** (found 2026-12-16 in review, older than
+  that): no frame or switch is running, so it tears down a run that has not begun, and the game then
+  starts. In its `setup()` it works. To decide: end the run before its first frame, or refuse the call
+  with an error that says where to call it.
+- **A recording of a run that ended before its first frame replays as diverged** (found 2026-12-15):
+  a game that ends its run in its first `setup()` writes a recording with no frames, and replaying it
+  reports "diverged at frame 0: length recording frames expected 0, got 0", exit status 1, though
+  nothing differs (run). Replaying no frames should match, or such a recording be refused by name.
+- **A delete dialog whose handler raises after Confirm can delete twice** (found 2026-12-15 in
+  review): the Delete Frame and Delete Animation dialogs (`ui/dialogs.py`, `on_confirm_event`) run
+  the delete callback, then ask for the switch, which a later handler of the same click that raises
+  drops. The dialog stays open with its text still typed, so a second click on Confirm runs the
+  callback again (reproduced in both dialogs). Before 2026-12-15 the dialog was already gone, so its
+  later handler never ran. It needs a subclass whose handler raises and a caller that survives the
+  error; the engine's own dialogs do not raise there.
+- ~~**A `stop()` is lost in an instant replay when its handler then raises**~~ Settled 2026-12-15: a
+  played scene's `stop()` now ends only the replay, which the error ends too, so nothing is lost
+  (bugs/2026-12-15-stop-during-a-frame-crashes-or-is-ignored.md). As found in review: the error drops what the event asked for, and the playback swallows the error, so the live
+  game goes on. Before 2026-12-15 the run ended. Outside a playback the error itself gets out.
+- ~~**`stop()` in an event handler ends a real frame with `MissingValueError`**~~ Fixed 2026-12-15:
+  `stop()`, `terminate()` and `switch_to_scene(None)` end the run after the frame in progress, from
+  any place (bugs/2026-12-15-stop-during-a-frame-crashes-or-is-ignored.md).
+- ~~**The game-over screen guesses which game to restart**~~ Fixed 2026-12-15: it is told the game, or
+  looks behind pause screens, dialogs and other game-over screens
+  (bugs/2026-12-15-game-over-screen-restarts-the-pause-screen.md).
+- ~~**Turn `--no-unhandled-events` on for every real-engine test**~~ Done 2026-12-15 (the owner's
+  yes the same day): the harness sets it for every game a test starts
+  (`tests/unhandled_events_raise.py`), and a replay follows its own flag, never the recording's
+  (`REPLAY_LOCAL_OPTIONS`). It stays off by default for players.
+- **Live play with `--no-unhandled-events` still stops many games on the mouse** (measured
+  2026-12-15): tests check only the events they send. Mouse, MIDI, stick and hat events are strict
+  by design, so a person running almost any game with the flag loses it at the first mouse
+  movement. Of 16 workspace scenes probed (not Bitmappy, nor Brave Adventurer's play scenes), 9
+  raise on mouse motion, 8 on a button and 10 on the wheel; only Zombies' six screens take all three
+  (bugs/2026-12-15-plain-scenes-raise-on-key-chords-and-window-focus.md). Each scene handles the
+  event or declares that it ignores it.
+- ~~Child games that tests start with their own command run without `--no-unhandled-events`~~ Done
+  2026-12-15: the full suite had 89 tests in 20 files, and the four stand-in goldens the inner
+  pytest runs of `tests/replay/test_replay_plugin.py` replay. In 18 of the 89 no scene is ever built
+  (a tool runs in place of the game, or the test only makes the engine), so no event can arrive. A
+  stand-in game turns the option on itself (`UNHANDLED_EVENTS_RAISE_SOURCE`,
+  `tests/stand_in_games.py`), a real game's command names it, no scene raised, and
+  `tests/child_games_raise.py` fails a test whose child game runs without it. Left without the flag:
+  one of the 18, `tests/test_workspace_sound_peaks.py`, whose children run `--sound-cache-fill`.
+- **A scene a test builds by hand runs without `--no-unhandled-events`** unless the test's own
+  options have it (measured 2026-12-15): `Scene()` with no options gets `no_unhandled_events: False`
+  (`src/glitchygames/scenes/scene.py`), and the harness leaves a test's options alone, so such a test
+  passes when its scene drops an event. Two runs that overlap in
+  `tests/world/test_gameplay_replay.py`, so their counts don't add up to a total:
+
+  | Run | Tests that build a scene | Have one without the flag | Dropped an event silently |
+  | --- | --- | --- | --- |
+  | engine, scenes, events, replay, four games | 2948 | 584 | 21 |
+  | ui, world, demos, Bitmappy, two games | 2637 | 1727 | 0 |
+
+  The 21 are all in `tests/scenes/test_scene.py` and call a `Scene` handler directly; no other
+  silent drop was found in those folders. The others were not measured.
 
 ## Sprite QuickLook (`src/quicklook`, 2026-10-29)
 
@@ -196,8 +641,13 @@ local branches are deleted. The decisions made on the way, for the record:
 
 | Item | Where | Notes |
 |---|---|---|
-| The 100% branch-coverage gate can pass falsely: on Python 3.15, coverage.py 7.17.3's default core (`sys.monitoring`) records branch arcs that never ran, depending on test order. Confirmed (2026-12-09, #346): run in one process in this order, `test_bitmappy_undo_redo_expected_behavior.py`'s `test_edits_across_frames`, then `test_edits_across_animations`, then `test_bitmappy_undo_redo_manager.py`'s `test_a_frame_not_followed_is_named_by_its_key` record `503->507` in `UndoRedoManager._label_of` (the fallback no test reached: an instrumented run of all 41,890 tests hit it 0 times) and the impossible `504->506`; any other order, or `COVERAGE_CORE=ctrace`, records neither. So the local gate said 100% while macOS CI's shuffled run failed at 99.99%. Python 3.15.2 behaves like 3.15.1 | coverage.py's `sys.monitoring` core; seen in `src/apps/bitmappy/src/bitmappy/history/undo_redo.py` (`_label_of`) | The real gap is now tested (#346: "Tests: a frame step's log names its frame by place, or by key once it is gone"). Other real gaps may be hidden the same way and surface later in CI's shuffled order. Known workaround, not decided: run the gate with `COVERAGE_CORE=ctrace` (slower, a config change: the owner's call). The owner, 2026-12-09: note it, do not report it upstream. Not known: why `sys.monitoring` records these arcs, or CI's exact order. |
-| Undoing an animation delete loses its per-frame hitboxes and rebuilds frames on surfaces without SRCALPHA (alpha lost); frame-add and animation-create undo captures still copy `frame.pixels`, which is fragile | `src/apps/bitmappy/src/bitmappy/history/commands.py` | Found while fixing BUGS.md #53; same family as #51/#53. |
+| ~~A refused dropped sprite file carries on as if it had loaded: its first frame is copied into the canvas's own pixel list, also when another frame is shown, and an AI request reads that list for the current frame (the sprite, its saved file, the picture and undo stayed right in a probe)~~ | `src/apps/bitmappy/src/bitmappy/file_io.py` (`_load_into_canvas`, named `_load_toml_into_canvas` until 2026-12-17) | **Done** 2026-12-16 (bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md): the canvas's load answers whether it finished, and the drop and the AI answer stop when it says no; a picture a film strip can't read is shown. |
+| ~~A sprite too large to fit the canvas area is not refused by a load~~ | `src/apps/bitmappy/src/bitmappy/canvas_fit.py` | Fixed 2026-12-17: one rule for the New dialog and every load (bugs/2026-12-17-a-load-did-not-refuse-a-sprite-too-large-for-the-canvas-area.md). Open: the start-up `--size` option still sizes its own way. |
+| A load that fails after the canvas took the file's sprite (none can from a file's content; only a bug of the editor's own) leaves the editor inconsistent: it is shown, not taken as loaded, and a quit asks (fixed 2026-12-16), but the earlier sprite is not put back. With a failure in `_setup_animation_state` the canvas's current animation is one the new sprite lacks (reading the shown frame raises KeyError); in `_update_ui_components` the film strips are the old sprite's; in `_finalize_sprite_loading` the strips are new but the pixel list is not the frame shown | `src/apps/bitmappy/src/bitmappy/animated_canvas.py` (`_load_file_into_canvas`) | Found 2026-12-16, measured in review (bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md). The way forward: a transaction. Snapshot what the load changes (the sprite, the current animation and frame, the size, the pixel list), put it back on a failure and rebuild the film strips for the old sprite; never rerun `_setup_animation_state` on the old sprite (it rewrites its looping flags). |
+| A dropped file of a kind its target does not take (a sprite file on a film strip, a text file on the canvas) is ignored without a word | `src/apps/bitmappy/src/bitmappy/file_io.py`, `film_strip_sprite.py` (`on_drop_file_event`) | Found 2026-12-16 (bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md); as before. A film strip's other refusals (no current animation, a frame out of range) are logged only too. |
+| After a good drop, `FileIOManager` repeats what the canvas load already did: `_transfer_loaded_sprite_pixels` copies the first animation's first frame into the pixel list and `_finalize_sprite_load` the mini view and redraws, the same as the load left them (the review tried two animations, the first not first alphabetically, and transparency) | `src/apps/bitmappy/src/bitmappy/file_io.py` | Found 2026-12-16 (bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md). Removing both changes three stand-in tests' expectations in `test_bitmappy_file_io.py` (`TestLoadDroppedFile`, named `TestLoadConvertedSprite` until 2026-12-17); no real-editor test notices. Needs the owner's yes. |
+| ~~A PNG dropped on the canvas, or opened with Load, the browser's file picker or `--file` (all reach `convert_png_to_bitmappy`, the last three through the canvas's `_load_sprite_from_file`), is converted to `NAME.toml` beside it, overwriting a file of that name without asking: reproduced in a temporary folder, a hand-written `hero.toml` was replaced by the conversion of `hero.png`~~ | `src/apps/bitmappy/src/bitmappy/file_io.py` (`_save_and_validate_toml`, removed 2026-12-17) | Found 2026-12-16 in review of bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md. **Done** 2026-12-17 (bugs/2026-12-17-opening-a-picture-overwrites-the-sprite-beside-it.md): every way in converts the picture in memory and opens it with no file name, as after New; nothing is written until Save, which asks before replacing a file (bugs/2026-12-17-save-replaces-a-file-without-asking.md). |
+| A picture a film strip can't read is shown, but the strip answers the drop as not taken, so it goes on to the canvas (ignored there while the mouse is not over it; handled twice if a strip ever overlapped the canvas) | `src/apps/bitmappy/src/bitmappy/film_strip_sprite.py` (`on_drop_file_event`, `_convert_image_to_sprite_frame`) | Found 2026-12-16 in review (bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md). A "refused" answer (taken, not loaded) changes three tests' expectations (`test_unreadable_image_is_not_dropped`, `test_replace_fails_when_the_image_cannot_be_converted`, `test_insert_fails_when_the_image_cannot_be_converted`): the owner's call. |
 | `CollisionManager.check_overlap` computes each sprite's rect once per pass, so a callback that moves a sprite leaves later pairs using its old rect | `src/glitchygames/collision/layers.py` (documented in the docstring) | Harmless in PaddleSlap; matters for generic reuse. |
 | Frame-anchor reference cache doesn't notice a frame hitbox edited in place (only frame add/remove/replace) | `src/glitchygames/sprites/animated.py` (documented) | Nothing edits in place today. |
 | Frames loaded from TOML keep magenta (255, 0, 255) opaque (no colorkey, alpha 255), so the visible-pixel hitbox fallback of a magenta-keyed sprite is its whole frame (ghosty: `Rect(0, 0, 32, 32)`) | `src/glitchygames/sprites/animated.py` (loader), `src/glitchygames/collision/bounds.py` | Found while testing the viewport-save hitbox rule; confirm whether games rely on explicit hitboxes or set a colorkey themselves. |
@@ -205,8 +655,16 @@ local branches are deleted. The decisions made on the way, for the record:
 | The browser wheel's build runs `uv venv` on its cached toolchain folder whenever the cached venv's `bin/python` doesn't run (likely a link into uv's managed-Python folder, which the cache doesn't hold: unverified), and uv asks on the terminal whether to replace it: deploy-docs hung to its 60-minute no-output limit (jobs 4431, 4443, 2026-11-20). #257 set `UV_VENV_CLEAR=1` on the step (closing stdin doesn't stop uv's prompt, tried 2026-11-21) | `third_party/pygame-ce/buildconfig/glitchygames/build_pyodide_wheel.sh` lines 39-41 (submodule); `.circleci/config.yml` deploy-docs | Fix in the submodule: `uv venv --clear`, and check the venv's python actually runs before reusing it. Then shorten the step's `no_output_timeout` to just above the build's longest silent stretch, so a stuck step fails in minutes. |
 | `scripts/raw_sprite_loader.py` cannot start: `BitmappyLegacySprite` calls `Sprite.__init__` without x and y, and `inflate` draws zero-size rects (nothing) | `scripts/raw_sprite_loader.py:~41, ~84` | Found while deleting `legacy_sprite_loader.py` (BUGS.md #46). Tests use only its `deflate`; fix or fold into Galimore import (sub-plan E). |
 | ~~`FrameAddCommand._add_frame` copies pixels through `PixelArray.flat` (pygame-ce has no `.flat`), so undoing a frame delete / redoing a frame add fails whenever the frame has pixels~~ | `src/apps/bitmappy/src/bitmappy/history/commands.py` | Same bug fixed in `AnimationAddCommand` for BUGS.md #51 (use `SpriteFrame.set_pixel_data`). **Done** (#93, `606fa59b`): `FrameAddCommand._insert_frame` (the method's name now) uses `set_pixel_data` on an SRCALPHA frame and restores an explicit hitbox. |
-| Undoing an animation delete restores the sprite data but only refreshes existing film strip widgets, so the restored animation appears to get no film strip until strips are rebuilt (`on_sprite_loaded`) | `src/apps/bitmappy/src/bitmappy/history/commands.py` (`AnimationAddCommand._add_animation`) | Found while fixing BUGS.md #51; not checked in the running app. |
-| The animation-delete undo capture keeps frame pixels and durations but not per-frame hitboxes | `src/apps/bitmappy/src/bitmappy/film_strip_coordinator.py` (`_capture_animation_deletion_for_undo`) | Found while fixing BUGS.md #51. |
+| `_animation_order` (a second order list, set only for a loaded file) drifts from `animation_data`'s order: adding an animation does not append it, a delete's undo or redo inserts a name that was never listed, an add's undo leaves a stale name, and positions differ after renames. Read only for a sprite's default animation and by tooling; the saved file is unaffected. Same class as the old undo-capture claims: state kept as a hand-picked list. Fix at the root: derive the order from `animation_data` and drop the second list (touches the engine's `sprites/animated.py`) | `src/glitchygames/sprites/animated.py` (`_animation_order`, `restore_animation_settings`, `forget_animation_settings`), `src/apps/bitmappy/src/bitmappy/history/commands.py` | Found by the undo triage (2026-12-16); `TestSeededRandomWalks` leaves it out of what it compares until this is fixed. |
+| Ctrl+V onto a frame with the same pixels and duration pushes an undo step that changes nothing, so one Ctrl+Z looks like it did nothing | `src/apps/bitmappy/src/bitmappy/frame_operations.py` (`handle_paste_frame`) | Found by the undo triage (2026-12-16). Fix: push no step when nothing changes. |
+| After `--file` (or any load), only the first film strip has its delete-animation tab until another strip is clicked: the tabs are built before the strip count is final | `src/apps/bitmappy/src/bitmappy/film_strip_layout.py` (`create_film_tabs`) | Found by the undo triage (2026-12-16). |
+| The unsaved-changes check (`AnimatedCanvasSprite.content_fingerprint`) covers each frame's size, duration and pixels and the animation names, but not hitboxes, loop flags, frame intervals, transitions, animation order or the frame anchor, so a change to only those never asks to save | `src/apps/bitmappy/src/bitmappy/animated_canvas.py` | Found by the undo triage (2026-12-16). Bitmappy cannot edit most of these today (a hitbox only comes from a loaded file), so it matters when it can. |
+| A film strip the editor is not on can end with no current animation of its own (`FilmStripWidget.current_animation == ''`, set by `_update_film_strip_selection` after a delete, an undo or a redo that moves the selection): `create_film_tabs` then builds it no tabs (no add-frame, add-animation or delete tab until it is clicked), and anything that reads the widget's current animation as the strip's own name misses it (the frame counters did: fixed, bugs/2026-12-16-a-strip-after-a-delete-counted-its-frames-as-one.md). The widget's `current_animation` is both the strip's name and the selection flag | `src/apps/bitmappy/src/bitmappy/film_strip_coordinator.py` (`_update_film_strip_selection`), `film_strip_layout.py` (`create_film_tabs`) | Found by `TestSeededRandomWalks` (24-step walks; 2026-12-16): the walk selects such a strip before it uses its tabs. Fix at the root: keep the selection in its own field. |
+| Deleting an animation never clears its onion skinning marks, so a new or renamed animation that takes the name shows them | `src/apps/bitmappy/src/bitmappy/onion_skinning.py` (marks are kept by animation name) | Found by the review of the rename fix (2026-12-16). Fix: the delete drops the marks, and its undo brings them back. |
+| A copied frame remembers the animation it came from (`FrameOperationManager._frame_clipboard['animation']`, `['frame']`) by its name at copy time; a rename does not move it, and nothing reads the field (a paste uses pixels, size and duration only; an existing test asserts the stored values) | `src/apps/bitmappy/src/bitmappy/frame_operations.py` (`handle_copy_frame`) | Left out of the rename's one place (`FilmStripCoordinator._move_name_keyed_state`) because `EditorContext` is at ruff's limit of 20 public methods and the field is unread. Remove the two unread keys (and the assertions on them) or start reading them. |
+| ~~A sprite of one animation with one frame is saved as a still picture, so its animation's name and its frame's duration are lost~~ | `src/glitchygames/sprites/animated.py` (`_still_form_gives_this_sprite_back`) | **Done** 2026-12-16 (bugs/2026-12-16-a-one-frame-sprite-lost-its-name-and-duration-on-save.md): the still form is written only when loading it gives the sprite back. Left: `AnimatedCanvasSprite._is_single_frame_animation` and `_save_as_static_sprite` have no caller but their tests, and nor does `AnimatedSprite.copy_sprite_metadata_from`; remove them with those tests. ~~The shared hitbox check (`testing/sprite_files.py`, `check_hitboxes_survive_a_save_round_trip_unchanged`) still skips one-frame animations~~ (done 2026-12-16: it checks them). |
+| `_frame_rebuilt_from` (`history/commands.py`) and the `frame_data` pixel captures of the frame-add and animation-add commands are a fallback for a command with no frame object; it is reachable only by a redo before any undo, which the undo triage (2026-12-16) did not find reachable (a probe of 100 random walks never ran it) | `src/apps/bitmappy/src/bitmappy/history/commands.py` | Code-only; remove when a refactor of the commands makes it certain. |
+| An undo or redo step that fails stays the latest step for good: `UndoRedoManager.undo_latest_step` puts its timeline entry back, so every later Ctrl+Z retries the same failing step and the history behind it cannot be reached. Today only a defect makes a step fail (the new-animation frame list one did: bugs/2026-12-16-a-new-animations-added-frames-were-only-in-its-film-strip.md). Options: keep (history is never lost, the owner's earlier choice), or drop the failed step, with its redo, and tell the player | `src/apps/bitmappy/src/bitmappy/history/undo_redo.py` (`undo_latest_step`, `redo_latest_step`) | Found by the undo triage (2026-12-16); not changed: it reverses a documented choice ("history is never lost"). The owner decides. |
 | PaddleSlap's `_separate_overlapping_balls` runs after wall and paddle handling, so a ball can sit 1–3 px inside a paddle or past a wall for one frame | `src/games/paddleslap/src/paddleslap/__init__.py` | Pre-existing, self-correcting next frame. |
 | ~~Papyrus sprites keep their unscaled native rect size~~ | BUGS.md #59 | Latent; fixing it needs its own golden expected-difference class. **Done** 2026-10-31 (bug sweep, golden changers): rects sized to the scaled image, a new `ExpectedDifference`, golden-papyrus rebaselined. |
 | ~~Brave Adventurer's ground and walls stay drawn only because the parallax layers dirty the whole screen~~ | BUGS.md #60 | Fragile; make the terrain `dirty = 2` or document the dependency. **Done** 2026-10-31 (bug sweep 2): the terrain is `dirty = 2`. |
@@ -219,19 +677,31 @@ local branches are deleted. The decisions made on the way, for the record:
 | `namespace` is written unescaped by the sprite writers, so a namespace containing `"` or `\` writes broken TOML | `src/glitchygames/sprites/animated.py`, `src/apps/bitmappy/src/bitmappy/ai_manager.py`, `src/glitchygames/ai/sprite_generator.py` | Found 2026-10-30 by the pixel-rows final review (minor; predates the branch). Use `toml_basic_string`. |
 | Bitmappy's repair notice counts a palette-key problem as a "block" ("Repaired the pixel rows of 2 block(s)") | `src/apps/bitmappy/src/bitmappy/animated_canvas.py` (`pixel_row_repair_notice`) | Found 2026-10-30 by the pixel-rows final review (minor; wording only). |
 | Each AI response runs `_prepare_ai_content` twice (the pixel-row check, then the load), repeating its parse, rewrite and logs | `src/apps/bitmappy/src/bitmappy/ai_manager.py` | Found 2026-10-30 by the pixel-rows final review (minor). |
+| ~~A refused or failed AI sprite request logs only the reason ("the response is not valid TOML: ... line 10, column 3", "Max retries (2) reached", "error/apology message"), never what was asked or what came back, so the line and column point into text nobody can see; the service logs only the reply's length, at debug~~ | `src/apps/bitmappy/src/bitmappy/ai_manager.py` (`self.log.warning('AI response validation failed: ...')`, `_handle_ai_error_response`), `src/glitchygames/services/sprite_generation_service.py` | The owner, 2026-12-17, from a real run (three invalid replies, then an apology): each failed attempt, retries included, must also log the request sent to the AI, the whole reply received and the seed each attempt used. No seed reaches the AI today: draw it from a named stream (`random_stream`, so `--random-seed` repeats a request), send it with each attempt (a retry's own seed derived from it), and add `seed` to the AI service's request (`services/ai-service/.../schemas.py`) and to the fields `app.py` forwards to the model server, which today are `max_tokens`, `temperature`, `top_p` and `response_format`; then check the model server really repeats an answer for one seed and say so where it doesn't. Done 2026-12-17: each failed attempt logs the request, the whole reply and its seed; seeds come from the `ai.sprite_request` stream and reach the model server (docs/architecture/bitmappy.md, "AI requests: seeds and failure logs"). Whether one seed repeats an answer is unverified (no real model run). |
+| The AI console and the API's sprite requests take no `--random-seed`, so the seed `SpriteGenerationService` draws and logs for a failed request (stream `ai.sprite_request`) cannot be replayed; only Bitmappy's can | `src/glitchygames/services/sprite_generation_service.py`, `src/glitchygames/ai_console.py`, `src/glitchygames/api/` | The owner, 2026-12-17: add a seed option there (fix/ai-request-logs-request-reply-and-seed, review finding I4), so a logged seed can be sent again. |
+| The AI worker's log lines go only to its own stderr, not to the game's logging: the worker is a `spawn` child, so it inherits none of the game's handlers, and `_setup_ai_worker_logging` gives logger `game.ai` its own `StreamHandler` | `src/apps/bitmappy/src/bitmappy/ai_worker.py` (`_setup_ai_worker_logging`), `src/glitchygames/engine/game_engine.py:1596` (`logging.basicConfig`) | The owner, 2026-12-17: route them into the game's log. Evidence: `multiprocessing.get_start_method()` is `spawn` here; a spawned child using `_setup_ai_worker_logging` under a parent with `basicConfig(filename=...)` wrote its warning to the child's stderr only (`game.ai - WARNING - ...`), the parent's file held only the parent's line, and the child's root logger had no handlers. |
 | ~~`qlmanage -t -s 256 -o <dir> <sprite.toml>...` hangs with no output and the sprite thumbnail extension never launches~~ | `src/quicklook/tools/make_thumbnails.swift` | Found 2026-10-29 (`feat/sprite-quicklook`, plan Task 7). **Done** (explained, not an extension bug): on this macOS `qlmanage -t` only uses old generator plug-ins (its log says "missing or invalid generator for thumbnail" and its `com.apple.quicklook.thumbnail` discovery finds 0 extensions), and it hangs on any type without one (an unknown `.qqqzz` file hangs too). Through `QLThumbnailGenerator`, the API Finder uses, the extension draws sprites and declines other `.toml` files, which keep the plain document icon they had before (checked with the extension switched off). Check thumbnails with `swift tools/make_thumbnails.swift`. |
 | The multi-ball simulation tests write `ball.rect.x/y` for start positions and separations, which never took effect (the ball's position is `world_x`/`world_y`; rect was rebuilt from it, now by the engine), so every ball starts at its `reset()` serve position, not the drawn random one | `tests/game_objects/test_multi_ball_*.py` | Pre-existing test weakness found in feature/engine-world-space Task 9; set `world_x`/`world_y` instead and re-check the thresholds. |
 | CoreAudio flake: `AudioQueueStart -66681` stalled two of three full `uv run pytest` runs on the native (cocoa + coreaudio) driver on 2026-11-11, in `test_crt_power_on_sound` and `test_sound_cache`; the named tests pass alone | `tests/` (native driver child run), SDL's coreaudio driver | Found during Arcade sub-plan 2's verification. Same error as BUGS.md #266 (a held audio device), but no orphaned process was found this time; find what holds or starves the device under the full parallel run. |
 | ~~The channel-fade device tests' live recordings can merge two trials under load: `test_the_crt_skip_fade_on_the_device_is_a_plateau_or_two_then_a_halt` failed `assert 5 == 6` (`len(recorded_trials) == TRIAL_COUNT`) on CircleCI's Windows job for #179, 2026-11-11; the bus-fade test has the same check~~ | `tests/audio/test_channel_fades.py` (the `recordings` fixture, `trial_chunks` in `tests/audio/channel_fade_analysis.py`) | The exact count is deliberate (a merged trial would be analysed as one), so the fix belongs in the recording, not the assertion: a gap between trials that survives a stalled real-time disk-driver run (longer, or detected by marker tones rather than silence length), or a re-record when the count is short. Present since the tests landed in #147; #179 loosened only the report test, whose subject is the report. **Done** 2026-11-13, after the bus-fade test failed the same way (CircleCI job 3303, Windows, `feat/instrument-catalog-batch-9`: trials 4 and 5 recorded as one 30-chunk trial; a re-run passed): `record` records a case again when a trial was lost, up to `RECORDING_ATTEMPTS` (3), and only a recording of every trial is moved into place; three short ones fail it naming each count. The exact count assertions stay. |
 | `TextSprite.update_text` renders with `FontManager.get_font()` and ignores `self.font`, so the `.font` Bitmappy sets on its slider labels does nothing | `src/glitchygames/ui/text_widgets.py` (`TextSprite.update_text`), Bitmappy's slider labels | Found in Arcade sub-plan 2 (Task 6, Bitmappy's demo). Use `self.font` when set, or stop setting it. |
+| ~~The New Canvas, Load and Save dialogs call `on_new_file_event`, `canvas.on_load_file_event` and `canvas.on_save_file_event` on an untyped `previous_scene`, and Save looks up `debug_text` on it by name~~ | `src/glitchygames/ui/dialogs.py` (`previous_scene: Any`) | Give each dialog a typed callback for its confirmed value (Save has `on_saved` already), as the sliders, the tab control and `MultiLineTextBox` have, and type `previous_scene` as `Scene`. Over any other scene they raise: bugs/2026-12-15-file-dialogs-raise-over-a-scene-without-a-canvas.md. Found 2026-12-15 in the widget callbacks review. **Done** 2026-12-16: typed callbacks (`on_new_canvas`, `on_load`, `on_save`, `on_error`). |
+| `sprite.callbacks` is an untyped dict keyed by handler names: a misspelled key is never called and nothing says so, and a dict with any key also stops the sprite's default handling of the mouse buttons it does not name | `src/glitchygames/sprites/sprite.py` (`callbacks: dict[str, Any]`), read there for four mouse events, in `ui/menus.py` (`on_menu_item_event`) and in Bitmappy's `pixel_sprite.py` (`on_pixel_update_event`); the dialogs' buttons are wired with it | Replace it with typed, keyword-only callbacks on the widgets that use it (`ButtonSprite` first). Found 2026-12-15 in the widget callbacks review. |
+| `MultiLineTextBox` never draws its selection and keeps it after typing, pasting, Backspace, a click or a new text, so a later Delete, Cut or Copy takes the wrong text | `src/glitchygames/ui/text_widgets.py` (`MultiLineTextBox`) | Draw the selection, replace it when typing or pasting, and clear it when the cursor moves or the text is assigned: bugs/2026-12-15-multi-line-text-box-keeps-a-stale-selection-it-never-draws.md. Found 2026-12-15 in the widget callbacks review. |
+| A click in a scrolled `MultiLineTextBox` puts the cursor too high by the lines scrolled | `src/glitchygames/ui/text_widgets.py` (`on_left_mouse_button_down_event`) | Add `scroll_offset` to the clicked line: bugs/2026-12-15-a-click-in-a-scrolled-multi-line-text-box-lands-on-the-wrong-line.md. Found 2026-12-15 in the widget callbacks review. |
 | The dt demo's square keeps moving off screen after it crosses: nothing clamps or wraps it | `src/demos/dt-demo/src/dt_demo/__init__.py` | Found in Arcade sub-plan 2 (Tasks 4-5). Clamp or wrap it, then re-record `timing.jsonl.gz` (a reviewed step). |
 | Stand-in pads log a misleading WARNING "Device enumeration ... is not in the recording" on a second `joystick_count` or on `name_for_index` | `src/glitchygames/input/stand_in_devices.py`, `src/glitchygames/input/devices.py` (~1371) | Found in Arcade sub-plan 2 (Task 7, the joystick demo's `pad`). The answer is right; the warning is noise. A stand-in registry should answer repeated enumerations without falling to the "not recorded" path. |
 | The joystick demo would raise if a device connected while another scene was active | `src/demos/joystick-demo/src/joystick_demo/__init__.py` | Found in Arcade sub-plan 2. Matters once the Arcade hosts the demo beside other scenes. |
 | ~~Bitmappy's Arcade tile diverges at frame 0: it sizes its film strip from `pygame.display.get_surface()`, which inside a tile is the Arcade's window, not the tile's 800x480 render target (`FilmStripSprite#0` rect expected `[350, 24, 450, 124]`, got width 6914 or 930)~~ | `src/apps/bitmappy/src/bitmappy/film_strip_coordinator.py:348` (also `animated_canvas.py:1628`, `controllers/visual_indicators.py:326`) | Found 2026-11-12 by the ten-tile check of the full-Arcade spike ported to main (Arcade sub-plan 3); the other nine tiles match their solo replays exactly. Left failing for now (the owner, 2026-11-12). The two fixes on the table each bend a rule: an engine answer for `get_surface` while a tile's context is active (no pygame shims), or Bitmappy reading its scene's screen (no game changes). Held by a strict xfail in `tests/test_every_recording_replays_inside_an_inner_game.py` (Arcade sub-plan 3, Task 4), which runs the tiles inside a 1280x720 outer window: the test display (800x600) is as wide as the demo and hid it (width 930 there). **Fixed** 2026-11-20 (`fix/bitmappy-reads-its-own-screen`; bugs/2026-11-20-bitmappy-tile-read-the-hosts-window.md): the owner chose Bitmappy reading its own screen through the engine's `display_surface()` ("this particular situation warrants fixing bitmappy not to use pygame calls directly"); no pygame function is replaced. The strict xfail is removed, and a guard keeps every game, demo and app off `pygame.display.get_surface()`. |
-| A tile changes the outer game's key repeat (and other window and process settings): the text-input demo's tile leaves SDL's key repeat at `(200, 200)` where the outer game had `(0, 0)` (`pygame.key.get_repeat()`, one per process). The demo's `setup()` calls `pygame.key.set_repeat(350)` and the engine's `InputBox.on_key_up_event` calls `pygame.key.set_repeat(200)` on every key release while the box is active; the outer game (the Arcade) would then get repeated KEYDOWNs for its own held keys. A replay is unaffected (it serves recorded events). The same holds, unmeasured, for SDL's other one-per-process settings an inner game can still reach (found by the branch's final review, 2026-11-12): text input start and stop (the engine's text widgets, `src/glitchygames/ui/text_widgets.py:1218, 1260, 1274, 1328, 1503, 1509`: a tile's active text box would turn the outer game's IME text input on or off), the mouse cursor's visibility (Bitmappy's canvas, `src/apps/bitmappy/src/bitmappy/animated_canvas.py:1153, 1175`) and `os.environ.setdefault('SDL_MOUSE_FOCUS_CLICKTHROUGH', '1')` (`src/glitchygames/engine/game_engine.py:1571`, harmless once the outer engine set it) | `src/glitchygames/ui/inputs.py:195` (the engine's), `src/demos/text-input-demo/src/text_input_demo/__init__.py:69` (the demo's; no game changes), also `src/glitchygames/ui/text_widgets.py` (1220, 1262, 1275, 1329, 1504, 1511) | Found 2026-11-12 by Arcade sub-plan 3's Task 4 (the plan's Review Focus 4): `test_a_tile_leaves_the_outer_key_repeat_as_it_was[text-input-demo/typing.jsonl.gz]`, a strict xfail naming this entry; every other recording leaves it. The repeat belongs to the context that owns the window: an inner context should keep its own (a slot) and never call SDL's, the way it keeps no caption and never changes SDL's blocked event types (`events.set_event_types_allowed`); the same for text input, the cursor's visibility (a Bitmappy call: the engine would need a door for it, since no game file changes). pygame's default font resolution, once on this list, is no longer set by the engine (#346). The engine's own widgets setting the repeat on every key release is worth a look on its own. |
+| **Key repeat and text input fixed 2026-12-14** (`ui/input_settings.py`: every call does nothing in an inner context; bugs/2026-12-13-input-box-leaves-key-repeat-on.md). Still open: text input is on at the display setup as SDL starts it, which a platform with an on-screen keyboard (a phone or tablet build) must be checked for before it is targeted; a tile game has no key repeat of its own (the text-input demo's 350 ms and a box's 200 ms do nothing in a tile, so a held Backspace deletes once: the outer game owns SDL's settings; a per-context repeat emulated from held keys would give it back), the mouse cursor's visibility, which Bitmappy's canvas hides in a tile too (`animated_canvas.py` `hide_mouse_cursor`), and `SDL_MOUSE_FOCUS_CLICKTHROUGH`. Original entry: A tile changes the outer game's key repeat (and other window and process settings): the text-input demo's tile leaves SDL's key repeat at `(200, 200)` where the outer game had `(0, 0)` (`pygame.key.get_repeat()`, one per process). The demo's `setup()` calls `pygame.key.set_repeat(350)` and the engine's `InputBox.on_key_up_event` calls `pygame.key.set_repeat(200)` on every key release while the box is active; the outer game (the Arcade) would then get repeated KEYDOWNs for its own held keys. A replay is unaffected (it serves recorded events). The same holds, unmeasured, for SDL's other one-per-process settings an inner game can still reach (found by the branch's final review, 2026-11-12): text input start and stop (the engine's text widgets, `src/glitchygames/ui/text_widgets.py:1218, 1260, 1274, 1328, 1503, 1509`: a tile's active text box would turn the outer game's IME text input on or off), the mouse cursor's visibility (Bitmappy's canvas, `src/apps/bitmappy/src/bitmappy/animated_canvas.py:1153, 1175`) and `os.environ.setdefault('SDL_MOUSE_FOCUS_CLICKTHROUGH', '1')` (`src/glitchygames/engine/game_engine.py:1571`, harmless once the outer engine set it) | `src/glitchygames/ui/inputs.py:195` (the engine's), `src/demos/text-input-demo/src/text_input_demo/__init__.py:69` (the demo's; no game changes), also `src/glitchygames/ui/text_widgets.py` (1220, 1262, 1275, 1329, 1504, 1511) | Found 2026-11-12 by Arcade sub-plan 3's Task 4 (the plan's Review Focus 4): `test_a_tile_leaves_the_outer_key_repeat_as_it_was[text-input-demo/typing.jsonl.gz]`, a strict xfail naming this entry; every other recording leaves it. The repeat belongs to the context that owns the window: an inner context should keep its own (a slot) and never call SDL's, the way it keeps no caption and never changes SDL's blocked event types (`events.set_event_types_allowed`); the same for text input, the cursor's visibility (a Bitmappy call: the engine would need a door for it, since no game file changes). pygame's default font resolution, once on this list, is no longer set by the engine (#346). The engine's own widgets setting the repeat on every key release is worth a look on its own. |
+| ~~`InputBox` looks up `on_input_box_submit_event`, `on_confirm_event` and `on_cancel_event` by name on an untyped `parent`~~ | `src/glitchygames/ui/inputs.py` (`parent` is typed `object` for that reason) | Give it explicit `on_submit`, `on_confirm` and `on_cancel` callbacks, so a parent is no longer needed for them (the text-input demo's scene would pass its handler). Found 2026-12-14 in the key repeat review. **Done** 2026-12-15 (`feature/input-box-explicit-callbacks`): the by-name lookup is gone; `InputDialog` and the text-input demo pass their handlers, and `parent` is typed as a scene, a sprite or None, used only to find the scene whose cleanup lets go of the focus. |
 | The pending replay ledger is rewritten in place, its only copy of unpublished rows, so a crash or a full disk mid-write loses them | `src/glitchygames/replay/tools/measure.py` (`pending_path.write_text`) | Found 2026-11-17 sweeping for siblings of bugs/2026-11-17-ai-console-history-seen-part-written.md. Write it aside then into place (`output_files.write_aside_then_replace`). |
 | Zombies' neighborhood golden does not follow its planned route exactly: the route planner plans open-loop at exactly 1/60 s with no input lag, while the recorder keeps real frame times and input reaches the kids a frame after it is posted | `scripts/plan_neighborhood_route.py`, `src/games/zombies-aint-my-neighbors/tests/test_zombies_aint_my_neighbors_golden_route.py` (`test_the_committed_route_is_still_the_plan`) | Found 2026-11-19 by feature 13's Task 3 (plans/2026-11-19-zombies-aint-my-neighbors-13-attract-demo.md), where the same flaw made the demo's first recording rescue one neighbor and never clear (the demo now steers live). The golden still reaches stage 2 (tested), but the route test checks only the plan, not the recording. Steer it live as the demo does, or model the lag and frame times, then re-record (a reviewed step). |
 | `test_the_trimmer_hands_freed_heap_back_to_the_system` released too little heap twice on CircleCI's Linux machine 1, fixed order: 13.8 MB and 11.7 MB against the 32 MB it requires, at an RSS of about 470-480 MB (jobs 4720 and 4726, #269 and #270, 2026-11-22). It passed in the 37 Linux runs before it and on #269 once main was merged in (1386fcb2) | `tests/test_garbage_collection.py` | Not reproduced. Machine 1's whole file sequence (with the extra `tests/sprites/test_compiled_sprites.py`) replayed serially in a fresh `cimg/python:3.15.2` container (arm64, 2 GB, coverage on), with the test instrumented to record RSS, `mallinfo2`, the brk and the 16k blocks' addresses at four steps (start, allocated, freed, trimmed): 16302 of 16384 blocks sat back to back and the trim released 64.4 MB, so heap holes left by earlier tests did not scatter them (the fragmentation hypothesis). Not measured: CI's amd64 heap layout, its host's transparent huge pages and its kernel. If it fails again: replay under amd64 emulation, or print the same four-step record from CI's machine itself. |
+| `clear-published` deletes the pending ledger's unreadable lines when it rewrites the file (found 2026-12-13 in the sweep of the performance store's Task 3; reproduced by a probe) | `src/glitchygames/replay/tools/measure.py` (`clear_published`) | bugs/2026-12-13-clear-published-drops-unreadable-pending-lines.md. Its own branch: keep the lines (filter the file's lines, or refuse and name them), regression test first. |
+| The caller's environment can change which code or packages most nox sessions run (found 2026-12-16 in test-ai-service, fixed there and in lint-ai-service by `_AI_SERVICE_ENVIRONMENT`). `UV_NO_SYNC` and `UV_NO_PROJECT` leave packages the lock doesn't name, `UV_NO_EDITABLE` runs a copy built earlier, `UV_PROJECT_ENVIRONMENT` and `UV_PROJECT` use another environment or project, and `PYTHONPATH` another copy of the code | `noxfile.py`, its `uv run` calls: `_glitchygames` (unsets `VIRTUAL_ENV` and `UV_NO_EDITABLE` only), measure-on-raspberry-pi, measure-staged, performance-upload, docs-serve, test-random (`SHUFFLED_RUN_ENVIRONMENT`), build-sdl-x11, compare-drivers and its helpers (`_run_fingerprinted_tests`, `_plan_driver_configurations`, `_prepare_driver_configurations`, `_compare_driver_configurations`, `_split_audio_failures`), browser, `_build_stamp`, infra-test, site-publish; and the pre-push hooks' own `uv run ... nox` (`.pre-commit-config.yaml`) | Read from the code, not reproduced there; docs-serve and test-random pass `--isolated`, so a stale environment can't reach them. Also infra-test (and site-publish) pass `--frozen`, so `infra/uv.lock` can lag `infra/pyproject.toml` unseen: `--locked` fails instead, and leaves the lock as it is. |
+| `--record-trace PATH` replaces an existing file without asking: `TraceWriter.__init__` opens the path with `path.open('wb')`, which truncates it at once (not even written aside), and the engine's pre-run check (`GameEngine` refuses an unwritable output through `output_refusal`) opens for append, so it accepts a file that is there. It should refuse with `CANNOT_WRITE_OUTPUT`, as sound-migrate now does | `src/glitchygames/tracing.py` (`TraceWriter`), `src/glitchygames/engine/game_engine.py` (`_start_requested_trace_recording`, the output check before it) | Owner's to-do, 2026-12-17, not fixed on the sound-migrate branch. Found in the sweep of `TOOLS` in bugs/2026-12-17-sound-migrate-replaces-a-file-already-there.md. Decide first whether re-recording over a golden or demo (`record-golden-trace`, `record-session`, `--rebaseline`, `--replay-digest`, which reach the same writers) should still replace: those may need an explicit option. |
+| `sound-render --sound-output` replaces an existing file without asking; it should refuse, as sound-migrate now does (the check before the write is `output_refusal`, which opens for append and accepts a file that is there; `render_to_file` then publishes with `write_aside_then_replace`, which replaces) | `src/glitchygames/replay/tools/sound_tools.py` (`sound_render`, the `output_refusal` call, line 116), `src/glitchygames/audio/offline.py` (`write_aside_then_replace`, line 411) | Owner's to-do, 2026-12-17. Found in the sweep in bugs/2026-12-17-sound-migrate-replaces-a-file-already-there.md. The fix can reuse `write_aside_then_replace(replace_existing=False)` and the sound-migrate message and exit code (`CANNOT_WRITE_OUTPUT`). |
 
 ## Engine roadmap (already in `plans/engine-audit.md`)
 
@@ -299,6 +769,41 @@ arc was lost. What follows is left.
   member from its folder. Member runs should read the root's coverage settings.
 
 ## Engine context (2026-10-28, sub-plan 2)
+
+- **A failed engine build still changes the process** (found 2026-12-19 in the failed-build
+  sweep; the context's own slots are put back since
+  bugs/2026-12-21-failed-engine-build-left-its-writes-in-the-context.md, but the owner,
+  2026-12-21, left these for later). Read from `GameEngine.__init__`, not measured: a build that
+  raises after the step leaves it changed.
+  - SDL's driver variables set by `_choose_sdl_drivers` (`--headless`, `--video-driver`):
+    `_restore_sdl_driver_variables` runs only in `start()`'s `finally`.
+  - `pygame.register_quit(self.quit_game)` (`_register_quit_with_pygame`): the failed engine
+    stays registered, and pygame cannot unregister it.
+  - `GameEngine.USE_FASTEVENTS` (class state), `os.environ.setdefault` of
+    `SDL_MOUSE_FOCUS_CLICKTHROUGH` and the no-signal-handlers hint, `sys.setswitchinterval`,
+    faulthandler and `pygame.init()`.
+  - A failed live build's own doors: its `LiveSources` (open device registry, MIDI ports) and its
+    AI link (`create_link`), which nothing closes once the earlier doors are put back.
+  - A subclass's `__init__` that fails after `GameEngine.__init__` returned is past the
+    capture: the earlier run's audio engine and journal are closed by then and nothing is put
+    back.
+  - The display's size (re-review of 2026-12-21): a game flag tool's engine, built inside a
+    build that then fails, reopens the display at its own size (the reviewer's probe: an earlier
+    engine's 320x240 window came back 800x480). The display surface is the process's, the same
+    object, so the earlier run's screen and scene images change size with it; the failed-build
+    invariant compares the display surface by identity only.
+  - The earlier run's doors (review of 2026-12-21, M4): `reset_sources` calls their
+    `on_uninstalled` during the build (a replay's real-input block lifted, its rebuild's music
+    no longer followed, a playback scope's fast-forward silence ended), and a failed build puts
+    the same objects back without undoing it. `on_installed` is not the inverse (a playback
+    scope's restarts its pump state; a replay's takes another internal-post owner), so the fix
+    is to detach them as the journal is: `reset_sources` leaves the `on_uninstalled` calls on
+    the pending list, run once the outermost build has succeeded.
+  - A host built right after an engine whose sound plays (review of 2026-12-21, M5): the earlier
+    voices fade over 50 ms as the build begins, so a window that opens faster (headless) meets a
+    sounding channel at the host's partition and the build fails with `MixerBusyError` (as
+    before this change; measured). Stopping the earlier voices at once, not fading them, would
+    free the mixer; the owner's call, since it cuts a sound short.
 
 - **Process-wide pygame settings the leaked-state guard does not watch yet** (found 2026-12-10,
   #346, when it began watching `pygame.freetype`'s default resolution). The guard is
@@ -516,6 +1021,24 @@ Found while fixing that review (2026-10-27):
   handled (one advance, one warning). Remove such calls; consider warning from `update()` itself.
 
 ## Gameplay replay
+
+- [ ] **Stale `frames_vary` marks** (2026-12-13, live frames on a fixed frame time): ten tests
+  carry `frames_vary(reason='the session runs the real frame loop: each frame moves by its
+  measured frame time')`, but the harness now serves their live frames `FRAME_SECONDS`
+  (`tests/live_frame_time.py`), so the reason no longer holds and their frames may now match
+  across drivers. Run the driver comparison on them with the marks dropped; drop each mark whose
+  frames match, and restate the reason of any that still vary.
+  - `tests/replay/tools/test_scripted_sessions.py`: `test_scripted_session_records_and_replays`,
+    `test_a_polled_input_session_shows_the_posted_keys_held`,
+    `test_a_session_drops_events_left_queued_before_it`,
+    `test_a_session_with_a_stand_in_pad_records_and_replays_it`,
+    `test_a_session_with_no_stand_in_devices_has_no_devices_at_all`,
+    `test_a_tail_whose_quit_does_not_quit_fails_the_recording`.
+  - `tests/world/test_gameplay_replay.py`:
+    `TestRecordedAxisDeadzone::test_the_recording_holds_the_raw_stick_position_and_the_deadzone`,
+    `TestRecordedAxisDeadzone::test_a_replay_given_another_deadzone_plays_the_recorded_one`,
+    `TestRecordedAxisDeadzone::test_without_the_recorded_deadzone_another_one_diverges`,
+    `TestRecordedDisplaySize::test_a_recording_on_a_window_of_another_size_replays_at_that_size`.
 
 - [ ] **A replay touches nothing real** (clipboard, the player's files, the sound cache): decided, not
   built: [the plan](2026-11-24-replays-touch-nothing-real.md).
@@ -797,38 +1320,51 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
 - **Ideas from pygodide** (the owner, 2026-11-22; PyPI 0.1.0, github.com/Elan456/pygodide; we
   don't need the tool itself: it is build tooling over Pyodide, which we already run on through
   PyScript, and its 2.5x frame-rate claim is against pygbag's runtime, not Pyodide's).
-  - A headless-browser check that every browser build loads and reaches its first frame. Ours
-    has the pieces but not the check: `scripts/measure_browser_frames.py` builds one game, loads
-    it in headless Chrome, waits for the game to say it is ready and collects frames, run by
-    hand per game; no CI job or test runs every build through it.
+  - Done (2026-12-19): a headless-browser check that every browser build loads and reaches its
+    first frame, `nox -s browser-load-check` (`scripts/check_browser_games_load.py`, on the
+    measurement's own loading path), run by CircleCI's deploy-docs before it publishes and,
+    since 2026-12-19 (the owner), by the browser-load-check job in a branch's pipeline when
+    the change touches a browser bundle's input (`scripts/ci_change_scope.py`).
+    Follow-ups: the page loads PyScript and Pyodide from their CDNs, so the check needs the
+    network (offline it fails naming the address; vendoring them would make it, and the site,
+    work offline); the check answers only a one-page font download prompt (a game whose
+    prompt pages, or that asks for a fetch-only face's consent, fails it until it pages or
+    answers those too); each game loads in a fresh profile, so Pyodide is fetched seven times a
+    run (about a minute on a Mac); a game's expected first-visit prompts are listed by hand in
+    `GAMES` (`first_visit_loader_screens`), not derived from the font catalog's bundled and
+    fetch-only faces.
   - itch.io packaging (a zip of the bundle), if wanted.
-- **Website follow-ups from the build's final review** (2026-10-28; minors, deferred):
-  - Missing files answer with S3's 403 XML: add a CloudFront error response (403 → a 404 page).
-  - `glitchy_site.publish`: upload non-HTML files before HTML (a page could land before its
-    assets mid-deploy); raise on `delete_objects` `Errors` (now ignored); skip unchanged files
-    (compare MD5 with the ETag) and expire delete markers, before the Arcade's ~30 MB bundle is
-    published on every merge (noncurrent versions count toward the plan's 5 GB S3 credit);
-    allow `.well-known/` (dot-directories are skipped and deleted).
+- **Website follow-ups from the build's final review** (2026-10-28; minors, deferred). Done with
+  the games on the website (2026-12-19; `infra/README.md`, Publishing): the 404 page for missing
+  files, and the publisher's fixes (pages after other files, `delete_objects` errors raised,
+  unchanged files skipped, delete markers expired, `.well-known/` published, a clear message for
+  a missing `CIRCLE_OIDC_TOKEN_V2`). Left:
   - The redirect regroups repeated query keys and drops `=` on empty values (harmless today).
   - Weak cross-stack references: after replacing the site's bucket or distribution, deploy
     `GlitchyGamesSiteDeployRole` with `--force` or its role keeps the old ARNs.
   - CircleCI: give `test-website-aws-infrastructure`/`deploy-site` a uv cache key with
-    `infra/uv.lock`; a missing `CIRCLE_OIDC_TOKEN_V2` should fail with a clear message, not
-    "unbound variable".
+    `infra/uv.lock`.
   - The `glitchygames.ai` redirect distribution sends no HSTS (found at go-live, 2026-11-20:
     the `glitchy.games` hosts' 301s carry `strict-transport-security`, the `.ai` ones don't), so
     a browser's first `http://glitchygames.ai` request isn't upgraded by the browser itself.
     Give `GlitchyGamesAiRedirect`'s behavior the same security headers policy as the site's.
+- **The docs' "Play in the Browser" link** (`zensical.yml`, `mkdocs.yml`) still points to
+  GitHub Pages `play/`; the spec (Publishing) says to point it at `play.glitchy.games` once live
+  (the games are at `/games/` since 2026-12-19). Whether `play/` keeps publishing is the spec's
+  later cleanup.
 - **Protect the CircleCI OIDC provider from deletion** (final review of performance data in S3,
   sub-plan 1, 2026-12-13). The provider lives in `GlitchyGamesSiteDeployRole` and the deploy
   role and both performance roles trust it, the performance stack through a cross-stack output.
   Replacing or deleting that stack (or the provider) would cut all three off; give the provider
   a retain policy, or move it to a stack of its own, and say which in `infra/README.md`.
-- **One CircleCI job publishes the docs and the site** (the owner, 2026-11-20). Today
-  `deploy-docs` and `deploy-site` are two jobs that run side by side, each under its own
-  serial-group lock (`ci/deploys-in-parallel`). The owner wants them as one job, with the two
-  publishes still running in parallel inside it: for example two background steps, or the docs
-  build and the S3 upload started together. Keep what the two jobs guarantee today:
+- **One CircleCI job publishes the docs and the site** (the owner, 2026-11-20). `deploy-docs`
+  and `deploy-site` are two jobs, each under its own serial-group lock (`ci/deploys-in-parallel`);
+  since the games joined the site (2026-12-19) `deploy-site` waits for `deploy-docs`, whose
+  games it publishes (handed over in the workspace), so they no longer run side by side. The
+  owner wants them as one job, with the two publishes in parallel inside it as far as they can
+  be: the games build (inside the docs build's post-build hook today) must come before the site
+  upload, so only the rest of the docs build and the upload can overlap. Keep what the two jobs
+  guarantee today:
   - the docs deploy waits for no test job;
   - the site publish waits for `test-website-aws-infrastructure`;
   - two back-to-back merges cannot race gh-pages;
@@ -836,12 +1372,23 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
 - **The site deploy stops when main is already live** (2026-11-20, the follow-up to
   `ci/deploys-in-parallel`). `deploy-site` now moves to main's tip before publishing, but it
   publishes again even when that commit is already live, unlike the docs deploy, which reads
-  gh-pages and stops. Proposed:
-  - `glitchy_site.publish` writes the commit into a small marker object in the bucket, for
-    example `site_build.json`, like the docs' `play/site_build.json`;
+  gh-pages and stops. Since 2026-12-19 it stops when main moved past the games it was handed
+  and when `deploy-docs` built none, and the published games carry their stamp at
+  `play.glitchy.games/games/site_build.json` (the commit they were built from). When
+  `deploy-docs` built none, `deploy-site` already reads that stamp over HTTPS and fails unless it
+  names the commit (the owner, 2026-12-19). Proposed, for a deploy that did build the games:
+  - the marker: the games' stamp serves, as long as every publish carries the games (a
+    `--without-games` publish removes it); or `glitchy_site.publish` writes its own;
   - the job's first step reads it back, over plain HTTP from play.glitchy.games so no IAM
     change is needed, and halts when it matches;
   - if IAM must change after all, that stack deploy is the owner's.
+- **The infra tests patch with `mocker`** (the owner, 2026-12-19, queued). `infra/` gained
+  pytest-mock in its dev group with the games-on-the-website branch, whose new tests
+  (`infra/tests/test_glitchy_site_games_site.py`) use `mocker`. The older ones still use
+  `monkeypatch`: `infra/tests/test_glitchy_site_publish.py` and
+  `infra/tests/test_glitchy_site_stacks.py`. Convert them to `mocker.patch` / `mocker.patch.object`
+  (autospecced where the patched name is a function, so a call its real signature refuses
+  fails), and keep each test's subject unchanged.
 - **Email at the domains** (the owner, 2026-10-28: "a later task"; needs a plan). The Route 53
   move drops Namecheap's email forwarding (unused today); a provider (e.g. Amazon SES) would
   add MX, SPF, DKIM and DMARC records to the zones.
@@ -877,6 +1424,38 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
   was loaded with, or `sprite.toml`. The desktop keeps its dialog. Check in Chrome, Safari and
   on a phone. The phone keyboard for other text input is in
   `plans/2026-11-20-window-owner-events.md` (question 8).
+- **Multi-line text box: more of what text editors do** (2026-12-16, from
+  bugs/2026-12-15-multi-line-text-box-keeps-a-stale-selection-it-never-draws.md; not approved yet).
+  Left or Right with a selection moves one step from the cursor (existing tests pin it); most
+  editors jump to the selection's start or end. Also: drag to select, double-click to select a
+  word, Shift+click to extend, Shift+Up and Shift+Down to extend, Home and End, undo. Cmd on macOS
+  (`KMOD_META`) is handled as Ctrl for every shortcut (select all, copy, cut, paste, clear, submit):
+  fine on macOS, but on Windows and Linux the Windows or Super key does it too. A line drawn
+  through the shaping helper (Arabic, Thai) highlights whole when any of it is selected, and the
+  cursor and the click still use unshaped measurements for it; per-character places need the
+  helper to report them. A glyph that overhangs its advance (a `j`'s hook) sticks one pixel out of
+  its highlight.
+- **Multi-line text box: wrapping leftovers** (2026-12-16, from the review of
+  bugs/2026-12-16-multi-line-text-box-loses-a-newline-after-a-dropped-space.md; not approved yet;
+  all in `src/glitchygames/ui/text_widgets.py`, `MultiLineTextBox`):
+  - A typed line loses its indent once it wraps: `'    indented text that wraps'` is drawn as
+    `indented text` and `that wraps`, while a line that fits keeps it.
+  - ~~Changing the box's width or font does not wrap its text again until the text changes.~~ Fixed
+    2026-12-16, with the mouse wheel, which did nothing over the box
+    (bugs/2026-12-16-multi-line-text-box-ignores-the-wheel-and-a-new-width.md).
+  - The scrollbar covers the ends of long lines (found 2026-12-16): the text wraps to the box's whole
+    width, so in a box that scrolls up to 8 pixels of a full line are under the scrollbar, and a
+    click on them is the scrollbar's.
+  - `tests/ui/test_widgets.py`'s `test_map_cursor_pos_stops_at_the_end_of_a_shorter_wrapped_text`
+    sets `_text` by hand to a state no wrap makes, and is the only reason for the `min(...)` in
+    `_map_cursor_pos_to_wrapped_text`: the record is always as long as the drawn text. Retire the
+    two together (changing the test is the owner's call).
+- **Tell the player when a save may not survive a reload in the browser** (2026-12-13, from
+  bugs/2026-12-13-browser-failed-file-open-is-silent.md). `browser/browser_storage.py` `flush()`
+  now logs a write-back IndexedDB refuses (a warning on `game.browser`), but the player is not
+  told: the save is in the page's memory and is lost on reload. Telling them needs a hook from the
+  page's storage to the game (no such hook exists; the flushes run after the save returned), and a
+  message where the game shows such things (Bitmappy's debug text). Owner's call on the design.
 - **AI sprite generation failed with "Mixed static and animated format (invalid)"** (the owner's
   screenshot, 2026-11-28; set aside on the owner's word, not triaged). The retry reached attempt
   2/3 with the same error. The message is `src/glitchygames/ai/sprite_generator.py`'s line scan
@@ -885,6 +1464,11 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
   or the scan misreading a valid response (a pixel row starting with `[` reads as a section).
   Needs the prompt and the model's response: Bitmappy's AI worker logs only to its terminal,
   and nothing on disk keeps the response.
+- ~~**Quitting can hang for good when the AI worker is stopped with requests unread**~~ (found and
+  fixed 2026-12-15; bugs/2026-12-15-bitmappy-quit-hangs-with-ai-requests-unread.md).
+- **Force-killing the editor leaves its AI worker running** (found 2026-12-15;
+  bugs/2026-12-15-a-killed-bitmappy-leaves-its-ai-worker-running.md). Likely fix: the worker
+  watches its parent process. Not tried.
 
 ## AI (Lucid Circuit; plans/lucid-circuit.md)
 
@@ -966,6 +1550,11 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
   cycle: whether `/health` counts as activity (a connected but idle game would then never let a
   model sleep), and what it returns while a model sleeps (a 503 would read as "gone" to the
   watcher, which cancels a pending wait; the next poll arms it again).
+
+- **Ctrl-C is slow to end a browser measurement whose Chrome never starts listening** (found
+  2026-12-16): `scripts/measure_browser_frames.py` reads Chrome's standard error in a thread, and
+  `asyncio.run` waits for that thread before the `finally` that stops Chrome runs. `--timeout` waits
+  the same way. Stop Chrome first, which ends the read.
 
 - **Keep the game, the mirror and the AI apart on macOS too** (the owner, 2026-11-18), as
   plans/lucid-circuit-linux.md 6.2 does on Linux (game on the fastest core, mirror on the next, the
@@ -1273,6 +1862,14 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
   replays its inputs, not its tiles' progress (the owner's decision 5): if sub-plan 6 ever wants
   its golden replay to compare tile pixels, option B of that plan's audit (the frames each tile
   ran per tick recorded as an internal event) is what it needs.
+- **Playback scopes do not serve a recording's gameplay options** (found 2026-12-19, feature
+  flags Task 2, `plans/2026-12-19-feature-flags.md`). Since that task a demo serves its
+  recording's gameplay feature flags, but not its other recorded gameplay options: the scope
+  rebuilds its scene with the live run's options (`SceneManager._enter_playback` passes
+  `self.engine_options` to `rebuild_scene`), so a demo recorded with `--firefly-flight` plays in a
+  live run without it with still fireflies, and diverges. A `--replay-trace` replay applies them
+  (`apply_recorded_options`). To do: give the scope the recording's options (less
+  `REPLAY_LOCAL_OPTIONS`) for its scene, the way the flags are served, restored as it ends.
 - **The ten-tile set leaves one bundled demo out.** There are eleven bundled demos (Brave
   Adventurer has two, and Zombies Ain't My Neighbors' `neighborhood_four_kids` is one); the
   benchmark leaves out the text-input demo (its key repeat). Sub-plan 6 decides the real ten.
@@ -1319,6 +1916,18 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
 
 ## Performance and pacing
 
+- **The performance store's waiting items** (sub-plan 3's final review, 2026-12-13;
+  `plans/2026-12-12-performance-data-in-s3-3-store.md`):
+  - `measure-on-raspberry-pi` sends each Pi's `history-*` rows again on every run. The store
+    answers "already there", so the cost is bandwidth only; sending only the code tree's rows
+    would remove it.
+  - Check the account (`performance_store.check_account`) at the start of `measure-staged` and
+    `measure-on-raspberry-pi`, not only at upload, so a logged-out owner learns it before a long
+    measurement, not after it. The rows are safe either way (they wait in the outbox).
+  - The outbox is per checkout (`.cache/performance-outbox`), so `git worktree remove` deletes a
+    worktree's leftovers (docs/quality/performance.md says to upload first). Anchoring it at the
+    git common directory would share one outbox between worktrees.
+
 - **Sprites that still redraw every frame** (2026-11-21, after `fix/static-sprites-full-screen-update`
   stopped every scene marking every sprite dirty each frame; the rule is in
   docs/architecture/playback/how-a-frame-runs.md, "What is drawn again"). Dirty sprites at draw,
@@ -1344,7 +1953,8 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
   something"). By then `quality/replay-ledger/` held 7,368 row files (17.6 MB, about 2.4 KB each)
   and grew by about 19 per commit plus each Pi push's, so the `replay-metrics` pre-commit and
   `raspberry-pi-replay-metrics` pre-push hooks were removed; `nox -s measure-staged` and
-  `measure-on-raspberry-pi` still measure by hand and stage rows, which stay uncommitted.
+  `measure-on-raspberry-pi` still measure by hand and, since sub-plan 3, upload their rows to the
+  store (the Pis measure with `--no-upload`; the rows come back through this machine's outbox).
   - Design first (brainstorm): an S3 bucket beside the site's (infra/, CDK), uploaded by whom
     (a session by hand, the Pis, or a CircleCI job; CI never measures, its machines vary),
     keyed by code tree and machine as the row files are now; the docs build
@@ -1569,14 +2179,13 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
 
 ## Developer environment
 
-- **Measure `browser/` in the 100% coverage gate** (the owner, 2026-12-13; its own branch).
-  `pyproject.toml`'s pytest `addopts` `--cov` list has no `browser/` entry, so the bridge, boot and
-  page modules ran with no coverage requirement, and the JS-null bug
-  (bugs/2026-12-13-browser-page-lookup-misses-js-null.md) shipped through that gap. Needs:
-  tests for every uncovered line (the stand-in page, `tests/browser_page_stand_ins.py`, loads
-  `browser/<module>.py` on the desktop); `browser/boot.py` is PyScript's top-level await, which
-  cannot be parsed outside the page, so it will need an exclusion the owner approves; and the
-  coverage settings change itself is the owner's call.
+- ~~**Measure `browser/` in the 100% coverage gate**~~ **Done** (the owner, 2026-12-13; branch
+  `feature/browser-under-coverage`). `--cov=browser` is in pytest's `addopts` and `"browser"` in
+  `[tool.coverage.run] source`; every browser/ module is at 100% line and branch (the stand-in page,
+  `tests/browser_page_stand_ins.py`, loads `browser/<module>.py` on the desktop). The one omission,
+  approved by the owner, is `browser/boot.py` (PyScript's top-level await, which coverage cannot
+  parse), under `[tool.coverage.report] omit`: `coverage report` ignores a `[tool.coverage.run]`
+  omit for it.
 - **`on_message` in `browser/masterhub_bridge.py` has no origin check** (security, pre-existing;
   found in review 2026-12-13, the owner to decide). It accepts a message from any window whose data
   says `source: 'masterhub-hub'`, so any page that frames Bitmappy can turn the knobs and move the
@@ -1711,7 +2320,15 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
   so dev-only tools (yamllint, pyinstaller) need exceptions under a policy written for what
   ships. A runtime-only SBOM for the policy is the other option. (Its platform half is done:
   since the cleanup branch, 2026-10-28, syft scans `uv.lock`, so the SBOM is the same on every
-  platform; `scripts/generate_sbom.py`'s docstring.)
+  platform; `scripts/generate_sbom.py`'s docstring.) Done 2026-12-19: the license check covers
+  every lock file git tracks (`scripts/lock_files.py`; infra/, services/ai-service/ and
+  src/quicklook/'s locks were never checked before), and done 2026-12-21: grype scans every lock's
+  SBOM too, by the same `.grype.yaml` (the other locks' SBOMs are written in the session, not
+  committed). Left: lock files inside the git
+  submodule third_party/pygame-ce are not seen, since `git ls-files` does not descend into a
+  submodule and the submodule is its own project (not checked out in every checkout, so
+  `--recurse-submodules` would cover it only in some). Check its locks, if it has any, when the
+  submodule's own dependencies are bundled.
 - **Stamp each game's build with its own revision** (found 2026-10-26, Part 3 Stage D, Task D3
   review).
   - Since D3, every recorded run names its game's source revision
@@ -2000,22 +2617,22 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
   tests near line 58 on another branch; main's dt_demo tests hold none today. Owner call (it is
   type-checker configuration): turn it on for tests and delete the dead ignores it finds, or
   keep it off and say why in the config.
-- **Coverage's default core on Python 3.15 can record a branch that never ran, depending on test
-  order** (2026-12-11). With coverage 7.17.3's sys.monitoring core (the default on 3.15), three
-  tests run in one order, in one process, recorded
-  `src/apps/bitmappy/src/bitmappy/history/undo_redo.py`'s arc 503->507 (`_label_of`'s fallback)
-  without running it, and the impossible 504->506; the ctrace core (`COVERAGE_CORE=ctrace`)
-  recorded neither. So the 100% gate can pass on a branch no test takes.
-  - The reproducer (in `src/apps/bitmappy/tests/`, on the Bitmappy stack's branches, not on main
-    yet: `_label_of` and test C come with it): A
-    `test_bitmappy_undo_redo_expected_behavior.py::TestUndoAndRedoWalkBackAndForth::test_edits_across_frames`,
-    B `::test_edits_across_animations`, C
-    `test_bitmappy_undo_redo_manager.py::TestOneTimelineFailuresAndLimits::test_a_frame_not_followed_is_named_by_its_key`.
-    A, B, C records the phantom arc; C, A, B and any two of them do not; A alone records
-    504->506. Python 3.15.1 and 3.15.2 alike.
-  - Owner call: set `COVERAGE_CORE=ctrace` in the test sessions and CI (configuration), or report
-    it upstream with this reproducer and keep the default meanwhile. The upstream half could go
-    under "Upstream issues to file" below.
+- **Lift the cap on coverage when a release counts branches truly** (2026-12-16). Coverage is held at
+  7.17.0 (pyproject.toml's `[tool.uv]`): from 7.17.1 its default core on Python 3.14+ can count a
+  branch no test takes, depending on test order
+  (bugs/2026-12-16-coverage-counted-branches-that-never-ran.md). 7.18.0 still does. At a dependency
+  upgrade, raise the cap and run
+  `tests/test_workspace_config.py::test_coverage_never_counts_a_branch_no_call_took` with the
+  default core (no `COVERAGE_CORE` set): if it passes there, the cap can go. The owner, 2026-12-09: do not report it upstream.
+- **Close the drawing-test seed guard's blind spots** (2026-12-16,
+  bugs/2026-12-16-driver-comparison-compared-two-different-games.md). The guard that rejects a
+  drawing test drawing its own seed (`tests/test_unseeded_randomness_guard.py`) misses, none of
+  them in the tree today: a seed drawn in a support module a drawing test imports (it reads test
+  modules and conftests only); a seed from the clock (`time.time_ns()`) or from
+  `hash(object())`; an instance reseeded from the system (`random.Random(7).seed()`); a mark
+  spelled `getattr(pytest.mark, 'draws_frames')`; and Hypothesis in a drawing test (`nox -s
+  compare-drivers` pins `--hypothesis-seed=0`, the local comparison does not). Also left by
+  that fix: Bitmappy's walk seeds stay a JSON list, apart from `SeedFixtures`' map of vectors.
 
 ## Upstream issues to file
 
@@ -2673,8 +3290,9 @@ or beside it.
 From `bugs/2026-11-24-friction-ignores-dt.md`'s sweep and the deadzone check (the deadzone itself
 replays correctly: recordings save it and it is not replay-local; a test guards that):
 
-- **Transitions filter sticks with the default deadzone:** `scene.py:178` discards stick motion
-  during transitions using `DEFAULT_DEADZONE`, not `--axis-deadzone`.
+- ~~**Transitions filter sticks with the default deadzone**~~ Fixed 2026-12-15: transitions no
+  longer filter by value (see "A transition takes a joystick-layer trigger's half-way point for
+  rest" under Input).
 - **`gamepad_choice.py:50` builds a bare `ActionMap()`,** ignoring the options (the deadzone among
   them).
 - **Frame-counting gameplay:** PaddleSlap's `BALL_COLLISION_COOLDOWN_FRAMES` counts frames, so the
@@ -3125,7 +3743,9 @@ canvas renderer's `canvas_sprite` is typed `AnimatedCanvasSprite` (its pixel typ
 canvas's `parent_scene` is `EditorContext | None`, so the editor link is typed one way everywhere and
 the coordinator's suppression on that assignment is gone. What the canvas asks of its editor joins the
 protocol as `CanvasEditorServices` (part of `EditorContext`), and the private methods it called
-became public: `start_new_undo_history`, `convert_png_to_bitmappy`, `submit_pixel_changes_if_ready`,
+became public: `start_new_undo_history`, `convert_png_to_bitmappy` (the editor's is
+`converted_picture` since 2026-12-17: bugs/2026-12-17-opening-a-picture-overwrites-the-sprite-beside-it.md),
+`submit_pixel_changes_if_ready`,
 `update_ai_sprite_position` and the coordinator's `update_film_strips_for_pixel_update`. A drag
 past a smaller frame no longer erases it either (the same bug file). **Batch 3, mostly done**
 (2026-12-07): `frame_operations`, `history/commands`, `controllers/strategies`, `slider_manager`,
@@ -3643,3 +4263,11 @@ nothing in the suite triggers today:
   `sys.modules`; the put-back deletes `pkg.short` and later `from pkg import short` fails. Fix
   (the review's): delete only when `attribute == name.rpartition('.')[2]`; for an alias, rebind
   when `sys.modules` has the name, otherwise leave it and report.
+
+## A playback scene whose setup fails keeps the input focus (found 2026-12-15)
+
+- [ ] A scene whose `setup()` raises is never cleaned up. In a playback scope the live game goes on
+  with the key repeat and text input that scene took
+  (bugs/2026-12-15-a-playback-scene-whose-setup-fails-keeps-the-input-focus.md, with two fix
+  options; `TestAPlayedSceneWhoseSetupFails` in `tests/replay/test_playback_scope.py` is the strict
+  xfail to turn green).

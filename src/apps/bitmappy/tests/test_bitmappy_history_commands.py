@@ -100,6 +100,10 @@ class _FilmStripCoordinator:
         """Record a removal."""
         self.notifications.append(('removed', animation_name, frame_index))
 
+    def update_film_strips_for_pasted_frame(self):
+        """Record the refresh of every strip's pictures and preview durations."""
+        self.notifications.append(('pasted_frame_updated',))
+
     def on_sprite_loaded(self, animated_sprite):
         """Record a sprite reload."""
         self.notifications.append(('sprite_loaded', animated_sprite))
@@ -473,6 +477,26 @@ class TestFramePasteCommand:
         assert frame.get_pixel_data() == old_pixels
         assert frame.duration == pytest.approx(0.5)
         assert editor.canvas.pixels == old_pixels
+
+    def test_a_paste_its_undo_and_its_redo_each_update_the_film_strips(self, editor):
+        """The pictures and the previews' durations are told of every write to the frame."""
+        old_pixels = editor.canvas.animated_sprite.animation_data['idle'][0].get_pixel_data()
+        command = FramePasteCommand(
+            editor,
+            animation='idle',
+            frame=0,
+            old_pixels=old_pixels,
+            old_duration=0.5,
+            new_pixels=[BLUE] * (FRAME_WIDTH * FRAME_HEIGHT),
+            new_duration=2.0,
+        )
+
+        assert command.execute() is True
+        assert editor.film_strip_coordinator.notifications == [('pasted_frame_updated',)]
+        assert command.undo() is True
+        assert command.execute() is True
+
+        assert editor.film_strip_coordinator.notifications == [('pasted_frame_updated',)] * 3
 
     def test_undo_acts_on_the_pasted_frame_after_a_frame_goes_in_before_it(self, editor):
         """A frame inserted before the pasted one: undo restores the pasted frame, now at 2.

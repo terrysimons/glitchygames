@@ -11,7 +11,7 @@ import gc
 import logging
 import random
 import sys
-from typing import TYPE_CHECKING, Any, Protocol, Self, override
+from typing import TYPE_CHECKING, Any, ClassVar, Protocol, Self, override
 
 import numpy as np
 import pygame
@@ -22,8 +22,18 @@ from glitchygames.audio.instrument import Instrument
 from glitchygames.audio.live import take_unreleased_live_stream_reports
 from glitchygames.audio.synth import mixer_sample_rate
 from glitchygames.checks import required
-from glitchygames.events import FPSEVENT, GAMEEVENT
+from glitchygames.events import FPSEVENT, GAMEEVENT, SDL_ONLY_EVENT_TYPE_NAMES
 from glitchygames.exit_codes import BUG_REPORT_HINT
+from glitchygames.feature_flags import (
+    FlagAnswers,
+    FlagReason,
+    FlagState,
+    current_flag_answers,
+    flag_state,
+    option_name,
+    replace_flag_answers,
+)
+from glitchygames.input import ActionMap
 from glitchygames.input.devices import (
     JOYSTICK_COUNT_CALL,
     MIDI_INPUT_KIND,
@@ -33,20 +43,26 @@ from glitchygames.input.devices import (
 )
 from glitchygames.input.input_devices import InputMode
 from glitchygames.input.state import IDLE_INPUT, current_input
-from glitchygames.live_sources import LiveSources
 from glitchygames.logical_names import logical_name
 from glitchygames.randomness import random_stream
 from glitchygames.recording import (
     EVENT_BATCHES_FIELD,
     EVENT_ORIGIN_FIELD,
     EVENT_TYPE_FIELD,
+    EXTERNAL_ORIGIN,
     REDELIVERED_EVENTS_FIELD,
     SCENE_START_FIELD,
+    event_to_record,
     post_event,
     post_input_event,
 )
 from glitchygames.replay.driver import DEFAULT_REPLAY_OPTIONS, ReplaySources
 from glitchygames.replay.playback import (
+    DEMO_PLAYBACK,
+    INSTANT_PLAYBACK,
+    PLAYBACK_EXIT_EVENT_TYPES,
+    PLAYBACK_HELD_EVENT_TYPES,
+    PLAYBACK_LATEST_HELD_EVENT_TYPES,
     PlaybackOptions,
     PlaybackSources,
     find_scene_class,
@@ -69,6 +85,14 @@ from glitchygames.state import open_saves
 from glitchygames.supervision import PLAYBACK_KIND
 from glitchygames.tracing import read_trace_result
 from glitchygames.transitions import FadeTransition
+from glitchygames.ui.input_settings import (
+    gain_input_focus,
+    held_input_focus_names,
+    release_every_input_focus,
+    release_input_focus,
+)
+from tests.engine.test_game_engine import DELIBERATELY_IGNORED_EVENT_TYPES, DISPATCH_FIELDS
+from tests.input.stand_in_devices import STAND_IN_PAD, STAND_IN_STICK, install_stand_in_devices
 from tests.replay.playback_fixtures import (
     COUNTING_SAVE_NAMESPACE,
     COUNTING_SAVE_SLOT,
@@ -81,6 +105,7 @@ from tests.replay.playback_fixtures import (
     DemoLoopScene,
     InputReadingScene,
     KeyReleaseCountingScene,
+    PausingAsItLeavesCountingScene,
     PostingCountingScene,
     QuittingCountingScene,
     SavingCountingScene,
@@ -93,6 +118,7 @@ from tests.replay.playback_fixtures import (
     use_stand_in_midi_ports,
 )
 from tests.replay.replay_helpers import rewrite_recording
+from tests.test_feature_flags import catalog, gameplay
 from tests.world.test_frame_integration import (
     TEST_FADE_SECONDS,
     CameraFreeScene,
@@ -107,12 +133,21 @@ from tests.world.test_gameplay_replay import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator
+    from collections.abc import Callable, Generator, Sequence
     from pathlib import Path
 
     from pytest_mock import MockerFixture
 
-    from glitchygames.events.base import HashableEvent
+    from glitchygames.events.base import (
+        ControllerAxisEvent,
+        ControllerButtonEvent,
+        HashableEvent,
+        JoyAxisEvent,
+        JoyButtonEvent,
+        JoyHatEvent,
+        KeyEvent,
+    )
+    from glitchygames.replay.playback import PlaybackKind
 
 RECORDED_FRAMES = 10
 SHORT_RECORDED_FRAMES = 6
@@ -404,6 +439,75 @@ class TestPlaybackScope:
             assert outcome_reason(manager) == 'diverged'
 
 
+class FocusTakingCountingScene(CountingScene):
+    """A counting scene whose setup() takes the input focus and then raises, when asked to."""
+
+    FAILS_SETUP = False
+
+    @override
+    def setup(self: Self) -> None:
+        """Set up; when asked to, take the focus (as a dialog does), then fail.
+
+        Raises:
+            RuntimeError: While ``FAILS_SETUP`` is True.
+
+        """
+        super().setup()
+        if self.FAILS_SETUP:
+            gain_input_focus(holder=self, delay=200, text_input=True)
+            message = 'the played scene could not set up'
+            raise RuntimeError(message)
+
+    @override
+    def cleanup(self: Self) -> None:
+        """Let go of the focus, as a scene that takes it must."""
+        release_input_focus(holder=self)
+        super().cleanup()
+
+
+class TestAPlayedSceneWhoseSetupFails:
+    """It never became active, so nothing cleans it up: what it took must be given back."""
+
+    @pytest.mark.xfail(
+        strict=True,
+        raises=AssertionError,
+        reason='a scene whose setup() raises is never cleaned up (record: the docstring)',
+    )
+    @pytest.mark.expected_log(
+        'ERROR', 'game.scenes', 'The demo playback could not start; the live game goes on'
+    )
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.scenes',
+        'To report this, run the game again with --log-level info and include t',
+    )
+    @pytest.mark.draws_frames
+    def test_a_played_scene_whose_setup_fails_leaves_the_live_game_its_input_settings(
+        self, tmp_path, mocker: MockerFixture
+    ):
+        """The half-built scene took the focus: the live game gets its key repeat back.
+
+        Not fixed yet: bugs/2026-12-15-a-playback-scene-whose-setup-fails-keeps-the-input-focus.md.
+        """
+        recording_path = record_counting_scene(
+            tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES, scene_class=FocusTakingCountingScene
+        )
+        with running_scene(FocusTakingCountingScene) as manager:
+            live_scene = active_counting_scene(manager)
+            repeat_before = pygame.key.get_repeat()
+            start_playback_from_recording(manager=manager, path=recording_path, then=live_scene)
+            mocker.patch.object(FocusTakingCountingScene, 'FAILS_SETUP', new=True)
+            step(manager)
+            # Not an AssertionError, so the mark above excuses only what the record describes
+            if manager.playback_session is not None or manager.active_scene is not live_scene:
+                pytest.fail('the scope did not end into the live game')
+            held = held_input_focus_names()
+            repeat_after = pygame.key.get_repeat()
+            release_every_input_focus()
+            assert held == []
+            assert repeat_after == repeat_before
+
+
 class TestPlaybackErrors:
     """An error inside the scope ends it and restores the live game; bad requests start nothing."""
 
@@ -464,7 +568,8 @@ class TestPlaybackErrors:
             assert not has_scoped_sources()
             # The frame ran live, its tick drawing from the streams as they were saved
             assert live_scene.frames_ticked == 1
-            expected_stream = random.Random()
+            # Any seed: setstate replaces it (an unseeded Random would read the system's entropy)
+            expected_stream = random.Random(0)
             expected_stream.setstate(expected_state)
             assert live_scene.marker.rect.x == int(expected_stream.random() * MARKER_TRAVEL)
             assert 'no setup' in caplog.text
@@ -732,6 +837,49 @@ class TestPlaybackErrors:
         assert old_start.scene is None
 
 
+class TestThePressesDroppedBeforeAScene:
+    """A scene's start holds the keys still down whose press a ride dropped, if there are any."""
+
+    @pytest.mark.draws_frames
+    def test_a_start_with_no_dropped_press_does_not_write_the_field(self, tmp_path):
+        """An engine from before the field refuses a start that has it, so it is seldom written.
+
+        A recording made before the field is the same, and reads as one with no press dropped.
+        """
+        recording_path = record_counting_scene(tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES)
+        _header, frames = recorded_trace(path=recording_path)
+        start_record = frames[0][SCENE_START_FIELD]
+        assert 'presses_dropped_before' not in start_record['first_logic_frame']
+        start = SceneStart.from_json(start_record)
+        assert start.first_logic_frame is not None
+        assert start.first_logic_frame.presses_dropped_before == ()
+
+    @pytest.mark.draws_frames
+    def test_a_start_with_a_dropped_press_round_trips_through_the_file(self, tmp_path):
+        recording_path = tmp_path / 'key-pressed-in-the-ride.jsonl.gz'
+        with running_scene(CameraFreeScene) as manager:
+            engine = manager.game_engine
+            assert engine is not None
+            engine.start_trace_recording(path=recording_path)
+            manager.switch_to_scene(TransitioningCountingScene(options=engine.OPTIONS))
+            step(manager, frames=SWITCHING_TICK)
+            step(manager, press(pygame.K_RIGHT))
+            step(manager, frames=round(TEST_FADE_SECONDS / FRAME_SECONDS) + 1)
+            live_start = manager.active_scene_start
+            engine.stop_trace_recording()
+        _header, frames = recorded_trace(path=recording_path)
+        start_record = [frame[SCENE_START_FIELD] for frame in frames if SCENE_START_FIELD in frame][
+            -1
+        ]
+        assert start_record['first_logic_frame']['presses_dropped_before'] == [
+            ['key', None, pygame.K_RIGHT]
+        ]
+        start = SceneStart.from_json(start_record)
+        assert start.first_logic_frame is not None
+        assert start.first_logic_frame.presses_dropped_before == (('key', None, pygame.K_RIGHT),)
+        assert start == live_start
+
+
 class TestPlaybackSourcesDefersToTheInstalledDoors:
     """The scope's doors leave holds, stops, the overlay and the frame's end to the base."""
 
@@ -889,9 +1037,7 @@ class TestRecordingDuringAPlayback:
             assert replay_sources.result.frames_replayed == len(session_frames)
 
     @pytest.mark.draws_frames
-    def test_a_session_whose_scope_began_after_a_long_frame_replays_exactly(
-        self, tmp_path, mocker: MockerFixture
-    ):
+    def test_a_session_whose_scope_began_after_a_long_frame_replays_exactly(self, tmp_path):
         """The scope's first frame records the live frame time, which ended the frame before.
 
         The live frame that asks for the playback ends on the live doors: its frame time
@@ -903,18 +1049,11 @@ class TestRecordingDuringAPlayback:
         """
         recording_path = record_counting_scene(tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES)
         session_path = tmp_path / 'session.jsonl.gz'
-        live_frame_seconds = mocker.patch.object(
-            LiveSources, 'frame_seconds', return_value=FRAME_SECONDS
-        )
         with running_scene(CountingScene) as manager:
             engine = manager.game_engine
             assert engine is not None
             engine.start_trace_recording(path=session_path)
-            self._play_after_a_long_frame(
-                manager=manager,
-                recording_path=recording_path,
-                live_frame_seconds=live_frame_seconds,
-            )
+            self._play_after_a_long_frame(manager=manager, recording_path=recording_path)
             engine.stop_trace_recording()
         _header, session_frames = recorded_trace(path=session_path)
         scope_start_frame = LIVE_FRAMES_BEFORE
@@ -935,35 +1074,27 @@ class TestRecordingDuringAPlayback:
             assert engine is not None
             replay_sources = engine.replay_sources
             assert replay_sources is not None
-            self._play_after_a_long_frame(
-                manager=manager,
-                recording_path=recording_path,
-                live_frame_seconds=live_frame_seconds,
-            )
+            self._play_after_a_long_frame(manager=manager, recording_path=recording_path)
             replay_sources.finish_run()
             assert replay_sources.result.divergence is None
             assert replay_sources.result.frames_replayed == len(session_frames)
 
     @staticmethod
-    def _play_after_a_long_frame(
-        *, manager: Any, recording_path: Path, live_frame_seconds: Any
-    ) -> None:
+    def _play_after_a_long_frame(*, manager: Any, recording_path: Path) -> None:
         """Run live frames, the last of them long, then a playback and live frames after it.
 
         Frames run as start() runs them (``step_finishing``), so the frame clock advances and
         FPS events are posted from each frame's time. The long frame's time is read as it ends
         (the start of the scope's first frame), so the scope begins right after it. The live
-        doors answer with the measurement they are given, which entering the scope gives them
-        again, so the long time stays the answer until the scope's first frame has ended.
+        door is pinned to the long time for that frame and for the scope's first frame, which
+        asks it again on entering.
         """
         step_finishing(manager, frames=LIVE_FRAMES_BEFORE - 1)
-        live_frame_seconds.return_value = LONG_LIVE_FRAME_SECONDS
-        step_finishing(manager)
+        step_finishing(manager, live_frame_seconds=LONG_LIVE_FRAME_SECONDS)
         start_playback_from_recording(
             manager=manager, path=recording_path, then=active_counting_scene(manager)
         )
-        step_finishing(manager)
-        live_frame_seconds.return_value = FRAME_SECONDS
+        step_finishing(manager, live_frame_seconds=LONG_LIVE_FRAME_SECONDS)
         step_finishing(manager, frames=SHORT_RECORDED_FRAMES - 1 + LIVE_FRAMES_AFTER)
         assert manager.playback_session is None
         result = manager.last_playback_result
@@ -987,8 +1118,236 @@ class TestRecordingDuringAPlayback:
         assert result.divergence is None
 
 
+class StoppingSupervisor:
+    """Ends the run on its first call while a playback plays."""
+
+    def on_frame(self: Self, *, frame_number: int, scene: Scene | None) -> None:
+        """Stop (implements glitchygames.supervision.Supervisor)."""
+        del frame_number, scene
+        if SceneManager().in_playback_scope:
+            SceneManager().stop()
+
+
+class StoppingCountingScene(PostingCountingScene):
+    """Ends its run in each of ``stops_in`` by ``stop``; records as a CountingScene does."""
+
+    stops_in: ClassVar[frozenset[str]] = frozenset()
+    stop: ClassVar[Callable[[], None]] = lambda: None
+
+    def stop_in(self: Self, place: str) -> None:
+        """Stop, when this is a place to, and only in the played scene (never the live one)."""
+        if place in self.stops_in and SceneManager().in_playback_scope:
+            type(self).stop()
+
+    @override
+    def setup(self: Self) -> None:
+        """Stop as the playback enters, or have a supervisor do it."""
+        super().setup()
+        self.stop_in('setup')
+        if 'own supervisor' in self.stops_in and SceneManager().in_playback_scope:
+            SceneManager().add_supervisor(supervisor=StoppingSupervisor())
+
+    @override
+    def cleanup(self: Self) -> None:
+        """Stop as the playback ends."""
+        super().cleanup()
+        self.stop_in('cleanup')
+
+    @override
+    def dt_tick(self: Self, dt: float) -> None:
+        """Stop in the frame's logic."""
+        super().dt_tick(dt)
+        self.stop_in('dt_tick')
+
+    @override
+    def on_user_event(self: Self, event: HashableEvent) -> None:
+        """Stop in an event handler: the event its own tick posted."""
+        super().on_user_event(event)
+        self.stop_in('event handler')
+
+    @override
+    def update(self: Self) -> None:
+        """Stop in the frame's drawing."""
+        super().update()
+        self.stop_in('update')
+
+
+# A control event kind only ControlEventRaisingScene raises
+RAISED_CONTROL_EVENT_KIND = 'test.raised_by_a_played_scene'
+
+
+class ControlEventRaisingScene(PostingCountingScene):
+    """Raises a control event as it handles its own posted event, only while it is played."""
+
+    @override
+    def on_user_event(self: Self, event: HashableEvent) -> None:
+        """Raise it."""
+        super().on_user_event(event)
+        if SceneManager().in_playback_scope:
+            SceneManager().record_control_event(kind=RAISED_CONTROL_EVENT_KIND, data={})
+
+
+def play_stopping_scene(
+    *, manager: Any, tmp_path: Path, kind: PlaybackKind = DEMO_PLAYBACK
+) -> None:
+    """Record a StoppingCountingScene with nothing to stop it, then ask to play it.
+
+    Args:
+        manager: The running scene manager.
+        tmp_path: Where the recording is (``record_counting_scene`` made it before the run).
+        kind: The kind of playback to start.
+
+    """
+    header, frames = recorded_trace(path=tmp_path / f'{StoppingCountingScene.__name__}.jsonl.gz')
+    assert start_playback(
+        manager=manager,
+        header=header,
+        frames=frames,
+        then=active_counting_scene(manager),
+        options=PlaybackOptions(kind=kind),
+    )
+
+
 class TestQuitDuringAPlayback:
     """Only the player's real QUIT quits the game; the recording's ends the scope."""
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('kind', [DEMO_PLAYBACK, INSTANT_PLAYBACK])
+    @pytest.mark.parametrize('way', ['stop', 'switch to None'])
+    @pytest.mark.parametrize(
+        'stops_in',
+        [
+            ('setup',),
+            ('event handler',),
+            ('dt_tick',),
+            ('update',),
+            ('own supervisor',),
+            ('dt_tick', 'update'),
+            ('event handler', 'update'),
+        ],
+        ids=' and '.join,
+    )
+    def test_the_playback_scenes_own_stop_ends_the_scope_not_the_game(
+        self, tmp_path, mocker: MockerFixture, kind, way, stops_in
+    ):
+        """As its quit does: the live game goes on, untouched, and nothing is torn down twice."""
+        record_counting_scene(
+            tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES, scene_class=StoppingCountingScene
+        )
+        with running_scene(CountingScene) as manager:
+            live_scene = active_counting_scene(manager)
+            live_cleanup = mocker.spy(live_scene, 'cleanup')
+            release_live_voices = mocker.spy(manager, 'release_live_voices')
+            mocker.patch.multiple(
+                StoppingCountingScene,
+                stops_in=frozenset(stops_in),
+                stop=staticmethod(
+                    manager.stop if way == 'stop' else lambda: manager.switch_to_scene(None)
+                ),
+            )
+            played_cleanup = mocker.spy(StoppingCountingScene, 'cleanup')
+            play_stopping_scene(manager=manager, tmp_path=tmp_path, kind=kind)
+            step(manager)
+
+            assert outcome_reason(manager) == 'recording_quit'
+            assert manager.playback_session is None
+            assert manager.active_scene is live_scene
+            assert manager.should_run_frames() is True
+            played_cleanup.assert_called_once()
+            live_cleanup.assert_not_called()
+            release_live_voices.assert_not_called()
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('way', ['stop', 'switch to None'])
+    def test_a_stop_in_the_playback_scenes_cleanup_changes_nothing(
+        self, tmp_path, mocker: MockerFixture, way
+    ):
+        """The scope is ending already: its scene is cleaned up once, the live game goes on."""
+        record_counting_scene(
+            tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES, scene_class=StoppingCountingScene
+        )
+        with running_scene(CountingScene) as manager:
+            live_scene = active_counting_scene(manager)
+            release_live_voices = mocker.spy(manager, 'release_live_voices')
+            mocker.patch.multiple(
+                StoppingCountingScene,
+                stops_in=frozenset({'cleanup'}),
+                stop=staticmethod(
+                    manager.stop if way == 'stop' else lambda: manager.switch_to_scene(None)
+                ),
+            )
+            played_cleanup = mocker.spy(StoppingCountingScene, 'cleanup')
+            play_stopping_scene(manager=manager, tmp_path=tmp_path)
+            step(manager, frames=SHORT_RECORDED_FRAMES + LIVE_FRAMES_AFTER)
+
+            assert outcome_reason(manager) == 'end_of_recording'
+            assert manager.active_scene is live_scene
+            assert manager.should_run_frames() is True
+            played_cleanup.assert_called_once()
+            release_live_voices.assert_not_called()
+
+    @pytest.mark.draws_frames
+    def test_a_stop_after_the_players_exit_press_keeps_exit_input(
+        self, tmp_path, mocker: MockerFixture
+    ):
+        """The first reason found wins, as everywhere a scope ends."""
+        recording_path = record_counting_scene(
+            tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES, scene_class=StoppingCountingScene
+        )
+        with running_scene(CountingScene) as manager:
+            mocker.patch.multiple(
+                StoppingCountingScene, stop=staticmethod(manager.stop), stops_in=frozenset()
+            )
+            manager.play_recording(path=recording_path, then=active_counting_scene(manager))
+            step(manager)
+            mocker.patch.object(StoppingCountingScene, 'stops_in', frozenset({'update'}))
+            step(manager, press(pygame.K_SPACE))
+
+            assert outcome_reason(manager) == 'exit_input'
+
+    # Raised only while played, so the recording holds none
+    @pytest.mark.expected_log(
+        'WARNING', 'game.scenes', 'demo diverged: frame 0: event test.raised_by_a_played_scene'
+    )
+    @pytest.mark.draws_frames
+    def test_a_stop_by_the_live_games_handler_ends_the_run_from_a_played_event(self, tmp_path):
+        """A control event a played scene raises as it handles an event: the handler is live."""
+        recording_path = record_counting_scene(
+            tmp_path=tmp_path,
+            frames=SHORT_RECORDED_FRAMES,
+            scene_class=ControlEventRaisingScene,
+        )
+        with running_scene(CountingScene) as manager:
+            live_scene = active_counting_scene(manager)
+            # Added before the playback: the live game's, not the scope's (rule 4)
+            manager.add_control_event_handler(
+                kind=RAISED_CONTROL_EVENT_KIND, handler=lambda control_event: manager.stop()
+            )
+            start_playback_from_recording(manager=manager, path=recording_path, then=live_scene)
+            step(manager, frames=SHORT_RECORDED_FRAMES)
+
+            assert manager.should_run_frames() is False
+
+    @pytest.mark.draws_frames
+    def test_a_stop_by_the_live_games_supervisor_ends_the_run(
+        self, tmp_path, mocker: MockerFixture
+    ):
+        """It is the live game's code, whatever plays: the run ends after the frame."""
+        recording_path = record_counting_scene(tmp_path=tmp_path, frames=RECORDED_FRAMES)
+        with running_scene(CountingScene) as manager:
+            live_scene = active_counting_scene(manager)
+            live_cleanup = mocker.spy(live_scene, 'cleanup')
+            # Added before the playback: the live game's, not the scope's (rule 4)
+            manager.add_supervisor(supervisor=StoppingSupervisor())
+            step(manager)
+            start_playback_from_recording(manager=manager, path=recording_path, then=live_scene)
+            step(manager)
+
+            assert manager.should_run_frames() is False
+            manager.end_frames()
+            assert outcome_reason(manager) == 'quit'
+            assert manager.active_scene is None
+            live_cleanup.assert_called_once()
 
     @pytest.mark.draws_frames
     def test_the_playback_scenes_own_quit_ends_the_scope_not_the_game(self, tmp_path):
@@ -1391,6 +1750,7 @@ class TestMidiPortsOfAPlayedFile:
         self, tmp_path, mocker: MockerFixture, caplog, recorded_name: str | None
     ):
         """Pads recorded, Keys live; or none recorded: then its door is asked nothing of MIDI."""
+        caplog.set_level('WARNING')
         use_stand_in_midi_ports(mocker=mocker, midi_ports=self.PORTS)
         recording_path = record_counting_scene(
             tmp_path=tmp_path,
@@ -1560,6 +1920,951 @@ class TestLiveEventsKeptThroughAPlayback:
             assert [(event.type, event.dict) for event in pump.spy_return] == [
                 (pygame.USEREVENT, {'live': True})
             ]
+
+
+# The actions HeldInputScene binds, one per input path a release can take
+STICK_ACTION = 'move_right'
+# Two players' joysticks of the same type, each its own action on the same axis
+PLAYER_ONE_ACTION = 'player_one_right'
+PLAYER_TWO_ACTION = 'player_two_right'
+TRIGGER_ACTION = 'accelerate'
+KEY_ACTION = 'jump'
+JOYSTICK_BUTTON_ACTION = 'fire'
+CONTROLLER_BUTTON_ACTION = 'block'
+STICK_ACTION_THRESHOLD = 0.3
+TRIGGER_ACTION_THRESHOLD = 0.5
+STAND_IN_JOYSTICK_BUTTON = 1
+STICK_FULL_RIGHT = 1.0
+STICK_AT_REST = 0.05  # Inside DEFAULT_DEADZONE (0.15): a joystick-layer stick at rest
+# Past the deadzone and short of STICK_ACTION_THRESHOLD: a drifting stick let go
+STICK_SETTLED_SHORT_OF_THE_THRESHOLD = 0.2
+STICK_PART_DOWN = 0.8
+CONTROLLER_STICK_FULL_RIGHT = 32767  # A raw SDL controller axis value
+CONTROLLER_STICK_AT_REST = 0
+# On the joystick layer a trigger rests at -1.0 and is fully pressed at 1.0 (0.0 is half way)
+JOYSTICK_TRIGGER_AT_REST = -1.0
+JOYSTICK_TRIGGER_FULLY_PRESSED = 1.0
+HAT_PUSHED_RIGHT = (1, 0)
+HAT_PUSHED_UP = (0, 1)
+HAT_CENTERED = (0, 0)
+# A second stand-in joystick of STAND_IN_STICK's make: device index 2, instance id 6
+SECOND_STAND_IN_STICK = dataclasses.replace(STAND_IN_STICK, device_index=2, instance_id=6)
+JITTER_SAMPLES = 500
+JITTER_AMPLITUDE = 0.02  # A stick at rest wavering, well inside the deadzone
+
+
+def held_input_actions() -> ActionMap:
+    """Build an ActionMap with one action on each input path: stick, trigger, key and buttons.
+
+    Returns:
+        The ActionMap ('auto': both the joystick and controller families).
+
+    """
+    actions = ActionMap(input_mode='auto')
+    actions.bind(
+        STICK_ACTION, controller_axis=(pygame.CONTROLLER_AXIS_LEFTX, STICK_ACTION_THRESHOLD)
+    )
+    actions.bind(
+        TRIGGER_ACTION,
+        controller_axis=(pygame.CONTROLLER_AXIS_TRIGGERRIGHT, TRIGGER_ACTION_THRESHOLD),
+        trigger=True,
+    )
+    actions.bind(KEY_ACTION, keyboard=pygame.K_SPACE)
+    for action, device in (
+        (PLAYER_ONE_ACTION, STAND_IN_STICK),
+        (PLAYER_TWO_ACTION, SECOND_STAND_IN_STICK),
+    ):
+        actions.bind(
+            action,
+            controller_axis=(pygame.CONTROLLER_AXIS_LEFTX, STICK_ACTION_THRESHOLD),
+            instance_id=device.instance_id,
+        )
+    actions.bind(JOYSTICK_BUTTON_ACTION, joystick_button=STAND_IN_JOYSTICK_BUTTON)
+    actions.bind(CONTROLLER_BUTTON_ACTION, controller_layer_button=pygame.CONTROLLER_BUTTON_B)
+    return actions
+
+
+class HeldInputScene(CountingScene):
+    """A live game that keeps held input as a game does: an ActionMap fed from its events.
+
+    It also keeps each hat's position from its events, as a game that reads no ActionMap for
+    the hat does (ActionMap binds no hat), and every stick and hat motion it receives
+    (``motions``: its type, device, axis or hat, and value).
+    """
+
+    def __init__(
+        self: Self,
+        options: dict[str, Any] | None = None,
+        groups: pygame.sprite.LayeredDirty[Any] | None = None,
+    ) -> None:
+        """Start with nothing held."""
+        super().__init__(options=options, groups=groups)
+        self.actions = held_input_actions()
+        self.hat_positions: dict[int, tuple[int, int]] = {}
+        self.motions: list[tuple[int, int, int, Any]] = []
+
+    @override
+    def on_key_down_event(self: Self, event: KeyEvent) -> None:
+        """Feed the press to the ActionMap, then to the base Scene."""
+        self.actions.handle_event(event)
+        super().on_key_down_event(event)
+
+    @override
+    def on_key_up_event(self: Self, event: KeyEvent) -> None:
+        """Feed the release to the ActionMap, then to the base Scene."""
+        self.actions.handle_event(event)
+        super().on_key_up_event(event)
+
+    @override
+    def on_joy_button_down_event(self: Self, event: JoyButtonEvent) -> None:
+        """Feed the press to the ActionMap."""
+        self.actions.handle_event(event)
+
+    @override
+    def on_joy_button_up_event(self: Self, event: JoyButtonEvent) -> None:
+        """Feed the release to the ActionMap."""
+        self.actions.handle_event(event)
+
+    @override
+    def on_controller_button_down_event(self: Self, event: ControllerButtonEvent) -> None:
+        """Feed the press to the ActionMap."""
+        self.actions.handle_event(event)
+
+    @override
+    def on_controller_button_up_event(self: Self, event: ControllerButtonEvent) -> None:
+        """Feed the release to the ActionMap."""
+        self.actions.handle_event(event)
+
+    def on_joy_axis_motion_event(self: Self, event: JoyAxisEvent) -> None:
+        """Feed the stick's motion to the ActionMap."""
+        self.motions.append((event.type, event.instance_id, event.axis, event.value))
+        self.actions.handle_event(event)
+
+    def on_controller_axis_motion_event(self: Self, event: ControllerAxisEvent) -> None:
+        """Feed the stick's motion to the ActionMap."""
+        self.motions.append((event.type, event.instance_id, event.axis, event.value))
+        self.actions.handle_event(event)
+
+    def on_joy_hat_motion_event(self: Self, event: JoyHatEvent) -> None:
+        """Keep the hat's position."""
+        self.motions.append((event.type, event.instance_id, event.hat, tuple(event.value)))
+        self.hat_positions[event.hat] = tuple(event.value)
+
+
+def run_a_scope_between(
+    *,
+    tmp_path: Path,
+    before: pygame.event.Event | None,
+    during: Sequence[pygame.event.Event],
+    is_pushed: Callable[[HeldInputScene], bool],
+) -> HeldInputScene:
+    """Run a live HeldInputScene: ``before`` live, then a real scope with ``during`` in it.
+
+    The scope plays a recording, as a demo or instant replay does; ``during`` arrives live in its
+    second frame, in order. One live frame runs after the scope, so anything held for the live
+    game has been delivered; the scene's ``motions`` are then only those delivered in it.
+
+    Args:
+        tmp_path: Where the recording goes.
+        before: The live event before the scope (a press, a pushed stick or hat), or None for
+            nothing.
+        during: The live events during the scope (a release, a press, motion).
+        is_pushed: Whether the live scene holds the input; checked after ``before`` (True after
+            an event, False after None), so a press that never reached the live game cannot
+            pass for a release that did.
+
+    Returns:
+        The live scene, after the scope.
+
+    """
+    recording_path = record_counting_scene(tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES)
+    with running_scene(HeldInputScene) as manager:
+        # Plugged in once the game runs: SDL announces each, as it does a hot plug
+        install_stand_in_devices(descriptors=[STAND_IN_STICK, STAND_IN_PAD, SECOND_STAND_IN_STICK])
+        step(
+            manager,
+            *(
+                pygame.event.Event(
+                    pygame.JOYDEVICEADDED, device_index=device.device_index, guid=device.guid
+                )
+                for device in (STAND_IN_STICK, SECOND_STAND_IN_STICK)
+            ),
+            pygame.event.Event(
+                pygame.CONTROLLERDEVICEADDED,
+                device_index=STAND_IN_PAD.device_index,
+                guid=STAND_IN_PAD.guid,
+            ),
+        )
+        live_scene = manager.active_scene
+        assert isinstance(live_scene, HeldInputScene)
+        step(manager, *([] if before is None else [before]))
+        # pytest.fail, not assert: a broken set-up is told apart from the result asserted
+        if is_pushed(live_scene) is (before is None):
+            pytest.fail(f'After {before} the live game holds the wrong input')
+        if not start_playback_from_recording(manager=manager, path=recording_path, then=live_scene):
+            pytest.fail('The scope never started')
+        step(manager)
+        step(manager, *during)
+        step(manager, frames=SHORT_RECORDED_FRAMES - 2)
+        if manager.playback_session is not None or manager.active_scene is not live_scene:
+            pytest.fail('The scope never ended back in the live scene')
+        live_scene.motions.clear()
+        step(manager)
+    return live_scene
+
+
+def stand_in_stick_x(value: float) -> pygame.event.Event:
+    """Build the stand-in joystick's left-stick x motion.
+
+    Args:
+        value: The normalized stick position.
+
+    Returns:
+        The JOYAXISMOTION event.
+
+    """
+    return stand_in_joystick_axis(axis=pygame.CONTROLLER_AXIS_LEFTX, value=value)
+
+
+def stand_in_joystick_axis(*, axis: int, value: float) -> pygame.event.Event:
+    """Build a motion of one of the stand-in joystick's axes (the joystick layer).
+
+    Args:
+        axis: The axis number (a trigger's too: the joystick layer numbers them alike).
+        value: The normalized position, -1.0 to 1.0.
+
+    Returns:
+        The JOYAXISMOTION event.
+
+    """
+    return pygame.event.Event(
+        pygame.JOYAXISMOTION, instance_id=STAND_IN_STICK.instance_id, axis=axis, value=value
+    )
+
+
+def stand_in_hat(position: tuple[int, int]) -> pygame.event.Event:
+    """Build a motion of the stand-in joystick's hat 0.
+
+    Returns:
+        The JOYHATMOTION event.
+
+    """
+    return pygame.event.Event(
+        pygame.JOYHATMOTION, instance_id=STAND_IN_STICK.instance_id, hat=0, value=position
+    )
+
+
+def jittering_at_rest() -> list[pygame.event.Event]:
+    """Build JITTER_SAMPLES left-stick x motions of the stand-in joystick wavering at rest.
+
+    Returns:
+        The events, the last at +JITTER_AMPLITUDE.
+
+    """
+    return [
+        stand_in_stick_x(JITTER_AMPLITUDE if sample % 2 else -JITTER_AMPLITUDE)
+        for sample in range(JITTER_SAMPLES)
+    ]
+
+
+def key_event(event_type: int) -> pygame.event.Event:
+    """Build a space key press or release, with the fields SDL gives it.
+
+    Returns:
+        The event.
+
+    """
+    return pygame.event.Event(event_type, key=pygame.K_SPACE, mod=0, unicode='', scancode=0)
+
+
+class TestHeldInputLetGoDuringAScope:
+    """After a demo or instant replay the live game's held input is the devices' real state.
+
+    Releases (key up, button up) are held through the scope for the live game; presses are
+    dropped. Each stick axis and hat is held as its latest value during the scope
+    (``PLAYBACK_LATEST_HELD_EVENT_TYPES``), at rest or not, and delivered once after it. Before,
+    all motion was dropped and an ActionMap stick action stayed held after a demo; then only
+    motion back to rest was held, which missed triggers, re-pushes and drifting sticks
+    (bugs/2026-12-13-a-stick-let-go-during-a-playback-scope-stays-held.md).
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('action', 'pressed', 'released'),
+        [
+            pytest.param(KEY_ACTION, key_event(pygame.KEYDOWN), key_event(pygame.KEYUP), id='key'),
+            pytest.param(
+                JOYSTICK_BUTTON_ACTION,
+                pygame.event.Event(
+                    pygame.JOYBUTTONDOWN,
+                    instance_id=STAND_IN_STICK.instance_id,
+                    button=STAND_IN_JOYSTICK_BUTTON,
+                ),
+                pygame.event.Event(
+                    pygame.JOYBUTTONUP,
+                    instance_id=STAND_IN_STICK.instance_id,
+                    button=STAND_IN_JOYSTICK_BUTTON,
+                ),
+                id='joystick-button',
+            ),
+            pytest.param(
+                CONTROLLER_BUTTON_ACTION,
+                pygame.event.Event(
+                    pygame.CONTROLLERBUTTONDOWN,
+                    instance_id=STAND_IN_PAD.instance_id,
+                    button=pygame.CONTROLLER_BUTTON_B,
+                ),
+                pygame.event.Event(
+                    pygame.CONTROLLERBUTTONUP,
+                    instance_id=STAND_IN_PAD.instance_id,
+                    button=pygame.CONTROLLER_BUTTON_B,
+                ),
+                id='controller-button',
+            ),
+            pytest.param(
+                STICK_ACTION,
+                pygame.event.Event(
+                    pygame.JOYAXISMOTION,
+                    instance_id=STAND_IN_STICK.instance_id,
+                    axis=pygame.CONTROLLER_AXIS_LEFTX,
+                    value=STICK_FULL_RIGHT,
+                ),
+                pygame.event.Event(
+                    pygame.JOYAXISMOTION,
+                    instance_id=STAND_IN_STICK.instance_id,
+                    axis=pygame.CONTROLLER_AXIS_LEFTX,
+                    value=STICK_AT_REST,
+                ),
+                id='joystick-stick',
+            ),
+            pytest.param(
+                STICK_ACTION,
+                pygame.event.Event(
+                    pygame.CONTROLLERAXISMOTION,
+                    instance_id=STAND_IN_PAD.instance_id,
+                    axis=pygame.CONTROLLER_AXIS_LEFTX,
+                    value=CONTROLLER_STICK_FULL_RIGHT,
+                ),
+                pygame.event.Event(
+                    pygame.CONTROLLERAXISMOTION,
+                    instance_id=STAND_IN_PAD.instance_id,
+                    axis=pygame.CONTROLLER_AXIS_LEFTX,
+                    value=CONTROLLER_STICK_AT_REST,
+                ),
+                id='controller-stick',
+            ),
+        ],
+    )
+    def test_an_action_held_before_and_let_go_during_is_not_held_after(
+        self, tmp_path, action, pressed, released
+    ):
+        live_scene = run_a_scope_between(
+            tmp_path=tmp_path,
+            before=pressed,
+            during=[released],
+            is_pushed=lambda scene: scene.actions.is_held(action),
+        )
+
+        assert not live_scene.actions.is_held(action)
+
+    @pytest.mark.draws_frames
+    def test_a_hat_pushed_before_and_centered_during_is_centered_after(self, tmp_path):
+        live_scene = run_a_scope_between(
+            tmp_path=tmp_path,
+            before=stand_in_hat(HAT_PUSHED_RIGHT),
+            during=[stand_in_hat(HAT_CENTERED)],
+            is_pushed=lambda scene: scene.hat_positions == {0: HAT_PUSHED_RIGHT},
+        )
+
+        assert live_scene.hat_positions == {0: HAT_CENTERED}
+
+    @pytest.mark.draws_frames
+    def test_a_hat_moved_through_center_ends_where_it_was_left(self, tmp_path):
+        live_scene = run_a_scope_between(
+            tmp_path=tmp_path,
+            before=stand_in_hat(HAT_PUSHED_RIGHT),
+            during=[stand_in_hat(HAT_CENTERED), stand_in_hat(HAT_PUSHED_UP)],
+            is_pushed=lambda scene: scene.hat_positions == {0: HAT_PUSHED_RIGHT},
+        )
+
+        assert live_scene.hat_positions == {0: HAT_PUSHED_UP}
+        assert live_scene.motions == [
+            (pygame.JOYHATMOTION, STAND_IN_STICK.instance_id, 0, HAT_PUSHED_UP)
+        ]
+
+    @pytest.mark.draws_frames
+    def test_a_stick_let_go_and_pushed_again_ends_pushed(self, tmp_path):
+        live_scene = run_a_scope_between(
+            tmp_path=tmp_path,
+            before=stand_in_stick_x(STICK_FULL_RIGHT),
+            during=[stand_in_stick_x(STICK_AT_REST), stand_in_stick_x(STICK_FULL_RIGHT)],
+            is_pushed=lambda scene: scene.actions.is_held(STICK_ACTION),
+        )
+
+        assert live_scene.actions.is_held(STICK_ACTION)
+
+    @pytest.mark.draws_frames
+    def test_a_stick_settling_short_of_the_threshold_ends_where_the_action_map_puts_it(
+        self, tmp_path
+    ):
+        """A drifting stick left past the deadzone but short of the binding's threshold.
+
+        The game's own ActionMap decides (released below its threshold): the scope delivers the
+        value the stick was left at, not a judgment of its own on where rest is.
+        """
+        live_scene = run_a_scope_between(
+            tmp_path=tmp_path,
+            before=stand_in_stick_x(STICK_FULL_RIGHT),
+            during=[stand_in_stick_x(0.6), stand_in_stick_x(STICK_SETTLED_SHORT_OF_THE_THRESHOLD)],
+            is_pushed=lambda scene: scene.actions.is_held(STICK_ACTION),
+        )
+
+        assert not live_scene.actions.is_held(STICK_ACTION)
+        assert live_scene.actions.axis_value(STICK_ACTION) == pytest.approx(
+            STICK_SETTLED_SHORT_OF_THE_THRESHOLD
+        )
+
+    @pytest.mark.draws_frames
+    def test_a_joystick_layer_trigger_let_go_during_a_scope_ends_released(self, tmp_path):
+        """A trigger rests at -1.0 on the joystick layer: its half-way 0.1 is not a release."""
+        live_scene = run_a_scope_between(
+            tmp_path=tmp_path,
+            before=stand_in_joystick_axis(
+                axis=pygame.CONTROLLER_AXIS_TRIGGERRIGHT, value=JOYSTICK_TRIGGER_FULLY_PRESSED
+            ),
+            during=[
+                stand_in_joystick_axis(axis=pygame.CONTROLLER_AXIS_TRIGGERRIGHT, value=value)
+                for value in (0.6, 0.1, -0.5, JOYSTICK_TRIGGER_AT_REST)
+            ],
+            is_pushed=lambda scene: scene.actions.is_held(TRIGGER_ACTION),
+        )
+
+        assert not live_scene.actions.is_held(TRIGGER_ACTION)
+        assert live_scene.actions.axis_value(TRIGGER_ACTION) == 0.0
+
+    @pytest.mark.draws_frames
+    def test_a_joystick_layer_trigger_pressed_during_a_scope_ends_fully_pressed(self, tmp_path):
+        """Its real state: pressed all the way, not a half-way sample taken for a release."""
+        live_scene = run_a_scope_between(
+            tmp_path=tmp_path,
+            before=None,
+            during=[
+                stand_in_joystick_axis(axis=pygame.CONTROLLER_AXIS_TRIGGERRIGHT, value=value)
+                for value in (-0.4, 0.05, 0.7, JOYSTICK_TRIGGER_FULLY_PRESSED)
+            ],
+            is_pushed=lambda scene: scene.actions.is_held(TRIGGER_ACTION),
+        )
+
+        assert live_scene.actions.is_held(TRIGGER_ACTION)
+        assert live_scene.actions.axis_value(TRIGGER_ACTION) == 1.0
+
+    @pytest.mark.draws_frames
+    def test_each_device_and_axis_keeps_its_own_latest_value(self, tmp_path):
+        """Two devices and two axes: each is held apart, in the order of its latest motion."""
+        live_scene = run_a_scope_between(
+            tmp_path=tmp_path,
+            before=None,
+            during=[
+                stand_in_stick_x(STICK_FULL_RIGHT),
+                stand_in_joystick_axis(axis=pygame.CONTROLLER_AXIS_LEFTY, value=STICK_PART_DOWN),
+                pygame.event.Event(
+                    pygame.CONTROLLERAXISMOTION,
+                    instance_id=STAND_IN_PAD.instance_id,
+                    axis=pygame.CONTROLLER_AXIS_LEFTX,
+                    value=CONTROLLER_STICK_FULL_RIGHT,
+                ),
+                stand_in_stick_x(STICK_AT_REST),
+            ],
+            is_pushed=lambda scene: scene.actions.is_held(STICK_ACTION),
+        )
+
+        assert live_scene.motions == [
+            (
+                pygame.JOYAXISMOTION,
+                STAND_IN_STICK.instance_id,
+                pygame.CONTROLLER_AXIS_LEFTY,
+                STICK_PART_DOWN,
+            ),
+            (
+                pygame.CONTROLLERAXISMOTION,
+                STAND_IN_PAD.instance_id,
+                pygame.CONTROLLER_AXIS_LEFTX,
+                CONTROLLER_STICK_FULL_RIGHT,
+            ),
+            (
+                pygame.JOYAXISMOTION,
+                STAND_IN_STICK.instance_id,
+                pygame.CONTROLLER_AXIS_LEFTX,
+                STICK_AT_REST,
+            ),
+        ]
+
+    @pytest.mark.draws_frames
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.devices',
+        'Device enumeration controller_count(None) is not in the recording; answering 0',
+    )
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.input.devices',
+        'Device enumeration joystick_count(None) is not in the recording; answering 1',
+    )
+    def test_a_stick_jittering_during_a_scope_is_one_delivered_and_recorded_event(self, tmp_path):
+        """500 samples of a stick let go and wavering at rest become one held event.
+
+        Only the latest is delivered after the scope, once, and a session recorded across the
+        scope holds it as one record of the frame's ``redelivered_events``, as the player's
+        (external); a replay of the session sorts the scope's recorded batches again and matches
+        every frame. The session's recording starts after the game did, so its start-up device
+        counts are not in it, and the replay's warns of each once.
+        """
+        recording_path = record_counting_scene(tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES)
+        held_after: dict[bool, bool] = {}
+        delivered_after: dict[bool, list[tuple[int, int, int, Any]]] = {}
+        jitter = jittering_at_rest()
+
+        def play_in_the_session(manager: Any, *, is_live: bool) -> None:
+            def step_with(*events: pygame.event.Event) -> None:
+                step(manager, *(events if is_live else ()))
+
+            step_with(
+                pygame.event.Event(
+                    pygame.JOYDEVICEADDED,
+                    device_index=STAND_IN_STICK.device_index,
+                    guid=STAND_IN_STICK.guid,
+                )
+            )
+            live_scene = required(manager.active_scene, what='the running scene')
+            assert isinstance(live_scene, HeldInputScene)
+            step_with(stand_in_stick_x(STICK_FULL_RIGHT))
+            assert live_scene.actions.is_held(STICK_ACTION)
+            assert start_playback_from_recording(
+                manager=manager, path=recording_path, then=live_scene
+            )
+            step(manager)
+            step_with(*jitter)
+            step(manager, frames=SHORT_RECORDED_FRAMES - 2)
+            assert manager.playback_session is None
+            live_scene.motions.clear()
+            step(manager)
+            held_after[is_live] = live_scene.actions.is_held(STICK_ACTION)
+            delivered_after[is_live] = list(live_scene.motions)
+
+        session_path = record_a_session_then_replay_it(
+            tmp_path=tmp_path,
+            play_in_the_session=play_in_the_session,
+            scene_class=HeldInputScene,
+            before_recording=lambda: install_stand_in_devices(descriptors=[STAND_IN_STICK]),
+        )
+
+        assert held_after == {True: False, False: False}
+        latest = jitter[-1]
+        assert delivered_after == {
+            is_live: [(pygame.JOYAXISMOTION, latest.instance_id, latest.axis, latest.value)]
+            for is_live in (True, False)
+        }
+        _header, frames = recorded_trace(path=session_path)
+        (redelivered,) = [
+            frame[REDELIVERED_EVENTS_FIELD] for frame in frames if REDELIVERED_EVENTS_FIELD in frame
+        ]
+        assert [
+            (record[EVENT_TYPE_FIELD], record[EVENT_ORIGIN_FIELD]) for record in redelivered
+        ] == [(pygame.JOYAXISMOTION, 'external')]
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        'pushed',
+        [
+            pygame.event.Event(
+                pygame.JOYAXISMOTION,
+                instance_id=STAND_IN_STICK.instance_id,
+                axis=pygame.CONTROLLER_AXIS_LEFTX,
+                value=STICK_FULL_RIGHT,
+            ),
+            pygame.event.Event(
+                pygame.CONTROLLERAXISMOTION,
+                instance_id=STAND_IN_PAD.instance_id,
+                axis=pygame.CONTROLLER_AXIS_LEFTX,
+                value=CONTROLLER_STICK_FULL_RIGHT,
+            ),
+            pygame.event.Event(
+                pygame.JOYHATMOTION,
+                instance_id=STAND_IN_STICK.instance_id,
+                hat=0,
+                value=HAT_PUSHED_RIGHT,
+            ),
+        ],
+        ids=['joystick-stick', 'controller-stick', 'hat'],
+    )
+    def test_a_stick_or_hat_pushed_during_a_scope_ends_pushed(self, tmp_path, pushed):
+        """Its real state: still pushed when the scope ends, so pushed in the live game."""
+
+        def is_pushed(scene: HeldInputScene) -> bool:
+            return scene.actions.is_held(STICK_ACTION) or bool(scene.hat_positions)
+
+        live_scene = run_a_scope_between(
+            tmp_path=tmp_path, before=None, during=[pushed], is_pushed=is_pushed
+        )
+
+        is_hat = pushed.type == pygame.JOYHATMOTION
+        assert (
+            live_scene.actions.is_held(STICK_ACTION),
+            live_scene.actions.axis_value(STICK_ACTION),
+            live_scene.hat_positions,
+        ) == ((False, 0.0, {0: HAT_PUSHED_RIGHT}) if is_hat else (True, 1.0, {}))
+
+    @pytest.mark.draws_frames
+    def test_two_joysticks_of_one_make_moving_the_same_axis_each_end_at_their_own_value(
+        self, tmp_path
+    ):
+        """Two players: the device is part of the held control, so one never replaces the other."""
+        live_scene = run_a_scope_between(
+            tmp_path=tmp_path,
+            before=None,
+            during=[
+                stand_in_stick_x(STICK_FULL_RIGHT),
+                pygame.event.Event(
+                    pygame.JOYAXISMOTION,
+                    instance_id=SECOND_STAND_IN_STICK.instance_id,
+                    axis=pygame.CONTROLLER_AXIS_LEFTX,
+                    value=STICK_FULL_RIGHT,
+                ),
+                stand_in_stick_x(STICK_AT_REST),
+            ],
+            is_pushed=lambda scene: scene.actions.is_held(PLAYER_TWO_ACTION),
+        )
+
+        assert (
+            live_scene.actions.is_held(PLAYER_ONE_ACTION),
+            live_scene.actions.is_held(PLAYER_TWO_ACTION),
+        ) == (False, True)
+        assert live_scene.motions == [
+            (
+                pygame.JOYAXISMOTION,
+                SECOND_STAND_IN_STICK.instance_id,
+                pygame.CONTROLLER_AXIS_LEFTX,
+                STICK_FULL_RIGHT,
+            ),
+            (
+                pygame.JOYAXISMOTION,
+                STAND_IN_STICK.instance_id,
+                pygame.CONTROLLER_AXIS_LEFTX,
+                STICK_AT_REST,
+            ),
+        ]
+
+    @pytest.mark.draws_frames
+    def test_an_axis_and_a_hat_of_one_number_on_one_device_each_end_at_their_own_value(
+        self, tmp_path
+    ):
+        """The type is part of the held control: axis 0 and hat 0 of one joystick stay apart."""
+        live_scene = run_a_scope_between(
+            tmp_path=tmp_path,
+            before=None,
+            during=[stand_in_stick_x(STICK_FULL_RIGHT), stand_in_hat(HAT_PUSHED_RIGHT)],
+            is_pushed=lambda scene: scene.actions.is_held(STICK_ACTION),
+        )
+
+        assert live_scene.actions.is_held(STICK_ACTION)
+        assert live_scene.hat_positions == {0: HAT_PUSHED_RIGHT}
+        assert live_scene.motions == [
+            (
+                pygame.JOYAXISMOTION,
+                STAND_IN_STICK.instance_id,
+                pygame.CONTROLLER_AXIS_LEFTX,
+                STICK_FULL_RIGHT,
+            ),
+            (pygame.JOYHATMOTION, STAND_IN_STICK.instance_id, 0, HAT_PUSHED_RIGHT),
+        ]
+
+    @pytest.mark.draws_frames
+    def test_a_motion_naming_no_device_is_never_taken_for_device_zero(self, tmp_path, mocker):
+        """A motion with no device field (a post, never SDL's) is held apart from instance 0."""
+        recording_path = record_counting_scene(tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES)
+        device_zero = pygame.event.Event(
+            pygame.JOYAXISMOTION, instance_id=0, axis=pygame.CONTROLLER_AXIS_LEFTX, value=0.5
+        )
+        naming_no_device = pygame.event.Event(
+            pygame.JOYAXISMOTION, axis=pygame.CONTROLLER_AXIS_LEFTX, value=STICK_FULL_RIGHT
+        )
+        with running_scene(CountingScene) as manager:
+            engine = required(manager.game_engine, what='the running engine')
+            assert start_playback_from_recording(
+                manager=manager, path=recording_path, then=active_counting_scene(manager)
+            )
+            step(manager)
+            step(manager, device_zero, naming_no_device)
+            step(manager, frames=SHORT_RECORDED_FRAMES - 2)
+            assert manager.playback_session is None
+            pump = mocker.spy(engine, '_pump_events')
+            step(manager)
+
+        assert [(event.type, event.dict) for event in pump.spy_return] == [
+            (device_zero.type, device_zero.dict),
+            (naming_no_device.type, naming_no_device.dict),
+        ]
+
+
+# The releases among the held types: the rest of PLAYBACK_HELD_EVENT_TYPES are notifications (a
+# device, the window, the app, the clipboard, the locale or the keyboard layout changed)
+HELD_RELEASE_TYPES = frozenset({
+    pygame.KEYUP,
+    pygame.MOUSEBUTTONUP,
+    pygame.JOYBUTTONUP,
+    pygame.CONTROLLERBUTTONUP,
+    pygame.CONTROLLERTOUCHPADUP,
+    pygame.FINGERUP,
+})
+# The player's actions that reach nothing while a scope plays, with why: a press ends a scope
+# only when it exits on input (PLAYBACK_EXIT_EVENT_TYPES), and the rest act on the moment they
+# happen in. Polled input (InputSnapshot: where the pointer is) is read again after the scope;
+# state a game keeps from events is not, so a release is held, never dropped, and so is where
+# each stick and hat was left (SCOPE_LATEST_HELD_EVENT_TYPES)
+SCOPE_DROPPED_EVENT_TYPES = {
+    pygame.MOUSEMOTION: 'motion: the polled pointer is read again after the scope',
+    pygame.MOUSEWHEEL: 'a scroll acts when it happens, as a press does',
+    pygame.JOYBALLMOTION: 'motion of a trackball',
+    pygame.CONTROLLERTOUCHPADDOWN: 'a press on a touchpad',
+    pygame.CONTROLLERTOUCHPADMOTION: 'motion on a touchpad',
+    pygame.CONTROLLERSENSORUPDATE: 'a stream of sensor readings, like motion',
+    pygame.FINGERDOWN: 'a press on a touch screen',
+    pygame.FINGERMOTION: 'motion on a touch screen',
+    pygame.TEXTINPUT: 'typing acts when it happens, as a press does',
+    pygame.TEXTEDITING: 'typing (an input method composition) acts when it happens',
+    pygame.DROPBEGIN: 'a drop onto the playback acts on nothing the live game shows',
+    pygame.DROPFILE: 'a drop onto the playback acts on nothing the live game shows',
+    pygame.DROPTEXT: 'a drop onto the playback acts on nothing the live game shows',
+    pygame.DROPCOMPLETE: 'a drop onto the playback acts on nothing the live game shows',
+    pygame.MIDIIN: 'sorted by its message: releases and controls held, presses and motion not',
+    pygame.MIDIOUT: 'sorted by its message, as MIDIIN',
+    pygame.SYSWMEVENT: "the window system's raw messages, a stream the game opted into",
+}
+# The player's stick and hat motion during a scope, with why: the latest value of each axis or
+# hat of each device is held (PLAYBACK_LATEST_HELD_EVENT_TYPES; the owner, 2026-12-13: it
+# replaces holding only motion back to rest), so the live game ends in the device's real state
+SCOPE_LATEST_HELD_EVENT_TYPES = {
+    pygame.JOYAXISMOTION: (
+        "where each axis was left, a trigger's too: the game's ActionMap judges it, as live"
+    ),
+    pygame.CONTROLLERAXISMOTION: 'as JOYAXISMOTION',
+    pygame.JOYHATMOTION: 'where each hat was left, centered or pushed',
+}
+# What happens to the player's QUIT during a scope: it is kept, and quits the game
+SCOPE_KEPT_EVENT_TYPES = frozenset({pygame.QUIT})
+# Fields the engine reads, for the notification types whose events need them (pygame-ce's own
+# field names, from its event documentation)
+NOTIFICATION_FIELDS = {
+    **DISPATCH_FIELDS,
+    pygame.AUDIODEVICEADDED: {'which': 0, 'iscapture': 0},
+    pygame.AUDIODEVICEREMOVED: {'which': 0, 'iscapture': 0},
+    pygame.ACTIVEEVENT: {'gain': 1, 'state': pygame.APPMOUSEFOCUS},
+    pygame.VIDEORESIZE: {'size': (800, 480), 'w': 800, 'h': 480},
+    pygame.WINDOWMOVED: {'x': 10, 'y': 20, 'window': None},
+    pygame.WINDOWRESIZED: {'x': 800, 'y': 480, 'window': None},
+    pygame.WINDOWSIZECHANGED: {'x': 800, 'y': 480, 'window': None},
+}
+
+
+def sdl_event_types() -> set[int]:
+    """Return every SDL event type the engine can receive: pygame's named ones and its own.
+
+    Returns:
+        The types below USEREVENT that pygame names, and the SDL types the engine names itself.
+
+    """
+    return {
+        event_type
+        for event_type in range(pygame.USEREVENT)
+        if pygame.event.event_name(event_type) != 'Unknown'
+    } | set(SDL_ONLY_EVENT_TYPE_NAMES)
+
+
+class TestEveryLiveEventHasARuleDuringAScope:
+    """Every event type the engine routes is held, ends the scope, is kept or is dropped.
+
+    The conservation invariant for playback scopes: a type routed to a game's hook that has no
+    rule here was dropped during demos and instant replays without anyone deciding it
+    (CLIPBOARDUPDATE, LOCALECHANGED and KEYMAPCHANGED, routed 2026-12-13, were). A type the
+    engine routes nowhere (DELIBERATELY_IGNORED_EVENT_TYPES) needs no rule.
+    """
+
+    def test_every_routed_type_has_exactly_one_rule(self):
+        rules = {
+            'held': PLAYBACK_HELD_EVENT_TYPES,
+            'exits': PLAYBACK_EXIT_EVENT_TYPES,
+            'kept': SCOPE_KEPT_EVENT_TYPES,
+            'dropped': frozenset(SCOPE_DROPPED_EVENT_TYPES),
+            'latest held': PLAYBACK_LATEST_HELD_EVENT_TYPES,
+        }
+        routed_types = sdl_event_types() - set(DELIBERATELY_IGNORED_EVENT_TYPES)
+
+        rules_by_type = {
+            pygame.event.event_name(event_type): [
+                name for name, event_types in rules.items() if event_type in event_types
+            ]
+            for event_type in routed_types
+        }
+
+        assert {
+            event_name: names for event_name, names in rules_by_type.items() if len(names) != 1
+        } == {}
+
+    def test_the_latest_held_reasons_name_the_engines_latest_held_types(self):
+        """The table's reasons are for exactly the types the scope holds as their latest value."""
+        assert set(SCOPE_LATEST_HELD_EVENT_TYPES) == PLAYBACK_LATEST_HELD_EVENT_TYPES
+
+    def test_no_notification_is_among_the_dropped(self):
+        """The dropped are the player's actions: no device, window or app notification."""
+        assert not set(SCOPE_DROPPED_EVENT_TYPES) & PLAYBACK_HELD_EVENT_TYPES
+
+    @pytest.mark.draws_frames
+    @pytest.mark.expected_log(
+        'WARNING', 'game.controllers', 'Controller at device index 77 vanished before it could'
+    )
+    def test_every_notification_reaches_the_live_game_after_the_scope(
+        self, tmp_path, mocker: MockerFixture
+    ):
+        """One live event of every routed notification type, during a demo, reaches the live game.
+
+        The notifications are every routed type that is not the player's action (a press, a
+        release, motion, QUIT), so a newly routed one is in the list whatever the held set says.
+        Run through a real scope: each is held as it arrives and delivered, in order and with its
+        fields, in the first frame after the scope. The stand-in controller arrival names no
+        device, so the engine warns that it vanished.
+        """
+        notification_types = (
+            sdl_event_types()
+            - set(DELIBERATELY_IGNORED_EVENT_TYPES)
+            - set(SCOPE_DROPPED_EVENT_TYPES)
+            - PLAYBACK_LATEST_HELD_EVENT_TYPES
+            - PLAYBACK_EXIT_EVENT_TYPES
+            - SCOPE_KEPT_EVENT_TYPES
+            - HELD_RELEASE_TYPES
+        )
+        notifications = [
+            pygame.event.Event(event_type, **NOTIFICATION_FIELDS.get(event_type, {}))
+            for event_type in sorted(notification_types)
+        ]
+        assert {pygame.CLIPBOARDUPDATE, pygame.LOCALECHANGED, pygame.KEYMAPCHANGED} <= {
+            event.type for event in notifications
+        }
+        recording_path = record_counting_scene(tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES)
+        with running_scene(CountingScene) as manager:
+            engine = manager.game_engine
+            assert engine is not None
+            start_playback_from_recording(
+                manager=manager, path=recording_path, then=active_counting_scene(manager)
+            )
+            step(manager)
+            step(manager, *notifications)
+            step(manager, frames=SHORT_RECORDED_FRAMES - 2)
+            assert manager.playback_session is None
+            pump = mocker.spy(engine, '_pump_events')
+            step(manager)
+
+        assert [(event.type, event.dict) for event in pump.spy_return] == [
+            (event.type, event.dict) for event in notifications
+        ]
+
+
+# The live machine's displays in the display-follow test: the window (800x480) is wider than
+# display 0 and fits display 1
+LIVE_DESKTOP_SIZES = [(640, 480), (1920, 1080)]
+# The recorded frame that holds the recording machine's WINDOWDISPLAYCHANGED
+DISPLAY_CHANGE_FRAME = 2
+
+
+def add_recorded_display_change(*, recording_path: Path, display_index: int) -> None:
+    """Add the recording machine's WINDOWDISPLAYCHANGED to a recorded frame, as SDL's.
+
+    A recorder stores it as any external event (``event_to_record``): its window as None.
+    """
+    record = event_to_record(
+        event=pygame.event.Event(
+            pygame.WINDOWDISPLAYCHANGED, display_index=display_index, window=None
+        ),
+        origin=EXTERNAL_ORIGIN,
+    )
+
+    def add(trace: dict[str, Any]) -> None:
+        trace['frames'][DISPLAY_CHANGE_FRAME][EVENT_BATCHES_FIELD][0].append(record)
+
+    rewrite_recording(recording_path=recording_path, change=add)
+
+
+class TestTheWindowsDisplayFollowsTheLiveWindowOnly:
+    """A scope's served WINDOWDISPLAYCHANGED never moves the live engine's window display.
+
+    The engine checks the window against the desktop of the display the window is on, followed
+    by the live window system's WINDOWDISPLAYCHANGED. A demo or instant replay serves the
+    recording machine's: taken for the live window's, it outlived the scope, and the live run
+    checked its window against a display it was not on (or one this machine does not have).
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.expected_log(
+        'WARNING', 'game.engine', 'The window (800x480) is larger than the desktop (640x480)'
+    )
+    def test_after_a_scope_the_window_is_still_checked_against_its_own_display(
+        self, tmp_path, mocker: MockerFixture, caplog
+    ):
+        recording_path = record_counting_scene(tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES)
+        add_recorded_display_change(recording_path=recording_path, display_index=1)
+        with running_scene(CountingScene) as manager:
+            engine = manager.game_engine
+            assert engine is not None
+            start_playback_from_recording(
+                manager=manager, path=recording_path, then=active_counting_scene(manager)
+            )
+            step(manager, frames=SHORT_RECORDED_FRAMES)
+            assert manager.playback_session is None
+            assert manager.last_playback_result is not None
+            assert manager.last_playback_result.divergence is None
+            # The live window (never moved) is on display 0, which it does not fit
+            mocker.patch('glitchygames.screen_fit.video_driver_name', return_value='cocoa')
+            mocker.patch('pygame.display.get_desktop_sizes', return_value=LIVE_DESKTOP_SIZES)
+            with caplog.at_level(logging.WARNING):
+                step(manager, pygame.event.Event(pygame.WINDOWSIZECHANGED, x=800, y=480))
+
+        warned_desktops = [
+            record.getMessage().split('larger than the desktop ')[1].split(' ')[0]
+            for record in caplog.records
+            if 'is larger than the desktop' in record.getMessage()
+        ]
+        # Display 0's desktop, never the recording's display 1 (which the window fits)
+        assert warned_desktops == ['(640x480)']
+
+    @pytest.mark.draws_frames
+    def test_a_live_move_during_a_scope_counts_after_it(
+        self, tmp_path, mocker: MockerFixture, caplog
+    ):
+        """The live window moved to display 1 during the demo: held, delivered, then followed."""
+        recording_path = record_counting_scene(tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES)
+        with running_scene(CountingScene) as manager:
+            start_playback_from_recording(
+                manager=manager, path=recording_path, then=active_counting_scene(manager)
+            )
+            step(manager)
+            step(
+                manager,
+                pygame.event.Event(pygame.WINDOWDISPLAYCHANGED, display_index=1, window=None),
+            )
+            step(manager, frames=SHORT_RECORDED_FRAMES - 2)
+            assert manager.playback_session is None
+            # The held move is delivered in this frame
+            step(manager)
+            mocker.patch('glitchygames.screen_fit.video_driver_name', return_value='cocoa')
+            mocker.patch('pygame.display.get_desktop_sizes', return_value=LIVE_DESKTOP_SIZES)
+            with caplog.at_level(logging.WARNING):
+                step(manager, pygame.event.Event(pygame.WINDOWSIZECHANGED, x=800, y=480))
+
+        # Checked against display 1 (1920x1080), which the window fits
+        assert not [
+            record
+            for record in caplog.records
+            if 'is larger than the desktop' in record.getMessage()
+        ]
 
 
 class UpdatePostingScene(CountingScene):
@@ -1963,6 +3268,7 @@ def record_a_session_then_replay_it(
     tmp_path: Path,
     play_in_the_session: SessionPlayer,
     scene_class: type[CountingScene] = KeyReleaseCountingScene,
+    before_recording: Callable[[], object] | None = None,
 ) -> Path:
     """Record ``play_in_the_session`` with its supervisor, then replay it headless without it.
 
@@ -1975,6 +3281,9 @@ def record_a_session_then_replay_it(
         play_in_the_session: Plays the session; its ``is_live`` is True in the live session
             (with the supervisor), False in the replay (without it).
         scene_class: The live scene, in the session and in its replay.
+        before_recording: Run in the live session before its recording starts (install
+            stand-in devices, whose doors the recording then stands on; its answer is unused),
+            or None.
 
     Returns:
         The session's recording.
@@ -1984,6 +3293,8 @@ def record_a_session_then_replay_it(
     with running_scene(scene_class) as manager:
         engine = manager.game_engine
         assert engine is not None
+        if before_recording is not None:
+            before_recording()
         engine.start_trace_recording(path=session_path)
         try:
             play_in_the_session(manager, is_live=True)
@@ -2881,7 +4192,6 @@ class TestScenesThatBeganMidRun:
         switch tick leaves an FPS event queued for the scene's first logic frame, the other
         none; both need the recorded FPS timer.
         """
-        mocker.patch.object(LiveSources, 'frame_seconds', return_value=FRAME_SECONDS)
         mocker.patch.object(SwitchingCountingScene, 'SWITCH_TICK', switch_tick)
         header, frames = record_switching_session(
             tmp_path=tmp_path,
@@ -3067,8 +4377,140 @@ class PlaybackEndingSupervisor:
             self.manager.end_playback()
 
 
+class TestAScopeEndsDuringItsOwnRide:
+    """A playback that ends while its scene fades leaves nothing of that ride behind."""
+
+    @pytest.mark.draws_frames
+    def test_the_rides_stick_never_reaches_the_live_game(self, tmp_path):
+        """The played ride's stick motion belongs to the playback, not to the live game's ride."""
+        recording_path = tmp_path / 'cut-off-in-a-ride.jsonl.gz'
+        with running_scene(CameraFreeScene) as manager:
+            engine = manager.game_engine
+            assert engine is not None
+            engine.start_trace_recording(path=recording_path)
+            manager.switch_to_scene(TransitioningCountingScene(options=engine.OPTIONS))
+            step(manager, frames=SWITCHING_TICK)
+            step(manager, stand_in_stick_x(STICK_FULL_RIGHT))
+            step(manager)
+            if manager._active_transition is None:
+                pytest.fail('The recording does not end inside the ride')
+            engine.stop_trace_recording()
+
+        with running_scene(HeldInputScene) as manager:
+            live_scene = manager.active_scene
+            assert isinstance(live_scene, HeldInputScene)
+            install_stand_in_devices(descriptors=[STAND_IN_STICK])
+            step(
+                manager,
+                pygame.event.Event(
+                    pygame.JOYDEVICEADDED,
+                    device_index=STAND_IN_STICK.device_index,
+                    guid=STAND_IN_STICK.guid,
+                ),
+            )
+            assert start_playback_from_recording(
+                manager=manager, path=recording_path, then=live_scene
+            )
+            step(manager, frames=SWITCHING_TICK + 1)
+            is_riding_in_the_scope = (
+                manager.in_playback_scope and manager._active_transition is not None
+            )
+            if not is_riding_in_the_scope:
+                pytest.fail('The playback never rode')
+            step(manager)
+            if manager.in_playback_scope or manager.active_scene is not live_scene:
+                pytest.fail('The scope never ended back in the live scene')
+
+            arriving_scene = HeldInputScene(options=live_scene.options)
+            live_scene.transition_to(arriving_scene, FadeTransition(duration=TEST_FADE_SECONDS))
+            # The frame that asks for the ride, and one for the fade's rounded length
+            step(manager, frames=round(TEST_FADE_SECONDS / FRAME_SECONDS) + 2)
+
+            assert manager._active_transition is None
+            assert manager.active_scene is arriving_scene
+            assert arriving_scene.motions == []
+            assert not arriving_scene.actions.is_held(STICK_ACTION)
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('is_pressed_in_a_live_ride', [False, True])
+    def test_a_live_keys_release_goes_where_its_live_press_went(
+        self, tmp_path, is_pressed_in_a_live_ride
+    ):
+        """A playback drops a press of the same key in its own ride: the live key is another's.
+
+        Pressed in the live scene, its release after the playback arrives; pressed in a live
+        ride, which dropped it, it does not.
+        """
+        recording_path = tmp_path / 'key-in-a-ride.jsonl.gz'
+        with running_scene(CameraFreeScene) as manager:
+            engine = manager.game_engine
+            assert engine is not None
+            engine.start_trace_recording(path=recording_path)
+            manager.switch_to_scene(TransitioningCountingScene(options=engine.OPTIONS))
+            step(manager, press(pygame.K_RIGHT))
+            step(manager, release(pygame.K_RIGHT))
+            step(manager, frames=SWITCHING_TICK - 2)
+            step(manager, press(pygame.K_RIGHT))
+            step(manager)
+            if manager._active_transition is None:
+                pytest.fail('The recording does not end inside the ride')
+            engine.stop_trace_recording()
+
+        with running_scene(KeyReleaseCountingScene) as manager:
+            live_scene = manager.active_scene
+            assert isinstance(live_scene, KeyReleaseCountingScene)
+            if is_pressed_in_a_live_ride:
+                arriving_scene = KeyReleaseCountingScene(options=live_scene.options)
+                live_scene.transition_to(arriving_scene, FadeTransition(duration=TEST_FADE_SECONDS))
+                step(manager)
+                step(manager, press(pygame.K_RIGHT))
+                step(manager, frames=round(TEST_FADE_SECONDS / FRAME_SECONDS))
+                live_scene = arriving_scene
+            else:
+                step(manager, press(pygame.K_RIGHT))
+            if manager.active_scene is not live_scene or manager._active_transition is not None:
+                pytest.fail('The live game is not ready for the playback')
+            rows_before = live_scene.marker.rect.y
+            assert start_playback_from_recording(
+                manager=manager, path=recording_path, then=live_scene
+            )
+            step(manager, frames=SWITCHING_TICK + 1)
+            if not manager.in_playback_scope or manager._active_transition is None:
+                pytest.fail('The playback never rode')
+            step(manager, frames=2)
+            if manager.in_playback_scope or manager.active_scene is not live_scene:
+                pytest.fail('The scope never ended back in the live scene')
+            step(manager, release(pygame.K_RIGHT))
+
+            releases = live_scene.marker.rect.y - rows_before
+            assert releases == (0 if is_pressed_in_a_live_ride else 1)
+
+
 class TestScopeHousekeeping:
     """The requesting scene is forgotten, teardown drops held posts, events keep their order."""
+
+    @pytest.mark.expected_log(
+        'WARNING',
+        'game.scenes',
+        'The demo playback was not started: the scene that asked for it has gon',
+    )
+    @pytest.mark.draws_frames
+    def test_a_playback_waits_for_a_transition_the_scene_asked_for(self, tmp_path):
+        """The ride goes first, and takes the scene that asked for the playback with it."""
+        recording_path = record_counting_scene(tmp_path=tmp_path, frames=SHORT_RECORDED_FRAMES)
+        with running_scene(CountingScene) as manager:
+            live_scene = active_counting_scene(manager)
+            arriving_scene = CountingScene(options=live_scene.options)
+            start_playback_from_recording(manager=manager, path=recording_path, then=live_scene)
+            live_scene.transition_to(arriving_scene, FadeTransition(duration=TEST_FADE_SECONDS))
+            step(manager)
+            assert manager.playback_session is None
+            assert manager.active_scene is arriving_scene
+
+            step(manager, frames=round(TEST_FADE_SECONDS / FRAME_SECONDS) + 2)
+
+            assert manager.playback_session is None
+            assert manager.active_scene is arriving_scene
 
     @pytest.mark.expected_log(
         'WARNING',
@@ -3475,6 +4917,33 @@ class TestPlayRecordingDemos:
             setup.assert_not_called()
             cleanup.assert_not_called()
 
+    @pytest.mark.draws_frames
+    def test_a_demo_that_ends_with_a_change_waiting_takes_it_along(self, tmp_path):
+        """The played game pauses in the frame it ends, and the demo stops there.
+
+        Nothing of it reaches the live game
+        (bugs/2026-12-16-a-pause-in-the-frame-the-game-ends-loses-the-game-over.md).
+        """
+        recording_path = record_counting_scene(
+            tmp_path=tmp_path, frames=RECORDED_FRAMES, scene_class=PausingAsItLeavesCountingScene
+        )
+        with running_scene(KeyReleaseCountingScene) as manager:
+            live_game = active_counting_scene(manager)
+            manager.play_recording(path=recording_path, then=live_game)
+            step(manager, frames=RECORDED_FRAMES - 1)
+            assert isinstance(manager.active_scene, PauseScene)
+            played_game = required(manager._paused_scene, what='the played game')
+            assert played_game.change_after_takeover is not None
+
+            step(manager, frames=3)
+
+            assert outcome_reason(manager) == 'end_of_recording'
+            assert manager.active_scene is live_game
+            assert played_game.change_after_takeover is None
+            assert live_game.change_after_takeover is None
+            assert live_game.next_scene is None
+            assert live_game.setup_calls == 1
+
     @pytest.mark.expected_log(
         'WARNING', 'game.scenes', 'A playback is already starting or playing; demo not started'
     )
@@ -3491,3 +4960,351 @@ class TestPlayRecordingDemos:
             step(manager)
             assert manager.playback_session is not None
         assert 'already starting or playing' in caplog.text
+
+
+# A throwaway gameplay flag a demo's scene reads every tick (rule 9 of replay/playback.py): on by
+# default (gameplay() declares it so), and off in recordings made before it. A test proving a
+# value was served records one that differs from both the default and the live run's value, or
+# checks the RECORDED reason inside the scope: otherwise "served" cannot be told from "never served"
+DEMO_RULE = 'demo-rule'
+DEMO_RULE_OPTION = option_name(flag_name=DEMO_RULE)
+# A removed gameplay flag whose off behavior was kept
+GONE_RULE = 'gone-rule'
+DEMO_FLAG_CATALOG = catalog(gameplay(DEMO_RULE), retired={GONE_RULE: False})
+DEMO_FLAG_OPTIONS = PlaybackOptions(flag_catalog=DEMO_FLAG_CATALOG)
+# How far the marker drops on a tick the rule is on: a recording made with it on diverges from a
+# playback with it off
+RULE_DROP = 7
+
+
+def demo_rule_state() -> FlagState:
+    """The throwaway gameplay flag's state in the current context.
+
+    Returns:
+        The state.
+
+    """
+    return flag_state(name=DEMO_RULE, flags=DEMO_FLAG_CATALOG.declared)
+
+
+class RuleReadingScene(CountingScene):
+    """A counting scene whose marker also drops by RULE_DROP on each tick DEMO_RULE is on."""
+
+    # The value each tick read, in order
+    values_read: ClassVar[list[bool]] = []
+
+    @override
+    def dt_tick(self: Self, dt: float) -> None:
+        """Count, draw, then read the rule; the marker's place shows what it said."""
+        super().dt_tick(dt)
+        rule_is_on = demo_rule_state().value
+        RuleReadingScene.values_read.append(rule_is_on)
+        self.marker.rect.y = RULE_DROP if rule_is_on else 0
+
+
+def ask_demo_rule(*, value: bool | None) -> None:
+    """Make the current context's command line have asked DEMO_RULE this (None: nothing asked).
+
+    Args:
+        value: The value typed, or None for none.
+
+    """
+    asked = {} if value is None else {DEMO_RULE_OPTION: value}
+    replace_flag_answers(answers=FlagAnswers(asked=asked, recorded={}))
+
+
+def record_rule_reading_scene(*, tmp_path: Path, rule_is_on: bool) -> Path:
+    """Record RuleReadingScene with DEMO_RULE asked as given; its header holds the value.
+
+    Returns:
+        The recording's path.
+
+    """
+    recording_path = tmp_path / f'rule-{rule_is_on}.jsonl.gz'
+    with running_scene(CameraFreeScene) as manager:
+        engine = manager.game_engine
+        assert engine is not None
+        ask_demo_rule(value=rule_is_on)
+        engine.start_trace_recording(path=recording_path)
+        manager.switch_to_scene(RuleReadingScene(options=engine.OPTIONS))
+        step(manager, frames=RECORDED_FRAMES)
+        engine.stop_trace_recording()
+
+    # The engine's own options hold the real flags only: write the throwaway one as a run of a
+    # build declaring it would
+    def hold_the_rule(trace: dict[str, Any]) -> None:
+        trace['options'][DEMO_RULE_OPTION] = rule_is_on
+
+    rewrite_recording(recording_path=recording_path, change=hold_the_rule)
+    return recording_path
+
+
+def recording_holding_options(*, path: Path, values: dict[str, Any]) -> Path:
+    """Write these option values into a recording's header, in place.
+
+    Returns:
+        The path.
+
+    """
+
+    def hold(trace: dict[str, Any]) -> None:
+        trace['options'].update(values)
+
+    rewrite_recording(recording_path=path, change=hold)
+    return path
+
+
+@pytest.fixture
+def rule_values_read() -> Generator[list[bool]]:
+    """RuleReadingScene's reads, empty for the test and emptied after it.
+
+    Yields:
+        The reads.
+
+    """
+    RuleReadingScene.values_read.clear()
+    yield RuleReadingScene.values_read
+    RuleReadingScene.values_read.clear()
+
+
+class TestAPlaybackServesTheRecordingsGameplayFlags:
+    """A demo plays its recording's gameplay flag values, and the live run gets its own back."""
+
+    @pytest.mark.draws_frames
+    def test_a_demo_recorded_with_the_other_value_plays_as_recorded(
+        self, tmp_path, rule_values_read
+    ):
+        recording_path = record_rule_reading_scene(tmp_path=tmp_path, rule_is_on=True)
+        rule_values_read.clear()
+        with running_scene(CountingScene) as manager:
+            live_scene = active_counting_scene(manager)
+            # The live run asked it off on its command line
+            ask_demo_rule(value=False)
+            assert start_playback_from_recording(
+                manager=manager, path=recording_path, then=live_scene, options=DEMO_FLAG_OPTIONS
+            )
+            step(manager)
+            # Inside the scope, as the recording holds it
+            assert demo_rule_state() == FlagState(
+                flag_name=DEMO_RULE,
+                value=True,
+                reason=FlagReason.RECORDED,
+                reason_text='as the recording holds it',
+            )
+            step(manager, frames=RECORDED_FRAMES - 1)
+            assert manager.playback_session is None
+            result = required(manager.last_playback_result, what='the playback result')
+            # Played identically to its recording
+            assert result.divergence is None
+            assert outcome_reason(manager) == 'end_of_recording'
+            assert rule_values_read == [True] * RECORDED_FRAMES
+            # The live run's own value is back, for its own reason
+            assert demo_rule_state() == FlagState(
+                flag_name=DEMO_RULE,
+                value=False,
+                reason=FlagReason.STATIC,
+                reason_text=f'turned off by --no-{DEMO_RULE}',
+            )
+
+    @pytest.mark.draws_frames
+    def test_a_demo_recorded_before_the_flag_plays_its_value_when_unrecorded(
+        self, tmp_path, rule_values_read
+    ):
+        recording_path = record_rule_reading_scene(tmp_path=tmp_path, rule_is_on=False)
+
+        def drop_the_rule(trace: dict[str, Any]) -> None:
+            del trace['options'][DEMO_RULE_OPTION]
+
+        rewrite_recording(recording_path=recording_path, change=drop_the_rule)
+        rule_values_read.clear()
+        with running_scene(CountingScene) as manager:
+            live_scene = active_counting_scene(manager)
+            ask_demo_rule(value=True)
+            assert start_playback_from_recording(
+                manager=manager, path=recording_path, then=live_scene, options=DEMO_FLAG_OPTIONS
+            )
+            step(manager)
+            assert demo_rule_state().reason_text == (
+                'the recording holds none: its value_when_unrecorded'
+            )
+            step(manager, frames=RECORDED_FRAMES - 1)
+            result = required(manager.last_playback_result, what='the playback result')
+            assert result.divergence is None
+            assert rule_values_read == [False] * RECORDED_FRAMES
+            assert demo_rule_state().value
+
+    @pytest.mark.expected_log(
+        'WARNING', 'game.scenes', 'A playback is already starting or playing; demo not started'
+    )
+    @pytest.mark.draws_frames
+    def test_a_request_inside_the_scope_is_refused_and_the_values_hold(
+        self, tmp_path, rule_values_read, caplog
+    ):
+        """Scopes do not nest: a second demo asked for inside one changes no answer.
+
+        The scope's demo is recorded off, against the flag's default and the live run's on; the
+        refused one is recorded on.
+        """
+        recording_path = record_rule_reading_scene(tmp_path=tmp_path, rule_is_on=False)
+        other_recording = record_rule_reading_scene(tmp_path=tmp_path / 'other', rule_is_on=True)
+        rule_values_read.clear()
+        with running_scene(CountingScene) as manager:
+            live_scene = active_counting_scene(manager)
+            assert demo_rule_state().value
+            assert start_playback_from_recording(
+                manager=manager, path=recording_path, then=live_scene, options=DEMO_FLAG_OPTIONS
+            )
+            step(manager)
+            assert not start_playback_from_recording(
+                manager=manager, path=other_recording, then=live_scene, options=DEMO_FLAG_OPTIONS
+            )
+            assert demo_rule_state() == FlagState(
+                flag_name=DEMO_RULE,
+                value=False,
+                reason=FlagReason.RECORDED,
+                reason_text='as the recording holds it',
+            )
+            step(manager, frames=RECORDED_FRAMES - 1)
+            result = required(manager.last_playback_result, what='the playback result')
+            assert result.divergence is None
+            assert rule_values_read == [False] * RECORDED_FRAMES
+            assert demo_rule_state() == FlagState(
+                flag_name=DEMO_RULE,
+                value=True,
+                reason=FlagReason.DEFAULT,
+                reason_text='on by default',
+            )
+        assert 'already starting or playing' in caplog.text
+
+    @pytest.mark.draws_frames
+    def test_demos_played_one_after_another_each_serve_their_own(self, tmp_path, rule_values_read):
+        recorded_on = record_rule_reading_scene(tmp_path=tmp_path, rule_is_on=True)
+        recorded_off = record_rule_reading_scene(tmp_path=tmp_path / 'off', rule_is_on=False)
+        rule_values_read.clear()
+        with running_scene(CountingScene) as manager:
+            live_scene = active_counting_scene(manager)
+            for recording_path in (recorded_on, recorded_off):
+                assert start_playback_from_recording(
+                    manager=manager,
+                    path=recording_path,
+                    then=live_scene,
+                    options=DEMO_FLAG_OPTIONS,
+                )
+                # The first demo's value is also the live run's: the reason tells them apart
+                step(manager)
+                assert demo_rule_state().reason is FlagReason.RECORDED
+                step(manager, frames=RECORDED_FRAMES - 1)
+                result = required(manager.last_playback_result, what='the playback result')
+                assert result.divergence is None
+                assert demo_rule_state().reason is FlagReason.DEFAULT
+            assert rule_values_read == [True] * RECORDED_FRAMES + [False] * RECORDED_FRAMES
+
+    @pytest.mark.expected_log('ERROR', 'game.scenes', 'Playback failed; returning to the live game')
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.scenes',
+        'To report this, run the game again with --log-level info and include t',
+    )
+    @pytest.mark.draws_frames
+    def test_a_scope_ended_by_an_error_gives_the_live_values_back(
+        self, tmp_path, mocker: MockerFixture, rule_values_read, caplog
+    ):
+        recording_path = record_rule_reading_scene(tmp_path=tmp_path, rule_is_on=True)
+        with running_scene(CountingScene) as manager:
+            live_scene = active_counting_scene(manager)
+            ask_demo_rule(value=False)
+            assert start_playback_from_recording(
+                manager=manager, path=recording_path, then=live_scene, options=DEMO_FLAG_OPTIONS
+            )
+            step(manager)
+            assert demo_rule_state().value
+            playback_scene = active_counting_scene(manager)
+            mocker.patch.object(playback_scene, 'dt_tick', side_effect=RuntimeError('boom'))
+            step(manager)
+            assert manager.playback_session is None
+            assert outcome_reason(manager) == 'error'
+            assert demo_rule_state().reason_text == f'turned off by --no-{DEMO_RULE}'
+        assert 'boom' in caplog.text
+
+    @pytest.mark.expected_log(
+        'ERROR', 'game.scenes', 'The demo playback could not start; the live game goes on'
+    )
+    @pytest.mark.expected_log(
+        'ERROR',
+        'game.scenes',
+        'To report this, run the game again with --log-level info and include t',
+    )
+    @pytest.mark.draws_frames
+    def test_a_scope_that_fails_to_enter_gives_the_live_values_back(
+        self, tmp_path, mocker: MockerFixture, rule_values_read
+    ):
+        recording_path = record_rule_reading_scene(tmp_path=tmp_path, rule_is_on=True)
+        with running_scene(CountingScene) as manager:
+            live_scene = active_counting_scene(manager)
+            ask_demo_rule(value=False)
+            assert start_playback_from_recording(
+                manager=manager, path=recording_path, then=live_scene, options=DEMO_FLAG_OPTIONS
+            )
+            mocker.patch.object(RuleReadingScene, 'setup', side_effect=RuntimeError('no setup'))
+            step(manager)
+            assert manager.playback_session is None
+            assert demo_rule_state().reason_text == f'turned off by --no-{DEMO_RULE}'
+
+    @pytest.mark.parametrize(
+        ('held', 'refusal'),
+        [
+            pytest.param(
+                {GONE_RULE.replace('-', '_'): True},
+                'recorded with the gameplay flag gone-rule on, but that flag was removed',
+                id='a removed flag on',
+            ),
+            pytest.param(
+                {DEMO_RULE_OPTION: 'yes'},
+                f"--{DEMO_RULE}: the recording holds 'yes', not True or False",
+                id='a value that is no bool',
+            ),
+        ],
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.replay.playback', 'No demo: the recording cannot be replayed'
+    )
+    @pytest.mark.draws_frames
+    def test_a_demo_that_cannot_be_served_starts_nothing(
+        self, tmp_path, held, refusal, rule_values_read, caplog
+    ):
+        """A title screen's demo never ends the game: it is skipped with one WARNING."""
+        recording_path = recording_holding_options(
+            path=record_rule_reading_scene(tmp_path=tmp_path, rule_is_on=False), values=held
+        )
+        with running_scene(CountingScene) as manager:
+            live_scene = active_counting_scene(manager)
+            answers_before = current_flag_answers()
+            assert not start_playback_from_recording(
+                manager=manager, path=recording_path, then=live_scene, options=DEMO_FLAG_OPTIONS
+            )
+            step(manager)
+            assert manager.playback_session is None
+            assert manager.active_scene is live_scene
+            assert current_flag_answers() is answers_before
+        assert refusal in caplog.text
+
+    @pytest.mark.draws_frames
+    def test_an_instant_replay_keeps_the_runs_own_values(self, tmp_path, rule_values_read):
+        """Its journal is the same run: nothing is served, the run's answers stand."""
+        recording_path = record_rule_reading_scene(tmp_path=tmp_path, rule_is_on=True)
+        header, frames = recorded_trace(path=recording_path)
+        with running_scene(CountingScene) as manager:
+            live_scene = active_counting_scene(manager)
+            ask_demo_rule(value=True)
+            answers_before = current_flag_answers()
+            assert start_playback(
+                manager=manager,
+                header=header,
+                frames=frames,
+                then=live_scene,
+                options=PlaybackOptions(kind=INSTANT_PLAYBACK, flag_catalog=DEMO_FLAG_CATALOG),
+            )
+            step(manager)
+            assert manager.playback_session is not None
+            assert current_flag_answers() is answers_before
+            assert demo_rule_state().reason is FlagReason.STATIC

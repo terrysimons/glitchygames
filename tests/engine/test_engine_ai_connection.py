@@ -196,7 +196,10 @@ def test_no_lucid_circuit_gets_the_plain_doors(scene):
 @pytest.mark.parametrize('arguments', [(), ('--lucid-circuit',)])
 def test_a_browser_gets_the_plain_doors(scene, mocker, arguments):
     """The flag is unavailable there, whatever was asked, even with a service found."""
-    mocker.patch.object(feature_flags, 'sys', mocker.Mock(platform='emscripten'))
+    # Only the flags' module sees a page, as their availability asks it
+    mocker.patch.object(
+        feature_flags, 'browser_platform', mocker.Mock(in_browser=mocker.Mock(return_value=True))
+    )
     with command_line([*ARGUMENTS, *arguments]):
         engine = GameEngine(game=scene)
 

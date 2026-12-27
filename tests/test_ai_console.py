@@ -1861,7 +1861,7 @@ class HeldSpriteClient(FakeAIClient):
         self.hold.set()
 
     def _create(self, **request):
-        self.requests.append(request)
+        self.record_request(**request)
         reply = self.replies[min(len(self.requests), len(self.replies)) - 1]
         self.hold.wait(timeout=WAIT_SECONDS)
         if isinstance(reply, Exception):
@@ -2049,6 +2049,9 @@ def test_a_sprite_whose_text_does_not_build_posts_nothing(tmp_path, scene, mocke
 
 
 @pytest.mark.expected_log('ERROR', 'glitchygames.services.sprite_generation', 'AI API call failed')
+@pytest.mark.expected_log(
+    'WARNING', 'glitchygames.services.sprite_generation', 'AI generation failed: connection refused'
+)
 def test_an_unreachable_service_is_named(tmp_path, scene):
     """The AI service's address, and that it cannot be reached."""
     console = sprite_console(

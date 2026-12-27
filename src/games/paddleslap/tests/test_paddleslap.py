@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 import math
 import os
@@ -15,15 +16,11 @@ import pygame
 import pytest
 
 import paddleslap
+from glitchygames.checks import required
 from glitchygames.collision.layers import get_sprite_collision_rect
 from glitchygames.events import (
-    ControllerAxisEvent,
-    ControllerButtonEvent,
-    JoyAxisEvent,
-    JoyButtonEvent,
     KeyEvent,
 )
-from glitchygames.events.base import HashableEvent
 from glitchygames.exit_codes import ExitCode
 from glitchygames.game_objects.ball import (
     BallSpawnMode,
@@ -33,14 +30,17 @@ from glitchygames.game_objects.ball import (
     SpeedUpTrigger,
     speed_up_step_ratio,
 )
+from glitchygames.input.input_devices import InputMode
 from glitchygames.randomness import RANDOM_STREAM_KIND, reset_streams, stream_seed
 from glitchygames.replay.tools.golden_traces import (
     GoldenTraceEngine,
     GoldenTraceSceneManager,
     command_line,
 )
+from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
 from glitchygames.sources import advance_frame_clock
 from glitchygames.state import DiskSaveManager
+from glitchygames.testing.keys import qwerty_scancode
 from glitchygames.world import position_world_sprites
 from paddleslap import (
     GAME_OVER_IDLE_SECONDS,
@@ -53,11 +53,52 @@ from paddleslap import (
     PaddleSlapGameOverScene,
 )
 from paddleslap import log as paddleslap_log
+from tests.input.stand_in_devices import STAND_IN_PAD
+from tests.running_game_support import (
+    FOREIGN_SPRITE_SIZE,
+    GHOST_SECOND_SAMPLE_SECONDS,
+    GHOST_SECOND_SAMPLE_WORLD_X,
+    RunningGame,
+    add_sprites_without_engine_hooks,
+    key_event,
+    pad_button,
+    pad_button_handlers,
+    running_game,
+)
+from tests.world.frame_harness import running_scene
+from tests.world.test_frame_integration import step
 
 if TYPE_CHECKING:
+    import contextlib
+
     from pytest_mock import MockType
 
 PADDLESLAP_STREAM_TEST_SEED = 41
+# Player 1 steers with the pad whose instance id is 0, player 2 with instance id 1 (the game's
+# bindings): two stand-in mapped pads with those ids
+PLAYER_ONE_PAD = dataclasses.replace(
+    STAND_IN_PAD, name='Stand-in Game Pad 1', device_index=0, instance_id=0
+)
+PLAYER_TWO_PAD = dataclasses.replace(
+    STAND_IN_PAD, name='Stand-in Game Pad 2', device_index=1, instance_id=1
+)
+
+
+def _running_paddleslap(
+    *, input_mode: InputMode
+) -> contextlib.AbstractContextManager[tuple[RunningGame, Game]]:
+    """Run PaddleSlap in the engine's frame harness (1/60 frames), both players' pads plugged in.
+
+    Returns:
+        The running game and its scene, for the context's length (``running_game``).
+
+    """
+    return running_game(
+        scene_class=Game,
+        input_mode=input_mode,
+        stand_in_devices=(PLAYER_ONE_PAD, PLAYER_TWO_PAD),
+        frame_seconds=1 / 60,
+    )
 
 
 def _reference_stream(name: str) -> random.Random:
@@ -611,33 +652,58 @@ class TestPaddleslapGameOverDemo:
         scene.dt_tick(0.0)
         assert play_recording.call_count == 2
 
+    @pytest.mark.draws_frames
     @pytest.mark.parametrize(
-        ('handler_name', 'event_type', 'event_attributes'),
+        ('handler_name', 'input_mode', 'pressed'),
         [
-            ('on_key_down_event', pygame.KEYDOWN, {'key': pygame.K_LSHIFT, 'mod': 0}),
-            ('on_joy_button_down_event', pygame.JOYBUTTONDOWN, {'button': 0, 'instance_id': 0}),
             (
-                'on_controller_button_down_event',
-                pygame.CONTROLLERBUTTONDOWN,
-                {'button': 0, 'instance_id': 0},
+                'on_key_down_event',
+                InputMode.JOYSTICK,
+                key_event(event_type=pygame.KEYDOWN, key=pygame.K_LSHIFT),
+            ),
+            (
+                pad_button_handlers(input_mode=InputMode.JOYSTICK, pad=PLAYER_ONE_PAD)[0],
+                InputMode.JOYSTICK,
+                pad_button(
+                    input_mode=InputMode.JOYSTICK,
+                    pad=PLAYER_ONE_PAD,
+                    button=0,
+                    pressed=True,
+                ),
+            ),
+            (
+                pad_button_handlers(input_mode=InputMode.CONTROLLER, pad=PLAYER_ONE_PAD)[0],
+                InputMode.CONTROLLER,
+                pad_button(
+                    input_mode=InputMode.CONTROLLER,
+                    pad=PLAYER_ONE_PAD,
+                    button=0,
+                    pressed=True,
+                ),
             ),
         ],
     )
-    def test_a_press_restarts_the_idle_wait(
-        self, mocker, handler_name, event_type, event_attributes
-    ):
+    def test_a_press_restarts_the_idle_wait(self, mocker, handler_name, input_mode, pressed):
         """Any key or button press starts the idle stretch again."""
-        scene, play_recording = self.game_over_screen(mocker)
-        scene.advance_game_time(seconds=GAME_OVER_IDLE_SECONDS - 0.5)
+        with _running_paddleslap(input_mode=input_mode) as (game, playing):
+            scene = PaddleSlapGameOverScene(
+                final_score=3, high_scores=[{'score': 3}], options=playing.options
+            )
+            game.manager.switch_to_scene(scene)
+            assert game.manager.active_scene is scene
+            play_recording = mocker.patch.object(scene.scene_manager, 'play_recording')
+            press_handled = mocker.spy(scene, handler_name)
+            scene.advance_game_time(seconds=GAME_OVER_IDLE_SECONDS - 0.5)
 
-        getattr(scene, handler_name)(HashableEvent(type=event_type, **event_attributes))
-        scene.advance_game_time(seconds=GAME_OVER_IDLE_SECONDS - 0.5)
-        scene.dt_tick(0.0)
-        play_recording.assert_not_called()
+            game.run_frame(pressed)
+            assert press_handled.call_count == 1
+            scene.advance_game_time(seconds=GAME_OVER_IDLE_SECONDS - 0.5)
+            game.settle(frames=1)
+            play_recording.assert_not_called()
 
-        scene.advance_game_time(seconds=0.5)
-        scene.dt_tick(0.0)
-        play_recording.assert_called_once()
+            scene.advance_game_time(seconds=0.5)
+            game.settle(frames=1)
+            play_recording.assert_called_once()
 
     def test_restarting_starts_a_new_paddleslap_game(self, mocker):
         """SPACE starts a new Game, whatever scene ran last (a demo's own scenes included)."""
@@ -1121,74 +1187,85 @@ class TestPaddleslapGamepads:
     """Controller and joystick input steer the paddles (player 1 is device 0, player 2 is 1)."""
 
     @staticmethod
-    def _moved_up(game: Game, paddle) -> bool:
+    def _moved_up(game: RunningGame, paddle) -> bool:
         top_before = paddle.rect.top
-        game.dt_tick(0.1)
+        game.settle(frames=6)  # a tenth of a second
         return paddle.rect.top < top_before
 
+    @pytest.mark.draws_frames
     def test_controller_dpad_and_stick_move_the_paddles(self):
-        game = Game(options={**PADDLESLAP_TEST_OPTIONS, 'input_mode': 'controller'})
-
-        game.on_controller_button_down_event(
-            ControllerButtonEvent(
-                pygame.CONTROLLERBUTTONDOWN, button=pygame.CONTROLLER_BUTTON_DPAD_UP, instance_id=0
+        with _running_paddleslap(input_mode=InputMode.CONTROLLER) as (game, playing):
+            game.run_frame(
+                pad_button(
+                    input_mode=InputMode.CONTROLLER,
+                    pad=PLAYER_ONE_PAD,
+                    button=pygame.CONTROLLER_BUTTON_DPAD_UP,
+                    pressed=True,
+                ),
+                pygame.event.Event(
+                    pygame.CONTROLLERAXISMOTION,
+                    axis=pygame.CONTROLLER_AXIS_LEFTY,
+                    value=-32767,
+                    instance_id=PLAYER_TWO_PAD.instance_id,
+                ),
             )
-        )
-        game.on_controller_axis_motion_event(
-            ControllerAxisEvent(
-                pygame.CONTROLLERAXISMOTION,
-                axis=pygame.CONTROLLER_AXIS_LEFTY,
-                value=-32767,
-                instance_id=1,
-            )
-        )
-        assert self._moved_up(game, game.player1)
-        assert game.p2_actions.is_held('up')
+            assert self._moved_up(game, playing.player1)
+            assert playing.p2_actions.is_held('up')
 
-        game.on_controller_button_up_event(
-            ControllerButtonEvent(
-                pygame.CONTROLLERBUTTONUP, button=pygame.CONTROLLER_BUTTON_DPAD_UP, instance_id=0
+            game.run_frame(
+                pad_button(
+                    input_mode=InputMode.CONTROLLER,
+                    pad=PLAYER_ONE_PAD,
+                    button=pygame.CONTROLLER_BUTTON_DPAD_UP,
+                    pressed=False,
+                )
             )
-        )
-        assert not game.p1_actions.is_held('up')
+            assert not playing.p1_actions.is_held('up')
 
+    @pytest.mark.draws_frames
     def test_joystick_buttons_and_stick_move_the_paddles(self):
-        game = Game(options={**PADDLESLAP_TEST_OPTIONS, 'input_mode': 'joystick'})
-
-        game.on_joy_button_down_event(
-            JoyButtonEvent(
-                pygame.JOYBUTTONDOWN, button=pygame.CONTROLLER_BUTTON_DPAD_UP, joy=0, instance_id=0
+        with _running_paddleslap(input_mode=InputMode.JOYSTICK) as (game, playing):
+            game.run_frame(
+                pad_button(
+                    input_mode=InputMode.JOYSTICK,
+                    pad=PLAYER_ONE_PAD,
+                    button=pygame.CONTROLLER_BUTTON_DPAD_UP,
+                    pressed=True,
+                ),
+                pygame.event.Event(
+                    pygame.JOYAXISMOTION,
+                    axis=pygame.CONTROLLER_AXIS_LEFTY,
+                    value=-1.0,
+                    joy=PLAYER_TWO_PAD.instance_id,
+                    instance_id=PLAYER_TWO_PAD.instance_id,
+                ),
             )
-        )
-        game.on_joy_axis_motion_event(
-            JoyAxisEvent(
-                pygame.JOYAXISMOTION,
-                axis=pygame.CONTROLLER_AXIS_LEFTY,
-                value=-1.0,
-                joy=1,
-                instance_id=1,
+            assert self._moved_up(game, playing.player1)
+            assert playing.p2_actions.is_held('up')
+
+            game.run_frame(
+                pad_button(
+                    input_mode=InputMode.JOYSTICK,
+                    pad=PLAYER_ONE_PAD,
+                    button=pygame.CONTROLLER_BUTTON_DPAD_UP,
+                    pressed=False,
+                )
             )
-        )
-        assert self._moved_up(game, game.player1)
-        assert game.p2_actions.is_held('up')
-
-        game.on_joy_button_up_event(
-            JoyButtonEvent(
-                pygame.JOYBUTTONUP, button=pygame.CONTROLLER_BUTTON_DPAD_UP, joy=0, instance_id=0
-            )
-        )
-        assert not game.p1_actions.is_held('up')
+            assert not playing.p1_actions.is_held('up')
 
 
-def test_a_space_release_without_its_press_neither_pauses_nor_quits():
+@pytest.mark.draws_frames
+def test_a_space_release_without_its_press_neither_pauses_nor_quits(mocker):
     """Space released after a press the game never saw (made in another scene) does nothing."""
-    game = Game(options=dict(PADDLESLAP_TEST_OPTIONS))
+    with _running_paddleslap(input_mode=InputMode.JOYSTICK) as (game, playing):
+        released = mocker.spy(playing, 'on_key_up_event')
 
-    game.on_key_up_event(
-        KeyEvent(pygame.KEYUP, key=pygame.K_SPACE, scancode=pygame.KSCAN_SPACE, mod=0)
-    )
+        game.key_up(pygame.K_SPACE)
 
-    assert game.next_scene is None
+        assert released.call_count == 1
+        assert game.manager.active_scene is playing
+        assert playing.next_scene is None
+        assert not game.manager.quit_requested
 
 
 @pytest.mark.parametrize('version_flag', ['-v', '--version'])
@@ -1254,3 +1331,126 @@ def test_building_the_game_compiles_nothing_it_did_not_declare():
     Game(options=dict(PADDLESLAP_TEST_OPTIONS))
 
     assert audio.sounds.statistics().compiles == declared
+
+
+def _posted_key(*, event_type: int, key: int) -> pygame.event.Event:
+    """Return a key press or release to post, as SDL posts it (with its US QWERTY scancode)."""
+    return pygame.event.Event(
+        event_type, key=key, scancode=qwerty_scancode(key=key), mod=pygame.KMOD_NONE, unicode=''
+    )
+
+
+# Frames W is held before the pause, and frames run after the resume
+FRAMES_MOVING_BEFORE_THE_PAUSE = 3
+FRAMES_AFTER_THE_RESUME = 10
+
+
+class TestPaddleslapPauseAndResume:
+    """Pausing and resuming through the real frame loop and the engine's pause screen.
+
+    bugs/2026-12-13-input-changed-during-the-pause-screen-is-lost.md: the paused game learns at
+    the resume what changed on the pause screen, before its next frame, and PaddleSlap pauses only
+    on the release that is the pause key's.
+    """
+
+    @staticmethod
+    def _pause_while_moving_up(manager: GoldenTraceSceneManager) -> Game:
+        """Hold W for a few frames, then press and let go of SPACE: the pause screen comes up.
+
+        Returns:
+            The paused game.
+
+        """
+        game = manager.active_scene
+        assert isinstance(game, Game)
+        step(manager, _posted_key(event_type=pygame.KEYDOWN, key=pygame.K_w))
+        step(manager, frames=FRAMES_MOVING_BEFORE_THE_PAUSE)
+        assert game.p1_actions.is_held('up')
+        step(
+            manager,
+            _posted_key(event_type=pygame.KEYDOWN, key=pygame.K_SPACE),
+            _posted_key(event_type=pygame.KEYUP, key=pygame.K_SPACE),
+        )
+        assert isinstance(manager.active_scene, PauseScene)
+        return game
+
+    @pytest.mark.draws_frames
+    def test_w_let_go_on_the_pause_screen_stops_the_paddle_at_the_resume(self):
+        """The triage's case: the paddle no longer moves on after the resume."""
+        with running_scene(Game) as manager:
+            game = self._pause_while_moving_up(manager)
+            step(manager, _posted_key(event_type=pygame.KEYUP, key=pygame.K_w))
+            step(manager, _posted_key(event_type=pygame.KEYDOWN, key=pygame.K_SPACE))
+            step(manager, _posted_key(event_type=pygame.KEYUP, key=pygame.K_SPACE))
+            assert manager.active_scene is game
+            paddle_y = game.player1.rect.y
+
+            step(manager, frames=FRAMES_AFTER_THE_RESUME)
+
+            assert manager.active_scene is game
+            assert not game.p1_actions.is_held('up')
+            assert game.player1.rect.y == paddle_y
+
+    @pytest.mark.draws_frames
+    def test_a_key_let_go_with_the_resume_does_not_pause_again(self):
+        """A key-up reaching the game before its next tick after a resume never pauses it.
+
+        W is let go in the batch that resumes, after SPACE: it reaches the resumed game before
+        its next frame. The game's ``just_released('pause')`` from the pause it made is still
+        set then (``begin_frame`` runs in ``dt_tick``), and read alone it paused the game again.
+        """
+        with running_scene(Game) as manager:
+            game = self._pause_while_moving_up(manager)
+            step(manager, _posted_key(event_type=pygame.KEYDOWN, key=pygame.K_SPACE))
+            step(
+                manager,
+                _posted_key(event_type=pygame.KEYUP, key=pygame.K_SPACE),
+                _posted_key(event_type=pygame.KEYUP, key=pygame.K_w),
+            )
+
+            step(manager)
+
+            assert manager.active_scene is game
+            assert not game.p1_actions.is_held('up')
+
+
+@pytest.mark.draws_frames
+def test_one_escape_asks_to_quit_once():
+    """One Esc, pressed then let go, asks to quit once: on its release, as every scene does.
+
+    Each half counts (``RunningGame.quits_asked_for_by``), so a press that quit as well would
+    show (bugs/2026-12-19-escape-on-the-pause-or-game-over-screen-asks-to-quit-twice.md).
+    """
+    with _running_paddleslap(input_mode=InputMode.JOYSTICK) as (game, _scene):
+        if not isinstance(game.manager.active_scene, Game):
+            pytest.fail(f'The game is not up: {game.manager.active_scene}')
+
+        assert game.quits_asked_for_by(pygame.K_ESCAPE) == (0, 1)
+
+
+class TestSpritesWithoutEngineHooks:
+    """A scene's group may hold sprites the game did not make: its tick asks each one first.
+
+    bugs/2026-12-19-games-tick-every-sprite-of-their-scene-unasked.md: the scene's logic called
+    ``dt_tick`` on every sprite of ``all_sprites``, so a replay's ghost added as its docstring
+    says, or a plain pygame sprite, ended the game at the next frame.
+    """
+
+    @pytest.mark.draws_frames
+    def test_a_ghost_and_a_plain_pygame_sprite_in_the_scene_play_along(self):
+        """The frames run on, the ghost follows the scene's game time, the plain sprite stays."""
+        with _running_paddleslap(input_mode=InputMode.JOYSTICK) as (game, scene):
+            sprites = add_sprites_without_engine_hooks(scene=scene)
+            game_time_before = scene.game_time
+
+            game.settle(frames=3)
+
+            assert scene.game_time >= game_time_before + GHOST_SECOND_SAMPLE_SECONDS
+            assert isinstance(game.manager.active_scene, Game)
+            assert sprites.ghost.alive()
+            assert sprites.ghost.world_x == GHOST_SECOND_SAMPLE_WORLD_X
+            ghost_rect = required(sprites.ghost.rect, what="the ghost's rect")
+            assert ghost_rect.size == (FOREIGN_SPRITE_SIZE, FOREIGN_SPRITE_SIZE)
+            assert sprites.plain in scene.all_sprites
+            plain_rect = required(sprites.plain.rect, what="the plain sprite's rect")
+            assert plain_rect.topleft == (FOREIGN_SPRITE_SIZE, FOREIGN_SPRITE_SIZE)

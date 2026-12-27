@@ -19,13 +19,27 @@ pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 
 def test_an_element_the_page_has_is_returned(mocker: MockerFixture) -> None:
-    """The page's own element comes back, the very object the page holds."""
+    """The page's own element comes back (a fresh proxy each lookup, equal to the element)."""
     page = StandInPage(element_ids=('status',))
     browser_page = load_browser_module(mocker=mocker, page=page, module_name='browser_page')
 
     element = browser_page.element_by_id(element_id='status')
 
-    assert element is page.document.body.children[0]
+    assert element == page.document.body.children[0]
+
+
+def test_each_lookup_is_a_fresh_proxy_of_the_same_element(mocker: MockerFixture) -> None:
+    """Pyodide makes a new JsProxy per lookup: ``is`` fails, ``==`` (JavaScript's ===) holds."""
+    page = StandInPage(element_ids=('status', 'canvas'))
+    browser_page = load_browser_module(mocker=mocker, page=page, module_name='browser_page')
+
+    first = browser_page.element_by_id(element_id='status')
+    second = browser_page.element_by_id(element_id='status')
+    other = browser_page.element_by_id(element_id='canvas')
+
+    assert first is not second
+    assert first == second
+    assert first != other
 
 
 def test_a_missing_element_is_none_not_js_null(mocker: MockerFixture) -> None:

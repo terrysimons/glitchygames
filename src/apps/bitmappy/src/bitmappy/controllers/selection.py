@@ -177,6 +177,22 @@ class ControllerSelection:  # ruff: ignore[too-many-public-methods]
 
             LOG.debug("Controller %s selected animation '%s'", self.controller_id, animation_name)
 
+    def rename_animation(self, *, old_name: str, new_name: str) -> None:
+        """Follow a renamed animation: the selection and its history entries take the new name.
+
+        The frame the selection is on is the same frame object, so only the names change.
+
+        Args:
+            old_name: The animation's name before the rename.
+            new_name: The animation's name after it.
+
+        """
+        if self.state.selected_animation == old_name:
+            self.state.selected_animation = new_name
+        for entry in self.state.navigation_history or []:
+            if entry['animation'] == old_name:
+                entry['animation'] = new_name
+
     def set_frame(self, frame_index: int) -> None:
         """Set the selected frame for this controller.
 

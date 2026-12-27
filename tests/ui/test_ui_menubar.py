@@ -5,8 +5,10 @@ menu item management, event handling and drawing, on real surfaces and sprite gr
 """
 
 import pygame
+import pytest
 
 from glitchygames.ui import MenuBar, MenuItem
+from tests.ui.running_widgets_support import running_widgets
 
 # Test constants to avoid magic values
 TEST_BORDER_WIDTH = 2
@@ -158,24 +160,48 @@ class TestMenuBarFunctionality:
         menubar.has_focus = False
         assert not menubar.has_focus
 
-    def test_menubar_mouse_events(self):
-        """Test MenuBar mouse button events press the menu under the mouse."""
-        menubar = _create_menubar()
-        file_menu = _create_menu_item(menubar.all_sprites, 'File')
-        menubar.add_menu(file_menu)
-        position = file_menu.rect.center
+    @pytest.mark.draws_frames
+    def test_menubar_mouse_events(self, mocker):
+        """A press on the bar over a menu presses it; the release over it lets it go.
 
-        # Test mouse button down event
-        menubar.on_left_mouse_button_down_event(
-            pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=position, button=1)
-        )
-        assert file_menu.is_active is True
+        On the running stage the bar hands the press to the menu under the pointer, which is then
+        held (active). The release over the menu chooses it and lets it go, so it is inactive
+        afterwards, as real frames show (the owner, 2026-12-18; the old hand-called test had it
+        stay active; bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md).
+        """
+        with running_widgets() as stage:
+            menubar = MenuBar(
+                x=0,
+                y=0,
+                width=TEST_MENUBAR_WIDTH,
+                height=TEST_MENUBAR_HEIGHT,
+                name='test_menubar',
+                groups=stage.groups,
+            )
+            file_menu = _create_menu_item(stage.groups, 'File')
+            menubar.add_menu(file_menu)
+            stage.place(menubar)
+            position = file_menu.rect.center
+            pressed = mocker.spy(menubar, 'on_left_mouse_button_down_event')
+            released = mocker.spy(menubar, 'on_left_mouse_button_up_event')
+            menu_pressed = mocker.spy(file_menu, 'on_left_mouse_button_down_event')
+            stage.move_mouse(position)
 
-        # Test mouse button up event (the bar presses the menu again: it stays open)
-        menubar.on_left_mouse_button_up_event(
-            pygame.event.Event(pygame.MOUSEBUTTONUP, pos=position, button=1)
-        )
-        assert file_menu.is_active is True
+            stage.mouse_down(position)
+            assert pressed.call_count == 1
+            # The menu gets the press twice: from the scene, and from the bar, which presses the
+            # menu under the mouse (without the bar's, once). The bar's second press is redundant
+            # and harmless today (a press only sets state); a later fix that drops it, so this
+            # becomes 1, is an intended change, not a regression
+            assert menu_pressed.call_count == 2
+            assert file_menu.is_active is True
+
+            stage.mouse_up(position)
+            assert released.call_count == 1
+            assert file_menu.is_active is False
+            # The choice the release posted reaches the scene in the next frame
+            stage.run_frame()
+            assert [choice.menu.name for choice in stage.scene.menu_choices] == ['File']
 
     def test_menubar_rendering(self):
         """Test MenuBar draws its background and blits its menus in update()."""

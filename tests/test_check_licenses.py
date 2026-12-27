@@ -34,14 +34,24 @@ pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 OWN_PACKAGES = frozenset({'glitchygames', 'bitmappy'})
 
 
-def library(name: str, *licenses: object, version: str = '1.0') -> dict[str, Any]:
+def library(
+    name: str, *licenses: object, version: str = '1.0', purl_type: str = 'pypi'
+) -> dict[str, Any]:
     """Return a CycloneDX library component with these license entries (any JSON, as SBOMs hold).
+
+    Its purl is a PyPI package's unless ``purl_type`` names another ecosystem.
 
     Returns:
         The component.
 
     """
-    return {'type': 'library', 'name': name, 'version': version, 'licenses': list(licenses)}
+    return {
+        'type': 'library',
+        'name': name,
+        'version': version,
+        'purl': f'pkg:{purl_type}/{name}@{version}',
+        'licenses': list(licenses),
+    }
 
 
 def spdx(identifier: str) -> dict[str, Any]:
@@ -235,7 +245,11 @@ def test_the_policy_lists_are_consistent():
 
 def test_every_override_names_a_license_the_policy_can_read():
     """An override is a real license with its source, never an unreadable string."""
-    for package, (license_string, source) in PACKAGE_LICENSE_OVERRIDES.items():
+    pinned = check_licenses.SWIFT_PACKAGE_LICENSE_OVERRIDES.items()
+    for package, (license_string, source) in [
+        *PACKAGE_LICENSE_OVERRIDES.items(),
+        *((key, (override.license, override.source)) for key, override in pinned),
+    ]:
         assert check_licenses.normalize_license(license_string) not in {UNREVIEWED, UNSPECIFIED}, (
             package
         )
@@ -341,3 +355,269 @@ def test_main_fails_on_an_unreadable_sbom(tmp_path: Path, capsys, content, messa
 
     assert check_licenses.main(['--sbom', str(sbom)]) == 1
     assert message in capsys.readouterr().err
+
+
+def test_main_skips_the_projects_the_named_lock_locks_for_itself(tmp_path: Path, capsys):
+    """Another lock's own project (infra/'s glitchy-site) carries no license and is skipped."""
+    sbom = write_sbom(
+        path=tmp_path / 'sbom.json',
+        components=[library('glitchy-site'), library('boto3', spdx('Apache-2.0'))],
+    )
+    lock = write_uv_lock(path=tmp_path / 'uv.lock', editable=['glitchy-site'], registry=['boto3'])
+
+    assert check_licenses.main(['--sbom', str(sbom)]) == 1
+    assert 'glitchy-site' in capsys.readouterr().err
+    assert check_licenses.main(['--sbom', str(sbom), '--lock', str(lock)]) == 0
+    assert capsys.readouterr().out == (
+        f'License policy OK: sbom.json of {lock.as_posix()}, 2 libraries\n'
+    )
+
+
+def test_main_fails_when_the_named_lock_is_missing(tmp_path: Path, capsys):
+    """A lock that does not exist is an error, never a check without its own projects."""
+    sbom = write_sbom(path=tmp_path / 'sbom.json', components=[])
+
+    assert check_licenses.main(['--sbom', str(sbom), '--lock', str(tmp_path / 'uv.lock')]) == 1
+    assert 'No lock file at' in capsys.readouterr().err
+
+
+def write_uv_lock(*, path: Path, editable: list[str], registry: list[str]) -> Path:
+    """Write a uv.lock with these editable (own) and registry packages.
+
+    Returns:
+        Its path.
+
+    """
+    tables = [
+        f'[[package]]\nname = "{name}"\nsource = {{ editable = "." }}\n' for name in editable
+    ] + [
+        f'[[package]]\nname = "{name}"\nsource = {{ registry = "https://pypi.org/simple" }}\n'
+        for name in registry
+    ]
+    path.write_text('version = 1\n\n' + '\n'.join(tables), encoding='utf-8')
+    return path
+
+
+def write_package_resolved(*, path: Path, pins: list[tuple[str, str, str]]) -> Path:
+    """Write a Package.resolved with these (location, version, revision) pins.
+
+    Returns:
+        Its path.
+
+    """
+    path.write_text(
+        json.dumps({
+            'pins': [
+                {
+                    'identity': location.rsplit('/', 1)[-1].lower(),
+                    'kind': 'remoteSourceControl',
+                    'location': location,
+                    'state': {'revision': revision, 'version': version},
+                }
+                for location, version, revision in pins
+            ],
+            'version': 3,
+        }),
+        encoding='utf-8',
+    )
+    return path
+
+
+TOMLDECODER_LOCATION = 'https://github.com/dduan/TOMLDecoder'
+TOMLDECODER_REVISION = 'a2bbd2796fe3064e107de18cb56031052c4fa899'
+
+
+def tomldecoder(*, version: str = '0.4.5') -> dict[str, Any]:
+    """Return TOMLDecoder's component as syft writes it from a Package.resolved (no license).
+
+    Returns:
+        The component.
+
+    """
+    return {
+        'type': 'library',
+        'name': 'tomldecoder',
+        'version': version,
+        'purl': f'pkg:swift/github.com/dduan/tomldecoder@{version}',
+    }
+
+
+@pytest.mark.parametrize(
+    ('lock_name', 'lock_text'),
+    [
+        # The reviewer's plants (2026-12-19): syft read each as no packages at all
+        ('Package.resolved', '{"pins": "broken", "version": 9}\n'),
+        ('uv.lock', 'version = 1\n\n[[packages]]\nname = "boto3"\n'),
+    ],
+)
+def test_a_lock_that_cannot_be_read_fails_rather_than_passing_empty(
+    tmp_path: Path, capsys, lock_name: str, lock_text: str
+):
+    """An empty SBOM of a malformed lock is not "OK, 0 libraries": exit 1, naming the lock."""
+    lock = tmp_path / lock_name
+    lock.write_text(lock_text, encoding='utf-8')
+    sbom = write_sbom(path=tmp_path / 'sbom.json', components=[])
+
+    assert check_licenses.main(['--sbom', str(sbom), '--lock', str(lock)]) == 1
+    captured = capsys.readouterr()
+    assert str(lock) in captured.err
+    assert 'License policy OK' not in captured.out
+
+
+def test_every_package_a_lock_pins_must_be_in_its_sbom(tmp_path: Path, capsys):
+    """The conservation check: a pinned package syft dropped fails, named, as does one extra."""
+    lock = write_uv_lock(
+        path=tmp_path / 'uv.lock', editable=['glitchy-site'], registry=['boto3', 'jsii']
+    )
+    sbom = write_sbom(
+        path=tmp_path / 'sbom.json',
+        components=[
+            library('glitchy-site'),
+            library('boto3', spdx('Apache-2.0')),
+            library('stray', spdx('MIT')),
+        ],
+    )
+
+    assert check_licenses.main(['--sbom', str(sbom), '--lock', str(lock)]) == 1
+
+    error = capsys.readouterr().err
+    assert f'The SBOM lacks 1 package(s) {lock.as_posix()} pins' in error
+    assert error.splitlines()[0].endswith(': jsii')
+    assert error.splitlines()[1] == (
+        f'The SBOM holds 1 package(s) {lock.as_posix()} does not pin: stray'
+    )
+
+
+def test_an_empty_sbom_of_a_readable_lock_fails(tmp_path: Path, capsys):
+    """A lock syft read as nothing (a format it no longer knows) fails on what it lacks."""
+    lock = write_package_resolved(
+        path=tmp_path / 'Package.resolved',
+        pins=[(TOMLDECODER_LOCATION, '0.4.5', TOMLDECODER_REVISION)],
+    )
+    sbom = write_sbom(path=tmp_path / 'sbom.json', components=[])
+
+    assert check_licenses.main(['--sbom', str(sbom), '--lock', str(lock)]) == 1
+    assert 'The SBOM lacks 1 package(s)' in capsys.readouterr().err
+
+
+def test_another_locks_registry_package_named_like_a_root_member_is_checked(tmp_path: Path, capsys):
+    """With --lock only that lock's own projects are skipped: a PyPI 'bitmappy' is checked."""
+    lock = write_uv_lock(path=tmp_path / 'uv.lock', editable=['service'], registry=['bitmappy'])
+    sbom = write_sbom(
+        path=tmp_path / 'sbom.json',
+        components=[library('service'), library('bitmappy', spdx('GPL-3.0-only'))],
+    )
+
+    assert check_licenses.main(['--sbom', str(sbom), '--lock', str(lock)]) == 1
+    assert "bitmappy 1.0: 'GPL-3.0-only'" in capsys.readouterr().err
+
+
+def test_the_root_locks_own_projects_are_the_engine_and_every_member():
+    """For the root lock, --lock skips what the workspace's own projects did."""
+    from scripts.lock_files import own_projects
+
+    root = check_licenses.PROJECT_ROOT
+    assert own_projects(lock=root / 'uv.lock') == check_licenses.project_packages(project_root=root)
+
+
+def test_a_swift_override_covers_only_its_own_ecosystem():
+    """A PyPI package named like a Swift one takes no Swift override, and the reverse."""
+    sbom = {'components': [library('tomldecoder'), tomldecoder()]}
+
+    violations = check_licenses.check_sbom(sbom, own_packages=frozenset())
+
+    assert [(violation.package, violation.version) for violation in violations] == [
+        ('tomldecoder', '1.0')
+    ]
+
+
+def test_a_swift_override_read_at_another_version_fails(tmp_path: Path, capsys):
+    """A new TOMLDecoder version must have its license read again: exit 1, saying so."""
+    lock = write_package_resolved(
+        path=tmp_path / 'Package.resolved',
+        pins=[(TOMLDECODER_LOCATION, '0.4.6', TOMLDECODER_REVISION)],
+    )
+    sbom = write_sbom(path=tmp_path / 'sbom.json', components=[tomldecoder(version='0.4.6')])
+
+    with pytest.raises(check_licenses.StaleLicenseOverrideError, match=r'read at 0\.4\.5'):
+        check_licenses.check_sbom(json.loads(sbom.read_text()), own_packages=frozenset())
+    assert check_licenses.main(['--sbom', str(sbom), '--lock', str(lock)]) == 1
+    assert 'locked at 0.4.6' in capsys.readouterr().err
+
+
+def test_a_swift_override_read_at_another_revision_fails(tmp_path: Path, capsys):
+    """The same version at another revision (a moved tag) must be read again too."""
+    lock = write_package_resolved(
+        path=tmp_path / 'Package.resolved', pins=[(TOMLDECODER_LOCATION, '0.4.5', 'f' * 40)]
+    )
+    sbom = write_sbom(path=tmp_path / 'sbom.json', components=[tomldecoder()])
+
+    assert check_licenses.main(['--sbom', str(sbom), '--lock', str(lock)]) == 1
+    assert f'locked at 0.4.5 ({"f" * 40})' in capsys.readouterr().err
+
+
+def test_a_stale_override_without_a_lock_fails_the_check(tmp_path: Path, capsys):
+    """Without --lock, the SBOM's own version still has to match the pinned override's."""
+    sbom = write_sbom(path=tmp_path / 'sbom.json', components=[tomldecoder(version='0.5.0')])
+
+    assert check_licenses.main(['--sbom', str(sbom)]) == 1
+    assert 'read at 0.4.5' in capsys.readouterr().err
+
+
+def test_our_package_resolved_matches_its_pinned_overrides():
+    """src/quicklook/Package.resolved: every pin has an override at its version and revision."""
+    from scripts.lock_files import swift_pins
+
+    lock = check_licenses.PROJECT_ROOT / 'src' / 'quicklook' / 'Package.resolved'
+
+    assert set(swift_pins(lock=lock)) <= set(check_licenses.SWIFT_PACKAGE_LICENSE_OVERRIDES)
+    assert check_licenses.stale_swift_overrides(lock=lock) == []
+
+
+def test_an_sbom_component_without_a_purl_takes_no_override():
+    """No purl, no ecosystem: no table applies (syft writes a purl for every package)."""
+    component = {'type': 'library', 'name': 'arrow', 'version': '1.0'}
+
+    assert check_licenses.license_override(component) is None
+    assert (
+        check_licenses.license_override({**component, 'purl': 'pkg:pypi/arrow@1.0'})
+        == (PACKAGE_LICENSE_OVERRIDES['arrow'])
+    )
+
+
+def test_an_exception_clears_only_the_pypi_package_it_was_written_for():
+    """The reviewer's plant: a GPL Swift package named ansible-core is denied; PyPI's passes.
+
+    The owner, 2026-12-21: EXCEPTIONS apply only to ``pkg:pypi`` components.
+    """
+    assert 'ansible-core' in EXCEPTIONS
+    sbom = {
+        'components': [
+            library('ansible-core', spdx('GPL-3.0-or-later')),
+            library('ansible-core', spdx('GPL-3.0-or-later'), purl_type='swift'),
+        ]
+    }
+
+    violations = check_licenses.check_sbom(sbom, own_packages=frozenset())
+
+    assert [(violation.package, violation.category) for violation in violations] == [
+        ('ansible-core', ViolationCategory.DENIED)
+    ]
+    assert (
+        check_licenses.check_sbom({'components': sbom['components'][:1]}, own_packages=frozenset())
+        == []
+    )
+
+
+def test_a_component_without_a_purl_takes_no_exception():
+    """No purl, no ecosystem: an exception written for a PyPI package does not apply."""
+    component = {
+        'type': 'library',
+        'name': 'yamllint',
+        'version': '1.0',
+        'licenses': [spdx('GPL-3.0-or-later')],
+    }
+
+    violations = check_licenses.check_sbom({'components': [component]}, own_packages=frozenset())
+
+    assert [violation.package for violation in violations] == ['yamllint']

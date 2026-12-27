@@ -1,8 +1,8 @@
 """No test file or conftest redirects the standard streams with ``contextlib``.
 
 ``redirect_stdout`` and ``redirect_stderr`` swap ``sys.stdout`` and ``sys.stderr`` for a block.
-The repository runs pytest with live logging (``--log-cli-level=DEBUG``), whose handler suspends
-and resumes global capture on each log line it prints (``_pytest/logging.py`` into
+The repository runs pytest with live logging (``--log-cli-level``, WARNING by default), whose
+handler suspends and resumes global capture on each log line it prints (``_pytest/logging.py`` into
 ``_pytest/capture.py``); resuming puts pytest's own file back on ``sys.stderr``, over the redirect,
 so whatever the code under test printed after its first log line is lost and the test sees an
 empty string. Such a test passes under ``-s`` and fails in CI.
@@ -21,36 +21,12 @@ import ast
 
 import pytest
 
-from tests.ast_scanning import PROJECT_ROOT
+from tests.ast_scanning import PROJECT_ROOT, SKIPPED_FOLDERS, repository_test_files
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 REDIRECT_NAMES = frozenset({'redirect_stdout', 'redirect_stderr'})
 MESSAGE = "use pytest's capsys or capfd: live logging overwrites a redirect_stdout/redirect_stderr"
-# Folders that hold installed packages or tool caches, not the repository's tests
-SKIPPED_FOLDERS = frozenset({'.venv', '.nox', '.git', 'node_modules', '.tox'})
-
-
-def _is_test_file(*, path) -> bool:
-    """Return whether a path is a test module or a conftest."""
-    return (
-        path.name == 'conftest.py'
-        or path.name.startswith('test_')
-        or path.name.endswith('_test.py')
-    )
-
-
-def repository_test_files() -> list:
-    """Return every test file and conftest of the engine's tests and of each member's tests."""
-    roots = [PROJECT_ROOT / 'tests']
-    roots.extend(
-        folder
-        for folder in (PROJECT_ROOT / 'src').rglob('tests')
-        if folder.is_dir() and not SKIPPED_FOLDERS.intersection(folder.parts)
-    )
-    return sorted({
-        path for root in roots for path in root.rglob('*.py') if _is_test_file(path=path)
-    })
 
 
 def redirect_lines(*, source: str) -> list[int]:
@@ -74,7 +50,10 @@ def redirect_lines(*, source: str) -> list[int]:
 
 def test_the_tests_of_the_engine_and_every_member_are_scanned():
     """An empty scan would pass for any code: the engine's tests and a member's are there."""
-    relative = {path.relative_to(PROJECT_ROOT).as_posix() for path in repository_test_files()}
+    relative = {
+        path.relative_to(PROJECT_ROOT).as_posix()
+        for path in repository_test_files(project_root=PROJECT_ROOT)
+    }
 
     assert 'tests/test_stream_redirect_source_guard.py' in relative
     assert 'src/demos/mascot-demo-art/tests/conftest.py' in relative
@@ -83,7 +62,7 @@ def test_the_tests_of_the_engine_and_every_member_are_scanned():
 
 @pytest.mark.parametrize(
     'path',
-    repository_test_files(),
+    repository_test_files(project_root=PROJECT_ROOT),
     ids=lambda path: path.relative_to(PROJECT_ROOT).as_posix(),
 )
 def test_no_test_redirects_the_standard_streams(path):

@@ -536,6 +536,7 @@ class TestGeneratedFiles:
         for module in (
             'browser_boot.py',
             'browser_page.py',
+            'browser_tasks.py',
             'browser_storage.py',
             'browser_clipboard.py',
             'browser_user_files.py',
@@ -872,6 +873,7 @@ class TestMain:
             'browser_font_client.py',
             'browser_page.py',
             'browser_storage.py',
+            'browser_tasks.py',
             'browser_user_files.py',
             'glitchygames.zip',
             'index.html',
@@ -944,6 +946,22 @@ class TestMain:
 
         assert f'--page-header-background: {light.header_background};' in page
         assert '<header><a href="../">GlitchyGames</a></header>' in page
+
+    def test_the_index_links_the_docs_by_their_address_wherever_it_is_served(self):
+        """The documentation link is the docs' site_url, not ../ (the website's home page).
+
+        The index is served under the docs as play/ and on play.glitchy.games as /games/,
+        where ../ is the website's home page, not the documentation. The address is
+        zensical.yml's site_url.
+        """
+        page = build_browser_bundle.site_index_page()
+        configuration = (REPOSITORY_DIRECTORY / 'zensical.yml').read_text(encoding='utf-8')
+        site_url = re.search(r'^site_url: (\S+)$', configuration, flags=re.MULTILINE)
+
+        assert site_url is not None
+        assert site_url[1] == build_browser_bundle.DOCS_SITE_URL
+        assert f'<a href="{site_url[1]}">GlitchyGames documentation</a>' in page
+        assert '<a href="../">GlitchyGames documentation</a>' not in page
 
     def test_all_takes_no_game_arguments(self, tmp_path, capsys):
         wheel = tmp_path / WHEEL_NAME
@@ -1496,8 +1514,15 @@ BROWSER_UNREACHED_STARTS: Final[dict[str, UnreachedStart]] = {
     'glitchygames.process:_run_owned_child': UnreachedStart(
         calls=('subprocess.Popen',), gate='the launcher itself: its callers are listed here'
     ),
+    'glitchygames.process:end_with_the_parent': UnreachedStart(
+        calls=('threading.Thread',),
+        gate='raises NotAChildProcessError first: a page has no multiprocessing parent',
+    ),
     'glitchygames.process:start_command': UnreachedStart(
         calls=('subprocess.Popen',), gate='the launcher itself: its callers are listed here'
+    ),
+    'glitchygames.process:_start_the_watcher': UnreachedStart(
+        calls=('subprocess.Popen',), gate='start_command only: its callers are listed here'
     ),
     'glitchygames.process:_list_group': UnreachedStart(
         calls=('subprocess.run',), gate='stopping a started child: nothing is started on a page'
@@ -1510,7 +1535,7 @@ BROWSER_UNREACHED_STARTS: Final[dict[str, UnreachedStart]] = {
     ),
     'glitchygames.replay.rebuild:_supervise': UnreachedStart(
         calls=('run_command',),
-        gate='a replay restart: RESTARTS_AVAILABLE is False on emscripten (replay/controls.py)',
+        gate='a replay restart: restarts_available() is False in a page (replay/controls.py)',
     ),
     'glitchygames.replay.tools.cache_tools:run_each_game': UnreachedStart(
         calls=('run_command',), gate='a cache tool only'
@@ -1957,6 +1982,11 @@ class TestBrowserCodePaths:
                 'import multiprocessing\nmultiprocessing.Process().start()\n',
                 'multiprocessing.Process',
             ),
+            (
+                'import multiprocessing\nmultiprocessing.get_context("spawn").Process().start()\n',
+                'multiprocessing.get_context',
+            ),
+            ('import multiprocessing\nmultiprocessing.Manager()\n', 'multiprocessing.Manager'),
             ('import os\nos.execv("a", [])\n', 'os.execv'),
             ('import asyncio\nasyncio.to_thread(print)\n', 'asyncio.to_thread'),
             (
@@ -2019,7 +2049,7 @@ BROWSER_RUN_TICK_LIMIT: Final[int] = 200
 
 # Run in a child Python. It fakes the page first: sys.platform becomes the browser's (the way the
 # engine's own tests fake a page) before the game and the engine are imported, so import-time
-# platform gates (RESTARTS_AVAILABLE) and import-time starts come out as on a page. Only pygame and
+# platform gates and import-time starts come out as on a page. Only pygame and
 # the standard-library modules the probe patches or checks calls through are imported first, on the
 # desktop's platform: under emscripten pygame-ce takes the path of Pyodide's static build, which a
 # desktop pygame lacks, and on Windows asyncio would pick its Unix event loop and subprocess and
@@ -2179,7 +2209,8 @@ game_class = getattr(importlib.import_module(settings['module']), settings['scen
 from glitchygames.engine import GameEngine
 from glitchygames.recording import post_input_event
 
-sys.argv = [settings['command']]
+# The flag is the tests' own: boot.py gives the game its command alone
+sys.argv = [settings['command'], '--no-unhandled-events']
 ticks = []
 
 
@@ -2341,8 +2372,13 @@ BROWSER_STARTER_CALLS: Final[dict[str, str]] = {
     # _thread.start_joinable_thread, the only row that reaches it: threading binds its own alias
     # at import, so Thread.start never goes through the patched _thread attribute
     '_thread.start_joinable_thread': '_thread.start_joinable_thread(print)',
-    # BaseProcess.start: the only row that reaches it (Pool and ProcessPoolExecutor stop earlier)
+    # BaseProcess.start: the only rows that reach it (Pool and ProcessPoolExecutor stop earlier;
+    # get_context and Manager measured on macOS, 2026-12-16, with and without _posixsubprocess)
     'multiprocessing.Process': 'multiprocessing.Process(target=print).start()',
+    'multiprocessing.get_context': (
+        "multiprocessing.get_context('spawn').Process(target=print).start()"
+    ),
+    'multiprocessing.Manager': 'multiprocessing.Manager()',
     # multiprocessing.util.spawnv_passfds, the only rows that reach it: the first lock's SemLock
     # takes its POSIX branch under the faked platform and launches the resource tracker before any
     # worker, on every host (a host without _posixsubprocess, win32, included); with that refusal

@@ -19,6 +19,12 @@ from glitchygames.sprites import BitmappySprite, SpriteFactory
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 from glitchygames.sprites.file_format import detect_file_format
 
+from .canvas_fit import (
+    available_canvas_height,
+    available_canvas_width,
+    pixel_size_that_fits,
+    too_large_message,
+)
 from .canvas_interfaces import (
     AnimatedCanvasInterface,
     AnimatedCanvasRenderer,
@@ -67,6 +73,18 @@ def pixel_row_repair_notice(sprite: object) -> str:
     )
 
 
+def _named_file(event: events.HashableEvent | str) -> str:
+    """Return the file a load names: the text itself, or the event's ``text`` ('' for none).
+
+    Returns:
+        The file as named, or '' when a malformed event names none.
+    """
+    if isinstance(event, str):
+        return event
+    # An event is a mapping of its fields
+    return str(event.get('text', ''))
+
+
 class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-methods]
     """Animated Canvas Sprite for editing animated sprites."""
 
@@ -90,6 +108,12 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         groups: pygame.sprite.LayeredDirty | None = None,  # type: ignore[type-arg]
     ) -> None:
         """Initialize the Animated Canvas Sprite."""
+        # The frame the stroke in progress paints, noted as it begins (the left press on the
+        # canvas, or a drag's first event when no stroke is in progress). The frame itself, not
+        # its place: a frame inserted or removed before it moves it, and its pixels still go to
+        # it. It is None between strokes, as end_stroke leaves it. Set first: the constructor
+        # already shows a frame, which asks it
+        self._stroke_frame: SpriteFrame | None = None
         # Initialize dimensions and get canvas size
         width, height = self._initialize_dimensions(
             pixels_across,
@@ -124,6 +148,8 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         # redraw below (_initialize_canvas_surface draws the first frame, hover effects included)
         self.hovered_pixel: tuple[int, int] | None = None
         self.is_hovered: bool = False
+        # Whether the mouse cursor was shown before the canvas hid it; None while it is not hidden
+        self.cursor_was_visible: bool | None = None
 
         # Initialize sprite data and frame management
         self._initialize_sprite_data(animated_sprite)
@@ -290,7 +316,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             The frame, or None.
 
         """
-        frames = self.animated_sprite.animations
+        frames = self.animated_sprite.animation_data
         if self.current_animation in frames and 0 <= self.current_frame < len(
             frames[self.current_animation],
         ):
@@ -537,6 +563,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         if self.current_animation in frames and 0 <= frame_index < len(
             frames[self.current_animation],
         ):
+            self._end_stroke_before_showing(animation=self.current_animation, frame=frame_index)
             # Store the current playing state
             was_playing = self.animated_sprite.is_playing
 
@@ -609,6 +636,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         self.log.debug('show_frame called: animation=%s, frame=%s', animation, frame)
         frames = self.animated_sprite.animation_data
         if animation in frames and 0 <= frame < len(frames[animation]):
+            self._end_stroke_before_showing(animation=animation, frame=frame)
             self.current_animation = animation
             self.current_frame = frame
             self.log.debug(
@@ -677,7 +705,11 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         frames = self.animated_sprite.animation_data
         if self.current_animation in frames:
             frame_list = frames[self.current_animation]
-            self.current_frame = (self.current_frame + 1) % len(frame_list)
+            next_frame_index = (self.current_frame + 1) % len(frame_list)
+            self._end_stroke_before_showing(
+                animation=self.current_animation, frame=next_frame_index
+            )
+            self.current_frame = next_frame_index
             self.show_frame(self.current_animation, self.current_frame)
 
             # Notify the parent scene about the frame change
@@ -697,7 +729,11 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         frames = self.animated_sprite.animation_data
         if self.current_animation in frames:
             frame_list = frames[self.current_animation]
-            self.current_frame = (self.current_frame - 1) % len(frame_list)
+            previous_frame_index = (self.current_frame - 1) % len(frame_list)
+            self._end_stroke_before_showing(
+                animation=self.current_animation, frame=previous_frame_index
+            )
+            self.current_frame = previous_frame_index
             self.show_frame(self.current_animation, self.current_frame)
 
             # Notify the parent scene about the frame change
@@ -871,8 +907,8 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         """Ask for the canvas to be repainted in this frame, once, however many times it is asked.
 
         Marks the canvas and notes the request. Asked before the canvas updates (from an event),
-        its update() repaints it; asked after (the editor's late steps: controller moves, the
-        click timer, AI responses), the editor's last step of the frame does
+        its update() repaints it; asked after (the editor's late steps: controller moves and
+        AI responses), the editor's last step of the frame does
         (repaint_if_requested). Either way the change reaches the screen in its own frame.
         """
         self._repaint_requested = True
@@ -889,6 +925,9 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         if self.rect.collidepoint(event.pos):
             x = int((event.pos[0] - self.rect.x) // self.pixel_width)
             y = int((event.pos[1] - self.rect.y) // self.pixel_height)
+
+            # The stroke begins: it paints the frame shown now, to its end
+            self._stroke_frame = self._current_sprite_frame()
 
             # Mark that we're starting a potential drag operation
             self._drag_active = False  # Will be set to True on first drag event
@@ -927,13 +966,22 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             )
 
     def _cache_drag_frame(self) -> None:
-        """Cache the current frame reference for the active drag operation."""
+        """Cache the stroke's frame reference for the active drag operation."""
         if self._drag_frame is not None:
             return
-        if self.current_animation in self.animated_sprite.frames:
-            self._drag_frame = self.animated_sprite.animation_data[self.current_animation][
-                self.current_frame
-            ]
+        self._drag_frame = self._painted_frame()
+
+    def _painted_frame(self) -> SpriteFrame | None:
+        """The frame the stroke paints: its own, or the one shown when no stroke is in progress.
+
+        Returns:
+            SpriteFrame | None: The frame, or None when no stroke is in progress and the canvas
+            shows no frame.
+
+        """
+        if self._stroke_frame is not None:
+            return self._stroke_frame
+        return self._current_sprite_frame()
 
     def _get_old_pixel_color(self, pixel_num: int) -> tuple[int, ...]:
         """Get the old color at a pixel position, preferring frame data over canvas.
@@ -995,10 +1043,9 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             frame: The frame whose image is rebuilt from its pixels.
 
         """
-        # A frame built from a surface keeps no pixel list: its image is its pixels, and
-        # rebuilding it from the empty list would erase it to the key (a drag write past the end
-        # of a smaller frame leaves it so; bugs/2026-12-07-a-drag-over-a-frame-without-a-pixel-
-        # list-erased-it.md)
+        # A frame built from a surface keeps no pixel list: its image is its pixels, and rebuilding
+        # it from the empty list would erase it to the key (a drag write past the end of a smaller
+        # frame leaves it so; bugs/2026-12-07-a-drag-over-a-frame-without-a-pixel-list-erased-it.md)
         if not frame.pixels:
             return
         # A new surface of the frame's own, built as a loaded frame's is, so it draws exactly
@@ -1040,6 +1087,10 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         if not (0 <= x < self.pixels_across and 0 <= y < self.pixels_tall):
             return
 
+        # A drag with no stroke in progress (pressed off the canvas, or after a frame change
+        # ended the stroke) begins one on the frame shown now
+        if self._stroke_frame is None:
+            self._stroke_frame = self._current_sprite_frame()
         self._drag_active = True
         self._cache_drag_frame()
 
@@ -1065,14 +1116,11 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         self.dirty = 1
 
     def _flush_batched_drag_pixels(self) -> None:
-        """Apply all batched pixel changes from a drag operation to the sprite frame."""
-        current_animation = self.current_animation
-        current_frame_index = self.current_frame
-
-        if current_animation not in self.animated_sprite.frames:
+        """Apply all batched pixel changes from a drag operation to the stroke's frame."""
+        frame = self._painted_frame()
+        if frame is None:
             return
 
-        frame = self.animated_sprite.animation_data[current_animation][current_frame_index]
         frame_pixels = frame.get_pixel_data()
 
         for x, y, _old_color, new_color in self._drag_pixels.values():
@@ -1103,6 +1151,11 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         if parent_scene is None or parent_scene.applying_undo_redo or not self._drag_pixels:
             return
 
+        self._merge_drag_pixels_into_pending_changes(parent_scene)
+        parent_scene.submit_pixel_changes_if_ready()
+
+    def _merge_drag_pixels_into_pending_changes(self, parent_scene: EditorContext) -> None:
+        """Add the drag's pixels to the editor's pending changes, the stroke's one collection."""
         # Merge into the pending changes dict the click's pixel went into (through
         # canvas_interface.set_pixel_at), keeping each pixel's first old colour, so the click
         # and the drag become one stroke. The scene's submit takes the dict and drops the list
@@ -1114,8 +1167,6 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             )
             pending_changes[pixel_key] = (x, y, first_old_color, new_color)
 
-        parent_scene.submit_pixel_changes_if_ready()
-
     def _cleanup_drag_state(self) -> None:
         """Clear all drag-related state (the button-up flush or sync has rebuilt the frame)."""
         self._drag_active = False
@@ -1125,25 +1176,158 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
     @override
     def on_left_mouse_button_up_event(self, event: events.MouseButtonEvent) -> None:
-        """Handle mouse button up - flush batched drag updates."""
-        if not self._drag_active:
+        """Handle mouse button up: the stroke ends (end_stroke)."""
+        self.end_stroke()
+
+    def end_stroke(self) -> None:
+        """End the stroke in progress: what it painted becomes one undo step, on its frame.
+
+        The left release ends a stroke, wherever it lands. So do a change of the frame shown
+        while it is held (the stroke stays on the frame it painted, and a drag going on paints
+        the new frame as a stroke of its own), the window losing the focus and the editor being
+        left: no release comes then, as SDL sends none for a button held as the focus goes, and
+        a transition drops the releases of presses made before it (``HeldPresses``). With no
+        stroke in progress nothing happens
+        (bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md).
+
+        A stroke whose frame is no longer the frame shown still goes on its own frame
+        (``_end_stroke_off_the_frame_shown``).
+        """
+        # No stroke in progress: the editor hands the canvas every left release (a drag let go
+        # outside it must still end), and submitting here too made each release submit twice
+        if self._stroke_frame is None and not self._drag_active:
             return
+        if (
+            self._stroke_frame is not None
+            and self._stroke_frame is not self._current_sprite_frame()
+        ):
+            self._end_stroke_off_the_frame_shown(self._stroke_frame)
+            return
+        if self._drag_active:
+            if self._drag_pixels:
+                self._flush_batched_drag_pixels()
+                # The stroke goes to undo here; it used to be submitted only from the branch
+                # below, where there are no drag pixels to submit (BUGS.md #101)
+                self._submit_drag_pixel_changes_to_undo()
+            else:
+                self._sync_drag_frame_surface()
 
-        if self._drag_pixels:
+                self._update_animated_sprite_frame()
+
+                if self.parent_scene is not None:
+                    self.parent_scene.film_strip_coordinator.update_film_strips_for_pixel_update()
+
+            self._cleanup_drag_state()
+            self.dirty = 1
+
+        # A click's pixels (and a fill's) wait in the editor's pending changes until now. They
+        # go on the frame shown, which is the stroke's own (checked above): a change of the
+        # frame shown ends the stroke before it (_end_stroke_before_showing), so do undo and
+        # redo, and a new sprite drops it
+        if self.parent_scene is not None:
+            self.parent_scene.submit_pixel_changes_if_ready()
+        self._stroke_frame = None
+
+    def _end_stroke_off_the_frame_shown(self, stroke_frame: SpriteFrame) -> None:
+        """End a stroke whose frame is not the frame shown: its step goes on its own frame.
+
+        Every change of the frame shown, undo and redo end the stroke first, so reaching this
+        means a frame writer that does not (a frame moved, removed or shown under a held stroke).
+        It is logged as a warning so the defect is seen, and the stroke is still recorded where
+        it was painted: on its frame, found by identity at its place now. A frame no longer in
+        the sprite takes the stroke with it: there is nowhere to put its step, and its paint went
+        to a frame that is gone, so the stroke is dropped.
+
+        Args:
+            stroke_frame: The frame the stroke painted.
+
+        """
+        parent_scene = self.parent_scene
+        place = self._place_of_frame(stroke_frame)
+        if place is None:
+            LOG.warning(
+                'A stroke ended after its frame left the sprite unseen; it is dropped (whatever'
+                ' removed the frame did not end the stroke first)'
+            )
+            if parent_scene is not None:
+                parent_scene.current_pixel_changes_dict.clear()
+            self.forget_stroke()
+            return
+        animation, frame_index = place
+        LOG.warning(
+            'A stroke ended on %s[%s], which the canvas no longer shows; it is recorded there'
+            ' (whatever moved or changed the frame did not end the stroke first)',
+            animation,
+            frame_index,
+        )
+        if self._drag_active and self._drag_pixels:
+            # The flush writes to the stroke's own frame (_painted_frame)
             self._flush_batched_drag_pixels()
-            # The stroke goes to undo here; it used to be submitted only from the branch
-            # below, where there are no drag pixels to submit (BUGS.md #101)
-            self._submit_drag_pixel_changes_to_undo()
-        else:
-            self._sync_drag_frame_surface()
-
-            self._update_animated_sprite_frame()
-
-            if self.parent_scene is not None:
-                self.parent_scene.film_strip_coordinator.update_film_strips_for_pixel_update()
-
+            if parent_scene is not None and not parent_scene.applying_undo_redo:
+                self._merge_drag_pixels_into_pending_changes(parent_scene)
         self._cleanup_drag_state()
         self.dirty = 1
+        if parent_scene is not None:
+            parent_scene.submit_pixel_changes_for_frame(animation=animation, frame=frame_index)
+        self._stroke_frame = None
+
+    def _place_of_frame(self, frame: SpriteFrame) -> tuple[str, int] | None:
+        """Where a frame is in the sprite now, found by identity.
+
+        Returns:
+            tuple[str, int] | None: Its animation and index, or None when the sprite has it no
+            longer.
+
+        """
+        for animation, frames in self.animated_sprite.animation_data.items():
+            for frame_index, candidate in enumerate(frames):
+                if candidate is frame:
+                    return animation, frame_index
+        return None
+
+    def forget_stroke(self) -> None:
+        """Drop the stroke in progress unrecorded: the canvas got another sprite under it."""
+        self._cleanup_drag_state()
+        self._stroke_frame = None
+
+    def _end_stroke_before_showing(self, *, animation: str, frame: int) -> None:
+        """End the stroke in progress if the frame about to be shown is not the one it paints.
+
+        The frames are compared themselves, not their places: a frame inserted where the
+        stroke's frame was is another frame at the same place. Every caller has checked that
+        the place exists; a place that does not cannot be the stroke's frame, so it ends the
+        stroke too.
+        """
+        frames = self.animated_sprite.animation_data.get(animation, [])
+        frame_about_to_show = frames[frame] if 0 <= frame < len(frames) else None
+        if self._stroke_frame is not None and self._stroke_frame is not frame_about_to_show:
+            self.end_stroke()
+
+    def hide_mouse_cursor(self) -> None:
+        """Hide the mouse cursor, remembering whether it was shown (one hide at a time).
+
+        Not while a takeover (a dialog) is asked for and has not yet begun: a motion over the
+        canvas in the same frame must not hide what the takeover's start just showed.
+        """
+        takeover_is_pending = (
+            self.parent_scene is not None and self.parent_scene.next_scene is not None
+        )
+        if self.cursor_was_visible is None and not takeover_is_pending:
+            self.cursor_was_visible = pygame.mouse.get_visible()
+            pygame.mouse.set_visible(False)
+
+    def show_mouse_cursor(self) -> None:
+        """Put the mouse cursor back as it was before the canvas hid it (nothing if it did not)."""
+        if self.cursor_was_visible is not None:
+            pygame.mouse.set_visible(self.cursor_was_visible)
+            self.cursor_was_visible = None
+
+    def end_hover(self) -> None:
+        """Forget the hover and show the cursor: the mouse is over something else now."""
+        if self.is_hovered:
+            self.is_hovered = False
+            self.dirty = 1
+        self.show_mouse_cursor()
 
     @override
     def on_mouse_motion_event(self, event: events.MouseMotionEvent) -> None:
@@ -1154,7 +1338,11 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
                 self.is_hovered = True
                 self.dirty = 1  # Mark for redraw to show canvas border
                 # Hide mouse cursor when entering canvas
-                pygame.mouse.set_visible(False)
+                self.hide_mouse_cursor()
+
+            # Over the canvas the cursor stays hidden (again, once a takeover that began in
+            # this frame is over)
+            self.hide_mouse_cursor()
 
             # Convert mouse position to pixel coordinates
             x = int((event.pos[0] - self.rect.x) // self.pixel_width)
@@ -1178,7 +1366,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
                 self.is_hovered = False
                 self.dirty = 1  # Mark for redraw to remove canvas border
                 # Show mouse cursor when leaving canvas
-                pygame.mouse.set_visible(True)
+                self.show_mouse_cursor()
 
             if self.hovered_pixel is not None:
                 self.hovered_pixel = None
@@ -1251,7 +1439,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             LOG.debug(f'Best-effort frame sync failed: {frame_sync_error}')
 
     def on_save_file_event(self, filename: str) -> None:
-        """Handle save file events.
+        """Write the sprite to ``filename``; the caller notes it as saved once the save is done.
 
         Raises:
             OSError: If an I/O error occurs while saving.
@@ -1266,9 +1454,8 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         except OSError, ValueError, KeyError:
             self.log.exception('Error saving file')
             raise
-        # Saved: quitting now loses nothing (the editor's quit prompt asks only when it would)
-        if self.parent_scene is not None:
-            self.parent_scene.remember_content_as_saved()
+        # Written, but not yet saved for the quit prompt: in a browser the file still has to be
+        # handed to the player. The Save dialog's on_saved notes it once the whole save worked
 
     def content_fingerprint(self) -> str:
         """Return a digest of what Save would write: every animation's frames, in order.
@@ -1292,7 +1479,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         return digest.hexdigest()
 
     def _save_to_file(self, filename: str) -> None:
-        """Save the animated sprite to a file, as a static sprite when it has one frame.
+        """Save the animated sprite to a file, through the engine's one save.
 
         Args:
             filename: The file to save to; its extension picks the format.
@@ -1307,17 +1494,13 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         file_format = detect_file_format(filename)
         self.log.info('Detected file format: %s', file_format)
 
-        # Check if this is a single-frame animation (converted from static sprite)
-        if self._is_single_frame_animation():
-            self.log.info('Detected single-frame animation, saving as static sprite')
-            self._save_as_static_sprite(filename, file_format)
-        else:
-            # Use the interface-based save method for multi-frame animations
-            self.sprite_serializer.save(
-                self.animated_sprite,  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
-                filename=filename,
-                file_format=file_format,
-            )
+        # The sprite itself decides between a still picture and [[animation]] tables, so a save
+        # from here and one from any other code write the same file (AnimatedSprite.to_text)
+        self.sprite_serializer.save(
+            self.animated_sprite,  # pyright: ignore[reportArgumentType]  # ty: ignore[invalid-argument-type]
+            filename=filename,
+            file_format=file_format,
+        )
 
     def get_canvas_interface(self) -> AnimatedCanvasInterface:
         """Get the canvas interface for external access.
@@ -1352,8 +1535,16 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         _trigger: object = None,
         *,
         counts_as_saved: bool = True,
-    ) -> None:
+    ) -> bool:
         """Handle load file event for animated sprites (its ``text`` is the file, or the file).
+
+        A load that fails is shown to the user here, and answers False: the caller must do
+        nothing more with it (bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md). A file
+        the canvas refuses (unreadable, of an unknown format version, with nothing to draw, a
+        picture that can't be converted) fails before the canvas takes its sprite, so the canvas
+        keeps everything it held. A step that fails after that (none should) leaves the canvas
+        with the file's sprite, part set up, and answers False too: the caller must not take it
+        as loaded either, whatever sprite the canvas holds now.
 
         Args:
             event: The load event (its ``text`` is the filename), or the filename itself.
@@ -1362,21 +1553,56 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
                 file opened, dropped or named with --file), so quitting needs no prompt. An AI
                 answer passes False: its temp file is deleted, so the sprite is unsaved.
 
+        Returns:
+            bool: True once the file's sprite is the canvas's, wholly set up; False when the load
+            failed and the user was shown why. Only the load errors are caught (OSError,
+            ValueError, KeyError, TypeError, AttributeError, pygame.error): any other error
+            propagates and gives no answer, as a RuntimeError from a canvas with no screen
+            (``_resize_canvas_to_sprite_size``), an IndexError or a ZeroDivisionError would.
+
         """
         self.log.debug('=== Starting on_load_file_event for animated sprite ===')
         LOG.debug(f'DEBUG: Canvas on_load_file_event called with event: {event}')
-        # A load is a file boundary: any failure is shown to the user instead of crashing
+        # A load is a file boundary: any failure is shown to the user instead of crashing. The
+        # file's name is read only here, so an event naming none is a load error too
         try:
             self._load_file_into_canvas(event, counts_as_saved=counts_as_saved)
         except FileNotFoundError as e:
             self.log.exception('File not found')
-            # Show user-friendly error message instead of crashing
-            self._show_load_message(f'Error: File not found - {e}')
+            self.report_load_failure(file_name=_named_file(event), error=e)
         except (OSError, ValueError, KeyError, TypeError, AttributeError, pygame.error) as e:
             # One record: log.exception already carries the type and traceback (BUGS.md #178 item 5)
             self.log.exception('Error in on_load_file_event for animated sprite')
-            # Show user-friendly error message instead of crashing
-            self._show_load_message(f'Error loading sprite: {e}')
+            self.report_load_failure(file_name=_named_file(event), error=e)
+        else:
+            return True
+        return False
+
+    def report_load_failure(self, *, file_name: str, error: Exception) -> None:
+        """Tell the player a sprite file could not be loaded; the canvas keeps its sprite.
+
+        The one reporter of a failed load, on every platform: the desktop's read (above) and a
+        browser's file the page could not copy in (the editor's ``show_open_failure``), so the
+        message is built and shown in one place
+        (bugs/2026-12-13-browser-failed-file-open-is-silent.md). It only shows: whoever caught the
+        failure has logged it, once (the desktop on this module's ``game.tools.bitmappy`` logger,
+        a browser page on ``game.browser``).
+
+        Args:
+            file_name: The file as the player named it, shown whole: on the desktop the path
+                typed, folders included (the folder may be the typo); in a browser the chosen
+                file's bare name. Empty when the load named none (a malformed event): then the
+                error alone is shown.
+            error: Why it could not be loaded.
+
+        """
+        if isinstance(error, FileNotFoundError):
+            # The player's name for it: the error's own text is a path, in a browser one inside
+            # the page's file system that the player never chose
+            self._show_load_message(f'Error: File not found - {file_name or error}')
+            return
+        named = f' ({file_name})' if file_name else ''
+        self._show_load_message(f'Error loading sprite: {error}{named}')
 
     def _load_file_into_canvas(
         self, event: events.HashableEvent | str, *, counts_as_saved: bool
@@ -1393,13 +1619,21 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
         # Load the sprite from file
         loaded_sprite = self._load_sprite_from_file(filename)
+        # A sprite too large for the canvas area is refused here, before the canvas takes it: the
+        # New dialog's rule
+        # (bugs/2026-12-17-a-load-did-not-refuse-a-sprite-too-large-for-the-canvas-area.md)
+        self._refuse_a_sprite_too_large_for_the_canvas_area(loaded_sprite)
 
-        # Set the loaded sprite as the current animated sprite. A pan gesture of the
-        # previous sprite must not carry over: its frames are gone.
+        # Set the loaded sprite as the current animated sprite. A pan gesture or a stroke of
+        # the previous sprite must not carry over: its frames are gone. The stroke is dropped
+        # first, before the load shows the new sprite's frames, or showing one would end it and
+        # record its paint on the new sprite
+        self.forget_stroke()
         self.animated_sprite = loaded_sprite
         self.end_panning()
 
         self._loading_sprite = True
+        finished = False
         try:
             # Check if canvas needs resizing and resize if necessary
             self._check_and_resize_canvas(loaded_sprite)
@@ -1412,6 +1646,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
             # Finalize the loading process
             self._finalize_sprite_loading(loaded_sprite, filename)
+            finished = True
         finally:
             self._loading_sprite = False
             # The undo history belongs to the previous sprite: its steps (keyed by animation
@@ -1420,9 +1655,44 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             # go too, and whenever the sprite was replaced, even if a later step failed.
             if self.parent_scene:
                 self.parent_scene.start_new_undo_history()
-                # A file of the user's: the loaded sprite is what it holds, nothing to save yet
-                if counts_as_saved:
+                # A file of the user's: the loaded sprite is what it holds, nothing to save yet.
+                # Only a load that finished: one that failed late holds neither the file nor the
+                # earlier work, so a quit must still ask, as
+                # bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md records
+                if counts_as_saved and finished:
                     self.parent_scene.remember_content_as_saved()
+
+    def _refuse_a_sprite_too_large_for_the_canvas_area(self, loaded_sprite: AnimatedSprite) -> None:
+        """Refuse a loaded sprite with a frame too large to fit the canvas area.
+
+        Every frame is checked, not only the one that sizes the canvas, so no frame of an accepted
+        sprite is larger than the area. The same rule as the New dialog's (``canvas_fit``).
+
+        Args:
+            loaded_sprite: The sprite just read from the file.
+
+        Raises:
+            ValueError: A frame is too large to fit; its message is shown to the user.
+            RuntimeError: There is no screen yet (no display and no render target).
+
+        """
+        screen = display_surface()
+        if screen is None:
+            message = 'Bitmappy has no screen: display_surface() is None (no display, no target)'
+            raise RuntimeError(message)
+        for frames in loaded_sprite.animation_data.values():
+            for frame in frames:
+                frame_width, frame_height = frame.get_size()
+                if (
+                    pixel_size_that_fits(
+                        sprite_width=frame_width,
+                        sprite_height=frame_height,
+                        screen_width=screen.get_width(),
+                        screen_height=screen.get_height(),
+                    )
+                    < 1
+                ):
+                    raise ValueError(too_large_message(size=f'{frame_width}x{frame_height}'))
 
     def _show_load_message(self, message: str) -> None:
         """Show a load message in the editor's debug text box, where a successful load reports.
@@ -1452,6 +1722,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         """
         self.log.debug('Loading animated sprite from %s', filename)
 
+        loaded_sprite = AnimatedSprite()
         # Check if this is a PNG file and convert it first
         if filename.lower().endswith('.png'):
             self.log.info('PNG file detected - converting to bitmappy format first')
@@ -1461,21 +1732,16 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             if parent_scene is None:
                 msg = 'Cannot convert a PNG: the canvas has no editor to convert it with'
                 raise ValueError(msg)
-            converted_toml_path = parent_scene.convert_png_to_bitmappy(filename)
-            if converted_toml_path:
-                filename = converted_toml_path
-                self.log.info('Using converted TOML file: %s', filename)
-            else:
-                msg = 'Failed to convert PNG to bitmappy format'
-                raise ValueError(msg)
-
-        # Detect file format and load the sprite
-        file_format = detect_file_format(filename)
-        self.log.debug('Detected file format: %s', file_format)
-
-        # Create a new animated sprite and load it
-        loaded_sprite = AnimatedSprite()
-        loaded_sprite.load(filename)
+            # Converted in memory: nothing is written, beside the picture or anywhere, until the
+            # player saves. The sprite is named by the picture and has no file of its own. See
+            # the bug record bugs/2026-12-17-opening-a-picture-overwrites-the-sprite-beside-it.md
+            sprite_text = parent_scene.converted_picture(filename)
+            loaded_sprite.load_text(text=sprite_text, source_name=filename)
+        else:
+            # Detect file format and load the sprite
+            file_format = detect_file_format(filename)
+            self.log.debug('Detected file format: %s', file_format)
+            loaded_sprite.load(filename)
         if not loaded_sprite.animation_data:
             # Nothing to draw (no pixels, or only blank ones): keep the canvas's sprite rather
             # than resize to 0x0, which divides by zero
@@ -1566,6 +1832,10 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
 
         # Start the animation after loading
         if loaded_sprite.current_animation:
+            # The preview loops whatever the file says; a save must not write that down
+            loaded_sprite.looping_to_save = loaded_sprite.is_looping
+            # Frames added to one frame make an animation that loops, whatever the one frame did
+            loaded_sprite.was_one_frame = loaded_sprite.get_total_frame_count() == 1
             # Ensure looping is enabled before starting
             loaded_sprite._is_looping = True  # type: ignore[reportPrivateUsage]
             loaded_sprite.play()
@@ -1664,18 +1934,27 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         screen_height = screen.get_height()
 
         # Recalculate pixel dimensions to fit the screen
-        available_height = screen_height - 80 - 24  # Adjust for bottom margin and menu bar
+        available_height = available_canvas_height(screen_height=screen_height)
         # ===== DEBUG: CANVAS SIZING CALCULATIONS =====
         LOG.debug('===== DEBUG: CANVAS SIZING CALCULATIONS =====')
         LOG.debug(f'Screen: {screen_width}x{screen_height}, Sprite: {sprite_width}x{sprite_height}')
+        available_width = available_canvas_width(screen_width=screen_width)
         LOG.debug(f'Available height: {available_height}')
         LOG.debug(f'Height constraint: {available_height // sprite_height}')
-        LOG.debug(f'Width constraint: {(screen_width * 1 // 2) // sprite_width}')
+        LOG.debug(
+            f'Width constraint: {available_canvas_width(screen_width=screen_width) // sprite_width}'
+        )
         LOG.debug(f'320x320 constraint: {320 // max(sprite_width, sprite_height)}')
 
         # For large sprites (128x128), ensure we get at least 2x2 pixel size
         if sprite_width >= LARGE_SPRITE_DIMENSION and sprite_height >= LARGE_SPRITE_DIMENSION:
-            pixel_size = MIN_PIXEL_DISPLAY_SIZE  # Force 2x2 pixel size for 128x128
+            # Force 2x2 pixel size for 128x128, unless even that overflows the area (a size the
+            # New rule still accepts, as 350x350 on an 800x600 window): then what fits, 1
+            pixel_size = min(
+                MIN_PIXEL_DISPLAY_SIZE,
+                available_height // sprite_height,
+                available_width // sprite_width,
+            )
             LOG.debug('*** FORCING 2x2 pixel size for 128x128 sprite ***')
         else:
             pixel_size = min(
@@ -1739,49 +2018,22 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         return len(animation_data) == 1 and len(next(iter(animation_data.values()))) == 1
 
     def _save_as_static_sprite(self, filename: str, file_format: str) -> None:
-        """Save a single-frame animation as a static sprite.
+        """Save a one-frame sprite, refusing one with nothing to save.
+
+        Nothing in the app calls it since every save goes through ``_save_to_file``; its tests do.
 
         Raises:
             ValueError: If there are no animations, or no frames to save.
 
         """
-        # Get the single frame
-        animations = list(self.animated_sprite.animation_data.keys())
+        animations = list(self.animated_sprite.animation_data)
         if not animations:
             msg = 'No animations found'
             raise ValueError(msg)
-
-        animation_name = animations[0]
-        frames = self.animated_sprite.animation_data[animation_name]
-        if not frames:
+        if not self.animated_sprite.animation_data[animations[0]]:
             msg = 'No frames found in animation'
             raise ValueError(msg)
-
-        frame = frames[0]  # Get the first (and only) frame
-
-        # Create an AnimatedSprite from the frame (since everything is AnimatedSprite now)
-        # Create a new AnimatedSprite with the frame data
-        animated_sprite = AnimatedSprite()
-
-        # One animation, named 'frame' (a static sprite file writes no animation name). It read
-        # the frame's name, which a SpriteFrame does not have, so it was always 'frame'
-        static_animation_name = 'frame'
-        animated_sprite.animation_data = {static_animation_name: [frame]}
-        animated_sprite.frame_manager.current_animation = static_animation_name
-        animated_sprite.frame_manager.current_frame = 0
-
-        # Preserve every sprite-level field the writer saves: name, description, frame_anchor,
-        # the sprite-level hitbox, transitions and the original color glyphs
-        animated_sprite.copy_sprite_metadata_from(self.animated_sprite)
-
-        # Update the sprite's image to match the frame
-        # One copy: frame.image would copy a shared surface before this copy did
-        animated_sprite.image = frame.read_only_image.copy()
-        animated_sprite.rect = animated_sprite.image.get_rect()
-
-        # Save using the animated sprite's save method
-        animated_sprite.save(filename, file_format)
-        self.log.info('Saved single-frame animation as static sprite to %s', filename)
+        self.animated_sprite.save(filename, file_format)
 
     def _copy_sprite_to_canvas(self) -> None:
         """Copy the current frame of the animated sprite to the canvas."""

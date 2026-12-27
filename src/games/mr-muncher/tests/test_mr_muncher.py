@@ -22,18 +22,13 @@ from glitchygames.camera import Camera2D
 from glitchygames.checks import required
 from glitchygames.display_mode import set_display_mode
 from glitchygames.events import (
-    ControllerAxisEvent,
-    ControllerButtonEvent,
-    JoyAxisEvent,
-    JoyButtonEvent,
-    JoyHatEvent,
-    KeyEvent,
     WindowEvent,
 )
-from glitchygames.events.base import HashableEvent
 from glitchygames.exit_codes import ExitCode
 from glitchygames.fonts import FontManager
+from glitchygames.input.input_devices import InputMode
 from glitchygames.randomness import reset_streams
+from glitchygames.recording import post_input_event
 from glitchygames.replay.tools.golden_traces import (
     GoldenTraceEngine,
     GoldenTraceSceneManager,
@@ -43,13 +38,13 @@ from glitchygames.replay.tools.golden_traces import (
     press,
     release,
 )
+from glitchygames.scenes import Scene
 from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
 from glitchygames.testing.full_repaint import (
     FullRepaintComparison,
     compare_each_frame_with_a_full_repaint,
     default_background,
 )
-from glitchygames.testing.keys import qwerty_scancode
 from glitchygames.transitions import FadeTransition
 from glitchygames.world import position_world_sprites
 from mr_muncher import drawing
@@ -60,6 +55,7 @@ from mr_muncher.game import (
     BONUS_POINTS_SHOW_SECONDS,
     BONUS_SECONDS,
     CAUGHT_SHAKE,
+    CONTROL_HINTS,
     DEATH_AFTER_SECONDS,
     DEATH_ANIMATION_SECONDS,
     DEATH_FREEZE_SECONDS,
@@ -83,6 +79,13 @@ from mr_muncher.game import (
 )
 from mr_muncher.levels import settings_for_level
 from mr_muncher.maze import Direction, build_maze
+from tests.input.stand_in_devices import STAND_IN_PAD
+from tests.running_game_support import (
+    RunningGame,
+    pad_button,
+    pad_button_handlers,
+    running_game,
+)
 from tests.state.recording_saves import saves_holding
 
 SCREEN_SIZE = (800, 480)
@@ -95,7 +98,6 @@ MAZE_LEFT = 130
 if TYPE_CHECKING:
     import contextlib
 
-    from glitchygames.scenes import Scene
 
 # The member's golden replay, directly in its tests/fixtures/replays/
 GOLDEN_REPLAY_PATH = Path(__file__).parent / 'fixtures' / 'replays' / 'golden.jsonl.gz'
@@ -166,16 +168,22 @@ def _tick(scene: MrMuncherScene, *, seconds: float) -> None:
         scene.dt_tick(FRAME_SECONDS)
 
 
-def _key_event(event_type: int, key: int) -> KeyEvent:
-    return KeyEvent(event_type, key=key, mod=0, unicode='', scancode=qwerty_scancode(key=key))
+def _running_muncher(
+    *, input_mode: InputMode = InputMode.JOYSTICK
+) -> contextlib.AbstractContextManager[tuple[RunningGame, MrMuncherScene]]:
+    """Run a new game in the engine's frame harness (1/60 frames), a stand-in pad plugged in.
 
+    Returns:
+        The running game and its scene, for the context's length (``running_game``).
 
-def _press(scene: MrMuncherScene, key: int) -> None:
-    scene.on_key_down_event(_key_event(pygame.KEYDOWN, key))
-
-
-def _release(scene: MrMuncherScene, key: int) -> None:
-    scene.on_key_up_event(_key_event(pygame.KEYUP, key))
+    """
+    return running_game(
+        scene_class=MrMuncherScene,
+        random_seed=TEST_SEED,
+        input_mode=input_mode,
+        stand_in_devices=(STAND_IN_PAD,),
+        frame_seconds=FRAME_SECONDS,
+    )
 
 
 def _rendered(scene: MrMuncherScene) -> pygame.Surface:
@@ -393,8 +401,8 @@ class TestStartingALevel:
             projector = reel.projector
             assert projector is not None
             for key in (pygame.K_p, pygame.K_SPACE):
-                pygame.event.post(press(key))
-                pygame.event.post(release(key))
+                post_input_event(press(key))
+                post_input_event(release(key))
                 for _ in range(3):
                     manager.dt = FRAME_SECONDS
                     manager.run_frame()
@@ -418,7 +426,7 @@ class TestStartingALevel:
 
 
 class TestInput:
-    """Arrows, WASD, the D-pad, a hat and the stick steer; ESC or P pause; Q quits."""
+    """Arrows, WASD, the D-pad, a hat and the stick steer; P pauses (never ESC); Q quits."""
 
     def test_the_map_follows_the_engines_input_settings(self):
         """--input-mode and --axis-deadzone reach the map (ActionMap.from_engine_options)."""
@@ -429,6 +437,7 @@ class TestInput:
         assert actions.input_mode == 'joystick'
         assert actions.deadzone == 0.4
 
+    @pytest.mark.draws_frames
     @pytest.mark.parametrize(
         ('key', 'direction'),
         [
@@ -442,59 +451,124 @@ class TestInput:
             (pygame.K_d, Direction.RIGHT),
         ],
     )
-    def test_a_pressed_direction_is_wanted_from_the_next_frame(self, scene, key, direction):
-        scene.player.wanted_direction = None
-        _press(scene, key)
-        _tick(scene, seconds=FRAME_SECONDS)
-        assert scene.player.wanted_direction is direction
+    def test_a_pressed_direction_is_wanted_from_the_next_frame(self, key, direction):
+        with _running_muncher() as (game, scene):
+            scene.player.wanted_direction = None
+            game.key_down(key)
+            assert scene.player.wanted_direction is None
+            game.settle(frames=1)
+            assert scene.player.wanted_direction is direction
 
-    def test_letting_go_of_the_wanted_way_returns_to_one_still_held(self, scene):
-        _press(scene, pygame.K_RIGHT)
-        _press(scene, pygame.K_UP)
-        _tick(scene, seconds=FRAME_SECONDS)
-        assert scene.player.wanted_direction is Direction.UP
-        _release(scene, pygame.K_UP)
-        _tick(scene, seconds=FRAME_SECONDS)
-        assert scene.player.wanted_direction is Direction.RIGHT
+    @pytest.mark.draws_frames
+    def test_letting_go_of_the_wanted_way_returns_to_one_still_held(self):
+        with _running_muncher() as (game, scene):
+            game.run_frame(press(pygame.K_RIGHT), press(pygame.K_UP))
+            game.settle(frames=1)
+            assert scene.player.wanted_direction is Direction.UP
+            game.key_up(pygame.K_UP)
+            game.settle(frames=1)
+            assert scene.player.wanted_direction is Direction.RIGHT
 
-    def test_letting_go_of_the_last_key_keeps_the_wanted_way(self, scene):
-        _press(scene, pygame.K_UP)
-        _tick(scene, seconds=FRAME_SECONDS)
-        _release(scene, pygame.K_UP)
-        _tick(scene, seconds=FRAME_SECONDS)
-        assert scene.player.wanted_direction is Direction.UP
+    @pytest.mark.draws_frames
+    def test_letting_go_of_the_last_key_keeps_the_wanted_way(self, mocker):
+        with _running_muncher() as (game, scene):
+            game.key_down(pygame.K_UP)
+            game.settle(frames=1)
+            released = mocker.spy(scene, 'on_key_up_event')
+            game.key_up(pygame.K_UP)
+            game.settle(frames=1)
+            assert released.call_count == 1
+            assert scene.player.wanted_direction is Direction.UP
 
-    def test_letting_go_of_another_key_changes_nothing(self, scene):
-        _press(scene, pygame.K_UP)
-        _press(scene, pygame.K_RIGHT)
-        _tick(scene, seconds=FRAME_SECONDS)
-        assert scene.player.wanted_direction is Direction.UP
-        _release(scene, pygame.K_RIGHT)
-        _tick(scene, seconds=FRAME_SECONDS)
-        assert scene.player.wanted_direction is Direction.UP
+    @pytest.mark.draws_frames
+    def test_letting_go_of_another_key_changes_nothing(self, mocker):
+        with _running_muncher() as (game, scene):
+            game.run_frame(press(pygame.K_UP), press(pygame.K_RIGHT))
+            game.settle(frames=1)
+            assert scene.player.wanted_direction is Direction.UP
+            released = mocker.spy(scene, 'on_key_up_event')
+            game.key_up(pygame.K_RIGHT)
+            game.settle(frames=1)
+            assert released.call_count == 1
+            assert scene.player.wanted_direction is Direction.UP
 
-    @pytest.mark.parametrize('key', [pygame.K_ESCAPE, pygame.K_p])
-    def test_escape_or_p_pauses_through_scene_pause(self, scene, key, mocker):
-        pause = mocker.spy(scene, 'pause')
-        _press(scene, key)
-        pause.assert_called_once_with()
-        assert isinstance(scene.next_scene, PauseScene)
+    def test_the_panel_hint_names_the_pause_key_the_map_binds_and_never_esc(self):
+        """The hint for pause is P, the one key the map binds to pause (the owner, 2026-12-19).
+
+        ESC appears in no hint: it pauses nothing here and quits on the pause screen.
+        """
+        pause_keys = [keys for keys, meaning in CONTROL_HINTS if meaning == 'pause']
+        bindings = MrMuncherScene._create_action_map(options={}).to_dict()['pause']
+        pause_scancodes = {binding['scancode'] for binding in bindings if 'scancode' in binding}
+
+        assert pause_keys == ['P']
+        assert pause_scancodes == {pygame.KSCAN_P}
+        assert not [keys for keys, _ in CONTROL_HINTS if 'ESC' in keys.upper()]
+
+    @pytest.mark.draws_frames
+    def test_p_pauses_through_scene_pause(self, mocker):
+        """P pauses: the pause screen is active after the frame."""
+        with _running_muncher() as (game, scene):
+            pause = mocker.spy(scene, 'pause')
+            game.key_down(pygame.K_p)
+            pause.assert_called_once_with()
+            assert isinstance(game.manager.active_scene, PauseScene)
+            # The pause screen draws its first frame
+            game.settle(frames=1)
+
+    @pytest.mark.draws_frames
+    def test_escape_does_not_pause(self, mocker):
+        """Esc neither pauses nor quits: the pause screen quits on Esc (the owner, 2026-12-19).
+
+        A player pressing Esc twice must not be paused, then quit. Esc's press and release each
+        run a frame through the engine; Esc does nothing on the maze.
+        """
+        with _running_muncher() as (game, scene):
+            pause = mocker.spy(scene, 'pause')
+            game.key_down(pygame.K_ESCAPE)
+            game.key_up(pygame.K_ESCAPE)
+            pause.assert_not_called()
+            assert game.manager.active_scene is scene
+            assert not game.manager.quit_requested
 
     @pytest.mark.draws_frames
     def test_q_quits(self):
         """Q (by its position) ends the run through the engine's frame loop."""
         with golden_game(scene_class=MrMuncherScene, random_seed=TEST_SEED) as manager:
-            pygame.event.post(press(pygame.K_q))
-            pygame.event.post(release(pygame.K_q))
+            post_input_event(press(pygame.K_q))
+            post_input_event(release(pygame.K_q))
             for _ in range(3):
                 manager.dt = FRAME_SECONDS
                 manager.run_frame()
             assert manager.quit_requested
 
-    def test_other_keys_go_to_the_base_scene(self, scene):
-        _press(scene, pygame.K_x)
-        _release(scene, pygame.K_x)
-        assert scene.next_scene is None
+    @pytest.mark.draws_frames
+    def test_a_held_q_asks_to_quit_once(self, mocker):
+        """Q held, with key repeat on: one QUIT for its press, none for SDL's repeats of it.
+
+        A repeat is a press of a key already down, each here in a frame of its own; a QUIT posted
+        reaches the scene manager a frame later
+        (bugs/2026-12-19-holding-esc-on-the-pause-screen-asks-to-quit-on-every-repeat.md).
+        """
+        with golden_game(scene_class=MrMuncherScene, random_seed=TEST_SEED) as manager:
+            quit_events = mocker.spy(manager, 'on_quit_event')
+            for event in (press(pygame.K_q), press(pygame.K_q), press(pygame.K_q), None):
+                if event is not None:
+                    post_input_event(event)
+                manager.dt = FRAME_SECONDS
+                manager.run_frame()
+            assert quit_events.call_count == 1
+
+    @pytest.mark.draws_frames
+    def test_other_keys_go_to_the_base_scene(self, mocker):
+        with _running_muncher() as (game, scene):
+            base_scene_press = mocker.spy(Scene, 'on_key_down_event')
+            game.run_frame(press(pygame.K_x), release(pygame.K_x))
+            assert [call.args[0] for call in base_scene_press.call_args_list] == [scene]
+            assert base_scene_press.call_args.args[1].key == pygame.K_x
+            assert game.manager.active_scene is scene
+            assert scene.next_scene is None
+            assert not game.manager.quit_requested
 
     def test_losing_focus_pauses_but_not_once_the_game_is_over(self, scene, mocker):
         pause = mocker.spy(scene, 'pause')
@@ -507,40 +581,57 @@ class TestInput:
         scene.on_window_focus_lost_event(focus_lost)
         assert scene.next_scene is None
 
-    def test_joystick_buttons_steer_and_start_pauses(self, scene):
-        dpad_up = JoyButtonEvent(
-            pygame.JOYBUTTONDOWN, instance_id=0, joy=0, button=pygame.CONTROLLER_BUTTON_DPAD_UP
-        )
-        scene.player.wanted_direction = None
-        scene.on_joy_button_down_event(dpad_up)
-        _tick(scene, seconds=FRAME_SECONDS)
-        assert scene.player.wanted_direction is Direction.UP
-        scene.on_joy_button_up_event(
-            JoyButtonEvent(
-                pygame.JOYBUTTONUP, instance_id=0, joy=0, button=pygame.CONTROLLER_BUTTON_DPAD_UP
+    @pytest.mark.draws_frames
+    def test_joystick_buttons_steer_and_start_pauses(self, mocker):
+        with _running_muncher() as (game, scene):
+            scene.player.wanted_direction = None
+            game.run_frame(
+                pad_button(
+                    input_mode=InputMode.JOYSTICK,
+                    button=pygame.CONTROLLER_BUTTON_DPAD_UP,
+                    pressed=True,
+                )
             )
-        )
-        assert scene.next_scene is None
-        scene.on_joy_button_down_event(
-            JoyButtonEvent(
-                pygame.JOYBUTTONDOWN, instance_id=0, joy=0, button=pygame.CONTROLLER_BUTTON_START
+            game.settle(frames=1)
+            assert scene.player.wanted_direction is Direction.UP
+            _pressed_handler, released_handler = pad_button_handlers(input_mode=InputMode.JOYSTICK)
+            released = mocker.spy(scene, released_handler)
+            game.run_frame(
+                pad_button(
+                    input_mode=InputMode.JOYSTICK,
+                    button=pygame.CONTROLLER_BUTTON_DPAD_UP,
+                    pressed=False,
+                )
             )
-        )
-        assert isinstance(scene.next_scene, PauseScene)
+            assert released.call_count == 1
+            assert game.manager.active_scene is scene
+            game.run_frame(
+                pad_button(
+                    input_mode=InputMode.JOYSTICK,
+                    button=pygame.CONTROLLER_BUTTON_START,
+                    pressed=True,
+                )
+            )
+            assert isinstance(game.manager.active_scene, PauseScene)
+            # The pause screen draws its first frame
+            game.settle(frames=1)
 
-    def test_a_joystick_stick_steers(self, scene):
-        scene.on_joy_axis_motion_event(
-            JoyAxisEvent(
-                pygame.JOYAXISMOTION,
-                instance_id=0,
-                joy=0,
-                axis=pygame.CONTROLLER_AXIS_LEFTX,
-                value=0.9,
+    @pytest.mark.draws_frames
+    def test_a_joystick_stick_steers(self):
+        with _running_muncher() as (game, scene):
+            game.run_frame(
+                pygame.event.Event(
+                    pygame.JOYAXISMOTION,
+                    instance_id=STAND_IN_PAD.instance_id,
+                    joy=STAND_IN_PAD.instance_id,
+                    axis=pygame.CONTROLLER_AXIS_LEFTX,
+                    value=0.9,
+                )
             )
-        )
-        _tick(scene, seconds=FRAME_SECONDS)
-        assert scene.player.wanted_direction is Direction.RIGHT
+            game.settle(frames=1)
+            assert scene.player.wanted_direction is Direction.RIGHT
 
+    @pytest.mark.draws_frames
     @pytest.mark.parametrize(
         ('value', 'direction'),
         [
@@ -551,44 +642,65 @@ class TestInput:
             ((0, 0), Direction.LEFT),
         ],
     )
-    def test_a_joystick_hat_steers(self, scene, value, direction):
-        scene.on_joy_hat_motion_event(
-            JoyHatEvent(pygame.JOYHATMOTION, instance_id=0, joy=0, hat=0, value=value)
-        )
-        assert scene.player.wanted_direction is direction
+    def test_a_joystick_hat_steers(self, value, direction, mocker):
+        with _running_muncher() as (game, scene):
+            # A new game wants LEFT: a hat let go of keeps it
+            assert scene.player.wanted_direction is Direction.LEFT
+            hat_moved = mocker.spy(scene, 'on_joy_hat_motion_event')
+            game.run_frame(
+                pygame.event.Event(
+                    pygame.JOYHATMOTION,
+                    instance_id=STAND_IN_PAD.instance_id,
+                    joy=STAND_IN_PAD.instance_id,
+                    hat=0,
+                    value=value,
+                )
+            )
+            assert hat_moved.call_count == 1
+            assert scene.player.wanted_direction is direction
 
-    def test_controller_mode_steers_with_the_dpad_and_stick(self, save_directory):
-        scene = MrMuncherScene(options={'input_mode': 'controller'})
-        scene.on_controller_button_down_event(
-            ControllerButtonEvent(
-                pygame.CONTROLLERBUTTONDOWN,
-                instance_id=0,
-                button=pygame.CONTROLLER_BUTTON_DPAD_DOWN,
+    @pytest.mark.draws_frames
+    def test_controller_mode_steers_with_the_dpad_and_stick(self):
+        pad = STAND_IN_PAD.instance_id
+        with _running_muncher(input_mode=InputMode.CONTROLLER) as (game, scene):
+            game.run_frame(
+                pad_button(
+                    input_mode=InputMode.CONTROLLER,
+                    button=pygame.CONTROLLER_BUTTON_DPAD_DOWN,
+                    pressed=True,
+                )
             )
-        )
-        _tick(scene, seconds=FRAME_SECONDS)
-        assert scene.player.wanted_direction is Direction.DOWN
-        scene.on_controller_button_up_event(
-            ControllerButtonEvent(
-                pygame.CONTROLLERBUTTONUP, instance_id=0, button=pygame.CONTROLLER_BUTTON_DPAD_DOWN
+            game.settle(frames=1)
+            assert scene.player.wanted_direction is Direction.DOWN
+            assert scene.actions.is_held('move_down')
+            game.run_frame(
+                pad_button(
+                    input_mode=InputMode.CONTROLLER,
+                    button=pygame.CONTROLLER_BUTTON_DPAD_DOWN,
+                    pressed=False,
+                )
             )
-        )
-        scene.on_controller_axis_motion_event(
-            ControllerAxisEvent(
-                pygame.CONTROLLERAXISMOTION,
-                instance_id=0,
-                axis=pygame.CONTROLLER_AXIS_LEFTY,
-                value=-30000,
+            assert not scene.actions.is_held('move_down')
+            game.run_frame(
+                pygame.event.Event(
+                    pygame.CONTROLLERAXISMOTION,
+                    instance_id=pad,
+                    axis=pygame.CONTROLLER_AXIS_LEFTY,
+                    value=-30000,
+                ),
             )
-        )
-        _tick(scene, seconds=FRAME_SECONDS)
-        assert scene.player.wanted_direction is Direction.UP
-        scene.on_controller_button_down_event(
-            ControllerButtonEvent(
-                pygame.CONTROLLERBUTTONDOWN, instance_id=0, button=pygame.CONTROLLER_BUTTON_START
+            game.settle(frames=1)
+            assert scene.player.wanted_direction is Direction.UP
+            game.run_frame(
+                pad_button(
+                    input_mode=InputMode.CONTROLLER,
+                    button=pygame.CONTROLLER_BUTTON_START,
+                    pressed=True,
+                )
             )
-        )
-        assert isinstance(scene.next_scene, PauseScene)
+            assert isinstance(game.manager.active_scene, PauseScene)
+            # The pause screen draws its first frame
+            game.settle(frames=1)
 
 
 class TestEating:
@@ -812,10 +924,15 @@ class TestMunchers:
         _tick(playing, seconds=FRAME_SECONDS)
         transition_to.assert_called_once()
 
-    def test_pausing_after_game_over_is_not_possible(self, playing):
-        playing.phase = Phase.GAME_OVER
-        _press(playing, pygame.K_ESCAPE)
-        assert playing.next_scene is None
+    @pytest.mark.draws_frames
+    def test_pausing_after_game_over_is_not_possible(self, mocker):
+        with _running_muncher() as (game, scene):
+            scene.phase = Phase.GAME_OVER
+            pressed = mocker.spy(scene, 'on_key_down_event')
+            game.key_down(pygame.K_p)
+            assert pressed.call_count == 1
+            assert game.manager.active_scene is scene
+            assert scene.next_scene is None
 
     def test_the_high_score_table_keeps_the_best_ten(self, playing):
         playing.saves.save(
@@ -920,13 +1037,7 @@ class TestGameOverScreen:
         assert headlines[900] > headlines[500]  # NEW HIGH SCORE! is the longer line
 
     @pytest.mark.draws_frames
-    @pytest.mark.parametrize(
-        ('handler', 'event_type'),
-        [
-            ('on_joy_button_down_event', pygame.JOYBUTTONDOWN),
-            ('on_controller_button_down_event', pygame.CONTROLLERBUTTONDOWN),
-        ],
-    )
+    @pytest.mark.parametrize('input_mode', [InputMode.JOYSTICK, InputMode.CONTROLLER])
     @pytest.mark.parametrize(
         ('button', 'restarts'),
         [
@@ -935,15 +1046,25 @@ class TestGameOverScreen:
             (pygame.CONTROLLER_BUTTON_B, False),
         ],
     )
-    def test_a_gamepad_starts_a_new_game(
-        self, save_directory, handler, event_type, button, restarts
-    ):
-        screen = self._screen(final_score=500, best=900)
-        screen.scene_manager.switch_to_scene(screen)
-        getattr(screen, handler)(HashableEvent(event_type, instance_id=0, joy=0, button=button))
-        active = required(screen.scene_manager.active_scene, what='the active scene')
-        assert isinstance(active, MrMuncherScene) is restarts
-        active.render(required(active.screen, what="the scene's screen"))
+    def test_a_gamepad_starts_a_new_game(self, input_mode, button, restarts, mocker):
+        handler, _released_handler = pad_button_handlers(input_mode=input_mode)
+        with _running_muncher(input_mode=input_mode) as (game, scene):
+            screen = MrMuncherGameOverScene(
+                final_score=500,
+                high_scores=[{'score': 900, 'level': 2}],
+                level_reached=2,
+                options=scene.options,
+            )
+            game.manager.switch_to_scene(screen)
+            assert game.manager.active_scene is screen
+            pressed = mocker.spy(screen, handler)
+            game.run_frame(pad_button(input_mode=input_mode, button=button, pressed=True))
+            assert pressed.call_count == 1
+            active = required(game.manager.active_scene, what='the active scene')
+            assert isinstance(active, MrMuncherScene) is restarts
+            assert active is not scene
+            # The scene now active draws its first frame
+            game.settle(frames=1)
 
 
 class TestWholeGames:
@@ -955,7 +1076,7 @@ class TestWholeGames:
             discard_environment_events()
             if steering is not None:
                 for event in steering(manager.active_scene):
-                    pygame.event.post(event)
+                    post_input_event(event)
             manager.run_frame()
 
     @pytest.mark.draws_frames
@@ -995,8 +1116,8 @@ class TestWholeGames:
             self._run(manager, frames=60 * 25, steering=steering)
             game_over = manager.active_scene
             assert isinstance(game_over, MrMuncherGameOverScene)
-            pygame.event.post(press(pygame.K_SPACE))
-            pygame.event.post(release(pygame.K_SPACE))
+            post_input_event(press(pygame.K_SPACE))
+            post_input_event(release(pygame.K_SPACE))
             self._run(manager, frames=2)
             assert isinstance(manager.active_scene, MrMuncherScene)
             assert manager.active_scene.lives == STARTING_LIVES
@@ -1149,12 +1270,12 @@ class TestDrawingOnlyWhatChanged:
             scene = manager.active_scene
             assert isinstance(scene, MrMuncherScene)
             TestWholeGames()._run(manager, frames=round((scene.ready_seconds + 0.5) * 60))
-            pygame.event.post(press(pygame.K_p))
-            pygame.event.post(release(pygame.K_p))
+            post_input_event(press(pygame.K_p))
+            post_input_event(release(pygame.K_p))
             TestWholeGames()._run(manager, frames=10)
             assert isinstance(manager.active_scene, PauseScene)
-            pygame.event.post(press(pygame.K_SPACE))
-            pygame.event.post(release(pygame.K_SPACE))
+            post_input_event(press(pygame.K_SPACE))
+            post_input_event(release(pygame.K_SPACE))
             TestWholeGames()._run(manager, frames=10)
             assert manager.active_scene is scene
 
@@ -1268,3 +1389,25 @@ def test_a_refused_high_score_table_still_starts_the_game_and_shows_this_score(c
     assert shown == [{'score': 70, 'level': 5}]
     assert [call[0] for call in saves.calls] == ['load', 'load', 'load']
     assert len([record for record in caplog.records if record.levelno == logging.ERROR]) == 2
+
+
+@pytest.mark.draws_frames
+def test_p_pauses_and_one_escape_asks_to_quit_once(mocker):
+    """P pauses and asks for no quit; on the pause screen, one Esc asks to quit once.
+
+    The game pauses on P, never Esc (the owner, 2026-12-19). Each half of each press counts
+    (``RunningGame.quits_asked_for_by``): the pause screen quits on Esc's press and keeps its
+    release (bugs/2026-12-19-escape-on-the-pause-or-game-over-screen-asks-to-quit-twice.md).
+    """
+    with _running_muncher() as (game, _scene):
+        releases = mocker.spy(PauseScene, 'on_key_up_event')
+
+        if not isinstance(game.manager.active_scene, MrMuncherScene):
+            pytest.fail(f'The maze is not up: {game.manager.active_scene}')
+
+        assert game.quits_asked_for_by(pygame.K_p) == (0, 0)
+        # P's release arrived, on the pause screen its press brought up
+        assert releases.call_count == 1
+        assert isinstance(game.manager.active_scene, PauseScene)
+
+        assert game.quits_asked_for_by(pygame.K_ESCAPE) == (1, 0)

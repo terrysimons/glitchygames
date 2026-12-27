@@ -53,7 +53,7 @@ import numpy as np
 import pydantic
 import pygame
 
-from glitchygames.engine_context import ContextSlot, current_context
+from glitchygames.engine_context import ContextSlot, SlotRestore, current_context
 from glitchygames.lighting.maps import NumpyArray, StageMap, fingerprint_arrays, frozen_copy
 from glitchygames.lighting.parameters import LayeredParameters, ParameterLayer
 from glitchygames.sprites.animated import AnimatedSprite
@@ -220,9 +220,33 @@ class _GlowDeclarations(pydantic.BaseModel):
     declarations: tuple[GlowDeclaration, ...] = ()
 
 
+def _capture_glow_declarations(glow: _GlowDeclarations) -> SlotRestore:
+    """Capture the context's glow declarations (an immutable tuple).
+
+    Rule 7 of glitchygames/engine_context.py.
+
+    Args:
+        glow: The context's value.
+
+    Returns:
+        Puts it back in place.
+
+    """
+    declarations = glow.declarations
+
+    def restore() -> None:
+        # Only when the build changed it: assigning a pydantic field marks it set
+        if glow.declarations is not declarations:
+            glow.declarations = declarations
+
+    return restore
+
+
 # Each engine context's glow declarations (glitchygames.engine_context)
 GLOW_DECLARATIONS_SLOT: ContextSlot[_GlowDeclarations] = ContextSlot(
-    name='glitchygames.lighting.materials.glow_declarations', factory=_GlowDeclarations
+    name='glitchygames.lighting.materials.glow_declarations',
+    factory=_GlowDeclarations,
+    capture=_capture_glow_declarations,
 )
 
 

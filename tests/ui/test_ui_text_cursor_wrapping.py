@@ -12,6 +12,7 @@ import pytest
 
 from glitchygames.fonts import FontManager
 from glitchygames.ui import MultiLineTextBox
+from tests.ui.running_widgets_support import running_widgets
 
 # Test constants to avoid magic values
 TEST_CURSOR_POSITION_20 = 20
@@ -24,14 +25,6 @@ LONG_TEXT = (
 )
 
 
-@pytest.fixture(autouse=True)
-def restore_key_repeat():
-    """A click activates the text box, which calls pygame.key.set_repeat; put the setting back."""
-    delay, interval = pygame.key.get_repeat()
-    yield
-    pygame.key.set_repeat(delay, interval)
-
-
 def _make_textbox(*, width=150, height=120):
     """Create a MultiLineTextBox at (10, 10).
 
@@ -39,6 +32,19 @@ def _make_textbox(*, width=150, height=120):
         MultiLineTextBox: The text box.
     """
     return MultiLineTextBox(x=10, y=10, width=width, height=height, name='TestTextBox')
+
+
+def _stage_textbox(stage, *, width=150, height=120):
+    """Make the test's MultiLineTextBox at (10, 10) on a running stage, and draw a frame.
+
+    Returns:
+        MultiLineTextBox: The text box.
+    """
+    return stage.place(
+        MultiLineTextBox(
+            x=10, y=10, width=width, height=height, name='TestTextBox', groups=stage.groups
+        )
+    )
 
 
 def _expected_line_and_column(textbox, position):
@@ -50,7 +56,7 @@ def _expected_line_and_column(textbox, position):
     Returns:
         tuple[int, int]: The wrapped line and column.
     """
-    text_before = textbox.text[:position]
+    text_before = textbox.wrapped_text[:position]
     line = text_before.count('\n')
     column = position - (text_before.rfind('\n') + 1)
     return line, column
@@ -62,7 +68,7 @@ def _line_start(textbox, line):
     Returns:
         int: The position.
     """
-    return sum(len(wrapped_line) + 1 for wrapped_line in textbox.text.split('\n')[:line])
+    return sum(len(wrapped_line) + 1 for wrapped_line in textbox.wrapped_text.split('\n')[:line])
 
 
 def _cursor_pixels(textbox):
@@ -82,7 +88,7 @@ def _cursor_pixels(textbox):
 
 def _assert_cursor_drawn_at(textbox, line, column):
     """Assert the cursor bar is drawn after `column` characters of wrapped line `line`."""
-    line_text = textbox.text.split('\n')[line]
+    line_text = textbox.wrapped_text.split('\n')[line]
     expected_x = TEXT_PADDING + FontManager.get_font().get_rect(line_text[:column]).width
     expected_top = TEXT_PADDING + (line - textbox.scroll_offset) * textbox._get_line_height()
 
@@ -96,24 +102,7 @@ def _assert_cursor_drawn_at(textbox, line, column):
     assert changed_rows.max() <= expected_top + CURSOR_HEIGHT
 
 
-def _key_down(key):
-    """Build a real key down event without text.
-
-    Returns:
-        pygame.event.Event: The event.
-    """
-    return pygame.event.Event(pygame.KEYDOWN, key=key, mod=pygame.KMOD_NONE, unicode='', scancode=0)
-
-
-def _mouse_down(position):
-    """Build a real left mouse button down event.
-
-    Returns:
-        pygame.event.Event: The event.
-    """
-    return pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=position, button=1)
-
-
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestMultiLineTextBoxCursorWrapping:
     """Test MultiLineTextBox cursor behavior with text wrapping."""
 
@@ -130,9 +119,9 @@ class TestMultiLineTextBoxCursorWrapping:
 
         textbox.update()
 
-        wrapped_lines = textbox.text.split('\n')
+        wrapped_lines = textbox.wrapped_text.split('\n')
         assert len(wrapped_lines) > 1
-        assert textbox.text.replace('\n', ' ') == long_text
+        assert textbox.wrapped_text.replace('\n', ' ') == long_text
         assert textbox.cursor_pos == len(long_text)
         last_line = len(wrapped_lines) - 1
         assert textbox._get_cursor_line_and_column_in_wrapped_text(len(long_text)) == (
@@ -149,7 +138,7 @@ class TestMultiLineTextBoxCursorWrapping:
         textbox.text = LONG_TEXT
 
         font = FontManager.get_font()
-        for wrapped_line in textbox.text.split('\n'):
+        for wrapped_line in textbox.wrapped_text.split('\n'):
             if ' ' in wrapped_line:
                 assert font.get_rect(wrapped_line).width <= textbox.width - 2 * TEXT_PADDING
 
@@ -187,10 +176,9 @@ class TestMultiLineTextBoxCursorWrapping:
     def test_cursor_after_a_dropped_space_maps_past_it(self):
         """A space wrapping dropped (one that would start a line) maps to where it was (#163)."""
         textbox = _make_textbox()
-        # 'longword  next' wrapped as _wrap_text does when 'longword' fills a line: the first
-        # space becomes the newline, the second (which would start the next line) is dropped
-        textbox._original_text = 'longword  next'
-        textbox._text = 'longword\nnext'
+        textbox.width = textbox._get_text_width('longword') + 2 * TEXT_PADDING
+        textbox.text = 'longword  next'
+        assert textbox.wrapped_text == 'longword\nnext'
 
         mapped = [textbox._map_cursor_pos_to_wrapped_text(position) for position in range(15)]
 
@@ -199,8 +187,9 @@ class TestMultiLineTextBoxCursorWrapping:
     def test_wrapped_position_after_a_dropped_space_maps_back_past_it(self):
         """A wrapped line and column after a dropped space maps back past that space."""
         textbox = _make_textbox()
-        textbox._original_text = 'longword  next'
-        textbox._text = 'longword\nnext'
+        textbox.width = textbox._get_text_width('longword') + 2 * TEXT_PADDING
+        textbox.text = 'longword  next'
+        assert textbox.wrapped_text == 'longword\nnext'
 
         # Line 1, column 0 is the 'n' of 'next', original position 10
         assert textbox._map_wrapped_position_to_original(1, 0) == 10
@@ -217,7 +206,7 @@ class TestMultiLineTextBoxCursorWrapping:
 
         textbox.update()
 
-        wrapped_lines = textbox.text.split('\n')
+        wrapped_lines = textbox.wrapped_text.split('\n')
         # The explicit lines are kept and the long middle line is wrapped
         assert wrapped_lines[0] == 'Line 1'
         assert wrapped_lines[-1] == 'Line 3'
@@ -259,7 +248,7 @@ class TestMultiLineTextBoxCursorWrapping:
         textbox.update()
 
         # A word cannot be split, so it stays on one line
-        assert textbox.text == long_word
+        assert textbox.wrapped_text == long_word
         assert textbox.cursor_pos == len(long_word)
         assert textbox._get_cursor_line_and_column_in_wrapped_text(len(long_word)) == (
             0,
@@ -292,52 +281,60 @@ class TestMultiLineTextBoxCursorWrapping:
         # Cursor should still be positioned correctly after multiple updates
         assert textbox.cursor_pos == len(long_text)
 
+    @pytest.mark.draws_frames
     def test_mouse_click_positioning_with_wrapped_text(self):
         """A click left of the first line's text puts the cursor at the start of the text."""
-        textbox = _make_textbox(width=200, height=100)
-        long_text = 'This is a very long line that will be wrapped to multiple lines'
-        textbox.text = long_text
-        textbox.cursor_pos = len(long_text)
+        with running_widgets() as stage:
+            textbox = _stage_textbox(stage, width=200, height=100)
+            long_text = 'This is a very long line that will be wrapped to multiple lines'
+            textbox.text = long_text
+            textbox.cursor_pos = len(long_text)
+            pressed_at = (textbox.rect.x + 1, textbox.rect.y + TEXT_PADDING + 1)
 
-        textbox.on_left_mouse_button_down_event(
-            _mouse_down((textbox.rect.x + 1, textbox.rect.y + TEXT_PADDING + 1))
-        )
+            stage.mouse_down(pressed_at)
 
-        assert textbox.is_active is True
-        assert textbox.cursor_pos == 0
+            assert textbox.is_active is True
+            assert textbox.cursor_pos == 0
+            stage.mouse_up(pressed_at)
 
+    @pytest.mark.draws_frames
     def test_arrow_key_navigation_with_wrapped_text(self):
         """Up and down move the cursor one wrapped line, keeping its column."""
-        textbox = _make_textbox()
-        textbox.text = LONG_TEXT
-        textbox.is_active = True
-        start_position = 50
-        textbox.cursor_pos = start_position
-        start_line, start_column = _expected_line_and_column(textbox, start_position)
-        wrapped_lines = textbox.text.split('\n')
+        with running_widgets() as stage:
+            textbox = _stage_textbox(stage)
+            textbox.text = LONG_TEXT
+            textbox.is_active = True
+            start_position = 50
+            textbox.cursor_pos = start_position
+            start_line, start_column = _expected_line_and_column(textbox, start_position)
+            wrapped_lines = textbox.wrapped_text.split('\n')
 
-        textbox.on_key_down_event(_key_down(pygame.K_UP))
+            stage.press_key(pygame.K_UP, unicode='')
 
-        up_column = min(start_column, len(wrapped_lines[start_line - 1]))
-        assert textbox.cursor_pos == _line_start(textbox, start_line - 1) + up_column
+            up_column = min(start_column, len(wrapped_lines[start_line - 1]))
+            assert textbox.cursor_pos == _line_start(textbox, start_line - 1) + up_column
 
-        textbox.on_key_down_event(_key_down(pygame.K_DOWN))
+            stage.press_key(pygame.K_DOWN, unicode='')
 
-        down_column = min(up_column, len(wrapped_lines[start_line]))
-        assert textbox.cursor_pos == _line_start(textbox, start_line) + down_column
+            down_column = min(up_column, len(wrapped_lines[start_line]))
+            assert textbox.cursor_pos == _line_start(textbox, start_line) + down_column
 
+    @pytest.mark.draws_frames
     def test_mouse_click_positioning_issue_with_wrapped_text(self):
-        """A click at the left edge of the second line puts the cursor where it starts."""
-        textbox = _make_textbox()
-        textbox.text = LONG_TEXT
-        line_height = textbox._get_line_height()
-
-        textbox.on_left_mouse_button_down_event(
-            _mouse_down((
+        """A click at the left edge of the second line shown puts the cursor where it starts."""
+        with running_widgets() as stage:
+            textbox = _stage_textbox(stage)
+            textbox.text = LONG_TEXT
+            # Scrolled: the second line shown is not the second line of the text
+            assert textbox.scroll_offset > 0
+            line_height = textbox._get_line_height()
+            pressed_at = (
                 textbox.rect.x + 1,
                 textbox.rect.y + TEXT_PADDING + line_height + line_height // 2,
-            ))
-        )
+            )
 
-        assert textbox.is_active is True
-        assert textbox.cursor_pos == _line_start(textbox, 1)
+            stage.mouse_down(pressed_at)
+
+            assert textbox.is_active is True
+            assert textbox.cursor_pos == _line_start(textbox, textbox.scroll_offset + 1)
+            stage.mouse_up(pressed_at)

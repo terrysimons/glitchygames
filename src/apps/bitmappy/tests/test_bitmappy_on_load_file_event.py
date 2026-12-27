@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 
 import pygame
 import pytest
+from src.apps.bitmappy.tests.running_editor_support import UndoingEditor, running_editor_manager
 
 from bitmappy.controllers.manager import MultiControllerManager
 from bitmappy.editor import BitmapEditorScene
@@ -232,6 +233,17 @@ class TestOnLoadFileEvent:
         assert self.canvas.animated_sprite is sprite_before
         assert self.canvas.pixels == pixels_before
 
+    @pytest.mark.expected_log('ERROR', 'game.tools.bitmappy', 'File not found')
+    def test_a_missing_file_is_named_as_the_player_typed_it(self, tmp_path, monkeypatch, caplog):
+        """The message shows the whole name typed, folders too: the folder may be the typo."""
+        monkeypatch.chdir(tmp_path)
+        typed_name = 'sprites/old/hero.toml'
+
+        with caplog.at_level(logging.ERROR):
+            self.canvas.on_load_file_event(load_file_event(filename=typed_name))
+
+        assert self.scene.debug_text.text == f'Error: File not found - {typed_name}'
+
     @pytest.mark.expected_log(
         'ERROR', 'game.tools.bitmappy', 'Error in on_load_file_event for animated sprite'
     )
@@ -250,6 +262,146 @@ class TestOnLoadFileEvent:
         assert error_messages == ['Error in on_load_file_event for animated sprite']
         assert self.scene.debug_text.text.startswith('Error loading sprite')
         assert self.canvas.animated_sprite is sprite_before
+
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'Error in on_load_file_event for animated sprite'
+    )
+    def test_a_failed_load_is_shown_by_the_one_load_failure_reporter(self, tmp_path, mocker):
+        """The desktop's failed read goes through report_load_failure, as a browser's does.
+
+        One message format (the error, then the file's name) and one writer of the debug text for
+        both platforms (bugs/2026-12-13-browser-failed-file-open-is-silent.md, review I-1).
+        """
+        invalid_file = self._write_sprite_file(
+            directory=tmp_path, file_name='invalid.txt', content='this is not a sprite\n'
+        )
+        reporter = mocker.spy(self.canvas, 'report_load_failure')
+
+        self.canvas.on_load_file_event(load_file_event(filename=invalid_file))
+
+        assert reporter.call_count == 1
+        assert reporter.call_args.kwargs['file_name'] == str(invalid_file)
+        error = reporter.call_args.kwargs['error']
+        # The text box wraps long lines: compare the words
+        assert ' '.join(self.scene.debug_text.text.split()) == ' '.join(
+            f'Error loading sprite: {error} ({invalid_file})'.split()
+        )
+
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'Error in on_load_file_event for animated sprite'
+    )
+    def test_an_event_naming_no_file_is_shown_as_a_load_error(self, mocker):
+        """A load event without ``text`` is a failed load shown to the player, not a crash.
+
+        The file's name used to be read before the try, so the AttributeError escaped
+        (review N-2 of bugs/2026-12-13-browser-failed-file-open-is-silent.md).
+        """
+        sprite_before = self.canvas.animated_sprite
+        reporter = mocker.spy(self.canvas, 'report_load_failure')
+
+        self.canvas.on_load_file_event(HashableEvent(pygame.USEREVENT))
+
+        assert reporter.call_count == 1
+        assert not reporter.call_args.kwargs['file_name']
+        error = reporter.call_args.kwargs['error']
+        assert isinstance(error, AttributeError)
+        # No file to name: the message is the error alone
+        assert ' '.join(self.scene.debug_text.text.split()) == ' '.join(
+            f'Error loading sprite: {error}'.split()
+        )
+        assert self.canvas.animated_sprite is sprite_before
+
+    def test_a_load_that_finishes_says_so(self, tmp_path):
+        """The load answers True once the file's sprite is the canvas's, wholly set up."""
+        sprite_file = self._write_sprite_file(
+            directory=tmp_path,
+            file_name='loads.toml',
+            content=sprite_file_content(
+                sprite_name='loads', animations={'idle': [BORDERED_FRAME_ROWS]}
+            ),
+        )
+
+        assert self.canvas.on_load_file_event(sprite_file) is True
+
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'Error in on_load_file_event for animated sprite'
+    )
+    def test_a_refused_load_says_so(self, tmp_path):
+        """A file the canvas refuses: False, and the canvas keeps its sprite."""
+        refused = self._write_sprite_file(
+            directory=tmp_path, file_name='refused.toml', content='[sprite\n'
+        )
+        sprite_before = self.canvas.animated_sprite
+
+        assert self.canvas.on_load_file_event(refused) is False
+        assert self.canvas.animated_sprite is sprite_before
+
+    @pytest.mark.expected_log('ERROR', 'game.tools.bitmappy', 'File not found')
+    def test_a_missing_file_says_so(self, tmp_path):
+        """A file that is not there: False."""
+        assert self.canvas.on_load_file_event(str(tmp_path / 'missing.toml')) is False
+
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'Error in on_load_file_event for animated sprite'
+    )
+    def test_a_load_that_fails_late_says_it_did_not_finish(self, tmp_path, mocker):
+        """A step after the canvas took the sprite fails: False, and the error is shown.
+
+        Such a load used to count as done wherever a caller checked whether the canvas still held
+        its sprite (bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md).
+        """
+        sprite_file = self._write_sprite_file(
+            directory=tmp_path,
+            file_name='late.toml',
+            content=sprite_file_content(
+                sprite_name='late', animations={'idle': [BORDERED_FRAME_ROWS]}
+            ),
+        )
+        mocker.patch.object(
+            type(self.canvas), '_update_ui_components', side_effect=ValueError('planted')
+        )
+
+        assert self.canvas.on_load_file_event(sprite_file) is False
+        assert ' '.join(self.scene.debug_text.text.split()) == (
+            f'Error loading sprite: planted ({sprite_file})'
+        )
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        'failing_step',
+        ['_setup_animation_state', '_update_ui_components', '_finalize_sprite_loading'],
+    )
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'Error in on_load_file_event for animated sprite'
+    )
+    def test_a_load_that_fails_late_leaves_unsaved_work_unsaved(
+        self, failing_step, tmp_path, mocker
+    ):
+        """Painting not saved, then a load that fails late: a quit still asks.
+
+        The load used to note the canvas as saved even when it failed, so the painting was lost
+        without a word (bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md).
+        """
+        sprite_file = self._write_sprite_file(
+            directory=tmp_path,
+            file_name='late.toml',
+            content=sprite_file_content(
+                sprite_name='late', animations={'idle': [BORDERED_FRAME_ROWS]}
+            ),
+        )
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            editor.paint(x=3, y=3, color=(200, 0, 0))
+            assert editor.scene.has_unsaved_changes()
+            mocker.patch.object(
+                type(editor.scene.canvas), failing_step, side_effect=ValueError('planted')
+            )
+
+            assert editor.scene.canvas.on_load_file_event(sprite_file) is False
+            editor.settle()
+
+            assert editor.scene.has_unsaved_changes()
 
     def test_canvas_resize_on_different_dimensions(self, tmp_path):
         """A 10x10 sprite resizes the 32x32 canvas to 10x10 and fills it with the frame."""

@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Self
 
 import pygame
+import pygame.freetype
 import pytest
 from pydantic import BaseModel, ConfigDict
 
@@ -42,8 +43,6 @@ from brave_adventurer_papyrus.game import PapyrusBraveAdventurerScene
 from glitchygames.checks import required
 from glitchygames.engine.game_engine import CURRENT_ENGINE_SLOT
 from glitchygames.engine_context import current_context
-from glitchygames.events import ControllerButtonEvent
-from glitchygames.events.base import HashableEvent
 from glitchygames.exit_codes import ExitCode
 from glitchygames.fonts import FontManager
 from glitchygames.fonts import loader as loader_module
@@ -54,14 +53,14 @@ from glitchygames.fonts.font_cache import (
     FONT_CACHE_READ_ONLY_ROOT_VARIABLE,
     FONT_CACHE_ROOT_VARIABLE,
 )
-from glitchygames.fonts.font_manager import font_file_of, render_line
+from glitchygames.fonts.font_manager import TextFont, font_file_of, render_line
 from glitchygames.fonts.resolver import (
     declared_font_ids,
     game_catalog,
     game_font_package,
     missing_fonts,
 )
-from glitchygames.live_sources import LiveSources
+from glitchygames.input.input_devices import InputMode
 from glitchygames.logical_names import logical_name
 from glitchygames.recording import FONTS_HEADER_FIELD, post_input_event
 from glitchygames.replay.tools.font_cache_tools import (
@@ -84,6 +83,14 @@ from glitchygames.tracing import read_trace_result, write_trace
 from tests.display_canvas import show_canvas_on_new_display
 from tests.fonts.catalog_checks import store_filled_engine_faces
 from tests.fonts.font_hosts import FontHosts
+from tests.input.stand_in_devices import STAND_IN_PAD
+from tests.running_game_support import (
+    RunningGame,
+    key_repeat_frames,
+    pad_button,
+    pad_button_handlers,
+    running_game,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -112,6 +119,26 @@ def _start_display():
         # The harness's canvas pattern on it: a new display is black, which its black-frame
         # guard fails
         show_canvas_on_new_display(size=SCREEN_SIZE)
+
+
+def _face_name(text_font: TextFont) -> str:
+    """Return the face name of a text font, which is a pygame.font or a pygame.freetype font.
+
+    Args:
+        text_font: The font.
+
+    Returns:
+        The face's name.
+
+    Raises:
+        TypeError: If the font is neither a pygame.font nor a pygame.freetype font.
+
+    """
+    face = text_font.font
+    if not isinstance(face, (pygame.font.Font, pygame.freetype.Font)):
+        message = f'the face is a stand-in with no name: {type(face).__name__}'
+        raise TypeError(message)
+    return face.name
 
 
 def _pixels_of_color(
@@ -179,6 +206,44 @@ def _title_screen(tmp_path: Path) -> Generator[GoldenTraceSceneManager]:
         finally:
             pygame.event.clear()
             GoldenTraceSceneManager.uninstall()
+
+
+def _running_title_screen(
+    *, input_mode: InputMode
+) -> contextlib.AbstractContextManager[tuple[RunningGame, TitleScene]]:
+    """The title screen in the engine's frame harness (1/60 frames), a stand-in pad plugged in.
+
+    Returns:
+        The running game and its title screen, for the context's length (``running_game``).
+
+    """
+    return running_game(
+        scene_class=TitleScene,
+        input_mode=input_mode,
+        stand_in_devices=(STAND_IN_PAD,),
+        frame_seconds=FRAME_SECONDS,
+    )
+
+
+def _marks_seen_by_the_render_phase(sprites: list[GameChoiceCard], mocker) -> list[int]:
+    """Note each sprite's ``dirty`` as its update (the render phase) starts: what the draw reads.
+
+    The draw that follows clears a mark of 1, so after the frame only the screen shows it.
+
+    Returns:
+        The list the marks are noted in, in the order the sprites are updated.
+
+    """
+    marks: list[int] = []
+    for sprite in sprites:
+        update = sprite.update
+
+        def note_then_update(*arguments, sprite=sprite, update=update, **keywords):
+            marks.append(sprite.dirty)
+            return update(*arguments, **keywords)
+
+        mocker.patch.object(sprite, 'update', side_effect=note_then_update)
+    return marks
 
 
 def _run_frames(manager: GoldenTraceSceneManager, *events: pygame.event.Event) -> None:
@@ -429,7 +494,7 @@ class TestTheTitleScreen:
             for _ in range(IDLE_FRAMES):
                 manager.dt = FRAME_SECONDS
                 manager.run_frame()
-            screen = pygame.display.get_surface()
+            screen = required(pygame.display.get_surface(), what='the display')
             screen_rect = screen.get_rect()
             lines = [s for s in scene.all_sprites if isinstance(s, CenteredLineSprite)]
             cards = [s for s in scene.all_sprites if isinstance(s, GameChoiceCard)]
@@ -484,7 +549,10 @@ class TestTheTitleScreen:
             _run_frames(manager, release(choose_key))
 
             assert type(manager.active_scene) is scene_class
-            assert manager.active_scene.options is manager.game_engine.OPTIONS
+            assert (
+                manager.active_scene.options
+                is required(manager.game_engine, what="the manager's game engine").OPTIONS
+            )
 
     @pytest.mark.draws_frames
     def test_a_release_without_its_press_on_the_title_screen_chooses_nothing(self, tmp_path):
@@ -502,100 +570,109 @@ class TestTheTitleScreen:
             assert isinstance(manager.active_scene, TitleScene)
 
     @pytest.mark.draws_frames
-    def test_escape_does_nothing_on_the_title_screen(self, tmp_path):
-        """The browser's touch Pause button sends Escape: it must not end the run from here."""
+    def test_a_held_q_asks_to_quit_once(self, tmp_path, mocker):
+        """Q held, with key repeat on: one QUIT for its press, none for SDL's repeats of it.
+
+        A repeat is a press of a key already down, each here in a frame of its own
+        (bugs/2026-12-19-holding-esc-on-the-pause-screen-asks-to-quit-on-every-repeat.md).
+        """
         with _title_screen(tmp_path) as manager:
-            _run_frames(manager, press(pygame.K_ESCAPE))
-            _run_frames(manager, release(pygame.K_ESCAPE))
+            quit_events = mocker.spy(manager, 'on_quit_event')
+            _run_frames(manager, press(pygame.K_q), press(pygame.K_q), press(pygame.K_q))
+
+            assert quit_events.call_count == 1
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('key', [pygame.K_ESCAPE, pygame.K_p], ids=['Escape', 'P'])
+    def test_escape_and_p_do_nothing_on_the_title_screen(self, tmp_path, key):
+        """The browser's touch Pause button sends P (Escape before 2026-12-19): neither quits."""
+        with _title_screen(tmp_path) as manager:
+            _run_frames(manager, press(key))
+            _run_frames(manager, release(key))
 
             assert not manager.quit_requested
             assert isinstance(manager.active_scene, TitleScene)
 
-    @pytest.mark.parametrize(
-        ('input_mode', 'down_type', 'up_type'),
-        [
-            ('controller', pygame.CONTROLLERBUTTONDOWN, pygame.CONTROLLERBUTTONUP),
-            ('joystick', pygame.JOYBUTTONDOWN, pygame.JOYBUTTONUP),
-        ],
-    )
-    def test_a_gamepad_chooses_with_the_d_pad_and_a(self, input_mode, down_type, up_type):
-        """The engine dispatches an opened pad's buttons to the scene's handlers, as here."""
-        _start_display()
-        scene = TitleScene(options={'input_mode': input_mode})
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('input_mode', [InputMode.CONTROLLER, InputMode.JOYSTICK])
+    def test_a_gamepad_chooses_with_the_d_pad_and_a(self, input_mode):
+        """The engine dispatches an opened pad's buttons to the scene's handlers."""
+        with _running_title_screen(input_mode=input_mode) as (game, scene):
+            for button_number, pressed in (
+                (pygame.CONTROLLER_BUTTON_DPAD_DOWN, True),
+                (pygame.CONTROLLER_BUTTON_DPAD_DOWN, False),
+                (pygame.CONTROLLER_BUTTON_A, True),
+            ):
+                game.run_frame(
+                    pad_button(input_mode=input_mode, button=button_number, pressed=pressed)
+                )
+            # The press only arms the choice: nothing is switched to yet
+            assert game.manager.active_scene is scene
 
-        def button(event_type, button_number):
-            return HashableEvent(event_type, joy=0, instance_id=0, button=button_number)
+            game.run_frame(
+                pad_button(input_mode=input_mode, button=pygame.CONTROLLER_BUTTON_A, pressed=False)
+            )
 
-        scene_handlers = {
-            pygame.CONTROLLERBUTTONDOWN: scene.on_controller_button_down_event,
-            pygame.CONTROLLERBUTTONUP: scene.on_controller_button_up_event,
-            pygame.JOYBUTTONDOWN: scene.on_joy_button_down_event,
-            pygame.JOYBUTTONUP: scene.on_joy_button_up_event,
-        }
-        for event_type, button_number in (
-            (down_type, pygame.CONTROLLER_BUTTON_DPAD_DOWN),
-            (up_type, pygame.CONTROLLER_BUTTON_DPAD_DOWN),
-            (down_type, pygame.CONTROLLER_BUTTON_A),
-        ):
-            scene_handlers[event_type](button(event_type, button_number))
-        # The press only arms the choice: nothing is switched to yet
-        assert scene.next_scene is None
+            assert isinstance(game.manager.active_scene, PapyrusBraveAdventurerScene)
+            # The game chosen draws its first frame
+            game.settle(frames=1)
 
-        scene_handlers[up_type](button(up_type, pygame.CONTROLLER_BUTTON_A))
-
-        assert isinstance(scene.next_scene, PapyrusBraveAdventurerScene)
-
+    @pytest.mark.draws_frames
     @pytest.mark.parametrize(
         'quit_button', [pygame.CONTROLLER_BUTTON_B, pygame.CONTROLLER_BUTTON_BACK]
     )
     def test_a_gamepads_b_or_back_quits(self, quit_button):
-        _start_display()
-        scene = TitleScene(options={'input_mode': 'controller'})
-        pygame.event.clear()
-
-        scene.on_controller_button_down_event(
-            ControllerButtonEvent(pygame.CONTROLLERBUTTONDOWN, instance_id=0, button=quit_button)
-        )
-
-        assert [event.type for event in pygame.event.get()] == [pygame.QUIT]
-
-    def test_moving_redraws_both_cards(self):
-        _start_display()
-        scene = TitleScene(options={'input_mode': 'controller'})
-        cards = [sprite for sprite in scene.all_sprites if isinstance(sprite, GameChoiceCard)]
-        images_before = [pygame.image.tobytes(card.image, 'RGBA') for card in cards]
-
-        scene.on_controller_button_down_event(
-            ControllerButtonEvent(
-                pygame.CONTROLLERBUTTONDOWN,
-                instance_id=0,
-                button=pygame.CONTROLLER_BUTTON_DPAD_UP,
+        with _running_title_screen(input_mode=InputMode.CONTROLLER) as (game, _scene):
+            game.run_frame(
+                pad_button(input_mode=InputMode.CONTROLLER, button=quit_button, pressed=True)
             )
-        )
 
-        assert [card.selected for card in cards] == [False, True]
-        assert [card.dirty for card in cards] == [1, 1]
-        assert [pygame.image.tobytes(card.image, 'RGBA') for card in cards] != images_before
+            # Posted by the press, for the next frame's events
+            assert [event.type for event in pygame.event.get()] == [pygame.QUIT]
 
-    def test_an_unbound_gamepad_button_does_nothing(self):
-        _start_display()
-        scene = TitleScene(options={'input_mode': 'controller'})
-        pygame.event.clear()
+    @pytest.mark.draws_frames
+    def test_moving_redraws_both_cards(self, mocker):
+        with _running_title_screen(input_mode=InputMode.CONTROLLER) as (game, scene):
+            cards = [sprite for sprite in scene.all_sprites if isinstance(sprite, GameChoiceCard)]
+            images_before = [pygame.image.tobytes(card.image, 'RGBA') for card in cards]
+            # Each card's mark to redraw, read in the render phase (before the draw clears it)
+            marked = _marks_seen_by_the_render_phase(cards, mocker)
 
-        scene.on_controller_button_down_event(
-            ControllerButtonEvent(
-                pygame.CONTROLLERBUTTONDOWN, instance_id=0, button=pygame.CONTROLLER_BUTTON_X
+            game.run_frame(
+                pad_button(
+                    input_mode=InputMode.CONTROLLER,
+                    button=pygame.CONTROLLER_BUTTON_DPAD_UP,
+                    pressed=True,
+                )
             )
-        )
-        scene.on_controller_button_up_event(
-            ControllerButtonEvent(
-                pygame.CONTROLLERBUTTONUP, instance_id=0, button=pygame.CONTROLLER_BUTTON_X
-            )
-        )
 
-        assert [card.selected for card in scene.cards] == [True, False]
-        assert scene.next_scene is None
-        assert not pygame.event.get(pygame.QUIT)
+            assert [card.selected for card in cards] == [False, True]
+            assert marked == [1, 1]
+            assert [pygame.image.tobytes(card.image, 'RGBA') for card in cards] != images_before
+
+    @pytest.mark.draws_frames
+    def test_an_unbound_gamepad_button_does_nothing(self, mocker):
+        with _running_title_screen(input_mode=InputMode.CONTROLLER) as (game, scene):
+            pressed_handler, released_handler = pad_button_handlers(input_mode=InputMode.CONTROLLER)
+            pressed = mocker.spy(scene, pressed_handler)
+            released = mocker.spy(scene, released_handler)
+
+            for is_pressed in (True, False):
+                game.run_frame(
+                    pad_button(
+                        input_mode=InputMode.CONTROLLER,
+                        button=pygame.CONTROLLER_BUTTON_X,
+                        pressed=is_pressed,
+                    )
+                )
+
+            assert pressed.call_count == 1
+            assert released.call_count == 1
+            assert [card.selected for card in scene.cards] == [True, False]
+            assert game.manager.active_scene is scene
+            assert scene.next_scene is None
+            assert not pygame.event.get(pygame.QUIT)
+            assert not game.manager.quit_requested
 
     def test_the_title_screen_draws_into_the_groups_it_is_given(self):
         _start_display()
@@ -645,12 +722,11 @@ class TestTheTitleScreen:
     def test_a_recording_made_from_the_launcher_replays_through_it(self, mocker, tmp_path):
         """It names the title screen first, then the game; the launcher replays it from there.
 
-        The live session gets a fixed dt, as the golden harness's frames do. Measured, each
+        The live session gets the test harness's fixed dt (tests/live_frame_time.py). Measured, each
         frame's dt is wall-clock time (the frame after the switch to the game holds the game's
         construction, 30 ms or so, different on every run), and Papyrus's scarabs bob by the dt
         they accumulate, so every run, on either driver, presented different frames.
         """
-        mocker.patch.object(LiveSources, 'frame_seconds', return_value=FRAME_SECONDS)
         recording = tmp_path / 'from-the-title.jsonl.gz'
         with (
             _engine_run(mocker),
@@ -700,6 +776,68 @@ class TestTheTitleScreen:
         assert exit_info.value.code == ExitCode.SUCCESS
 
 
+class TestHeldKeysOnTheTitleScreen:
+    """A held key on the title screen: the arrows repeat, every other key acts once."""
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('key', 'step'),
+        [(pygame.K_DOWN, 1), (pygame.K_RIGHT, 1), (pygame.K_UP, -1), (pygame.K_LEFT, -1)],
+        ids=['Down', 'Right', 'Up', 'Left'],
+    )
+    def test_a_held_arrow_moves_the_choice_on_every_repeat(self, key, step):
+        """An arrow held with SDL's repeats moves the choice for the press and for each repeat.
+
+        The choice is read after every frame: it changes on the press's frame and on each
+        repeat's, and on no other (the menu has two cards, so only the frame-by-frame
+        sequence tells one move from six).
+        """
+        with _running_title_screen(input_mode=InputMode.JOYSTICK) as (game, scene):
+            game.settle(frames=1)
+            frames = 40
+            moving_frames = {0, *key_repeat_frames(frames=frames)}
+            assert len(moving_frames) > 1
+            choice = scene.selected_index
+            seen: list[int] = []
+
+            def note_the_choice(frame: int) -> None:
+                seen.append(scene.selected_index)
+
+            game.hold_key(key, frames=frames, after_each_frame=note_the_choice)
+
+            expected: list[int] = []
+            for frame in range(frames):
+                if frame in moving_frames:
+                    choice = (choice + step) % len(GAME_CHOICES)
+                expected.append(choice)
+            assert seen == expected
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('key', [pygame.K_SPACE, pygame.K_RETURN], ids=['Space', 'Return'])
+    def test_a_held_choose_key_arms_the_choice_once(self, mocker, key):
+        """Choose, held with SDL's repeats, still acts once (only the arrows opt into repeats)."""
+        with _running_title_screen(input_mode=InputMode.JOYSTICK) as (game, scene):
+            game.settle(frames=1)
+            pressed = mocker.spy(scene, '_on_action_pressed')
+            started = mocker.patch.object(scene, 'start_chosen_game')
+
+            game.hold_key(key, frames=40)
+
+            assert pressed.call_count == 1
+            started.assert_called_once_with()
+
+    @pytest.mark.draws_frames
+    def test_a_held_q_quits_once(self, mocker):
+        """Q held with SDL's repeats asks the scene manager to quit once."""
+        with _running_title_screen(input_mode=InputMode.JOYSTICK) as (game, scene):
+            game.settle(frames=1)
+            quit_request = mocker.spy(scene.scene_manager, 'quit')
+
+            game.hold_key(pygame.K_q, frames=40)
+
+            assert quit_request.call_count == 1
+
+
 class TestTheGamesFonts:
     """Brave's faces: its own catalog's Tiny5, declared with its fallback and Vera."""
 
@@ -737,11 +875,11 @@ class TestTheGamesFonts:
         scene = TitleScene(options={})
 
         title_font = game_font(size=TITLE_SIZE)
-        assert (title_font.font.name, title_font.point_size) == ('Tiny5', TITLE_SIZE)
+        assert (_face_name(title_font), title_font.point_size) == ('Tiny5', TITLE_SIZE)
         assert scene.cards
         for card in scene.cards:
-            assert card._name_font.font.name == 'Tiny5'
-            assert card._description_font.font.name == 'Tiny5'
+            assert _face_name(card._name_font) == 'Tiny5'
+            assert _face_name(card._description_font) == 'Tiny5'
 
     def test_the_title_screen_names_tiny5_as_the_screen_font(self):
         """The launcher is the class the engine is given: its games' engine screens read it."""
@@ -877,7 +1015,6 @@ def _start_the_title_screen(
         What the supervisor captured.
     """
     supervisor = CaptureThenQuit()
-    mocker.patch.object(LiveSources, 'frame_seconds', return_value=FRAME_SECONDS)
     with _engine_run(mocker), deterministic_environment(save_root=tmp_path / 'saves'):
         manager = GoldenTraceSceneManager.install()
         with command_line([
@@ -1041,3 +1178,22 @@ class TestTheFontCacheFill:
         assert hosts.requested == [_tiny5_url()]
         assert f'fetched {TINY5_ID}' in capsys.readouterr().out.splitlines()
         assert missing_fonts(font_ids=(TINY5_ID,), game_package=GAME_FONT_CATALOG_PACKAGE) == ()
+
+
+@pytest.mark.draws_frames
+def test_one_escape_asks_for_no_quit(mocker):
+    """One Esc, pressed then let go, asks for no quit: Escape does nothing on the title.
+
+    Each half counts (``RunningGame.quits_asked_for_by``): the base scene's quit on Esc's release
+    never fires here
+    (bugs/2026-12-19-escape-on-the-pause-or-game-over-screen-asks-to-quit-twice.md).
+    """
+    with _running_title_screen(input_mode=InputMode.JOYSTICK) as (game, scene):
+        releases = mocker.spy(scene, 'on_key_up_event')
+
+        if not isinstance(game.manager.active_scene, TitleScene):
+            pytest.fail(f'The title screen is not up: {game.manager.active_scene}')
+
+        assert game.quits_asked_for_by(pygame.K_ESCAPE) == (0, 0)
+        # The release arrived
+        assert releases.call_count == 1

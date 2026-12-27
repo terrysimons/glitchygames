@@ -137,7 +137,7 @@ class SliderOperations:
             slider.value = new_value
             # Create a trigger event to properly update the color well
             trigger = events.HashableEvent(0, name=channel_name, value=new_value)
-            self.handler.editor.on_slider_event(events.HashableEvent(0), trigger)
+            self.handler.editor.on_slider_event(trigger)
             self.handler.log.debug('DEBUG: Adjusted %s slider to %s', channel_name, new_value)
         else:
             self.handler.log.debug(

@@ -22,6 +22,7 @@ from glitchygames.screen_fit import (
     SCREEN_FIT_VERTICAL_MARGIN,
     FitScreen,
     desktop_size_for_fit,
+    desktop_size_of_the_window,
     fitted_resolution,
     fitted_size,
 )
@@ -180,3 +181,44 @@ def test_a_driver_that_reports_no_display_fits_the_reference_desktop(
 def test_the_fit_reads_the_driver_pygame_runs_on() -> None:
     """The fit's driver name is the display's own (what the tests above replace)."""
     assert screen_fit_module.video_driver_name() == pygame.display.get_driver()
+
+
+@pytest.mark.parametrize(
+    ('display_index', 'expected'),
+    [
+        # Where pygame opens the window, and so where the check starts
+        (0, (1728, 1117)),
+        # Where SDL says the window went (WINDOWDISPLAYCHANGED's display_index)
+        (1, (2560, 1440)),
+        (2, (800, 480)),
+    ],
+)
+def test_the_window_is_checked_against_the_display_it_is_on(
+    mocker: MockerFixture, display_index: int, expected: tuple[int, int]
+) -> None:
+    """The desktop for the window check is that of the display the window is on, by index."""
+    mocker.patch.object(screen_fit_module, 'video_driver_name', return_value='cocoa')
+    mocker.patch.object(
+        pygame.display,
+        'get_desktop_sizes',
+        return_value=[(1728, 1117), (2560, 1440), (800, 480)],
+    )
+
+    assert desktop_size_of_the_window(display_index=display_index) == expected
+
+
+@pytest.mark.parametrize('display_index', [2, 7, -1])
+def test_a_display_the_driver_does_not_report_has_no_desktop_to_check(
+    mocker: MockerFixture, display_index: int
+) -> None:
+    """An index past the displays (a recording made with more monitors) or below 0 gives None.
+
+    A replay serves the recorded WINDOWDISPLAYCHANGED, whose index names the recording machine's
+    display: this machine may have fewer, so the check has nothing to compare against.
+    """
+    mocker.patch.object(screen_fit_module, 'video_driver_name', return_value='cocoa')
+    mocker.patch.object(
+        pygame.display, 'get_desktop_sizes', return_value=[(1728, 1117), (2560, 1440)]
+    )
+
+    assert desktop_size_of_the_window(display_index=display_index) is None

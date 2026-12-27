@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from glitchygames.testing import expected_logs
+from glitchygames.testing import expected_logs, input_focus
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -20,3 +20,18 @@ def every_warning_is_expected(request: pytest.FixtureRequest) -> Generator[None]
     before, and torn down after, the fixtures a test asks for: their records count too.
     """
     yield from expected_logs.only_declared_warnings(request.node)
+
+
+@pytest.fixture
+def widgets_let_go_of_the_focus() -> Generator[None]:
+    """A test that ends with a widget holding the focus has it deactivate, like a scene's cleanup.
+
+    Asked for by the test classes that open dialogs or text boxes and end with them focused
+    (glitchygames/testing/input_focus.py): the harness fails a test that ends with a widget still
+    holding the focus (tests/leaked_state_guard.py). Not autouse: a test of the hand-back asserts
+    before it ends, and any test that forgets to ask fails by name.
+
+    Yields:
+        None, while the test runs.
+    """
+    yield from input_focus.widgets_let_go_of_the_focus()

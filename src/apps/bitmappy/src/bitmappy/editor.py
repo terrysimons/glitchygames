@@ -7,7 +7,7 @@ import contextlib
 import multiprocessing
 import signal
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Self, override
+from typing import TYPE_CHECKING, Any, ClassVar, Self, override
 
 import pygame
 
@@ -21,8 +21,10 @@ from glitchygames.color import (
 from glitchygames.dirty_marks import mark_dirty_for_redraw
 from glitchygames.engine import ExitCode, GameEngine
 from glitchygames.engine.game_engine import exit_on_signal
+from glitchygames.events.mouse import MOUSE_BUTTON_LEFT
 from glitchygames.input.state import current_input
 from glitchygames.scenes import Scene
+from glitchygames.sprite_calls import call_sprite_handler, sprite_method
 from glitchygames.ui.checkerboard import show_transparency_as_magenta
 from glitchygames.ui.dialogs import (
     ConfirmationChoice,
@@ -35,6 +37,7 @@ from glitchygames.user_files import installed_user_files
 
 from .ai_manager import AIManager, shut_down_running_ai_workers
 from .animated_canvas import AnimatedCanvasSprite  # ruff: ignore[typing-only-first-party-import] - re-exported for test imports
+from .canvas_fit import pixel_size_that_fits, too_large_message
 from .constants import (
     LOG,
     SPRITE_FILE_EXTENSIONS,
@@ -112,8 +115,6 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
     canvas_operation_tracker: CanvasOperationTracker
     film_strip_operation_tracker: FilmStripOperationTracker
     controller_position_operation_tracker: ControllerPositionOperationTracker
-    _is_drag_operation: bool
-    pixel_change_timer: float | None
     applying_undo_redo: bool
     # See selection_not_recorded
     selection_recording_paused: bool
@@ -126,6 +127,9 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
     # Set your game name/version here.
     NAME = 'Bitmappy'
     VERSION = '1.0'
+    # A turn of the wheel is no click: it ended a stroke and committed a name being typed
+    # (bugs/2026-12-16-a-wheel-notch-counts-as-a-click-in-bitmappy.md)
+    WHEEL_NOTCHES_ARE_CLICKS: ClassVar[bool] = False
 
     def update_ai_sprite_position(self) -> None:
         """Update AI sprite positioning when canvas changes (a load or a new canvas)."""
@@ -335,6 +339,8 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         fresh_frame.set_pixel_data([TRANSPARENCY_KEY_COLOR] * (width * height))
 
         fresh_sprite.animation_data['default'] = [fresh_frame]
+        # Nobody chose it: until a rename, one frame of it is saved as a still picture
+        fresh_sprite.unchosen_animation_name = 'default'
         fresh_sprite.frame_manager.current_animation = 'default'
         fresh_sprite.frame_manager.current_frame = 0
 
@@ -380,11 +386,11 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         else:
             self.log.info('Parsed dimensions: %sx%s', width, height)
 
-            available_height = self.screen_height - 80 - 24
-            new_pixel_size = min(
-                available_height // height,
-                (self.screen_width * 1 // 2) // width,
-                350 // width,
+            new_pixel_size = pixel_size_that_fits(
+                sprite_width=width,
+                sprite_height=height,
+                screen_width=self.screen_width,
+                screen_height=self.screen_height,
             )
             self.log.info('Calculated new pixel size: %s', new_pixel_size)
 
@@ -395,13 +401,13 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
                 self.log.warning(
                     "Invalid dimensions '%s': too large to fit the canvas area", dimensions
                 )
-                self._show_new_canvas_message(
-                    f"Can't make a canvas of '{dimensions}': too large to fit; try a smaller"
-                    ' size, e.g. 32x32'
-                )
+                self._show_new_canvas_message(too_large_message(size=dimensions))
                 self.dirty = 1
                 return
 
+            # A stroke of the previous sprite is dropped before the new one is shown, as a load
+            # drops it (AnimatedCanvasSprite._load_file_into_canvas)
+            self.canvas.forget_stroke()
             self._reset_canvas_for_new_file(width, height, new_pixel_size)
             self._create_fresh_animated_sprite(width, height, new_pixel_size)
             self.film_strip_coordinator.clear_film_strips_for_new_canvas()
@@ -450,7 +456,9 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
     def on_new_canvas_dialog_event(self: Self, event: events.HashableEvent) -> None:  # ruff: ignore[unused-method-argument]
         """Handle the new canvas dialog event."""
         # Create a fresh dialog scene each time
-        new_canvas_dialog_scene = NewCanvasDialogScene(options=self.options, previous_scene=self)
+        new_canvas_dialog_scene = NewCanvasDialogScene(
+            options=self.options, previous_scene=self, on_new_canvas=self.on_new_file_event
+        )
         # Set the dialog's background to the screenshot
         new_canvas_dialog_scene.background = self.screenshot
         self.next_scene = new_canvas_dialog_scene
@@ -465,15 +473,46 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         user_files = installed_user_files()
         if user_files is not None:
             user_files.open_file(
-                accepted_extensions=SPRITE_FILE_EXTENSIONS, on_opened=self.load_opened_file
+                accepted_extensions=SPRITE_FILE_EXTENSIONS,
+                on_opened=self.load_opened_file,
+                on_failed=self.show_open_failure,
             )
             return
         # Create a fresh dialog scene each time
-        load_dialog_scene = LoadDialogScene(options=self.options, previous_scene=self)
+        load_dialog_scene = LoadDialogScene(
+            options=self.options, previous_scene=self, on_load=self.load_named_file
+        )
         # Set the dialog's background to the screenshot
         load_dialog_scene.background = self.screenshot
         self.next_scene = load_dialog_scene
         self.dirty = 1
+
+    def load_named_file(self: Self, file_name: str) -> None:
+        """Load the file named in the Load dialog into the canvas.
+
+        Args:
+            file_name: The file's path.
+
+        """
+        self.canvas.on_load_file_event(file_name)
+
+    def save_to_named_file(self: Self, file_name: str) -> None:
+        """Save the canvas to the file named in the Save dialog, which reports what it raises.
+
+        Args:
+            file_name: The file's path.
+
+        """
+        self.canvas.on_save_file_event(file_name)
+
+    def show_save_error(self: Self, message: str) -> None:
+        """Show why a save failed in the debug text box, where a load error shows too.
+
+        Args:
+            message: The message.
+
+        """
+        self.debug_text.text = message
 
     def load_opened_file(self: Self, path: Path) -> None:
         """Load a file the player opened through the installed user files into the canvas.
@@ -484,22 +523,38 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         """
         self.canvas.on_load_file_event(str(path))
 
+    def show_open_failure(self: Self, file_name: str, error: Exception) -> None:
+        """Tell the player the file they chose could not be opened; the drawing is kept.
+
+        Through the canvas's ``report_load_failure``, the reporter a desktop load that cannot read
+        its file uses too, so the player reads the same message in one place on both.
+
+        Args:
+            file_name: The chosen file's name.
+            error: Why it could not be copied in (the installed user files logged it).
+
+        """
+        self.canvas.report_load_failure(file_name=file_name, error=error)
+
     def on_save_dialog_event(self: Self, event: events.HashableEvent) -> None:  # ruff: ignore[unused-method-argument]
         """Handle the save dialog event."""
-        # Create a fresh dialog scene each time
-        save_dialog_scene = SaveDialogScene(options=self.options, previous_scene=self)
+        # Create a fresh dialog scene each time. The drawing counts as saved only once the dialog
+        # says the whole save worked: written and, in a browser, handed to the player
+        save_dialog_scene = SaveDialogScene(
+            options=self.options,
+            previous_scene=self,
+            on_save=self.save_to_named_file,
+            on_saved=self.remember_content_as_saved,
+            on_error=self.show_save_error,
+        )
         # Set the dialog's background to the screenshot
         save_dialog_scene.background = self.screenshot
         self.next_scene = save_dialog_scene
         self.dirty = 1
 
-    def on_slider_event(
-        self: Self,
-        event: events.HashableEvent,
-        trigger: events.HashableEvent,
-    ) -> None:
+    def on_slider_event(self: Self, trigger: events.HashableEvent | SliderSprite) -> None:
         """Handle the slider event by delegating to SliderManager."""
-        self._slider_manager.on_slider_event(event, trigger)
+        self._slider_manager.on_slider_event(trigger)
 
     @override
     def on_right_mouse_button_up_event(self: Self, event: events.MouseButtonEvent) -> None:
@@ -517,10 +572,11 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
 
         # First, check if any sprites have handled the event
         collided_sprites = self.sprites_at_position(pos=event.pos)
-        # Every sprite has the handler (RootSprite's, silent); a film strip's returns True
+        # A sprite under the pointer may lack the handler (one with only other mouse handlers),
+        # so each is asked first; a film strip's returns True when it took the release
         for sprite in collided_sprites:
-            result = sprite.on_right_mouse_button_up_event(event)
-            if result:  # Event was handled by sprite
+            release_handler = sprite_method(sprite, 'on_right_mouse_button_up_event')
+            if release_handler is not None and release_handler(event):
                 return
 
         # If no sprite handled the event, proceed with scene-level handling
@@ -628,20 +684,21 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         if self._handle_scroll_arrow_click(sprites):
             return
 
-        # Check if click is on any slider text box and deactivate others
+        # A slider text box being edited elsewhere has already committed: the press took its focus
+        # (Scene.on_mouse_button_down_event, which the mouse manager calls first)
         clicked_slider = self._slider_manager.detect_clicked_slider(event.pos)
-
-        # Commit and deactivate every editing slider text box (alpha included) except the one
-        # clicked (if any), as Enter would
-        self._slider_manager.commit_slider_text_boxes(event=event, clicked_slider=clicked_slider)
 
         # If a slider text box was clicked, also trigger the slider's normal behavior
         if clicked_slider is not None:
             clicked_slider.on_left_mouse_button_down_event(event)
 
-        # Handle other sprite clicks
-        for sprite in sprites:
-            sprite.on_left_mouse_button_down_event(event)
+        # Handle other sprite clicks: their release follows them (pointer capture)
+        self.hand_press_to_sprites(
+            event=event,
+            sprites=sprites,
+            press_handler='on_left_mouse_button_down_event',
+            release_handler='on_left_mouse_button_up_event',
+        )
 
         # Check if click is in film strip area for drag scrolling (only if no sprite handled it)
         if self.film_strip_coordinator.is_mouse_in_film_strip_area(event.pos):
@@ -696,10 +753,12 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
             self.film_strip_drag_start_offset = None
             self.log.debug('Stopped film strip drag scrolling')
 
-        sprites = self.sprites_at_position(pos=event.pos)
-
-        for sprite in sprites:
-            sprite.on_left_mouse_button_up_event(event)
+        # The sprites the press was handed to get its release, wherever it is let go of: the prompt
+        # box's scrollbar stops dragging, a menu item lets go of the keyboard
+        # (bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md)
+        sprites = self.hand_release_to_pressed_sprites(
+            event=event, release_handler='on_left_mouse_button_up_event'
+        )
 
         # A canvas drag released outside the canvas must still finish: flush the stroke, submit
         # it to undo and clear _drag_active (BUGS.md #120). The canvas ignores a release when no
@@ -737,18 +796,39 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         # Only do expensive sprite iteration if not dragging on canvas
         self.canvas.on_left_mouse_drag_event(event, trigger)
 
-        try:
-            sprites = self.sprites_at_position(pos=event.pos)
-
-            for sprite in sprites:
-                sprite.on_left_mouse_drag_event(event, trigger)
-        except AttributeError:
-            pass
+        # Each sprite there is asked for the handler first, as the press, release and motion do
+        for sprite in self.sprites_at_position(pos=event.pos):
+            call_sprite_handler(sprite, 'on_left_mouse_drag_event', event, trigger)
 
     @override
     def on_mouse_button_up_event(self: Self, event: events.MouseButtonEvent) -> None:
-        """Handle mouse button up events."""
-        # Check if debug text box should handle the event
+        """Handle any button's release: the left one's also ends the stroke and the slider drags.
+
+        A release ends only what its own button started. Strokes and slider drags are the left
+        button's, so the middle, right or a side button's release, inside either, ends neither
+        (bugs/2026-12-16-another-mouse-button-ends-a-stroke-in-bitmappy.md: it made a stroke two
+        undo steps and let go of the slider being dragged). The left release ends them wherever it
+        lands, the AI box included.
+        """
+        if event.button == MOUSE_BUTTON_LEFT:
+            # Submit collected pixel changes for undo/redo tracking (the canvas's release has
+            # ended its stroke already, AnimatedCanvasSprite.end_stroke: this submits anything
+            # else left pending)
+            self._frame_operations.submit_pixel_changes_if_ready()
+
+            # Release every slider at the left release, wherever it is, so none sticks
+            for slider in (
+                self.red_slider,
+                self.green_slider,
+                self.blue_slider,
+                self.alpha_slider,
+            ):
+                if slider.dragging:
+                    slider.dragging = False
+                    slider.on_left_mouse_button_up_event(event)
+
+        # The AI box takes a release over it, and nothing under it does. After the left button's
+        # ending above: a slider let go over the box went on dragging
         if (
             self.debug_text.rect is not None  # pyright: ignore[reportUnnecessaryComparison]
             and self.debug_text.rect.collidepoint(event.pos)
@@ -756,22 +836,17 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
             self.debug_text.on_mouse_up_event(event)
             return
 
-        # Submit collected pixel changes for undo/redo tracking
-        self._frame_operations.submit_pixel_changes_if_ready()
-
-        # Reset drag operation flag
-        self._is_drag_operation = False
-
-        # Always release all sliders on mouse up to prevent stickiness
-        for slider in (self.red_slider, self.green_slider, self.blue_slider, self.alpha_slider):
-            if slider.dragging:
-                slider.dragging = False
-                slider.on_left_mouse_button_up_event(event)
-
-        # Pass to other visible sprites (every sprite has the handler: RootSprite's, silent)
+        # Pass to other visible sprites there, each asked for the handler first
         for sprite in self.all_sprites:
             if sprite.visible and sprite.rect.collidepoint(event.pos):
-                sprite.on_mouse_button_up_event(event)
+                call_sprite_handler(sprite, 'on_mouse_button_up_event', event)
+
+    @override
+    def on_mouse_wheel_event(self: Self, event: events.MouseWheelEvent) -> None:
+        """Ignore a turn of the wheel: the film strips scroll with their arrows and a drag.
+
+        The press and release pygame sends with it never come (WHEEL_NOTCHES_ARE_CLICKS).
+        """
 
     @override
     def on_mouse_drag_event(self: Self, event: events.MouseMotionEvent, trigger: object) -> None:
@@ -784,7 +859,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         """
         for sprite in self.all_sprites:
             if sprite.visible:
-                sprite.on_mouse_drag_event(event, trigger)
+                call_sprite_handler(sprite, 'on_mouse_drag_event', event, trigger)
 
     @override
     def on_mouse_motion_event(self: Self, event: events.MouseMotionEvent) -> None:
@@ -799,13 +874,12 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
 
         for sprite in self.all_sprites:
             if sprite.visible:
-                sprite.on_mouse_motion_event(event)
+                call_sprite_handler(sprite, 'on_mouse_motion_event', event)
 
     # ──────────────────────────────────────────────────────────────────────
     # AI integration delegation (methods extracted to ai_integration.py)
     # ──────────────────────────────────────────────────────────────────────
 
-    @override
     def on_text_submit_event(self, text: str) -> None:
         """Handle text submission by delegating to AIManager."""
         self._ai_integration.on_text_submit_event(text)
@@ -898,9 +972,6 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         # Update continuous canvas movements
         self.controller_handler.update_continuous_movements()
 
-        # Check for single click timer
-        self._frame_operations.check_single_click_timer()
-
         # Check for AI responses
         self._ai_integration.check_responses()
 
@@ -938,9 +1009,23 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
                 self.log.exception('Error stopping voice recognition')
 
     @override
+    def on_takeover_begins(self) -> None:
+        """A dialog or the pause screen opens over the editor: show the mouse cursor again.
+
+        The canvas hides it while the mouse is over it, and its motion events stop reaching it
+        now (bugs/2026-12-13-input-box-leaves-key-repeat-on.md).
+        """
+        self.canvas.end_hover()
+
+    @override
     def cleanup(self) -> None:
         """Clean up resources."""
         self.log.info('Starting cleanup...')
+        self.canvas.end_hover()
+        # Left with a stroke held: the transition drops its release, so it ends here
+        self.canvas.end_stroke()
+        # A focused debug text box holds SDL's key repeat and text input
+        self.debug_text.deactivate()
 
         self._ai_integration.cleanup()
 
@@ -968,7 +1053,14 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
 
     @override
     def on_window_focus_lost_event(self, event: events.WindowEvent) -> None:
-        """Show transparency as the checkerboard again: a key held now never sends its key-up."""
+        """End the stroke, and show transparency as the checkerboard again.
+
+        The stroke in progress ends here, as its own undo step, whether or not its button's
+        release comes, and M's magenta view goes back. (SDL 2.32, pygame-ce 2.5.8, sends every
+        held key's release before the focus-lost event, so M's release has usually come already;
+        this covers an event stream without it.)
+        """
+        self.canvas.end_stroke()
         self.show_transparency_as_magenta(magenta=False)
         super().on_window_focus_lost_event(event)
 
@@ -1195,8 +1287,10 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
     def remember_content_as_saved(self) -> None:
         """Note the sprite as it is now as saved: quitting with it unchanged asks nothing.
 
-        The canvas calls it after a save that worked and after a load; a new canvas calls it
-        too. A failed save never does, so its changes stay unsaved.
+        The Save dialog calls it (its ``on_saved``) once the whole save worked: the file written
+        and, in a browser, handed to the player; the canvas calls it after a load, and a new
+        canvas calls it too. A failed save or a refused hand-over never does, so its changes stay
+        unsaved (bugs/2026-12-13-browser-failed-file-open-is-silent.md, review N-1).
         """
         self._saved_content_fingerprint = self.canvas.content_fingerprint()
 
@@ -1266,10 +1360,19 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
 
         """
         save_dialog_scene = SaveDialogScene(
-            options=self.options, previous_scene=self, on_saved=self.scene_manager.quit
+            options=self.options,
+            previous_scene=self,
+            on_save=self.save_to_named_file,
+            on_saved=self._remember_saved_then_quit,
+            on_error=self.show_save_error,
         )
         save_dialog_scene.background = self.screenshot
         return save_dialog_scene
+
+    def _remember_saved_then_quit(self) -> None:
+        """The prompt's save worked: note the drawing as saved, then quit."""
+        self.remember_content_as_saved()
+        self.scene_manager.quit()
 
     def _quit_without_saving(self) -> None:
         """The prompt's Quit without saving: give the changes up, then post QUIT again.
@@ -1290,7 +1393,6 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         """
         self.undo_redo_manager.clear_history()
         self.current_pixel_changes_dict.clear()
-        self.pixel_change_timer = None
         self.log.debug('Started a new undo history')
 
     def _finish_pan_gesture_in_progress(self) -> None:
@@ -1379,6 +1481,10 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         selections) are undone in the order they were done, never the canvas frame's own first.
         """
         self._finish_pan_gesture_in_progress()
+        # A stroke still held ends first too, as its own step: ended inside the undo, its paint
+        # was never recorded or went onto the frame left in its place
+        # (bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md).
+        self.canvas.end_stroke()
 
         frames_before = self._frames_of_the_canvas_animation()
         if self.undo_redo_manager.undo_latest_step():
@@ -1494,6 +1600,10 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         selections) are redone in the order they were done, never the canvas frame's own first.
         """
         self._finish_pan_gesture_in_progress()
+        # A stroke still held ends first too, as its own step: ended inside the redo, its paint
+        # was never recorded or went onto the frame left in its place
+        # (bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md).
+        self.canvas.end_stroke()
 
         frames_before = self._frames_of_the_canvas_animation()
         if self.undo_redo_manager.redo_latest_step():
@@ -1546,17 +1656,18 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         """Handle drop file event by delegating to FileIOManager."""
         self._file_io.on_drop_file_event(event)
 
-    def convert_png_to_bitmappy(self, file_path: str) -> str | None:
-        """Convert a PNG to our sprite format, through the file I/O delegate (a canvas load).
+    def converted_picture(self, file_path: str) -> str:
+        """Convert a picture to a sprite file's text in memory, through the file I/O delegate.
 
         Args:
-            file_path: The PNG to convert.
+            file_path: The picture to convert.
 
         Returns:
-            str | None: The converted sprite file's path, or None when the conversion failed.
+            str: The sprite file's text (``FileIOManager.converted_picture``, which raises
+            ValueError when the picture could not be converted).
 
         """
-        return self._file_io.convert_png_to_bitmappy(file_path)
+        return self._file_io.converted_picture(file_path)
 
     # ──────────────────────────────────────────────────────────────────────
     # Film strip delegation (methods extracted to film_strip_coordinator.py)
@@ -1608,6 +1719,10 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
     def submit_pixel_changes_if_ready(self) -> None:
         """Delegate to FrameOperationManager."""
         self._frame_operations.submit_pixel_changes_if_ready()
+
+    def submit_pixel_changes_for_frame(self, *, animation: str, frame: int) -> None:
+        """Delegate to FrameOperationManager."""
+        self._frame_operations.submit_pixel_changes_for_frame(animation=animation, frame=frame)
 
     # ──────────────────────────────────────────────────────────────────────
     # Color state methods (used by both keyboard and controller handlers)

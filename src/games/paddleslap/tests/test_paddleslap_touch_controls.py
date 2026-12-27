@@ -11,7 +11,9 @@ from scripts.build_browser_bundle import TOUCH_LAYOUTS
 from paddleslap import Game as PaddleSlapScene
 from tests.touch_controls import (
     assert_every_button_presses_a_key_its_scenes_read,
+    assert_the_pause_button_presses_the_games_pause,
     bound_scancodes,
+    scancodes_bound_to,
 )
 
 
@@ -20,4 +22,14 @@ def test_every_button_presses_a_key_its_game_reads():
     assert_every_button_presses_a_key_its_scenes_read(
         layout=TOUCH_LAYOUTS['paddleslap'],
         scene_scancodes=[bound_scancodes(*PaddleSlapScene._create_action_maps(options={}))],
+    )
+
+
+def test_the_pause_button_presses_the_games_pause():
+    """The Pause button pauses the game: its key is one the game's pause action binds."""
+    assert_the_pause_button_presses_the_games_pause(
+        layout=TOUCH_LAYOUTS['paddleslap'],
+        pause_scancodes=[
+            scancodes_bound_to(*PaddleSlapScene._create_action_maps(options={}), action='pause')
+        ],
     )

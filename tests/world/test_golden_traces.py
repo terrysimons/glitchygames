@@ -2316,3 +2316,14 @@ class TestEnvironmentEventTypes:
 
     def test_the_engines_sdl_only_device_events_are_environment_events(self):
         assert set(SDL_ONLY_EVENT_TYPE_NAMES) <= set(ENVIRONMENT_EVENT_TYPES)
+
+    def test_the_hosts_clipboard_locale_and_layout_changes_are_environment_events(self):
+        """A copy in another program, a locale or a layout change is the host's, not the player's.
+
+        The game reaches all three now (routed 2026-12-13), so one the host posts while a golden
+        is recorded on a real driver would be recorded into it. No committed recording holds
+        any of them (checked by event type across all 26, 2026-12-13).
+        """
+        assert {pygame.CLIPBOARDUPDATE, pygame.LOCALECHANGED, pygame.KEYMAPCHANGED} <= set(
+            ENVIRONMENT_EVENT_TYPES
+        )

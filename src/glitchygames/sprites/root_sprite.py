@@ -7,7 +7,7 @@ inherit from.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any, Self, cast, override
+from typing import TYPE_CHECKING, Any, ClassVar, Self, cast, override
 
 import pygame
 
@@ -35,6 +35,10 @@ class RootSprite(MouseEvents, KeyboardEvents, SpriteInterface, pygame.sprite.Dir
     """
 
     log = LOG
+    # Whether a turn of the wheel over this sprite is its own: the mouse manager then gives it to
+    # the sprite's on_mouse_wheel_event and not to the scene, nor the notch's press and release of
+    # button 4 or 5 (events/mouse.py). A sprite that scrolls says True
+    TAKES_MOUSE_WHEEL: ClassVar[bool] = False
 
     # Override pygame's optional property typing — GlitchyGames sprites always
     # have a valid image and rect after __init__, so the getter return types
@@ -120,6 +124,22 @@ class RootSprite(MouseEvents, KeyboardEvents, SpriteInterface, pygame.sprite.Dir
         """
         # Custom Event
         self.log.debug('Mouse Unfocus Event: %s: %s', type(self), event)
+
+    def is_release_over_sprite(self: Self, *, event: MouseButtonEvent) -> bool:
+        """Whether a mouse release is over this sprite, as the scene's hit test finds it.
+
+        A sprite gets the release of its own press wherever the pointer is then (pointer capture,
+        ``Scene.hand_release_to_pressed_sprites``), so one that acts on a click asks this first: a
+        press let go of elsewhere only ends the press, as a desktop toolkit's button does.
+
+        Args:
+            event: The release.
+
+        Returns:
+            bool: True when the release's position is inside the sprite's rect.
+
+        """
+        return self.rect.collidepoint(event.pos)
 
     @override
     def on_mouse_button_up_event(self: Self, event: MouseButtonEvent) -> None:

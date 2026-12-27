@@ -100,7 +100,10 @@ def main() -> ExitCode:
 
     tracing.StableSpriteIds.id_for = watching_id_for
     exit_code = replay_recording_in_this_process(
-        console_script=console_script, path=Path(recording)
+        console_script=console_script,
+        path=Path(recording),
+        # As the harness gives every game a test starts in its own process
+        game_arguments=['--no-unhandled-events'],
     )
     sys.stdout.write(json.dumps({**watch.report(), 'replay_exit_code': exit_code.name}) + '\n')
     return exit_code

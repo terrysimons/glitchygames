@@ -31,10 +31,11 @@ display instead of the status bar.
 The controls run on their own real-time cadence (``ControlCadence``, 60 ticks a second),
 whatever the replay's speed and whether it is paused: the driver reads the keys and refreshes
 the status line once per tick. Each key acts once per press: the operating system's key repeat
-(games turn it on: PaddleSlap calls ``pygame.key.set_repeat(1)``) is ignored until the key is
-released. Step keys repeat by themselves instead: after ``STEP_REPEAT_DELAY_SECONDS`` held, every
-``STEP_REPEAT_INTERVAL_SECONDS``. The real time comes from ``glitchygames.clock.measured_seconds``
-(never replayed), which is sound because the controls never change what is simulated.
+(a game may turn it on, as the text-input demo does with ``set_key_repeat(delay=350)``, and a
+focused text box does) is ignored until the key is released. Step keys repeat by themselves
+instead: after ``STEP_REPEAT_DELAY_SECONDS`` held, every ``STEP_REPEAT_INTERVAL_SECONDS``. The
+real time comes from ``glitchygames.clock.measured_seconds`` (never replayed), which is sound
+because the controls never change what is simulated.
 
 The status bar, a transient message, the driver's banner and the start screen are drawn on the
 presented frame after the debug overlay (``SceneManager._present_frame``), so they are never in
@@ -45,11 +46,11 @@ from __future__ import annotations
 
 import bisect
 import dataclasses
-import sys
 from typing import TYPE_CHECKING, ClassVar, Self, override
 
 import pygame
 
+from glitchygames import browser_platform
 from glitchygames.debug.overlay import (
     NEXT_PANEL_KEY,
     OVERLAY_KEYS,
@@ -75,9 +76,6 @@ TENTHS_PER_SECOND = 10
 SPEED_STEP_FACTOR = 2.0
 BANNER_COLOR: tuple[int, int, int] = (255, 220, 0)
 
-# Restarting a watched replay (step back, Home, D) starts a new process
-# (glitchygames/replay/rebuild.py), which a browser page cannot
-RESTARTS_AVAILABLE: bool = sys.platform != 'emscripten'
 RESTARTS_UNAVAILABLE_MESSAGE = 'restarting needs a new process: not in a browser'
 
 # The controls' real-time cadence (ControlCadence)
@@ -99,6 +97,19 @@ BREAKPOINT_LABEL_FIELD = 'label'
 # The keys that act while a restarted replay rebuilds
 REBUILD_KEYS: frozenset[int] = OVERLAY_KEYS | {pygame.K_ESCAPE}
 REBUILD_BACKGROUND_COLOR: tuple[int, int, int] = (0, 0, 0)
+
+
+def restarts_available() -> bool:
+    """Say whether a watched replay can restart here (step back, Home, D).
+
+    A restart starts a new process (glitchygames/replay/rebuild.py), which a browser page
+    cannot. Read at each call, never at import (glitchygames/browser_platform.py).
+
+    Returns:
+        False in a browser page, else True.
+
+    """
+    return not browser_platform.in_browser()
 
 
 def format_replay_time(*, seconds: float) -> str:
@@ -461,7 +472,7 @@ class ReplayControls:
             key: One of ``RESTART_KEYS``.
 
         """
-        if not RESTARTS_AVAILABLE:
+        if not restarts_available():
             self.show_message(text=RESTARTS_UNAVAILABLE_MESSAGE)
             return
         if key == pygame.K_COMMA:

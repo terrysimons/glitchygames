@@ -32,7 +32,9 @@ binds still works.
   in `pyproject.toml`) is collected as one test item by the replay plugin
   (`src/glitchygames/testing/replays.py`, registered through the engine's pytest11 entry point).
 - The item replays the recording **headless** in a child process, through the game's console
-  script entry point (`--replay-trace PATH --headless --log-level warning`).
+  script entry point (`--replay-trace PATH --headless --log-level warning`). In this repository's
+  suite the harness adds `--no-unhandled-events` (`tests/unhandled_events_raise.py`), so an event
+  the game does not handle fails it too.
 - It passes only if the child exits `SUCCESS`; otherwise it fails with the divergence report.
 - `tests/replay/test_golden_replays.py` checks the fixtures themselves. Its controls rule is that
   every golden pauses and resumes, exercises every keyboard control the game binds, and ends with
@@ -67,6 +69,36 @@ then (`tests/world/test_golden_traces.py`).
 - A difference fails unless an `EXPECTED_DIFFERENCES` entry explains it, and an entry that
   explains nothing fails too, so the list cannot go stale.
 - Later games are covered by their golden replays instead.
+
+## Sprite pixel fingerprints
+
+**Intent:** every sprite file still draws the pixels it drew when its fingerprints were taken.
+Replays compare geometry and state, not pixels: a review once recolored one pixel of a shipped
+sprite and every test and every recording passed (the owner, 2026-12-21).
+
+- Every frame of every sprite file the repository tracks (the one discovery every repository
+  sprite check uses, `repository_sprite_files`) has a fingerprint in
+  `tests/fixtures/sprite_pixel_fingerprints.toml`: its size and the first 16 hex digits of the
+  SHA-256 of the RGBA pixels the sprite draws for it. The file is loaded through
+  `SpriteFactory.load_sprite` and each frame is shown in turn (`set_animation`, `set_frame`); the
+  digest is of the sprite's `image` then, the surface the engine draws
+  (`AnimatedSprite._create_optimized_surface`), not the loaded frame's
+  (`src/glitchygames/testing/sprite_fingerprints.py`, whose load, frame walk and repository walk
+  the hitbox baseline, `sprite_baseline`, shares). Pixels are read in RGBA order, so the
+  display's pixel format does not matter; a pixel that draws nothing (alpha 0, or hidden by a
+  colorkey) counts as (0, 0, 0, 0). A file the loader refuses is recorded with its refusal.
+- `tests/test_repository_sprite_pixel_fingerprints.py` compares, one test per sprite file: a
+  changed frame fails naming its file, animation and frame; a sprite file with no fingerprint and
+  a fingerprint whose file is gone fail too; the recording must be exactly the writer's text.
+  Nothing is drawn on the display, so the tests are not `draws_frames`. The whole check takes
+  4 to 6 s on 6 workers and 8 to 9 s in one process (181 files, 8,372 frames; measured
+  2026-12-21).
+- After an intended art change, an added or removed sprite file (add it to git first: the
+  discovery reads tracked files) or an engine change to the surface sprites draw, re-take them
+  with `uv run python -m scripts.record_sprite_fingerprints`, which prints every difference from
+  the recording it replaces, and review the diff as a golden's re-recording is reviewed.
+- A tomlkit upgrade that changes how it lays out arrays or inline tables fails the writer-text
+  test with no art change: the fix is a re-take (its diff then changes only layout).
 
 ## Replay-tool tests on stand-in games
 
@@ -105,7 +137,8 @@ refusal, every exit code.
   child, and turns the result into ledger rows (`src/glitchygames/replay/tools/measure.py`).
   - `nox -s measure-staged` (`scripts/measure_staged_replays.py`) runs it by hand whenever this
     machine has not measured the staged code tree. It was the `replay-metrics` pre-commit hook
-    until the owner stopped committing replay-ledger rows (2026-11-22; they move to S3).
+    until the owner stopped committing replay-ledger rows (2026-11-22); it now uploads the rows
+    to the performance store (S3) and stages nothing.
 
 ```mermaid
 flowchart LR
@@ -195,12 +228,18 @@ bugs/2026-11-29-process-stop-tests-failed-once-under-heavy-load.md).
   streams names its own destination (`output`: a file or None for a pipe; `errors`: merged into
   standard output, a pipe, or `ErrorOutput.TO_FILE` with `StartOptions.error_file`;
   `StartOptions`: a piped input and a working directory), so a child it talks to over pipes
-  (scripts/ai_behaviour/paired.py's workers) starts the same way. `run_command`'s child keeps
+  (scripts/ai_behaviour/paired.py's workers) starts the same way. With
+  `StartOptions(ends_with_this_process=True)` the child also ends when its starter is killed
+  (`process.WatchedChild`). `run_command`'s child keeps
   what its caller ignores (`nohup`): it shares the caller's group and terminal.
 - The harness's session start stops the run, once and before any test (under xdist, before any
   worker is spawned), when the run started with SIGINT or SIGTERM ignored, naming the signal, the
   usual launch and the one to use: run the suite, a gate or a nox session in the foreground or with
   the tool's own background mode (Claude Code's `run_in_background`), never with `&` or `& disown`.
+- SIGHUP is only noted: the session's start writes, once, whether the run started with it ignored
+  (as under `nohup`), at its default or handled. Every child keeps an ignored SIGHUP, so a test
+  that ends a child with SIGHUP puts it at the default in that child itself (`tests/test_process.py`'s
+  starter; bugs/2026-12-16-hand-run-tools-leave-their-children-running.md).
 - The three tests that stop a child with SIGINT (`test_command_crash_boundary.py`,
   `test_driver_comparison.py`'s `TestStoppingTheNativeRun`, and
   `test_reproduce_orphaned_test_processes.py`'s `TestTrials`) also run with SIGINT ignored where
@@ -238,10 +277,11 @@ wall-clock deadlines (`bugs/2026-12-11-a-host-sleep-failed-two-gate-tests.md`).
   none). Under pytest-xdist each worker notes its own reports, and only the controller writes
   the line.
 - **The gate stays awake where it can.** On macOS, if `caffeinate` is on PATH, every pytest run
-  of `test`, `test-random`, `compare-drivers`, `performance-test` and `test-markdown`, and the
+  of `test`, `test-random`, `compare-drivers`, `performance-test`, `test-markdown` and
+  `test-ai-service`, and the
   Docker runs of `test-linux-x11` and `test-linux-ci`, runs with `caffeinate -i -s` held for it
-  (`noxfile._run_awake`). That covers the pre-push hooks, which run test-random and
-  compare-drivers through nox. `-i` stops idle sleep, and `-s` stops system sleep on AC power
+  (`noxfile._run_awake`). That covers the pre-push hooks, which run test-random,
+  compare-drivers and test-ai-service through nox. `-i` stops idle sleep, and `-s` stops system sleep on AC power
   only. **Neither stops a lid-close sleep on battery**, which is what happened on 2026-12-11; the
   plugin's note is what names that case. Elsewhere (or without caffeinate) nothing keeps the
   host awake, and the commands run as given, under the environment rule below.
@@ -339,6 +379,7 @@ drivers, the owner's Mac). Every ordinary run keeps the files' order (`-p no:ran
 - The test session reads `GLITCHYGAMES_TEST_ORDER`: unset or `fixed` keeps the files' order;
   `roll` flips a coin for fixed or shuffled and, for shuffled, draws a seed; a number shuffles
   with that seed. Anything else stops the run (`noxfile.choose_suite_order`).
+- `GLITCHYGAMES_SDL_PROBE_UNAVAILABLE`, set to a reason, makes the text input probe (`tests/sdl_text_input_probe.py`) skip, where SDL's library cannot be found or called. Unset, not finding the library the process loaded (`/proc/self/maps` on Linux, dyld's images on macOS, then the wheel's `pygame.libs`, `pygame_ce.libs` and `.dylibs` folders) fails the tests and the leaked-state guard. Nothing sets it today.
 - CircleCI's test jobs (macOS, Linux, Windows, the Raspberry Pi) set `roll`, so each machine of
   each job rolls for itself. On CircleCI nothing is drawn: SHA-256 of the workflow's workspace
   ID (`CIRCLE_WORKFLOW_WORKSPACE_ID`), the job and the machine index gives the coin and the seed.
@@ -366,6 +407,27 @@ drivers, the owner's Mac). Every ordinary run keeps the files' order (`-p no:ran
   `glitchygames.testing.entry_points.run_package_as_main`, which removes `<package>.__main__`
   from `sys.modules` first; `tests/test_suite_collection.py` fails on any direct
   `runpy.run_module` in a test.
+
+## The local AI service's checks
+
+**Intent:** the service (`services/ai-service/`) is a project of its own, outside the suite, so
+nothing ran its tests, linter or type checkers but a person (the owner, 2026-12-16).
+
+- `nox -s test-ai-service` runs them with the service's own `uv.lock`, environment and pytest
+  settings, on the Python every other session uses. Its 100% coverage rule is in its
+  `pyproject.toml`. The session fails when no test is collected.
+- It runs in the service's folder, so its coverage data never mixes with the suite's. Its report is
+  `test-results/junit-ai-service.xml`.
+- `nox -s lint-ai-service` runs ruff (lint and format), ty and basedpyright on its source and tests,
+  in the versions its `uv.lock` pins. ruff keeps the service's own settings; the type checkers'
+  are the repository's (`services/ai-service/pyrightconfig.json` and `pyproject.toml`, kept equal by
+  `tests/test_ci_config.py`).
+- All three tools exit 0 when they find no file. So the session names every file to them, fails when
+  `src` or `tests` has none, and fails unless basedpyright says it checked them all.
+- Both sessions unset the uv variables that would have them check another copy of the code, or other
+  packages, and fail when `uv.lock` doesn't match `pyproject.toml`.
+- The pre-push hooks and CircleCI's `checks-linux` job run both sessions. A Markdown-only change
+  skips them, as it does the suite.
 
 ## Docs-only pull requests
 

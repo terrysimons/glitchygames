@@ -8,6 +8,7 @@ import sys
 import pygame
 import pytest
 
+from glitchygames.browser_platform import BROWSER_PLATFORM
 from glitchygames.debug import DebugPanel
 from glitchygames.debug.overlay import NEXT_PANEL_KEY, TOGGLE_KEY
 from glitchygames.replay import controls as controls_module
@@ -125,8 +126,11 @@ def test_step_back_does_nothing_while_running():
 
 @pytest.mark.parametrize('key', [pygame.K_COMMA, pygame.K_HOME, pygame.K_d])
 def test_restarts_are_refused_where_no_process_can_start(mocker, key):
-    """In a browser a restart (a new process) cannot run: the key says so and asks nothing."""
-    mocker.patch.object(controls_module, 'RESTARTS_AVAILABLE', new=False)
+    """In a browser a restart (a new process) cannot run: the key says so and asks nothing.
+
+    The page's platform is set after the module was imported: the check is read at each call.
+    """
+    mocker.patch.object(sys, 'platform', new=BROWSER_PLATFORM)
     controls = ReplayControls(total_frames=100)
     controls.handle_key(key=pygame.K_SPACE)
     controls.current_frame = 50
@@ -138,9 +142,14 @@ def test_restarts_are_refused_where_no_process_can_start(mocker, key):
     assert controls.message_for_control_tick() == controls_module.RESTARTS_UNAVAILABLE_MESSAGE
 
 
-def test_restarts_are_available_but_in_a_browser():
+@pytest.mark.parametrize(
+    ('platform', 'expected'), [(BROWSER_PLATFORM, False), ('darwin', True), ('linux', True)]
+)
+def test_restarts_are_available_but_in_a_browser(mocker, platform, expected):
     """Restarting starts a new process (glitchygames/replay/rebuild.py): never in a page."""
-    assert controls_module.RESTARTS_AVAILABLE is (sys.platform != 'emscripten')
+    mocker.patch.object(sys, 'platform', new=platform)
+
+    assert controls_module.restarts_available() is expected
 
 
 def test_home_and_jump_to_divergence():

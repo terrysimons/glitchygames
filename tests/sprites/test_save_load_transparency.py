@@ -60,10 +60,10 @@ class TestSaveLoadTransparency(unittest.TestCase):
             # Verify the loaded sprite
             assert loaded_sprite.name == 'test_single_frame_rgb'
             assert len(loaded_sprite._animations) == 1
-            # Single-frame format uses the sprite's name as the animation key
-            assert 'test_single_frame_rgb' in loaded_sprite._animations
+            # The animation keeps the name it was given
+            assert 'idle' in loaded_sprite._animations
 
-            loaded_frame = loaded_sprite._animations['test_single_frame_rgb'][0]
+            loaded_frame = loaded_sprite._animations['idle'][0]
             loaded_pixels = loaded_frame.get_pixel_data()
 
             # Verify pixel data (should be RGB or RGBA)
@@ -138,10 +138,10 @@ class TestSaveLoadTransparency(unittest.TestCase):
             # Verify the loaded sprite
             assert loaded_sprite.name == 'test_single_frame_rgba'
             assert len(loaded_sprite._animations) == 1
-            # Single-frame format uses the sprite's name as the animation key
-            assert 'test_single_frame_rgba' in loaded_sprite._animations
+            # The animation keeps the name it was given
+            assert 'idle' in loaded_sprite._animations
 
-            loaded_frame = loaded_sprite._animations['test_single_frame_rgba'][0]
+            loaded_frame = loaded_sprite._animations['idle'][0]
             loaded_pixels = loaded_frame.get_pixel_data()
 
             # Verify pixel data (should be RGBA)
@@ -392,7 +392,7 @@ class TestSaveLoadTransparency(unittest.TestCase):
             loaded_sprite = AnimatedSprite()
             loaded_sprite.load(temp_path)
 
-            loaded_frame = loaded_sprite._animations['empty_frame_test'][0]
+            loaded_frame = loaded_sprite._animations['empty'][0]
             loaded_pixels = loaded_frame.get_pixel_data()
 
             # All pixels should be magenta
@@ -447,7 +447,7 @@ class TestSaveLoadTransparency(unittest.TestCase):
                 loaded_sprite = AnimatedSprite()
                 loaded_sprite.load(temp_path)
 
-                loaded_frame = loaded_sprite._animations['transparency_test'][0]
+                loaded_frame = loaded_sprite._animations['test'][0]
                 loaded_pixels = loaded_frame.get_pixel_data()
 
                 # Verify consistency

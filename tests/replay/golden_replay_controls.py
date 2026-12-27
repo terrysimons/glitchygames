@@ -9,11 +9,23 @@ and the controls a golden replay never exercises, each with its reason
 games' scene classes and ``drawing_fire.players``: it is the one root test module allowed to
 (the Stage C borrow table's exemption; plans/2026-10-26-workspace-packages-3-demos.md). The
 tests that use the tables stay in tests/replay/test_golden_replays.py, which imports no game.
+
+It also finds every scene of the games and demos that builds ActionMaps (``action_map_scenes``,
+derived from their code, not a table) and every ActionMap made anywhere else in them
+(``action_maps_made_outside_factories``), and every class or function that owns a factory or
+makes a map however ActionMap is spelled (``scan_action_map_sources``, so the scenes found can be
+checked to be all of them), for the held-key invariant
+(tests/replay/test_held_keys_act_once_per_press.py), which imports no game either.
 """
 
 from __future__ import annotations
 
+import ast
 import enum
+import importlib
+import inspect
+import pkgutil
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pygame
@@ -25,7 +37,9 @@ from brave_adventurer_papyrus.game import PapyrusBraveAdventurerScene
 from clockwork_keep.game import ClockworkKeepScene
 from drawing_fire import players as drawing_fire_players
 from drawing_fire.game import DrawingFireScene
-from glitchygames.input.action_map import SETTINGS_KEY
+from glitchygames.input.action_map import SETTINGS_KEY, ActionMap
+from glitchygames.logical_names import MEMBER_LAYERS
+from glitchygames.scenes import Scene
 from glitchygames.scenes.builtin_scenes.gamepad_choice import GamepadChoice, GamepadChoiceButtons
 from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
 from mr_muncher.game import MrMuncherScene
@@ -35,9 +49,7 @@ from zombies_aint_my_neighbors.neighborhood import (
 from zombies_aint_my_neighbors.title import TitleScene as ZombiesAintMyNeighborsTitleScene
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-
-    from glitchygames.input import ActionMap
+    from collections.abc import Callable, Iterator
 
 
 class InputKind(enum.StrEnum):
@@ -511,3 +523,311 @@ UNEXERCISED_CONTROLS: dict[tuple[str, str, str, InputKind], str] = {
         for choice in GamepadChoice
     },
 }
+
+
+# The static methods a game's or demo's scene builds its ActionMaps in (the workspace's
+# convention: ``_create_action_map(options=...)`` returns one map, ``_create_action_maps`` a tuple)
+ACTION_MAP_FACTORY_NAMES: tuple[str, ...] = ('_create_action_map', '_create_action_maps')
+# The layers whose packages the held-key invariant covers (Bitmappy, the apps layer, builds none)
+ACTION_MAP_LAYERS: frozenset[str] = frozenset({'games', 'demos'})
+# The ways to make an ActionMap: the constructor and its class methods
+ACTION_MAP_MAKERS: frozenset[str] = frozenset({'from_engine_options', 'from_dict'})
+# Where games import ActionMap from: the engine's package and its module
+ACTION_MAP_CLASS_NAMES: frozenset[str] = frozenset({
+    'glitchygames.input.ActionMap',
+    'glitchygames.input.action_map.ActionMap',
+})
+
+
+def _action_map_packages() -> list[Any]:
+    """Return the games' and demos' import packages, imported (``MEMBER_LAYERS``: the workspace's).
+
+    Returns:
+        The package modules, in ``MEMBER_LAYERS`` order.
+
+    """
+    return [
+        importlib.import_module(package)
+        for package, layer in MEMBER_LAYERS.items()
+        if layer in ACTION_MAP_LAYERS
+    ]
+
+
+def _modules_of(package: Any) -> Iterator[Any]:
+    """Yield a package and every module below it, imported.
+
+    Yields:
+        Each module.
+
+    """
+    yield package
+    for module_info in pkgutil.walk_packages(package.__path__, prefix=f'{package.__name__}.'):
+        yield importlib.import_module(module_info.name)
+
+
+def action_map_scenes() -> dict[type[Scene], Callable[[str], dict[str, ActionMap]]]:
+    """Find every scene of the games and demos that builds ActionMaps, from their own code.
+
+    A scene class defined in a game's or demo's package that has an ActionMap factory
+    (``ACTION_MAP_FACTORY_NAMES``), its own or inherited (Zombies' title inherits its roster
+    scene's), with the factory that builds its maps.
+
+    Returns:
+        Each scene class -> a function from an input mode to the scene's maps, by a prefix
+        (``''`` for a scene's one map; ``'0 '``, ``'1 '``, ... for a tuple of maps).
+
+    """
+    scenes: dict[type[Scene], Callable[[str], dict[str, ActionMap]]] = {}
+    for package in _action_map_packages():
+        for module in _modules_of(package):
+            for _name, scene_class in inspect.getmembers(module, inspect.isclass):
+                if scene_class.__module__ != module.__name__ or not issubclass(scene_class, Scene):
+                    continue
+                factory_name = next(
+                    (name for name in ACTION_MAP_FACTORY_NAMES if hasattr(scene_class, name)), None
+                )
+                if factory_name is not None:
+                    scenes[scene_class] = _maps_built_by(getattr(scene_class, factory_name))
+    return scenes
+
+
+def _maps_built_by(factory: Callable[..., Any]) -> Callable[[str], dict[str, ActionMap]]:
+    """Return a function building a factory's maps for an input mode, by prefix.
+
+    Returns:
+        The function.
+
+    """
+
+    def maps_for(input_mode: str) -> dict[str, ActionMap]:
+        built = factory(options={'input_mode': input_mode})
+        if isinstance(built, ActionMap):
+            return {'': built}
+        return {f'{index} ': action_map for index, action_map in enumerate(built)}
+
+    return maps_for
+
+
+class ActionMapSources(BaseModel):
+    """What the games' and demos' source says about their ActionMaps (``scan_action_map_sources``).
+
+    Attributes:
+        made_outside_factories: ``<file>:<line>`` of each ActionMap made in no function named in
+            ``ACTION_MAP_FACTORY_NAMES``, sorted.
+        owners: ``<module>:<qualified name>`` of each class that defines an ActionMap factory or
+            makes an ActionMap, and of each module-level function that does (``<module>:<module>``
+            for a module's own top-level code).
+
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    made_outside_factories: tuple[str, ...]
+    owners: frozenset[str]
+
+
+def scan_action_map_sources() -> ActionMapSources:
+    """Read every game's and demo's source (``ast``) for where its ActionMaps are made and owned.
+
+    An ActionMap is made by a call of the class or of one of its makers (``ACTION_MAP_MAKERS``),
+    however it is spelled: imported under another name, reached as a module's attribute
+    (``input.ActionMap``, ``glitchygames.input.action_map.ActionMap``), or a subclass of it
+    defined in any of these packages (its own subclasses too).
+
+    Returns:
+        The places made outside a factory, and every owner, for ``action_map_scenes`` to be
+        compared with.
+
+    """
+    sources = [
+        (path, _module_name_of(package=package, directory=Path(directory), path=path))
+        for package in _action_map_packages()
+        for directory in package.__path__
+        for path in sorted(Path(directory).rglob('*.py'))
+    ]
+    trees = {module: ast.parse(path.read_text(encoding='utf-8')) for path, module in sources}
+    action_map_names = action_map_class_names(trees=trees)
+    made_outside: list[str] = []
+    owners: set[str] = set()
+    for path, module in sources:
+        lines, module_owners = scan_action_map_module(
+            tree=trees[module], module=module, action_map_names=action_map_names
+        )
+        made_outside.extend(f'{path}:{line}' for line in lines)
+        owners |= module_owners
+    return ActionMapSources(
+        made_outside_factories=tuple(sorted(made_outside)), owners=frozenset(owners)
+    )
+
+
+def action_maps_made_outside_factories() -> list[str]:
+    """Return every place a game or demo makes an ActionMap outside an ActionMap factory.
+
+    Every map must come from a factory, or ``action_map_scenes`` would not see it.
+
+    Returns:
+        ``<file>:<line>`` for each, sorted (empty when every map comes from a factory).
+
+    """
+    return list(scan_action_map_sources().made_outside_factories)
+
+
+def _module_name_of(*, package: Any, directory: Path, path: Path) -> str:
+    """Return the import name of a module file of a package.
+
+    Returns:
+        The dotted name (``zombies_aint_my_neighbors.feature_card``; a package's own name for its
+        ``__init__.py``).
+
+    """
+    parts = list(path.relative_to(directory).with_suffix('').parts)
+    if parts[-1] == '__init__':
+        parts.pop()
+    return '.'.join([package.__name__, *parts])
+
+
+def action_map_class_names(*, trees: dict[str, ast.Module]) -> frozenset[str]:
+    """Return the full names of ActionMap and of every subclass of it the modules define.
+
+    Returns:
+        Dotted names (``glitchygames.input.ActionMap``, ``some_game.maps.GameMap``).
+
+    """
+    names = set(ACTION_MAP_CLASS_NAMES)
+    found_more = True
+    while found_more:
+        found_more = False
+        for module, tree in trees.items():
+            local_names = _local_names(tree=tree, module=module)
+            for node in tree.body:
+                if (
+                    isinstance(node, ast.ClassDef)
+                    and f'{module}.{node.name}' not in names
+                    and any(
+                        _full_name(base, local_names=local_names) in names for base in node.bases
+                    )
+                ):
+                    names.add(f'{module}.{node.name}')
+                    found_more = True
+    return frozenset(names)
+
+
+def scan_action_map_module(
+    *, tree: ast.Module, module: str, action_map_names: frozenset[str]
+) -> tuple[list[int], set[str]]:
+    """Return a module's ActionMaps made outside a factory, and the module's ActionMap owners.
+
+    Args:
+        tree: The module's parsed source.
+        module: Its import name (resolves its relative imports and names its owners).
+        action_map_names: Full names of ActionMap and its subclasses
+            (``action_map_class_names``).
+
+    Returns:
+        The line of each ActionMap made outside a factory, and ``ActionMapSources.owners``' entries
+        for this module.
+
+    """
+    local_names = _local_names(tree=tree, module=module)
+    lines: list[int] = []
+    owners: set[str] = set()
+
+    def owner_of(scopes: list[tuple[str, bool]]) -> str:
+        classes = [index for index, (_name, is_class) in enumerate(scopes) if is_class]
+        end = classes[-1] + 1 if classes else min(len(scopes), 1)
+        return f'{module}:{".".join(name for name, _is_class in scopes[:end]) or module}'
+
+    def visit(node: ast.AST, *, scopes: list[tuple[str, bool]], in_factory: bool) -> None:
+        if isinstance(node, ast.ClassDef):
+            scopes = [*scopes, (node.name, True)]
+        elif isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            in_factory = node.name in ACTION_MAP_FACTORY_NAMES
+            if in_factory:
+                owners.add(owner_of(scopes) if scopes else f'{module}:{node.name}')
+            scopes = [*scopes, (node.name, False)]
+        elif isinstance(node, ast.Call) and _makes_an_action_map(
+            node.func, local_names=local_names, action_map_names=action_map_names
+        ):
+            owners.add(owner_of(scopes))
+            if not in_factory:
+                lines.append(node.lineno)
+        for child in ast.iter_child_nodes(node):
+            visit(child, scopes=scopes, in_factory=in_factory)
+
+    visit(tree, scopes=[], in_factory=False)
+    return lines, owners
+
+
+def _local_names(*, tree: ast.Module, module: str) -> dict[str, str]:
+    """Return what each name a module imports or defines at any depth stands for, in full.
+
+    Returns:
+        Local name -> dotted full name (``import a.b`` binds ``a`` to ``a``; ``import a.b as c``
+        binds ``c`` to ``a.b``; ``from a import b as c`` binds ``c`` to ``a.b``; a top-level
+        class ``C`` is ``<module>.C``).
+
+    """
+    names: dict[str, str] = {
+        node.name: f'{module}.{node.name}' for node in tree.body if isinstance(node, ast.ClassDef)
+    }
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.asname is None:
+                    first = alias.name.partition('.')[0]
+                    names[first] = first
+                else:
+                    names[alias.asname] = alias.name
+        elif isinstance(node, ast.ImportFrom):
+            source = _imported_from(node=node, module=module)
+            for alias in node.names:
+                names[alias.asname or alias.name] = f'{source}.{alias.name}'
+    return names
+
+
+def _imported_from(*, node: ast.ImportFrom, module: str) -> str:
+    """Return the full name of the module a ``from ... import`` reads, its relative dots resolved.
+
+    Returns:
+        The dotted module name.
+
+    """
+    if node.level == 0:
+        return node.module or ''
+    # A module's package is its name without its last part; a package's __init__ is resolved as
+    # if it were a module in itself, which the workspace's packages never import relatively from
+    base = module.split('.')[: -node.level]
+    return '.'.join([*base, *([node.module] if node.module else [])])
+
+
+def _full_name(expression: ast.expr, *, local_names: dict[str, str]) -> str | None:
+    """Return a name or attribute chain's full dotted name, its first name resolved.
+
+    Returns:
+        The dotted name, or None for anything else (a call, a subscript).
+
+    """
+    if isinstance(expression, ast.Name):
+        return local_names.get(expression.id, expression.id)
+    if isinstance(expression, ast.Attribute):
+        owner = _full_name(expression.value, local_names=local_names)
+        return None if owner is None else f'{owner}.{expression.attr}'
+    return None
+
+
+def _makes_an_action_map(
+    function: ast.expr, *, local_names: dict[str, str], action_map_names: frozenset[str]
+) -> bool:
+    """Report whether a call's function is ActionMap (or a subclass) or one of its makers.
+
+    Returns:
+        True for the class itself and for ``ACTION_MAP_MAKERS`` called on it.
+
+    """
+    if _full_name(function, local_names=local_names) in action_map_names:
+        return True
+    return (
+        isinstance(function, ast.Attribute)
+        and function.attr in ACTION_MAP_MAKERS
+        and _full_name(function.value, local_names=local_names) in action_map_names
+    )

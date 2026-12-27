@@ -18,7 +18,7 @@ import signal
 import sys
 import threading
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 from typing import (
@@ -60,7 +60,13 @@ from glitchygames.crt_power_on import (
 )
 from glitchygames.display_mode import set_display_mode
 from glitchygames.engine.running_game import RunningGame
-from glitchygames.engine_context import ContextSlot, current_context
+from glitchygames.engine_context import (
+    ContextSlot,
+    SlotRestore,
+    capture_list_items,
+    current_context,
+    run_each_in_turn,
+)
 from glitchygames.events.app import AppEventManager
 from glitchygames.events.audio import AudioEventManager
 from glitchygames.events.controller import ControllerEventManager
@@ -76,7 +82,6 @@ from glitchygames.events.window import WindowEventManager
 from glitchygames.exit_codes import BUG_REPORT_HINT, ExitCode
 from glitchygames.feature_flags import (
     FEATURE_FLAG_GROUP_TITLE,
-    FLAG_OPTIONS_SLOT,
     REPLAY_OFF_REASON,
     add_flag_arguments,
     flag_state_lines,
@@ -96,10 +101,12 @@ from glitchygames.host import GameHost, HostSources
 from glitchygames.input.device_listing import list_input_devices
 from glitchygames.input.devices import LiveDeviceRegistry, ReplayController
 from glitchygames.input.input_devices import (
+    DeviceLayer,
     InputDeviceChanges,
     InputDevices,
     InputMode,
     RecordedDevices,
+    dispatched_layers,
 )
 from glitchygames.input.state import current_input, reset_current_input, set_current_input
 from glitchygames.live_sources import LiveSources
@@ -195,10 +202,12 @@ from glitchygames.replay.tools.registry import (
 from glitchygames.replay.tools.settings import find_project_root, stored_path
 from glitchygames.replay.viewer import run_watched_replay_async
 from glitchygames.scenes import Scene, SceneManager
+from glitchygames.scenes.scene import quit_in_the_current_context
 from glitchygames.screen_fit import FitScreen, desktop_size_of_the_window, fitted_resolution
 from glitchygames.sources import (
     active_sources,
     install_sources,
+    is_replaying,
     reset_sources,
     take_redelivered_events,
 )
@@ -216,6 +225,7 @@ from glitchygames.timing import (
     pacing_timer_for_options,
 )
 from glitchygames.tracing import TraceFormatError
+from glitchygames.ui.input_settings import set_text_input
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Generator, Sequence
@@ -903,15 +913,106 @@ class NoRunningEngineError(RuntimeError):
 
 @dataclass
 class _CurrentEngine:
-    """The engine running in an engine context (``CURRENT_ENGINE_SLOT``)."""
+    """The engine running in an engine context, and the builds under way (``CURRENT_ENGINE_SLOT``).
+
+    ``build_depth`` counts the ``GameEngine.__init__`` calls under way in the context: a game
+    flag tool may build an engine of its own inside the outer build (``_run_game_flag_tool``).
+    ``pending_closes`` holds what the builds detached from the earlier run (its instant-replay
+    journal, its audio engine), each with what it is, to close once the outermost build has
+    succeeded (``_clear_a_half_made_engine``); a failed outermost build puts them back open.
+    """
 
     # Set by GameEngine.__init__, cleared by its _shutdown; None when no engine is running
     engine: GameEngine | None = None
+    build_depth: int = 0
+    pending_closes: list[tuple[str, Callable[[], None]]] = field(default_factory=list)
+
+
+def _capture_current_engine(current: _CurrentEngine) -> SlotRestore:
+    """Capture the current engine, the builds under way and their pending closes.
+
+    Rule 7 of glitchygames/engine_context.py: a failed build puts the earlier engine back, and
+    drops what an inner build that succeeded had left to close (those objects are put back open
+    by their own slots).
+
+    Args:
+        current: The context's value.
+
+    Returns:
+        Puts it back in place.
+
+    """
+    engine = current.engine
+    build_depth = current.build_depth
+    restore_pending_closes = capture_list_items(current.pending_closes)
+
+    def restore() -> None:
+        current.engine = engine
+        current.build_depth = build_depth
+        restore_pending_closes()
+
+    return restore
+
+
+def _close_after_the_build(*, what: str, close: Callable[[], None]) -> None:
+    """Leave one of the earlier run's detached resources to close once the build has succeeded.
+
+    Args:
+        what: What it is, for a log if its close fails.
+        close: Closes it.
+
+    """
+    current_context().value(slot=CURRENT_ENGINE_SLOT).pending_closes.append((what, close))
+
+
+def _close_the_earlier_runs_resources(
+    *, closes: list[tuple[str, Callable[[], None]]], engine: GameEngine
+) -> None:
+    """Close what the builds detached from the earlier run, every one, once the build stands.
+
+    Past the commit point: the engine is built and current. A close that raises an ``Exception``
+    is logged with its traceback and the rest still close: the earlier run's resource failing
+    to close does not undo the new run. An interruption (``KeyboardInterrupt``) lets the rest
+    close too (``run_each_in_turn``), then the engine stops being current and the interruption
+    propagates, as the constructor gives no engine to its caller.
+
+    Args:
+        closes: Each detached resource, with what it is, in the order detached.
+        engine: The engine just built.
+
+    """
+    closed_every_one = False
+    try:
+        run_each_in_turn(
+            calls=[
+                functools.partial(_close_or_log, what=what, close=close) for what, close in closes
+            ]
+        )
+        closed_every_one = True
+    finally:
+        if not closed_every_one:
+            _stop_being_the_current_engine(engine=engine)
+
+
+def _close_or_log(*, what: str, close: Callable[[], None]) -> None:
+    """Close one of the earlier run's resources; an ``Exception`` from it is logged, not raised.
+
+    Args:
+        what: What it is.
+        close: Closes it.
+
+    """
+    try:
+        close()
+    except Exception:
+        LOG.exception("Closing the earlier run's %s failed; the new run goes on", what)
 
 
 # The engine running in each engine context (several games can run in one process: the Arcade)
 CURRENT_ENGINE_SLOT: ContextSlot[_CurrentEngine] = ContextSlot(
-    name='glitchygames.engine.game_engine.current_engine', factory=_CurrentEngine
+    name='glitchygames.engine.game_engine.current_engine',
+    factory=_CurrentEngine,
+    capture=_capture_current_engine,
 )
 
 
@@ -936,8 +1037,11 @@ def current_engine() -> GameEngine:
 def _stop_being_the_current_engine(*, engine: GameEngine) -> None:
     """Clear the current context's engine when it is ``engine`` (``current_engine()``).
 
+    Only at shutdown: a build that fails puts back the engine that was current before it
+    (``_clear_a_half_made_engine``).
+
     Args:
-        engine: The engine that shut down, or failed to finish ``__init__``.
+        engine: The engine that shut down.
 
     """
     current = current_context().value(slot=CURRENT_ENGINE_SLOT)
@@ -965,13 +1069,22 @@ def _running_engine_attribute[T](*, read: Callable[[GameEngine], T]) -> T | None
 def _clear_a_half_made_engine[EngineT: GameEngine, **InitParameters](
     initialize: Callable[Concatenate[EngineT, InitParameters], None],
 ) -> Callable[Concatenate[EngineT, InitParameters], None]:
-    """Wrap ``GameEngine.__init__``: if it raises, the half-made engine stops being current.
+    """Wrap ``GameEngine.__init__``: a failed build leaves the context as it found it.
 
-    ``__init__`` makes the engine current part way through (once its own state is set); a
-    failure after that (SystemExit from a game flag tool included) must not leave it current, or
-    leave its feature flags as the context's (rule 5 of glitchygames/feature_flags.py).
-    A decorator, not a ``try`` in ``__init__``: basedpyright then still sees the instance
-    variables the methods ``__init__`` calls set.
+    Every slot the context holds is captured before the build writes anything
+    (``EngineContext.capture_slots``, rule 7 of glitchygames/engine_context.py). If ``__init__``
+    raises (SystemExit from a game flag tool included), every slot is put back
+    (``restore_slots``): the earlier engine is current again (or none), and its feature flags
+    (rule 5 of glitchygames/feature_flags.py), seed and streams, font pins, doors, scene
+    manager, internal-post owners and audio engine are the context's again; a slot first made
+    during the build is emptied. The failed engine is never ``_stop_being_the_current_engine``'d:
+    the restore already put back the engine that was current. The earlier run's instant-replay
+    journal and audio engine, which a build detaches (``_close_after_the_build``), are closed
+    only once the outermost build in the context has returned (``build_depth``: a game flag
+    tool's own engine, built inside this one, leaves its closes to it), by
+    ``_close_the_earlier_runs_resources``; a failed build puts them back still open. A decorator,
+    not a ``try`` in ``__init__``: basedpyright then still sees the instance variables the methods
+    ``__init__`` calls set.
 
     Args:
         initialize: ``GameEngine.__init__``.
@@ -982,19 +1095,26 @@ def _clear_a_half_made_engine[EngineT: GameEngine, **InitParameters](
     """
 
     @functools.wraps(initialize)
-    def initialize_or_clear(
+    def initialize_or_restore(
         engine: EngineT, *args: InitParameters.args, **kwargs: InitParameters.kwargs
     ) -> None:
         context = current_context()
-        flags_asked_before = context.value(slot=FLAG_OPTIONS_SLOT).asked
+        captured = context.capture_slots()
+        current = context.value(slot=CURRENT_ENGINE_SLOT)
+        current.build_depth += 1
         try:
             initialize(engine, *args, **kwargs)
         except BaseException:
-            _stop_being_the_current_engine(engine=engine)
-            context.value(slot=FLAG_OPTIONS_SLOT).asked = flags_asked_before
+            context.restore_slots(captured=captured)
             raise
+        current.build_depth -= 1
+        if current.build_depth > 0:
+            # An inner build (a game flag tool's own engine): the outermost build closes
+            return
+        closes, current.pending_closes = current.pending_closes, []
+        _close_the_earlier_runs_resources(closes=closes, engine=engine)
 
-    return initialize_or_clear
+    return initialize_or_restore
 
 
 class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[too-many-public-methods]
@@ -1551,6 +1671,48 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
                 own (``self.options``) and the scene gets them at construction.
 
         """
+        parser, game_args_method = cls.argument_parser(game=game)
+        args: argparse.Namespace = parser.parse_args()
+
+        # Set the logging level
+        logging.basicConfig(
+            format=LOG_FORMAT,
+            level=args.log_level.upper(),
+        )
+        if game_args_method is None:
+            # A hint for the game's author, at INFO (--log-level info shows it). Logged once the
+            # level is set: before basicConfig only Python's last-resort handler saw it, which
+            # drops INFO, so it never showed at any level (D18's report)
+            cls.log.info('Game does not implement arguments.  Add a def args(parser) class method.')
+
+        # Stored on nothing here: __init__ keeps them as the engine's own (self.options)
+        options: dict[str, Any] = vars(args)
+
+        # Resolve the effective target FPS; --target-fps defaults to None so that an explicit
+        # value (including 0 = uncapped) can be told apart from "not passed".
+        options['target_fps'] = cls.resolve_target_fps(
+            command_line_target_fps=options.get('target_fps'),
+            game=game,
+        )
+
+        return options
+
+    @classmethod
+    def argument_parser(
+        cls, *, game: type[Scene] | Scene
+    ) -> tuple[argparse.ArgumentParser, Callable[..., Any] | None]:
+        """Build a game's command-line parser: the engine's options, then the game's own.
+
+        A game argument with a flag the engine already added ends the process with
+        ``ExitCode.OPTIONS_REFUSED`` (``initialize_arguments`` says how).
+
+        Args:
+            game: The game.
+
+        Returns:
+            The parser, and the game's ``args`` class method (None when it declares none).
+
+        """
         parser: argparse.ArgumentParser = argparse.ArgumentParser(
             f'{game.NAME} version {game.VERSION}',
         )
@@ -1588,30 +1750,26 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
                     ),
                 )
 
-        args: argparse.Namespace = parser.parse_args()
+        return parser, game_args_method
 
-        # Set the logging level
-        logging.basicConfig(
-            format=LOG_FORMAT,
-            level=args.log_level.upper(),
-        )
-        if game_args_method is None:
-            # A hint for the game's author, at INFO (--log-level info shows it). Logged once the
-            # level is set: before basicConfig only Python's last-resort handler saw it, which
-            # drops INFO, so it never showed at any level (D18's report)
-            cls.log.info('Game does not implement arguments.  Add a def args(parser) class method.')
+    @classmethod
+    def option_names(cls, *, game: type[Scene] | Scene) -> frozenset[str]:
+        """Return the name of every option a game's parser has (each argparse action's ``dest``).
 
-        # Stored on nothing here: __init__ keeps them as the engine's own (self.options)
-        options: dict[str, Any] = vars(args)
+        Some store no value, so a run's parsed options never hold them: argparse's ``--help``,
+        and a game's ``--version`` (argparse's version action). A recording that holds one still
+        holds an option the game has (``replay.driver.warn_of_options_from_another_build``).
 
-        # Resolve the effective target FPS; --target-fps defaults to None so that an explicit
-        # value (including 0 = uncapped) can be told apart from "not passed".
-        options['target_fps'] = cls.resolve_target_fps(
-            command_line_target_fps=options.get('target_fps'),
-            game=game,
-        )
+        Args:
+            game: The game.
 
-        return options
+        Returns:
+            The names.
+
+        """
+        parser, _ = cls.argument_parser(game=game)
+        # argparse keeps its actions here, and only here (as inner_game.engine_option_actions)
+        return frozenset(action.dest for action in parser._actions)
 
     def _resolve_a_fitted_resolution(self: Self) -> None:
         """Turn a FitScreen default into the run's ``--resolution``, once, as the run starts.
@@ -1702,9 +1860,15 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         # This engine's parsed command line (audit C8: its own; GameEngine.OPTIONS is a
         # read-only view of it), set before the engine is current below
         self.options: dict[str, Any] = options
-        # The window sizes already warned about as larger than the desktop, so each distinct
-        # size warns once, not on every resize event (see the warning's own method below)
-        self._window_sizes_warned_as_larger_than_the_desktop: set[tuple[int, int]] = set()
+        # The (window size, desktop size) pairs already warned about, so each distinct window
+        # on each distinct desktop warns once, not on every resize event (see the warning's own
+        # method below)
+        self._window_sizes_warned_as_larger_than_the_desktop: set[
+            tuple[tuple[int, int], tuple[int, int]]
+        ] = set()
+        # The display the window is on, for that check: 0, where pygame opens it, until the live
+        # window system says it moved (WINDOWDISPLAYCHANGED, process_window_event)
+        self._window_display_index = 0
         # The context's feature flags are this command line's from here on, before anything
         # reads one or a recording's options are put in place (glitchygames/feature_flags.py)
         take_flag_options(options=options)
@@ -1900,15 +2064,7 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
                 self.replay_sources.controls.debug_overlay.panel
             )
             self.replay_sources.controls.debug_overlay = self.scene_manager.debug_overlay
-        # The singleton outlives an earlier engine in this process: this run starts fresh (its
-        # frames numbered from 0, as reset_sources() above restarted the frame clock, and no
-        # supervision, quit request, shake or playback state left from an earlier run)
-        self.scene_manager.begin_run()
-        # An earlier run's audio engine in this process (a test run, a recording and then its
-        # replay) plays on that run's partition: this run makes its own on first use
-        from glitchygames.audio.engine import discard_audio_engine
-
-        discard_audio_engine(wait_seconds=0.0)
+        self._begin_the_run_detaching_the_earlier_ones()
         # A watched replay pauses at each recorded breakpoint, such as a saved bookmark (rule 16
         # of glitchygames/replay/driver.py); nobody could unpause a headless one
         if self.replay_sources is not None and not self.replay_sources.options.headless:
@@ -1992,6 +2148,37 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         # The live devices while a playback scope plays on its own (enter_playback_devices)
         self._live_devices_behind_scope: LiveDevicesBehindScope | None = None
 
+    def _begin_the_run_detaching_the_earlier_ones(self: Self) -> None:
+        """Begin this run on the scene manager, detaching the earlier run's journal and audio.
+
+        Both are closed once the build cannot fail (``_clear_a_half_made_engine``); a failed
+        build puts them back open.
+        """
+        # The singleton outlives an earlier engine in this process: this run starts fresh (its
+        # frames numbered from 0, as reset_sources() above restarted the frame clock, and no
+        # supervision, quit request, shake or playback state left from an earlier run). The
+        # earlier run's journal is detached, closed once the build cannot fail, by
+        # _clear_a_half_made_engine
+        earlier_runs_journal = self.scene_manager.begin_run()
+        if earlier_runs_journal is not None:
+            _close_after_the_build(what='instant-replay journal', close=earlier_runs_journal.close)
+        # An earlier run's audio engine in this process (a test run, a recording and then its
+        # replay) plays on that run's partition: this run makes its own on first use. Detached
+        # now, closed once the build cannot fail (a failed build puts it back open). Its voices
+        # fade out of the mixer now, as they did when it was closed here: a host's partition,
+        # after the window opens, must grow the mixer, and a channel still sounding refuses
+        # that (MixerBusyError, BUGS.md #145; docs/architecture/engine_context.md, "A failed
+        # build")
+        from glitchygames.audio.engine import detach_audio_engine
+
+        earlier_runs_audio_engine = detach_audio_engine()
+        if earlier_runs_audio_engine is not None:
+            earlier_runs_audio_engine.fade_out_of_the_mixer()
+            _close_after_the_build(
+                what='audio engine',
+                close=functools.partial(earlier_runs_audio_engine.close, wait_seconds=0.0),
+            )
+
     def initialize_display(self: Self) -> None:
         """Initialize the display."""
         # Let's try to set a resolution to the most compatible for
@@ -2041,6 +2228,9 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             size=self.desired_resolution,
             flags=self.mode_flags,
         )
+        # SDL2 starts with text input on: say so through the helper that tracks it, so the state a
+        # widget records as the game's is the real one (glitchygames/ui/input_settings.py)
+        set_text_input(active=True)
         # A new display is black, which cannot be told from "nothing rendered": until the
         # first scene draws, it shows the default background (glitchygames/backgrounds.py)
         paint_default_background(surface=self.screen)
@@ -2050,18 +2240,20 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         self._warn_when_the_window_is_larger_than_the_desktop()
 
     def _warn_when_the_window_is_larger_than_the_desktop(self: Self) -> None:
-        """Warn, once per distinct size, when the window is wider or taller than the desktop.
+        """Warn, once per window size and desktop, when the window is larger than the desktop.
 
         A window larger than the desktop runs off its edge, and nothing else notices: a 1920x1080
         default opened at full size on a 1728x1117-point screen (windowed SCALED scales only by
-        whole factors, glitchygames/screen_fit.py). Checked as the window opens and on every
-        resize event. Skipped in a headless run, on a render target (no window of its own) and
-        on drivers with no real desktop (dummy, offscreen). The window's size and the desktop's
-        are both points on macOS (``desktop_size_of_the_window``).
+        whole factors, glitchygames/screen_fit.py). Checked as the window opens, on every
+        resize event and when the window moves to another display. Skipped in a headless run,
+        on a render target (no window of its own) and on drivers with no real desktop (dummy,
+        offscreen). The window's size and the desktop's are both points on macOS
+        (``desktop_size_of_the_window``). The desktop is that of the display the window is on
+        (``_window_display_index``).
         """
         if self.options.get('headless') or render_target() is not None:
             return
-        desktop_size = desktop_size_of_the_window()
+        desktop_size = desktop_size_of_the_window(display_index=self._window_display_index)
         if desktop_size is None:
             return
         window_width, window_height = pygame.display.get_window_size()
@@ -2069,9 +2261,10 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         desktop_width, desktop_height = desktop_size
         if window_size[0] <= desktop_width and window_size[1] <= desktop_height:
             return
-        if window_size in self._window_sizes_warned_as_larger_than_the_desktop:
+        warned_pair = (window_size, desktop_size)
+        if warned_pair in self._window_sizes_warned_as_larger_than_the_desktop:
             return
-        self._window_sizes_warned_as_larger_than_the_desktop.add(window_size)
+        self._window_sizes_warned_as_larger_than_the_desktop.add(warned_pair)
         self.log.warning(
             'The window (%sx%s) is larger than the desktop (%sx%s) and runs off its edge: ask '
             'for a size that fits with --resolution WIDTHxHEIGHT, or give the game a fitted '
@@ -2417,10 +2610,11 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         # with CONTROLLERDEVICEADDED/REMOVED on macOS (they are dropped at dispatch instead)
         input_mode = InputMode(self.options.get('input_mode', InputMode.AUTO))
 
-        if input_mode is InputMode.JOYSTICK:
+        # A controller manager only for a mode some device dispatches controller events in
+        if DeviceLayer.CONTROLLER not in dispatched_layers(input_mode=input_mode):
             self.controller_manager = None
             events.set_event_types_allowed(event_types=events.CONTROLLER_EVENTS, allowed=False)
-            LOG.info('Input mode: joystick (controller events blocked)')
+            LOG.info('Input mode: %s (controller events blocked)', input_mode)
         else:
             self.controller_manager = ControllerEventManager(game=self.scene_manager)
             LOG.info('Input mode: %s (SDL Game Controller API)', input_mode)
@@ -2535,6 +2729,26 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         for device in changes.added:
             self.scene_manager.on_input_device_added(device=device)
 
+    @contextlib.contextmanager
+    def _synchronizing_input_devices(self: Self) -> Generator[None]:
+        """Synchronize ``input_devices`` after a device event's handling, however it ends.
+
+        The managers open or forget the device before the active scene's raw handler runs (the
+        door already has), so the registry follows them even when that handler raises: it never
+        holds a device the managers dropped, nor misses one they opened
+        (bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md).
+
+        Yields:
+            Nothing: the device event is handled inside.
+
+        """
+        try:
+            yield
+        finally:
+            # The sync runs scene code (on_input_device_added/_removed): if that raises too, its
+            # error propagates and the handler's original error is kept as its __context__
+            self._synchronize_input_devices()
+
     def _follow_the_managers_devices(
         self: Self, *, controllers_complete: bool = False
     ) -> InputDeviceChanges:
@@ -2595,6 +2809,11 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             message = 'A playback scope already holds the devices'
             raise RuntimeError(message)
         input_mode = recorded.input_mode
+        # Whether the scope needs a controller manager: as the engine makes its own
+        # (_open_input_device_managers), only for a mode that dispatches controller events
+        controller_layer_dispatched = DeviceLayer.CONTROLLER in dispatched_layers(
+            input_mode=input_mode
+        )
         live_controller_manager = self.controller_manager
         self._live_devices_behind_scope = LiveDevicesBehindScope(
             joysticks=self.joystick_manager.joysticks,
@@ -2605,7 +2824,7 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             midi_ports=self.midi_manager.ports,
             input_devices=self.input_devices,
             scope_made_the_controller_manager=(
-                live_controller_manager is None and input_mode is not InputMode.JOYSTICK
+                live_controller_manager is None and controller_layer_dispatched
             ),
         )
         adopted = recorded.scene_start_devices
@@ -2616,7 +2835,7 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
                 if isinstance(device, ReplayController):
                     adopted_controllers[descriptor.device_index] = device
         # The controller layer first, as the engine makes its managers (_initialize_event_managers)
-        if input_mode is InputMode.JOYSTICK:
+        if not controller_layer_dispatched:
             self.controller_manager = None
         elif live_controller_manager is not None:
             live_controller_manager.controllers = (
@@ -3093,6 +3312,9 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             )
             self._connect_the_frame_stream(sources=sources, options=options)
             announce_replay(path=Path(replay_trace_path), sources=sources)
+            # A replay's gameplay flags are the recording's from here on (rule 4 of
+            # glitchygames/feature_flags.py): its start logs those
+            self._flag_state_lines = flag_state_lines()
             return sources
         # Logged without a traceback: the message says what is wrong with the recording
         self.log.error('Cannot replay %s: %s', replay_trace_path, refusal)
@@ -4228,8 +4450,8 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
 
         OLD is replayed by a child process (glitchygames/replay/tools/compare.py, rule 2),
         which a browser page cannot start, as a watched replay's restarts cannot
-        (``RESTARTS_AVAILABLE``). Live play and a watched replay alike; the child was never
-        started (it starts on the first presented frame).
+        (``replay.controls.restarts_available``). Live play and a watched replay alike; the child
+        was never started (it starts on the first presented frame).
         """
         if self.onion_skin is None:
             return
@@ -4854,13 +5076,14 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
 
     @classmethod
     def quit_game(cls) -> None:
-        """Quit the game.
+        """Ask to end the run: the current context's ``scene_manager.quit()`` posts the QUIT.
 
-        Emits a events.HashableEvent(pygame.QUIT, {}) event.
-
+        That is the one place a QUIT is posted (tests/test_quit_post_source_guard.py), so a quit
+        asked for here while a key's repeat is delivered posts none, as there. A context with no
+        scene manager gets none made, and no QUIT (``quit_in_the_current_context``): pygame calls
+        this at every ``pygame.quit()``, also after the engine's run.
         """
-        # put a quit event in the event queue.
-        post_event(pygame.event.Event(pygame.QUIT, {}))
+        quit_in_the_current_context()
 
     def handle_event(self, event: events.HashableEvent) -> None:
         """Handle pygame events.
@@ -4910,8 +5133,10 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
 
         Args:
             should_discard: Returns True for an event to remove from the batch without
-                processing it (not counted as unhandled). SceneManager passes
-                ``is_discarded_during_transition`` during a transition.
+                processing it (not counted as unhandled). During a transition SceneManager
+                removes presses for good, and takes stick, trigger and hat motion to deliver
+                later (``SceneManager._takes_event_during_transition``); in any frame it
+                removes the release of a press no scene was given.
 
         Returns:
             bool: True if at least one event was dispatched and every dispatched event was
@@ -4938,29 +5163,51 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
                 self.process_sprite_spawn_event(pygame_event)
                 continue
 
-            # Support scenes processing pygame raw events, bypassing
-            # the glitchygames.engine event processing altogether. The scene manager's active
-            # scene is the only one: the engine keeps no copy that could go stale
-            raw_event_handler = getattr(self.scene_manager.active_scene, 'process_event', None)
-            if raw_event_handler is not None:
-                raw_event_handler(pygame_event)
-                continue
-
-            event = events.HashableEvent.from_pygame(pygame_event)
-
-            # Decided per event: a type missing from the map is unhandled
-            event_was_handled = False
-            if event.type in self.event_handlers:
-                event_was_handled = bool(self.event_handlers[event.type](event))
-
-            # If an event is not in the event handler map, or the function
-            # called didn't handle the event in question, we'll process it
-            # as an unimplemented event
-            if not event_was_handled:
-                self.process_unimplemented_event(event)
+            if not self.deliver_pygame_event(pygame_event=pygame_event):
                 every_event_was_handled = False
 
         return dispatched_event_count > 0 and every_event_was_handled
+
+    def deliver_pygame_event(self: Self, *, pygame_event: pygame.event.Event) -> bool:
+        """Deliver one event to the active scene, as every event of a frame's batch is.
+
+        Scenes change between events, never during one (``SceneManager.deliver_event``).
+        ``SceneManager`` also calls it for motion it held while a transition played.
+
+        Args:
+            pygame_event: The event, as pygame gave it.
+
+        Returns:
+            bool: True if the event was handled.
+
+        """
+        return self.scene_manager.deliver_event(deliver=self._dispatch_event, event=pygame_event)
+
+    def _dispatch_event(self: Self, pygame_event: pygame.event.Event) -> bool:
+        """Send one event to its handlers: the active scene's, through the event's manager.
+
+        Args:
+            pygame_event: The event, as pygame gave it.
+
+        Returns:
+            bool: True if the event was handled (a raw-event scene's always is).
+
+        """
+        # Support scenes processing pygame raw events, bypassing
+        # the glitchygames.engine event processing altogether. The scene manager's active
+        # scene is the only one: the engine keeps no copy that could go stale
+        raw_event_handler = getattr(self.scene_manager.active_scene, 'process_event', None)
+        if raw_event_handler is not None:
+            raw_event_handler(pygame_event)
+            return True
+
+        event = events.HashableEvent.from_pygame(pygame_event)
+
+        # A type missing from the map is unhandled, as is one whose handler did not handle it
+        if event.type in self.event_handlers and self.event_handlers[event.type](event):
+            return True
+        self.process_unimplemented_event(event)
+        return False
 
     def _pump_events(self: Self) -> list[pygame.event.Event]:
         """Take the next batch from the active sources' event pump: the one place it is read.
@@ -5107,11 +5354,11 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         """
         match event:
             case events.ControllerDeviceEvent(type=pygame.CONTROLLERDEVICEREMOVED):
-                manager.on_controller_device_removed_event(event)
-                self._synchronize_input_devices()
+                with self._synchronizing_input_devices():
+                    manager.on_controller_device_removed_event(event)
             case events.ControllerDeviceAddedEvent():
-                manager.on_controller_device_added_event(event)
-                self._synchronize_input_devices()
+                with self._synchronizing_input_devices():
+                    manager.on_controller_device_added_event(event)
             case events.ControllerDeviceEvent(type=pygame.CONTROLLERDEVICEREMAPPED):
                 manager.on_controller_device_remapped_event(event)
             case _:
@@ -5252,6 +5499,11 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             self.keyboard_manager.on_key_up_event(event)
             return True
 
+        if event.type == pygame.KEYMAPCHANGED:
+            # KEYMAPCHANGED    none: the keyboard layout changed (key codes and names follow it)
+            self.keyboard_manager.on_keymap_changed_event(event)
+            return True
+
         return False
 
     def process_joystick_event(self: Self, event: events.HashableEvent) -> bool:
@@ -5297,11 +5549,11 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
                 # JOYBUTTONDOWN    instance_id, button
                 self.joystick_manager.on_joy_button_down_event(event)
             case events.JoyDeviceAddedEvent():
-                self.joystick_manager.on_joy_device_added_event(event)
-                self._synchronize_input_devices()
+                with self._synchronizing_input_devices():
+                    self.joystick_manager.on_joy_device_added_event(event)
             case events.JoyDeviceRemovedEvent():
-                self.joystick_manager.on_joy_device_removed_event(event)
-                self._synchronize_input_devices()
+                with self._synchronizing_input_devices():
+                    self.joystick_manager.on_joy_device_removed_event(event)
             case _:
                 return False
         return True
@@ -5367,6 +5619,7 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             pygame.WINDOWSHOWN: self.window_manager.on_window_shown_event,
             # BUGS.md #200 item 1: it had a handler but no entry, so it was never routed
             pygame.WINDOWTAKEFOCUS: self.window_manager.on_window_take_focus_event,
+            pygame.WINDOWDISPLAYCHANGED: self.window_manager.on_window_display_changed_event,
         }
 
     def process_window_event(self: Self, event: events.HashableEvent) -> bool:
@@ -5382,6 +5635,18 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         # A resize, by the player or by the game, may take the window past the desktop's edge
         if event.type in {pygame.WINDOWRESIZED, pygame.WINDOWSIZECHANGED}:
             self._warn_when_the_window_is_larger_than_the_desktop()
+        # ...and so may a move to a smaller display: the window is checked against the desktop
+        # of the display it is on now. Only that is read again; pacing never follows a display's
+        # refresh rate, and a FitScreen size is the run's resolution (glitchygames/screen_fit.py).
+        # The display is followed from the live window system's events only: one a recording
+        # serves (--replay-trace, or a demo or instant replay's scope) names the recording
+        # machine's display, not where this window is. A live move during a scope is held and
+        # delivered after it (replay/playback.py, PLAYBACK_HELD_EVENT_TYPES), so it still counts
+        if event.type == pygame.WINDOWDISPLAYCHANGED and not is_replaying(
+            replay_sources=self.replay_sources
+        ):
+            self._window_display_index = int(event.display_index)
+            self._warn_when_the_window_is_larger_than_the_desktop()
         dispatch: dict[int, Callable[..., Any]] = self._build_window_event_dispatch()
         handler = dispatch.get(event.type)
         if handler:
@@ -5390,7 +5655,7 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
 
         return False
 
-    def process_game_event(self: Self, event: events.HashableEvent) -> bool:  # ruff: ignore[too-many-return-statements]
+    def process_game_event(self: Self, event: events.HashableEvent) -> bool:
         """Process a game event.
 
         Args:
@@ -5400,59 +5665,51 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             bool: True if the event was handled, False otherwise.
 
         """
-        # Game events are listed in the order they're most
-        # likely to occur in; matched by class (the type's class from events.EVENT_CLASSES),
-        # or by type for the types without a class of their own
+        # The types with a class of their own are matched by class (the type's class from
+        # events.EVENT_CLASSES), the most frequent first; the others by type, from the table
         match event:
             case events.FpsEvent():
                 # FPSEVENT is pygame.USEREVENT + 1
                 self.game_manager.on_fps_event(event)
-                return True
-
             case events.GameEvent():
                 # GAMEEVENT is pygame.USEREVENT + 2
                 self.game_manager.on_game_event(event)
-                return True
-
-            case events.HashableEvent(type=events.MENUEVENT):
-                # MENUEVENT is pygame.USEREVENT + 3
-                self.game_manager.on_menu_item_event(event)
-                return True
-
             case events.ActiveEvent():
                 # ACTIVEEVENT      gain, state
                 self.game_manager.on_active_event(event)
-                return True
-
-            case events.HashableEvent(type=pygame.USEREVENT):
-                # USEREVENT        code
-                self.game_manager.on_user_event(event)
-                return True
-
             case events.VideoResizeEvent():
                 # VIDEORESIZE      size, w, h
                 self.game_manager.on_video_resize_event(event)
-                return True
-
-            case events.HashableEvent(type=pygame.VIDEOEXPOSE):
-                # VIDEOEXPOSE      none
-                self.game_manager.on_video_expose_event(event)
-                return True
-
-            case events.HashableEvent(type=pygame.SYSWMEVENT):
-                # SYSWMEVENT
-                self.game_manager.on_sys_wm_event(event)
-                return True
-
-            case events.HashableEvent(type=pygame.QUIT):
-                # QUIT             none
-                self.game_manager.on_quit_event(event)
-                return True
-
             case _:
-                pass
+                handler = self._build_game_event_dispatch().get(event.type)
+                if handler is None:
+                    return False
+                handler(event)
+        return True
 
-        return False
+    def _build_game_event_dispatch(self: Self) -> dict[int, Callable[..., Any]]:
+        """Build the dispatch table of the game event types matched by type alone.
+
+        Returns:
+            Dictionary mapping those event types to the game manager's handlers.
+
+        """
+        return {
+            # MENUEVENT is pygame.USEREVENT + 3
+            events.MENUEVENT: self.game_manager.on_menu_item_event,
+            # USEREVENT        code
+            pygame.USEREVENT: self.game_manager.on_user_event,
+            # VIDEOEXPOSE      none
+            pygame.VIDEOEXPOSE: self.game_manager.on_video_expose_event,
+            # SYSWMEVENT       the window system's message (NATIVE_WINDOW_MESSAGES games)
+            pygame.SYSWMEVENT: self.game_manager.on_sys_wm_event,
+            # QUIT             none
+            pygame.QUIT: self.game_manager.on_quit_event,
+            # CLIPBOARDUPDATE  none: the clipboard changed; read it when it is needed
+            pygame.CLIPBOARDUPDATE: self.game_manager.on_clipboard_update_event,
+            # LOCALECHANGED    none: the system's preferred locales changed
+            pygame.LOCALECHANGED: self.game_manager.on_locale_changed_event,
+        }
 
     def process_sprite_spawn_event(self: Self, event: pygame.event.Event) -> None:
         """Add the sprite a spawn event carries to the active scene's game (events/sprite_spawn.py).

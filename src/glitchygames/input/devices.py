@@ -1216,9 +1216,9 @@ class LiveDeviceRegistry:  # ruff: ignore[too-many-public-methods] - every Devic
         rest still close; PortMidi is shut down after them, whatever any of them did.
 
         Ports are opened once per registry, not once per process, and a registry belongs to one
-        engine context. Only the outermost context runs live today (an inner game is a replay),
-        so only it shuts PortMidi down; two live contexts are not supported (plans/
-        future-work.md, "MIDI ports across live engine contexts").
+        engine context. Only the outermost context runs live today (an inner game is a replay), so
+        only it shuts PortMidi down; two live contexts are not supported (plans/future-work.md,
+        "MIDI ports across live engine contexts").
 
         """
         if not self._midi_initialized:

@@ -14,6 +14,7 @@ import pytest
 from glitchygames.events import (
     HashableEvent,
     UnhandledEventError,
+    WindowDisplayChangedEvent,
     WindowEvent,
     WindowEvents,
     WindowEventStubs,
@@ -99,6 +100,10 @@ class WindowRecordingScene(Scene):
     def on_window_take_focus_event(self, event):
         """Record a window take focus event."""
         self.window_events_received.append(('window_take_focus', event))
+
+    def on_window_display_changed_event(self, event):
+        """Record a window display changed event."""
+        self.window_events_received.append(('window_display_changed', event))
 
 
 def window_scene_and_manager():
@@ -346,6 +351,15 @@ class TestWindowEventProxyForwarding:
         manager.on_window_take_focus_event(event)
 
         assert scene.window_events_received == [('window_take_focus', event)]
+
+    def test_proxy_on_window_display_changed_event(self):
+        """Window display changed event should forward to game."""
+        scene, manager = window_scene_and_manager()
+
+        event = WindowDisplayChangedEvent(pygame.WINDOWDISPLAYCHANGED, display_index=1)
+        manager.on_window_display_changed_event(event)
+
+        assert scene.window_events_received == [('window_display_changed', event)]
 
     def test_proxy_on_window_exposed_event(self):
         """Window exposed event should forward to game."""

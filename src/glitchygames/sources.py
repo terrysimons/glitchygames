@@ -27,7 +27,12 @@ import dataclasses
 import weakref
 from typing import TYPE_CHECKING, Any, Protocol
 
-from glitchygames.engine_context import ContextSlot, current_context
+from glitchygames.engine_context import (
+    ContextSlot,
+    SlotRestore,
+    capture_list_items,
+    current_context,
+)
 from glitchygames.randomness import engine_random_seed
 
 if TYPE_CHECKING:
@@ -277,10 +282,51 @@ class _SourcesRegistry:
     )
 
 
+def _capture_sources_registry(registry: _SourcesRegistry) -> SlotRestore:
+    """Capture the context's doors, frame clock, held events and observers.
+
+    Rule 7 of glitchygames/engine_context.py.
+
+    The doors themselves are kept by identity: a build installs new ones, never changes the
+    installed ones.
+
+    Args:
+        registry: The context's registry.
+
+    Returns:
+        Puts it back in place.
+
+    """
+    installed = registry.installed
+    frames_started = registry.frames_started
+    frame_clock_seconds = registry.frame_clock_seconds
+    restore_scoped = capture_list_items(registry.scoped)
+    restore_redelivered = capture_list_items(registry.redelivered_events)
+    restore_discarded = capture_list_items(registry.discarded_scope_posts)
+    save_store_observers = list(registry.save_store_observers)
+    device_answer_observers = list(registry.device_answer_observers)
+
+    def restore() -> None:
+        registry.installed = installed
+        registry.frames_started = frames_started
+        registry.frame_clock_seconds = frame_clock_seconds
+        restore_scoped()
+        restore_redelivered()
+        restore_discarded()
+        registry.save_store_observers.clear()
+        registry.save_store_observers.update(save_store_observers)
+        registry.device_answer_observers.clear()
+        registry.device_answer_observers.update(device_answer_observers)
+
+    return restore
+
+
 # Each engine context's doors, frame clock, held events and observers, kept in its slot
 # of glitchygames.engine_context
 SOURCES_REGISTRY_SLOT: ContextSlot[_SourcesRegistry] = ContextSlot(
-    name='glitchygames.sources.registry', factory=_SourcesRegistry
+    name='glitchygames.sources.registry',
+    factory=_SourcesRegistry,
+    capture=_capture_sources_registry,
 )
 
 
@@ -424,7 +470,8 @@ def redeliver_events(*, events: list[RedeliveredEvent]) -> None:
     """Deliver ``events`` before the next pump's batch (``take_redelivered_events``).
 
     A playback scope holds the live game's events that must not be lost (its own posts, the
-    player's releases, device and window events) while it plays, then hands them back here as
+    player's releases, device events and window, app, clipboard, locale and keyboard layout
+    changes) while it plays, then hands them back here as
     it ends (glitchygames/replay/playback.py). They are not read from any door this frame: a
     recording writes them into the frame they are delivered in (its ``redelivered_events``
     field, ``pending_redelivered_events``), and a replay of the session holds and redelivers

@@ -898,10 +898,10 @@ class TestTheSelectedAnimationIsAlwaysShown:
     ):
         """The canvas's animation and the selection agree, its strip is on screen, no slot empty.
 
-        A slot may be empty only when there are fewer strips than slots: on_sprite_loaded clamps
-        the scroll a rebuild keeps (bugs/2026-12-08-the-ai-panel-was-placed-over-scrolled-film-
-        strips.md), so undoing an append of the last strip, scrolled to the bottom, still shows
-        two strips, not one.
+        A slot may be empty only when there are fewer strips than slots: on_sprite_loaded clamps the
+        scroll a rebuild keeps
+        (bugs/2026-12-08-the-ai-panel-was-placed-over-scrolled-film-strips.md), so undoing an append
+        of the last strip, scrolled to the bottom, still shows two strips, not one.
         """
         with running_editor_manager() as manager:
             running_editor = RunningEditor(manager)
@@ -1090,6 +1090,7 @@ class TestAPaintUndoKeepsTheView:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestDeleteAnimation:
     """delete_animation removes an animation once confirmed."""
 
@@ -1190,6 +1191,7 @@ class TestDeleteAnimation:
 # ---------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 def test_delete_animation_dialog_opens_from_a_new_coordinator(bitmap_editor, tmp_path):
     """An unconfirmed delete on a freshly built coordinator opens the dialog (BUGS.md #90)."""
     coordinator = _open(bitmap_editor, tmp_path, {'idle': 1, 'walk': 1})
@@ -1200,6 +1202,7 @@ def test_delete_animation_dialog_opens_from_a_new_coordinator(bitmap_editor, tmp
     assert _animation_names(bitmap_editor) == ['idle', 'walk']
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 def test_delete_frame_dialog_opens_from_a_new_coordinator(bitmap_editor, tmp_path):
     """Asking to delete a frame on a freshly built coordinator opens the dialog (BUGS.md #90)."""
     coordinator = _open(bitmap_editor, tmp_path, {'walk': 2})
@@ -1210,6 +1213,7 @@ def test_delete_frame_dialog_opens_from_a_new_coordinator(bitmap_editor, tmp_pat
     assert len(bitmap_editor.canvas.animated_sprite.animation_data['walk']) == 2
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestDeleteAnimationConfirmation:
     """The delete animation dialog deletes on confirm and resets tabs on cancel."""
 
@@ -1267,6 +1271,7 @@ class TestDeleteAnimationConfirmation:
         assert _animation_names(bitmap_editor) == ['idle', 'walk']
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestDeleteFrameConfirmation:
     """The delete frame dialog removes the frame on confirm and clears hover on cancel."""
 
@@ -1348,6 +1353,59 @@ class TestDeleteFrameConfirmation:
 
         assert self._frame_count(bitmap_editor) == 2
         assert widget.hovered_removal_button == ('walk', 1)
+
+
+class TestADeleteDialogsClickIsTheDialogsAlone:
+    """After a delete dialog's Cancel or Confirm, the editor has the keyboard, not its prompt box.
+
+    The click's generic release once reached the editor, which gave the focus to the AI prompt
+    box: the next keys were typed there and Ctrl+Z undid nothing
+    (bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md).
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('moved_while_pressed', [False, True], ids=['click', 'drag'])
+    @pytest.mark.parametrize('answer', ['cancel', 'confirm'])
+    @pytest.mark.parametrize('deleting', ['frame', 'animation'])
+    def test_the_prompt_box_stays_inactive_and_control_z_undoes(
+        self, deleting, answer, moved_while_pressed
+    ):
+        with running_editor_manager() as manager:
+            running_editor = UndoingEditor(manager)
+            editor = running_editor.scene
+            running_editor.paint(x=1, y=1, color=(200, 30, 40))
+            # A second frame or animation: the only one cannot be deleted
+            running_editor.click_tab(
+                animation=editor.canvas.current_animation,
+                tab_class_name='FilmTabWidget' if deleting == 'frame' else 'FilmStripTab',
+            )
+            animation = editor.canvas.current_animation
+            if deleting == 'frame':
+                editor.film_strip_coordinator.show_delete_frame_confirmation(animation, 0)
+            else:
+                editor.film_strip_coordinator._show_delete_animation_confirmation(animation)
+            running_editor.settle()
+            dialog_scene = running_editor.manager.active_scene
+            assert isinstance(dialog_scene, DeleteFrameDialogScene | DeleteAnimationDialogScene)
+            dialog = dialog_scene.dialog
+            dialog.input_box.text = 'YES' if deleting == 'frame' else animation
+            button = dialog.cancel_button if answer == 'cancel' else dialog.confirm_button
+            x, y = button.rect.center
+
+            pressed = pygame.event.Event(pygame.MOUSEBUTTONDOWN, pos=(x, y), button=1)
+            moved = pygame.event.Event(
+                pygame.MOUSEMOTION, pos=(x + 2, y), rel=(2, 0), buttons=(1, 0, 0)
+            )
+            running_editor.run_frame(pressed, *([moved] if moved_while_pressed else []))
+            running_editor.run_frame(pygame.event.Event(pygame.MOUSEBUTTONUP, pos=(x, y), button=1))
+            running_editor.settle()
+
+            assert running_editor.manager.active_scene is editor
+            assert editor.debug_text.is_active is False
+            undo_steps, state = running_editor.undo_steps(), running_editor.state()
+            running_editor.press_with_control(pygame.K_z)
+            assert running_editor.undo_steps() < undo_steps
+            assert running_editor.state() != state
 
 
 # ---------------------------------------------------------------------------
@@ -2304,6 +2362,15 @@ class TestEnsureDefaultAnimationExists:
         assert default_frame.pixels == [TRANSPARENCY_KEY_COLOR] * (FRAME_WIDTH * FRAME_HEIGHT)
         assert animated_sprite.frame_manager.current_animation == 'default'
 
+    def test_the_default_animation_is_saved_as_a_still_picture(self, bitmap_editor, tmp_path):
+        """Nobody chose the name 'default', so it is not written down."""
+        coordinator = _open(bitmap_editor, tmp_path, {'walk': 1})
+        animated_sprite = AnimatedSprite()
+
+        coordinator._ensure_default_animation_exists(animated_sprite)
+
+        assert '[[animation]]' not in animated_sprite.to_text()
+
     def test_sprite_with_animations_is_kept(self, bitmap_editor, tmp_path):
         """A sprite that has animations keeps them."""
         coordinator = _open(bitmap_editor, tmp_path, {'walk': 2})
@@ -2328,6 +2395,7 @@ class TestSelectInitialFilmStripWithoutStrips:
         assert bitmap_editor.selected_animation is None
 
 
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestCancelWithoutStripSprites:
     """Cancelling the animation dialog with no strip sprites changes nothing."""
 

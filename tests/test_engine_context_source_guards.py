@@ -429,6 +429,11 @@ HARNESS_RESET_EXEMPT_SLOTS: dict[str, str] = {
     'glitchygames.sources.registry': (
         'emptied in place by sources.reset_sources() (reset_engine_sources)'
     ),
+    'glitchygames.ui.input_settings.ledger': (
+        'reset by tests/engine_written_state.reset_input_settings, which the leaked-state guard '
+        'calls after its checks (a reset before them would hide a test that left a widget '
+        'holding the focus, or key repeat or text input changed)'
+    ),
 }
 
 HARNESS_PATH = PROJECT_ROOT / 'tests' / 'harness.py'

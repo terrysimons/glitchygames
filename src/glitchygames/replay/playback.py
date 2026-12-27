@@ -48,8 +48,9 @@ Demos and instant replays run inside a playback scope, not a new engine run
    plays at the game's speed), but for the fast-forwarded frames (rule 6).
 4. Ending: after each frame, the scope ends when its doors found a reason
    (``PlaybackSources.end_reason``): the player's press (``exit_on_input``: any key or button,
-   ``PLAYBACK_EXIT_EVENT_TYPES``), the recording's quit (its window's QUIT or the playback
-   scene's own ``quit_game()``: the scope ends, the game does not quit), the game's request
+   ``PLAYBACK_EXIT_EVENT_TYPES``), the recording's quit (its window's QUIT, or the playback
+   scene's own ``quit_game()`` or ``SceneManager.stop()``: the scope ends, the game does not
+   quit), the game's request
    (``SceneManager.end_playback``, ``'ended_by_game'``: from a supervisor, the scope ends once
    that frame ended; between frames, at once; from the played scene's own code, ignored, as
    its original call did nothing), or the recording's end or divergence (the
@@ -98,7 +99,9 @@ Demos and instant replays run inside a playback scope, not a new engine run
      them with the recorded ones. Internal events posted before the scope began (the live
      game's last FPS event, say: they are the live game's, and would be divergences of the
      recording's first frame) are held, as are the external events the live game must not
-     lose (releases, device and window events, ``PLAYBACK_HELD_EVENT_TYPES``): one list
+     lose (releases, device, window, app, clipboard, locale and keyboard layout events,
+     ``PLAYBACK_HELD_EVENT_TYPES``, and the latest value of each stick axis and hat,
+     ``PLAYBACK_LATEST_HELD_EVENT_TYPES``): one list
      (``held_live_events``), in the order they were pumped, each with its origin, delivered in
      that order before the first pump after the scope (``sources.redeliver_events``; a
      recording writes them into that frame's ``redelivered_events``). Events still waiting to
@@ -125,27 +128,26 @@ Demos and instant replays run inside a playback scope, not a new engine run
      (``post_input_event``); input of an SDL type during a scope counts as the player's;
      everything else reaches the game (after the scope if one is playing), live and replayed
      alike.
-     The scope's code's own input posts (a supervisor the played scene added again) are
-     dropped: the recording holds them as external and the replay serves them, so each
-     arrives once. External events reach only the exit check, never the
-     scene; presses and motion are dropped. Live MIDI input is in the installed doors' batch (its
-     ports are read in every pump, the scope's included, so none waits for the scope's end) and is
-     the player's as a joystick's is, told by its message. A note played is a press: it ends a
-     scope that exits on input (a pedal's press never does). A note-off (a note-on at velocity 0
-     too) and a
-     channel's letting go (all sound off, reset all controllers, all notes off) are releases:
-     held. A control moved (pitch bend, channel or polyphonic pressure, a controller below 120,
-     pedals included) is held too, as MIDI has no polled state to read again: only the latest
-     message of each port, channel and control, at its own place among the held events, so they
-     all arrive in the order they were pumped, external. Pedals differ in two ways: a press keeps
-     the release held before it, which lets go the notes it sustained, and a pedal pressed further
-     keeps its press's place, so the notes let go since stay sustained. The rest is motion and is
-     dropped: program changes, local control, the parameter numbers and their data (controllers
-     6, 38 and 96-101: they mean something only in sequence, and a lone data entry can change
-     the wrong parameter, so a parameter set during a scope is lost), and the system and
-     real-time messages (the clock, system-exclusive, a reset). The batch is the
-     replay's (recorded external events, matched internal ones) without any QUIT (a QUIT in
-     it ends the scope: ``recording_quit``), then the kept QUIT.
+     The scope's code's own input posts (a supervisor the played scene added again) are dropped: the
+     recording holds them as external and the replay serves them, so each arrives once. External
+     events reach only the exit check, never the scene; presses and motion are dropped, except a
+     stick axis's and a hat's latest value, which is held as a MIDI control's is (below). Live MIDI
+     input is in the installed doors' batch (its ports are read in every pump, the scope's included,
+     so none waits for the scope's end) and is the player's as a joystick's is, told by its message.
+     A note played is a press: it ends a scope that exits on input (a pedal's press never does). A
+     note-off (a note-on at velocity 0 too) and a channel's letting go (all sound off, reset all
+     controllers, all notes off) are releases: held. A control moved (pitch bend, channel or
+     polyphonic pressure, a controller below 120, pedals included) is held too, as MIDI has no
+     polled state to read again: only the latest message of each port, channel and control, at its
+     own place among the held events, so they all arrive in the order they were pumped, external.
+     Pedals differ in two ways: a press keeps the release held before it, which lets go the notes it
+     sustained, and a pedal pressed further keeps its press's place, so the notes let go since stay
+     sustained. The rest is motion and is dropped: program changes, local control, the parameter
+     numbers and their data (controllers 6, 38 and 96-101: they mean something only in sequence, and
+     a lone data entry can change the wrong parameter, so a parameter set during a scope is lost),
+     and the system and real-time messages (the clock, system-exclusive, a reset). The batch is the
+     replay's (recorded external events, matched internal ones) without any QUIT (a QUIT in it ends
+     the scope: ``recording_quit``), then the kept QUIT.
    - ``input_snapshot``: the installed doors' snapshot is read (a recording of the session
      records the player's polled input; it is kept as ``last_base_snapshot``), the replay's is
      returned.
@@ -213,6 +215,17 @@ Demos and instant replays run inside a playback scope, not a new engine run
    the game behind a pause screen an instant replay began from) pause behind the scope and
    play on after it (``LiveAudio.update``'s ``paused_owners``), even when the playback's own
    scene switches change ``previous_scene``; the playback scene's own voices end with it.
+9. Gameplay feature flags (rule 4 of glitchygames/feature_flags.py; the owner's decision,
+   2026-12-19): a scope playing a recording (a demo) serves the recording's gameplay flag values
+   for its length, as a replay does: each answers the value the recording holds (reason
+   ``RECORDED``), or its ``value_when_unrecorded`` when it holds none. They are served as the
+   scope is entered, before its scene is rebuilt, and the context's answers as the scope began
+   are put back as it ends, however it ends (an error included: ``_exit_playback``). What the
+   run's command line asked stays the run's, and the run's other flags answer as before. A
+   recording holding a gameplay flag's value that is not a bool, or a removed gameplay flag's
+   other value than the one kept, starts nothing (logged at WARNING, False), as any recording
+   that cannot be replayed: a title screen's demo never ends the game. An instant replay keeps
+   the run's own values: its journal is the same run.
 
 Limits: a live supervisor that posts with ``post_event`` (the game's own posts, which a
 replay expects the replayed code to make again) during a scope makes a session that a
@@ -223,7 +236,9 @@ rebuild's silence: the end of its fast-forward may resume music during the rebui
 pauses it again after the next frame). A scene must be rebuildable from its start
 (``Scene.replay_arguments``). Of a scene
 that arrived by a transition, the arrival step is repeated, but the events the ride delivered
-to it (releases, window and device events) are not: a scene they change diverges. The
+to it (releases, window and device events, and the latest value of each stick axis, trigger and
+hat moved during the ride) are not: a scene they change diverges. So an instant replay of a
+scene entered with a stick still pushed diverges and ends early; the live game is untouched. The
 first logic frame's earlier posts are counted from the internal-post tracker, so they are
 exact while posts are tracked (while recording or replaying, and from the first setup of a
 scene that keeps an instant-replay journal: glitchygames/instant_replay.py, whose
@@ -243,16 +258,28 @@ from __future__ import annotations
 
 import collections
 import logging
+from collections.abc import Mapping
 from fractions import Fraction
-from typing import TYPE_CHECKING, Any, Final, Literal, Self
+from typing import TYPE_CHECKING, Any, Final, Literal, Protocol, Self
 
 import pygame
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from glitchygames.events import AUDIO_EVENTS, SDL_ONLY_EVENT_TYPE_NAMES, WINDOW_EVENTS
+from glitchygames.events import APP_EVENTS, AUDIO_EVENTS, SDL_ONLY_EVENT_TYPE_NAMES, WINDOW_EVENTS
+from glitchygames.feature_flags import (
+    FEATURE_FLAG_CATALOG,
+    FlagAnswers,
+    FlagCatalog,
+    RecordedFlagValue,
+    current_flag_answers,
+    malformed_gameplay_value,
+    recorded_gameplay_values,
+    replace_flag_answers,
+    retired_gameplay_flag_refusal,
+)
 from glitchygames.input.state import current_input
 from glitchygames.logical_names import logical_module_name, logical_name
-from glitchygames.randomness import capture_stream_states
+from glitchygames.randomness import capture_stream_states, restore_stream_states
 from glitchygames.recording import (
     DT_FIELD,
     EXTERNAL_ORIGIN,
@@ -267,6 +294,7 @@ from glitchygames.recording import (
     take_matching_post,
 )
 from glitchygames.replay.driver import (
+    OPTIONS_HEADER_FIELD,
     SOURCE_TRUNCATED_HEADER_FIELD,
     is_cut_off,
     modules_not_compared,
@@ -281,7 +309,7 @@ from glitchygames.supervision import PLAYBACK_KIND
 from glitchygames.tracing import FRAMES_FIELD, TraceFormatError, read_trace_result
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Callable, Sequence
     from datetime import datetime
     from pathlib import Path
 
@@ -321,8 +349,12 @@ PLAYBACK_EXIT_EVENT_TYPES: Final = frozenset({
     pygame.CONTROLLERBUTTONDOWN,
 })
 # The player's events the live game must not lose while a scope plays: releases (a key or
-# button let go during a demo would otherwise stay held), device arrivals and removals, and
-# window and app events. Held, then delivered after the scope (rule 5)
+# button let go during a demo would otherwise stay held), device arrivals and removals, and the
+# notifications of a change the live game would otherwise never learn of: window, app, clipboard,
+# locale and keyboard layout events. Held, then delivered after the scope (rule 5). Every type the
+# engine routes has one rule during a scope (held, an exit press, the kept QUIT, or dropped:
+# tests/replay/test_playback_scope.py, TestEveryLiveEventHasARuleDuringAScope). Stick and hat
+# motion is held as its latest value instead (PLAYBACK_LATEST_HELD_EVENT_TYPES)
 PLAYBACK_HELD_EVENT_TYPES: Final = frozenset({
     pygame.KEYUP,
     pygame.MOUSEBUTTONUP,
@@ -339,8 +371,25 @@ PLAYBACK_HELD_EVENT_TYPES: Final = frozenset({
     pygame.ACTIVEEVENT,
     pygame.VIDEORESIZE,
     pygame.VIDEOEXPOSE,
+    pygame.CLIPBOARDUPDATE,
+    pygame.LOCALECHANGED,
+    pygame.KEYMAPCHANGED,
+    *APP_EVENTS,
     *AUDIO_EVENTS,
     *WINDOW_EVENTS,
+})
+# The player's stick and hat motion while a scope plays: only the latest value of each axis of
+# each joystick or controller, and of each hat, is held (``hold_latest_control``, the way a MIDI
+# control is), at rest or not, so the live game ends in the device's real state after the scope.
+# The owner, 2026-12-13: the latest value per axis and hat replaces holding only motion back to
+# rest; the bug record is bugs/2026-12-13-a-stick-let-go-during-a-playback-scope-stays-held.md.
+# The same rule keeps a scene's input while another scene takes over (``Scene.next_scene``,
+# bugs/2026-12-13-input-changed-during-the-pause-screen-is-lost.md), and what moves while a
+# transition plays (bugs/2026-12-15-a-trigger-let-go-during-a-transition-stays-held.md)
+PLAYBACK_LATEST_HELD_EVENT_TYPES: Final = frozenset({
+    pygame.JOYAXISMOTION,
+    pygame.CONTROLLERAXISMOTION,
+    pygame.JOYHATMOTION,
 })
 
 
@@ -375,6 +424,8 @@ class PlaybackOptions(BaseModel):
         fast_forward_frames: How many frames, from ``start_frame``, run unpresented, unpaced
             and silent before the rest play as usual (rule 6; an instant replay's
             ``fast_forward_frame_count``).
+        flag_catalog: The declared and retired feature flags, whose gameplay ones the scope
+            serves (rule 9); a test's own declarations, never production code's.
 
     """
 
@@ -384,10 +435,32 @@ class PlaybackOptions(BaseModel):
     kind: PlaybackKind = DEMO_PLAYBACK
     start_frame: int = Field(default=0, ge=0)
     fast_forward_frames: int = Field(default=0, ge=0)
+    # A factory: pydantic would deep-copy the catalog as a default, and its read-only mappings
+    # cannot be copied
+    flag_catalog: FlagCatalog = Field(default_factory=lambda: FEATURE_FLAG_CATALOG)
 
 
 # A playback with no options: no exit on input, a demo, from the recording's first frame
 DEFAULT_PLAYBACK_OPTIONS = PlaybackOptions()
+
+
+class EventWithFields(Protocol):
+    """An event as the latest-control rule reads it: a pygame event or a ``HashableEvent``.
+
+    A playback scope holds pygame events (``held_live_events``); a scene that waits while another
+    takes over keeps the ``HashableEvent``s that scene was handed (``Scene.next_scene``). Both
+    have a type and their fields.
+    """
+
+    @property
+    def type(self) -> int:
+        """The event's type."""
+        ...
+
+    @property
+    def dict(self) -> Mapping[str, Any]:
+        """The event's fields."""
+        ...
 
 
 def _is_one_of(
@@ -446,7 +519,7 @@ def _is_midi_release(*, event: pygame.event.Event) -> bool:
     return kind == MIDI_NOTE_OFF
 
 
-def _midi_control(*, event: pygame.event.Event) -> tuple[int, int, int | None] | None:
+def _midi_control(*, event: EventWithFields) -> tuple[int, int, int | None] | None:
     """Return which continuous control a MIDI message moves: its port, channel and control.
 
     Pitch bend, channel pressure, polyphonic pressure (per note) and the controllers (pedals
@@ -475,7 +548,7 @@ def _midi_control(*, event: pygame.event.Event) -> tuple[int, int, int | None] |
     return None
 
 
-def _is_midi_pedal_press(*, event: pygame.event.Event) -> bool:
+def _is_midi_pedal_press(*, event: EventWithFields) -> bool:
     """Report whether a control's message (``_midi_control``) presses a switch pedal.
 
     Returns:
@@ -489,33 +562,82 @@ def _is_midi_pedal_press(*, event: pygame.event.Event) -> bool:
     )
 
 
-def _hold_latest_midi_control(
-    *, event: pygame.event.Event, held_events: list[RedeliveredEvent]
-) -> bool:
-    """Hold a continuous control's message for the live game, if ``event`` is one (rule 5).
+def _device_control(*, event: EventWithFields) -> tuple[int, int | None, int] | None:
+    """Return which stick axis or hat a motion moves: its type, its device and its axis or hat.
 
-    It replaces the control's earlier held message and goes last, so each control is held once, in
-    the order of its latest message among the held events. A pedal press keeps the release held
-    before it (which lets go the notes it sustained); a release replaces both. A pedal pressed
-    further takes its press's place instead, so a note let go since stays sustained.
+    Each part keeps two controls apart: the type (a pad's raw axis 1, its controller-layer axis
+    1 and its hat 1), the device (two players' joysticks moving the same axis) and the number.
+
+    Returns:
+        The event type, the device's instance id (None when the event names none) and the axis
+        or hat number, or None for any event outside ``PLAYBACK_LATEST_HELD_EVENT_TYPES``.
+
+    """
+    if event.type not in PLAYBACK_LATEST_HELD_EVENT_TYPES:
+        return None
+    # Joystick events name the device as instance_id (pygame-ce) or joy (pygame's older name).
+    # SDL's always name one; an event that names none (a game's or supervisor's own post) is
+    # kept as a device of its own (None), never taken for instance id 0, a real device whose held
+    # value it would otherwise replace (ActionMap, too, lets it match any binding)
+    instance_id = event.dict.get('instance_id', event.dict.get('joy'))
+    number = event.dict.get('hat' if event.type == pygame.JOYHATMOTION else 'axis', 0)
+    return event.type, instance_id, number
+
+
+def _continuous_control(*, event: EventWithFields) -> tuple[int | None, ...] | None:
+    """Return the continuous control an event moves, whose latest value a scope holds (rule 5).
+
+    A MIDI control (``_midi_control``) or a stick axis or hat (``_device_control``), each told
+    apart by its event type.
+
+    Returns:
+        The control, or None for any other event.
+
+    """
+    midi_control = _midi_control(event=event)
+    if midi_control is not None:
+        return pygame.MIDIIN, *midi_control
+    return _device_control(event=event)
+
+
+def hold_latest_control[HeldEventT: EventWithFields](
+    *, event: HeldEventT, held_events: list[tuple[HeldEventT, str]]
+) -> bool:
+    """Hold a continuous control's latest value for the live game, if ``event`` moves one (rule 5).
+
+    A MIDI control, a stick axis or a hat (``_continuous_control``). It replaces the control's
+    earlier held event and goes last, so each control is held once, in the order of its latest
+    event among the held events, and the live game ends where the player left it. Going last can
+    move a motion past a later release of the same device (stick, button up, stick: the button up
+    is delivered first); harmless for held state, which ends the same, though a game that reads
+    the stick at the moment a button is let go reads the value from before the scope. A pedal press
+    keeps the release held before it (which lets go the notes it sustained); a release replaces
+    both. A pedal pressed further takes its press's place instead, so a note let go since stays
+    sustained.
+
+    One rule for every scene that gets the player's input back after another had it: a playback
+    scope's held events (``held_live_events``, each with its origin) and the input a scene keeps
+    while another scene takes over (``Scene.keep_input_for_scene_behind``) or a transition plays
+    (``SceneManager._takes_event_during_transition``), where every entry is the player's
+    (``EXTERNAL_ORIGIN``).
 
     Args:
         event: The player's event.
-        held_events: The scope's held events (changed in place).
+        held_events: The held events, each with its origin (changed in place).
 
     Returns:
         True when it was one (held).
 
     """
-    control = _midi_control(event=event)
+    control = _continuous_control(event=event)
     if control is None:
         return False
-    is_pedal_press = _is_midi_pedal_press(event=event)
+    is_pedal_press = event.type == pygame.MIDIIN and _is_midi_pedal_press(event=event)
     if is_pedal_press:
         for index, (held_event, origin) in enumerate(held_events):
             if (
                 origin == EXTERNAL_ORIGIN
-                and _midi_control(event=held_event) == control
+                and _continuous_control(event=held_event) == control
                 and _is_midi_pedal_press(event=held_event)
             ):
                 held_events[index] = (event, EXTERNAL_ORIGIN)
@@ -525,12 +647,39 @@ def _hold_latest_midi_control(
         for held_event, origin in held_events
         # The live game's own posts (internal) are not the player's
         if origin != EXTERNAL_ORIGIN
-        or _midi_control(event=held_event) != control
+        or _continuous_control(event=held_event) != control
         # No press of it is held here: what is held is its release
         or is_pedal_press
     ]
     held_events.append((event, EXTERNAL_ORIGIN))
     return True
+
+
+def take_held_controls_of_device[HeldEventT: EventWithFields](
+    *, instance_id: int | None, held_events: list[tuple[HeldEventT, str]]
+) -> list[HeldEventT]:
+    """Take one device's held stick axes and hats out of ``held_events`` (``hold_latest_control``).
+
+    For a device about to go, whose motion must arrive before its removal does.
+
+    Args:
+        instance_id: The device's instance id.
+        held_events: The held events, each with its origin (changed in place).
+
+    Returns:
+        The device's held motions, in the order they were held.
+
+    """
+    taken: list[HeldEventT] = []
+    left: list[tuple[HeldEventT, str]] = []
+    for held_event, origin in held_events:
+        control = _device_control(event=held_event)
+        if control is not None and control[1] == instance_id:
+            taken.append(held_event)
+        else:
+            left.append((held_event, origin))
+    held_events[:] = left
+    return taken
 
 
 def _is_served_live_input_post(*, event: pygame.event.Event, origin: str) -> bool:
@@ -583,13 +732,15 @@ class PlaybackSources:
             fewer frames compared than ``fast_forward_frames``.
         exit_requested: True once such a press arrived.
         recording_quit: True once the recording asked to quit (its window's QUIT, or the
-            playback scene's own ``quit_game()``): the scope ends, the game does not quit.
+            playback scene's own ``quit_game()``): the scope ends, the game does not quit. That
+            scene's ``SceneManager.stop()`` sets only ``end_reason``.
         captures_scene_starts: True: scenes built inside the scope capture their starts.
         random_seed: The recording's master seed.
         frames_played: How many frames the replay compared so far.
         end_reason: Why the scope should end now, or None while it plays on: the first found
             of the player's exit press (``'exit_input'``) and the recording's quit
-            (``'recording_quit'``), found by the frame's pumps, the game's request
+            (``'recording_quit'``), found by the frame's pumps or set by its scene's
+            ``SceneManager.stop()``, the game's request
             (``'ended_by_game'``, set by ``SceneManager.end_playback``), then the replay's end
             (``'end_of_recording'``, ``'truncated'`` or ``'diverged'``), found by
             ``compare_frame``.
@@ -835,17 +986,19 @@ class PlaybackSources:
         """Sort the player's input (``_sort_base_events``): held, an exit press, or dropped.
 
         Releases, device and window events are held for the live game
-        (``PLAYBACK_HELD_EVENT_TYPES``); a press ends a scope that exits on input
-        (``PLAYBACK_EXIT_EVENT_TYPES``); anything else (a press without exit on input, motion)
-        reaches nothing. MIDI input is sorted by its message: a note played is a press, a note or
-        channel let go a release, where a control was left is held (its latest message), the rest
-        is motion. A live input post of an SDL type is sorted here too (rule 5).
+        (``PLAYBACK_HELD_EVENT_TYPES``), and so is the latest value of each stick axis and hat
+        (``PLAYBACK_LATEST_HELD_EVENT_TYPES``, ``hold_latest_control``); a press ends a scope that
+        exits on input (``PLAYBACK_EXIT_EVENT_TYPES``); anything else (a press without exit on
+        input, other motion) reaches nothing. MIDI input is sorted by its message: a note played is
+        a press, a note or channel let go a release, where a control was left is held (its latest
+        message, as a stick's), the rest is motion. A live input post of an SDL type is sorted here
+        too (rule 5).
 
         Args:
             event: The external event.
 
         """
-        if _hold_latest_midi_control(event=event, held_events=self.held_live_events):
+        if hold_latest_control(event=event, held_events=self.held_live_events):
             return
         if event.type in PLAYBACK_HELD_EVENT_TYPES or _is_midi_release(event=event):
             self.held_live_events.append((event, EXTERNAL_ORIGIN))
@@ -1097,6 +1250,8 @@ class PlaybackRequest(BaseModel):
             frame to the recording's end); the ``playback`` control event's ``frames``.
         first_logic_frame: ``start.first_logic_frame``: the state the first played frame
             began in (glitchygames/scene_start.py, rule 7).
+        gameplay_flag_values: The gameplay flags' values the scope serves (rule 9), by option
+            name; None for an instant replay, which keeps the run's own.
 
     """
 
@@ -1110,6 +1265,7 @@ class PlaybackRequest(BaseModel):
     kind: PlaybackKind
     frame_count: int
     first_logic_frame: FirstLogicFrame
+    gameplay_flag_values: Mapping[str, RecordedFlagValue] | None
 
     def begin_session(
         self: Self, *, live_scene: Scene, previous_scene: Scene | None, fps_event_seconds: float
@@ -1135,6 +1291,8 @@ class PlaybackRequest(BaseModel):
             saved_random_states=capture_stream_states(),
             saved_frame_clock_seconds=frame_clock_seconds(),
             saved_fps_event_seconds=fps_event_seconds,
+            saved_flag_answers=current_flag_answers(),
+            gameplay_flag_values=self.gameplay_flag_values,
         )
 
 
@@ -1153,6 +1311,9 @@ class PlaybackSession(BaseModel):
         saved_frame_clock_seconds: The frame clock as the scope began.
         saved_fps_event_seconds: When the live game last posted an FPS event
             (``SceneManager._previous_fps_event_seconds``), on the live frame clock.
+        saved_flag_answers: The context's feature flag answers as the scope began (rule 9).
+        gameplay_flag_values: The gameplay flags' values the scope serves, or None to keep the
+            run's (an instant replay).
 
     """
 
@@ -1166,6 +1327,27 @@ class PlaybackSession(BaseModel):
     saved_random_states: dict[str, Any]
     saved_frame_clock_seconds: float
     saved_fps_event_seconds: float
+    saved_flag_answers: FlagAnswers
+    gameplay_flag_values: Mapping[str, RecordedFlagValue] | None
+
+    def serve_gameplay_flags(self: Self) -> None:
+        """Serve the recording's gameplay flag values for the scope, before its scene is rebuilt.
+
+        What was asked stays the run's; only the gameplay flags answer as recorded (rule 9).
+        Nothing changes for an instant replay.
+        """
+        if self.gameplay_flag_values is None:
+            return
+        replace_flag_answers(
+            answers=FlagAnswers(
+                asked=self.saved_flag_answers.asked, recorded=self.gameplay_flag_values
+            )
+        )
+
+    def restore_streams_and_flags(self: Self) -> None:
+        """Put back the random streams and the context's flag answers as the scope began."""
+        restore_stream_states(states=self.saved_random_states)
+        replace_flag_answers(answers=self.saved_flag_answers)
 
     def outcome(self: Self, *, reason: PlaybackEndReason) -> PlaybackOutcome:
         """Return how the scope ended (rule 4).
@@ -1430,6 +1612,19 @@ def _start_playback(
     except TraceFormatError as error:
         LOG.warning('No %s: the recording cannot be replayed: %s', kind, error)
         return False
+    gameplay_flag_values = None
+    if kind != INSTANT_PLAYBACK:
+        recorded_options = replay.header.get(OPTIONS_HEADER_FIELD, {})
+        flag_catalog = options.flag_catalog
+        flag_refusal = malformed_gameplay_value(
+            recorded=recorded_options, flags=flag_catalog.declared
+        ) or retired_gameplay_flag_refusal(recorded=recorded_options, retired=flag_catalog.retired)
+        if flag_refusal is not None:
+            LOG.warning('No %s: the recording cannot be replayed: %s', kind, flag_refusal)
+            return False
+        gameplay_flag_values = recorded_gameplay_values(
+            recorded=recorded_options, flags=flag_catalog.declared
+        )
     return manager.request_playback(
         request=PlaybackRequest(
             sources=PlaybackSources(
@@ -1444,6 +1639,7 @@ def _start_playback(
             kind=kind,
             frame_count=len(frames) - start_frame,
             first_logic_frame=start.first_logic_frame,
+            gameplay_flag_values=gameplay_flag_values,
         )
     )
 
@@ -1524,8 +1720,8 @@ def _start_instant_replay(*, manager: SceneManager) -> bool:
     # The scene itself, or the pause screen presenting it: the scope returns to what is shown
     then = manager.active_scene
     # A kept journal's scene was presented at the end of the last frame, so a scene is active
-    # unless this frame switched to None (terminate() ends the journal first)
-    if then is None:  # pragma: no cover - only after a switch_to_scene(None) this frame
+    # unless the run was ended between frames (during one, a scene stays active to its end)
+    if then is None:  # pragma: no cover - only after a switch_to_scene(None) between frames
         LOG.info('No instant replay: no scene is active')
         return False
     recording = journal.as_recording()

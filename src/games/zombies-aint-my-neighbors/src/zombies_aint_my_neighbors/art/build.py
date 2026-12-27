@@ -114,8 +114,9 @@ def character_sprite_text(  # ruff: ignore[too-many-arguments] - a sprite file h
     written in the engine's canonical form.
 
     A sprite of one animation with one frame is a still, written in the static layout (its
-    pixels in ``[sprite]``, no ``[[animation]]``), as the engine saves it (sprites as text, #220),
-    so a load and a save keep its document.
+    pixels in ``[sprite]``, no ``[[animation]]``): the engine saves a still it loaded that way
+    until something changes that the layout can't hold (a renamed animation, its timing), so a
+    load and a save keep its document.
 
     Args:
         header: Comment lines at the top (without their ``# ``).
@@ -158,7 +159,7 @@ def character_sprite_text(  # ruff: ignore[too-many-arguments] - a sprite file h
     ]
     if len(frames) == 1 and len(next(iter(frames.values()))) == 1:
         # One animation of one frame is a still: written in the static layout, its pixels in
-        # [sprite], as the engine saves it (sprites as text, #220); a save keeps the document
+        # [sprite], as the engine saves a still it loaded; a save keeps the document
         ((namespace, (grid,)),) = frames.items()
         if namespace != name:
             # The engine names a still's one animation after its sprite: any other name would be

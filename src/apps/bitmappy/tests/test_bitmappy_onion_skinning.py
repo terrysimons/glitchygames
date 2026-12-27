@@ -9,7 +9,7 @@ import pygame
 import pytest
 from src.apps.bitmappy.tests.running_editor_support import (
     RunningEditor,
-    running_editor_manager,
+    running_editor_with_posted_input,
 )
 
 from bitmappy.onion_skinning import (
@@ -18,10 +18,8 @@ from bitmappy.onion_skinning import (
     default_onion_window,
     get_onion_skinning_manager,
 )
-from glitchygames import events
 from glitchygames.checks import required
 from glitchygames.engine_context import EngineContext
-from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.sprites.sprite_text import sprite_text_from_frames
 
 
@@ -618,25 +616,12 @@ class _RunningEditor(RunningEditor):
         self.settle()
 
     def drop_file(self, path: Path) -> None:
-        """Drop a file on the canvas, as from the desktop, then run a frame.
+        """Drop a file on the canvas, as from the desktop, then settle.
 
-        A drop carries no position: the handler reads the frame's polled mouse position, which
-        a running frame takes from the real pointer (on a real driver a posted motion does not
-        move it), so the position is installed and the scene's drop handler called directly.
+        The hand moves over the canvas and the drop comes, posted as the player's input and
+        delivered by the engine's frame (``drop_file_at``).
         """
-        set_current_input(
-            snapshot=InputSnapshot(
-                pressed_scancodes=frozenset(),
-                modifiers=0,
-                mouse_position=self.scene.canvas.rect.center,
-                mouse_buttons=(False, False, False),
-                mouse_focused=True,
-            )
-        )
-        self.scene.on_drop_file_event(
-            events.DropFileEvent(pygame.DROPFILE, file=str(path.resolve()))
-        )
-        self.run_frame()
+        self.drop_file_at(path.resolve(), position=self.scene.canvas.rect.center)
 
     def press_o(self) -> None:
         """Press O, then let the editor go idle (what O changed is on the screen by then)."""
@@ -796,8 +781,8 @@ def running_editor():
         The running editor.
 
     """
-    with running_editor_manager() as manager:
-        yield _RunningEditor(manager)
+    with running_editor_with_posted_input(_RunningEditor) as editor:
+        yield editor
 
 
 @pytest.mark.draws_frames
@@ -1125,6 +1110,31 @@ class TestOnionMarksFollowTheirFrames:
         assert editor.marked_frames() == {7}
 
 
+def test_the_managers_capture_puts_its_marks_and_settings_back():
+    """Rule 7 of glitchygames/engine_context.py: a failed engine build puts the slot back.
+
+    The engine's own invariant (tests/engine/test_failed_engine_build.py) never imports a member,
+    so the member's slot proves its capture here: every mark, hand mark and setting changed after
+    the capture is as it was after the restore, in the same dicts and sets.
+    """
+    manager = OnionSkinningManager()
+    manager.toggle_frame_onion_skinning('walk', 2)
+    walk_marks = manager.onion_skinning_enabled['walk']
+    restore = manager.capture_state()
+
+    manager.toggle_frame_onion_skinning('walk', 2)
+    manager.toggle_frame_onion_skinning('walk', 5)
+    manager.toggle_frame_onion_skinning('run', 1)
+    manager.toggle_global_onion_skinning()
+    manager.set_transparency(0.25)
+    restore()
+
+    assert manager.onion_skinning_enabled == {'walk': {2: True}}
+    assert manager.onion_skinning_enabled['walk'] is walk_marks
+    assert manager.global_onion_skinning_enabled is False
+    assert manager.onion_transparency == 0.5
+
+
 # Every Bitmappy slot, with the check that proves its values never leak between contexts: the
 # member's own isolation checks, which tests/test_engine_context_source_guards.py finds in this
 # file by name (the engine's tests never import a member)
@@ -1143,3 +1153,33 @@ def test_no_bitmappy_slot_value_leaks_between_two_contexts(slot_name):
 
 if __name__ == '__main__':
     pytest.main([__file__])
+
+
+class TestOnionSkinningRename:
+    """A renamed animation keeps its marks (by hand or default) and the frames they are on."""
+
+    def test_the_marks_move_to_the_new_name(self):
+        manager = switched_on_manager()
+        manager.toggle_frame_onion_skinning('walk', 1)
+        manager.set_animation_onion_state('run', {0: True})
+        manager._frames_seen['walk'] = [object()]
+
+        manager.rename_animation(old_name='walk', new_name='stroll')
+
+        assert manager.is_frame_onion_skinned('stroll', 1)
+        assert not manager.is_frame_onion_skinned('walk', 1)
+        assert 'walk' not in manager.onion_skinning_enabled
+        assert 'walk' not in manager._hand_marked
+        assert 'walk' not in manager._frames_seen
+        assert manager._hand_marked['stroll'] == {1}
+        assert len(manager._frames_seen['stroll']) == 1
+        assert manager.is_frame_onion_skinned('run', 0)
+
+    def test_an_animation_without_marks_is_left_alone(self):
+        manager = switched_on_manager()
+
+        manager.rename_animation(old_name='walk', new_name='stroll')
+
+        assert manager.onion_skinning_enabled == {}
+        assert manager._hand_marked == {}
+        assert manager._frames_seen == {}

@@ -112,7 +112,7 @@ def reason_font_downloads_are_off() -> str | None:
     return (
         reason_a_replay_forbids(in_replay=in_replay)
         or reason_headless_forbids(options=engine.options)
-        or flag_state(name=FONT_DOWNLOADS).reason
+        or flag_state(name=FONT_DOWNLOADS).off_reason
     )
 
 

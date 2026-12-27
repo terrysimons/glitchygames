@@ -9,23 +9,33 @@ import pygame
 
 from glitchygames.color import BLACK
 from glitchygames.fonts.font_manager import render_line, screen_font
-from glitchygames.scenes import Scene
+from glitchygames.scenes.builtin_scene import BuiltInScene
 
 if TYPE_CHECKING:
     from glitchygames.events.base import ControllerButtonEvent, JoyButtonEvent, KeyEvent
     from glitchygames.fonts.font_manager import TextFont
+    from glitchygames.scenes import Scene
 from glitchygames.scenes.builtin_scenes.gamepad_choice import GamepadChoice, GamepadChoiceButtons
 from glitchygames.sprites import Sprite
 
 log = logging.getLogger('game')
 
 
-class GameOverScene(Scene):
+class GameOverScene(BuiltInScene):
     """Game Over scene with final score and high score display.
 
     Accepts an optional final_score to show the player's result and
     an optional high_scores list to display the leaderboard.
+
+    Attributes:
+        ended_game_class: The game a restart opens. ``Scene.game_over`` sets it; None takes the
+            game shown before this screen, looking behind pause screens, dialogs and other
+            game-over screens. A game whose restart is another class sets it, on the screen or
+            in a subclass's body.
+
     """
+
+    ended_game_class: type[Scene] | None = None
 
     def __init__(
         self: Self,
@@ -155,6 +165,9 @@ class GameOverScene(Scene):
             # Spacebar was pressed and now released - restart the game
             self._space_pressed = False
             self.play_again()
+        elif event.key == pygame.K_ESCAPE:
+            # ESC quit on its press: its release is this screen's, never a second quit
+            self.consume_key_release(key=event.key)
         else:
             # Let the base Scene class handle other keys
             super().on_key_up_event(event)
@@ -223,11 +236,22 @@ class GameOverScene(Scene):
         if self._gamepad_buttons.button_released(event) is GamepadChoice.CONTINUE:
             self.play_again()
 
+    @override
+    def _game_class_to_restart(self: Self) -> type[Scene] | None:
+        """Return the game this screen restarts, also for another game-over screen after it.
+
+        Returns:
+            The class it was told, else that of the game shown before it (None: there was none).
+
+        """
+        if self.ended_game_class is not None:
+            return self.ended_game_class
+        return self._game_class_shown_before
+
     def play_again(self: Self) -> None:
-        """Start a new game: a new instance of the previous scene's class, same options."""
-        # Get the game class from the previous scene
-        if self.scene_manager.previous_scene:
-            game_class = type(self.scene_manager.previous_scene)
+        """Start a new game: a new instance of the ended game's class, same options."""
+        game_class = self._game_class_to_restart()
+        if game_class is not None:
             self.log.info('Restarting game with class: %s', game_class)
 
             # Create a new instance of the game with the same options

@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Self
 
 import pygame
 
-from glitchygames.engine_context import ContextSlot, current_context
+from glitchygames.engine_context import ContextSlot, SlotRestore, current_context
 
 if TYPE_CHECKING:
     from glitchygames.engine.game_engine import GameEngine
@@ -49,8 +49,34 @@ class RenderTarget:
         self.hosted_start_requested: bool = False
 
 
+def capture_render_target(target: RenderTarget) -> SlotRestore:
+    """Capture the context's render target and its hosted start.
+
+    Rule 7 of glitchygames/engine_context.py.
+
+    Args:
+        target: The context's value.
+
+    Returns:
+        Puts it back in place.
+
+    """
+    surface = target.surface
+    started_engine = target.started_engine
+    hosted_start_requested = target.hosted_start_requested
+
+    def restore() -> None:
+        target.surface = surface
+        target.started_engine = started_engine
+        target.hosted_start_requested = hosted_start_requested
+
+    return restore
+
+
 RENDER_TARGET_SLOT: ContextSlot[RenderTarget] = ContextSlot(
-    name='glitchygames.render_target.target', factory=RenderTarget
+    name='glitchygames.render_target.target',
+    factory=RenderTarget,
+    capture=capture_render_target,
 )
 
 

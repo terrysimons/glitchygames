@@ -63,7 +63,7 @@ from typing import TYPE_CHECKING, Final
 from pydantic import BaseModel, ConfigDict
 
 from glitchygames.checks import required
-from glitchygames.engine_context import ContextSlot, current_context
+from glitchygames.engine_context import ContextSlot, capture_dict_items, current_context
 from glitchygames.fonts.font_cache import CorruptBundledFontError
 from glitchygames.fonts.resolver import (
     PYGAME_DEFAULT_FACE_ID,
@@ -129,7 +129,9 @@ class FallbackAnswer(BaseModel):
 
 # Rule 4: each engine context's answers, (face id, game package) to the answer
 FALLBACK_ANSWERS_SLOT: ContextSlot[dict[tuple[str, str | None], FallbackAnswer]] = ContextSlot(
-    name='glitchygames.fonts.fallback.answers', factory=dict
+    name='glitchygames.fonts.fallback.answers',
+    factory=dict,
+    capture=capture_dict_items,
 )
 
 

@@ -11,6 +11,7 @@ import pygame
 import pytest
 
 from glitchygames.events import (
+    HashableEvent,
     KeyboardEvents,
     KeyboardEventStubs,
     KeyEvent,
@@ -53,6 +54,10 @@ class KeyboardRecordingScene(Scene):
     def on_key_chord_up_event(self, event, keys):
         """Record the chord up event with the keys down."""
         self.keyboard_events_received.append(('chord_up', event, keys))
+
+    def on_keymap_changed_event(self, event):
+        """Record the keymap changed event."""
+        self.keyboard_events_received.append(('keymap_changed', event))
 
     def received_tags(self):
         """The handler tags of the received events, in order.
@@ -106,6 +111,14 @@ class TestKeyboardEventProxy:
         proxy.on_key_up_event(event)
         assert keyboard_scene.received_tags() == ['up', 'chord_up']
         assert keyboard_scene.keyboard_events_received[0] == ('up', event)
+
+    def test_on_keymap_changed_event(self, keyboard_scene):
+        """A keyboard layout change reaches the game, and no key is taken as pressed by it."""
+        proxy = KeyboardEventManager.KeyboardEventProxy(game=keyboard_scene)
+        event = HashableEvent(pygame.KEYMAPCHANGED)
+        proxy.on_keymap_changed_event(event)
+        assert keyboard_scene.keyboard_events_received == [('keymap_changed', event)]
+        assert proxy.keys == {}
 
     def test_on_key_chord_down_event_tracks_keys(self, keyboard_scene):
         proxy = KeyboardEventManager.KeyboardEventProxy(game=keyboard_scene)

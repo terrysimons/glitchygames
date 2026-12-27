@@ -97,7 +97,12 @@ volume = 0.6
 ```
 
 Version 0 recipe files (`[recipes.*]`) still load and sound exactly as before;
-`glitchygames sound-migrate FILE` converts one to version 1.
+`glitchygames sound-migrate FILE` converts one to version 1, writing `<stem>.v1.toml` beside it. It
+never replaces a file: if that file (or the one named with `--migrated-output`) already exists it
+refuses, exits `CANNOT_WRITE_OUTPUT` (73) and writes nothing; move or delete the old one first.
+The write publishes with a hard link, so a folder on a filesystem without hard links (FAT, exFAT,
+some network and cloud-sync mounts) is refused too, with a message naming that cause and exit 73;
+write the output to another disk with `--migrated-output`. It never falls back to replacing.
 
 ## Effects
 
@@ -341,6 +346,14 @@ playing voice of lower or equal priority (releasing voices first, then the lowes
 earliest play): the stolen channel fades with `Channel.fadeout(10)` and the new sound starts on
 another free channel, or on the stolen one a frame later (a *delayed play*). A play with nothing
 to steal is dropped. Steals, delayed plays and drops are counted.
+
+A voice starts at its gains, never louder on the way (`audio.voices.start_at_gains`): its channel
+is stopped, held at volume 0, played, and only then given its left and right gains. A gain pair
+is a pan effect SDL_mixer drops at a play, so a play followed by its gains used to sound every
+chunk the mixer mixed in between at full volume on both sides, 3 dB above a centered voice and far
+more above a quiet one (CircleCI's Windows job 8588,
+`bugs/2026-11-24-channel-fade-step-off-a-chunk-boundary-on-windows.md`). Now a start the mixer
+thread runs into the middle of is late by those chunks and silent in them.
 
 What a game sees never depends on the audio device: `is_playing` and voice endings follow each
 voice's played time, which advances by the frame's served `dt` (the recorded `dt` in a replay),

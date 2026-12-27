@@ -19,6 +19,8 @@ they all interact"; kept in the forest demo for good, the same day):
 from __future__ import annotations
 
 import argparse
+import contextlib
+from typing import TYPE_CHECKING
 
 import numpy as np
 import pygame
@@ -26,7 +28,6 @@ import pytest
 
 import mascot_demo
 from glitchygames.display_mode import set_display_mode
-from glitchygames.events import KeyEvent
 from glitchygames.exit_codes import ExitCode
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.lighting.lights import LightSteps
@@ -47,6 +48,12 @@ from mascot_demo.lamps import (
 )
 from mascot_demo.light_combine import LightCombine
 from mascot_demo.lighting_modes import ForestLighting
+from tests.running_game_support import GameStart, running_game_from
+
+if TYPE_CHECKING:
+    from collections.abc import Generator
+
+    from tests.running_game_support import RunningGame
 
 DEMO_DISPLAY_SIZE = (1728, 972)
 FRAME_SECONDS = 0.1
@@ -74,8 +81,6 @@ FLOOR_LIGHT_RADIUS_NATIVE = 100
 TEST_SEED = 20261125
 # Frames run in the choices' comparison, walking and flying
 COMPARED_FRAMES = 30
-C_EVENT = KeyEvent(pygame.KEYDOWN, key=0, mod=0, unicode='', scancode=pygame.KSCAN_C)
-TAB_EVENT = KeyEvent(pygame.KEYDOWN, key=0, mod=0, unicode='', scancode=pygame.KSCAN_TAB)
 
 
 def hold(*scancodes: int) -> None:
@@ -119,6 +124,34 @@ def scene_on(
     if mode is not None:
         options['forest_lighting'] = mode
     return mascot_demo.Game(options=options)
+
+
+@contextlib.contextmanager
+def running_on(
+    *, combine: str | None = None, mode: str | None = None
+) -> Generator[tuple[RunningGame, mascot_demo.Game]]:
+    """Run the demo on its default window with the options given (None: the default).
+
+    One firefly, flying, its streams seeded, as ``scene_on`` makes the scene; everything asked
+    for as a player asks (``--resolution``, ``--fireflies``, ``--firefly-flight``,
+    ``--light-combine``, ``--forest-lighting``). A frame takes no game time unless the test
+    runs it with ``run_frame_taking``.
+
+    Yields:
+        The running game and the demo's scene.
+
+    """
+    width, height = DEMO_DISPLAY_SIZE
+    arguments = ['--resolution', f'{width}x{height}', '--fireflies', '1', '--firefly-flight']
+    if combine is not None:
+        arguments.extend(['--light-combine', combine])
+    if mode is not None:
+        arguments.extend(['--forest-lighting', mode])
+    start = GameStart(random_seed=TEST_SEED, extra_arguments=tuple(arguments))
+    with running_game_from(scene_class=mascot_demo.Game, start=start) as (game, scene):
+        # The window asked for, checked: a case named for one window must never run on another
+        assert (scene.screen_width, scene.screen_height) == (width, height)
+        yield game, scene
 
 
 def frame(scene: mascot_demo.Game) -> None:
@@ -303,39 +336,52 @@ def test_the_lights_follow_the_firefly_that_moves() -> None:
     assert moved.points[0].world_x == scene.firefly.body.world_x
 
 
+@pytest.mark.draws_frames
 def test_c_cycles_the_choices_and_applies_each_at_once() -> None:
     """From per-pixel, C gives per-patch, patch-average, then per-pixel; the lights follow at once.
 
-    The label names each choice on the press, before any frame.
+    The label names each choice on the press, in the press's own frame, before any later frame's
+    logic. Its release changes nothing.
     """
-    scene = scene_on(combine='per-pixel')
-    seen = []
-    counts = []
-    labels = []
-    for _ in range(4):
-        seen.append(scene.light_combine.value)
-        lights = scene.lighting.lights
-        assert lights is not None
-        counts.append(len(lights.points))
-        labels.append(scene.light_combine_label.text)
-        scene.on_key_down_event(C_EVENT)
+    with running_on(combine='per-pixel') as (game, scene):
 
+        def shown() -> tuple[str, int, str]:
+            lights = scene.lighting.lights
+            assert lights is not None
+            return scene.light_combine.value, len(lights.points), scene.light_combine_label.text
+
+        records = [shown()]
+        for _ in range(4):
+            game.key_down(pygame.K_c)
+            records.append(shown())
+            game.key_up(pygame.K_c)
+            assert shown() == records[-1]
+
+    seen = [choice for choice, _, _ in records[:4]]
     assert seen == [*CHOICES, 'per-pixel']
-    assert counts == [LIGHT_COUNTS[choice] for choice in seen]
-    assert labels == [LABELS[choice] for choice in seen]
+    assert [count for _, count, _ in records[:4]] == [LIGHT_COUNTS[choice] for choice in seen]
+    assert [label for _, _, label in records[:4]] == [LABELS[choice] for choice in seen]
+    assert records[4][0] == 'per-patch'
 
 
+@pytest.mark.draws_frames
 @pytest.mark.parametrize('combine', CHOICES)
 def test_off_has_none_of_the_lamps_lights(combine: str) -> None:
-    """Lighting mode Off has no lights at all, whichever way the lamps' would combine."""
-    scene = scene_on(combine=combine, mode='off')
-    frame(scene)
+    """Lighting mode Off has no lights at all, whichever way the lamps' would combine.
 
-    assert scene.lighting.lights is None
-    scene.on_key_down_event(C_EVENT)
-    frame(scene)
-    assert scene.lighting.lights is None
-    assert all(lamp.lighting is None for lamp in scene.lamps)
+    C reaches the scene and changes the choice, so no lights is what Off does with it.
+    """
+    with running_on(combine=combine, mode='off') as (game, scene):
+        game.run_frame_taking(FRAME_SECONDS)
+
+        assert scene.lighting.lights is None
+        game.key_down(pygame.K_c)
+        assert scene.light_combine is LightCombine(combine).next()
+        game.key_up(pygame.K_c)
+        game.run_frame_taking(FRAME_SECONDS)
+        assert scene.light_combine is LightCombine(combine).next()
+        assert scene.lighting.lights is None
+        assert all(lamp.lighting is None for lamp in scene.lamps)
 
 
 @pytest.mark.parametrize('mode', ['a', 'b'])
@@ -353,14 +399,25 @@ def test_the_lamps_are_lit_and_their_glowing_pixels_show_as_drawn(mode: str) -> 
         assert lamp.image.get_at(at)[:3] == lamp.unlit_frame_surface().get_at(at)[:3]
 
 
+@pytest.mark.draws_frames
 def test_tab_keeps_the_choice() -> None:
-    """The next owl comes in under the same way of combining, its lights unchanged."""
-    scene = scene_on(combine='patch-average')
-    before = scene.lighting.lights
-    scene.on_key_down_event(TAB_EVENT)
+    """The next owl comes in under the same way of combining, its lights unchanged.
 
-    assert scene.light_combine is LightCombine.PATCH_AVERAGE
-    assert scene.lighting.lights is before
+    The press's frame takes no game time, so its logic keeps the scene's light set (one is kept
+    per throb levels and choice) and the set read before the press is the one Tab must leave.
+    Tab's release changes nothing.
+    """
+    with running_on(combine='patch-average') as (game, scene):
+        before = scene.lighting.lights
+        assert before is not None
+        game.key_down(pygame.K_TAB)
+
+        assert scene.active_owl.name == 'Grimwire'
+        assert scene.light_combine is LightCombine.PATCH_AVERAGE
+        assert scene.lighting.lights is before
+        game.key_up(pygame.K_TAB)
+        assert scene.active_owl.name == 'Grimwire'
+        assert scene.light_combine is LightCombine.PATCH_AVERAGE
 
 
 @pytest.mark.parametrize('combine', CHOICES)
@@ -411,29 +468,30 @@ def test_the_option_clashes_with_no_tool_option() -> None:
     assert '--light-combine' in parser.format_help()
 
 
+@pytest.mark.draws_frames
 def test_the_label_names_the_choice_above_the_lighting_label() -> None:
     """One rect for every choice, right-aligned with the lighting label just above it.
 
     Clear of the help lines and of the lighting label, on the text layer.
     """
-    scene = scene_on(combine='per-pixel')
-    label = scene.light_combine_label
-    rects = []
-    for _ in CHOICES:
-        assert scene.font.size(label.text)[0] <= label.rect.width
-        rects.append(label.rect.copy())
-        scene.on_key_down_event(C_EVENT)
+    with running_on(combine='per-pixel') as (game, scene):
+        label = scene.light_combine_label
+        rects = []
+        for _ in CHOICES:
+            assert scene.font.size(label.text)[0] <= label.rect.width
+            rects.append(label.rect.copy())
+            game.press_key(pygame.K_c)
 
-    assert all(rect == rects[0] for rect in rects)
-    lighting_rect = scene.lighting_label.rect
-    assert rects[0].right == lighting_rect.right
-    assert rects[0].bottom <= lighting_rect.top
-    assert lighting_rect.top - rects[0].bottom <= scene.owl_scale
-    assert pygame.Rect((0, 0), DEMO_DISPLAY_SIZE).contains(rects[0])
-    assert all(not rects[0].colliderect(line.rect) for line in scene.legend_lines)
-    assert scene.all_sprites.get_layer_of_sprite(label) == scene.all_sprites.get_layer_of_sprite(
-        scene.lighting_label
-    )
+        assert all(rect == rects[0] for rect in rects)
+        lighting_rect = scene.lighting_label.rect
+        assert rects[0].right == lighting_rect.right
+        assert rects[0].bottom <= lighting_rect.top
+        assert lighting_rect.top - rects[0].bottom <= scene.owl_scale
+        assert pygame.Rect((0, 0), DEMO_DISPLAY_SIZE).contains(rects[0])
+        assert all(not rects[0].colliderect(line.rect) for line in scene.legend_lines)
+        assert scene.all_sprites.get_layer_of_sprite(
+            label
+        ) == scene.all_sprites.get_layer_of_sprite(scene.lighting_label)
 
 
 def test_the_legend_names_the_key() -> None:

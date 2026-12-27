@@ -557,8 +557,14 @@ channel index a play lands on may vary with device timing; that is not visible t
 
 ### 7.2 Volume and pan
 
-`Channel.set_volume(left, right)` is called after `Channel.play`, because pygame resets channel
-volume on play [Fact: noted in `replay/silence.py`]. The gains are:
+`Channel.set_volume(left, right)` is called after `Channel.play`, because a play drops the
+two-argument gains: pygame-ce sets them as a pan effect (`Mix_SetPanning`, the one-argument volume
+at full) and SDL_mixer removes a channel's effects when a play replaces or follows its sound
+**[Measured]** (2026-12-18, pygame-ce 2.5.8, SDL_mixer 2.8.2; the one-argument volume survives a
+`Channel.play`, while `Sound.play` sets it to full). A chunk mixed between the play and the gains
+therefore plays at gain 1.0 on both sides, so the start is `audio.voices.start_at_gains`: stop the
+channel, hold it at one-argument volume 0, play, then set the gains; a late start is silent, never
+loud (`bugs/2026-11-24-channel-fade-step-off-a-chunk-boundary-on-windows.md`). The gains are:
 
 - left = v·g_bus·g_master·cos(θ)
 - right = v·g_bus·g_master·sin(θ)

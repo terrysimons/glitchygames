@@ -132,6 +132,8 @@ def test_the_demo_script_draws_its_two_colour_smiley(mocker):
             rgb = (color[0], color[1], color[2])
             if rgb != magenta:
                 drawn[index % canvas.pixels_across, index // canvas.pixels_across] = rgb
+        # The run ends here, as the editor's cleanup() would end the hover
+        canvas.end_hover()
 
     record_trace(
         scene_class=BitmapEditorScene,

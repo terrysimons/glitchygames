@@ -60,6 +60,7 @@ from glitchygames.inner_game import (
     is_refused_short_flag_cluster,
     refused_arguments,
 )
+from glitchygames.recording import post_input_event
 from glitchygames.render_target import render_target
 from glitchygames.replay.input_blocking import REAL_INPUT_EVENT_TYPES
 from glitchygames.replay.pacer import TickBudget
@@ -82,6 +83,7 @@ from tests.inner_game_tiles import (
 )
 from tests.replay.replay_helpers import rewrite_recording, tamper_first_sprite_rect
 from tests.stand_in_games import (
+    STAND_IN_GAME_FRAMES,
     STAND_IN_GAME_RESOLUTION,
     STAND_IN_SPAWN_POINT,
     StandInGame,
@@ -93,6 +95,7 @@ from tests.stand_in_games import (
     write_spawning_stand_in_game,
     write_stand_in_distribution,
     write_stand_in_game,
+    write_stopping_stand_in_game,
 )
 
 if TYPE_CHECKING:
@@ -113,6 +116,8 @@ SPAWN_FRAME = 3
 # The live-voice stand-in's package (a live synth voice from LIVE_VOICE_FRAME on) and that frame
 LIVE_VOICE_STAND_IN_PACKAGE = 'inner_game_projector'
 LIVE_VOICE_FRAME = 2
+# The stopping stand-in's package (SceneManager.stop() on its last frame, in its dt_tick)
+STOPPING_STAND_IN_PACKAGE = 'inner_game_stopper'
 # The channel sizes a recording asks for (--sound-channels, --live-voice-pool), not the defaults
 SMALL_CHANNELS_STAND_IN_PACKAGE = 'inner_game_small_channels'
 SMALL_LIBRARY_CHANNELS = 6
@@ -494,7 +499,7 @@ def sentinel_in_sdl_queue() -> Generator[pygame.event.Event]:
     """
     pygame.event.clear()
     sentinel = pygame.event.Event(SENTINEL_EVENT_TYPE, {'marker': 'outer'})
-    pygame.event.post(sentinel)
+    post_input_event(sentinel)
     try:
         yield sentinel
     finally:
@@ -1419,6 +1424,32 @@ class TestARecordedQuit:
         ]
         assert SceneManager() is outer_scene_manager
         assert outer_scene_manager.quit_requested == outer_quit_requested
+
+
+class TestAStopInAnInnerGame:
+    """``SceneManager.stop()`` in a tile's game ends that tile alone, after its frame."""
+
+    def test_it_ends_the_inner_game_after_a_whole_frame(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ):
+        """Recorded and replayed: ENDED, every frame matched, and the outer game goes on."""
+        game = write_stopping_stand_in_game(
+            directory=tmp_path / 'site-packages', package=STOPPING_STAND_IN_PACKAGE
+        )
+        recording = record_stand_in_game_once(game=game, path=tmp_path / 'recorded.jsonl.gz')
+        monkeypatch.syspath_prepend(game.install_directory)
+        outer_scene_manager = SceneManager()
+        try:
+            inner_game = replay_stand_in(game=game, path=recording)
+            play_to_the_end(inner_game)
+        finally:
+            sys.modules.pop(game.package, None)
+
+        assert inner_game.outcome.state is InnerGameState.ENDED, inner_game.outcome
+        assert inner_game.outcome.diverged is False
+        assert inner_game.frame_index == inner_game.frame_count == STAND_IN_GAME_FRAMES
+        assert SceneManager() is outer_scene_manager
+        assert outer_scene_manager.quit_requested is False
 
 
 class TestADivergence:
@@ -2568,8 +2599,8 @@ class TestTheOuterGamesOptions:
         outer_state = flag_state(name='lucid-circuit')
         play_to_the_end(inner_game)
 
-        assert inner_state.on is on
-        assert outer_state.on is not bool(outer)
+        assert inner_state.value is on
+        assert outer_state.value is not bool(outer)
 
     def test_the_hosts_own_arguments_win_over_the_outer_games(
         self, stand_in: StandInGame, recording: Path, mocker: MockerFixture

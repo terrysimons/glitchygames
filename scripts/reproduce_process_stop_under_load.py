@@ -125,7 +125,8 @@ def probe_reached_a_nested_run(*, round_directory: Path, basetemp: Path) -> bool
     An empty log is evidence only once the probe is known to have loaded where it matters: a
     test's nested pytest run (its command names the test's ``pytest.ini``, under the round's
     ``--basetemp``). A ``sitecustomize`` earlier on the path, or a child that resets PYTHONPATH,
-    would leave it out silently.
+    would leave it out silently. The round's own pytest names the basetemp itself
+    (``--basetemp``), so only a file inside it counts.
 
     Args:
         round_directory: The round's folder, which holds the probe's log.
@@ -138,14 +139,14 @@ def probe_reached_a_nested_run(*, round_directory: Path, basetemp: Path) -> bool
     events = round_directory / 'events.jsonl'
     if not events.exists():
         return False
-    basetemp_text = str(basetemp)
+    inside_basetemp = f'{basetemp}{os.sep}'
     for line in events.read_text(encoding='utf-8').splitlines():
         event = json.loads(line)
         command = event.get('command') if event.get('kind') == 'start' else None
         if not isinstance(command, list):
             continue
         words = cast('list[object]', command)
-        if any(basetemp_text in str(word) for word in words):
+        if any(inside_basetemp in str(word) for word in words):
             return True
     return False
 

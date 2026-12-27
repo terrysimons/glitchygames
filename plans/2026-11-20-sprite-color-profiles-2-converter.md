@@ -300,7 +300,8 @@ These answers win over the question text below wherever they differ.
    make the sprites larger, too"): Brave Adventurer's and Drawing Fire's sprites, drawn at 2x
    today, are redrawn at twice the resolution and drawn at 1x, the same size on screen; Zombies,
    drawn at 1x, keeps its size. Golden replays whose drawn frames change are re-recorded
-   deliberately.
+   deliberately. (The owner, 2026-12-19: Brave Adventurer's Papyrus sprites went back to their
+   original art, drawn at 2x; their redraw is reverted.)
 5. **The glyph generator is built first, on the same branch** (the 2026-11-16 design in
    `plans/future-work.md`), so profiles above 64 colors (16-bit+, High Color, True Color) can hold
    their colors; until a sprite has more than 64 colors, those profiles convert as relabels.

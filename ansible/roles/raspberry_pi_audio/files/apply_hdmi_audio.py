@@ -2,8 +2,9 @@
 """Bring a PipeWire session's HDMI outputs to a volume, unmuted, with an HDMI default.
 
 Run as the session's user, with its XDG_RUNTIME_DIR (ansible/roles/raspberry_pi_audio, the Ubuntu
-Raspberry Pi 5s). It is the owner's HDMI audio procedure (plans/2026-11-04-raspberry-pi-ci-
-runner.md, "HDMI audio on the Ubuntu Pi 5s"), steps 4 to 6, done by a script:
+Raspberry Pi 5s). It is the owner's HDMI audio procedure
+(plans/2026-11-04-raspberry-pi-ci-runner.md, "HDMI audio on the Ubuntu Pi 5s"), steps 4 to 6, done
+by a script:
 
 - Each HDMI port is an ALSA card named ``vc4hdmi<N>`` (``aplay -l``), seen in ``pw-dump`` as an
   Audio/Device whose ``alsa.id`` is that name, and its output as an Audio/Sink carrying the same
@@ -37,7 +38,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
-import subprocess
+import subprocess  # ruff: ignore[suspicious-subprocess-import] - runs pw-dump and wpctl
 import sys
 import time
 from collections.abc import Callable
@@ -196,7 +197,9 @@ def run_command(argv: list[str]) -> str:
         What it printed.
 
     """
-    return subprocess.run(argv, check=True, capture_output=True, text=True, timeout=30).stdout
+    return subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true] - fixed PipeWire commands, no shell
+        argv, check=True, capture_output=True, text=True, timeout=30
+    ).stdout
 
 
 def read_objects(run: Runner) -> list[PipeWireObject]:

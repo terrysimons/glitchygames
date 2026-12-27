@@ -126,11 +126,46 @@ def child_sources(*, module_source: str) -> tuple[list[str], list[str]]:
     return parsed, unparseable
 
 
+def is_the_null_device(*, expression: ast.expr | None) -> bool:
+    """Tell whether an expression is ``os.devnull``, alone or wrapped in ``Path(...)``.
+
+    Returns:
+        True for the null device itself, not for a path built from it.
+
+    """
+    if isinstance(expression, ast.Call) and ast.unparse(expression.func) in {
+        'Path',
+        'pathlib.Path',
+    }:
+        expression = expression.args[0] if len(expression.args) == 1 else None
+    return expression is not None and ast.unparse(expression) == 'os.devnull'
+
+
+def opens_the_null_device(*, call: ast.Call) -> bool:
+    """Tell whether a call opens or writes ``os.devnull``: its output is thrown away, no file.
+
+    The target is the first argument (or ``file`` / ``path``) of ``open`` and ``os.open``, and
+    the object of a method call such as ``Path(os.devnull).open(...)``.
+
+    Returns:
+        True when the call's target is the null device.
+
+    """
+    if isinstance(call.func, ast.Attribute) and ast.unparse(call.func) != 'os.open':
+        return is_the_null_device(expression=call.func.value)
+    targets = [
+        *call.args[:1],
+        *(keyword.value for keyword in call.keywords if keyword.arg in {'file', 'path'}),
+    ]
+    return any(is_the_null_device(expression=target) for target in targets)
+
+
 def writes_a_file_whole(*, call: ast.Call) -> bool:
     """Tell whether a call writes a file whole in place (not an append).
 
     That is ``write_text`` / ``write_bytes``, ``open`` with a mode holding ``w`` or ``x``,
-    ``os.write``, or ``os.open`` with write flags.
+    ``os.write``, or ``os.open`` with write flags. Opening ``os.devnull`` writes no file (owner,
+    2026-12-17).
 
     Returns:
         True for such a call.
@@ -138,6 +173,8 @@ def writes_a_file_whole(*, call: ast.Call) -> bool:
     """
     name = getattr(call.func, 'attr', getattr(call.func, 'id', ''))
     owner = getattr(getattr(call.func, 'value', None), 'id', '')
+    if opens_the_null_device(call=call):
+        return False
     if name in {'write_text', 'write_bytes'} or (owner, name) == ('os', 'write'):
         return True
     if (owner, name) == ('os', 'open'):
@@ -286,6 +323,39 @@ def test_a_stand_in_defining_its_own_publisher_is_flagged():
 def test_a_stand_in_publishing_through_the_helper_is_not_flagged():
     """The helper's own temp-name write is the one allowed in-place write."""
     assert plain_writes(module_source=ATOMIC_STAND_IN) == []
+
+
+@pytest.mark.parametrize(
+    'opening',
+    [
+        "open(os.devnull, 'w', encoding='utf-8')",
+        "open(file=os.devnull, mode='w', encoding='utf-8')",
+        "Path(os.devnull).open('w', encoding='utf-8')",
+        "pathlib.Path(os.devnull).open(mode='w', encoding='utf-8')",
+        "Path(os.devnull).write_text('1', encoding='utf-8')",
+        'os.open(os.devnull, os.O_WRONLY)',
+    ],
+)
+def test_opening_the_null_device_is_no_file_write(opening):
+    """Output thrown away into os.devnull leaves no file another process could poll."""
+    assert truncating_writes(source=f'import os\n{opening}\n') == []
+
+
+@pytest.mark.parametrize(
+    'opening',
+    [
+        "open('ready', 'w', encoding='utf-8')",
+        "open(file='ready', mode='w', encoding='utf-8')",
+        "Path('ready').open('w', encoding='utf-8')",
+        "Path(devnull_path).open(mode='w', encoding='utf-8')",
+        "Path('ready').write_text('1', encoding='utf-8')",
+        "os.open('ready', os.O_WRONLY)",
+        "open(os.path.join(os.devnull, 'ready'), 'w', encoding='utf-8')",
+    ],
+)
+def test_opening_a_real_path_beside_the_null_device_is_still_a_file_write(opening):
+    """Only the null device itself is exempt, not a path that merely mentions it."""
+    assert truncating_writes(source=f'import os\n{opening}\n') == [('<module>', 2)]
 
 
 def test_a_source_that_should_be_python_but_does_not_parse_is_reported():

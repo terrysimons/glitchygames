@@ -3,14 +3,14 @@
 from __future__ import annotations
 
 import math
-import secrets
 
 import numpy as np
 import pytest
 
 from glitchygames.lighting.distance import euclidean_distance_transform
+from glitchygames.testing import regressed_seeds
 
-# Seeds kept as regression vectors; the 'fresh' entry draws a new seed on every run.
+# Seeds kept as regression vectors; the 'random' case draws a new seed on every run
 SAVED_SEEDS = (0, 1, 2, 3, 4, 5, 6, 7)
 
 
@@ -56,10 +56,12 @@ def test_the_center_of_a_square_matches_the_exact_distance():
     assert distances[1, 1] == 2.0
 
 
-@pytest.mark.parametrize('seed', [*SAVED_SEEDS, 'fresh'])
-def test_distances_match_a_brute_force_reference(seed: int | str):
+@pytest.mark.parametrize('seed', regressed_seeds.seed_cases(saved=SAVED_SEEDS))
+def test_distances_match_a_brute_force_reference(seed: int | str, request):
     """Random masks of several sizes and densities match the brute-force reference exactly."""
-    actual_seed = seed if isinstance(seed, int) else secrets.randbits(32)
+    actual_seed = regressed_seeds.resolve_seed(
+        seed, node=request.node, saved_in='in SAVED_SEEDS (test_distance.py)', bits=32
+    )
     generator = np.random.default_rng(actual_seed)
     for _ in range(6):
         height, width = (int(size) for size in generator.integers(1, 24, size=2))

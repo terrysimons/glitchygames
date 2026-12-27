@@ -28,6 +28,7 @@ from glitchygames.input.input_devices import InputMode
 from glitchygames.logical_names import logical_name
 from glitchygames.process import OutputCapture, run_command
 from glitchygames.randomness import random_stream
+from glitchygames.recording import post_input_event
 from glitchygames.replay.driver import LENGTH_DIVERGENCE, RANDOM_SEED_HEADER_FIELD
 from glitchygames.replay.tools import command
 from glitchygames.replay.tools.golden_traces import (
@@ -424,7 +425,7 @@ def test_a_harness_replay_applies_the_scripts_placements_again(tmp_path):
 def test_a_run_whose_engine_is_gone_still_tears_down():
     """The harness's teardown needs no engine: the queue is emptied, the manager uninstalled."""
     with golden_game(scene_class=NudgedScene, random_seed=RANDOM_SEED) as manager:
-        pygame.event.post(pygame.event.Event(pygame.USEREVENT))
+        post_input_event(pygame.event.Event(pygame.USEREVENT))
         manager.game_engine = None
 
     assert pygame.event.peek(pygame.USEREVENT) is False
@@ -799,7 +800,7 @@ def test_a_golden_game_runs_in_joystick_mode_with_no_devices_by_default():
         assert engine.input_devices.input_mode is InputMode.JOYSTICK
         assert list(engine.input_devices) == []
         assert (
-            pygame.event.post(
+            post_input_event(
                 pygame.event.Event(
                     pygame.CONTROLLERBUTTONDOWN,
                     instance_id=STAND_IN_PAD.instance_id,
@@ -837,7 +838,7 @@ def test_a_golden_game_can_run_stand_in_devices_on_both_layers():
             event_type=pygame.JOYBUTTONDOWN, instance_id=STAND_IN_STICK.instance_id
         )
         assert (
-            pygame.event.post(
+            post_input_event(
                 pygame.event.Event(
                     pygame.CONTROLLERBUTTONDOWN,
                     instance_id=STAND_IN_PAD.instance_id,

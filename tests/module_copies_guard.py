@@ -9,7 +9,7 @@ other (the game's).
 
 coverage does this to the project when a run names a dotted source
 (``--cov=glitchygames.sprites.hud_label``): it imports the source's parents to find the module
-inside ``sys_modules_saved()`` (coverage/inorout.py, 7.17.3), which deletes every module imported
+inside ``sys_modules_saved()`` (coverage/inorout.py, 7.17.0), which deletes every module imported
 in the block from ``sys.modules`` afterwards. The project's pytest plugin has imported
 ``glitchygames`` before coverage starts, so the package keeps the deleted submodules as
 attributes, and the harness binds them from there. 2026-11-27: 8 Brave Adventurer tests failed

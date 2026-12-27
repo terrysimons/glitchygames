@@ -14,6 +14,7 @@ import contextlib
 import errno
 import gzip
 import importlib.metadata
+import itertools
 import json
 import os
 import platform
@@ -87,16 +88,23 @@ from tests.stand_in_harness_games import (
     TowerFloorScene,
     tower_script,
 )
+from tests.unhandled_events_raise import UNHANDLED_EVENTS_FLAG
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
     from pathlib import Path
+
+    from glitchygames.events.base import MouseButtonEvent, MouseMotionEvent
 
 # Each perf_counter() read advances the fake clock by this much, so frame times differ by
 # frame (a frame reads the clock a different number of times than the loop's first read)
 FAKE_CLOCK_STEP_SECONDS = 0.004
 RECORDING_RESOLUTION = '320x240'
 RANDOM_SEED = 123
+
+# The live door's frame times in test_recording_holds_header_dt_and_events, in turn: they differ,
+# so the recording must hold each frame's own (exact binary fractions, near the fake clock's)
+VARYING_LIVE_FRAME_SECONDS = (1 / 128, 1 / 64)
 
 # The departure scene starts its transition in this frame; the transition runs this many frames
 TRANSITION_START_FRAME = 3
@@ -258,6 +266,14 @@ class ArrivalRecordedScene(Scene):
         self.marker.rect.x += 1
         self.marker.dirty = 1
 
+    @override
+    def on_mouse_motion_event(self: Self, event: MouseMotionEvent) -> None:
+        """Ignore it: the script's mouse is there for the recording to hold."""
+
+    @override
+    def on_mouse_button_up_event(self: Self, event: MouseButtonEvent) -> None:
+        """Ignore it: the script's mouse is there for the recording to hold."""
+
 
 class DepartureRecordedScene(ArrivalRecordedScene):
     """The game scene: starts a transition to an ArrivalRecordedScene in a scripted frame."""
@@ -353,6 +369,7 @@ def run_self_terminating_game(*, game_file: Path, extra_arguments: tuple[str, ..
             '--resolution',
             '320x240',
             '--headless',
+            UNHANDLED_EVENTS_FLAG,
             *extra_arguments,
         ],
         environment=environment,
@@ -577,6 +594,15 @@ class TestRecordingThroughTheEngine:
                 ],
             }
             _schedule_quit_in_arrival()
+            # The live door answers with frame times that differ from frame to frame (the
+            # harness would serve each the same FRAME_SECONDS), so the recording must hold
+            # each frame's own
+            scripted_frame_seconds = itertools.cycle(VARYING_LIVE_FRAME_SECONDS)
+            mocker.patch.object(
+                LiveSources,
+                'frame_seconds',
+                side_effect=lambda *, measured: next(scripted_frame_seconds),
+            )
 
             engine = run_engine('--record-trace', str(path), '--random-seed', str(RANDOM_SEED))
 
@@ -1231,6 +1257,7 @@ class TestRecordingEdgeCases:
 
         The test harness's pygame, or a second engine's in one process.
         """
+        caplog.set_level('WARNING', logger='game.engine')
         monkeypatch.setenv('SDL_NO_SIGNAL_HANDLERS', '1')
         mocker.patch.object(game_engine_module.pygame, 'get_init', return_value=True)
         with constructed_engine():
@@ -1252,6 +1279,7 @@ class TestRecordingEdgeCases:
         engine warns and sets the hint for later inits. pygame was not restarted, so a second
         engine must warn too. Once pygame is stopped, an engine finds nothing to warn about.
         """
+        caplog.set_level('WARNING', logger='game.engine')
         monkeypatch.delenv('SDL_NO_SIGNAL_HANDLERS', raising=False)
         pygame_running = mocker.patch.object(
             game_engine_module.pygame, 'get_init', return_value=True
@@ -1292,6 +1320,7 @@ class TestRecordingEdgeCases:
 
     def test_pygame_not_yet_initialized_is_not_warned_about(self, mocker, caplog):
         """The engine initializes pygame itself: SDL then installs no signal handlers."""
+        caplog.set_level('WARNING', logger='game.engine')
         mocker.patch.object(game_engine_module.pygame, 'get_init', return_value=False)
         with constructed_engine():
             pass

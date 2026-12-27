@@ -46,8 +46,12 @@ class SceneInterface:
     def switch_to_scene(self: Self, next_scene: SceneInterface | None) -> None:
         """Switch to the next scene.
 
+        Inside an event handler the switch waits until that event is over: the code after this
+        call still sees the old active scene. Anywhere else it happens at once.
+
         Args:
-            next_scene (SceneInterface | None): The next scene, or None to clear.
+            next_scene (SceneInterface | None): The next scene, or None to end the run (after
+                the frame in progress, if any).
 
         Returns:
             None
@@ -55,7 +59,7 @@ class SceneInterface:
         """
 
     def terminate(self: Self) -> None:
-        """Terminate the scene.
+        """End the run: after the frame in progress, or at once between frames.
 
         Returns:
             None

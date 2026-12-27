@@ -74,7 +74,9 @@ built by the same functions (``event_batch_records``, ``recorded_frame``).
   ``arguments``,
   ``construction_random_states``, ``construction_frame_clock_seconds``,
   ``setup_random_states``, ``setup_frame_clock_seconds``, ``saves`` and
-  ``first_logic_frame``; glitchygames/scene_start.py), written on the scene's first logic frame
+  ``first_logic_frame``, whose ``presses_dropped_before`` is written only when not empty: an
+  engine from before it starts no in-game playback at a scene start that has it;
+  glitchygames/scene_start.py), written on the scene's first logic frame
   (the first frame whose ``dt_tick`` runs on it: frame 0 for the scene set up before the first
   frame, the frame after a ``next_scene`` switch, the first frame after a transition's ride;
   scene_start.py rule 7), once per scene: resuming it from the pause screen does not write it
@@ -188,7 +190,8 @@ plays a recording to a rebuilt scene, each recorded frame holds what the live se
   scene, or a scene it switched to) is not one the live session began, so its start is never
   written (``RecordingSources._unrecorded_scene_start``).
 - After the scope: the events it held for the live game (the live game's own posts and the
-  player's releases, device and window events, in the order they were pumped) are delivered
+  player's releases, device events and window, app, clipboard, locale and keyboard layout
+  changes, in the order they were pumped) are delivered
   before the next pump (``sources.redeliver_events``). That frame records them in its
   ``redelivered_events`` field (event records with their origins); its ``event_batches`` do
   not hold them. A replay of the session does not serve the field: it holds and redelivers
@@ -267,7 +270,12 @@ from typing import TYPE_CHECKING, Any, Protocol, Self, TypedDict, Unpack, cast
 import numpy as np
 import pygame
 
-from glitchygames.engine_context import ContextSlot, current_context
+from glitchygames.engine_context import (
+    ContextSlot,
+    SlotRestore,
+    capture_list_items,
+    current_context,
+)
 from glitchygames.events.base import (
     LEGACY_CUSTOM_EVENT_TYPES,
     NAMED_CUSTOM_EVENT_TYPES,
@@ -469,9 +477,39 @@ class InternalEventPosts:
         return self.owner_count > 0
 
 
+def _capture_internal_posts(posts: InternalEventPosts) -> SlotRestore:
+    """Capture the internal-post tracker: a failed build gives its owner back.
+
+    Rule 7 of glitchygames/engine_context.py.
+
+    Args:
+        posts: The context's tracker.
+
+    Returns:
+        Puts the owner count, the flag and the same entries back.
+
+    """
+    owner_count = posts.owner_count
+    live_game_code_running = posts.live_game_code_running
+    restore_pending = capture_list_items(posts.pending)
+    restore_live_game_posts = capture_list_items(posts.live_game_posts)
+    restore_input_posts = capture_list_items(posts.input_posts)
+
+    def restore() -> None:
+        posts.owner_count = owner_count
+        posts.live_game_code_running = live_game_code_running
+        restore_pending()
+        restore_live_game_posts()
+        restore_input_posts()
+
+    return restore
+
+
 # Each engine context's internal-post tracker (glitchygames.engine_context)
 INTERNAL_POSTS_SLOT: ContextSlot[InternalEventPosts] = ContextSlot(
-    name='glitchygames.recording.internal_posts', factory=InternalEventPosts
+    name='glitchygames.recording.internal_posts',
+    factory=InternalEventPosts,
+    capture=_capture_internal_posts,
 )
 
 
@@ -511,8 +549,30 @@ class PrivateEventQueue:
     events: list[pygame.event.Event] = dataclasses.field(default_factory=list)
 
 
+def _capture_private_event_queue(queue: PrivateEventQueue) -> SlotRestore:
+    """Capture the context's private event queue (rule 7 of glitchygames/engine_context.py).
+
+    Args:
+        queue: The context's queue.
+
+    Returns:
+        Puts its switch and the same events back.
+
+    """
+    enabled = queue.enabled
+    restore_events = capture_list_items(queue.events)
+
+    def restore() -> None:
+        queue.enabled = enabled
+        restore_events()
+
+    return restore
+
+
 PRIVATE_EVENT_QUEUE_SLOT: ContextSlot[PrivateEventQueue] = ContextSlot(
-    name='glitchygames.recording.private_event_queue', factory=PrivateEventQueue
+    name='glitchygames.recording.private_event_queue',
+    factory=PrivateEventQueue,
+    capture=_capture_private_event_queue,
 )
 
 
@@ -861,7 +921,10 @@ def json_safe_value(value: object) -> JsonValue:
     """
     if value is None or isinstance(value, (bool, str, int, float)):
         return _json_safe_scalar(value)
-    if isinstance(value, (tuple, list, dict, pygame.Vector2, pygame.Vector3)):
+    # pygame-ce's key states are a tuple that refuses iteration: unrepresentable, never a raise
+    if isinstance(value, (tuple, list, dict, pygame.Vector2, pygame.Vector3)) and not isinstance(
+        value, pygame.key.ScancodeWrapper
+    ):
         return _json_safe_container(cast('JsonSafeContainer', value))
     if isinstance(value, (bytes, bytearray)):
         return {BYTES_TAG: bytes(value).hex()}

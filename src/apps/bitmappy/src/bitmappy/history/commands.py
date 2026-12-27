@@ -553,6 +553,10 @@ class FramePasteCommand(_ApplyingUndoRedoGuard):
             self.editor.canvas.pixels = pixels.copy()
             self.editor.canvas.dirty = 1
 
+        # The frame's film strip picture shows the new pixels, and its preview the new duration.
+        # The bug record is bugs/2026-12-16-pasting-a-frame-left-its-film-strip-picture-stale.md
+        self.editor.film_strip_coordinator.update_film_strips_for_pasted_frame()
+
         LOG.debug('Applied frame paste to %s[%s]', *place)
         return True
 

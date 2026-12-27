@@ -48,6 +48,7 @@ from glitchygames.movement import Speed
 from glitchygames.randomness import random_stream
 from glitchygames.scenes import Scene
 from glitchygames.scenes.builtin_scenes.game_over_scene import GameOverScene
+from glitchygames.sprite_calls import call_sprite_handler
 from glitchygames.state import SaveManager, open_saves
 from glitchygames.state.high_scores import (
     HighScoreEntry,
@@ -397,8 +398,10 @@ class Game(Scene):
                 if ball.alive():
                     self._debug_log_ball_trajectory(ball_index=i, ball=ball)
 
+        # The group may hold sprites without dt_tick (a replay's ghost, a plain pygame sprite):
+        # ask each first (bugs/2026-12-19-games-tick-every-sprite-of-their-scene-unasked.md)
         for sprite in self.all_sprites:
-            sprite.dt_tick(dt)
+            call_sprite_handler(sprite, 'dt_tick', dt)
 
         # Debug log ball positions and speeds after update
         if debug_enabled:
@@ -1273,7 +1276,12 @@ class Game(Scene):
         for action_map in (self.p1_actions, self.p2_actions, self.pause_actions):
             action_map.handle_event(event)
 
-        if self.pause_actions.just_released('pause'):
+        # Only this event's release pauses: just_released('pause') stays set from the release
+        # that paused until the next dt_tick's begin_frame, and a key-up reaching the game
+        # before then (the keys let go on the pause screen, delivered at the resume) would pause
+        # it again (bugs/2026-12-13-input-changed-during-the-pause-screen-is-lost.md)
+        is_the_pause_key = self.pause_actions.get_action(event) == 'pause'
+        if is_the_pause_key and self.pause_actions.just_released('pause'):
             self.pause()
         elif self.pause_actions.get_action(event) is None:
             # Let base Scene handle ESC/q to quit
@@ -1371,9 +1379,9 @@ class PaddleSlapGameOverScene(GameOverScene):
     def play_again(self: Self) -> None:
         """Start a new PaddleSlap game.
 
-        Explicitly a ``Game``: GameOverScene.play_again restarts the type of the scene manager's
-        ``previous_scene``, which depends on how this screen was reached (a playback scope
-        restores it as it ends: BUGS.md #81), while game over here always starts a new game.
+        Explicitly a ``Game``: GameOverScene.play_again restarts the game this screen was reached
+        from, and nothing when it was shown on its own, while game over here always starts a new
+        game.
         """
         self.scene_manager.switch_to_scene(Game(options=self.options))
 

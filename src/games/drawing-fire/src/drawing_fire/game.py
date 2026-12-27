@@ -70,7 +70,13 @@ if TYPE_CHECKING:
     from drawing_fire.seats import PlayerSeat
     from drawing_fire.terrain import Terrain
     from glitchygames.camera import Camera2D
-    from glitchygames.events.base import GameEvent, KeyEvent
+    from glitchygames.events.base import (
+        ControllerAxisEvent,
+        GameEvent,
+        KeyEvent,
+        MouseButtonEvent,
+        MouseMotionEvent,
+    )
     from glitchygames.input.state import InputSnapshot
 
 PAPER_COLOR = (251, 248, 239)
@@ -461,7 +467,7 @@ class DrawingFireScene(Scene):
 
         Escape is the keyboard's Back, held to leave a seat (``seats``), so the base scene's
         quit on its release would end the game for a player who only meant to leave. Like
-        Mr. Muncher's override (``mr_muncher/game.py``, where Escape pauses), this reads no
+        Mr. Muncher's override (``mr_muncher/game.py``, where Escape does nothing), this reads no
         gameplay input: the seats read Escape from the frame's snapshot.
 
         Args:
@@ -470,9 +476,25 @@ class DrawingFireScene(Scene):
         """
         if event.key == pygame.K_ESCAPE:
             # The release still consumes its press, as the base handler's does
-            self._keys_pressed_in_scene.discard(event.key)
+            self.consume_key_release(key=event.key)
             return
         super().on_key_up_event(event)
+
+    # The mouse and a pad's sticks and triggers are read from the frame's input snapshot
+    # (device_intent), so their events have nothing to do here. Said outright: a scene that leaves
+    # them unhandled raises under --no-unhandled-events
+
+    @override
+    def on_mouse_motion_event(self: Self, event: MouseMotionEvent) -> None:
+        """Ignore it: the aim is read from the snapshot's pointer position."""
+
+    @override
+    def on_mouse_button_up_event(self: Self, event: MouseButtonEvent) -> None:
+        """Ignore it: the trigger is read from the snapshot's held buttons."""
+
+    @override
+    def on_controller_axis_motion_event(self: Self, event: ControllerAxisEvent) -> None:
+        """Ignore it: the sticks and triggers are read from the snapshot's axes."""
 
 
 def _take_marker(event: GameEvent) -> None:

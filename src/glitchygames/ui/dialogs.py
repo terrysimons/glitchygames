@@ -9,6 +9,10 @@ controller or the mouse (Bitmappy's quit prompt is its first user).
 Every dialog scene here is shown over another scene (its ``previous_scene``) and passes a quit
 request on to it (``agrees_to_quit``), so a window close while a dialog is open is answered by the
 scene the dialog belongs to.
+
+A dialog hands its confirmed value to the callback it is given (``on_new_canvas``, ``on_load``,
+``on_save``) and asks nothing else of the scene below, so it can be shown over any ``Scene``.
+Without the callback a confirm only closes the dialog.
 """
 
 from __future__ import annotations
@@ -38,6 +42,7 @@ from glitchygames.dirty_marks import mark_dirty_for_redraw
 from glitchygames.fonts.font_manager import relative_font, render_label
 from glitchygames.opacity import make_opaque
 from glitchygames.scenes import Scene
+from glitchygames.scenes.builtin_scene import BuiltInScene
 from glitchygames.sprites import BitmappySprite
 from glitchygames.ui import InputDialog
 from glitchygames.user_files import installed_user_files
@@ -77,6 +82,12 @@ _EXAMPLES_PREFIX_HINT = "The 'examples:' prefix was removed: type the sprite's p
 # The Save dialog's prompt after a refused name: short enough for its one-line prompt, and true
 # on every platform that refuses (macOS refuses any ':', Windows one outside the drive letter)
 REFUSED_FILE_NAME_PROMPT = "':' isn't allowed in this name"
+
+# The Save dialog's question when a file of the name is there already. See the bug record
+# bugs/2026-12-17-save-replaces-a-file-without-asking.md
+REPLACE_QUESTION_MESSAGE = 'A file of that name is there already.'
+REPLACE_CHOICE_LABEL = 'Replace'
+KEEP_CHOICE_LABEL = 'Cancel'
 
 
 def _is_letter_drive(drive: str) -> bool:
@@ -180,8 +191,35 @@ def _get_load_path(filename: str) -> Path:
     return load_path
 
 
-class InputConfirmationDialogScene(Scene):
-    """Input Confirmation Dialog Scene."""
+def _give_the_box_back_the_keys(*, dialog_scene: Scene, dialog: InputDialog) -> None:
+    """At any button's release, wherever it is, give a dialog's text box the keys again.
+
+    The one path of every dialog with a text box (New, Save, Load, Delete Animation and Delete
+    Frame), called from its ``on_mouse_button_up_event``. A press of any button takes the keys
+    (``Scene.on_mouse_button_down_event``), and the release gives them back. Delete Animation and
+    Delete Frame did not, so after a click beside the box the next keys went nowhere and Escape did
+    not close them (bugs/2026-12-16-another-mouse-button-ends-a-stroke-in-bitmappy.md).
+
+    A release handed to a dialog already left gives its box nothing: no scene is left to take the
+    keys back. The click that closes the dialog (Cancel, Confirm) ends here with the dialog still
+    active (scenes change between events), and its ``cleanup()`` takes them back.
+
+    Args:
+        dialog_scene: The dialog's scene.
+        dialog: Its dialog, whose text box gets the keys.
+
+    """
+    if dialog_scene.scene_manager.active_scene is dialog_scene:
+        dialog.input_box.activate()
+
+
+class InputConfirmationDialogScene(BuiltInScene):
+    """Input Confirmation Dialog Scene.
+
+    A dialog's callbacks run before it closes, and closing goes back to the previous scene. So a
+    callback that wants another scene next sets the previous scene's ``next_scene``, or calls
+    ``SceneManager.switch_to_scene``: the dialog's own ``next_scene`` is set as it closes.
+    """
 
     log = LOG
     NAME = 'InputConfirmationDialog'
@@ -193,6 +231,7 @@ class InputConfirmationDialogScene(Scene):
     # which reopened Bitmappy's --file over the drawing
     # (bugs/2026-12-07-dialogs-rerun-editor-setup.md)
     PAUSES_PREVIOUS_SCENE: ClassVar[bool] = True
+    WHEEL_NOTCHES_ARE_CLICKS: ClassVar[bool] = False
 
     def __init__(
         self: Self,
@@ -217,7 +256,7 @@ class InputConfirmationDialogScene(Scene):
         super().__init__(options=options, groups=groups)
         # Black behind the dialog (named: a scene that sets no background shows the test pattern)
         self.background_color = BLACK
-        self.previous_scene: Any = previous_scene
+        self.previous_scene: Scene = previous_scene
 
         # Create dialog with its own sprite group
         dialog_width = self.screen_width // 2
@@ -251,10 +290,13 @@ class InputConfirmationDialogScene(Scene):
         }
 
         self.dialog.add(self.all_sprites)
+        # The scene is active now: the box takes the focus, so the user can type at once
+        self.dialog.input_box.activate()
 
     @override
     def cleanup(self: Self) -> None:
-        """Cleanup the scene."""
+        """Cleanup the scene: the box gives up the focus, so the game gets its key repeat back."""
+        self.dialog.input_box.deactivate()
         self.next_scene = None
 
     @override
@@ -268,7 +310,8 @@ class InputConfirmationDialogScene(Scene):
         return self.previous_scene.agrees_to_quit(event)
 
     def dismiss(self: Self) -> None:
-        """Dismiss the dialog."""
+        """Dismiss the dialog: the box gives up the focus, so the game gets its key repeat back."""
+        self.dialog.input_box.deactivate()
         # Set next scene before cleanup
         self.previous_scene.next_scene = None
         self.next_scene = self.previous_scene
@@ -296,7 +339,7 @@ class InputConfirmationDialogScene(Scene):
         """Handle confirm events."""
         self.log.info('Confirm: event: %s, trigger: %s', event, trigger)
         # Dismiss to restore the previous scene. The save, load and new-canvas dialogs
-        # override this to hand the input box's text to the canvas.
+        # override this to hand the input box's text to their callback.
         self.dismiss()
 
     def on_input_box_submit_event(self: Self, control: object) -> None:
@@ -320,7 +363,7 @@ class InputConfirmationDialogScene(Scene):
 
 
         """
-        self.dialog.input_box.activate()
+        _give_the_box_back_the_keys(dialog_scene=self, dialog=self.dialog)
 
     @override
     def on_key_up_event(self: Self, event: KeyEvent) -> None:
@@ -367,6 +410,8 @@ class NewCanvasDialogScene(InputConfirmationDialogScene):
         previous_scene: Scene,
         options: dict[str, Any] | None = None,
         groups: pygame.sprite.LayeredDirty[Any] | None = None,
+        *,
+        on_new_canvas: Callable[[str], None] | None = None,
     ) -> None:
         """Initialize the New Canvas Dialog Scene.
 
@@ -375,12 +420,15 @@ class NewCanvasDialogScene(InputConfirmationDialogScene):
             options (dict, optional): Options for the scene. Defaults to None.
             groups (pygame.sprite.LayeredDirty, optional): Sprite groups.
                    Defaults to pygame.sprite.LayeredDirty().
+            on_new_canvas: Called with the size as typed (WxH, not checked here) when it is
+                confirmed, before the dialog closes. None for nothing.
 
 
         """
         if groups is None:
             groups = pygame.sprite.LayeredDirty()
         super().__init__(previous_scene, options=options, groups=groups)
+        self.on_new_canvas = on_new_canvas
 
     @override
     def on_confirm_event(self: Self, event: HashableEvent, trigger: object) -> None:
@@ -396,9 +444,8 @@ class NewCanvasDialogScene(InputConfirmationDialogScene):
         # Extract the text from the input box
         dimensions = self.dialog.input_box.text
         self.log.info('New Canvas dimensions: %s', dimensions)
-        self.log.info('Calling scene.on_new_file_event with dimensions: %s', dimensions)
-        self.previous_scene.on_new_file_event(dimensions)
-        self.log.info('Scene.on_new_file_event completed')
+        if self.on_new_canvas is not None:
+            self.on_new_canvas(dimensions)
         self.dismiss()
 
 
@@ -417,6 +464,8 @@ class LoadDialogScene(InputConfirmationDialogScene):
         previous_scene: Scene,
         options: dict[str, Any] | None = None,
         groups: pygame.sprite.LayeredDirty[Any] | None = None,
+        *,
+        on_load: Callable[[str], None] | None = None,
     ) -> None:
         """Initialize the Load Dialog Scene.
 
@@ -425,6 +474,8 @@ class LoadDialogScene(InputConfirmationDialogScene):
             options (dict, optional): Options for the scene. Defaults to None.
             groups (pygame.sprite.LayeredDirty, optional): Sprite groups.
                    Defaults to pygame.sprite.LayeredDirty().
+            on_load: Called with the file's path when it is confirmed, before the dialog closes.
+                None for nothing.
 
 
         """
@@ -432,6 +483,7 @@ class LoadDialogScene(InputConfirmationDialogScene):
             groups = pygame.sprite.LayeredDirty()
 
         super().__init__(previous_scene, options=options, groups=groups)
+        self.on_load = on_load
 
     @override
     def on_confirm_event(self: Self, event: HashableEvent, trigger: object) -> None:
@@ -449,8 +501,8 @@ class LoadDialogScene(InputConfirmationDialogScene):
         # The name is used as given, apart from surrounding whitespace
         load_path = _get_load_path(filename)
         LOG.info('Processed load path: %s', load_path)
-        # Pass the path as string to maintain compatibility
-        self.previous_scene.canvas.on_load_file_event(str(load_path))
+        if self.on_load is not None:
+            self.on_load(str(load_path))
         self.dismiss()
 
 
@@ -470,7 +522,9 @@ class SaveDialogScene(InputConfirmationDialogScene):
         options: dict[str, Any] | None = None,
         groups: pygame.sprite.LayeredDirty[Any] | None = None,
         *,
+        on_save: Callable[[str], None] | None = None,
         on_saved: Callable[[], None] | None = None,
+        on_error: Callable[[str], None] | None = None,
     ) -> None:
         """Initialize the Save Dialog Scene.
 
@@ -479,8 +533,17 @@ class SaveDialogScene(InputConfirmationDialogScene):
             options (dict, optional): Options for the scene. Defaults to None.
             groups (pygame.sprite.LayeredDirty, optional): Sprite groups.
                    Defaults to pygame.sprite.LayeredDirty().
-            on_saved: Called once after a save that worked (never after a refused name or a
-                failed save), or None. Bitmappy's quit prompt passes its quit here.
+            on_save: Called with the file's path when it is confirmed, to write the file. It
+                raises OSError, ValueError or KeyError for a save that failed. None for nothing:
+                a confirm then only closes the dialog, with nothing saved or handed over.
+            on_saved: Called once after a save that worked, written and (where the game's files
+                are not the player's) handed over; never after a refused name, a failed save or
+                a refused hand-over. None for nothing. Bitmappy notes its drawing as saved here
+                (its quit prompt then quits).
+            on_error: Called with the message for the player when the name is refused, the save
+                failed or the hand-over was refused. None for nothing: a failed save or hand-over,
+                which the player is then not told of, is logged as an error; a refused name is
+                not, as the dialog stays open and says so.
 
 
         """
@@ -488,7 +551,9 @@ class SaveDialogScene(InputConfirmationDialogScene):
             groups = pygame.sprite.LayeredDirty()
 
         super().__init__(previous_scene, options=options, groups=groups)
+        self.on_save = on_save
         self.on_saved = on_saved
+        self.on_error = on_error
 
     @override
     def on_confirm_event(self: Self, event: HashableEvent, trigger: object) -> None:
@@ -508,44 +573,111 @@ class SaveDialogScene(InputConfirmationDialogScene):
         if problem is not None:
             # The dialog stays open with the name kept, so it can be corrected in place
             # (BUGS.md #231). The prompt is one short line, so it gets the short reason; the
-            # full message, with its hint, goes to the editor's status text
+            # full message, with its hint, goes to on_error
             self.dialog.dialog_text_sprite.text_box.text = REFUSED_FILE_NAME_PROMPT
-            self._show_save_error(message=problem)
+            self.log.info('Not saved: %s', problem)
+            if self.on_error is not None:
+                self.on_error(problem)
             return
 
         # The name is used as given, apart from surrounding whitespace
         save_path = _get_save_path(filename)
         LOG.info('Processed save path: %s', save_path)
-        # Pass the path as string to maintain compatibility. The canvas logs a failed save and
-        # raises it for its caller to report: shown in the editor, which keeps the drawing and
-        # goes on (it used to reach the engine's crash boundary and end the editor, BUGS.md #217)
+        on_save = self.on_save
+        if on_save is None:
+            self.dismiss()
+            return
+        # A file there already is replaced only once the player says so; it used to be replaced
+        # without a word (bugs/2026-12-17-save-replaces-a-file-without-asking.md). Where the
+        # game's files are not the player's (a browser), the file here is the page's own copy and
+        # the player gets a download, which replaces nothing of theirs: nothing to ask
+        if installed_user_files() is None and save_path.is_file():
+            self.log.info('Asking before replacing %s', save_path)
+            self.next_scene = self._replace_question(on_save=on_save, save_path=save_path)
+            return
+        self._save(on_save=on_save, save_path=save_path)
+        self.dismiss()
+
+    def _replace_question(
+        self: Self, *, on_save: Callable[[str], None], save_path: Path
+    ) -> ConfirmationDialogScene:
+        """Build the question asked before replacing a file: Replace, or Cancel (focused, Esc).
+
+        Cancel comes back to this dialog, the name kept, to type another; Replace saves and goes
+        back to the scene the dialog was shown over, as a save that needed no question does.
+
+        Args:
+            on_save: The dialog's ``on_save``, to write the file.
+            save_path: The file there already.
+
+        Returns:
+            ConfirmationDialogScene: The question, shown over this dialog.
+
+        """
+
+        def replace() -> Scene:
+            self._save(on_save=on_save, save_path=save_path)
+            self.dismiss()
+            return self.previous_scene
+
+        question = ConfirmationDialogScene(
+            previous_scene=self,
+            title=f'Replace {save_path.name}?',
+            message=REPLACE_QUESTION_MESSAGE,
+            choices=[
+                ConfirmationChoice(label=REPLACE_CHOICE_LABEL, on_choose=replace),
+                ConfirmationChoice(label=KEEP_CHOICE_LABEL, on_choose=lambda: None),
+            ],
+            default_choice=1,
+            cancel_choice=1,
+            options=self.options,
+        )
+        question.background = self.background
+        return question
+
+    def _save(self: Self, *, on_save: Callable[[str], None], save_path: Path) -> None:
+        """Save through ``on_save``, hand the file over, and report how it went.
+
+        Args:
+            on_save: The dialog's ``on_save``, to write the file.
+            save_path: The file to write.
+
+        """
+        # on_save raises a failed save for this dialog to report through on_error: Bitmappy shows
+        # it, keeps the drawing and goes on (it used to reach the engine's crash boundary and end
+        # the editor, BUGS.md #217)
         try:
-            self.previous_scene.canvas.on_save_file_event(str(save_path))
-        except (OSError, ValueError, KeyError) as error:
-            self._show_save_error(message=f'Error saving {save_path}: {error}')
-        else:
+            on_save(str(save_path))
             # Where the game's files are not the player's (a browser), the saved file is handed
-            # to the player (a download)
+            # to the player (a download). A hand-over that fails raises OSError and is shown like
+            # a failed save, not left to the engine's crash boundary (review M-1 of
+            # bugs/2026-12-13-browser-failed-file-open-is-silent.md); the player has no copy, so
+            # it does not count as saved
             user_files = installed_user_files()
             if user_files is not None:
                 user_files.save_file(path=save_path)
+        except (OSError, ValueError, KeyError) as error:
+            self._report_failed_save(message=f'Error saving {save_path}: {error}')
+        else:
             if self.on_saved is not None:
                 self.on_saved()
-        self.dismiss()
 
-    def _show_save_error(self: Self, *, message: str) -> None:
-        """Show ``message`` in the editor's debug text box, where a load error shows too.
+    def _report_failed_save(self: Self, *, message: str) -> None:
+        """Tell the owner why the save failed, to show the player; with no owner, log an error.
 
         Args:
             message: The message.
 
         """
-        debug_text = getattr(self.previous_scene, 'debug_text', None)
-        if debug_text is not None:
-            debug_text.text = message
+        if self.on_error is None:
+            # The dialog closes as after a save that worked, so the log is the only sign
+            self.log.error('Not saved, and no on_error to tell the player: %s', message)
+            return
+        self.log.info('Not saved: %s', message)
+        self.on_error(message)
 
 
-class DeleteAnimationDialogScene(Scene):
+class DeleteAnimationDialogScene(BuiltInScene):
     """Delete Animation Confirmation Dialog - requires typing exact name."""
 
     log = LOG
@@ -554,6 +686,7 @@ class DeleteAnimationDialogScene(Scene):
     # which reopened Bitmappy's --file over the drawing
     # (bugs/2026-12-07-dialogs-rerun-editor-setup.md)
     PAUSES_PREVIOUS_SCENE: ClassVar[bool] = True
+    WHEEL_NOTCHES_ARE_CLICKS: ClassVar[bool] = False
 
     def __init__(
         self,
@@ -582,7 +715,7 @@ class DeleteAnimationDialogScene(Scene):
         super().__init__(options=options, groups=groups)
         # Black behind the dialog (named: a scene that sets no background shows the test pattern)
         self.background_color = BLACK
-        self.previous_scene: Any = previous_scene
+        self.previous_scene: Scene = previous_scene
         self.animation_name = animation_name
         self.on_confirm_callback = on_confirm_callback
         self.on_cancel_callback = on_cancel_callback
@@ -622,6 +755,11 @@ class DeleteAnimationDialogScene(Scene):
         self.dialog.input_box.activate()
 
     @override
+    def cleanup(self) -> None:
+        """Clean up the scene: the box gives up the focus, so the game gets its key repeat back."""
+        self.dialog.input_box.deactivate()
+
+    @override
     def agrees_to_quit(self: Self, event: HashableEvent) -> bool:
         """Pass a quit request on to the scene this dialog belongs to.
 
@@ -642,6 +780,7 @@ class DeleteAnimationDialogScene(Scene):
             # Call the callback if provided
             self.on_confirm_callback()
             # Return to previous scene
+            self.dialog.input_box.deactivate()
             self.scene_manager.switch_to_scene(self.previous_scene)
         else:
             LOG.warning(
@@ -660,7 +799,13 @@ class DeleteAnimationDialogScene(Scene):
         if self.on_cancel_callback:
             self.on_cancel_callback()
         # Return to previous scene
+        self.dialog.input_box.deactivate()
         self.scene_manager.switch_to_scene(self.previous_scene)
+
+    @override
+    def on_mouse_button_up_event(self, event: MouseButtonEvent) -> None:
+        """Give the box the keys back at any button's release (``_give_the_box_back_the_keys``)."""
+        _give_the_box_back_the_keys(dialog_scene=self, dialog=self.dialog)
 
     @override
     def on_key_down_event(self, event: KeyEvent) -> None:
@@ -681,7 +826,7 @@ class DeleteAnimationDialogScene(Scene):
             super().on_key_up_event(event)
 
 
-class DeleteFrameDialogScene(Scene):
+class DeleteFrameDialogScene(BuiltInScene):
     """Delete Frame Confirmation Dialog - requires typing 'YES'."""
 
     log = LOG
@@ -690,6 +835,7 @@ class DeleteFrameDialogScene(Scene):
     # which reopened Bitmappy's --file over the drawing
     # (bugs/2026-12-07-dialogs-rerun-editor-setup.md)
     PAUSES_PREVIOUS_SCENE: ClassVar[bool] = True
+    WHEEL_NOTCHES_ARE_CLICKS: ClassVar[bool] = False
 
     def __init__(
         self,
@@ -720,7 +866,7 @@ class DeleteFrameDialogScene(Scene):
         super().__init__(options=options, groups=groups)
         # Black behind the dialog (named: a scene that sets no background shows the test pattern)
         self.background_color = BLACK
-        self.previous_scene: Any = previous_scene
+        self.previous_scene: Scene = previous_scene
         self.animation_name = animation_name
         self.frame_index = frame_index
         self.on_confirm_callback = on_confirm_callback
@@ -777,6 +923,11 @@ class DeleteFrameDialogScene(Scene):
         self.dialog.input_box.activate()
 
     @override
+    def cleanup(self) -> None:
+        """Clean up the scene: the box gives up the focus, so the game gets its key repeat back."""
+        self.dialog.input_box.deactivate()
+
+    @override
     def agrees_to_quit(self: Self, event: HashableEvent) -> bool:
         """Pass a quit request on to the scene this dialog belongs to.
 
@@ -801,6 +952,7 @@ class DeleteFrameDialogScene(Scene):
             # Call the callback if provided
             self.on_confirm_callback()
             # Return to previous scene
+            self.dialog.input_box.deactivate()
             self.scene_manager.switch_to_scene(self.previous_scene)
         else:
             LOG.warning("DeleteFrameDialog: Typed text '%s' does not match 'YES'", typed_text)
@@ -814,7 +966,13 @@ class DeleteFrameDialogScene(Scene):
         if self.on_cancel_callback:
             self.on_cancel_callback()
         # Return to previous scene
+        self.dialog.input_box.deactivate()
         self.scene_manager.switch_to_scene(self.previous_scene)
+
+    @override
+    def on_mouse_button_up_event(self, event: MouseButtonEvent) -> None:
+        """Give the box the keys back at any button's release (``_give_the_box_back_the_keys``)."""
+        _give_the_box_back_the_keys(dialog_scene=self, dialog=self.dialog)
 
     @override
     def on_key_down_event(self, event: KeyEvent) -> None:
@@ -869,6 +1027,7 @@ class ConfirmationDialogPanel(BitmappySprite):
         labels: Sequence[str],
         center: tuple[int, int],
         groups: pygame.sprite.LayeredDirty[Any],
+        on_button_clicked: Callable[[int], None] | None = None,
     ) -> None:
         """Lay out and draw the panel.
 
@@ -878,8 +1037,13 @@ class ConfirmationDialogPanel(BitmappySprite):
             labels: The buttons' labels, left to right.
             center: The screen position the panel is centered on.
             groups: The sprite group to join.
+            on_button_clicked: Called with a button's index when a left click began and ended
+                on that button, or None for no one to tell.
 
         """
+        self.on_button_clicked = on_button_clicked
+        # The button the left press that is down landed on, or None (off every button)
+        self.button_pressed: int | None = None
         self.title_surface = render_label(
             font=relative_font(size=CONFIRMATION_TITLE_FONT_SIZE),
             text=title,
@@ -953,6 +1117,28 @@ class ConfirmationDialogPanel(BitmappySprite):
                 return index
         return None
 
+    @override
+    def on_left_mouse_button_down_event(self: Self, event: MouseButtonEvent) -> None:
+        """Note the button the press landed on (the scene hands the panel the press under it)."""
+        self.button_pressed = self.button_at(position=event.pos)
+
+    @override
+    def on_left_mouse_button_up_event(self: Self, event: MouseButtonEvent) -> None:
+        """Click the button this release landed on, if the press landed on it too.
+
+        The scene hands the panel this release because it got the press (pointer capture,
+        ``Scene.hand_press_to_sprites``), wherever the pointer is now. A press on one button
+        let go of over another, or off every button, chooses neither.
+        """
+        pressed = self.button_pressed
+        self.button_pressed = None
+        if (
+            pressed is not None
+            and pressed == self.button_at(position=event.pos)
+            and self.on_button_clicked is not None
+        ):
+            self.on_button_clicked(pressed)
+
     def focus(self: Self, *, index: int) -> None:
         """Focus a button and draw the change."""
         self.focused_index = index
@@ -990,7 +1176,7 @@ class ConfirmationDialogPanel(BitmappySprite):
         mark_dirty_for_redraw(self)
 
 
-class ConfirmationDialogScene(Scene):
+class ConfirmationDialogScene(BuiltInScene):
     """A question with a row of choices, shown over the scene that asks it.
 
     The scene below is paused, not cleaned up (``PAUSES_PREVIOUS_SCENE``), so it comes back as
@@ -999,7 +1185,8 @@ class ConfirmationDialogScene(Scene):
     - Keyboard: Left and Right (or Tab) move the focus round the row, Enter or Space chooses the
       focused button, Esc chooses the cancel button. No key release quits from here.
     - Controller: D-pad Left and Right move the focus, A chooses it, B cancels.
-    - Mouse: a left click released on a button chooses it.
+    - Mouse: a left click pressed and released on the same button chooses it (the panel is
+      handed the press under it, so its release follows it: ``Scene.hand_press_to_sprites``).
 
     Choosing runs the choice's ``on_choose`` and goes to the scene it returns, or back to the
     scene below when it returns None. A quit request (a window close) is passed on to the scene
@@ -1009,6 +1196,7 @@ class ConfirmationDialogScene(Scene):
     log = LOG
     NAME = 'ConfirmationDialog'
     PAUSES_PREVIOUS_SCENE: ClassVar[bool] = True
+    WHEEL_NOTCHES_ARE_CLICKS: ClassVar[bool] = False
 
     def __init__(
         self: Self,
@@ -1059,6 +1247,7 @@ class ConfirmationDialogScene(Scene):
             labels=[choice.label for choice in self.choices],
             center=(self.screen_width // 2, self.screen_height // 2),
             groups=self.all_sprites,
+            on_button_clicked=lambda index: self.choose(index=index),
         )
         self.panel.focus(index=default_choice)
 
@@ -1126,10 +1315,3 @@ class ConfirmationDialogScene(Scene):
             self.choose(index=self.focused_choice)
         elif event.button == pygame.CONTROLLER_BUTTON_B:
             self.choose(index=self.cancel_choice)
-
-    @override
-    def on_left_mouse_button_up_event(self: Self, event: MouseButtonEvent) -> None:
-        """Choose the button the click was released on, if any."""
-        index = self.panel.button_at(position=event.pos)
-        if index is not None:
-            self.choose(index=index)

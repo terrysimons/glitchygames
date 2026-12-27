@@ -6,7 +6,6 @@ static sprites, animated sprites, and legacy sprites, and that 65 colors no long
 """
 
 import tempfile
-import time
 from pathlib import Path
 
 import pygame
@@ -327,33 +326,34 @@ class TestCharacterLimitEnforcement:
         assert '[colors."."]' in content  # Black should map to '.'
         assert '[colors."a"]' in content  # Red should map to 'a'
 
-    def test_character_limit_performance(self, mocker):
-        """Test that character limit enforcement is efficient."""
+    def test_too_many_colors_is_refused_before_anything_is_encoded_or_written(self, mocker):
+        """Too many colors is refused at the color map, before the text is built or written.
+
+        The property is the work done, not the time it takes: the encoding step
+        (``write_sprite_toml``) and the file write (``write_text_whole``) never run, and no
+        file appears.
+        """
         # Create a sprite with one more color than the glyph list holds
-        sprite = BitmappySprite(x=0, y=0, width=8, height=8, name='test_performance')
+        sprite = BitmappySprite(x=0, y=0, width=8, height=8, name='test_refused_early')
 
         sprite.pixels = distinct_colors(GLYPH_LIST_LIMIT + 1)
         sprite.pixels_across = GLYPH_LIST_LIMIT + 1
         sprite.pixels_tall = 1
 
-        # Measure time to detect limit violation
-        start_time = time.time()
-
+        encoder = mocker.patch('glitchygames.sprites.animated.write_sprite_toml')
+        writer = mocker.patch('glitchygames.sprites.animated.write_text_whole')
         # Patch the sprite's logger to check what it logs (and keep the output quiet)
         mock_log = mocker.patch.object(sprite, 'log')
+        destination = self.temp_path / 'test_refused_early.toml'
         with pytest.raises(ValueError, match='Too many colors'):
-            sprite.save(str(self.temp_path / 'test_performance.toml'), 'toml')
+            sprite.save(str(destination), 'toml')
 
-        # Verify the EXCEPTION log messages were called (inside except blocks)
-        # One writer: the save is refused before anything is deflated or written
+        # One writer: the save is refused before anything is encoded or written
         assert mock_log.exception.call_count == 1
         assert 'Error in save' in mock_log.exception.call_args_list[0][0][0]
-
-        end_time = time.time()
-        execution_time = end_time - start_time
-
-        # Should be fast (less than 1 second)
-        assert execution_time < 1.0, 'Character limit enforcement should be fast'
+        encoder.assert_not_called()
+        writer.assert_not_called()
+        assert not destination.exists()
 
     def test_character_mapping_consistency(self):
         """Test that character mapping is consistent across different save modes."""

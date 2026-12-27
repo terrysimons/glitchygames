@@ -62,7 +62,12 @@ class ChatCompletions(Protocol):
     """The chat completions endpoint."""
 
     def create(
-        self, *, model: str, messages: list[dict[str, Any]], max_tokens: int | None = None
+        self,
+        *,
+        model: str,
+        messages: list[dict[str, Any]],
+        max_tokens: int | None = None,
+        seed: int | None = None,
     ) -> ChatResponse:
         """Request a chat completion."""
         ...

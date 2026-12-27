@@ -11,10 +11,15 @@ import pygame
 import pytest
 
 from glitchygames.display_mode import set_display_mode
+from glitchygames.recording import post_input_event
+from glitchygames.replay.tools.golden_traces import golden_game, press, release
+from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
 from paddleslap import Game, PaddleSlapGameOverScene
+from tests.running_game_support import running_game
 from tests.state.recording_saves import saves_holding
 
 LOG = logging.getLogger(__name__)
+FRAME_SECONDS = 1 / 60
 
 
 class TestGameOverIntegration:
@@ -51,6 +56,40 @@ class TestGameOverIntegration:
         assert game.previous_scene == game
         # The high score was saved in the temporary save directory
         assert any((save_directory / 'paddleslap').iterdir())
+
+
+@pytest.mark.draws_frames
+def test_pausing_as_the_last_ball_dies_saves_the_score_once():
+    """SPACE let go in the frame the game ends: PAUSED, then the game over, with one new score.
+
+    The resumed game ran another frame, found no balls and saved the rally again
+    (bugs/2026-12-16-a-pause-in-the-frame-the-game-ends-loses-the-game-over.md).
+    """
+
+    def run_frame_with(*posted: pygame.event.Event) -> None:
+        for event in posted:
+            post_input_event(event)
+        manager.dt = FRAME_SECONDS
+        manager.run_frame()
+
+    with golden_game(scene_class=Game, random_seed=1) as manager:
+        game = manager.active_scene
+        assert isinstance(game, Game)
+        run_frame_with(press(pygame.K_SPACE))
+        for ball in game.balls:
+            ball.kill()
+
+        run_frame_with(release(pygame.K_SPACE))
+
+        assert isinstance(manager.active_scene, PauseScene)
+        run_frame_with(press(pygame.K_SPACE))
+        run_frame_with(release(pygame.K_SPACE))
+        game_over = manager.active_scene
+        assert isinstance(game_over, PaddleSlapGameOverScene)
+        assert game_over.high_scores == [{'score': game.rally_count}]
+        assert game.saves.load('high_scores')['scores'] == game_over.high_scores
+        # Draw it: the switch left the screen black
+        run_frame_with()
 
 
 def test_game_over_condition():
@@ -125,3 +164,15 @@ def test_dropping_invalid_high_scores_saves_the_rally_among_the_valid_ones():
 
     assert game._save_high_score() == [{'score': 50}, {'score': 40}]
     assert saves.calls[-1] == ('save', 'high_scores', {'scores': [{'score': 50}, {'score': 40}]})
+
+
+@pytest.mark.draws_frames
+def test_one_escape_asks_to_quit_once():
+    """One Esc, pressed then let go, asks to quit once: on its press, as GameOverScene does.
+
+    The screen inherits GameOverScene's keys: the press quits, and the release is the screen's,
+    never a second quit
+    (bugs/2026-12-19-escape-on-the-pause-or-game-over-screen-asks-to-quit-twice.md).
+    """
+    with running_game(scene_class=PaddleSlapGameOverScene) as (game, _screen):
+        assert game.quits_asked_for_by(pygame.K_ESCAPE) == (1, 0)

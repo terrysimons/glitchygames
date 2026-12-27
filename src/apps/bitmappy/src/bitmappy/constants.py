@@ -24,9 +24,6 @@ MIN_PIXELS_TALL = 1
 MIN_COLOR_VALUE = 0
 MAX_COLOR_VALUE = MAX_COLOR_CHANNEL_VALUE
 
-# Timing and debouncing
-PIXEL_CHANGE_DEBOUNCE_SECONDS = 0.1  # Debounce timer for auto-submit
-
 # Color and training
 SPRITE_ASPECT_RATIO_TOLERANCE = 0.2  # Tolerance for AI training aspect ratio matching
 COLOR_QUANTIZATION_GROUP_DISTANCE_THRESHOLD = 1000  # Squared Euclidean distance for color grouping
@@ -86,3 +83,6 @@ RETRYABLE_CLIENT_ERROR_STATUS_CODES = frozenset({
     HTTPStatus.CONFLICT,
     HTTPStatus.TOO_MANY_REQUESTS,
 })
+
+# What the player reads when a PNG could not be made into a sprite (a drop or a load)
+PNG_CONVERSION_FAILED_MESSAGE = 'Failed to convert PNG to bitmappy format'

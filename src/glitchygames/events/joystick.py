@@ -734,7 +734,11 @@ class JoystickEventManager(JoystickEvents, ResourceManager):
         # The devices door stops polling it (tracked here or not)
         active_sources().devices().forget_device(instance_id=event.instance_id)
 
-        # Need to notify the game first.
+        # The game is told first, while the proxy is still held; the proxy goes however its
+        # handler ends, as the door has already forgotten the device
+        # (bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md)
         if event.instance_id in self.joysticks:
-            self.joysticks[event.instance_id].on_joy_device_removed_event(event)
-            self.joysticks.pop(event.instance_id, None)
+            try:
+                self.joysticks[event.instance_id].on_joy_device_removed_event(event)
+            finally:
+                self.joysticks.pop(event.instance_id, None)

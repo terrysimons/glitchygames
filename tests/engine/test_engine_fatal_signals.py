@@ -89,7 +89,7 @@ A_GAME_THAT_CRASHES = (
 
 
         sys.argv = ['a-game-that-crashes', '--resolution', '320x240', '--log-level', 'error',
-                    '--target-fps', '0', '--no-lucid-circuit']
+                    '--target-fps', '0', '--no-lucid-circuit', '--no-unhandled-events']
         GoldenTraceEngine(game=StillScene)
         """
     )

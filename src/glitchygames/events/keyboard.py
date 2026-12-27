@@ -111,6 +111,18 @@ class KeyboardEventManager(ResourceManager):
             """
             self.game.on_key_chord_up_event(event, self._keys_down())
 
+        def on_keymap_changed_event(self: Self, event: HashableEvent) -> None:
+            """Handle the keyboard layout changing: the game is told; no key state changes.
+
+            Not part of ``KeyboardEvents`` (the sprites' keyboard protocol): a layout change
+            presses and releases nothing, so it goes to the scene alone.
+
+            Args:
+                event (HashableEvent): The event to handle.
+
+            """
+            self.game.on_keymap_changed_event(event)
+
         def _keys_down(self: Self) -> tuple[HashableEvent, ...]:
             """Return the KEYDOWN events of the keys held now, in the order they were pressed.
 

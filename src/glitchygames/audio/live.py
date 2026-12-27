@@ -102,7 +102,12 @@ from glitchygames.audio.synth import (
     to_sound,
 )
 from glitchygames.audio.voices import constant_power_gains
-from glitchygames.engine_context import ContextSlot, current_context
+from glitchygames.engine_context import (
+    ContextSlot,
+    SlotRestore,
+    capture_list_items,
+    current_context,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -187,9 +192,27 @@ class LiveStreamRegistry:
         self._unreleased_reports.clear()
         return reports
 
+    def capture_state(self) -> SlotRestore:
+        """Capture the streams and the kept reports (rule 7 of glitchygames/engine_context.py).
+
+        Returns:
+            Puts the same streams (still alive) and reports back.
+        """
+        streams = list(self._streams)
+        restore_reports = capture_list_items(self._unreleased_reports)
+
+        def restore() -> None:
+            self._streams.clear()
+            self._streams.update(streams)
+            restore_reports()
+
+        return restore
+
 
 LIVE_STREAMS_SLOT: ContextSlot[LiveStreamRegistry] = ContextSlot(
-    name='glitchygames.audio.live.live_streams', factory=LiveStreamRegistry
+    name='glitchygames.audio.live.live_streams',
+    factory=LiveStreamRegistry,
+    capture=LiveStreamRegistry.capture_state,
 )
 
 

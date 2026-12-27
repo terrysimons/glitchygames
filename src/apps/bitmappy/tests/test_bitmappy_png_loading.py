@@ -15,9 +15,11 @@ from typing import TYPE_CHECKING, cast
 import pygame
 import pytest
 from src.apps.bitmappy.tests.real_editor_support import write_sprite_file
-from src.apps.bitmappy.tests.test_bitmappy_film_strip_drop_png import install_mouse_position
+from src.apps.bitmappy.tests.running_editor_support import (
+    RunningEditor,
+    running_editor_with_posted_input,
+)
 
-from glitchygames import events
 from glitchygames.checks import required
 from glitchygames.sprites import AnimatedSprite
 
@@ -80,14 +82,14 @@ def first_row_colors(sprite: AnimatedSprite) -> list[tuple[int, int, int]]:
 BLUE_RED_ROW = [PNG_BLUE] * (PNG_SIZE // 2) + [PNG_RED] * (PNG_SIZE // 2)
 
 
-def decode_converted_sprite(toml_path: str) -> list[list[tuple[int, int, int]]]:
+def decode_converted_sprite(sprite_text: str) -> list[list[tuple[int, int, int]]]:
     """Decode a converted sprite's pixels back into colours.
 
     Returns:
         list[list[tuple[int, int, int]]]: The colour of every pixel, row by row.
 
     """
-    toml_data = tomllib.loads(Path(toml_path).read_text(encoding='utf-8'))
+    toml_data = tomllib.loads(sprite_text)
     glyph_colors = {
         glyph: (color['red'], color['green'], color['blue'])
         for glyph, color in toml_data['colors'].items()
@@ -101,11 +103,15 @@ class TestPNGLoading:
     """The canvas's file load: a PNG is converted first, any other file is loaded as it is."""
 
     def test_detect_png_file_in_load_function(self, bitmap_editor: BitmapEditorScene, tmp_path):
-        """A PNG is converted through the editor's file manager and loads as its pixels."""
+        """A PNG is converted through the editor's file manager and loads as its pixels.
+
+        The conversion is written nowhere beside the picture
+        (bugs/2026-12-17-opening-a-picture-overwrites-the-sprite-beside-it.md).
+        """
         loaded = bitmap_editor.canvas._load_sprite_from_file(str(write_blue_red_png(tmp_path)))
 
         assert first_row_colors(loaded) == BLUE_RED_ROW
-        assert (tmp_path / 'blue_red.toml').exists()
+        assert sorted(path.name for path in tmp_path.iterdir()) == ['blue_red.png']
 
     def test_png_conversion_failure_handling(
         self, bitmap_editor: BitmapEditorScene, tmp_path, mocker
@@ -218,13 +224,15 @@ class TestPNGConversionIntegration:
     """Integration tests for PNG conversion, run on real PNG files by the editor's file manager."""
 
     def test_png_conversion_generates_valid_toml(self, bitmap_editor: BitmapEditorScene, tmp_path):
-        """Test that PNG conversion writes a TOML sprite that decodes to the PNG's pixels."""
+        """PNG conversion gives a sprite's text, in memory, that decodes to the PNG's pixels."""
         png_path = write_blue_red_png(tmp_path)
 
         result = bitmap_editor._file_io.convert_png_to_bitmappy(str(png_path))
 
-        assert result == str(tmp_path / 'blue_red.toml')
-        content = Path(result).read_text(encoding='utf-8')
+        assert result is not None
+        # In memory: nothing is written beside the picture
+        assert sorted(path.name for path in tmp_path.iterdir()) == ['blue_red.png']
+        content = result
         # The pixels keep real newlines in a multi-line string, never escaped ones
         assert 'pixels = """' in content
         assert '\\n' not in content
@@ -246,31 +254,38 @@ class TestPNGConversionIntegration:
                 assert decoded_pixels[row_index][column_index] == MAGENTA
 
 
-def drop_on_the_canvas(editor: BitmapEditorScene, path: Path) -> None:
-    """Drop a file with the mouse over the canvas, as the window delivers it."""
-    canvas_rect = required(editor.canvas.rect, what="the canvas's rect")
-    install_mouse_position((int(canvas_rect.centerx), int(canvas_rect.centery)))
-    editor.on_drop_file_event(events.DropFileEvent(pygame.DROPFILE, file=str(path)))
+def drop_on_the_canvas(editor: RunningEditor, path: Path) -> None:
+    """Drop a file with the mouse over the canvas, posted as the player's input."""
+    canvas_rect = required(editor.scene.canvas.rect, what="the canvas's rect")
+    editor.drop_file_at(path, position=(int(canvas_rect.centerx), int(canvas_rect.centery)))
 
 
+@pytest.mark.draws_frames
 class TestDragAndDropPNG:
-    """Test PNG drag and drop onto the real editor's canvas."""
+    """Test PNG drag and drop onto the real editor's canvas.
 
-    def test_drag_drop_png_file(self, bitmap_editor: BitmapEditorScene, tmp_path):
+    The real running editor: each file is dropped through the engine's frame.
+    """
+
+    def test_drag_drop_png_file(self, tmp_path):
         """A PNG dropped on the canvas is converted and becomes the canvas's sprite."""
-        drop_on_the_canvas(bitmap_editor, write_blue_red_png(tmp_path))
+        with running_editor_with_posted_input(RunningEditor) as editor:
+            editor.settle()
+            drop_on_the_canvas(editor, write_blue_red_png(tmp_path))
 
-        assert first_row_colors(bitmap_editor.canvas.animated_sprite) == BLUE_RED_ROW
+            assert first_row_colors(editor.scene.canvas.animated_sprite) == BLUE_RED_ROW
 
-    def test_drag_drop_non_png_file(self, bitmap_editor: BitmapEditorScene, tmp_path):
+    def test_drag_drop_non_png_file(self, tmp_path):
         """A file neither PNG nor sprite dropped on the canvas is ignored: nothing is converted."""
         text_file = tmp_path / 'notes.txt'
         text_file.write_text('Not a PNG file', encoding='utf-8')
-        sprite_before = bitmap_editor.canvas.animated_sprite
+        with running_editor_with_posted_input(RunningEditor) as editor:
+            editor.settle()
+            sprite_before = editor.scene.canvas.animated_sprite
 
-        drop_on_the_canvas(bitmap_editor, text_file)
+            drop_on_the_canvas(editor, text_file)
 
-        assert bitmap_editor.canvas.animated_sprite is sprite_before
+            assert editor.scene.canvas.animated_sprite is sprite_before
         assert sorted(path.name for path in tmp_path.iterdir()) == ['notes.txt']
 
 

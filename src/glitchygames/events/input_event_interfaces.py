@@ -134,6 +134,20 @@ class KeyboardEventStubs(EventInterface):
         # Synthesized event.
         unhandled_event(self, event, keys)
 
+    def on_keymap_changed_event(self: Self, event: HashableEvent) -> None:
+        """Handle the keyboard layout (keymap) changing.
+
+        Key codes (``pygame.K_*``) and key names follow the layout; scancodes do not. A game
+        showing key names, or binding by key code, reads them again here. The scene receives it,
+        not sprites: no key is pressed or released by it.
+
+        Args:
+            event (HashableEvent): The event to handle (no fields).
+
+        """
+        # KEYMAPCHANGED    none
+        unhandled_event(self, event)
+
 
 # Mixin
 class MouseEvents(EventInterface):  # ruff: ignore[too-many-public-methods]

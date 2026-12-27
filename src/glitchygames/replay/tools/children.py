@@ -75,6 +75,9 @@ MEMBER_TESTS_DIRECTORY_NAME = 'tests'
 # Kill a replay child that runs longer than this (a headless replay of a few hundred frames
 # takes a second or two)
 REPLAY_TIMEOUT_SECONDS = 300.0
+# The options headless_replay_arguments puts after the recording: no window, a quiet log. Read at
+# each call: tests/unhandled_events_raise.py adds --no-unhandled-events to them while a test runs
+HEADLESS_REPLAY_OPTIONS: tuple[str, ...] = ('--headless', '--log-level', 'warning')
 # The forms GAME may take, in the order resolve_game tries them (named in its errors)
 GAME_FORMS = (
     'a script path (contains / or ends in .py)',
@@ -415,7 +418,7 @@ def headless_replay_arguments(*, recording: Path) -> list[str]:
         ``--replay-trace``, the recording, ``--headless`` and a quiet log level.
 
     """
-    return ['--replay-trace', str(recording), '--headless', '--log-level', 'warning']
+    return ['--replay-trace', str(recording), *HEADLESS_REPLAY_OPTIONS]
 
 
 def replay_command(*, entry_point: importlib.metadata.EntryPoint, recording: Path) -> list[str]:

@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
+import functools
 import logging
 import math
+import operator
+import weakref
+from enum import IntEnum
 from typing import TYPE_CHECKING, Any, ClassVar, Self, cast, override
 
 import pygame
@@ -23,11 +27,23 @@ from glitchygames.debug.overlay import OVERLAY_KEYS, DebugPanel
 from glitchygames.dirty_marks import mark_dirty_for_redraw
 from glitchygames.effects.shake import ScreenShake, Shake, ShakeTarget
 from glitchygames.effects.tween import TweenManager
-from glitchygames.engine_context import ContextSlot, current_context
-from glitchygames.events.mouse import MousePointer
+from glitchygames.engine_context import (
+    ContextSlot,
+    SlotRestore,
+    capture_dict_items,
+    capture_list_items,
+    current_context,
+)
+from glitchygames.events.mouse import (
+    MOUSE_BUTTON_LEFT,
+    MOUSE_BUTTON_RIGHT,
+    MOUSE_BUTTON_WHEEL,
+    MOUSE_WHEEL_BUTTONS,
+    sprite_taking_the_wheel,
+    sprites_under_pointer,
+)
 from glitchygames.exit_codes import BUG_REPORT_HINT
 from glitchygames.game_frames import game_frame_clock, restart_game_frame_clock
-from glitchygames.input.action_map import DEFAULT_DEADZONE, normalized_axis_value
 from glitchygames.input.input_devices import (
     InputDevices,
     recorded_devices,
@@ -49,6 +65,7 @@ from glitchygames.pixel_snap import PixelSnapMode, set_active_default_snap_mode
 from glitchygames.randomness import restore_stream_states
 from glitchygames.read_only_views import ReadOnlyView, ReadOnlyViews
 from glitchygames.recording import (
+    EXTERNAL_ORIGIN,
     SCENE_START_DEVICES_HEADER_FIELD,
     discard_events_left_at_the_runs_end,
     is_input_post,
@@ -80,6 +97,7 @@ from glitchygames.sources import (
     set_frame_clock_seconds,
     take_redelivered_events,
 )
+from glitchygames.sprite_calls import call_sprite_handler, sprite_method
 from glitchygames.sprites.animated import AnimatedSprite
 from glitchygames.supervision import PLAYBACK_KIND, ControlEvent
 from glitchygames.timing import DEFAULT_TARGET_FPS, PygameTimer
@@ -104,7 +122,7 @@ if TYPE_CHECKING:
         PlaybackRequest,
         PlaybackSession,
     )
-    from glitchygames.scene_start import SceneStart
+    from glitchygames.scene_start import PressedControl, SceneStart
     from glitchygames.screen_fit import FitScreen
     from glitchygames.sources import RedeliveredEvent
     from glitchygames.supervision import Supervisor
@@ -122,11 +140,14 @@ GAME_ENGINE = "the scene manager's game engine"
 MANAGER_SCREEN = "the scene manager's screen"
 SCENE_SCREEN = "the scene's display surface"
 
-# Input dropped while a transition plays (SceneManager._process_transition_events): presses
+# Input not delivered while a transition plays (SceneManager._process_transition_events): presses
 # and motion, so nothing pressed during a ride acts when it ends. Releases (KEYUP,
 # MOUSEBUTTONUP, JOYBUTTONUP, CONTROLLERBUTTONUP, FINGERUP), quit, window, focus and device
-# events are still delivered, so held-input state (ActionMap) is never left stuck. Motion back
-# to neutral is a release too and is delivered: see is_discarded_during_transition.
+# events are still delivered, so held-input state (ActionMap) is never left stuck; but a key's or
+# button's release goes where its press went (HeldPresses). Stick, trigger
+# and hat motion is neither a press nor a release but the control's new state: the latest value of
+# each axis and hat is held and delivered as the ride ends (the owner, 2026-12-15;
+# bugs/2026-12-15-a-trigger-let-go-during-a-transition-stays-held.md). The rest is dropped.
 # CONTROLLERTOUCHPADUP is a release and is delivered. DROPFILE and DROPTEXT are deliberately
 # delivered too, to the arriving scene: a file or text dropped during a ride should land.
 TRANSITION_DISCARDED_EVENT_TYPES: frozenset[int] = frozenset({
@@ -150,36 +171,296 @@ TRANSITION_DISCARDED_EVENT_TYPES: frozenset[int] = frozenset({
 })
 
 
-# Axis motions whose value is neutral (a stick back at rest) are releases
-_AXIS_MOTION_EVENT_TYPES: frozenset[int] = frozenset({
-    pygame.JOYAXISMOTION,
-    pygame.CONTROLLERAXISMOTION,
+_DEVICE_REMOVED_EVENT_TYPES: frozenset[int] = frozenset({
+    pygame.JOYDEVICEREMOVED,
+    pygame.CONTROLLERDEVICEREMOVED,
 })
-_HAT_CENTRED: tuple[int, int] = (0, 0)
 
 
 def is_discarded_during_transition(event: pygame.event.Event) -> bool:
-    """Report whether a transition frame drops this event.
+    """Report whether a transition frame keeps this event from the scene, by its type alone.
 
-    Presses and motion (TRANSITION_DISCARDED_EVENT_TYPES) are dropped, except motion back to
-    neutral, which releases a held stick or hat: an axis inside ActionMap's DEFAULT_DEADZONE
-    (the value ActionMap treats as zero) or a hat at (0, 0).
+    True for presses and motion (``TRANSITION_DISCARDED_EVENT_TYPES``). Stick, trigger and hat
+    motion is not lost: ``SceneManager._takes_event_during_transition`` holds its latest value for
+    the transition's end before it asks this.
 
     Args:
         event: A raw pygame event.
 
     Returns:
-        True if the event is dropped, False if it is delivered.
+        True if the event is not delivered while the transition plays, False if it is.
 
     """
-    if event.type not in TRANSITION_DISCARDED_EVENT_TYPES:
-        return False
-    if event.type in _AXIS_MOTION_EVENT_TYPES:
-        position = normalized_axis_value(event_type=event.type, value=event.value)
-        return abs(position) >= DEFAULT_DEADZONE
-    if event.type == pygame.JOYHATMOTION:
-        return tuple(event.value) != _HAT_CENTRED
-    return True
+    return event.type in TRANSITION_DISCARDED_EVENT_TYPES
+
+
+# A scene that takes over and hands back (Scene.PAUSES_PREVIOUS_SCENE: the pause screen, the
+# dialog scenes) keeps, for the scene waiting behind it, the releases of keys, mouse buttons and
+# gamepad buttons that scene held, the latest value of each stick axis and hat, and device
+# changes, and the waiting scene gets them once as it is handed back (Scene.next_scene). A press
+# made while the takeover is up is never kept: the resume key is pressed there, and a game must
+# never see it held (the owner, 2026-12-13, mouse buttons included;
+# bugs/2026-12-13-input-changed-during-the-pause-screen-is-lost.md)
+TAKEOVER_PRESS_EVENT_TYPES: frozenset[int] = frozenset({
+    pygame.KEYDOWN,
+    pygame.MOUSEBUTTONDOWN,
+    pygame.JOYBUTTONDOWN,
+    pygame.CONTROLLERBUTTONDOWN,
+})
+TAKEOVER_RELEASE_EVENT_TYPES: frozenset[int] = frozenset({
+    pygame.KEYUP,
+    pygame.MOUSEBUTTONUP,
+    pygame.JOYBUTTONUP,
+    pygame.CONTROLLERBUTTONUP,
+})
+# The input event classes a takeover looks at for the scene behind it
+type TakeoverInputEvent = (
+    events.KeyEvent
+    | events.MouseButtonEvent
+    | events.JoyButtonEvent
+    | events.ControllerButtonEvent
+    | events.JoyAxisEvent
+    | events.ControllerAxisEvent
+    | events.JoyHatEvent
+)
+_TAKEOVER_INPUT_EVENT_CLASSES: tuple[type[TakeoverInputEvent], ...] = (
+    events.KeyEvent,
+    events.MouseButtonEvent,
+    events.JoyButtonEvent,
+    events.ControllerButtonEvent,
+    events.JoyAxisEvent,
+    events.ControllerAxisEvent,
+    events.JoyHatEvent,
+)
+
+
+def _pressed_control(*, event: TakeoverInputEvent | pygame.event.Event) -> PressedControl:
+    """Return which key or button a press or release is: its layer, its device and its number.
+
+    A press and its release give the same answer, so ``HeldPresses`` knows whose a release is.
+
+    Returns:
+        ``('key', None, key)`` for a key, ``('mouse', None, button)`` for a mouse button,
+        ``('joystick' or 'controller', instance id, button)`` for a gamepad button.
+
+    """
+    if event.type in {pygame.KEYDOWN, pygame.KEYUP}:
+        return 'key', None, event.dict.get('key', 0)
+    if event.type in {pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP}:
+        return 'mouse', None, event.dict.get('button', 0)
+    is_joystick = event.type in {pygame.JOYBUTTONDOWN, pygame.JOYBUTTONUP}
+    layer = 'joystick' if is_joystick else 'controller'
+    return layer, event.dict.get('instance_id', event.dict.get('joy')), event.dict.get('button', 0)
+
+
+def _controls_down(*, snapshot: InputSnapshot) -> list[PressedControl]:
+    """Return the keys and buttons a recording's polled input says are down.
+
+    Not in it, so not told here: a mouse button past the third, a button of a device the game
+    never opened, a key pygame has no ``K_*`` name for, and any key in a recording made before key
+    codes were recorded (glitchygames/input/state.py).
+
+    Args:
+        snapshot: The polled input, rebuilt from a recording.
+
+    Returns:
+        Each control, as ``_pressed_control`` names it.
+
+    """
+    controls: list[PressedControl] = [('key', None, key) for key in snapshot.held_key_codes or ()]
+    controls.extend(
+        ('mouse', None, button)
+        for button, is_down in enumerate(snapshot.mouse_buttons, start=1)
+        if is_down
+    )
+    for layer, device_buttons in (
+        ('joystick', snapshot.device_buttons),
+        ('controller', snapshot.controller_buttons),
+    ):
+        controls.extend(
+            (layer, instance_id, button)
+            for instance_id, buttons in device_buttons.items()
+            for button, is_down in enumerate(buttons)
+            if is_down
+        )
+    return controls
+
+
+class PressGivenTo(IntEnum):
+    """Who was given the press of a key or button that is down, from least to most.
+
+    Attributes:
+        NOBODY: A transition dropped it, or it is a wheel notch the scene takes as no click.
+        TAKEOVER: A scene taking over for the one waiting behind it (the pause screen, a dialog).
+        SCENE: Any other scene.
+
+    """
+
+    NOBODY = 0
+    TAKEOVER = 1
+    SCENE = 2
+
+
+class HeldPresses:
+    """Which keys and buttons are down, and who was given the press: a release goes there too.
+
+    The one record for transitions and takeovers:
+
+    - A transition drops presses, so it drops their releases too, however late they come: a scene
+      never gets a release with no press. So it is with a wheel notch pressed in a scene that takes
+      none as a click (``Scene.WHEEL_NOTCHES_ARE_CLICKS``), or over a sprite that takes the wheel
+      (``SceneManager._wheel_press_is_nobodys``).
+    - A release on a takeover is kept for the scene behind it, unless only a takeover was given the
+      press (``Scene.keep_input_for_scene_behind``).
+    - The release of a press a scene was given always arrives, or the control would stay held
+      (BUGS.md #55).
+
+    Bug records: bugs/2026-12-16-a-press-made-during-a-transition-arrives-as-a-lone-release.md and
+    bugs/2026-12-16-key-repeat-on-a-pause-screen-leaves-the-games-key-held.md.
+
+    Every key, mouse button and gamepad button event of a run goes through ``drops_release``, in
+    order, just before it is delivered. A control whose device is unplugged may stay noted: SDL
+    never gives an instance id twice.
+    """
+
+    def __init__(
+        self: Self,
+        *,
+        down: Sequence[PressedControl] = (),
+        dropped: Sequence[PressedControl] = (),
+    ) -> None:
+        """Start with nothing down, or with what was down as a playback's scene began.
+
+        Args:
+            down: The controls that were down: a scene's, unless dropped. One a takeover was given
+                is not told apart (plans/future-work.md, "A key held since a pause screen").
+            dropped: Those whose press no scene was given (``PressGivenTo.NOBODY``).
+
+        """
+        self._given_to: dict[PressedControl, PressGivenTo] = {
+            **dict.fromkeys(down, PressGivenTo.SCENE),
+            **dict.fromkeys(dropped, PressGivenTo.NOBODY),
+        }
+        # The control let go last, and who had its press: the release being delivered
+        self._let_go_last: tuple[PressedControl, PressGivenTo] | None = None
+        # The control pressed last, and whether it was already down: the press being delivered
+        self._pressed_last: tuple[PressedControl, bool] | None = None
+
+    @property
+    def dropped(self: Self) -> tuple[PressedControl, ...]:
+        """The controls still down whose press no scene was given, in a fixed order."""
+        dropped = [
+            control
+            for control, given_to in self._given_to.items()
+            if given_to is PressGivenTo.NOBODY
+        ]
+        return tuple(sorted(dropped, key=str))
+
+    def drops_release(
+        self: Self, *, event: pygame.event.Event, press_goes_to: PressGivenTo
+    ) -> bool:
+        """Note a press or release, and report whether it is the release of a dropped press.
+
+        Which presses a transition drops is ``is_discarded_during_transition``'s to say.
+
+        A press of a control already down is key repeat, not a new press, so it never lowers who
+        has the control: one in a transition or on a takeover takes no key from the scene that
+        holds it. One a scene is given makes the key the scene's, so the scene gets the release.
+
+        Args:
+            event: A raw pygame event.
+            press_goes_to: Who gets the event, if it is a press.
+
+        At a window focus loss the keys held are forgotten. SDL 2.32 (pygame-ce 2.5.8) sends every
+        held key's release before the focus-lost event, so on a live run nothing is held by then;
+        the forgetting defends a recorded or other event stream that has the focus loss without
+        those releases: the key's next press is then a new press, not a repeat of the old one, and
+        ends any key capture left from before (``Scene._handle_focused_sprite_events``). A
+        release that does come later is still delivered (a release with no press noted is a
+        scene's). Mouse and gamepad buttons are kept (plans/future-work.md, "Should the engine
+        send releases for presses held through a focus loss").
+
+        Returns:
+            True for the release of a press no scene was given, False for anything else.
+
+        """
+        if event.type == pygame.WINDOWFOCUSLOST:
+            self._given_to = {
+                control: given_to
+                for control, given_to in self._given_to.items()
+                if control[0] != 'key'
+            }
+            return False
+        if event.type in TAKEOVER_PRESS_EVENT_TYPES:
+            control = _pressed_control(event=event)
+            self._pressed_last = (control, control in self._given_to)
+            self._given_to[control] = max(
+                press_goes_to, self._given_to.get(control, PressGivenTo.NOBODY)
+            )
+            return False
+        if event.type not in TAKEOVER_RELEASE_EVENT_TYPES:
+            return False
+        control = _pressed_control(event=event)
+        # One with no press noted was pressed before the run or playback began: a scene's
+        given_to = self._given_to.pop(control, PressGivenTo.SCENE)
+        self._let_go_last = (control, given_to)
+        return given_to is PressGivenTo.NOBODY
+
+    def is_release_of_takeover_press(self: Self, *, event: TakeoverInputEvent) -> bool:
+        """Report whether the release being delivered is of a press only a takeover was given.
+
+        Args:
+            event: The release.
+
+        Returns:
+            True if it is.
+
+        """
+        return self._let_go_last == (_pressed_control(event=event), PressGivenTo.TAKEOVER)
+
+    def is_repeat_of_held_press(
+        self: Self, *, event: TakeoverInputEvent | pygame.event.Event
+    ) -> bool:
+        """Report whether the press being delivered is key repeat: its control was already down.
+
+        Args:
+            event: The press.
+
+        Returns:
+            True if it is.
+
+        """
+        return self._pressed_last == (_pressed_control(event=event), True)
+
+
+def _keeping_input_for_scene_behind(
+    *, scene: Scene, handler: Callable[..., Any]
+) -> Callable[..., Any]:
+    """Wrap a takeover's handler so the input it is handed is kept for the scene behind it first.
+
+    Returns:
+        The handler, as called, after ``scene.keep_input_for_scene_behind``.
+
+    """
+
+    def keep_then_handle(*args: Any, **kwargs: Any) -> object:
+        scene.keep_input_for_scene_behind(event=args[0] if args else kwargs.get('event'))
+        return handler(*args, **kwargs)
+
+    return keep_then_handle
+
+
+def is_takeover(*, scene: Scene | None) -> bool:
+    """Say whether a scene takes over and hands back (a pause screen, a dialog).
+
+    Args:
+        scene: The scene, or None.
+
+    Returns:
+        Whether it does. (``is True``: a test's Mock scene reports a truthy Mock.)
+
+    """
+    return scene is not None and scene.PAUSES_PREVIOUS_SCENE is True
 
 
 def required_scene(*, next_scene: object) -> Scene | None:
@@ -215,12 +496,42 @@ def _no_scene_managers() -> dict[type[SceneManager], SceneManager | None]:
     return {}
 
 
+def _capture_scene_managers(
+    managers: dict[type[SceneManager], SceneManager | None],
+) -> SlotRestore:
+    """Capture which scene managers the context has, and each one's run state.
+
+    Rule 7 of glitchygames/engine_context.py: a manager made during a failed build is dropped
+    again, and an earlier run's manager gets back what the build changed
+    (``SceneManager.capture_run_state``).
+
+    Args:
+        managers: The context's managers, by class.
+
+    Returns:
+        Puts them back in place.
+
+    """
+    restores = [
+        capture_dict_items(managers),
+        *(manager.capture_run_state() for manager in managers.values() if manager is not None),
+    ]
+
+    def restore() -> None:
+        for restore_part in restores:
+            restore_part()
+
+    return restore
+
+
 # Each engine context's scene managers, by the class constructed (glitchygames.engine_context).
 # A class answers with its own entry, else its nearest base class's along its MRO, as the class
 # attribute SceneManager._instance it replaces did (a subclass without an entry of its own got
 # its base class's manager)
 SCENE_MANAGERS_SLOT: ContextSlot[dict[type[SceneManager], SceneManager | None]] = ContextSlot(
-    name='glitchygames.scenes.scene.scene_managers', factory=_no_scene_managers
+    name='glitchygames.scenes.scene.scene_managers',
+    factory=_no_scene_managers,
+    capture=_capture_scene_managers,
 )
 
 
@@ -260,6 +571,38 @@ def _scene_manager_for_class(*, scene_manager_class: type[SceneManager]) -> Scen
     return None
 
 
+def is_key_repeat_in_the_current_context(*, event: object) -> bool:
+    """Report whether a key press is SDL's repeat of a key already down, as it is delivered.
+
+    For ``ActionMap`` (glitchygames/input/action_map.py), which names an action for a key's
+    press only, never for its repeats, unless the binding asks for them
+    (bugs/2026-12-19-a-held-key-repeats-its-action.md). The one answer the quit gate uses too
+    (``SceneManager.quit_game``): True only while that repeat is being delivered
+    (``SceneManager.is_key_repeat_being_delivered``), so a key-down asked about outside its
+    delivery (saved and handled later) is a press, whatever was delivered since.
+
+    Every scene manager the context holds is asked, whatever class it is held under (a subclass
+    made before any ``SceneManager()`` is held under its own class only): only the one delivering
+    the event can say yes. None is made.
+
+    Args:
+        event: The event (a key press; anything else is no repeat).
+
+    Returns:
+        True for the key press being delivered when its key was already down; False for anything
+        else, outside a delivery, and when the context has no scene manager (a map used outside a
+        running game).
+
+    """
+    if not isinstance(event, events.KeyEvent) or event.type != pygame.KEYDOWN:
+        return False
+    scene_managers = current_context().value(slot=SCENE_MANAGERS_SLOT).values()
+    return any(
+        scene_manager is not None and scene_manager.is_key_repeat_being_delivered(event=event)
+        for scene_manager in scene_managers
+    )
+
+
 def release_live_voices_in_the_current_context() -> None:
     """Silence the current context's live voices and give their channels back.
 
@@ -269,6 +612,26 @@ def release_live_voices_in_the_current_context() -> None:
     scene_manager = _scene_manager_for_class(scene_manager_class=SceneManager)
     if scene_manager is not None:
         scene_manager.release_live_voices()
+
+
+def quit_in_the_current_context() -> bool:
+    """Ask the current context's scene manager to end the run (``SceneManager.quit``), if any.
+
+    For ``GameEngine.quit_game``, which pygame also calls at every ``pygame.quit()``
+    (``pygame.register_quit``): looked up without making a scene manager. With none there is no
+    run to end, and nothing is posted: a QUIT posted then would be lost anyway, as
+    ``pygame.quit()`` empties SDL's queue after its quit callbacks run.
+
+    Returns:
+        True when a scene manager was asked, False when the context has none.
+
+    """
+    scene_manager = _scene_manager_for_class(scene_manager_class=SceneManager)
+    if scene_manager is None:
+        LOG.debug('No scene manager in this context: no run to quit, no QUIT posted')
+        return False
+    scene_manager.quit()
+    return True
 
 
 def _current_engine_options(owner: type) -> dict[str, Any] | None:
@@ -346,9 +709,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         self.active_scene: Scene | None = None
         self.next_scene: Scene | None = self.active_scene
         self.previous_scene: Scene | None = self.active_scene
-        # The scene behind the pause screen (Scene.PAUSES_PREVIOUS_SCENE): still set up, never
-        # cleaned up while it waits; cleaned up once if it is left without being unpaused
-        self._paused_scene: Scene | None = None
+        self._initialize_scene_switching()
         self.quit_requested: bool = False
         # Frames finished this run; the doors' end_frame receives each frame's number
         self.frame_number: int = 0
@@ -359,8 +720,9 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
 
         # Scene transition support
         self._active_transition: Transition | None = None  # Transition object during effect
-        # The requested switch, as its next scene and its transition
-        self._pending_transition: tuple[Scene | None, Transition] | None = None
+        # The transition being started, as its next scene and itself, or one asked for before any
+        # scene was on screen, which the first one then holds (_pending_transition)
+        self._transition_no_scene_holds: tuple[Scene | None, Transition] | None = None
 
         # Paces a frame when the engine has no timer (a bare manager, or the engine's timer
         # failed to start): the pygame backend, which reads time through glitchygames.clock
@@ -421,6 +783,35 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
 
         # Mark as initialized to prevent re-initialization
         self._initialized = True
+
+    def _initialize_scene_switching(self: Self) -> None:
+        """Make the scene switching state (``__init__``): what waits, and what an event asked."""
+        # The scene behind the pause screen (Scene.PAUSES_PREVIOUS_SCENE): still set up, never
+        # cleaned up while it waits; cleaned up once if it is left without being unpaused
+        self._paused_scene: Scene | None = None
+        # True while switch_to_scene leaves one scene and sets up the next, and while a playback
+        # scope's scenes are cleaned up at its end: a stop asked for then (in a setup() or
+        # cleanup()) tears nothing down, or the rest of the change would undo it
+        self._switch_in_progress: bool = False
+        # Whether an event is being delivered (deliver_event), and what was asked for during it:
+        # a scene to unpause; then the last switch, its scene in a tuple (None is a scene to
+        # switch to: it ends the run); and a stop, which nothing asked for later undoes
+        self._delivering_event: bool = False
+        # Whether the event being delivered is SDL's repeat of a key already down: a quit asked
+        # for meanwhile posts no QUIT (quit_game), as the key's press already asked
+        self._delivering_key_repeat: bool = False
+        self._unpause_asked_for_in_event: Scene | None = None
+        self._switch_asked_for_in_event: tuple[Scene | None] | None = None
+        self._stop_asked_for_in_event: bool = False
+        # While a transition plays: the latest motion of each stick axis, trigger and hat, with
+        # its origin (hold_latest_control), delivered as the transition ends
+        self._motion_held_during_transition: list[tuple[pygame.event.Event, str]] = []
+        # Who was given the press of each key and button that is down; and the live game's, set
+        # aside while a playback scope plays
+        self._held_presses = HeldPresses()
+        self._live_held_presses_behind_scope: HeldPresses | None = None
+        # The overlay keys whose last press the debug overlay took: their repeats are its too
+        self._overlay_keys_pressed: set[int] = set()
 
     def _initialize_supervision(self: Self) -> None:
         """Make the supervision state (``__init__``): supervisors, handlers, control events."""
@@ -508,6 +899,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
 
         """
         if self.active_scene is not None:
+            self.active_scene.keep_device_change_for_scene_behind(device=device, is_added=True)
             self.active_scene.on_input_device_added(device=device)
 
     def on_input_device_removed(self: Self, *, device: InputDevice) -> None:
@@ -518,6 +910,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
 
         """
         if self.active_scene is not None:
+            self.active_scene.keep_device_change_for_scene_behind(device=device, is_added=False)
             self.active_scene.on_input_device_removed(device=device)
 
     # This enables collided_sprites in sprites.py, since SceneManager is
@@ -534,6 +927,59 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             return self.active_scene.all_sprites
 
         return None
+
+    def takes_wheel_notches_as_clicks(self: Self) -> bool:
+        """Answer for the active scene.
+
+        Returns:
+            bool: The active scene's WHEEL_NOTCHES_ARE_CLICKS, or True without a scene.
+
+        """
+        return self.active_scene is None or self.active_scene.WHEEL_NOTCHES_ARE_CLICKS
+
+    def _wheel_press_is_nobodys(self: Self) -> bool:
+        """Decide who owns a wheel notch, at its press: the one place it is decided.
+
+        No scene owns it when the active scene takes no notch as a click
+        (``Scene.WHEEL_NOTCHES_ARE_CLICKS``), or when a sprite that takes the wheel
+        (``TAKES_MOUSE_WHEEL``, ``sprite_taking_the_wheel``) is under the frame's pointer: the
+        notch is then that sprite's turn. Else the active scene owns it. ``HeldPresses`` notes the
+        answer with the press (``_drops_outside_transition``), and the release goes the same way
+        wherever it lands, in whatever frame: a scene gets both halves of a notch or neither.
+
+        Returns:
+            bool: True when no scene owns the notch being pressed.
+
+        """
+        if not self.takes_wheel_notches_as_clicks():
+            return True
+        return sprite_taking_the_wheel(self, position=current_input().mouse_position) is not None
+
+    def withholds_wheel_notch(self: Self, *, event: events.MouseButtonEvent) -> bool:
+        """Say whether the active scene must not get this press or release of button 4 or 5.
+
+        The mouse manager asks it, as its events go to the active scene. A press is withheld when
+        no scene owns its notch (``_wheel_press_is_nobodys``); its release is then dropped before
+        it comes here (``HeldPresses``). A release that does come here is of a press a scene had: a
+        scene that takes no notch as a click still does not get it, but it is kept for the scene
+        behind a takeover first: a notch that opened a dialog is let go in the game
+        (``Scene.keep_input_for_scene_behind``).
+
+        Args:
+            event: The press or release.
+
+        Returns:
+            bool: True when the active scene must not get it.
+
+        """
+        if self.active_scene is None:
+            return False
+        if event.type == pygame.MOUSEBUTTONDOWN:
+            return self._wheel_press_is_nobodys()
+        if self.takes_wheel_notches_as_clicks():
+            return False
+        self.active_scene.keep_input_for_scene_behind(event=event)
+        return True
 
     @property
     def active_scene_start(self: Self) -> SceneStart | None:
@@ -943,12 +1389,48 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         The transition starts on the next frame. During the transition,
         normal scene updates and rendering are paused.
 
+        The scene whose code runs holds the request (``Scene.ask_for_change``), as it does the one
+        ``Scene.transition_to`` makes.
+
         Args:
             next_scene: The scene to transition to.
             transition: A Transition object (FadeTransition, SlideTransition, etc.).
 
         """
-        self._pending_transition = (required_scene(next_scene=next_scene), transition)
+        scene = required_scene(next_scene=next_scene)
+        asking_scene = self._scene_whose_code_runs()
+        if asking_scene is None:
+            self._pending_transition = (scene, transition)
+        else:
+            asking_scene.ask_for_change(next_scene=scene, transition=transition)
+
+    @property
+    def _pending_transition(self: Self) -> tuple[Scene | None, Transition] | None:
+        """The transition asked for or being started, as its next scene and itself, or None.
+
+        Set only here, for one that no scene holds.
+        """
+        if self._transition_no_scene_holds is not None:
+            return self._transition_no_scene_holds
+        change = self.active_scene.change_asked_for if self.active_scene is not None else None
+        if change is None or change[1] is None:
+            return None
+        return (change[0], change[1])
+
+    @_pending_transition.setter
+    def _pending_transition(
+        self: Self, pending_transition: tuple[Scene | None, Transition] | None
+    ) -> None:
+        self._transition_no_scene_holds = pending_transition
+
+    def _scene_whose_code_runs(self: Self) -> Scene | None:
+        """The scene a sound played or a scene change asked for now belongs to.
+
+        Returns:
+            The one in ``setup()``, else the active scene, or None.
+
+        """
+        return self._scene_in_setup if self._scene_in_setup is not None else self.active_scene
 
     def _start_transition(self: Self, next_scene: Scene | None, transition: Transition) -> None:
         """Capture screenshots and begin a transition effect.
@@ -958,11 +1440,11 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             transition: The Transition object.
 
         """
+        self._pending_transition = (next_scene, transition)
         old_surface = self._capture_outgoing_scene()
 
         # Set up the new scene (off-screen) so we can capture it
         self.previous_scene = self.active_scene
-        self._clear_outgoing_scene_pending_switch()
         scene = next_scene
         self._leave_current_scene(next_scene=scene)
         unpausing = scene is not None and scene is self._paused_scene
@@ -987,6 +1469,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         # Start the transition effect with both screenshots
         transition.start(old_surface, new_surface)
         self._active_transition = transition
+        self._pending_transition = None
 
     def _capture_outgoing_scene(self: Self) -> pygame.Surface:
         """Screenshot the scene being left, without its player and without a WORLD shake.
@@ -1146,13 +1629,32 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         return self.screen.copy() if self.screen else pygame.Surface((800, 600))
 
     def _finalize_transition(self: Self) -> None:
-        """Complete a transition and resume normal scene rendering."""
+        """Complete a transition and resume normal scene rendering.
+
+        Last, the stick, trigger and hat motion held during it is delivered, so the scene knows
+        where each control is before its first frame.
+        """
         self._active_transition = None
         # Force a full redraw of the active scene (the frame loop stops when there is none, so
         # a transition never finishes without one)
         if self.active_scene:  # pragma: no branch - see above
             for sprite in self.active_scene.all_sprites:
                 mark_dirty_for_redraw(sprite)
+        held_motion, self._motion_held_during_transition = self._motion_held_during_transition, []
+        self._deliver_held_motion(motions=[motion for motion, _origin in held_motion])
+
+    def _deliver_held_motion(self: Self, *, motions: Sequence[pygame.event.Event]) -> None:
+        """Deliver motion held during a transition, each as an event of its own.
+
+        Each goes to the scene active then, as a frame's events do: a takeover keeps it for the
+        scene behind, and one that hands back on it leaves the rest to that scene.
+
+        Args:
+            motions: The motions, in order.
+
+        """
+        for motion in motions:
+            required(self.game_engine, what=GAME_ENGINE).deliver_pygame_event(pygame_event=motion)
 
     @property
     def in_playback_scope(self: Self) -> bool:
@@ -1251,30 +1753,165 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         self._scope_control_event_handlers.clear()
         self._frame_control_events = []
 
-    def begin_run(self: Self) -> None:
+    def begin_run(self: Self) -> InstantReplayJournal | None:
         """Start a new run on this singleton: nothing an earlier run left carries over.
 
         ``GameEngine.__init__`` calls it (a second engine in one process, a recording and then
         its replay, shares this scene manager): frames are numbered from 0 (as
         ``reset_sources()`` restarted the frame clock), supervision is reset
         (``reset_supervision``), and the quit request, the pacing deadline, the SCREEN shake,
-        the stale-display flag, a requested or finished playback scope's state and the
-        instant-replay journal are cleared, and the game-frame clock starts afresh
-        (glitchygames/game_frames.py).
+        the stale-display flag, a transition the last run ended in and the motion it held, a
+        requested or finished playback scope's state and the instant-replay journal are cleared,
+        and the game-frame clock starts afresh (glitchygames/game_frames.py).
+
+        The earlier run's instant-replay journal is detached, not closed: the caller closes it
+        once nothing can fail (a failed engine build puts it back open, rule 7 of
+        glitchygames/engine_context.py).
+
+        Returns:
+            The earlier run's journal, for the caller to close, or None when none was kept.
         """
         self.frame_number = 0
         restart_game_frame_clock()
         self.reset_supervision()
+        self._held_presses = HeldPresses()
+        self._overlay_keys_pressed = set()
         self.quit_requested = False
         self._timer_prev_deadline_ns = None
         self.screen_shake.clear()
         self._display_is_stale = False
+        self._active_transition = None
+        self._pending_transition = None
+        if self.active_scene is not None:
+            # A run that ended in an error can leave its scene here
+            self.active_scene.forget_changes_asked_for()
+        self._motion_held_during_transition = []
         self._requested_playback = None
         self._playback_requesting_scene = None
         self._last_playback_result = None
         self._last_playback_outcome = None
-        self._end_instant_replay_journal()
+        journal, self._instant_replay_journal = self._instant_replay_journal, None
         self._awaiting_first_logic_frame = True
+        return journal
+
+    def capture_run_state(self: Self) -> SlotRestore:
+        """Capture what an engine build changes on this manager (rule 7 of engine_context.py).
+
+        What ``begin_run`` clears, the supervision ``reset_supervision`` forgets, what the
+        build sets (the screen, the update type, the debug overlay's panel, a replay's
+        breakpoint handler) and whether it is initialized (``_reset``, which a game flag tool's
+        harness calls): a failed build puts it back, the earlier run's journal included.
+
+        Returns:
+            Puts it back in place.
+        """
+        # A game flag tool's harness, run inside the build, resets the singleton (_reset), which
+        # marks this manager uninitialized: put back, or the next SceneManager() call would
+        # initialize it afresh, its run state and journal dropped
+        initialized = self._initialized
+
+        def restore_initialized() -> None:
+            self._initialized = initialized
+
+        restores = [
+            restore_initialized,
+            self._capture_frame_state(),
+            self._capture_held_input_state(),
+            self._capture_scene_change_state(),
+            self.screen_shake.capture_state(),
+            capture_list_items(self._supervisors),
+            capture_list_items(self._scope_supervisors),
+            capture_dict_items(self._control_event_handlers),
+            *(capture_list_items(handlers) for handlers in self._control_event_handlers.values()),
+            capture_list_items(self._scope_control_event_handlers),
+        ]
+
+        def restore() -> None:
+            for restore_part in restores:
+                restore_part()
+
+        return restore
+
+    def _capture_frame_state(self: Self) -> SlotRestore:
+        """Capture the frame count, the screen and the frame's settings and flags.
+
+        Returns:
+            Puts them back.
+        """
+        frame_number = self.frame_number
+        screen = self.screen
+        update_type = self.update_type
+        debug_overlay_panel = self.debug_overlay.panel
+        quit_requested = self.quit_requested
+        timer_prev_deadline_ns = self._timer_prev_deadline_ns
+        display_is_stale = self._display_is_stale
+        awaiting_first_logic_frame = self._awaiting_first_logic_frame
+        frame_control_events = self._frame_control_events
+
+        def restore() -> None:
+            self.frame_number = frame_number
+            self.screen = screen
+            self.update_type = update_type
+            self.debug_overlay.panel = debug_overlay_panel
+            self.quit_requested = quit_requested
+            self._timer_prev_deadline_ns = timer_prev_deadline_ns
+            self._display_is_stale = display_is_stale
+            self._awaiting_first_logic_frame = awaiting_first_logic_frame
+            self._frame_control_events = frame_control_events
+
+        return restore
+
+    def _capture_held_input_state(self: Self) -> SlotRestore:
+        """Capture the held presses, the overlay's keys and the motion held for a transition.
+
+        Returns:
+            Puts the same objects back (``begin_run`` replaces them, never changes them).
+        """
+        held_presses = self._held_presses
+        overlay_keys_pressed = self._overlay_keys_pressed
+        motion_held_during_transition = self._motion_held_during_transition
+
+        def restore() -> None:
+            self._held_presses = held_presses
+            self._overlay_keys_pressed = overlay_keys_pressed
+            self._motion_held_during_transition = motion_held_during_transition
+
+        return restore
+
+    def _capture_scene_change_state(self: Self) -> SlotRestore:
+        """Capture the transitions, the active scene's asked changes, playback and the journal.
+
+        Returns:
+            Puts them back.
+        """
+        active_transition = self._active_transition
+        pending_transition = self._pending_transition
+        active_scene = self.active_scene
+        takeover_asked_for = None if active_scene is None else active_scene.takeover_asked_for
+        change_after_takeover = None if active_scene is None else active_scene.change_after_takeover
+        requested_playback = self._requested_playback
+        playback_requesting_scene = self._playback_requesting_scene
+        last_playback_result = self._last_playback_result
+        last_playback_outcome = self._last_playback_outcome
+        instant_replay_journal = self._instant_replay_journal
+
+        def restore() -> None:
+            self._active_transition = active_transition
+            self._pending_transition = pending_transition
+            # Only a change the build forgot is put back: a scene that had asked for none keeps
+            # its class's defaults (forget_changes_asked_for)
+            if active_scene is not None:
+                if active_scene.takeover_asked_for is not takeover_asked_for:
+                    active_scene.takeover_asked_for = takeover_asked_for
+                if active_scene.change_after_takeover is not change_after_takeover:
+                    active_scene.change_after_takeover = change_after_takeover
+            self._requested_playback = requested_playback
+            self._playback_requesting_scene = playback_requesting_scene
+            self._last_playback_result = last_playback_result
+            self._last_playback_outcome = last_playback_outcome
+            self._instant_replay_journal = instant_replay_journal
+
+        return restore
 
     def record_control_event(self: Self, *, kind: str, data: Mapping[str, Any]) -> None:
         """Record a supervisor action in this frame and hand it to its handlers.
@@ -1370,7 +2007,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         # it: their voices pause, then play on (never released for good). The playback's own
         # scene switches set previous_scene to playback scenes, so the live one is the saved
         session = self._playback_session
-        paused_owners = (
+        paused_owners: list[Scene | Transition] = (
             []
             if session is None
             else [
@@ -1379,6 +2016,8 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
                 if owner is not None
             ]
         )
+        # A transition that waits for a takeover's end keeps its sounds, paused, as the scene does
+        paused_owners.extend(self._transitions_waiting_behind_takeovers())
         # The live voices and the library's follow the owner rules, the library's moved by the
         # frame's served dt (glitchygames/audio/engine.py; sound engine impl spec 4.2)
         audio_engine.update(
@@ -1388,6 +2027,22 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             active_transitions=active_transitions,
             paused_owners=paused_owners,
         )
+
+    def _transitions_waiting_behind_takeovers(self: Self) -> list[Transition]:
+        """Return the transitions kept for after a takeover (``Scene.change_after_takeover``).
+
+        Returns:
+            Those of the active scene (a takeover was asked for this frame), of the scene waiting
+            behind one, and of the one waiting behind a playback scope's live scene.
+
+        """
+        waiting_scenes = (
+            self.active_scene,
+            self._paused_scene,
+            self._live_paused_scene_behind_scope,
+        )
+        changes = [scene.change_after_takeover for scene in waiting_scenes if scene is not None]
+        return [change[1] for change in changes if change is not None and change[1] is not None]
 
     def _rumble_devices(self: Self) -> list[RumbleDevice]:
         """Return every device the game sees (``input_devices``): each can be rumbled.
@@ -1459,20 +2114,12 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
                     options.get('sound_cache_memory', DEFAULT_CACHE_MEMORY_MEGABYTES)
                 )
                 * BYTES_PER_MEGABYTE,
-                scene_source=self._scene_for_audio,
+                scene_source=self._scene_whose_code_runs,
                 frame_number=self.frame_number,
                 # Made in gameplay (a first audio call in dt_tick), its compiles are the frame's
                 setup_mode=self._scene_in_setup is not None or self._awaiting_first_logic_frame,
             )
         )
-
-    def _scene_for_audio(self: Self) -> Scene | None:
-        """The scene audio plays belong to: the one in ``setup()``, else the active scene.
-
-        Returns:
-            The scene, or None.
-        """
-        return self._scene_in_setup if self._scene_in_setup is not None else self.active_scene
 
     def _live_pool(self: Self) -> LiveAudio:
         """The live pool ``Sound.start()`` plays on, made on first use from the engine's channels.
@@ -1556,7 +2203,10 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         """Handle the debug overlay keys, then forward key-down events as the proxy would.
 
         F3 toggles the overlay and F4 cycles its panels, unless a sprite in the active scene has
-        keyboard focus (is_active), so typing into text fields is never intercepted. Every other
+        keyboard focus (is_active), so typing into text fields is never intercepted. A repeat of
+        either (the game's key repeat, the key held) goes where its press went: the overlay's
+        does nothing, so a held F3 toggles once, and a sprite's goes to the scene, whose key
+        capture hands it to that sprite, even if the press ended its focus. Every other
         key goes to the active scene (every Scene has the handler, and records the press first),
         or to the game engine when there is no active scene.
 
@@ -1567,12 +2217,22 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             AttributeError: If there is no active scene and the game engine has no handler.
 
         """
-        if event.key in OVERLAY_KEYS and not self._active_scene_has_focused_sprite():
-            self.debug_overlay.handle_key(key=event.key)
-            return
+        if event.key in OVERLAY_KEYS:
+            if self.is_key_repeat(event=event):
+                if event.key in self._overlay_keys_pressed:
+                    return
+            elif not self._active_scene_has_focused_sprite():
+                self._overlay_keys_pressed.add(event.key)
+                self.debug_overlay.handle_key(key=event.key)
+                return
+            else:
+                self._overlay_keys_pressed.discard(event.key)
         if self.active_scene is not None:
-            # Recorded before dispatch, so a quit-key release knows this scene saw the press
-            self.active_scene.record_key_press(key=event.key)
+            # Recorded before dispatch, so a quit-key release knows this scene saw the press. A
+            # repeat is not recorded: the key is still whoever's its first press made it, so a key
+            # a text box took (and ended its typing with) never becomes the scene's quit key
+            if not self.is_key_repeat(event=event):
+                self.active_scene.record_key_press(key=event.key)
             self.active_scene.on_key_down_event(event)
         elif self.game_engine is not None and hasattr(self.game_engine, 'on_key_down_event'):
             self.game_engine.on_key_down_event(event)
@@ -1691,7 +2351,24 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
 
     @override
     def switch_to_scene(self: Self, next_scene: SceneInterface | None) -> None:
-        """Switch to the next scene.
+        """Switch to the next scene: at once, or, inside an event handler, once the event is over.
+
+        Scenes change between events, never during one, so all of an event's handlers run on the
+        scene it began on (``deliver_event``). In an event handler this only asks for the switch:
+        the code after the call, and the event's other handlers, still see the old scene as
+        ``active_scene``, and the next event goes to the new one. Asked for twice in one event,
+        the last wins, and the earlier scene is never set up (asking for the active scene last
+        stays on it). Asked for after ``Scene.unpause``, it is made from the resumed scene, as
+        outside an event. It never replaces a ``stop`` asked for in the event. A handler
+        that raises after asking drops the switch. What the switch itself raises (the new scene's
+        ``setup``) comes out of the engine's event loop, not of this call.
+
+        Anywhere else (``dt_tick``, code outside the frame) it switches before it returns.
+
+        None ends the run, as ``stop`` does: after the frame in progress, with the scene active
+        until then. In an event handler it is asked for like any switch, so a later one in the
+        same event replaces it; elsewhere in a frame nothing undoes it. To end the run, a game
+        calls ``quit``.
 
         The parameter keeps SceneInterface's signature, but the active scene must be a Scene
         (or None, which ends the run): the engine reads the attributes Scene declares.
@@ -1701,16 +2378,89 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
 
         """
         scene = required_scene(next_scene=next_scene)
+        if self._delivering_event:
+            if self._switch_asked_for_in_event is not None:
+                self.log.debug(
+                    'Switching to scene "%s" replaces "%s", asked for in the same event',
+                    scene,
+                    *self._switch_asked_for_in_event,
+                )
+            self._switch_asked_for_in_event = (scene,)
+            return
+        if scene is None and (self._frame_in_progress or self._switch_in_progress):
+            self._end_run_after_this_frame()
+            return
         if scene != self.active_scene:
             self.screen_shake.clear()  # Pause, game over and direct switches never inherit a shake
             self.rumble.clear_sustained()  # ...nor leave a controller buzzing
             # Track the previous scene BEFORE any cleanup or setup
             self.previous_scene = self.active_scene
-            self._clear_outgoing_scene_pending_switch()
             self._reset_scene_timers()
             self._log_scene_switch(scene)
-            self._leave_current_scene(next_scene=scene)
-            self._activate_new_scene(scene)
+            was_in_progress, self._switch_in_progress = self._switch_in_progress, True
+            try:
+                self._leave_current_scene(next_scene=scene)
+                self._activate_new_scene(scene)
+            finally:
+                self._switch_in_progress = was_in_progress
+
+    def unpause_scene(self: Self, *, scene: Scene) -> None:
+        """Hand a paused scene back (``Scene.unpause`` calls it; games call that).
+
+        The scene first gets what was kept for it while the takeover was up, then the switch is
+        made. Both wait, inside an event handler, for the event's end: until then the takeover
+        keeps for the scene, so the rest of this event is not lost, and a handler that raises
+        leaves the scene waiting as it was. A switch asked for earlier in the event is dropped;
+        one asked for later is made too, after this.
+
+        Args:
+            scene: The paused scene.
+
+        """
+        if self._delivering_event:
+            self._unpause_asked_for_in_event = scene
+            self._switch_asked_for_in_event = None
+            return
+        scene.receive_input_kept_while_away()
+        self.switch_to_scene(scene)
+
+    def _deliver_input_kept_for_unpausing_scene(self: Self) -> None:
+        """Give the scene an event unpaused what was kept for it, as that event ends.
+
+        Still part of the event, so before the switch, as outside an event. The unpause and the
+        switch asked for after it go on whatever scene a kept release's handler asks for
+        (plans/future-work.md, "A scene change asked for by a kept release is lost"); a stop it
+        asks for is kept.
+        """
+        unpausing_scene = self._unpause_asked_for_in_event
+        if unpausing_scene is None:
+            return
+        switch_asked_for = self._switch_asked_for_in_event
+        unpausing_scene.receive_input_kept_while_away()
+        self._unpause_asked_for_in_event = unpausing_scene
+        self._switch_asked_for_in_event = switch_asked_for
+
+    def _make_changes_asked_for_in_event(
+        self: Self,
+        *,
+        unpausing_scene: Scene | None,
+        switch_asked_for: tuple[Scene | None] | None,
+        is_stopping: bool,
+    ) -> None:
+        """Make the scene changes an event asked for, now that it is over.
+
+        Args:
+            unpausing_scene: The scene to resume first (it has what was kept for it), or None.
+            switch_asked_for: The scene to switch to then, in a tuple, or None for no switch.
+            is_stopping: Whether the run ends instead of that switch.
+
+        """
+        if unpausing_scene is not None:
+            self.switch_to_scene(unpausing_scene)
+        if is_stopping:
+            self.terminate()
+        elif switch_asked_for is not None:
+            self.switch_to_scene(*switch_asked_for)
 
     def _activate_new_scene(self: Self, scene: Scene | None) -> None:
         """Make a scene active (a switch, and a playback scope's rebuilt scene).
@@ -1744,32 +2494,23 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         if scene:  # Only track performance for real scenes, not None
             AdaptiveClamping().set_current_scene(scene.NAME)
 
-    def _clear_outgoing_scene_pending_switch(self: Self) -> None:
-        """Clear the pending switch of the scene being switched away from.
-
-        Its pending switch has been honoured (or superseded by a transition): without this,
-        a game that paused via next_scene would pause again one frame after resuming, and a
-        scene left through a transition would switch back to a stale next_scene when it is
-        returned to. The incoming scene's next_scene is left alone, because bootstrap scenes
-        request their real scene from __init__.
-        """
-        if self.active_scene is not None:
-            self.active_scene.next_scene = None
-
     def _switch_to_requested_scene(self: Self) -> None:
-        """Perform the plain scene switch the active scene requested via next_scene.
-
-        Runs at the end of a frame, after rendering. A next_scene of None or of the active
-        scene itself means no switch is pending; the scene itself is reset to None, so a game
-        that still says "stay" that way leaves no scene in a reference cycle with itself.
-        """
-        if self.active_scene is None:
+        """Make the change asked for, at the frame's end (``Scene.change_asked_for``)."""
+        change = self.active_scene.change_asked_for if self.active_scene is not None else None
+        if change is None:
             return
-        requested_scene = self.active_scene.next_scene
-        if requested_scene is self.active_scene:
-            self.active_scene.next_scene = None
-        elif requested_scene is not None:
-            self.switch_to_scene(requested_scene)
+        next_scene, transition = change
+        is_handed_back_to_leave = (
+            next_scene is not None
+            and next_scene is self._paused_scene
+            and next_scene.change_after_takeover is not None
+        )
+        # A transition back to a scene that is leaving would run the scene's logic for its
+        # picture: it is handed back plainly
+        if transition is None or is_handed_back_to_leave:
+            self.switch_to_scene(next_scene)
+        else:
+            self._start_transition(next_scene, transition)
 
     @override
     def play(self: Self) -> None:
@@ -2266,6 +3007,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             start_capture.begin_first_logic_frame(
                 fps_event_seconds=self._previous_fps_event_seconds,
                 earlier_internal_event_count=pending_code_post_count(),
+                presses_dropped_before=self._held_presses.dropped,
             )
 
     def _enter_requested_playback(self: Self) -> None:
@@ -2361,6 +3103,38 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         else:
             self._run_scene_frame()
 
+    def _begin_playback_session(self: Self, *, request: PlaybackRequest, live_scene: Scene) -> None:
+        """Save what the scope's end restores, push the scoped doors and serve its flags.
+
+        From the session on, an error ends the scope and ``_exit_playback`` restores all of it.
+
+        Args:
+            request: The scope to enter.
+            live_scene: The active scene, stashed for the scope.
+
+        """
+        session = request.begin_session(
+            live_scene=live_scene,
+            previous_scene=self.previous_scene,
+            fps_event_seconds=self._previous_fps_event_seconds,
+        )
+        push_scoped_sources(sources=request.sources)
+        try:
+            # Events an earlier scope held and has not delivered yet (it ended into a scene
+            # that started this one) belong to the live game: held again, ahead of this scope's
+            # own
+            request.sources.held_live_events[:0] = take_redelivered_events()
+            # From here on an error ends the scope, and _exit_playback restores all of the above
+            self._playback_session = session
+        except BaseException:
+            # No session yet, so _exit_playback has nothing to end: pop the doors here, or they
+            # stay pushed over the live game
+            pop_scoped_sources()
+            raise
+        # The recording's gameplay flag values, before its scene is rebuilt (its setup() may
+        # read one); _exit_playback puts the live run's back (rule 9 of replay/playback.py)
+        session.serve_gameplay_flags()
+
     def _enter_playback(self: Self, *, request: PlaybackRequest) -> None:
         """Begin a playback scope, between frames (glitchygames/replay/playback.py).
 
@@ -2390,29 +3164,18 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         if live_scene is None:  # pragma: no cover - a guard for callers outside the frame loop
             message = f'A {request.kind} playback needs an active scene to return to'
             raise RuntimeError(message)
-        session = request.begin_session(
-            live_scene=live_scene,
-            previous_scene=self.previous_scene,
-            fps_event_seconds=self._previous_fps_event_seconds,
-        )
-        push_scoped_sources(sources=request.sources)
-        try:
-            # Events an earlier scope held and has not delivered yet (it ended into a scene
-            # that started this one) belong to the live game: held again, ahead of this scope's
-            # own
-            request.sources.held_live_events[:0] = take_redelivered_events()
-            # From here on an error ends the scope, and _exit_playback restores all of the above
-            self._playback_session = session
-        except BaseException:
-            # No session yet, so _exit_playback has nothing to end: pop the doors here, or they
-            # stay pushed over the live game
-            pop_scoped_sources()
-            raise
+        self._begin_playback_session(request=request, live_scene=live_scene)
         # The playback's rumble (its scene's pulses and shakes) goes to a controller of its own
         # that reaches no device (_update_frame_services), so the live game's waits untouched.
         # First of all: _exit_playback needs it back whatever fails below (the devices' opening)
         self._live_paused_scene_behind_scope = self._paused_scene
         self._paused_scene = None
+        # The recording's presses are not the player's
+        self._live_held_presses_behind_scope = self._held_presses
+        self._held_presses = HeldPresses(
+            down=_controls_down(snapshot=request.sources.replay.start_input),
+            dropped=request.first_logic_frame.presses_dropped_before,
+        )
         self._live_rumble_behind_scope = self.rumble
         self.rumble = RumbleController(intensity=self.rumble.intensity)
         # The played scene sees the recording's devices, opened through the scope's devices
@@ -2474,7 +3237,8 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         installed doors' latest), and makes the stashed live scene active again without setting it
         up again (its snap mode, the event proxies, the caption and a full redraw), with no shake or
         rumble carried out. The events the scope held for the live game (its own posts, the player's
-        releases, device and window events) are delivered before the next pump in the order they
+        releases, each stick axis's and hat's latest value, device events and the notifications of
+        ``PLAYBACK_HELD_EVENT_TYPES``) are delivered before the next pump in the order they
         were pumped (``sources.redeliver_events``), unless the run is ending (dropped: no frame
         follows). A ``then`` other than the live scene is then switched to normally (the live scene
         is cleaned up as it is left), unless the run is ending.
@@ -2509,6 +3273,8 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             # a scope begins only between transitions)
             self._active_transition = None
             self._pending_transition = None
+            # The motion it held is the playback's too: the live game's next ride must not give it
+            self._motion_held_during_transition = []
             # Supervisors and handlers the scope's code added (its cleanup above included) end
             # with it (rule 4); the live ones stay
             self._remove_scope_supervision()
@@ -2517,12 +3283,19 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             if game_engine is not None:
                 game_engine.exit_playback_devices()
             pop_scoped_sources()
-            restore_stream_states(states=session.saved_random_states)
+            # The random streams and the flag answers as the scope began (rule 9 of
+            # replay/playback.py)
+            session.restore_streams_and_flags()
             set_frame_clock_seconds(seconds=session.saved_frame_clock_seconds)
             self._previous_fps_event_seconds = session.saved_fps_event_seconds
             # The playback's own scene switches set it to playback scenes
             self.previous_scene = session.saved_previous_scene
             self._restore_live_paused_scene()
+            self._held_presses = required(
+                self._live_held_presses_behind_scope,
+                what='the live presses the playback set aside',
+            )
+            self._live_held_presses_behind_scope = None
             # _enter_playback sets it right after the session, before anything that can fail (the
             # devices' opening comes after)
             self.rumble = required(
@@ -2612,11 +3385,15 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
                 own scene was: never cleaned up here.
 
         """
+        was_in_progress, self._switch_in_progress = self._switch_in_progress, True
         try:
             if self.active_scene is not None and self.active_scene is not live_scene:
                 self._cleanup_current_scene()
         finally:
-            self._cleanup_paused_scene()
+            try:
+                self._cleanup_paused_scene()
+            finally:
+                self._switch_in_progress = was_in_progress
 
     def _restore_live_paused_scene(self: Self) -> None:
         """Put the live game's paused scene back behind its pause screen (a scope's end)."""
@@ -2692,12 +3469,12 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             self._advance_still_camera_shake(scene_dt=scene_dt)
         self._present_frame(full_update=False)
 
-        # Check for pending transition (set by Scene.transition_to)
-        if self._pending_transition is not None:
-            self._start_transition(*self._pending_transition)
-            self._pending_transition = None
-        # Check for plain scene switch (no transition, backward compatible)
-        else:
+        waiting_scene = self._paused_scene
+        is_leaving = waiting_scene is not None and waiting_scene.change_after_takeover is not None
+        self._switch_to_requested_scene()
+        if is_leaving and self.active_scene is waiting_scene:
+            # Handed back only now, with a change of its own kept: made at once, or the scene would
+            # run another frame's logic after it asked to leave (PaddleSlap saves its score there)
             self._switch_to_requested_scene()
 
     def _active_camera(self: Self) -> Camera2D | None:
@@ -2778,19 +3555,47 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         )
 
     def stop(self: Self) -> None:
-        """Stop the game."""
+        """End the run after the frame in progress, without asking the scene (``terminate``).
+
+        A game ends its run with ``quit``, which asks the active scene first
+        (``Scene.agrees_to_quit``). This one no scene can refuse.
+        """
         return self.terminate()
 
     @override
     def terminate(self: Self) -> None:
-        """Terminate the scene manager.
+        """End the run: after the frame in progress, or at once when no frame is running.
 
-        A playback scope in progress ends first (the live game comes back, so its scene is
-        the one torn down) and a requested one is dropped. The live voices are released last,
-        persisting ones too: nothing updates them once the game has ended, and one left playing
-        would play on into whatever the process runs next
+        During a frame, wherever it is called, the frame is finished first: its scene stays
+        active, gets the frame's remaining events, is drawn and recorded. Then the frame loop
+        stops and ``end_frames`` tears the run down. Between frames, and as ``end_frames`` calls
+        it, the run is torn down before this returns; a ``setup()`` or ``cleanup()`` that calls it
+        has its switch finished first. A scene played in a demo or an instant replay ends
+        only that playback (``_end_run_after_this_frame``).
+
+        The teardown: a playback scope in progress ends first (the live game comes back, so its
+        scene is the one torn down) and a requested one is dropped. The live voices are released
+        last, persisting ones too: nothing updates them once the game has ended, and one left
+        playing would play on into whatever the process runs next
         (bugs/2026-11-24-pygame-mixer-frees-a-queued-sound-twice.md).
+
+        Inside an event handler it waits until the event is over (``switch_to_scene``), except
+        in one the live game runs during a playback, set off by the played scene's event: that one
+        marks the player's run as over at once. A stop once asked for is never lost to another
+        scene: no switch or unpause asked for in the same event, by this handler or a later one,
+        replaces it.
         """
+        if self._delivering_event:
+            if self.in_playback_scope and live_game_code_running():
+                # The live game's own handler, run by the played scene's event: once the event is
+                # over nothing tells whose stop it was. This tears nothing down, so it need not wait
+                self.quit_requested = True
+                return
+            self._stop_asked_for_in_event = True
+            return
+        if self._frame_in_progress or self._switch_in_progress:
+            self._end_run_after_this_frame()
+            return
         self._requested_playback = None
         self._playback_requesting_scene = None
         self._exit_playback(reason='quit', switches_to_then=False)
@@ -2798,12 +3603,45 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         self.switch_to_scene(None)
         self.release_live_voices()
 
+    def _end_run_after_this_frame(self: Self) -> None:
+        """Have the frame loop stop once the frame in progress is over, asking no scene.
+
+        The rest of the frame needs its scene, so nothing is torn down here
+        (bugs/2026-12-15-stop-during-a-frame-crashes-or-is-ignored.md). Asked by a playback
+        scope's own scene it ends the playback, not the player's game, as that scene's ``quit``
+        does (glitchygames/replay/playback.py, rule 4); a supervisor or handler of the live game
+        that asks while a scope plays ends the run. Except for a ``switch_to_scene(None)`` by a
+        live handler that the played scene's event handler set off: it is made once the event is
+        over, as the played scene's (plans/future-work.md).
+        """
+        if not self._added_by_scope_code():
+            self.quit_requested = True
+            return
+        session = self._playback_session
+        # No session: the scope is already ending (its scene's cleanup asked)
+        if session is not None and session.sources.end_reason is None:
+            session.sources.end_reason = 'recording_quit'
+
     def quit(self: Self) -> None:
         """Quit the game."""
         return self.quit_game()
 
     def quit_game(self: Self) -> None:
-        """Quit the game."""
+        """Ask to end the run: post a QUIT, which ``on_quit_event`` takes in the next frame.
+
+        Asked while SDL's repeat of a held key is being delivered (``deliver_event``), it posts
+        nothing: the key's press asked already, and a repeat is no new press. So a scene or game
+        that quits on a key's press (the pause and game-over screens' ESC, the games' Q) asks once
+        per press however long the key is held, without asking ``is_key_repeat`` itself
+        (bugs/2026-12-19-holding-esc-on-the-pause-screen-asks-to-quit-on-every-repeat.md).
+
+        The one gate, by design (the owner, 2026-12-19): a quit asked while a key's repeat is being
+        delivered is dropped, whoever asks. A "hold a key to quit" feature must ask on the press,
+        never on its repeats.
+        """
+        if self._delivering_key_repeat:
+            self.log.info("Not posting QUIT: asked for by a held key's repeat, not a new press")
+            return
         # put a quit event in the event queue.
         self.log.info('POSTING QUIT EVENT')
         post_event(pygame.event.Event(pygame.QUIT, {}))
@@ -2892,16 +3730,69 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
 
         """
         # Attempt to proxy the call to the active scene.
-        if attr.startswith('on_') and attr.endswith('_event'):
-            try:
-                # Pass it to the active scene for handling
-                return getattr(self.active_scene, attr)
-            except AttributeError:
-                # Pass it to the game engine for suppression
-                return getattr(self.game_engine, attr)
-        else:
+        if not (attr.startswith('on_') and attr.endswith('_event')):
             message = f"'{type(self)}' object has no attribute '{attr}'"
             raise AttributeError(message)
+        return self._active_scene_handler(attr=attr)
+
+    def _active_scene_handler(self: Self, *, attr: str) -> Callable[..., Any]:
+        """Return the active scene's handler, as the proxy hands it out (``__getattr__``).
+
+        Args:
+            attr (str): The handler's name.
+
+        Returns:
+            Callable[..., Any]: The handler: the game engine's with no scene that has it, and a
+            takeover's wrapped to keep the input for the scene behind it.
+
+        """
+        try:
+            # Pass it to the active scene for handling
+            handler = getattr(self.active_scene, attr)
+        except AttributeError:
+            # Pass it to the game engine for suppression
+            return getattr(self.game_engine, attr)
+        receiving_scene = self.active_scene
+        if receiving_scene is not None and receiving_scene.takes_over_input:
+            # A scene taking over keeps what the scene behind it must learn (Scene.next_scene)
+            return _keeping_input_for_scene_behind(scene=receiving_scene, handler=handler)
+        return handler
+
+    def on_mouse_button_down_event(self: Self, event: events.MouseButtonEvent) -> None:
+        """Note that the press reached the active scene, then hand it on as the proxy would.
+
+        Noted before dispatch (``Scene.record_mouse_press``), so a scene that overrides the
+        handler is covered too: its release then is not a lone one.
+
+        There is always an active scene here: a press posted while none is active (during a
+        ``transition_to(None, ...)``) is discarded before it gets to this handler
+        (``TRANSITION_DISCARDED_EVENT_TYPES``). A press with none is a bug, so it raises
+        (``MissingValueError``).
+
+        Args:
+            event: The press.
+
+        """
+        required(self.active_scene, what=ACTIVE_SCENE).record_mouse_press(button=event.button)
+        self._active_scene_handler(attr='on_mouse_button_down_event')(event)
+
+    def on_mouse_button_up_event(self: Self, event: events.MouseButtonEvent) -> None:
+        """Hand the release on as the proxy would, then end the press the scene noted.
+
+        The mouse manager calls this after the button's own release handler, so the press is
+        forgotten once both halves of the release are handed out (``Scene.forget_mouse_press``),
+        also when a handler raises.
+
+        Args:
+            event: The release.
+
+        """
+        receiving_scene = self.active_scene
+        try:
+            self._active_scene_handler(attr='on_mouse_button_up_event')(event)
+        finally:
+            if receiving_scene is not None:
+                receiving_scene.forget_mouse_press(button=event.button)
 
     def handle_event(self, event: events.HashableEvent) -> None:
         """Handle pygame events.
@@ -2972,24 +3863,232 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         active_scene.advance_game_time(seconds=scene_dt)
         active_scene.dt_tick(scene_dt)
 
+    def deliver_event[EventType](
+        self: Self, *, deliver: Callable[[EventType], bool], event: EventType
+    ) -> bool:
+        """Deliver one event to the active scene, then change scenes if it asked to.
+
+        ``GameEngine.process_events`` delivers every event of the frame through here. A manager
+        sends one event to several scene handlers (a release, then its chord), each looked up on
+        the active scene, so these rules hold (docs/architecture/event_system.md):
+
+        - Scenes change between events, never during one: a ``switch_to_scene``,
+          ``Scene.unpause`` or ``stop`` call in a handler is kept until the event is over, and
+          made here, all of it: none does a part at once.
+        - A takeover that asked (``next_scene``) to hand back to the scene waiting behind it does
+          so here, not at the frame's end, so the frame's later events reach that scene. Every
+          other ``next_scene`` waits for the frame's end: a pause screen needs its picture.
+
+        - A quit asked for while a key's repeat is delivered, by any of its handlers, posts no
+          QUIT (``quit_game``): a held key asks once, for its press
+          (bugs/2026-12-19-holding-esc-on-the-pause-screen-asks-to-quit-on-every-repeat.md).
+
+        When delivering raises, the error goes on unchanged, with no switch made and none left for
+        the next event. An event delivered while another still is (a handler that has the engine
+        process events) belongs to the outer one, whose end makes the switch.
+
+        Args:
+            deliver: Runs the event's handlers; returns whether the event was handled.
+            event: The event.
+
+        Returns:
+            What ``deliver`` returned.
+
+        """
+        if self._delivering_event:
+            return self._deliver_noting_key_repeat(deliver=deliver, event=event)
+        self._delivering_event = True
+        try:
+            was_handled = self._deliver_noting_key_repeat(deliver=deliver, event=event)
+            self._deliver_input_kept_for_unpausing_scene()
+        finally:
+            # Before any switch: one that raises must not leave the next event a switch to make
+            self._delivering_event = False
+            unpausing_scene, self._unpause_asked_for_in_event = (
+                self._unpause_asked_for_in_event,
+                None,
+            )
+            switch_asked_for, self._switch_asked_for_in_event = (
+                self._switch_asked_for_in_event,
+                None,
+            )
+            is_stopping, self._stop_asked_for_in_event = self._stop_asked_for_in_event, False
+        self._make_changes_asked_for_in_event(
+            unpausing_scene=unpausing_scene,
+            switch_asked_for=switch_asked_for,
+            is_stopping=is_stopping,
+        )
+        self._hand_back_to_paused_scene()
+        return was_handled
+
+    def _deliver_noting_key_repeat[EventType](
+        self: Self, *, deliver: Callable[[EventType], bool], event: EventType
+    ) -> bool:
+        """Run an event's handlers, noting while they run whether it is a key's repeat.
+
+        The one answer to "is this a repeat?" for the handlers: ``quit_game`` drops a quit asked
+        meanwhile, and every ActionMap names no action for it (``is_key_repeat_being_delivered``,
+        through ``is_key_repeat_in_the_current_context``). Outside a delivery the note is False.
+
+        Args:
+            deliver: Runs the event's handlers; returns whether the event was handled.
+            event: The event.
+
+        Returns:
+            What ``deliver`` returned.
+
+        """
+        delivering_key_repeat_before = self._delivering_key_repeat
+        self._delivering_key_repeat = (
+            isinstance(event, pygame.event.Event)
+            and event.type == pygame.KEYDOWN
+            and self._held_presses.is_repeat_of_held_press(event=event)
+        )
+        try:
+            return deliver(event)
+        finally:
+            self._delivering_key_repeat = delivering_key_repeat_before
+
+    def _hand_back_to_paused_scene(self: Self) -> None:
+        """Switch to the scene waiting behind the active takeover, if the takeover asked to.
+
+        Not while a transition runs, which is not cut off. (One the takeover asked for is made at
+        the frame's end: ``next_scene`` then says nothing.)
+        """
+        if (
+            self._paused_scene is not None
+            and self.active_scene is not None
+            and self.active_scene.next_scene is self._paused_scene
+            and self._active_transition is None
+        ):
+            self.switch_to_scene(self._paused_scene)
+
     def _process_events(self) -> None:
         """Process game engine events."""
         if self.game_engine is not None:
-            self.game_engine.process_events()
+            self.game_engine.process_events(should_discard=self._drops_outside_transition)
+
+    def _drops_outside_transition(self: Self, event: pygame.event.Event) -> bool:
+        """Report whether an ordinary frame keeps this event from the scene.
+
+        Args:
+            event: A raw pygame event.
+
+        Returns:
+            True only for the release of a press no scene was given.
+
+        """
+        is_taking_over = self.active_scene is not None and self.active_scene.takes_over_input
+        press_goes_to = PressGivenTo.TAKEOVER if is_taking_over else PressGivenTo.SCENE
+        if (
+            event.type == pygame.MOUSEBUTTONDOWN
+            and event.dict.get('button') in MOUSE_WHEEL_BUTTONS
+            and self._wheel_press_is_nobodys()
+        ):
+            # The mouse manager withholds the press, which still comes to it
+            # (withholds_wheel_notch), and its release is dropped here, wherever it lands
+            press_goes_to = PressGivenTo.NOBODY
+        return self._held_presses.drops_release(event=event, press_goes_to=press_goes_to)
+
+    def is_key_repeat(self: Self, *, event: events.KeyEvent) -> bool:
+        """Report whether the key press being delivered is SDL's repeat of a key already down.
+
+        A repeat is no new press: the key stays whoever's its first press made it
+        (``HeldPresses``). ``on_key_down_event`` and ``Scene._handle_focused_sprite_events`` ask
+        it. Games never call it.
+
+        Args:
+            event: The key press.
+
+        Returns:
+            True if it is a repeat (``HeldPresses.is_repeat_of_held_press``).
+
+        """
+        return self._held_presses.is_repeat_of_held_press(event=event)
+
+    def is_key_repeat_being_delivered(self: Self, *, event: events.KeyEvent) -> bool:
+        """Report whether this key press is SDL's repeat of a held key, and is being delivered now.
+
+        The delivery-scoped answer (``deliver_event`` notes it for the whole of one event's
+        delivery, ``_deliver_noting_key_repeat``): False between deliveries, so a repeat never
+        leaks into a later frame. ``is_key_repeat_in_the_current_context`` (ActionMap) asks it.
+
+        Args:
+            event: The key press.
+
+        Returns:
+            True while a repeat of this key is being delivered.
+
+        """
+        return self._delivering_key_repeat and self.is_key_repeat(event=event)
+
+    def is_release_of_takeover_press(self: Self, *, event: TakeoverInputEvent) -> bool:
+        """Report whether the release being delivered is of a press only a takeover was given.
+
+        ``Scene.keep_input_for_scene_behind`` asks it. Games never call it.
+
+        Args:
+            event: The release.
+
+        Returns:
+            True if it is (``HeldPresses``).
+
+        """
+        return self._held_presses.is_release_of_takeover_press(event=event)
 
     def _process_transition_events(self) -> None:
         """Drain the event queue during a transition frame.
 
-        Presses and motion (``TRANSITION_DISCARDED_EVENT_TYPES``) are discarded, so input
-        pressed during a ride never acts when it ends; motion back to neutral is delivered
-        (``is_discarded_during_transition``). Everything else goes through the normal
-        GameEngine dispatch: releases (so held keys, including ActionMap state, are never left
-        stuck), quit, window, focus and device events. ``_start_transition`` has already made
-        the incoming scene the active scene, so the delivered events reach the scene that will
-        be active after the transition; the outgoing scene has been cleaned up.
+        Presses (``TRANSITION_DISCARDED_EVENT_TYPES``) are discarded, so input pressed during a
+        ride never acts when it ends, and so are their releases, also after it
+        (``HeldPresses``). Of stick, trigger and hat motion the latest value of each
+        axis and hat is held until then (``_takes_event_during_transition``). Everything else
+        goes through the normal GameEngine dispatch: releases of what was held before (so held keys,
+        including ActionMap state, are never left stuck), quit, window, focus and device events.
+        ``_start_transition`` has already made the incoming scene the active scene, so the
+        delivered events reach the scene that will be active after the transition; the outgoing
+        scene has been cleaned up.
         """
         if self.game_engine is not None:
-            self.game_engine.process_events(should_discard=is_discarded_during_transition)
+            self.game_engine.process_events(should_discard=self._takes_event_during_transition)
+
+    def _takes_event_during_transition(self: Self, event: pygame.event.Event) -> bool:
+        """Report whether a transition frame keeps this event from the scene: held, or dropped.
+
+        Only the game knows what an axis value means (a stick rests at 0.0, a trigger on the
+        joystick layer at -1.0, and the threshold is the binding's), so the engine does not judge
+        it: it holds the latest value of each axis and hat by a playback scope's and a takeover's
+        rule (``hold_latest_control``), which ``_finalize_transition`` delivers. A device's are
+        delivered just before its removal, so nothing of a device comes after it.
+
+        Args:
+            event: A raw pygame event.
+
+        Returns:
+            True if the event is held or dropped, False if it is delivered now.
+
+        """
+        # Function-level import, for layering (see play_recording)
+        from glitchygames.replay.playback import (
+            PLAYBACK_LATEST_HELD_EVENT_TYPES,
+            hold_latest_control,
+            take_held_controls_of_device,
+        )
+
+        # Asked by type first: the rule also holds MIDI controls, which a ride delivers at once
+        if event.type in PLAYBACK_LATEST_HELD_EVENT_TYPES:
+            return hold_latest_control(event=event, held_events=self._motion_held_during_transition)
+        if event.type in _DEVICE_REMOVED_EVENT_TYPES:
+            self._deliver_held_motion(
+                motions=take_held_controls_of_device(
+                    instance_id=event.dict.get('instance_id'),
+                    held_events=self._motion_held_during_transition,
+                )
+            )
+        is_dropped_release = self._held_presses.drops_release(
+            event=event, press_goes_to=PressGivenTo.NOBODY
+        )
+        return is_dropped_release or is_discarded_during_transition(event)
 
     def _render_scene(self) -> None:
         """Render the active scene."""
@@ -3046,12 +4145,34 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         """
         scene._screenshot = scene.screenshot  # pyright: ignore[reportPrivateUsage]
 
+    @staticmethod
+    def _clean_up(*, scene: Scene) -> None:
+        """Run a scene's cleanup() and record on the scene that it ended, even if it raised.
+
+        Args:
+            scene: The scene being left.
+
+        """
+        # Not at module level: glitchygames.ui imports the scenes
+        from glitchygames.ui.input_settings import input_focus_holds_begun
+
+        try:
+            scene.cleanup()
+        finally:
+            scene.input_focus_holds_at_cleanup = input_focus_holds_begun()
+            # What it asked for is made, replaced, or was asked for as it was left: it goes with
+            # the scene, or the scene shown again would leave at once
+            scene.forget_changes_asked_for()
+            # Left for good: no sprite stays held by it, and a release after this is not its
+            scene.forget_mouse_presses()
+            scene.forget_key_captures()
+
     def _cleanup_current_scene(self) -> None:
         """Cleanup the current active scene."""
         if self.active_scene:
             self._keep_screenshot(scene=self.active_scene)
             self.log.info('Cleaning up active scene %s.', self.active_scene)
-            self.active_scene.cleanup()
+            self._clean_up(scene=self.active_scene)
 
     def _leave_current_scene(self: Self, *, next_scene: Scene | None) -> None:
         """Leave the active scene for another: pause it behind a pause screen, else clean it up.
@@ -3065,10 +4186,20 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
 
         """
         pausing = next_scene is not None and next_scene.PAUSES_PREVIOUS_SCENE
+        if pausing and next_scene is not None and self.active_scene is not None:
+            # However the takeover began (next_scene, a switch, a transition): the one
+            # registration path, which does nothing when next_scene already registered it
+            self.active_scene.wait_behind_takeover(takeover=next_scene)
         if pausing and self._paused_scene is None and self.active_scene is not None:
             self.log.info('Pausing scene %s.', self.active_scene)
             self._keep_screenshot(scene=self.active_scene)
             self._paused_scene = self.active_scene
+            self._paused_scene.waits_behind_shown_takeover = True
+            # Made: the scene must not pause again as it is handed back
+            self._paused_scene.takeover_asked_for = None
+            # It is cleaned up when it is left for good, whatever cleaned it up before (it was
+            # still active after a switch to a scene whose setup() raised)
+            self._paused_scene.input_focus_holds_at_cleanup = None
             return
         try:
             self._cleanup_current_scene()
@@ -3081,7 +4212,8 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         paused_scene, self._paused_scene = self._paused_scene, None
         if paused_scene is not None:
             self.log.info('Cleaning up paused scene %s.', paused_scene)
-            paused_scene.cleanup()
+            paused_scene.waits_behind_shown_takeover = False
+            self._clean_up(scene=paused_scene)
 
     def _unpause_scene(self: Self, *, scene: Scene | None) -> None:
         """Take the scene from behind the pause screen: no setup(), it never was cleaned up.
@@ -3092,9 +4224,14 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         """
         unpaused = required(scene, what='the paused scene')
         self._paused_scene = None
+        unpaused.waits_behind_shown_takeover = False
         # A press recorded before the pause (the key that paused it, released in the pause
         # scene) must not let a later release quit
         unpaused.forget_key_presses()
+        # What changed while it waited: a dialog that switches back itself, not through the
+        # scene's unpause(), hands it back here. Only what the takeover being left kept: after
+        # unpause() delivered it, a takeover a delivered event asked for keeps its own
+        unpaused.receive_input_kept_while_away(takeover=self.previous_scene)
         self._activate_scene_snap_mode(unpaused)
 
     def _setup_new_scene(self, next_scene: Scene | None) -> None:
@@ -3105,8 +4242,15 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         """
         if next_scene:
             self.log.info('Setting up new scene %s.', next_scene)
+            if self.active_scene is None and self._transition_no_scene_holds is not None:
+                first_scene_goes_to, transition = self._transition_no_scene_holds
+                next_scene.ask_for_change(next_scene=first_scene_goes_to, transition=transition)
+                self._transition_no_scene_holds = None
+            next_scene.input_focus_holds_at_cleanup = None
             # A press recorded before the scene was left must not let a later release quit
             next_scene.forget_key_presses()
+            # Each time it is shown, and here, so no scene's own setup() can leave it out
+            next_scene.keep_game_class_shown_before(previous_scene=self.previous_scene)
             # Complete the scene's start before its first setup() (a later setup, of a scene
             # returned to, keeps the first); glitchygames/scene_start.py
             start_capture = next_scene.scene_start_capture
@@ -3237,8 +4381,8 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             self.screen.blit(active_scene.background, (0, 0))
             # The whole surface changed: the next present flips it all, not only the new scene's
             # dirty rects, or the window keeps the old scene around its sprites (hidden by SCALED
-            # windows, which present everything; bugs/2026-11-21-a-resumed-scene-presents-only-
-            # its-dirty-rects.md)
+            # windows, which present everything;
+            # bugs/2026-11-21-a-resumed-scene-presents-only-its-dirty-rects.md)
             self._display_is_stale = True
 
     def _apply_scene_fps(self) -> None:
@@ -3306,6 +4450,14 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
     # True for a pause screen: the scene it is switched to from is paused, still set up, rather
     # than left (SceneManager._leave_current_scene)
     PAUSES_PREVIOUS_SCENE: ClassVar[bool] = False
+    # Whether a notch of the mouse wheel is also a click here. pygame sends each notch twice: as a
+    # MOUSEWHEEL (on_mouse_wheel_event), and as a press and release of button 4 (up) or 5 (down).
+    # True, the default, hands those on as any button's (and as on_mouse_scroll_up_event and
+    # on_mouse_scroll_down_event). False drops them before any handler, so a notch ends no drag and
+    # takes no keyboard focus: the scene hears of the wheel from on_mouse_wheel_event alone. The
+    # engine's dialogs (glitchygames/ui/dialogs.py) say False, so a game that opens one gets no
+    # notch as a click there, and its own subclass of one gets none either, unless it says True
+    WHEEL_NOTCHES_ARE_CLICKS: ClassVar[bool] = True
     # Seconds an instant replay of this scene shows, or None for no instant replay. Set, the
     # scene manager keeps the scene's frames in memory from its start (glitchygames/
     # instant_replay.py) and its start is captured in plain live play too
@@ -3321,6 +4473,18 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
     # package directory (an absolute path is used as is), or None for no short names
     # (glitchygames/audio/engine.py; sound engine feature spec 3.2)
     SOUND_DIRECTORY: ClassVar[str | None] = 'sounds'
+    # The scene changes asked for, each as its scene and its transition (None: a plain switch):
+    # a takeover (a pause screen, a dialog), and the change made once any takeover has handed back.
+    # Never to the scene itself, a reference cycle that only the cycle collector frees. Defaults of
+    # the class, as are the three below: a scene whose __init__ never ran can still ask and be left
+    takeover_asked_for: tuple[Scene | None, Transition | None] | None = None
+    change_after_takeover: tuple[Scene | None, Transition | None] | None = None
+    # Whether this scene is paused: the takeover it waits behind was shown, not only asked for
+    # (_waits_for_hand_back). The engine's own: SceneManager sets it, and games never do
+    waits_behind_shown_takeover: bool = False
+    # The scene waiting behind this one, and whether this one waits (_start_with_no_takeover)
+    _scene_behind: Scene | None = None
+    _waits_for_hand_back: bool = False
     # Every sound the game plays, on the class it hands GameEngine: compiled when the game
     # starts, in the CRT power-on's idle time, so none compiles mid-frame (and under
     # --sound-cache disk a later launch reads them back). Complete sounds only: effects, a sound
@@ -3344,6 +4508,13 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
     # GameEngine; declared like FONTS (made ready, pinned, credited). None, the default, keeps
     # the engine's current font (Vera Bold, or --font-name), so a game naming none draws as before
     SCREEN_FONT: ClassVar[str | None] = None
+    # The scene manager's record of its cleanup() of this scene: how many times a widget had taken
+    # the input focus when that cleanup() ended (glitchygames/ui/input_settings.py), so one that
+    # took it later took it too late. None: not cleaned up since the manager last set it up or
+    # paused it. The active scene is cleaned up again when it is left: one that stayed active after
+    # its cleanup(), as the next scene's setup() raised, is not gone. Only the scene manager writes
+    # it (public for that reason); glitchygames/testing/input_focus.py reads it
+    input_focus_holds_at_cleanup: int | None = None
     # The top-level package whose fonts/catalog.toml is this game's catalog, on the class it
     # hands GameEngine. None, the default, is that class's own top-level package (a game in one
     # package needs nothing). A game spread over packages (a launcher, editions, shared core)
@@ -3407,21 +4578,45 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         self._screenshot: pygame.Surface | None = None
         # Keys whose key-down reached this scene and are not yet released (record_key_press)
         self._keys_pressed_in_scene: set[int] = set()
+        # Key capture: the focused sprite each key's press was handed to, by the key; its repeats
+        # and its release go to it (_handle_focused_sprite_events,
+        # hand_key_release_to_pressed_sprite). Weak: a sprite killed while the key is held is not
+        # kept alive by it
+        self._sprite_given_key_press: weakref.WeakValueDictionary[int, Any] = (
+            weakref.WeakValueDictionary()
+        )
+        # The mouse press whose focus change is done (_settle_focus_once)
+        self._press_with_settled_focus: events.MouseButtonEvent | None = None
+        # Pointer capture: the sprites under each mouse button's press, by the button and the
+        # release handler paired with the press handler they got; the release goes to them, as
+        # hand_press_to_sprites and hand_release_to_pressed_sprites say
+        self._sprites_given_press: dict[tuple[int, str], list[Any]] = {}
+        # Where each release went, with the release, by its button and handler: the drop that
+        # ends a drag comes after it and goes there too (sprites_given_the_release)
+        self._sprites_given_release: dict[
+            tuple[int, str], tuple[events.MouseButtonEvent, list[Any]]
+        ] = {}
+        # Mouse buttons whose press reached this scene and are not yet released
+        # (record_mouse_press), as _keys_pressed_in_scene notes keys
+        self._mouse_buttons_pressed_in_scene: set[int] = set()
+        # The release being handed out and the sprites its first half went to: the other half of
+        # the same release, with no press noted, goes to them too (#407,
+        # bugs/2026-12-16-a-plain-scene-raises-on-a-release-its-widget-took.md)
+        self._release_handed_out: tuple[events.MouseButtonEvent, list[Any]] | None = None
         self._world_shake_warning_logged: bool = False
         # Logic seconds since this scene started (game_time); the scene manager adds each
         # frame's scene dt before dt_tick
         self._game_time_seconds: float = 0.0
-        # The scene to switch to at the end of this frame; None: stay (never self, which would
-        # make every scene a reference cycle that only the cycle collector frees)
-        self.next_scene: Scene | None = None
-        # What this frame's present sends to the window (SceneManager._update_display): None
-        # sends the whole screen (a scene drawing outside its sprites sets it every frame: Brave
+        self._start_with_no_takeover()
+        # What this frame's present sends to the window (SceneManager._update_display): None sends
+        # the whole screen (a scene drawing outside its sprites sets it every frame: Brave
         # Adventurer's parallax and pits, Drawing Fire's world); a list sends those rects, and an
         # empty list means nothing changed. Every window the engine opens is SCALED and the
-        # browser's canvas presents the whole surface on any update, so this decides only which
-        # call is made, never the window's cost (bugs/2026-11-21-a-resumed-scene-presents-only-
-        # its-dirty-rects.md). It never excuses the drawing: a sprite changed without a dirty
-        # mark is stale on the surface either way (glitchygames.testing.full_repaint)
+        # browser's canvas presents the whole surface on any update, so this decides only which call
+        # is made, never the window's cost
+        # (bugs/2026-11-21-a-resumed-scene-presents-only-its-dirty-rects.md). It never excuses the
+        # drawing: a sprite changed without a dirty mark is stale on the surface
+        # either way (glitchygames.testing.full_repaint)
         self.rects = None
         # Assigned from display_surface() itself, then checked: the type checkers infer the
         # attribute's type from this assignment, and it stays Surface | None as before the assert
@@ -3665,7 +4860,14 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
             transition: A Transition object (FadeTransition, SlideTransition, etc.).
 
         """
-        self.scene_manager.request_transition(next_scene, transition)
+        if self._waits_for_hand_back:
+            # Called on the scene behind a takeover, which sends the player on from where they
+            # are: the request is the takeover's
+            self.scene_manager.request_transition(next_scene, transition)
+        else:
+            self.ask_for_change(
+                next_scene=required_scene(next_scene=next_scene), transition=transition
+            )
 
     def setup(self: Self) -> None:
         """Set up the scene."""
@@ -3767,8 +4969,10 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         # Tweak to enable compound sprites to manage their own subsprites dirty states
         #
         # Ideally we'd just make dirty a property with a setter and getter on each
-        # sprite object, but that doesn't work for some reason.
-        [sprite.update_nested_sprites() for sprite in self.all_sprites]
+        # sprite object, but that doesn't work for some reason. Asked first: pygame's own
+        # sprites have no update_nested_sprites (glitchygames/sprite_calls.py)
+        for sprite in self.all_sprites:
+            call_sprite_handler(sprite, 'update_nested_sprites')
 
         # Update all sprites that are dirty. An AnimatedSprite is given the frame's dt, so it
         # animates by time, not by frames rendered (its update() defaults to 16 ms; BUGS.md
@@ -3824,19 +5028,262 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         self.all_sprites.clear(screen, self.background)
         self.rects = self.all_sprites.draw(screen)
 
+    def hand_press_to_sprites(
+        self: Self,
+        *,
+        event: events.MouseButtonEvent,
+        sprites: Sequence[Any],
+        press_handler: str,
+        release_handler: str,
+    ) -> None:
+        """Hand a mouse press to sprites, and note them as the ones its release goes to.
+
+        Pointer capture, as desktop toolkits do it: the sprites under a press get its release,
+        wherever the pointer is then (``hand_release_to_pressed_sprites``;
+        bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md). Scene's own
+        press handlers call it; a scene that hands out presses itself calls it too, so its
+        releases follow them.
+
+        A new press of the button replaces what an earlier one noted for the same release handler.
+        Every sprite is noted, and gets the press if it has the handler: one with only a release
+        handler still gets the release, as it did when releases were hit-tested.
+
+        Args:
+            event: The press.
+            sprites: The sprites under it, in order.
+            press_handler: The sprites' handler for it (``on_left_mouse_button_down_event``, ...).
+            release_handler: The handler its release is handed to, from the same family.
+
+        """
+        self._sprites_given_press[event.button, release_handler] = list(sprites)
+        for sprite in sprites:
+            call_sprite_handler(sprite, press_handler, event)
+
+    def hand_release_to_pressed_sprites(
+        self: Self, *, event: events.MouseButtonEvent, release_handler: str
+    ) -> list[Any]:
+        """Hand a mouse release to the sprites its press was handed to, and to no other.
+
+        Wherever the pointer is: a slider let go of beside itself stops dragging, and a button
+        pressed elsewhere and let go over another gives that one no release. Each gets it once:
+        the record is gone after it. A sprite no longer in ``all_sprites`` gets none (it was
+        removed, perhaps by a sprite that took the release before it); a hidden one still does, so
+        it can end what the press began.
+
+        A release with no press noted for its handler goes where ``_sprites_for_unnoted_release``
+        says. A release kept while a takeover was up goes to none.
+
+        Args:
+            event: The release.
+            release_handler: The sprites' handler for it (``on_left_mouse_button_up_event``, ...).
+
+        Returns:
+            The sprites it went to (those without the handler included): empty for none.
+
+        """
+        noted = self._sprites_given_press.pop((event.button, release_handler), None)
+        if event is self._kept_event_being_delivered:
+            # A release kept while a takeover was up reaches no sprite: where the pointer was
+            # belonged to the takeover's screen (the owner, 2026-12-13). Its capture ends unused
+            self._sprites_given_release[event.button, release_handler] = (event, [])
+            return []
+        if noted is None:
+            noted = self._sprites_for_unnoted_release(event=event)
+        self._release_handed_out = (event, noted)
+        # The drop that ends a drag comes after the release: it goes where the release went
+        self._sprites_given_release[event.button, release_handler] = (event, noted)
+        for sprite in noted:
+            # Asked as each is reached: an earlier one's release may have removed it
+            if sprite in self.all_sprites:
+                call_sprite_handler(sprite, release_handler, event)
+        return noted
+
+    def sprites_holding_the_press(
+        self: Self, *, button: int, release_handler: str, pos: tuple[int, int]
+    ) -> list[Any]:
+        """Return the sprites a drag of a held button goes to: those its press was handed to.
+
+        Pointer capture for drags, as for releases (``hand_press_to_sprites``;
+        bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md): wherever the
+        pointer is, so a slider dragged past its end, or a scrollbar thumb dragged out of its box,
+        follows it there. Every button and the generic drag follow this one rule.
+
+        A sprite removed since the press gets none; a hidden one still does. A press noted with
+        no sprites (one over nothing) sends its drags nowhere. Only a drag with no press noted
+        for this handler at all (a press the scene's own override handed out without
+        ``hand_press_to_sprites``, or one that never reached this scene) goes to the sprites
+        under the pointer, as every drag did before capture.
+
+        Args:
+            button: The held button (the drag's trigger's).
+            release_handler: The release handler of the press's family
+                (``on_left_mouse_button_up_event``, or ``on_mouse_button_up_event`` for the
+                generic press).
+            pos: Where the pointer is.
+
+        Returns:
+            The sprites, in the order the press noted them.
+
+        """
+        noted = self._sprites_given_press.get((button, release_handler))
+        if noted is None:
+            return self.sprites_at_position(pos=pos)
+        return [sprite for sprite in noted if sprite in self.all_sprites]
+
+    def sprites_given_the_release(
+        self: Self, *, event: events.MouseButtonEvent, release_handler: str
+    ) -> list[Any]:
+        """Return the sprites the drop that ends a drag goes to: those its release went to.
+
+        The mouse manager hands out the drop after the release (and after the press is forgotten),
+        so ``hand_release_to_pressed_sprites`` notes where each release went, with the release
+        itself, and the drop of that same release goes there, once. So a drop goes where its
+        release went, whatever was noted for its press: nowhere after a lone release or one kept
+        while a takeover was up (both noted as going to no sprite). Only a drop whose release this
+        scene never handed out (an override that hands out releases without
+        ``hand_release_to_pressed_sprites``, or a hand call) goes to the sprites under it, as
+        every drop did before capture.
+
+        Args:
+            event: The drop (the release that ends the drag).
+            release_handler: The release handler of the drop's family.
+
+        Returns:
+            The sprites still in ``all_sprites``.
+
+        """
+        given = self._sprites_given_release.pop((event.button, release_handler), None)
+        if given is None or given[0] is not event:
+            return self.sprites_at_position(pos=event.pos)
+        return [sprite for sprite in given[1] if sprite in self.all_sprites]
+
+    def _sprites_for_unnoted_release(self: Self, *, event: events.MouseButtonEvent) -> list[Any]:
+        """Return the sprites a release goes to when no press was noted for its handler.
+
+        - The other half of the same release (the button's own handler, then the generic one)
+          already went somewhere: there, so a widget the first half's callback opened under the
+          pointer never gets the second (#407).
+        - Its press reached this scene (``record_mouse_press``), but the scene's own press
+          handler handed it out without ``hand_press_to_sprites``: the sprites under the release,
+          as every release went before pointer capture.
+        - Its press never reached this scene, a lone release (``release_is_lone``): none, as no
+          sprite got its press (the owner, 2026-12-17).
+
+        Returns:
+            The sprites.
+
+        """
+        handed_out = self._release_handed_out
+        if handed_out is not None and handed_out[0] is event:
+            return handed_out[1]
+        if self.release_is_lone(event=event):
+            return []
+        event_pos: tuple[int, int] = getattr(event, 'pos', (0, 0))
+        return self.sprites_at_position(pos=event_pos)
+
+    def release_is_lone(self: Self, *, event: events.MouseButtonEvent) -> bool:
+        """Report whether a mouse release's press never reached this scene.
+
+        Pressed before the scene began, on a scene left since, or on a takeover gone since: such a
+        release goes nowhere, quietly (the owner, 2026-12-17;
+        bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md), as a key release
+        whose press never reached the scene does. A release kept while a takeover was up is not
+        lone: its press was this scene's, noted before the takeover began.
+
+        Args:
+            event: The release, asked before the scene manager forgets its press (after both
+                halves of it).
+
+        Returns:
+            True when the scene never noted the release's press.
+
+        """
+        return event.button not in self._mouse_buttons_pressed_in_scene
+
+    def record_mouse_press(self: Self, *, button: int) -> None:
+        """Note that a mouse button's press reached this scene.
+
+        SceneManager calls this for every press it routes to the active scene, before the scene's
+        own ``on_mouse_button_down_event``, so scenes that override it are covered, as
+        ``record_key_press`` does for keys. ``forget_mouse_press`` ends it at the release.
+        Games never call it; it is public only because the scene manager calls it.
+
+        It also forgets where the button's last release went (``sprites_given_the_release``):
+        the mouse manager hands out a drop within the release's own call, so by the next press
+        none is coming, and a click with no drag keeps no sprite alive past it.
+
+        Args:
+            button: The mouse button.
+
+        """
+        self._mouse_buttons_pressed_in_scene.add(button)
+        self._sprites_given_release = {
+            key: given for key, given in self._sprites_given_release.items() if key[0] != button
+        }
+
+    def forget_mouse_press(self: Self, *, button: int) -> None:
+        """Forget that a mouse button's press reached this scene: its release has been handed out.
+
+        SceneManager calls this after the release's handlers, and a kept release's delivery does
+        too. What the press handed to sprites is gone already: each release handler took its own.
+        Games never call it; it is public only because the scene manager calls it.
+
+        Args:
+            button: The mouse button.
+
+        """
+        self._mouse_buttons_pressed_in_scene.discard(button)
+        self._release_handed_out = None
+
+    def forget_mouse_presses(self: Self) -> None:
+        """Forget every mouse press this scene was given, and the sprites each was handed to.
+
+        SceneManager calls this when the scene is left for good (cleaned up: by a switch or a
+        transition, the press's release then goes to the next scene, ``HeldPresses``), not when
+        it waits behind a takeover: a button held through a pause screen is still this scene's. A
+        release it gets later, if it is shown again, is a lone one and reaches no sprite
+        (``_sprites_for_unnoted_release``), and no sprite stays held by a scene that is gone.
+        Games never call it; it is public only because the scene manager calls it.
+        """
+        # Set anew, not cleared: a test double built without __init__ is left too
+        self._mouse_buttons_pressed_in_scene = set()
+        self._sprites_given_press = {}
+        self._sprites_given_release = {}
+        self._release_handed_out = None
+
+    def withholds_wheel_notch(self: Self, *, event: events.MouseButtonEvent) -> bool:
+        """Answer the mouse manager as ``SceneManager.withholds_wheel_notch`` does, for this scene.
+
+        For a mouse manager given a scene, not a scene manager. Nothing waits behind it then, and
+        no press is noted: each half of a notch is judged by the frame's pointer when it comes (a
+        game's scene manager decides at the press, for both halves).
+
+        Args:
+            event: The press or release.
+
+        Returns:
+            bool: True unless WHEEL_NOTCHES_ARE_CLICKS, or over a sprite that takes the wheel.
+
+        """
+        self.log.debug('%s: Wheel Notch: %s', type(self), event)
+        if not self.WHEEL_NOTCHES_ARE_CLICKS:
+            return True
+        return sprite_taking_the_wheel(self, position=current_input().mouse_position) is not None
+
     def sprites_at_position(self: Self, pos: tuple[int, int]) -> list[Any]:
-        """Return the sprites at a given position.
+        """Return the sprites the mouse touches at a given position.
+
+        A sprite with no mouse handlers at all (a replay's ghost) is never one of them
+        (``sprites_under_pointer``, glitchygames/events/mouse.py).
 
         Args:
             pos (tuple[int, int]): The position to check.
 
         Returns:
-            list[Any]: The sprites at the given position.
+            list[Any]: The sprites there that take mouse events, the lowest first.
 
         """
-        mouse = MousePointer(pos=pos)
-
-        return pygame.sprite.spritecollide(sprite=mouse, group=self.all_sprites, dokill=False)
+        return sprites_under_pointer(group=self.all_sprites, pos=pos)
 
     def _get_collided_sprites(self, position: tuple[int, int]) -> list[Any]:
         """Get sprites at the given position.
@@ -3875,18 +5322,6 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
             if hasattr(sprite, 'is_active') and sprite.is_active
         ]
 
-    def _has_focusable_sprites(self, collided_sprites: list[Any]) -> bool:
-        """Check if any of the collided sprites are focusable.
-
-        Args:
-            collided_sprites: List of sprites that were collided with
-
-        Returns:
-            True if any sprite is focusable, False otherwise
-
-        """
-        return any(hasattr(sprite, 'focusable') and sprite.focusable for sprite in collided_sprites)
-
     def _unfocus_sprites(self, focused_sprites: list[Any]) -> None:
         """Unfocus the given sprites.
 
@@ -3898,36 +5333,73 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         for sprite in focused_sprites:
             self.log.debug('Unfocusing %s', type(sprite).__name__)
             sprite.is_active = False
-            if hasattr(sprite, 'on_focus_lost'):
-                sprite.on_focus_lost()
+            call_sprite_handler(sprite, 'on_focus_lost')
 
     def _handle_focus_management(self, collided_sprites: list[Any]) -> None:
-        """Handle focus management for mouse clicks.
+        """Take the focus from every focused sprite that is not under a mouse press.
+
+        One thing has the keyboard focus: what the player pressed last. A sprite under the press
+        takes the focus itself, in its own press handler.
 
         Args:
             collided_sprites: List of sprites that were collided with
 
         """
-        focused_sprites = self._get_focused_sprites()
+        self._unfocus_sprites([
+            sprite for sprite in self._get_focused_sprites() if sprite not in collided_sprites
+        ])
 
-        # If we clicked outside all sprites that can be focused, unfocus them
-        if not self._has_focusable_sprites(collided_sprites):
-            self.log.debug('Click outside focusable sprites - unfocusing')
-            self._unfocus_sprites(focused_sprites)
+    def _settle_focus_once(
+        self, *, event: events.MouseButtonEvent, collided_sprites: list[Any]
+    ) -> None:
+        """Do a press's focus change in the first of its handlers, and never again for it.
+
+        The mouse manager calls on_mouse_button_down_event, then the button's own handler, with
+        the same event. A sprite that gave another one the focus in the first (a button that opens
+        a text box) must not see it taken away in the second. A scene that overrides the first
+        without calling it gets the change in the second.
+
+        Args:
+            event: The press.
+            collided_sprites: The sprites under it.
+
+        """
+        if event is self._press_with_settled_focus:
+            return
+        self._press_with_settled_focus = event
+        self._handle_focus_management(collided_sprites)
+
+    def has_keyboard_focus(self: Self) -> bool:
+        """Whether something in this scene has the keyboard focus.
+
+        A key pressed then belongs to what has the focus: its release never quits. It is a sprite
+        in ``all_sprites`` whose ``is_active`` is true: a text box being edited, and also a menu
+        item while the mouse button is held on it. A scene that takes keys in something else (a
+        box it keeps out of ``all_sprites``) overrides this.
+
+        Returns:
+            bool: True while a sprite of the scene has the keyboard focus.
+
+        """
+        return bool(self._get_focused_sprites())
 
     def record_key_press(self: Self, *, key: int) -> None:
         """Note that a key-down reached this scene.
 
         SceneManager calls this for every key-down it routes to the active scene, before the
         scene's own on_key_down_event, so subclasses that override that handler are covered.
-        on_key_up_event quits only on the release of a key recorded here. Games never call it;
-        it is public only because the scene manager, another class, calls it.
+        on_key_up_event quits only on the release of a key recorded here. A key pressed while a
+        sprite has the focus is the sprite's and is not recorded: in a text box, Escape's press
+        ends the typing, so by the release nothing is focused and it would quit
+        (bugs/2026-12-16-escape-in-a-text-box-quits-the-game.md). Games never call it; it is public
+        only because the scene manager, another class, calls it.
 
         Args:
             key: The pygame key code.
 
         """
-        self._keys_pressed_in_scene.add(key)
+        if not self.has_keyboard_focus():
+            self._keys_pressed_in_scene.add(key)
 
     def forget_key_presses(self: Self) -> None:
         """Forget every key press recorded by record_key_press.
@@ -3940,11 +5412,38 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         """
         self._keys_pressed_in_scene.clear()
 
+    def consume_key_release(self: Self, *, key: int) -> None:
+        """Take a key's release as this scene's own, so the base scene's quit never acts on it.
+
+        A scene that acts on a key's press (the pause and game-over screens quit on Esc's press;
+        Drawing Fire's Esc is a seat's Back) calls this from its own ``on_key_up_event`` for that
+        key's release, instead of the base handler: this forgets the press ``record_key_press``
+        noted, as every release consumes its press, and the base handler's quit on Q or Esc never
+        runs for it. One Esc, pressed and let go, then asks to quit at most once
+        (bugs/2026-12-19-escape-on-the-pause-or-game-over-screen-asks-to-quit-twice.md). The base
+        ``on_key_up_event`` forgets each release's press through this too.
+
+        Skipping the base handler also skips its key capture
+        (``hand_key_release_to_pressed_sprite``). A scene whose press of that key reached a
+        sprite that captured it (the base ``on_key_down_event`` handed it on) must still hand the
+        release to that sprite, or the sprite keeps the key held. Today's callers never hand the
+        key's press on, so no sprite captured it.
+
+        Args:
+            key: The released key.
+
+        """
+        self._keys_pressed_in_scene.discard(key)
+
     def _handle_quit_key_press(self) -> None:
-        """Handle quit key press when no sprites are focused."""
+        """Ask to quit for a Q or Esc release when no sprites are focused.
+
+        Through ``scene_manager.quit()``, the one place that posts a QUIT
+        (tests/test_quit_post_source_guard.py). A release is never a key's repeat, so it always
+        posts.
+        """
         self.log.info('Quit requested')
-        # Post a QUIT event to ensure proper cleanup
-        post_event(pygame.event.Event(pygame.QUIT))
+        self.scene_manager.quit()
 
     @override
     def on_audio_device_added_event(self: Self, event: events.AudioDeviceEvent) -> None:
@@ -3967,6 +5466,92 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         """
         # AUDIODEVICEREMOVED which, iscapture
         self.log.debug('%s: On Audio Device Removed Event %s', type(self), event)
+
+    # A pad plugged in, unplugged or remapped arrives whatever the game does, as an audio device
+    # does, so a game that ignores it never fails, even under --no-unhandled-events. A game learns
+    # of devices through on_input_device_added / on_input_device_removed, which follow the engine's
+    # registry (input_devices), also across a pause
+    # (bugs/2026-12-14-built-in-scenes-raise-on-events-they-do-not-use.md). A game that wants the
+    # raw event overrides these.
+
+    @override
+    def on_joy_device_added_event(self: Self, event: events.JoyDeviceAddedEvent) -> None:
+        """Handle a joystick plugged in: the default does nothing (``on_input_device_added``).
+
+        Args:
+            event (JoyDeviceAddedEvent): The event to handle.
+
+        """
+        # JOYDEVICEADDED   device_index, guid
+        self.log.debug('%s: Joy Device Added Event: %s', type(self), event)
+
+    @override
+    def on_joy_device_removed_event(self: Self, event: events.JoyDeviceRemovedEvent) -> None:
+        """Handle a joystick unplugged: the default does nothing (``on_input_device_removed``).
+
+        Args:
+            event (JoyDeviceRemovedEvent): The event to handle.
+
+        """
+        # JOYDEVICEREMOVED instance_id
+        self.log.debug('%s: Joy Device Removed Event: %s', type(self), event)
+
+    @override
+    def on_controller_device_added_event(
+        self: Self, event: events.ControllerDeviceAddedEvent
+    ) -> None:
+        """Handle a game controller plugged in: nothing by default (``on_input_device_added``).
+
+        Args:
+            event (ControllerDeviceAddedEvent): The event to handle.
+
+        """
+        # CONTROLLERDEVICEADDED device_index, guid
+        self.log.debug('%s: Controller Device Added Event: %s', type(self), event)
+
+    @override
+    def on_controller_device_removed_event(self: Self, event: events.ControllerDeviceEvent) -> None:
+        """Handle a game controller unplugged: nothing by default (``on_input_device_removed``).
+
+        Args:
+            event (ControllerDeviceEvent): The event to handle.
+
+        """
+        # CONTROLLERDEVICEREMOVED instance_id
+        self.log.debug('%s: Controller Device Removed Event: %s', type(self), event)
+
+    @override
+    def on_controller_device_remapped_event(
+        self: Self, event: events.ControllerDeviceEvent
+    ) -> None:
+        """Handle a game controller's mapping changing: the default does nothing.
+
+        The pad keeps its instance id and its layers, and its controller layer reads the
+        ``CONTROLLER_*`` ids through the new mapping, so nothing a game sees changes.
+
+        Args:
+            event (ControllerDeviceEvent): The event to handle.
+
+        """
+        # CONTROLLERDEVICEREMAPPED instance_id
+        self.log.debug('%s: Controller Device Remapped Event: %s', type(self), event)
+
+    # pygame posts ACTIVEEVENT by itself, as the window takes or loses the focus or the pointer (at
+    # startup too), so a game that ignores it never fails, even under --no-unhandled-events. A game
+    # learns of the focus through on_window_focus_gained_event / on_window_focus_lost_event
+    # (bugs/2026-12-15-plain-scenes-raise-on-key-chords-and-window-focus.md). A game that wants
+    # the raw event overrides this.
+
+    @override
+    def on_active_event(self: Self, event: events.ActiveEvent) -> None:
+        """Handle SDL 1's focus event: the default does nothing (the window events replace it).
+
+        Args:
+            event (ActiveEvent): The event to handle.
+
+        """
+        # ACTIVEEVENT      gain, state
+        self.log.debug('%s: Active Event: %s', type(self), event)
 
     @override
     def on_controller_button_down_event(self: Self, event: events.ControllerButtonEvent) -> None:
@@ -4016,11 +5601,20 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
     def on_key_up_event(self, event: events.KeyEvent) -> None:
         """Handle key up events.
 
+        Key capture first: the release goes to the focused sprite its press was handed to
+        (``hand_key_release_to_pressed_sprite``), whether or not it still has the focus, so a text
+        box lets go of the focus on a Tab or Escape release. Then Q or Escape quits, if its press
+        reached this scene with no sprite focused.
+
+        A scene that overrides this and calls it must not also hand the release to the sprite
+        itself, or it gets it twice.
+
         Args:
             event (KeyEvent): The event to handle.
 
         """
         self.log.debug('%s: On Key Up Event %s', type(self), event)
+        self.hand_key_release_to_pressed_sprite(event=event)
 
         # Check for focused sprites first
         focused_sprites = self._get_focused_sprites()
@@ -4031,7 +5625,7 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         event_key: int | None = getattr(event, 'key', None)
         was_pressed_in_scene = event_key is not None and event_key in self._keys_pressed_in_scene
         if event_key is not None:  # pragma: no branch - a key release always has a key
-            self._keys_pressed_in_scene.discard(event_key)
+            self.consume_key_release(key=event_key)
 
         # Only process quit keys if no sprites are focused
         if (
@@ -4040,6 +5634,42 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
             and event_key in {pygame.K_q, pygame.K_ESCAPE}
         ):
             self._handle_quit_key_press()
+
+    # The keyboard manager sends every key press and release twice: to on_key_down_event /
+    # on_key_up_event, then as a chord with the keys held. The second arrives whatever keys the
+    # game uses, so a game that ignores chords never fails, even under --no-unhandled-events
+    # (bugs/2026-12-15-plain-scenes-raise-on-key-chords-and-window-focus.md). A game that uses
+    # chords overrides these.
+
+    @override
+    def on_key_chord_down_event(
+        self: Self, event: events.KeyEvent, keys: tuple[events.KeyEvent, ...]
+    ) -> None:
+        """Handle a key pressed, with the keys held: the default does nothing.
+
+        Args:
+            event (KeyEvent): The event to handle.
+            keys (tuple[KeyEvent, ...]): The KEYDOWN events of the keys held, in the order
+                they were pressed.
+
+        """
+        # Synthesized event.
+        self.log.debug('%s: Key Chord Down Event: %s, keys held: %s', type(self), event, keys)
+
+    @override
+    def on_key_chord_up_event(
+        self: Self, event: events.KeyEvent, keys: tuple[events.KeyEvent, ...]
+    ) -> None:
+        """Handle a key released, with the keys still held: the default does nothing.
+
+        Args:
+            event (KeyEvent): The event to handle.
+            keys (tuple[KeyEvent, ...]): The KEYDOWN events of the keys held, in the order
+                they were pressed.
+
+        """
+        # Synthesized event.
+        self.log.debug('%s: Key Chord Up Event: %s, keys held: %s', type(self), event, keys)
 
     @override
     def on_menu_item_event(self: Self, event: events.HashableEvent) -> None:
@@ -4085,170 +5715,205 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         self.log.debug('Currently focused sprites: %s', [type(s).__name__ for s in focused_sprites])
 
         # Handle focus management
-        self._handle_focus_management(collided_sprites)
+        self._settle_focus_once(event=event, collided_sprites=collided_sprites)
 
-        # Process the click for collided sprites
-        for sprite in collided_sprites:
-            if hasattr(sprite, 'on_mouse_button_down_event'):
-                sprite.on_mouse_button_down_event(event)
+        # Process the click for collided sprites: their release follows them (pointer capture)
+        self.hand_press_to_sprites(
+            event=event,
+            sprites=collided_sprites,
+            press_handler='on_mouse_button_down_event',
+            release_handler='on_mouse_button_up_event',
+        )
 
     @override
-    def on_mouse_drag_event(self: Self, event: events.MouseMotionEvent, trigger: object) -> None:
-        """Handle mouse drag events.
+    def on_mouse_drag_event(
+        self: Self, event: events.MouseMotionEvent, trigger: events.MouseButtonEvent
+    ) -> None:
+        """Hand a drag to the sprites the press of its button was handed to.
+
+        Pointer capture (``sprites_holding_the_press``): wherever the pointer is, so a slider
+        dragged past its end follows it there.
 
         Args:
             event (MouseMotionEvent): The event to handle.
-            trigger (object): The event trigger.
+            trigger (MouseButtonEvent): The press the drag is of.
 
         """
         self.log.debug('%s: Mouse Drag Event: %s %s', type(self), event, trigger)
-        event_pos: tuple[int, int] = getattr(event, 'pos', (0, 0))
-        # Optimized: Skip expensive collision detection for drag events
-        # Most drag handling is done by specific sprite drag handlers
-        # (e.g., on_left_mouse_drag_event)
-        # Only do collision detection if specifically needed
-        collided_sprites = self.sprites_at_position(pos=event_pos)
-
-        # Diagnostics: log the top-most collided sprite and its active state during drag
-        if collided_sprites:
-            top_sprite = collided_sprites[-1]
-            self.log.debug(
-                'Top sprite @ DRAG: %s, active=%s, pos=%s',
-                type(top_sprite).__name__,
-                getattr(top_sprite, 'active', None),
-                event_pos,
-            )
-
-        for sprite in collided_sprites:
-            sprite.on_mouse_drag_event(event, trigger)
+        for sprite in self.sprites_holding_the_press(
+            button=trigger.button, release_handler='on_mouse_button_up_event', pos=event.pos
+        ):
+            call_sprite_handler(sprite, 'on_mouse_drag_event', event, trigger)
 
     @override
-    def on_mouse_drop_event(self: Self, event: events.MouseButtonEvent, trigger: object) -> None:
-        """Handle mouse drop events.
+    def on_mouse_drop_event(
+        self: Self, event: events.MouseButtonEvent, trigger: events.MouseButtonEvent
+    ) -> None:
+        """Hand a drop to the sprites its release was handed to.
+
+        Pointer capture (``sprites_given_the_release``): the sprites the drag's press went to,
+        wherever the pointer is.
 
         Args:
             event (MouseButtonEvent): The event to handle.
-            trigger (object): The event trigger.
+            trigger (MouseButtonEvent): The release (the mouse manager passes it as both).
 
         """
         self.log.debug('%s: Mouse Drop Event: %s %s', type(self), event, trigger)
-        event_pos: tuple[int, int] = getattr(event, 'pos', (0, 0))
-        collided_sprites = self.sprites_at_position(pos=event_pos)
-
-        for sprite in collided_sprites:
-            sprite.on_mouse_drop_event(event, trigger)
+        for sprite in self.sprites_given_the_release(
+            event=event, release_handler='on_mouse_button_up_event'
+        ):
+            call_sprite_handler(sprite, 'on_mouse_drop_event', event, trigger)
 
     @override
     def on_left_mouse_drag_event(
-        self: Self, event: events.MouseMotionEvent, trigger: object
+        self: Self, event: events.MouseMotionEvent, trigger: events.MouseButtonEvent
     ) -> None:
-        """Handle left mouse drag events.
+        """Hand a left drag to the sprites the press of its button was handed to.
+
+        Pointer capture (``sprites_holding_the_press``): wherever the pointer is, so a slider
+        dragged past its end follows it there.
 
         Args:
             event (MouseMotionEvent): The event to handle.
-            trigger (object): The event trigger.
+            trigger (MouseButtonEvent): The press the drag is of.
 
         """
         self.log.debug('%s: Left Mouse Drag Event: %s %s', type(self), event, trigger)
-        event_pos: tuple[int, int] = getattr(event, 'pos', (0, 0))
-        collided_sprites: list[Any] | None = self.sprites_at_position(pos=event_pos)
-
-        if collided_sprites:
-            collided_sprites[-1].on_left_mouse_drag_event(event, trigger)
+        for sprite in self.sprites_holding_the_press(
+            button=trigger.button, release_handler='on_left_mouse_button_up_event', pos=event.pos
+        ):
+            call_sprite_handler(sprite, 'on_left_mouse_drag_event', event, trigger)
 
     @override
     def on_left_mouse_drop_event(
-        self: Self, event: events.MouseButtonEvent, trigger: object
+        self: Self, event: events.MouseButtonEvent, trigger: events.MouseButtonEvent
     ) -> None:
-        """Handle left mouse drop events.
+        """Hand a left drop to the sprites its release was handed to.
+
+        Pointer capture (``sprites_given_the_release``): the sprites the drag's press went to,
+        wherever the pointer is.
 
         Args:
             event (MouseButtonEvent): The event to handle.
-            trigger (object): The event trigger.
+            trigger (MouseButtonEvent): The release (the mouse manager passes it as both).
 
         """
         self.log.debug('%s: Left Mouse Drop Event: %s %s', type(self), event, trigger)
-        event_pos: tuple[int, int] = getattr(event, 'pos', (0, 0))
-        collided_sprites = self.sprites_at_position(pos=event_pos)
-
-        for sprite in collided_sprites:
-            sprite.on_left_mouse_drop_event(event, trigger)
+        for sprite in self.sprites_given_the_release(
+            event=event, release_handler='on_left_mouse_button_up_event'
+        ):
+            call_sprite_handler(sprite, 'on_left_mouse_drop_event', event, trigger)
 
     @override
     def on_middle_mouse_drag_event(
-        self: Self,
-        event: events.MouseMotionEvent,
-        trigger: object,
+        self: Self, event: events.MouseMotionEvent, trigger: events.MouseButtonEvent
     ) -> None:
-        """Handle middle mouse drag events.
+        """Hand a middle drag to the sprites the press of its button was handed to.
+
+        Pointer capture (``sprites_holding_the_press``): wherever the pointer is, so a slider
+        dragged past its end follows it there.
 
         Args:
             event (MouseMotionEvent): The event to handle.
-            trigger (object): The event trigger.
+            trigger (MouseButtonEvent): The press the drag is of.
 
         """
         self.log.debug('%s: Middle Mouse Drag Event: %s %s', type(self), event, trigger)
-        event_pos: tuple[int, int] = getattr(event, 'pos', (0, 0))
-        collided_sprites = self.sprites_at_position(pos=event_pos)
-
-        for sprite in collided_sprites:
-            sprite.on_middle_mouse_drag_event(event, trigger)
+        for sprite in self.sprites_holding_the_press(
+            button=trigger.button, release_handler='on_middle_mouse_button_up_event', pos=event.pos
+        ):
+            call_sprite_handler(sprite, 'on_middle_mouse_drag_event', event, trigger)
 
     @override
     def on_middle_mouse_drop_event(
-        self: Self,
-        event: events.MouseButtonEvent,
-        trigger: object,
+        self: Self, event: events.MouseButtonEvent, trigger: events.MouseButtonEvent
     ) -> None:
-        """Handle middle mouse drop events.
+        """Hand a middle drop to the sprites its release was handed to.
+
+        Pointer capture (``sprites_given_the_release``): the sprites the drag's press went to,
+        wherever the pointer is.
 
         Args:
             event (MouseButtonEvent): The event to handle.
-            trigger (object): The event trigger.
+            trigger (MouseButtonEvent): The release (the mouse manager passes it as both).
 
         """
         self.log.debug('%s: Middle Mouse Drop Event: %s %s', type(self), event, trigger)
-        event_pos: tuple[int, int] = getattr(event, 'pos', (0, 0))
-        collided_sprites = self.sprites_at_position(pos=event_pos)
-
-        for sprite in collided_sprites:
-            sprite.on_middle_mouse_drop_event(event, trigger)
+        for sprite in self.sprites_given_the_release(
+            event=event, release_handler='on_middle_mouse_button_up_event'
+        ):
+            call_sprite_handler(sprite, 'on_middle_mouse_drop_event', event, trigger)
 
     @override
     def on_right_mouse_drag_event(
-        self: Self, event: events.MouseMotionEvent, trigger: object
+        self: Self, event: events.MouseMotionEvent, trigger: events.MouseButtonEvent
     ) -> None:
-        """Handle right mouse drag events.
+        """Hand a right drag to the sprites the press of its button was handed to.
+
+        Pointer capture (``sprites_holding_the_press``): wherever the pointer is, so a slider
+        dragged past its end follows it there.
 
         Args:
             event (MouseMotionEvent): The event to handle.
-            trigger (object): The event trigger.
+            trigger (MouseButtonEvent): The press the drag is of.
 
         """
         self.log.debug('%s: Right Mouse Drag Event: %s %s', type(self), event, trigger)
-        event_pos: tuple[int, int] = getattr(event, 'pos', (0, 0))
-        collided_sprites = self.sprites_at_position(pos=event_pos)
-
-        for sprite in collided_sprites:
-            sprite.on_right_mouse_drag_event(event, trigger)
+        for sprite in self.sprites_holding_the_press(
+            button=trigger.button, release_handler='on_right_mouse_button_up_event', pos=event.pos
+        ):
+            call_sprite_handler(sprite, 'on_right_mouse_drag_event', event, trigger)
 
     @override
     def on_right_mouse_drop_event(
-        self: Self, event: events.MouseButtonEvent, trigger: object
+        self: Self, event: events.MouseButtonEvent, trigger: events.MouseButtonEvent
     ) -> None:
-        """Handle right mouse drop events.
+        """Hand a right drop to the sprites its release was handed to.
+
+        Pointer capture (``sprites_given_the_release``): the sprites the drag's press went to,
+        wherever the pointer is.
 
         Args:
             event (MouseButtonEvent): The event to handle.
-            trigger (object): The event trigger.
+            trigger (MouseButtonEvent): The release (the mouse manager passes it as both).
 
         """
         self.log.debug('%s: Right Mouse Drop Event: %s %s', type(self), event, trigger)
-        event_pos: tuple[int, int] = getattr(event, 'pos', (0, 0))
-        collided_sprites = self.sprites_at_position(pos=event_pos)
+        for sprite in self.sprites_given_the_release(
+            event=event, release_handler='on_right_mouse_button_up_event'
+        ):
+            call_sprite_handler(sprite, 'on_right_mouse_drop_event', event, trigger)
 
-        for sprite in collided_sprites:
-            sprite.on_right_mouse_drop_event(event, trigger)
+    @override
+    def on_mouse_button_up_event(self: Self, event: events.MouseButtonEvent) -> None:
+        """Hand any button's release to the sprites its press was handed to (pointer capture).
+
+        The mouse manager calls it after the left, middle or right button's own handler
+        (``on_left_mouse_button_up_event``, ...), with the same release. Each goes to the sprites
+        the matching press handler was handed to (``on_mouse_button_down_event`` here), wherever
+        the pointer is now (``hand_release_to_pressed_sprites``): a sprite under the release that
+        did not get the press gets nothing, so a widget a button's callback opens under the pointer
+        does not get the release of the click that opened it.
+
+        A release whose press reached this scene but went to no sprite goes on to the stub, which
+        reports it: the mouse stays strict, so a game that means to ignore it says so. One whose
+        press never reached this scene (``release_is_lone``) goes nowhere, quietly, as a key
+        release whose press never reached the scene does (``on_key_up_event``).
+
+        A scene that overrides this and calls it must not also hand the release to its sprites
+        itself, or they get it twice.
+
+        Args:
+            event (MouseButtonEvent): The event to handle.
+
+        """
+        # MOUSEBUTTONUP    pos, button
+        self.log.debug('%s: Mouse Button Up Event: %s', type(self), event)
+        if not self.hand_release_to_pressed_sprites(
+            event=event, release_handler='on_mouse_button_up_event'
+        ) and not self.release_is_lone(event=event):
+            super().on_mouse_button_up_event(event)
 
     @override
     def on_left_mouse_button_up_event(self: Self, event: events.MouseButtonEvent) -> None:
@@ -4260,12 +5925,9 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         """
         # MOUSEBUTTONUP    pos, button
         self.log.debug('%s: Left Mouse Button Up Event: %s', type(self), event)
-        event_pos: tuple[int, int] = getattr(event, 'pos', (0, 0))
-
-        collided_sprites = self.sprites_at_position(pos=event_pos)
-
-        for sprite in collided_sprites:
-            sprite.on_left_mouse_button_up_event(event)
+        self.hand_release_to_pressed_sprites(
+            event=event, release_handler='on_left_mouse_button_up_event'
+        )
 
     @override
     def on_middle_mouse_button_up_event(self: Self, event: events.MouseButtonEvent) -> None:
@@ -4277,12 +5939,9 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         """
         # MOUSEBUTTONUP    pos, button
         self.log.debug('%s: Middle Mouse Button Up Event: %s', type(self), event)
-        event_pos: tuple[int, int] = getattr(event, 'pos', (0, 0))
-
-        collided_sprites = self.sprites_at_position(pos=event_pos)
-
-        for sprite in collided_sprites:
-            sprite.on_middle_mouse_button_up_event(event)
+        self.hand_release_to_pressed_sprites(
+            event=event, release_handler='on_middle_mouse_button_up_event'
+        )
 
     @override
     def on_right_mouse_button_up_event(self: Self, event: events.MouseButtonEvent) -> None:
@@ -4294,12 +5953,9 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         """
         # MOUSEBUTTONUP    pos, button
         self.log.info('%s: Right Mouse Button Up Event: %s', type(self), event)
-        event_pos: tuple[int, int] = getattr(event, 'pos', (0, 0))
-
-        collided_sprites = self.sprites_at_position(pos=event_pos)
-
-        for sprite in collided_sprites:
-            sprite.on_right_mouse_button_up_event(event)
+        self.hand_release_to_pressed_sprites(
+            event=event, release_handler='on_right_mouse_button_up_event'
+        )
 
     @override
     def on_left_mouse_button_down_event(self: Self, event: events.MouseButtonEvent) -> None:
@@ -4324,12 +5980,15 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         self.log.debug('Currently focused sprites: %s', [type(s).__name__ for s in focused_sprites])
 
         # Handle focus management
-        self._handle_focus_management(collided_sprites)
+        self._settle_focus_once(event=event, collided_sprites=collided_sprites)
 
-        # Process the click for collided sprites
-        for sprite in collided_sprites:
-            if hasattr(sprite, 'on_left_mouse_button_down_event'):
-                sprite.on_left_mouse_button_down_event(event)
+        # Process the click for collided sprites: their release follows them (pointer capture)
+        self.hand_press_to_sprites(
+            event=event,
+            sprites=collided_sprites,
+            press_handler='on_left_mouse_button_down_event',
+            release_handler='on_left_mouse_button_up_event',
+        )
 
     @override
     def on_middle_mouse_button_down_event(self: Self, event: events.MouseButtonEvent) -> None:
@@ -4343,10 +6002,12 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         self.log.debug('%s: Middle Mouse Button Down Event: %s', type(self), event)
         event_pos: tuple[int, int] = getattr(event, 'pos', (0, 0))
 
-        collided_sprites = self.sprites_at_position(pos=event_pos)
-
-        for sprite in collided_sprites:
-            sprite.on_middle_mouse_button_down_event(event)
+        self.hand_press_to_sprites(
+            event=event,
+            sprites=self.sprites_at_position(pos=event_pos),
+            press_handler='on_middle_mouse_button_down_event',
+            release_handler='on_middle_mouse_button_up_event',
+        )
 
     @override
     def on_right_mouse_button_down_event(self: Self, event: events.MouseButtonEvent) -> None:
@@ -4360,10 +6021,12 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         self.log.info('%s: Right Mouse Button Down Event: %s', type(self), event)
         event_pos: tuple[int, int] = getattr(event, 'pos', (0, 0))
 
-        collided_sprites = self._get_collided_sprites(event_pos)
-
-        for sprite in collided_sprites:
-            sprite.on_right_mouse_button_down_event(event)
+        self.hand_press_to_sprites(
+            event=event,
+            sprites=self._get_collided_sprites(event_pos),
+            press_handler='on_right_mouse_button_down_event',
+            release_handler='on_right_mouse_button_up_event',
+        )
 
     @override
     def on_sys_wm_event(self: Self, event: events.HashableEvent) -> None:
@@ -4638,6 +6301,60 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         self.log.debug('%s: Window Take Focus Event: %s', type(self), event)
 
     @override
+    def on_window_display_changed_event(
+        self: Self, event: events.WindowDisplayChangedEvent
+    ) -> None:
+        """Handle the window moving to another display (monitor).
+
+        The engine has already checked the window against the new display's desktop. A game
+        that draws for the display (a refresh-rate readout, a size chosen for the monitor)
+        overrides this.
+
+        Args:
+            event (WindowDisplayChangedEvent): The event to handle.
+
+        """
+        # WINDOWDISPLAYCHANGED display_index
+        self.log.debug('%s: Window Display Changed Event: %s', type(self), event)
+
+    @override
+    def on_clipboard_update_event(self: Self, event: events.HashableEvent) -> None:
+        """Handle the clipboard changing: the default does nothing.
+
+        It arrives whenever any program copies, so a game that ignores it must not fail.
+
+        Args:
+            event (HashableEvent): The event to handle.
+
+        """
+        # CLIPBOARDUPDATE  none
+        self.log.debug('%s: Clipboard Update Event: %s', type(self), event)
+
+    @override
+    def on_locale_changed_event(self: Self, event: events.HashableEvent) -> None:
+        """Handle the system's preferred locales changing: the default does nothing.
+
+        Args:
+            event (HashableEvent): The event to handle.
+
+        """
+        # LOCALECHANGED    none
+        self.log.debug('%s: Locale Changed Event: %s', type(self), event)
+
+    @override
+    def on_keymap_changed_event(self: Self, event: events.HashableEvent) -> None:
+        """Handle the keyboard layout changing: the default does nothing.
+
+        A scene showing key names (``pygame.key.name`` follows the layout) draws them again here.
+
+        Args:
+            event (HashableEvent): The event to handle.
+
+        """
+        # KEYMAPCHANGED    none
+        self.log.debug('%s: Keymap Changed Event: %s', type(self), event)
+
+    @override
     def on_quit_event(self: Self, event: events.HashableEvent) -> None:
         """Handle quit events.
 
@@ -4708,6 +6425,12 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
     def _handle_focused_sprite_events(self, event: events.KeyEvent) -> bool:
         """Handle events for focused sprites.
 
+        A repeat of a key whose press a sprite took (key capture) goes to that sprite, focused or
+        not, as its release will: SDL's repeat of a held Escape after it ended a text box's typing
+        is the box's, never the scene's own key action. A new press of the key ends any capture
+        left from before (one whose release a scene's own handler took without calling
+        ``on_key_up_event``'s base).
+
         Args:
             event: The event to handle
 
@@ -4715,6 +6438,14 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
             True if a focused sprite handled the event, False otherwise
 
         """
+        if self.scene_manager.is_key_repeat(event=event):
+            capturing_sprite = self._sprite_given_key_press.get(event.key)
+            if capturing_sprite is not None and capturing_sprite in self.all_sprites:
+                call_sprite_handler(capturing_sprite, 'on_key_down_event', event)
+                return True
+        else:
+            self._sprite_given_key_press.pop(event.key, None)
+
         # Find the currently focused sprite
         focused_sprites = [
             sprite
@@ -4725,11 +6456,51 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         if focused_sprites:
             # If we have focused sprites, only they get the events
             for sprite in focused_sprites:
-                if hasattr(sprite, 'on_key_down_event'):
-                    sprite.on_key_down_event(event)
+                press_handler = sprite_method(sprite, 'on_key_down_event')
+                if press_handler is not None:
+                    # Key capture: noted before the press, which may end the sprite's focus
+                    # (Escape, Tab), so the release still finds it
+                    self._sprite_given_key_press[event.key] = sprite
+                    press_handler(event)
                     return True  # Stop event propagation after handling
 
         return False
+
+    def hand_key_release_to_pressed_sprite(self: Self, *, event: events.KeyEvent) -> bool:
+        """Hand a key release to the focused sprite its press was handed to, and to no other.
+
+        Key capture, as the mouse's pointer capture (``hand_release_to_pressed_sprites``): the
+        sprite that had the focus at the press gets the release, even when the press ended its
+        focus (Escape in a ``MultiLineTextBox``) or another sprite has the focus now. Each release
+        goes once: the record is gone after it. A sprite no longer in ``all_sprites`` gets none; a
+        release whose press no focused sprite took goes to none. A sprite that took the press but
+        has no release handler (pygame's own, with only ``on_key_down_event``) is passed over
+        (glitchygames/sprite_calls.py). Scene's own ``on_key_up_event`` calls it; a scene that
+        overrides that and hands releases out itself need not.
+
+        Args:
+            event: The release.
+
+        Returns:
+            True when a sprite was handed it: False for none, or one without the handler.
+
+        """
+        sprite = self._sprite_given_key_press.pop(event.key, None)
+        if sprite is None or sprite not in self.all_sprites:
+            return False
+        # Asked first: a plain pygame sprite may take key presses and have no release handler
+        return call_sprite_handler(sprite, 'on_key_up_event', event)
+
+    def forget_key_captures(self: Self) -> None:
+        """Forget which sprite each held key's press was handed to (key capture).
+
+        SceneManager calls this when the scene is left for good, as ``forget_mouse_presses``: the
+        release then goes to the next scene, and no sprite of a scene that is gone gets it. A
+        scene waiting behind a takeover keeps them, so a kept release reaches the sprite that took
+        its press. Games never call it; it is public only because the scene manager calls it.
+        """
+        # Set anew, not cleared: a test double built without __init__ is left too
+        self._sprite_given_key_press = weakref.WeakValueDictionary()
 
     def _handle_scene_key_events(self, event: events.KeyEvent) -> None:
         """Handle a key press no focused sprite took: a hook for scenes; the base does nothing.
@@ -4742,14 +6513,368 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
 
         """
 
-    def on_text_submit_event(self, text: str) -> None:
-        """Handle text submission from MultiLineTextBox.
+    def _start_with_no_takeover(self: Self) -> None:
+        """Set up the state a takeover keeps: this scene neither takes over nor waits behind one."""
+        # Taking over (PAUSES_PREVIOUS_SCENE): the scene that waits behind this one, for which
+        # the input this scene is handed is kept (next_scene, keep_input_for_scene_behind)
+        self._scene_behind = None
+        # What a game-over screen restarts unless it was told (keep_game_class_shown_before)
+        self._game_class_shown_before: type[Scene] | None = None
+        # The event last looked at: one mouse release reaches a scene through several handlers
+        # (the button's own and the generic one), and is kept once
+        self._input_last_seen_while_taking_over: object = None
+        # Waiting behind a takeover: what is kept for this scene, which
+        # receive_input_kept_while_away delivers once at the hand-back
+        self._waits_for_hand_back = False
+        self._input_kept_while_away: list[tuple[TakeoverInputEvent, str]] = []
+        # Device changes with their place among the input (_kept_arrival_order): delivered in
+        # arrival order, so nothing of a device comes after its removal
+        self._device_changes_kept_while_away: list[tuple[int, InputDevice, bool]] = []
+        self._kept_arrival_order: dict[int, int] = {}
+        self._kept_arrival_count: int = 0
+        # The takeover this scene waits behind (the latest of a chain of dialogs)
+        self._takeover_waited_behind: Scene | None = None
+        # The kept event being delivered: the base scene's mouse handlers hand it to no sprite
+        self._kept_event_being_delivered: object = None
+
+    @property
+    def next_scene(self: Self) -> Scene | None:
+        """The scene to switch to at the end of this frame; None: stay (never self).
+
+        One switch comes sooner: a takeover handing back to the scene waiting behind it does so
+        as the current event ends (or the frame's next one), so the frame's later events reach
+        that scene (``SceneManager.deliver_event``).
+
+        Set to a scene that takes over and hands this one back (``PAUSES_PREVIOUS_SCENE``: the
+        pause screen ``pause()`` asks for, a dialog scene), it makes this scene wait behind it:
+        from then on the input that scene is handed is kept for this one
+        (``keep_input_for_scene_behind``), and this scene gets it once as it is handed back
+        (``receive_input_kept_while_away``). A scene that took over and asks for another
+        takeover (a dialog opening the next) passes the waiting scene on: the new one keeps for
+        it too. Any other value is only the switch.
+
+        A takeover and a departure (any other scene, by ``next_scene`` or ``transition_to``) asked
+        for in one frame are both made, whichever came first: the takeover, then, once it has
+        handed back, the departure. Of two of one kind the later is made. None, or this scene
+        itself, cancels what was asked for through ``next_scene``, except the departure of a scene
+        already waiting behind a takeover, as a takeover clears only the request for itself.
+
+        Read, it is the plain change made next: the takeover if both were asked for, then, while
+        this scene waits behind it, the departure. None: none, or one with a transition. A
+        subclass that overrides it goes through ``super()``: the scene manager makes the changes
+        this setter keeps.
+        """
+        for change in (self.takeover_asked_for, self.change_after_takeover):
+            if change is not None and change[1] is None:
+                return change[0]
+        return None
+
+    @next_scene.setter
+    def next_scene(self: Self, scene: Scene | None) -> None:
+        if scene is not None and scene is not self:
+            asked_for_transition = (
+                self.change_after_takeover is not None and self.change_after_takeover[1] is not None
+            )
+            # Going back to the scene behind never replaces a transition asked for
+            if scene is not self._scene_behind or not asked_for_transition:
+                self.ask_for_change(next_scene=scene, transition=None)
+            self.wait_behind_takeover(takeover=scene)
+            return
+        if self.takeover_asked_for is not None and self.takeover_asked_for[1] is None:
+            self.takeover_asked_for = None
+        if (
+            self.change_after_takeover is not None
+            and self.change_after_takeover[1] is None
+            and not self.waits_behind_shown_takeover
+        ):
+            self.change_after_takeover = None
+
+    def ask_for_change(
+        self: Self, *, next_scene: Scene | None, transition: Transition | None
+    ) -> None:
+        """Keep a scene change to make at the frame's end, in place of an earlier one of its kind.
+
+        The engine's own: games never call it, but set ``next_scene`` or call ``transition_to``. It
+        is public only because SceneManager calls it. A scene that takes over itself has one
+        change, whatever its kind: it hands back, or is left for good.
 
         Args:
-            text (str): The submitted text.
+            next_scene: The scene to change to.
+            transition: How, or None for a plain switch.
 
         """
-        self.log.info("Text submitted: '%s'", text)
+        if is_takeover(scene=next_scene) and not is_takeover(scene=self):
+            self.takeover_asked_for = (next_scene, transition)
+        else:
+            self.change_after_takeover = (next_scene, transition)
+
+    def forget_changes_asked_for(self: Self) -> None:
+        """Forget both the takeover and the departure, as the scene is left for good.
+
+        The engine's own: games never call it, but set ``next_scene = None`` to stay. It is public
+        only because SceneManager calls it. A change never asked for is left as it is (the
+        class's default), so forgetting nothing changes nothing (``SceneManager.begin_run`` calls
+        it on every engine build, which a failed build must be able to put back: rule 7 of
+        glitchygames/engine_context.py).
+        """
+        if self.takeover_asked_for is not None:
+            self.takeover_asked_for = None
+        if self.change_after_takeover is not None:
+            self.change_after_takeover = None
+
+    @property
+    def change_asked_for(self: Self) -> tuple[Scene | None, Transition | None] | None:
+        """The change made first: the takeover asked for, else the departure (None: stay)."""
+        return self.takeover_asked_for or self.change_after_takeover
+
+    def on_takeover_begins(self: Self) -> None:
+        """A takeover (a dialog, the pause screen) was asked for over this scene: it now waits.
+
+        Called once, as the scene starts to wait behind the takeover, however it began (the
+        ``next_scene`` setter, ``switch_to_scene``, ``transition_to``): when the takeover is
+        asked for, which can be before the frame's remaining events reach this scene, not when it
+        becomes active. Never for an ordinary switch, nor again when the takeover hands back or
+        a dialog goes back to the one under it. Nothing is called at the hand-back: a scene puts
+        back what it changed for its own screen on its next input (the Bitmappy canvas hides the
+        mouse cursor again at the next motion over it). Give back what the scene changed in the
+        process that another scene on screen must not inherit (the mouse cursor hidden over a
+        canvas): a widget restores what it changes. Nothing by default.
+        """
+
+    def wait_behind_takeover(self: Self, *, takeover: Scene) -> None:
+        """Make this scene wait behind a takeover: the one registration path.
+
+        The ``next_scene`` setter calls it, and SceneManager as it switches or transitions to a
+        takeover, so a takeover however begun keeps for the scene behind it; a second call for
+        the same takeover does nothing. A scene that takes over itself (a dialog opening the
+        next) passes on the scene waiting behind it. Anything but a takeover
+        (``PAUSES_PREVIOUS_SCENE``) is ignored. Games never call it.
+
+        Args:
+            takeover: The scene about to take over.
+
+        """
+        if takeover is self or not is_takeover(scene=takeover):
+            return
+        passing_on = self.takes_over_input
+        scene_behind = self._scene_behind if passing_on and self._scene_behind else self
+        if takeover._scene_behind is scene_behind and scene_behind._waits_for_hand_back:
+            # Already its keeper: still the takeover the scene now waits behind (a dialog the
+            # one over it went back to), so its hand-back is the one that delivers
+            scene_behind._takeover_waited_behind = takeover
+            return
+        if not passing_on:
+            # This scene waits: nothing is left over from an earlier takeover
+            self._waits_for_hand_back = True
+            self._input_kept_while_away = []
+            self._device_changes_kept_while_away = []
+            self._kept_arrival_order = {}
+            self.on_takeover_begins()
+        scene_behind._takeover_waited_behind = takeover
+        takeover._scene_behind = scene_behind
+
+    def keep_game_class_shown_before(self: Self, *, previous_scene: Scene | None) -> None:
+        """Keep which game was shown before this scene, for a game-over screen to restart.
+
+        SceneManager calls it before every ``setup()``. Games never call it; it is public only
+        because the scene manager calls it.
+
+        Args:
+            previous_scene: The scene shown before this one (None: there was none).
+
+        """
+        self._game_class_shown_before = (
+            previous_scene._game_class_to_restart() if previous_scene is not None else None
+        )
+
+    def _game_class_to_restart(self: Self) -> type[Scene] | None:
+        """Return the game a game-over screen shown after this scene restarts.
+
+        Private, so a game may use any name of its own.
+
+        Returns:
+            This scene's class; for a pause screen or dialog, what the scene it was opened over
+            answers; for a game-over screen, the game it restarts itself (None: it knows none).
+
+        """
+        if self.PAUSES_PREVIOUS_SCENE and self._scene_behind is not None:
+            return self._scene_behind._game_class_to_restart()
+        return type(self)
+
+    @property
+    def takes_over_input(self: Self) -> bool:
+        """Whether this scene keeps the input it is handed for a scene waiting behind it."""
+        return self._scene_behind is not None and self._scene_behind._waits_for_hand_back
+
+    def keep_input_for_scene_behind(self: Self, *, event: object) -> None:
+        """Keep, for the scene waiting behind this one, what it must learn from an input event.
+
+        SceneManager calls it with every event it hands this scene, before the scene's handler;
+        it does nothing unless this scene takes over (``takes_over_input``), and looks at each
+        event once (a mouse release reaches it through several handlers). Kept: the release of
+        a key, mouse or gamepad button, unless only a takeover was given its press
+        (``HeldPresses``) or it is a wheel notch's and the scene behind takes none
+        (``WHEEL_NOTCHES_ARE_CLICKS``), and the latest value of each stick axis and hat
+        (``hold_latest_control``, the playback scope's rule: glitchygames/replay/playback.py). A
+        press is never kept. Games never call it; it is public only because the scene manager
+        calls it.
+
+        Args:
+            event: The event handed to this scene (anything but an input event is ignored).
+
+        """
+        scene_behind = self._scene_behind
+        if (
+            scene_behind is None
+            or not scene_behind._waits_for_hand_back
+            or not isinstance(event, _TAKEOVER_INPUT_EVENT_CLASSES)
+            or event is self._input_last_seen_while_taking_over
+        ):
+            return
+        self._input_last_seen_while_taking_over = event
+        if event.type in TAKEOVER_PRESS_EVENT_TYPES:
+            return
+        if event.type in TAKEOVER_RELEASE_EVENT_TYPES:
+            is_notch_it_ignores = (
+                isinstance(event, events.MouseButtonEvent)
+                and event.button in MOUSE_WHEEL_BUTTONS
+                and not scene_behind.WHEEL_NOTCHES_ARE_CLICKS
+            )
+            if not is_notch_it_ignores and not self.scene_manager.is_release_of_takeover_press(
+                event=event
+            ):
+                scene_behind._input_kept_while_away.append((event, EXTERNAL_ORIGIN))
+                scene_behind._note_arrival(event=event)
+        else:
+            # Function-level import, for layering (see play_recording): the one latest-value rule
+            # a playback scope holds its controls by
+            from glitchygames.replay.playback import hold_latest_control
+
+            hold_latest_control(event=event, held_events=scene_behind._input_kept_while_away)
+            scene_behind._note_arrival(event=event)
+
+    def _note_arrival(self: Self, *, event: object) -> int:
+        """Give what was just kept for this scene its place in arrival order.
+
+        Returns:
+            Its place (for a device change, kept with it).
+
+        """
+        self._kept_arrival_count += 1
+        self._kept_arrival_order[id(event)] = self._kept_arrival_count
+        return self._kept_arrival_count
+
+    def keep_device_change_for_scene_behind(
+        self: Self, *, device: InputDevice, is_added: bool
+    ) -> None:
+        """Keep a device's arrival or departure for the scene waiting behind this one.
+
+        SceneManager calls it before telling this scene; it does nothing unless this scene takes
+        over (``takes_over_input``). Games never call it; it is public only because the scene
+        manager calls it.
+
+        Args:
+            device: The device.
+            is_added: True for a device connected, False for one disconnected.
+
+        """
+        scene_behind = self._scene_behind
+        if scene_behind is not None and scene_behind._waits_for_hand_back:
+            arrival = scene_behind._note_arrival(event=device)
+            scene_behind._device_changes_kept_while_away.append((arrival, device, is_added))
+
+    def receive_input_kept_while_away(self: Self, *, takeover: Scene | None = None) -> None:
+        """Take, once, what was kept for this scene while another took over (the hand-back).
+
+        SceneManager calls it for ``unpause()`` before switching back, and as it hands any
+        paused scene back (a dialog switches back itself), naming the takeover it leaves: only
+        what that takeover kept is delivered, so after ``unpause()`` the second call finds
+        nothing, even when a delivered event asked for a new takeover (which registered anew and
+        keeps its own). The registration ends and what was kept is taken before anything is
+        delivered. The key presses this scene recorded are forgotten first, as at any hand-back,
+        so no release delivered here quits. Then this scene's handlers get each kept event and
+        device change (``on_input_device_added``, ``on_input_device_removed``) in the order they
+        arrived. Games never call it.
+
+        Args:
+            takeover: The takeover being left (None: whichever this scene waits behind).
+
+        """
+        if not self._waits_for_hand_back or (
+            takeover is not None and takeover is not self._takeover_waited_behind
+        ):
+            return
+        self._waits_for_hand_back = False
+        self._takeover_waited_behind = None
+        arrival_order = self._kept_arrival_order
+        # Each kept thing's place in arrival order, and how it is delivered
+        arrivals: list[tuple[int, Callable[[], None]]] = [
+            (arrival_order[id(event)], functools.partial(self._receive_kept_event, event=event))
+            for event, _origin in self._input_kept_while_away
+        ]
+        arrivals.extend(
+            (
+                arrival,
+                functools.partial(
+                    self.on_input_device_added if is_added else self.on_input_device_removed,
+                    device=device,
+                ),
+            )
+            for arrival, device, is_added in self._device_changes_kept_while_away
+        )
+        arrivals.sort(key=operator.itemgetter(0))
+        self._device_changes_kept_while_away = []
+        self._input_kept_while_away = []
+        self._kept_arrival_order = {}
+        self.forget_key_presses()
+        for _arrival, deliver in arrivals:
+            deliver()
+
+    def _receive_kept_event(self: Self, *, event: TakeoverInputEvent) -> None:
+        """Hand a kept release or control value to this scene's handler for it."""
+        self._kept_event_being_delivered = event
+        try:
+            self._dispatch_kept_event(event=event)
+        finally:
+            self._kept_event_being_delivered = None
+
+    def _dispatch_kept_event(self: Self, *, event: TakeoverInputEvent) -> None:
+        """Call this scene's handler for a kept event's kind."""
+        if isinstance(event, events.KeyEvent):
+            self.on_key_up_event(event)
+        elif isinstance(event, events.MouseButtonEvent):
+            self._receive_kept_mouse_release(event=event)
+        elif isinstance(event, events.JoyButtonEvent):
+            self.on_joy_button_up_event(event)
+        elif isinstance(event, events.ControllerButtonEvent):
+            self.on_controller_button_up_event(event)
+        elif isinstance(event, events.JoyAxisEvent):
+            self.on_joy_axis_motion_event(event)
+        elif isinstance(event, events.ControllerAxisEvent):
+            self.on_controller_axis_motion_event(event)
+        else:
+            self.on_joy_hat_motion_event(event)
+
+    def _receive_kept_mouse_release(self: Self, *, event: events.MouseButtonEvent) -> None:
+        """Hand a kept mouse release to this scene as the mouse manager hands one over.
+
+        The released button's own handler first, then the generic one (MouseEventManager's
+        order). The base scene's button handlers do not hit-test it against this scene's
+        sprites, nor hand it to the sprites its press went to (``hand_release_to_pressed_sprites``):
+        where the pointer was belonged to the takeover's screen (the owner, 2026-12-13). That is
+        the ruling's boundary: a scene that overrides a button-up handler
+        and hit-tests by itself still does so for a kept release. No drop event either: a drag
+        this scene began and the player ended over the takeover ends here as the button's
+        release only. The press it ends is forgotten after it (``forget_mouse_press``).
+        """
+        if event.button == MOUSE_BUTTON_LEFT:
+            self.on_left_mouse_button_up_event(event)
+        elif event.button == MOUSE_BUTTON_WHEEL:
+            self.on_middle_mouse_button_up_event(event)
+        elif event.button == MOUSE_BUTTON_RIGHT:
+            self.on_right_mouse_button_up_event(event)
+        self.on_mouse_button_up_event(event)
+        self.forget_mouse_press(button=event.button)
 
     @override
     def pause(self: Self) -> None:
@@ -4772,17 +6897,26 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
     def unpause(self: Self) -> None:
         """Make this paused scene active again, as it was: it is not set up again.
 
-        The pause screen calls it on the scene it paused. A scene that must catch up with what
-        happened meanwhile overrides it and calls ``super().unpause()``.
+        The pause screen calls it on the scene it paused. This scene first gets what was kept for
+        it while the pause screen was up (``receive_input_kept_while_away``): releases, the
+        latest stick and hat values and device changes, never a press made there. A scene that
+        must catch up with more overrides it and calls ``super().unpause()``
+        (tests/test_unpause_overrides_call_super.py holds every override to that).
+
+        Called in an event handler, as the pause screen does, it only asks: the kept input and the
+        switch both come once the event is over (``SceneManager.unpause_scene``), so the code
+        after this call sees neither yet. Outside an event both are done when it returns.
 
         """
-        self.scene_manager.switch_to_scene(self)
+        self.scene_manager.unpause_scene(scene=self)
         self.log.info('Scene unpaused')
 
     def game_over(self: Self) -> None:
         """Handle game over for the current scene.
 
-        Default implementation switches to a GameOverScene.
+        Default implementation switches to a GameOverScene, which restarts this scene's class.
+        Called on a pause screen or a dialog, it is the game behind it that restarts; called on a
+        game-over screen, the game that screen restarts.
         Scenes can override this method to provide custom game over behavior.
 
         """
@@ -4790,6 +6924,7 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
 
         # Create the game over scene
         game_over_scene = GameOverScene(options=self.options)
+        game_over_scene.ended_game_class = self._game_class_to_restart()
 
         # Switch to the game over scene
         self.scene_manager.switch_to_scene(game_over_scene)

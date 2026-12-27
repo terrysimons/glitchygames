@@ -13,7 +13,11 @@
   place, so the destination is never left half written (a watched replay's restart handoff,
   glitchygames/replay/rebuild.py; a bookmarked copy, glitchygames/replay/driver.py). A
   rebaseline writes its partial file over the whole run and moves it once the run is over
-  (glitchygames/replay/rebaseline.py), with the same ``partial_path``.
+  (glitchygames/replay/rebaseline.py), with the same ``partial_path``. With
+  ``replace_existing=False`` it never replaces anything: the partial file is linked to the
+  destination name (``os.link``, which fails on any existing name, a dangling symbolic link
+  included) and the partial file removed, so a file that appears at any moment is never lost
+  (``FileExistsError``; sound-migrate).
 - ``write_text_whole``: writes a durable record (a file later runs read: a replay-ledger row file,
   the pending ledger) whole, through ``write_aside_then_replace``, and syncs it to the disk before
   it replaces the file, so a power cut keeps either the old text or the new
@@ -32,6 +36,16 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+
+class NoReplaceWriteUnsupportedError(OSError):
+    """The destination's file system cannot link, so a write that never replaces is impossible.
+
+    Raised by ``write_aside_then_replace(replace_existing=False)`` when ``os.link`` fails for any
+    reason but a taken name (FAT and exFAT, some SMB, NFS and cloud-sync mounts); the original
+    error is its ``__cause__``. The write fails closed: nothing is replaced.
+    """
+
+
 # The suffix of the file an output is written to before it is moved into place
 PARTIAL_SUFFIX = '.partial'
 
@@ -49,7 +63,9 @@ def partial_path(*, destination: Path) -> Path:
     return destination.with_name(destination.name + PARTIAL_SUFFIX)
 
 
-def write_aside_then_replace(*, destination: Path, write: Callable[[Path], object]) -> None:
+def write_aside_then_replace(
+    *, destination: Path, write: Callable[[Path], object], replace_existing: bool = True
+) -> None:
     """Write an output to its partial file, then move it into place.
 
     The partial file is removed whatever happens, so a failed write leaves the destination as
@@ -59,12 +75,30 @@ def write_aside_then_replace(*, destination: Path, write: Callable[[Path], objec
     Args:
         destination: The output's file.
         write: Writes the whole output to the path it is given (what it returns is ignored).
+        replace_existing: False publishes without replacing: the partial file is hard-linked to
+            the destination name, which fails when anything is there (``FileExistsError``; the
+            destination is untouched). A file system that cannot link fails the same way: there is
+            no fall back to replacing.
+
+    Raises:
+        FileExistsError: ``replace_existing`` is False and the destination name is taken.
+        NoReplaceWriteUnsupportedError: ``replace_existing`` is False and the file system cannot
+            link.
 
     """
     aside = partial_path(destination=destination)
     try:
         write(aside)
-        aside.replace(destination)
+        if replace_existing:
+            aside.replace(destination)
+        else:
+            try:
+                os.link(aside, destination)
+            except FileExistsError:
+                raise
+            except OSError as error:
+                message = f'{destination}: its file system cannot link ({error.strerror or error})'
+                raise NoReplaceWriteUnsupportedError(message) from error
     finally:
         aside.unlink(missing_ok=True)
 

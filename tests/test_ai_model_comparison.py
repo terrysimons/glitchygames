@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import json
+import sys
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from threading import Thread
 from typing import TYPE_CHECKING, Any, ClassVar, TypedDict, Unpack, override
@@ -19,6 +20,7 @@ from scripts.ai_model_comparison import (
     Question,
     QuestionResult,
     ServerFacts,
+    agent_label,
     answers_page,
     ask,
     ask_question,
@@ -35,6 +37,7 @@ from scripts.ai_model_comparison import (
 
 from glitchygames.ai_console import SYSTEM_PROMPT
 from glitchygames.ai_link import ServiceLocations
+from tests.connected_child import connected_child, running_program
 
 if TYPE_CHECKING:
     from collections.abc import Buffer
@@ -634,3 +637,42 @@ def test_the_page_shows_every_answer_escaped_with_why_it_failed():
     assert '<answer>' not in page
     assert '1/2' in page
     assert '<small>wrong</small>' in page
+
+
+# The comparison's server, started by a stand-in for the installed script, until it is killed
+RUNNING_SERVER = """\
+import sys
+from pathlib import Path
+from glitchygames.ai_link import ServiceLocations
+from scripts.ai_model_comparison import Configuration, running_server
+root = Path(sys.argv[1])
+with running_server(
+    locations=ServiceLocations.in_one_folder(root=root),
+    configuration=Configuration(size='8b', context=4096),
+    port=9,
+    log_path=root / 'server.log',
+):
+    pass
+"""
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='the installed script runs under /bin/sh')
+def test_a_killed_comparison_leaves_no_server(tmp_path):
+    """A llama-server holds its model in memory until it is stopped.
+
+    bugs/2026-12-16-hand-run-tools-leave-their-children-running.md.
+    """
+    (tmp_path / 'config').mkdir()
+    (tmp_path / 'bin').mkdir()
+    (tmp_path / 'config' / f'{agent_label(size="8b")}.env').write_text('', encoding='utf-8')
+    with connected_child() as server:
+        (tmp_path / 'server.py').write_text(server.program(), encoding='utf-8')
+        (tmp_path / 'bin' / 'run-llama-server.sh').write_text(
+            f'exec "{sys.executable}" "{tmp_path / "server.py"}"\n', encoding='utf-8'
+        )
+        command = [sys.executable, '-c', RUNNING_SERVER, str(tmp_path)]
+        with running_program(command=command) as comparison:
+            server.wait_for_its_start()
+            comparison.kill()
+
+            server.wait_for_its_end()

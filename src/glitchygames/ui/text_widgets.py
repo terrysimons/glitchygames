@@ -6,6 +6,7 @@ This module contains TextSprite, TextBoxSprite, Scrollbar, and MultiLineTextBox 
 from __future__ import annotations
 
 import logging
+from bisect import bisect_left
 from typing import TYPE_CHECKING, Any, ClassVar, Self, cast, override
 
 import pygame
@@ -30,10 +31,10 @@ from glitchygames.input.state import current_input
 from glitchygames.sprites import (
     BitmappySprite,
 )
+from glitchygames.ui.input_settings import gain_input_focus, release_input_focus
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from typing import Protocol
 
     from glitchygames.events.base import (
         HashableEvent,
@@ -42,30 +43,46 @@ if TYPE_CHECKING:
         MouseMotionEvent,
         MouseWheelEvent,
     )
-
-    class TextSubmitProtocol(Protocol):
-        """Parent that handles text submission events."""
-
-        def on_text_submit_event(self, text: str) -> None:
-            """Handle text submission events."""
-            ...
+    from glitchygames.fonts.shaping import ShapedLine
 
 
 LOG = logging.getLogger('game.ui')
 LOG.addHandler(logging.NullHandler())
 
 CURSOR_BLINK_FRAME_INTERVAL = 30
+# Key repeat while a box has the focus: a click inside, and activate() (the game gets its own
+# back when the box loses the focus: ui/input_settings.py)
+CLICK_KEY_REPEAT_DELAY_MILLISECONDS = 500
+CLICK_KEY_REPEAT_INTERVAL_MILLISECONDS = 50
+ACTIVATE_KEY_REPEAT_MILLISECONDS = 200
 CURSOR_BLINK_HALF_SECOND = 0.5
 PYGAME_MOUSE_SCROLL_UP_BUTTON = 4
 PYGAME_MOUSE_SCROLL_DOWN_BUTTON = 5
+# How far a notch of the wheel scrolls a text box: what Windows and most text editors start with
+WHEEL_LINES_PER_NOTCH = 3
 # Where a character's horizontal advance is in its font metrics (pygame.freetype and pygame.font)
 ADVANCE_METRIC_INDEX = 4
 # A TextSprite's background while it is being edited
 EDITING_BACKGROUND_COLOR = (50, 50, 50)
+# The border of a text box that has the focus, and the fill of its selected text: white text on it
+# is readable (a contrast of about 6 to 1)
+FOCUSED_BORDER_COLOR = (64, 64, 255)
+SELECTION_HIGHLIGHT_COLOR = FOCUSED_BORDER_COLOR
 
 
 class TextSprite(BitmappySprite):
-    """A text sprite class."""
+    """A text sprite class.
+
+    It tells its owner what happened through the callback it is given:
+
+    - ``on_leave(text_sprite)``: a press elsewhere took the keyboard focus from the text
+      (``Scene`` calls ``on_focus_lost``). An owner with typed text commits it here, as a slider
+      does with its value box. Without it, losing the focus does nothing more.
+
+    It is a callback, and not a method of a subclass, because a recording knows each sprite by its
+    class's name (glitchygames/tracing.py): a subclass for the slider's value box would make every
+    recording of a game with a slider diverge.
+    """
 
     log = LOG
 
@@ -84,6 +101,7 @@ class TextSprite(BitmappySprite):
         font_size: int | None = None,
         parent: object | None = None,
         groups: pygame.sprite.LayeredDirty[Any] | None = None,
+        on_leave: Callable[[TextSprite], None] | None = None,
     ) -> None:
         """Initialize the text sprite.
 
@@ -101,6 +119,7 @@ class TextSprite(BitmappySprite):
                 --font-size and --font-dpi scale it
             parent: Parent object
             groups: Sprite groups
+            on_leave: Called with the sprite when a press elsewhere takes its keyboard focus
 
         """
         if groups is None:
@@ -115,6 +134,7 @@ class TextSprite(BitmappySprite):
             focusable=True,
             groups=groups,
         )
+        self.on_leave = on_leave
 
         # Store coordinates
         self._x = x
@@ -142,6 +162,11 @@ class TextSprite(BitmappySprite):
         self._cursor_visible = True
 
         self.update_text(text)
+
+    def on_focus_lost(self) -> None:
+        """Tell the owner: the scene took the keyboard focus from the text."""
+        if self.on_leave is not None:
+            self.on_leave(self)
 
     @property
     def x(self) -> int | float:
@@ -809,9 +834,69 @@ class Scrollbar:
 
 
 class MultiLineTextBox(BitmappySprite):
-    """A multi-line text box sprite class."""
+    """A multi-line text box sprite class.
+
+    The box tells its owner what happened through the callback it is given, never through a
+    handler looked up on its parent:
+
+    - ``on_submit(text)``: Ctrl+Enter (or Cmd+Enter) was pressed while the box has the focus.
+      ``text`` is the box's ``text``.
+
+    The box's ``text`` is the text as it was typed or assigned; the cursor and the selection are
+    positions in it. ``wrapped_text`` is the text as it is drawn: wrapped to the box's width, with
+    a newline at each wrap. Use it to count or lay out drawn lines (``text`` once gave it).
+
+    The box gives up the focus and then calls ``on_submit``, and does nothing after it returns, so
+    the callback may remove the box, replace it, or activate it again to keep typing. Without
+    ``on_submit``, Ctrl+Enter is only logged and the box keeps the focus. The callback is the one
+    given when the box is built; to change it later, set the box's ``on_submit``. A subclass's own
+    ``on_submit`` method is never called: the constructor's value, ``None`` included, replaces it.
+    Pass it: ``on_submit=self.on_submit``.
+
+    The selection is ``selection_start`` and ``selection_end`` (positions in ``text``; Shift with
+    Left or Right extends it, Ctrl+A selects all) and is drawn highlighted. It works as in any text
+    editor: moving the cursor (a click, an arrow key) ends it; typing, Return, Backspace, Delete
+    and paste replace or remove it; cut and copy take it. With no selection at all (both
+    attributes None) they take all the text; a selection that starts where it ends (Shift+Right
+    then Shift+Left) is a selection of nothing, so they take nothing. Positions never outlive the
+    text they point into: assigning other text to ``text`` ends the selection too, and so does the
+    end of editing (Escape, a click elsewhere, ``deactivate()``, the scene taking the focus away),
+    so a box that lost the focus any of those ways shows none. Ctrl+Enter with an ``on_submit``
+    ends editing too (the cursor stays, the selection ends, and ``on_submit`` still gets the whole
+    text); without one, editing has not ended: the box keeps the focus and the selection.
+
+    The highlight is a rectangle for each line shown that holds selected text; a line drawn
+    through the shaping helper (Arabic, Thai and the like), whose characters' places are not
+    measured, is highlighted from its start to the end of its drawn width when any of it is
+    selected. A program that sets ``cursor_pos`` (kept within the text) keeps the selection as it
+    was; one that sets ``selection_start`` or ``selection_end`` itself must keep them within the
+    text (reading clamps them).
+
+    The wheel scrolls the box under the pointer, being edited or not, three lines a notch, and
+    stops at the text's ends (``TAKES_MOUSE_WHEEL``: the scene does nothing for it and does not
+    hear of the turn). Scrolling, by the wheel or the scrollbar, moves the view alone: the cursor
+    and the selection stay where they are, out of view if need be, and a key that types or moves
+    the cursor (or a program that sets it) brings the cursor back into view.
+
+    A new width, height or font (``width``, ``height``, ``rect``, ``font``) lays the same text out
+    again, at the next frame or input: ``text``, the cursor and the selection stay as they are. The
+    cursor of a box being edited is in view afterwards, as is one that was in view before; else the
+    line at the top still holds the character it started with. A new font is a new font object: a
+    font changed in place (its size or style set on the object) is not seen, and fonts from
+    ``FontManager`` are shared by every user, so give the box another font object instead.
+
+    Moving a game to the callback: the box once looked up ``on_text_submit_event`` on its parent,
+    and no longer does, with no error for a parent that still defines it. Pass it to the box
+    instead: ``on_submit=self.on_text_submit_event``. It is called with a positional argument.
+    ``Scene`` once had that method too (it logged the text) and no longer does: a game's own one
+    drops its ``@override`` and any call to ``super()``'s. A box whose parent was a scene gave up
+    the focus at Ctrl+Enter even when the game defined no handler; it now needs an ``on_submit``
+    to do so. The old name was looked up at each Ctrl+Enter, so a handler replaced on the parent,
+    or a ``parent`` set later, took effect; the box keeps the callback it was given.
+    """
 
     log = LOG
+    TAKES_MOUSE_WHEEL: ClassVar[bool] = True
 
     def __init__(
         self: Self,
@@ -822,10 +907,26 @@ class MultiLineTextBox(BitmappySprite):
         *,
         name: str | None = None,
         text: str = '',
-        parent: TextSubmitProtocol | None = None,
+        parent: object | None = None,
         groups: pygame.sprite.LayeredDirty[Any] | None = None,
+        on_submit: Callable[[str], None] | None = None,
     ) -> None:
-        """Initialize a MultiLineTextBox."""
+        """Initialize a MultiLineTextBox.
+
+        Args:
+            x: The x coordinate of the box.
+            y: The y coordinate of the box.
+            width: The width of the box.
+            height: The height of the box.
+            name: The name of the box.
+            text: The text to show at first.
+            parent: The scene or widget the box belongs to. The box calls nothing on it: following
+                ``parent`` finds the scene whose cleanup must let go of the focus
+                (glitchygames/testing/input_focus.py).
+            groups: The sprite groups to add the box to.
+            on_submit: Called with the text when it is submitted.
+
+        """
         if groups is None:
             groups = pygame.sprite.LayeredDirty()
 
@@ -849,15 +950,19 @@ class MultiLineTextBox(BitmappySprite):
             focusable=True,
         )
 
-        # Store original text for cursor position mapping first
-        self._original_text = text
-        self._text = text
-        self.text = text
+        self.on_submit = on_submit
+
+        # The typed text and the text as drawn: empty until the setter wraps the given text, at the
+        # end, where the font and the scrollbar it needs are there
+        self._original_text: str = ''
+        self._text: str = ''
+        # Where each character of the drawn text is in the typed text (see _wrap_text)
+        self._typed_positions: list[int] = []
         self.is_active = False
         self.cursor_visible = True
         self.cursor_blink_time = clock.frame_clock_milliseconds()
         self.cursor_blink_rate = 530
-        self.cursor_pos = len(text)
+        self._cursor_pos = 0
         self._last_update_time = clock.frame_clock_milliseconds()
         self._frame_count = 0
 
@@ -882,10 +987,15 @@ class MultiLineTextBox(BitmappySprite):
 
         # Add scroll tracking
         self.scroll_offset: int = 0
+        # Whether the next frame scrolls to the cursor: it was placed, or used, since the last one
+        # (see _keep_cursor_in_view)
+        self._cursor_is_to_be_shown = True
         # The font the ink extent was measured for, and the extent (see _ink_extent)
         self._measured_ink_extent: tuple[GameFont, InkExtent] | None = None
         # Account for top/bottom padding (5px each = 10px total)
         self.visible_lines: int = int((self.height - 10) // self._get_line_height())
+        # What the text, the image and the scrollbar are laid out for (_lay_out_again_if_changed)
+        self._laid_out_for = (self.width, self.height, self.font)
 
         # Create scrollbar component
         scrollbar_width = 8
@@ -898,6 +1008,9 @@ class MultiLineTextBox(BitmappySprite):
             visible_items=self.visible_lines,
             scroll_offset=0,
         )
+
+        # Wrapped and scrolled to its end, as text assigned later is
+        self.text = text
 
     def _character_advances(self, text: str) -> list[int]:
         """Return how far each character of the text moves the pen (its advance), in pixels.
@@ -947,51 +1060,117 @@ class MultiLineTextBox(BitmappySprite):
         # pygame.font.Font - size() is a method
         return self.font.size(text)[0]
 
-    def _wrap_text(self, text: str, max_width: float) -> str:
-        """Wrap text to fit within the specified width.
+    def _wrap_typed_line(self, line: str, max_width: float) -> list[tuple[int, str]]:
+        """Wrap one typed line (no newline in it) to fit within the specified width.
+
+        The space a line wraps at becomes the break, and spaces that would start a drawn line are
+        dropped. So is one that would end it past the width, at the end of the typed line. A
+        typed line always gives at least one drawn line, if an empty one (a line of spaces alone,
+        wider than the width), so the line breaks around it are kept.
 
         Returns:
-            str: The resulting string.
+            list[tuple[int, str]]: Each drawn line with the column of the typed line it starts at.
+                A drawn line is a run of the typed one: its characters follow each other there.
 
         """
-        if not text:
-            return text
+        # If the line already fits, keep it as is
+        if not line or self._get_text_width(line) <= max_width:
+            return [(0, line)]
 
-        lines: list[str] = text.split('\n')
+        drawn_lines: list[tuple[int, str]] = []
+        current_start = 0
+        current_line = ''
+        word_start = 0
+        for word in line.split(' '):
+            test_line = f'{current_line} {word}' if current_line else word
+            if self._get_text_width(test_line) <= max_width:
+                if not current_line:
+                    current_start = word_start
+                current_line = test_line
+            elif current_line:
+                # Current line is full, start a new one
+                drawn_lines.append((current_start, current_line))
+                current_start, current_line = word_start, word
+            else:
+                # Single word is too long, force it on its own line
+                drawn_lines.append((word_start, word))
+            word_start += len(word) + 1
+
+        # Add the last line if there's content, or the only one
+        if current_line or not drawn_lines:
+            drawn_lines.append((current_start, current_line))
+        return drawn_lines
+
+    def _wrap_text(self, text: str, max_width: float) -> tuple[str, list[int]]:
+        """Wrap text to fit within the specified width, recording where each character came from.
+
+        The record is what the cursor, the clicks, Up, Down and the highlight map positions with.
+        Only the wrap knows which spaces it dropped: comparing the two texts afterwards cannot
+        tell a space dropped before a typed newline from a space that became a break
+        (bugs/2026-12-16-multi-line-text-box-loses-a-newline-after-a-dropped-space.md).
+
+        Returns:
+            tuple[str, list[int]]: The wrapped text, and for each of its characters the position
+                in ``text`` of the one it stands for, in ascending order: itself, the typed
+                newline, or the space the line wrapped at. A dropped space is in no entry.
+
+        """
         wrapped_lines: list[str] = []
+        typed_positions: list[int] = []
+        typed_line_start = 0
+        for typed_line in text.split('\n'):
+            # The break before this typed line's first drawn line is the newline typed before it
+            break_position = typed_line_start - 1
+            for column, drawn_line in self._wrap_typed_line(typed_line, max_width):
+                if wrapped_lines:
+                    typed_positions.append(break_position)
+                first = typed_line_start + column
+                # The break after this drawn line, if the typed line goes on, is the next space
+                break_position = first + len(drawn_line)
+                typed_positions.extend(range(first, break_position))
+                wrapped_lines.append(drawn_line)
+            typed_line_start += len(typed_line) + 1
 
-        for line in lines:
-            if not line:  # Empty line
-                wrapped_lines.append('')
-                continue
+        return '\n'.join(wrapped_lines), typed_positions
 
-            # If line already fits, keep it as is
-            if self._get_text_width(line) <= max_width:
-                wrapped_lines.append(line)
-                continue
+    def _wrap_to_the_width(self) -> None:
+        """Wrap the typed text to the box's width, in its font."""
+        available_width = self.width - 10  # 5px padding on each side
+        self._text, self._typed_positions = self._wrap_text(self._original_text, available_width)
 
-            # Split line into words and wrap
-            words = line.split(' ')
-            current_line = ''
+    def _lay_out_again_if_changed(self) -> None:
+        """Lay the text out again if the box's width, height or font has changed.
 
-            for word in words:
-                test_line = current_line + (' ' if current_line else '') + word
-                if self._get_text_width(test_line) <= max_width:
-                    current_line = test_line
-                elif current_line:
-                    # Current line is full, start a new one
-                    wrapped_lines.append(current_line)
-                    current_line = word
-                else:
-                    # Single word is too long, force it on its own line
-                    wrapped_lines.append(word)
-                    current_line = ''
+        Asked before anything that reads the layout (a frame, an input, ``wrapped_text``) rather
+        than done as they are set: a program may change ``rect`` in place, which tells nobody.
 
-            # Add the last line if there's content
-            if current_line:
-                wrapped_lines.append(current_line)
+        The typed text, the cursor and the selection stay. The line at the top keeps the character
+        it started with, unless the cursor was in view, or the box is being edited: then the
+        cursor is in view.
+        """
+        layout = (self.width, self.height, self.font)
+        if layout == self._laid_out_for:
+            return
+        self._laid_out_for = layout
 
-        return '\n'.join(wrapped_lines)
+        cursor_line, _ = self._get_cursor_line_and_column_in_wrapped_text(self.cursor_pos)
+        shows_cursor = self.is_active or (
+            0 <= cursor_line - self.scroll_offset < self.visible_lines
+        )
+        top_position = self._map_wrapped_position_to_original(int(self.scroll_offset), 0)
+
+        size = (max(0, int(self.width)), max(0, int(self.height)))
+        self.image = pygame.Surface(size, pygame.SRCALPHA).convert_alpha()
+        self.visible_lines = int((self.height - 10) // self._get_line_height())
+        self.scrollbar.x = self.width - self.scrollbar.width - 2
+        self.scrollbar.height = self.height - 4
+        self._wrap_to_the_width()
+
+        top_line, _ = self._get_cursor_line_and_column_in_wrapped_text(top_position)
+        self._scroll_to(top_line)
+        if shows_cursor:
+            self._scroll_to_the_cursor()
+        self.dirty = 2
 
     def _map_cursor_pos_to_wrapped_text(self, original_pos: int) -> int:
         """Map cursor position from original text to wrapped text position.
@@ -1000,23 +1179,9 @@ class MultiLineTextBox(BitmappySprite):
             int: The resulting integer value.
 
         """
-        if original_pos >= len(self._original_text):
-            return len(self._text)
-
-        # _wrap_text only turns a space into a newline (a wrap) or drops a space (one that
-        # would start a line), so walk both texts together: each original character either
-        # lines up with the next wrapped character or was a dropped space. Counting the
-        # occurrences of the character under the cursor instead lost track of the spaces that
-        # became newlines (BUGS.md #163)
-        wrapped_index = 0
-        for original_index in range(original_pos):
-            if wrapped_index >= len(self._text):
-                break
-            original_char = self._original_text[original_index]
-            wrapped_char = self._text[wrapped_index]
-            if original_char == wrapped_char or (original_char == ' ' and wrapped_char == '\n'):
-                wrapped_index += 1
-        return wrapped_index
+        # The drawn characters that stand for something typed before the position: a space the wrap
+        # dropped is none of them, so the position after it is drawn where the one before it is
+        return min(bisect_left(self._typed_positions, original_pos), len(self._text))
 
     def _get_cursor_line_and_column_in_wrapped_text(
         self,
@@ -1062,10 +1227,10 @@ class MultiLineTextBox(BitmappySprite):
 
             # Calculate the new cursor position in the original text
             new_cursor_pos = self._map_wrapped_position_to_original(current_line - 1, target_column)
-            self.cursor_pos = new_cursor_pos
+            self._move_cursor(new_cursor_pos)
         else:
             # Already at the top line, move to the beginning
-            self.cursor_pos = 0
+            self._move_cursor(0)
 
     def _move_cursor_down(self) -> None:
         """Move cursor down one line in the wrapped text."""
@@ -1083,10 +1248,10 @@ class MultiLineTextBox(BitmappySprite):
 
             # Calculate the new cursor position in the original text
             new_cursor_pos = self._map_wrapped_position_to_original(current_line + 1, target_column)
-            self.cursor_pos = new_cursor_pos
+            self._move_cursor(new_cursor_pos)
         else:
             # Already at the bottom line, move to the end
-            self.cursor_pos = len(self._original_text)
+            self._move_cursor(len(self._original_text))
 
     def _map_wrapped_position_to_original(self, line: int, column: int) -> int:
         """Map a position in wrapped text (line, column) back to original text position.
@@ -1104,41 +1269,28 @@ class MultiLineTextBox(BitmappySprite):
         target_wrapped_pos = sum(len(wrapped_lines[i]) + 1 for i in range(line)) + column
         target_wrapped_pos = min(target_wrapped_pos, len(self._text))
 
-        # Walk both texts together, as _map_cursor_pos_to_wrapped_text does: each original
-        # character lines up with the next wrapped one (a space with a newline where it wrapped)
-        # or is a space wrapping dropped. Returning the wrapped position unchanged was off by
-        # every space dropped before it. A dropped space at the target is skipped, so the cursor
-        # lands before the character shown there, not before the invisible space
-        wrapped_index = 0
-        for original_index, original_char in enumerate(self._original_text):
-            wrapped_char = self._text[wrapped_index] if wrapped_index < len(self._text) else ''
-            lines_up = original_char == wrapped_char or (
-                original_char == ' ' and wrapped_char == '\n'
-            )
-            if not lines_up:
-                continue  # A space wrapping dropped
-            if wrapped_index >= target_wrapped_pos:
-                return original_index
-            wrapped_index += 1
+        # Where the drawn character at the target was typed. A dropped space before it is skipped,
+        # so the cursor lands before the character shown there, not before the invisible space
+        if target_wrapped_pos < len(self._typed_positions):
+            return self._typed_positions[target_wrapped_pos]
 
-        # If we've gone through the whole text, return the end position
+        # Past the last drawn character: the end of the text
         return len(self._original_text)
 
     @property
     def text(self) -> str:
-        """The text content."""
-        return self._text
+        """The text as it was typed or assigned: no wrap adds a newline or drops a space."""
+        return self._original_text
 
     @text.setter
     def text(self, value: str) -> None:
         """Set the text content with automatic wrapping and auto-scroll to bottom."""
         if value != self._original_text:
+            # The selection's positions point into the text that is going away
+            self._clear_selection()
             # Store the original text before wrapping
             self._original_text = str(value)
-            # Calculate available width for text (accounting for padding)
-            available_width = self.width - 10  # 5px padding on each side
-            wrapped_text = self._wrap_text(str(value), available_width)
-            self._text = wrapped_text
+            self._wrap_to_the_width()
 
             # Move cursor to end of ORIGINAL text for auto-scroll to work
             self.cursor_pos = len(self._original_text)
@@ -1154,6 +1306,182 @@ class MultiLineTextBox(BitmappySprite):
             self.scrollbar.update(total_lines, self.visible_lines, self.scroll_offset)
 
             self.dirty = 2
+
+    @property
+    def wrapped_text(self) -> str:
+        """The text as it is drawn: wrapped to the box's width, a newline at each wrap."""
+        self._lay_out_again_if_changed()
+        return self._text
+
+    @property
+    def cursor_pos(self) -> int:
+        """The cursor's position in ``text``: 0 before its first character, ``len(text)`` after."""
+        return self._cursor_pos
+
+    @cursor_pos.setter
+    def cursor_pos(self, value: int) -> None:
+        """Place the cursor, kept within the text (a position past either end is its end).
+
+        Setting it does not touch the selection: a program that moves the cursor this way keeps
+        the selection it had (Shift with an arrow key then extends it to the new position). The
+        keys and clicks go through ``_move_cursor``, which ends it. A box being edited scrolls to
+        the cursor at the next frame.
+        """
+        self._cursor_pos = max(0, min(value, len(self._original_text)))
+        self._cursor_is_to_be_shown = True
+
+    def _clear_selection(self) -> None:
+        """Select nothing."""
+        self.selection_start = None
+        self.selection_end = None
+
+    def _end_editing(self) -> None:
+        """End editing: give up the focus, and with it the selection.
+
+        Every way editing ends comes here (Escape, Ctrl+Enter with an ``on_submit``, a click
+        elsewhere, ``deactivate()``, the scene taking the focus away), so a box that no longer has
+        the focus shows no selection. It may be called more than once (a scene unfocuses every
+        sprite a press is not on).
+        """
+        self.is_active = False
+        release_input_focus(holder=self)
+        self._clear_selection()
+
+    def _selected_range(self) -> tuple[int, int] | None:
+        """Return the selected positions of ``text`` in order, or None when nothing is selected.
+
+        A selection that starts where it ends (Shift+Right then Shift+Left) selects nothing.
+
+        Returns:
+            tuple[int, int] | None: The first selected position and the one after the last.
+
+        """
+        if self.selection_start is None or self.selection_end is None:
+            return None
+        length = len(self._original_text)
+        start = max(0, min(self.selection_start, self.selection_end, length))
+        end = min(max(self.selection_start, self.selection_end), length)
+        if start >= end:
+            return None
+        return start, end
+
+    def _move_cursor(self, position: int) -> None:
+        """Move the cursor to a position of ``text``: the selection ends, as in any text editor."""
+        self.cursor_pos = position
+        self._clear_selection()
+
+    def _replace_range(self, start: int, end: int, replacement: str) -> None:
+        """Replace the typed text from ``start`` to ``end`` and put the cursor after it.
+
+        Every edit goes through here (typing, Return, Backspace, Delete, paste, cut), so the
+        selection ends with the text it pointed into, even when the replacement equals what it
+        replaces.
+        """
+        self._clear_selection()
+        self.text = self._original_text[:start] + replacement + self._original_text[end:]
+        self.cursor_pos = start + len(replacement)
+
+    def _selection_highlight_rectangles(
+        self, shaped_lines: dict[str, ShapedLine | None] | None = None
+    ) -> list[pygame.Rect]:
+        """Return where the selected text is highlighted, in the box's own coordinates.
+
+        One rectangle for each shown line that holds selected text, from the drawn position of its
+        first selected character to the end of its last (the selection and the drawing are
+        positions in ``text`` and ``wrapped_text``, mapped as the cursor is). A line break the
+        selection holds (a typed newline, or a space where the text wraps) is a space's width at
+        the end of its line, so a selected empty line shows too. A space the wrap drops is not
+        drawn, so nothing shows for it. Lines scrolled out of view have none.
+
+        Args:
+            shaped_lines: The shaped lines the drawing has already rendered, by text, so a
+                selected shaped line is not rendered twice in a frame (None: render here).
+
+        Returns:
+            list[pygame.Rect]: The rectangles, from the top line down (none without a selection).
+
+        """
+        selected = self._selected_range()
+        if selected is None:
+            return []
+        wrapped_start = self._map_cursor_pos_to_wrapped_text(selected[0])
+        wrapped_end = self._map_cursor_pos_to_wrapped_text(selected[1])
+        first_shown = int(self.scroll_offset)
+
+        lines = self._text.split('\n')
+        rectangles: list[pygame.Rect] = []
+        line_start = 0
+        for line_index, line in enumerate(lines):
+            line_end = line_start + len(line)
+            if first_shown <= line_index < first_shown + self.visible_lines:
+                rectangle = self._line_highlight_rectangle(
+                    line=line,
+                    line_start=line_start,
+                    selected_wrapped_range=(wrapped_start, wrapped_end),
+                    shown_line=line_index - first_shown,
+                    shaped_lines=shaped_lines,
+                )
+                if rectangle is not None:
+                    rectangles.append(rectangle)
+            line_start = line_end + 1
+        return rectangles
+
+    def _line_highlight_rectangle(
+        self,
+        *,
+        line: str,
+        line_start: int,
+        selected_wrapped_range: tuple[int, int],
+        shown_line: int,
+        shaped_lines: dict[str, ShapedLine | None] | None,
+    ) -> pygame.Rect | None:
+        """Return the highlight of one shown line of ``wrapped_text``, or None if none of it is.
+
+        Args:
+            line: The line as drawn.
+            line_start: Where the line starts in ``wrapped_text``.
+            selected_wrapped_range: The selection's start and end in ``wrapped_text``.
+            shown_line: The line's place among the lines shown (0 is the top one).
+            shaped_lines: The lines already rendered by the drawing, by text, or None.
+
+        Returns:
+            pygame.Rect | None: The rectangle, in the box's own coordinates.
+
+        """
+        wrapped_start, wrapped_end = selected_wrapped_range
+        line_end = line_start + len(line)
+        first = max(wrapped_start, line_start) - line_start
+        last = min(wrapped_end, line_end) - line_start
+        # The last line's end is the text's end, which no selection reaches past
+        holds_break = wrapped_start <= line_end < wrapped_end
+        if last <= first and not holds_break:
+            return None
+        if shaped_lines is not None:
+            shaped = shaped_lines.get(line)
+        elif line:
+            shaped = shaped_line(
+                font=self.font,
+                text=line,
+                color=self.text_color,
+                antialias=FontManager.antialias(),
+            )
+        else:
+            shaped = None
+        if shaped is not None:
+            # Drawn as one piece from x = 5: the width the shaping helper drew, as a whole
+            left = 5 if last > first else 5 + shaped.surface.get_width()
+            right = 5 + shaped.surface.get_width()
+        else:
+            advances = self._character_advances(line) if line else []
+            pen = 5 - self._left_bearing(line)
+            left = pen + sum(advances[:first])
+            right = pen + sum(advances[:last])
+        if holds_break:
+            right += self._character_advances(' ')[0]
+        line_height = self._get_line_height()
+        rectangle = pygame.Rect(left, 5 + shown_line * line_height, right - left, line_height)
+        rectangle = rectangle.clip(pygame.Rect(1, 1, self.width - 2, self.height - 2))
+        return rectangle if rectangle.width > 0 else None
 
     def _ink_extent(self) -> InkExtent:
         """Return the current font's ink extent, with room for shaped lines, measured once per font.
@@ -1192,10 +1520,43 @@ class MultiLineTextBox(BitmappySprite):
 
         """
         if self.is_active:
-            return (64, 64, 255)
+            return FOCUSED_BORDER_COLOR
         if self.is_hovered:
             return (100, 150, 255)
         return WHITE
+
+    def _keep_cursor_in_view(self) -> None:
+        """Scroll to the cursor's line if it was placed or used since the last time.
+
+        Only when the box is active (being edited), and not at every frame: the wheel and the
+        scrollbar may leave the cursor out of view.
+        """
+        if not self.is_active or not self._cursor_is_to_be_shown:
+            return
+        self._cursor_is_to_be_shown = False
+        self._scroll_to_the_cursor()
+
+    def _scroll_to_the_cursor(self) -> None:
+        """Scroll as little as brings the cursor's line into view."""
+        cursor_line, _ = self._get_cursor_line_and_column_in_wrapped_text(self.cursor_pos)
+        if cursor_line - self.scroll_offset >= self.visible_lines:
+            self.scroll_offset = cursor_line - self.visible_lines + 1
+            self.scrollbar.scroll_offset = self.scroll_offset
+        elif cursor_line < self.scroll_offset:
+            self.scroll_offset = cursor_line
+            self.scrollbar.scroll_offset = self.scroll_offset
+
+    def _scroll_to(self, line: int) -> None:
+        """Show a line of ``wrapped_text`` at the top, or as near it as the text's ends allow."""
+        total_lines = self._text.count('\n') + 1
+        self.scroll_offset = max(0, min(line, total_lines - self.visible_lines))
+        self.scrollbar.update(total_lines, self.visible_lines, self.scroll_offset)
+
+    def _take_the_scrollbars_place(self) -> None:
+        """Show what the scrollbar was moved to: the player's own scroll, so the cursor waits."""
+        self.scroll_offset = int(self.scrollbar.scroll_offset)
+        self._cursor_is_to_be_shown = False
+        self.dirty = 2
 
     def _render_visible_lines(self, text_color: tuple[int, ...], line_height: int) -> None:
         """Render visible text lines with scrolling."""
@@ -1204,28 +1565,31 @@ class MultiLineTextBox(BitmappySprite):
 
         lines = self._text.split('\n')
 
-        # Only auto-scroll to keep cursor visible when the textbox is active (being edited)
-        if self.is_active:
-            cursor_line, _ = self._get_cursor_line_and_column_in_wrapped_text(self.cursor_pos)
-            if cursor_line - self.scroll_offset >= self.visible_lines:
-                self.scroll_offset = cursor_line - self.visible_lines + 1
-                self.scrollbar.scroll_offset = self.scroll_offset
-            elif cursor_line < self.scroll_offset:
-                self.scroll_offset = cursor_line
-                self.scrollbar.scroll_offset = self.scroll_offset
+        self._keep_cursor_in_view()
 
         start_idx = int(self.scroll_offset)
         end_idx = int(self.scroll_offset + self.visible_lines)
         visible_lines = lines[start_idx:end_idx]
+
+        # Each line needing shaping is rendered once, for its highlight and for the drawing
+        shaped_lines = {
+            line: shaped_line(
+                font=self.font, text=line, color=text_color, antialias=FontManager.antialias()
+            )
+            for line in visible_lines
+            if line
+        }
+
+        # Under the text, which is drawn over it
+        for rectangle in self._selection_highlight_rectangles(shaped_lines):
+            self.image.fill(SELECTION_HIGHLIGHT_COLOR, rectangle)
 
         # Every line's baseline sits the font's rise below the line's top
         rise = self._ink_extent().rise
         y_offset = 5
         for line in visible_lines:
             if line:  # Only render non-empty lines
-                shaped = shaped_line(
-                    font=self.font, text=line, color=text_color, antialias=FontManager.antialias()
-                )
+                shaped = shaped_lines[line]
                 if shaped is not None:
                     # The shaped line's baseline (its ascent) goes where every line's is
                     text_surface = shaped.surface
@@ -1296,6 +1660,7 @@ class MultiLineTextBox(BitmappySprite):
         """Update the multi-line text box."""
         self._frame_count += 1
         current_time = clock.frame_clock_milliseconds()
+        self._lay_out_again_if_changed()
         line_height = self._get_line_height()
 
         # update() runs every frame (dirty = 2), so skip the whole frame dump unless it is logged
@@ -1338,6 +1703,7 @@ class MultiLineTextBox(BitmappySprite):
     @override
     def on_left_mouse_button_down_event(self, event: MouseButtonEvent) -> None:
         """Handle left mouse button down events."""
+        self._lay_out_again_if_changed()
         self.log.debug('\n--- Mouse Event ---')
         self.log.debug('Mouse down at %s', event.pos)
         self.log.debug('Current rect: %s', self.rect)
@@ -1351,18 +1717,21 @@ class MultiLineTextBox(BitmappySprite):
 
             # Check if scrollbar handled the event
             if self.scrollbar.handle_mouse_down(relative_pos):
-                # Immediately sync scroll offset from scrollbar
-                self.scroll_offset = int(self.scrollbar.scroll_offset)
-                self.dirty = 2
+                self._take_the_scrollbars_place()
                 return
 
         if self.rect.collidepoint(event.pos):
             self.is_active = True
             self.cursor_visible = True
             self.cursor_blink_time = clock.frame_clock_milliseconds()
-            pygame.key.start_text_input()
-            # Enable key repeat for backspace
-            pygame.key.set_repeat(500, 50)  # 500ms delay, 50ms interval
+            # Text input on, and key repeat for backspace (500ms delay, 50ms interval), until the
+            # box loses the focus and the game gets back what it had
+            gain_input_focus(
+                holder=self,
+                delay=CLICK_KEY_REPEAT_DELAY_MILLISECONDS,
+                interval=CLICK_KEY_REPEAT_INTERVAL_MILLISECONDS,
+                text_input=True,
+            )
 
             # Calculate cursor position based on wrapped text, then map to original
             x_rel = int(event.pos[0] - self.rect.x) - 5
@@ -1372,8 +1741,11 @@ class MultiLineTextBox(BitmappySprite):
             # used the size unrounded)
             line_height = self._get_line_height()
 
-            # Determine which line was clicked
-            clicked_line = max(0, int(y_rel // line_height))
+            # Determine which line was clicked: the click's height is a position among the lines
+            # shown (the top padding is the first, the bottom padding the last), and the first
+            # line shown is the scroll offset's, which the drawing and the cursor use
+            clicked_shown_line = max(0, min(int(y_rel // line_height), self.visible_lines - 1))
+            clicked_line = int(self.scroll_offset) + clicked_shown_line
 
             # Get the wrapped lines
             wrapped_lines = self._text.split('\n')
@@ -1395,16 +1767,17 @@ class MultiLineTextBox(BitmappySprite):
                 character_left += advance
 
             # Map the wrapped position back to original text position
-            self.cursor_pos = self._map_wrapped_position_to_original(clicked_line, char_pos_in_line)
+            self._move_cursor(
+                self._map_wrapped_position_to_original(clicked_line, char_pos_in_line)
+            )
 
             self.log.debug('Activated: cursor_pos=%s', self.cursor_pos)
             self.log.debug('Text input started')
             self.dirty = 2
         else:
-            self.is_active = False
-            pygame.key.stop_text_input()
-            # Disable key repeat when inactive
-            pygame.key.set_repeat()  # Calling with no args disables repeat
+            # A click outside ends editing: it gives up the focus the box holds (a box that never
+            # had it holds none) and ends a selection, even one a program set
+            self._end_editing()
             self.log.debug('Deactivated, text input stopped')
 
     @override
@@ -1412,12 +1785,11 @@ class MultiLineTextBox(BitmappySprite):
         """Handle key down events."""
         if not self.is_active:
             return
+        self._lay_out_again_if_changed()
 
         # Handle Escape key to deactivate
         if event.key == pygame.K_ESCAPE:
-            self.is_active = False
-            pygame.key.stop_text_input()
-            pygame.key.set_repeat()  # Disable key repeat
+            self._end_editing()
             self.log.debug('Deactivated by Escape key')
             self.dirty = 2
             return
@@ -1428,10 +1800,7 @@ class MultiLineTextBox(BitmappySprite):
         # Handle Ctrl+D (or Cmd+D) to clear contents
         if event.key == pygame.K_d and is_ctrl:
             self.text = ''
-            self._text = ''
-            self.cursor_pos = 0
-            self.selection_start = None
-            self.selection_end = None
+            self._move_cursor(0)
             self.dirty = 2
             self.log.debug('Cleared text contents with Ctrl+D')
             return
@@ -1448,11 +1817,6 @@ class MultiLineTextBox(BitmappySprite):
             self._handle_shift_arrow(event)
             return
 
-        # Clear selection on non-shift arrow keys
-        if event.key in {pygame.K_LEFT, pygame.K_RIGHT}:
-            self.selection_start = None
-            self.selection_end = None
-
         # Handle clipboard operations or delete with selection
         clipboard_handled = self._handle_clipboard_operation(event, is_ctrl=is_ctrl)
         if clipboard_handled or self._handle_delete_selection(event):
@@ -1466,13 +1830,16 @@ class MultiLineTextBox(BitmappySprite):
         self.dirty = 1
 
     def _handle_ctrl_enter_submit(self) -> None:
-        """Handle Ctrl+Enter to submit text."""
-        if self.parent and hasattr(self.parent, 'on_text_submit_event'):
-            self.parent.on_text_submit_event(self._text)
-            self.is_active = False
-            pygame.key.stop_text_input()
-            pygame.key.set_repeat()  # Disable key repeat
-            self.log.debug('Deactivated after submission')
+        """Handle Ctrl+Enter to submit text: end editing, then call on_submit with the whole text.
+
+        Without ``on_submit`` editing has not ended: the box keeps the focus, and the selection.
+        """
+        if self.on_submit is None:
+            self.log.debug('MultiLineTextBox %s has no on_submit', self.name)
+            return
+        # Before the callback, which may remove this box or give the focus to another
+        self._end_editing()
+        self.on_submit(self.text)
 
     def _handle_shift_arrow(self, event: KeyEvent) -> None:
         """Handle shift+arrow key for text selection."""
@@ -1495,7 +1862,7 @@ class MultiLineTextBox(BitmappySprite):
         if not is_ctrl:
             return False
 
-        if event.key == pygame.K_c and self._text:
+        if event.key == pygame.K_c and self.text:
             self._handle_copy()
             return True
         if event.key == pygame.K_v:
@@ -1511,16 +1878,25 @@ class MultiLineTextBox(BitmappySprite):
             return True
         return False
 
+    def _range_taken_by_copy_and_cut(self) -> tuple[int, int] | None:
+        """Return the positions copy and cut take: all the text when nothing is selected.
+
+        Returns:
+            tuple[int, int] | None: The range, or None when the selection is of nothing (it
+            starts where it ends): then they change neither the text nor the clipboard.
+
+        """
+        if self.selection_start is None or self.selection_end is None:
+            return 0, len(self._original_text)
+        return self._selected_range()
+
     def _handle_copy(self) -> None:
-        """Handle copy operation."""
-        if self.selection_start is not None and self.selection_end is not None:
-            start = min(self.selection_start, self.selection_end)
-            end = max(self.selection_start, self.selection_end)
-            copied_text = self._text[start:end]
-        else:
-            copied_text = self._text
+        """Handle copy operation: the selection, or all the text when nothing is selected."""
+        taken = self._range_taken_by_copy_and_cut()
+        if taken is None:
+            return
         try:
-            system_clipboard().copy(copied_text)
+            system_clipboard().copy(self.text[taken[0] : taken[1]])
         except ClipboardUnavailableError:
             self.log.error('Error copying text')  # ruff: ignore[error-instead-of-exception]
 
@@ -1532,30 +1908,23 @@ class MultiLineTextBox(BitmappySprite):
             self.log.error('Error pasting text')  # ruff: ignore[error-instead-of-exception]
             return
         if clipboard_text:
-            before_cursor = self._original_text[: self.cursor_pos]
-            after_cursor = self._original_text[self.cursor_pos :]
-            self.text = before_cursor + clipboard_text + after_cursor
-            # The text setter moves the cursor to the end, so place it after the pasted text
-            # from the position before the paste, not from where the setter left it
-            # (BUGS.md #165)
-            self.cursor_pos = len(before_cursor) + len(clipboard_text)
+            # The selected text, if any, is what the paste replaces. The text setter moves the
+            # cursor to the end, so _replace_range places it after the pasted text (BUGS.md #165)
+            start, end = self._selected_range() or (self.cursor_pos, self.cursor_pos)
+            self._replace_range(start, end, clipboard_text)
 
     def _handle_cut(self) -> None:
         """Handle cut operation: the selection, or all the text when nothing is selected."""
-        if self.selection_start is not None and self.selection_end is not None:
-            start = min(self.selection_start, self.selection_end)
-            end = max(self.selection_start, self.selection_end)
-        else:
-            start, end = 0, len(self._original_text)
+        taken = self._range_taken_by_copy_and_cut()
+        if taken is None:
+            return
+        start, end = taken
         try:
             system_clipboard().copy(self._original_text[start:end])
         except ClipboardUnavailableError:
             self.log.error('Error cutting text')  # ruff: ignore[error-instead-of-exception]
             return
-        self.text = self._original_text[:start] + self._original_text[end:]
-        self.cursor_pos = start
-        self.selection_start = None
-        self.selection_end = None
+        self._replace_range(start, end, '')
 
     def _handle_delete_selection(self, event: KeyEvent) -> bool:
         """Handle delete key with active selection.
@@ -1566,14 +1935,10 @@ class MultiLineTextBox(BitmappySprite):
         """
         if event.key != pygame.K_DELETE:
             return False
-        if self.selection_start is None or self.selection_end is None:
+        selected = self._selected_range()
+        if selected is None:
             return False
-        start = min(self.selection_start, self.selection_end)
-        end = max(self.selection_start, self.selection_end)
-        self.text = self._original_text[:start] + self._original_text[end:]
-        self.cursor_pos = start
-        self.selection_start = None
-        self.selection_end = None
+        self._replace_range(*selected, '')
         return True
 
     def _handle_regular_key(self, event: KeyEvent) -> None:
@@ -1586,9 +1951,9 @@ class MultiLineTextBox(BitmappySprite):
         elif event.key == pygame.K_DELETE:
             self._handle_delete_key()
         elif event.key == pygame.K_LEFT:
-            self.cursor_pos = max(0, self.cursor_pos - 1)
+            self._move_cursor(max(0, self.cursor_pos - 1))
         elif event.key == pygame.K_RIGHT:
-            self.cursor_pos = min(len(self._original_text), self.cursor_pos + 1)
+            self._move_cursor(min(len(self._original_text), self.cursor_pos + 1))
         elif event.key == pygame.K_UP:
             self._move_cursor_up()
         elif event.key == pygame.K_DOWN:
@@ -1597,43 +1962,35 @@ class MultiLineTextBox(BitmappySprite):
             self._handle_text_insert(event.unicode)
 
     def _handle_return_key(self) -> None:
-        """Insert a newline at the current cursor position."""
-        new_cursor_pos = self.cursor_pos + 1
-        before_cursor = self._original_text[: self.cursor_pos]
-        after_cursor = self._original_text[self.cursor_pos :]
-        self.text = before_cursor + '\n' + after_cursor
-        self.cursor_pos = new_cursor_pos
+        """Insert a newline at the cursor, in place of the selected text."""
+        self._handle_text_insert('\n')
 
     def _handle_backspace_key(self) -> None:
-        """Delete the character before the cursor."""
-        if self.cursor_pos > 0:
-            new_cursor_pos = self.cursor_pos - 1
-            self.text = (
-                self._original_text[: self.cursor_pos - 1] + self._original_text[self.cursor_pos :]
-            )
-            self.cursor_pos = new_cursor_pos
+        """Delete the selected text, or the character before the cursor."""
+        # With nothing to delete too: the player sees where the key was pressed
+        self._cursor_is_to_be_shown = True
+        selected = self._selected_range()
+        if selected is not None:
+            self._replace_range(*selected, '')
+        elif self.cursor_pos > 0:
+            self._replace_range(self.cursor_pos - 1, self.cursor_pos, '')
 
     def _handle_delete_key(self) -> None:
-        """Delete the character at the cursor position."""
+        """Delete the character at the cursor (Delete with a selection is handled before)."""
+        # With nothing to delete too: the player sees where the key was pressed
+        self._cursor_is_to_be_shown = True
         if self.cursor_pos < len(self._original_text):
-            new_cursor_pos = self.cursor_pos
-            self.text = (
-                self._original_text[: self.cursor_pos] + self._original_text[self.cursor_pos + 1 :]
-            )
-            self.cursor_pos = new_cursor_pos
+            self._replace_range(self.cursor_pos, self.cursor_pos + 1, '')
 
     def _handle_text_insert(self, character: str) -> None:
-        """Insert a character at the current cursor position.
+        """Insert a character at the cursor, in place of the selected text.
 
         Args:
             character: The character to insert.
 
         """
-        new_cursor_pos = self.cursor_pos + 1
-        before_cursor = self._original_text[: self.cursor_pos]
-        after_cursor = self._original_text[self.cursor_pos :]
-        self.text = before_cursor + character + after_cursor
-        self.cursor_pos = new_cursor_pos
+        start, end = self._selected_range() or (self.cursor_pos, self.cursor_pos)
+        self._replace_range(start, end, character)
 
     def on_mouse_up_event(self, event: HashableEvent) -> None:
         """Handle mouse up events to activate text input."""
@@ -1645,29 +2002,44 @@ class MultiLineTextBox(BitmappySprite):
     def activate(self) -> None:
         """Activate the text box for input."""
         self.is_active = True
-        pygame.key.start_text_input()
-        pygame.key.set_repeat(200)  # Enable key repeat
+        gain_input_focus(
+            holder=self,
+            delay=ACTIVATE_KEY_REPEAT_MILLISECONDS,
+            text_input=True,
+        )
         self.log.debug('MultiLineTextBox activated')
 
     def deactivate(self) -> None:
-        """Deactivate the text box."""
-        self.is_active = False
-        pygame.key.stop_text_input()
-        pygame.key.set_repeat()  # Disable key repeat
+        """Deactivate the text box: editing ends, and the selection with it."""
+        self._end_editing()
         self.log.debug('MultiLineTextBox deactivated')
+
+    def on_focus_lost(self) -> None:
+        """End editing when the scene unfocuses the box (it has set ``is_active``).
+
+        The scene may call this more than once.
+        """
+        self._end_editing()
 
     @override
     def on_mouse_motion_event(self, event: MouseMotionEvent) -> None:
-        """Handle mouse motion events for hover effects and scrollbar."""
+        """Show the hover, of the box and of the scrollbar's thumb, while the pointer is over it.
+
+        The thumb being dragged follows the drag (``on_mouse_drag_event``), not the motion: the
+        scene hands the drag to the box wherever the pointer is, and the motion only while the
+        pointer is over it. The hover ends at ``on_mouse_unfocus_event``.
+        """
+        self._lay_out_again_if_changed()
         # Convert absolute mouse position to widget-relative coordinates
         relative_pos = (int(event.pos[0] - self.rect.x), int(event.pos[1] - self.rect.y))
 
-        # Check if scrollbar handled the event
-        if self.scrollbar.handle_mouse_motion(relative_pos):
-            # Sync scroll offset from scrollbar
-            self.scroll_offset = int(self.scrollbar.scroll_offset)
-            self.dirty = 2
+        # A thumb let go of outside the box: the release went elsewhere, and no button is down now
+        if not event.buttons[0]:
+            self.scrollbar.is_dragging = False
+        if self.scrollbar.is_dragging:
             return
+        # Not dragging, the scrollbar only follows the hover over its thumb
+        self.scrollbar.handle_mouse_motion(relative_pos)
 
         if self.rect.collidepoint(event.pos):
             # Mouse is over the textbox - set hover state
@@ -1680,6 +2052,34 @@ class MultiLineTextBox(BitmappySprite):
             self.dirty = 1  # Mark for redraw to remove hover effects
 
     @override
+    def on_mouse_drag_event(self, event: MouseMotionEvent, trigger: MouseButtonEvent) -> None:
+        """Move the scrollbar's thumb with a drag of the left press that took it, wherever it is.
+
+        The scene hands the drag to the sprites its press went to (pointer capture,
+        ``Scene.sprites_holding_the_press``), so a thumb dragged out of the box goes on following
+        the pointer (bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md). The
+        generic drag, not the left one, as ``SliderSprite`` says.
+        """
+        if trigger.button != pygame.BUTTON_LEFT or not self.scrollbar.is_dragging:
+            return
+        self._lay_out_again_if_changed()
+        relative_pos = (int(event.pos[0] - self.rect.x), int(event.pos[1] - self.rect.y))
+        self.scrollbar.handle_mouse_motion(relative_pos)
+        self._take_the_scrollbars_place()
+
+    @override
+    def on_mouse_unfocus_event(self, event: HashableEvent, leaving_focus: object = None) -> None:
+        """The pointer has left the box (the mouse manager says so): it is no longer hovered.
+
+        The box hears no motion once the pointer is off it, so the hover ends here
+        (bugs/2026-12-18-a-widget-stops-hearing-the-pointer-once-it-leaves.md). Redrawn once,
+        without unpinning a box whose thumb is being dragged (``mark_dirty_for_redraw``).
+        """
+        self.is_hovered = False
+        self.scrollbar.is_hovering = False
+        mark_dirty_for_redraw(self)
+
+    @override
     def on_left_mouse_button_up_event(self, event: MouseButtonEvent) -> None:
         """Handle left mouse button up events."""
         # Convert absolute mouse position to widget-relative coordinates
@@ -1687,9 +2087,7 @@ class MultiLineTextBox(BitmappySprite):
 
         # Check if scrollbar handled the event
         if self.scrollbar.handle_mouse_up(relative_pos):
-            # Sync scroll offset from scrollbar
-            self.scroll_offset = int(self.scrollbar.scroll_offset)
-            self.dirty = 2
+            self._take_the_scrollbars_place()
             return
 
     @override
@@ -1698,31 +2096,27 @@ class MultiLineTextBox(BitmappySprite):
         event: MouseWheelEvent,
         trigger: HashableEvent | None = None,
     ) -> None:
-        """Handle mouse wheel events for scrolling."""
+        """Scroll the view by three lines a notch, leaving the cursor where it is.
+
+        The mouse manager calls it for the box under the pointer (``TAKES_MOUSE_WHEEL``).
+        """
         if not self.rect.collidepoint(current_input().mouse_position):
             return
+        self._lay_out_again_if_changed()
+        # A key pressed since the last frame scrolls first, to the cursor, and then the wheel
+        self._keep_cursor_in_view()
+        self._cursor_is_to_be_shown = False
 
-        # Get total lines for boundary checking
-        total_lines = len(self._text.split('\n')) if self._text else 0
-        max_scroll = max(0, total_lines - self.visible_lines)
-
-        # Scroll by 3 lines per wheel notch
-        scroll_amount = 3
-
+        line = int(self.scroll_offset)
         if hasattr(event, 'y'):
             # pygame 2.0+ style
-            self.scroll_offset -= event.y * scroll_amount
+            line -= event.y * WHEEL_LINES_PER_NOTCH
         elif hasattr(event, 'button'):
             # pygame 1.9 style (button 4 = up, button 5 = down)
             if event.button == PYGAME_MOUSE_SCROLL_UP_BUTTON:  # Scroll up
-                self.scroll_offset -= scroll_amount
+                line -= WHEEL_LINES_PER_NOTCH
             elif event.button == PYGAME_MOUSE_SCROLL_DOWN_BUTTON:  # Scroll down
-                self.scroll_offset += scroll_amount
-
-        # Clamp scroll offset
-        self.scroll_offset = max(0, min(self.scroll_offset, max_scroll))
-
-        # Sync scrollbar
-        self.scrollbar.scroll_offset = self.scroll_offset
+                line += WHEEL_LINES_PER_NOTCH
+        self._scroll_to(line)
 
         self.dirty = 2

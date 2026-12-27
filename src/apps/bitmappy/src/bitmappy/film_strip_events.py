@@ -140,6 +140,9 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
             and self.widget.animated_sprite
             and clicked_animation in self.widget.animated_sprite.animations
         ):
+            if self.widget.editing_animation == clicked_animation:
+                # The click is in the rename box: what was typed stays
+                return None
             # Enter edit mode for animation renaming
             self.widget.editing_animation = clicked_animation
             self.widget.editing_text = ''  # Start with blank buffer
@@ -151,6 +154,7 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
                 "FilmStripWidget: Entered edit mode for animation '%s'",
                 clicked_animation,
             )
+            self._set_keyboard_focus(is_focused=True)
             self.widget.mark_dirty()  # Force redraw to show edit state
             # Don't change frame selection when entering edit mode
             return None
@@ -230,6 +234,58 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
                 return (anim_name, global_selected_frame)
         return None
 
+    def is_on_rename_box(self, pos: tuple[int, int]) -> bool:
+        """Whether a position on the strip is on the name being typed.
+
+        Args:
+            pos: The position, from the strip's top-left corner.
+
+        Returns:
+            bool: True on the open rename box; False off it, or with none open.
+
+        """
+        renamed = self.widget.editing_animation
+        return renamed is not None and self.widget.layout.get_animation_at_position(pos) == renamed
+
+    def commit_rename(self) -> None:
+        """Rename the animation to the typed name and close the box: Enter, and a press elsewhere.
+
+        An empty or unchanged name renames nothing, and neither does one another animation has
+        (``FilmStripCoordinator.on_animation_rename``). The box closes in every case.
+        """
+        old_name = self.widget.original_animation_name
+        new_name = self.widget.editing_text.strip()
+        if old_name and new_name and new_name != old_name:
+            LOG.debug("FilmStripWidget: Renaming '%s' to '%s'", old_name, new_name)
+            if self.widget.parent_scene is not None:
+                self.widget.parent_scene.on_animation_rename(old_name, new_name)
+            else:
+                LOG.warning('FilmStripWidget: No parent_scene found! Cannot rename animation.')
+        else:
+            LOG.debug('FilmStripWidget: Name unchanged or empty, not renaming')
+        self._close_rename_box()
+
+    def _close_rename_box(self) -> None:
+        """Stop the typing of a name, drop what was typed and let go of the keyboard focus."""
+        self.widget.editing_animation = None
+        self.widget.editing_text = ''
+        self.widget.original_animation_name = None
+        self._set_keyboard_focus(is_focused=False)
+        self.widget.mark_dirty()
+
+    def _set_keyboard_focus(self, *, is_focused: bool) -> None:
+        """Give the strip's sprite the keyboard focus while a name is typed, as a text box has it.
+
+        The scene then takes it away on a press elsewhere (``FilmStripSprite.on_focus_lost``).
+
+        Args:
+            is_focused: Whether the rename box is open.
+
+        """
+        # A strip on its own, outside the editor, has no sprite
+        if self.widget.film_strip_sprite is not None:
+            self.widget.film_strip_sprite.is_active = is_focused
+
     def handle_keyboard_input(self, event: KeyEvent) -> bool:
         """Handle keyboard input for animation renaming.
 
@@ -246,53 +302,13 @@ class FilmStripEventHandler:  # ruff: ignore[too-many-public-methods]
 
         # Handle Enter key to commit rename
         if event.key == pygame.K_RETURN:
-            if self.widget.editing_text and self.widget.original_animation_name:
-                new_name = self.widget.editing_text.strip()
-                LOG.debug(
-                    "FilmStripWidget: Attempting to rename '%s' to '%s'",
-                    self.widget.original_animation_name,
-                    new_name,
-                )
-                if new_name and new_name != self.widget.original_animation_name:
-                    # Notify parent scene to handle the rename
-                    if self.widget.parent_scene is not None:
-                        LOG.debug(
-                            'FilmStripWidget: Calling parent_scene.on_animation_rename',
-                        )
-                        self.widget.parent_scene.on_animation_rename(
-                            self.widget.original_animation_name,
-                            new_name,
-                        )
-                    else:
-                        LOG.warning(
-                            'FilmStripWidget: No parent_scene found! Cannot rename animation.',
-                        )
-                else:
-                    LOG.debug(
-                        'FilmStripWidget: Name unchanged or empty, not renaming',
-                    )
-            else:
-                LOG.debug(
-                    "FilmStripWidget: editing_text='%s', original_animation_name='%s'",
-                    self.widget.editing_text,
-                    self.widget.original_animation_name,
-                )
-
-            # Clear edit mode
-            self.widget.editing_animation = None
-            self.widget.editing_text = ''
-            self.widget.original_animation_name = None
-            self.widget.mark_dirty()
+            self.commit_rename()
             LOG.debug('FilmStripWidget: Committed animation rename')
             return True
 
         # Handle Escape key to cancel editing
         if event.key == pygame.K_ESCAPE:
-            # Clear edit mode without committing
-            self.widget.editing_animation = None
-            self.widget.editing_text = ''
-            self.widget.original_animation_name = None
-            self.widget.mark_dirty()
+            self._close_rename_box()
             LOG.debug('FilmStripWidget: Cancelled animation rename')
             return True
 

@@ -60,12 +60,16 @@ class CanvasEditorServices(Protocol):
         """Note the sprite as it is now as saved (after a save, a load or a new canvas)."""
         ...
 
-    def convert_png_to_bitmappy(self, file_path: str) -> str | None:
-        """Convert a PNG to our sprite format; the converted file's path, or None."""
+    def converted_picture(self, file_path: str) -> str:
+        """Convert a picture to a sprite file's text in memory; ValueError on failure."""
         ...
 
     def submit_pixel_changes_if_ready(self) -> None:
         """Submit the pending pixel changes as one undo step, if any are pending."""
+        ...
+
+    def submit_pixel_changes_for_frame(self, *, animation: str, frame: int) -> None:
+        """Submit the pending pixel changes as one undo step on the frame at that place."""
         ...
 
     def update_ai_sprite_position(self) -> None:
@@ -137,7 +141,6 @@ class EditorContext(CanvasEditorServices, Protocol):
 
     # ── Pixel change tracking ────────────────────────────────────────────
 
-    pixel_change_timer: float | None
     # True while an undo or redo applies its change, so the change is not tracked as a new one
     applying_undo_redo: bool
     # True while an action (adding or deleting an animation, adding a frame, start-up) selects a
@@ -243,8 +246,12 @@ class EditorContext(CanvasEditorServices, Protocol):
         """Synchronize film strip selection highlights with current state."""
         ...
 
-    def on_slider_event(self, event: HashableEvent, trigger: HashableEvent) -> None:
+    def on_slider_event(self, trigger: HashableEvent | SliderSprite) -> None:
         """Handle a slider value change event."""
+        ...
+
+    def on_tab_change_event(self, tab_format: str) -> None:
+        """Handle a change of the sliders' text box format."""
         ...
 
     def _reset_canvas_for_new_file(self, width: int, height: int, pixel_size: int) -> None:
@@ -300,10 +307,11 @@ class AICanvas(Protocol):
 
     def on_load_file_event(
         self, event: HashableEvent | str, *, counts_as_saved: bool = True
-    ) -> None:
+    ) -> bool:
         """Load a sprite file (an event whose text is the file, or the file) into the canvas.
 
         ``counts_as_saved`` is False for a sprite that is no file of the user's (an AI answer).
+        True when it loaded; False when it failed, and the canvas has shown why.
         """
         ...
 
@@ -347,6 +355,10 @@ class WorkerQueue[ItemT](Protocol):
 
     def close(self) -> None:
         """Close the queue: nothing more is put on it from this process."""
+        ...
+
+    def cancel_join_thread(self) -> None:
+        """Let this process exit without waiting until everything put on the queue is written."""
         ...
 
 
@@ -486,8 +498,15 @@ class LoadingCanvas(Protocol):
         """The canvas's mini view, when it has one."""
         ...
 
-    def on_load_file_event(self, event: HashableEvent | str) -> None:
-        """Load a sprite file (an event whose text is the file, or the file) into the canvas."""
+    def on_load_file_event(self, event: HashableEvent | str) -> bool:
+        """Load a sprite file (an event whose text is the file, or the file) into the canvas.
+
+        True when it loaded; False when it failed, and the canvas has shown why.
+        """
+        ...
+
+    def report_load_failure(self, *, file_name: str, error: Exception) -> None:
+        """Show the player a file that could not be loaded (the caller has logged it)."""
         ...
 
     def _update_border_thickness(self) -> None:

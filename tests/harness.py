@@ -129,6 +129,11 @@ from glitchygames.sprites.sprite import SPRITE_COUNTERS_SLOT
 from glitchygames.ui.checkerboard import TRANSPARENCY_BACKDROP_SLOT
 from glitchygames.user_files import install_user_files
 from tests.ai_service_stand_in import CONTROL_SCRIPT_NAME, python_twin
+from tests.child_games_raise import (
+    child_games_log,
+    silent_child_games_problems,
+    wider_fixture_games_judged,
+)
 from tests.child_process_guard import ChildProcessGuard, controller_sweep_lines
 from tests.display_canvas import (
     CANVAS_PATTERN,
@@ -152,13 +157,25 @@ from tests.garbage_collection import (
 from tests.git_environment import clear_git_repository_variables
 from tests.held_modules import keep_held_modules_in_patch_dict, keep_held_modules_in_pytester
 from tests.hidden_test_windows import hide_test_windows
-from tests.inherited_signals_guard import stop_if_stop_signals_are_ignored
+from tests.inherited_signals_guard import (
+    note_how_sighup_was_inherited,
+    stop_if_stop_signals_are_ignored,
+)
 from tests.leaked_state_guard import (
     leak_message,
     watch_process_state,
 )
+from tests.live_frame_time import (
+    MEASURED_FRAME_TIME_MARKER_HELP,
+    measured_frame_time_problem,
+    pin_live_frame_time,
+    unpin_live_frame_time,
+)
 from tests.platform_patched_imports_guard import PROCESS_RECORD as PLATFORM_PATCHED_IMPORTS
-from tests.platform_patched_imports_guard import STAND_IN_MODULES_MARKER_HELP
+from tests.platform_patched_imports_guard import (
+    STAND_IN_MODULES_MARKER_HELP,
+    set_up_platform_lazy_state,
+)
 from tests.sdl_defaults import SDL_DRIVER_ENVIRONMENT_FOR_RUN
 from tests.sdl_driver_isolation import (
     SdlDriverState,
@@ -166,6 +183,12 @@ from tests.sdl_driver_isolation import (
     restore_run_sdl_drivers,
 )
 from tests.signal_handlers import preserved_signal_handlers
+from tests.unhandled_events_raise import (
+    UNHANDLED_EVENTS_ALLOWED_MARKER_HELP,
+    allowed_unhandled_events_problem,
+    raise_on_unhandled_events,
+    stop_raising_on_unhandled_events,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Generator
@@ -408,8 +431,6 @@ def pytest_configure(config):
     test that leaves the default pattern draws on another (glitchygames/testing/
     frame_fingerprints.py). Run first, so the plugin reads the option set here.
     """
-    # This ensures that unhandled events cause tests to fail, catching bugs
-    # The no_unhandled_events flag is enabled globally in mock_game fixture
     # Every restore of sys.modules by patch.dict keeps the modules a surviving package holds
     # (tests/held_modules.py); an inner run loading this harness again installs nothing more
     config.add_cleanup(keep_held_modules_in_patch_dict())
@@ -426,24 +447,33 @@ def pytest_configure(config):
         'the rest',
     )
     config.addinivalue_line('markers', STAND_IN_MODULES_MARKER_HELP)
+    config.addinivalue_line('markers', MEASURED_FRAME_TIME_MARKER_HELP)
+    config.addinivalue_line('markers', UNHANDLED_EVENTS_ALLOWED_MARKER_HELP)
     if CANVAS_PATTERN is not DEFAULT_BACKGROUND_PATTERN:
         config.option.frame_markers_report_only = True
 
 
-def pytest_sessionstart() -> None:
+def pytest_sessionstart(session: pytest.Session) -> None:
     """Stop the run before any test when it started with a stop signal ignored, or loaded twice.
 
     A run launched with ``cmd &`` starts with SIGINT ignored, so every SIGINT stop its tests make
     does nothing (tests/inherited_signals_guard.py; under xdist the controller stops the run
-    before any worker is spawned, so it is said once).
+    before any worker is spawned, so it is said once). How it inherited SIGHUP is noted first,
+    for the log, never a stop.
 
     Two copies of a module keep two copies of its state, so this harness's resets miss the
     state the code under test reads (a dotted --cov does it; tests/module_copies_guard.py).
     The engine's own directory is checked as well as the checkout's ``src`` and ``tests``:
     ``nox -s test`` runs an installed copy.
+
+    What the standard library sets up lazily by ``sys.platform`` (asyncio's event loop policy) is
+    set up here, on the real platform, before any test can fake it
+    (tests/platform_patched_imports_guard.py's ``set_up_platform_lazy_state``).
     """
+    note_how_sighup_was_inherited(config=session.config)
     stop_if_stop_signals_are_ignored()
     stop_if_modules_are_loaded_twice(roots=PROJECT_MODULE_ROOTS)
+    set_up_platform_lazy_state()
 
 
 # Optional: a run may load the harness without the frame fingerprints plugin that specifies the
@@ -1070,7 +1100,8 @@ def mock_game(mocker):
             if options is None:
                 options = {
                     'debug_events': False,
-                    # Enable globally to catch unhandled events as bugs
+                    # As the harness sets it for every engine's command line
+                    # (tests/unhandled_events_raise.py), which these options never pass through
                     'no_unhandled_events': True,
                 }
             if groups is None:
@@ -1154,7 +1185,9 @@ def random_is_reseeded_for_each_test(*, config: pytest.Config) -> bool:
 
 @pytest.hookimpl(wrapper=True, tryfirst=True)
 def pytest_runtest_setup(item: pytest.Item) -> Generator[None, object, object]:
-    """Watch the process's state, and start every item on the canvas.
+    """Watch the process's state, pin what games run on, and start every item on the canvas.
+
+    What games run on: the fixed live frame time and ``--no-unhandled-events``.
 
     The watch, and the watch for first imports under a patched ``sys.platform``, are checked in
     pytest_runtest_teardown, for every item. The state an engine run changes is first read here,
@@ -1181,6 +1214,8 @@ def pytest_runtest_setup(item: pytest.Item) -> Generator[None, object, object]:
     if not isinstance(item, pytest.Function):
         _start_pygame_and_the_test_display()
         show_canvas()
+    # The children's watch (PYTHONPATH and its log's variable), set once and before the state watch
+    child_games_log()
     item.stash[PLATFORM_PATCHED_IMPORTS_WATCH_KEY] = PLATFORM_PATCHED_IMPORTS.watch()
     item.stash[PROCESS_STATE_CHECK_KEY] = watch_process_state(
         random_reseeded_for_each_test=random_is_reseeded_for_each_test(config=item.config),
@@ -1188,7 +1223,22 @@ def pytest_runtest_setup(item: pytest.Item) -> Generator[None, object, object]:
             reset_engine_written_state, run_state=engine_written_state_for_run()
         ),
     )
-    return (yield)
+    # Every live frame takes the fixed frame time unless the test measures its own
+    # (tests/live_frame_time.py): pinned before any fixture, so a test's own pin goes over it,
+    # and put back in pytest_runtest_teardown
+    pin_live_frame_time(item=item)
+    # Every game a test starts raises on an event no handler took, unless the test is about a run
+    # that does not (tests/unhandled_events_raise.py): put back in pytest_runtest_teardown
+    raise_on_unhandled_events(item=item)
+    result = yield
+    # After the setup, so every plugin's setup ran and its teardown finds what it set up
+    frame_time_problem = measured_frame_time_problem(item=item)
+    if frame_time_problem is not None:
+        pytest.fail(frame_time_problem, pytrace=False)
+    unhandled_events_problem = allowed_unhandled_events_problem(item=item)
+    if unhandled_events_problem is not None:
+        pytest.fail(unhandled_events_problem, pytrace=False)
+    return result
 
 
 @pytest.hookimpl(wrapper=True, tryfirst=True)
@@ -1209,10 +1259,23 @@ def pytest_runtest_teardown(item: pytest.Item) -> Generator[None, object, object
     try:
         result = yield
     except BaseException as error:
-        for problem in end_of_item_problems(item=item):
-            error.add_note(problem)
+        try:
+            for problem in end_of_item_problems(item=item):
+                error.add_note(problem)
+        finally:
+            # Last: the test's own pins of the live door are undone by now
+            stop_raising_on_unhandled_events(item=item)
+            door_problem = unpin_live_frame_time(item=item)
+        if door_problem is not None:
+            error.add_note(door_problem)
         raise
-    problems = end_of_item_problems(item=item)
+    try:
+        problems = end_of_item_problems(item=item)
+    finally:
+        stop_raising_on_unhandled_events(item=item)
+        door_problem = unpin_live_frame_time(item=item)
+    if door_problem is not None:
+        problems.append(door_problem)
     if problems:
         pytest.fail('\n'.join(problems), pytrace=False)
     return result
@@ -1247,6 +1310,8 @@ def end_of_item_problems(*, item: pytest.Item) -> list[str]:
     since = item.stash.get(PLATFORM_PATCHED_IMPORTS_WATCH_KEY, None)
     if since is not None:
         problems.extend(PLATFORM_PATCHED_IMPORTS.problems(test=item, since=since))
+    # Read after every item, so a game an opted-out test started is never the next one's
+    problems.extend(silent_child_games_problems(item=item))
     warmed = item.stash.get(FRONT_END_PROBE_WARMED_KEY, None)
     if warmed is not None:
         probe_problem = settle_front_end_probe(warmed=warmed, test_name=item.nodeid)
@@ -1274,8 +1339,10 @@ def end_of_item_leaks(*, item: pytest.Item) -> list[str]:
     return check_process_state()
 
 
-@pytest.hookimpl(tryfirst=True)
-def pytest_fixture_setup(fixturedef: pytest.FixtureDef[object]) -> None:
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_fixture_setup(
+    fixturedef: pytest.FixtureDef[object], request: pytest.FixtureRequest
+) -> Generator[None, object, object]:
     """Start pygame and the test display before any fixture wider than one test is made.
 
     A module-, class-, package- or session-scoped fixture is set up before the first test that
@@ -1286,12 +1353,21 @@ def pytest_fixture_setup(fixturedef: pytest.FixtureDef[object]) -> None:
     in setup (seed 1957271441, 2026-11-21;
     bugs/2026-11-22-a-module-fixture-ran-before-the-test-display.md).
 
+    Its child games are judged as its own (tests/child_games_raise.py), not as that first test's.
+
     Args:
         fixturedef: The fixture about to be set up.
+        request: Its request, whose node is what it is set up for.
+
+    Returns:
+        object: The wrapped hook's result.
 
     """
-    if fixturedef.scope != 'function':
-        _start_pygame_and_the_test_display()
+    if fixturedef.scope == 'function':
+        return (yield)
+    _start_pygame_and_the_test_display()
+    with wider_fixture_games_judged(fixture_name=fixturedef.argname, node=request.node):
+        return (yield)
 
 
 @pytest.fixture(scope='session')

@@ -6,7 +6,8 @@ requires-python = ">=3.14,<4.0"
 dependencies = ["aws-cdk-lib", "boto3", "constructs"]
 
 [dependency-groups]
-dev = ["pytest"]
+# pytest-mock: the owner, 2026-12-19 (tests patch with mocker, as the engine's do)
+dev = ["pytest", "pytest-mock"]
 
 [build-system]
 requires = ["hatchling"]

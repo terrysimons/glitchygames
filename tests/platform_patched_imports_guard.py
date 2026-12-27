@@ -48,11 +48,19 @@ patched platform (the mark is stale).
 What it reports: the test, each faked platform with the modules first imported under it (a
 package's submodules counted after its name), the real platform, and the ways out.
 
+Lazy set-up that reads ``sys.platform``: asyncio picks its default event loop policy on first
+use, importing ``unix_events`` or ``windows_events`` by the platform then, and keeps that policy for
+the process. A worker whose first asyncio use is a test faking ``emscripten`` would get a Unix
+policy on Windows (#372's Windows job, 2026-12-13). ``set_up_platform_lazy_state`` makes that first
+use at session start, on the real platform, in every process (the controller and each xdist
+worker): bugs/2026-12-13-asyncio-set-up-under-a-faked-platform.md.
+
 Tests: tests/test_platform_patched_imports_guard.py.
 """
 
 from __future__ import annotations
 
+import asyncio
 import sys
 from typing import TYPE_CHECKING, Protocol
 
@@ -80,6 +88,15 @@ WAYS_OUT = (
     'for a module the test builds and removes itself, name it with '
     f'@pytest.mark.{STAND_IN_MODULES_MARKER}(...) (tests/platform_patched_imports_guard.py)'
 )
+
+
+def set_up_platform_lazy_state() -> None:
+    """Make the first use of what the standard library sets up lazily by ``sys.platform``.
+
+    asyncio's default event loop policy is chosen on first use: making and closing one event loop
+    here, on the real platform, chooses it before any test can patch the platform.
+    """
+    asyncio.new_event_loop().close()
 
 
 class JudgedTest(Protocol):
