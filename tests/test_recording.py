@@ -24,7 +24,7 @@ import pytest
 
 from glitchygames import recording
 from glitchygames.audio.accounting import AudioFrameAccount
-from glitchygames.engine_context import EngineContext, default_context
+from glitchygames.engine_context import EngineContext, current_context, default_context
 from glitchygames.events import (
     FPSEVENT,
     GAMEEVENT,
@@ -71,6 +71,7 @@ from glitchygames.recording import (
     is_input_post,
     is_live_game_post,
     json_safe_value,
+    keeping_the_post_tracking_as_it_is,
     live_game_code_running,
     live_game_posts,
     pending_code_post_count,
@@ -1211,6 +1212,81 @@ class TestInternalPostTracking:
 
         assert first_still_tracks is True
         stop_tracking_internal_posts()
+
+
+class TestKeepingThePostTrackingAsItIs:
+    """``keeping_the_post_tracking_as_it_is`` puts the whole tracker back after what runs inside."""
+
+    @staticmethod
+    def tracker_state() -> tuple[int, list[object], list[object], list[object]]:
+        posts = current_context().value(slot=recording.INTERNAL_POSTS_SLOT)
+        return (
+            posts.owner_count,
+            list(posts.pending),
+            list(posts.live_game_posts),
+            list(posts.input_posts),
+        )
+
+    @staticmethod
+    def plant_posts() -> None:
+        posts = current_context().value(slot=recording.INTERNAL_POSTS_SLOT)
+        posts.owner_count = 1
+        pending = (pygame.USEREVENT, {'pending': True})
+        posts.pending.append(pending)
+        posts.live_game_posts.append(pending)
+        posts.input_posts.append((pygame.USEREVENT, {'input': True}))
+
+    def test_the_owner_count_and_every_post_list_come_back(self):
+        """A stop that reaches zero clears the lists and the owners: both are put back."""
+        self.plant_posts()
+        before = self.tracker_state()
+
+        with keeping_the_post_tracking_as_it_is():
+            stop_tracking_internal_posts()
+            assert self.tracker_state() == (0, [], [], [])
+
+        assert self.tracker_state() == before
+        assert before[1:] != ([], [], [])
+
+    def test_a_start_inside_is_given_back_too(self):
+        self.plant_posts()
+        before = self.tracker_state()
+
+        with keeping_the_post_tracking_as_it_is():
+            start_tracking_internal_posts()
+            start_tracking_internal_posts()
+
+        assert self.tracker_state() == before
+
+    def test_it_puts_the_tracker_back_when_what_runs_inside_raises(self):
+        self.plant_posts()
+        before = self.tracker_state()
+
+        def stop_then_fail() -> None:
+            with keeping_the_post_tracking_as_it_is():
+                stop_tracking_internal_posts()
+                message = 'planted'
+                raise RuntimeError(message)
+
+        with pytest.raises(RuntimeError, match='planted'):
+            stop_then_fail()
+
+        assert self.tracker_state() == before
+
+    def test_nested_uses_each_put_back_what_they_found(self):
+        self.plant_posts()
+        outermost = self.tracker_state()
+
+        with keeping_the_post_tracking_as_it_is():
+            start_tracking_internal_posts()
+            inner_found = self.tracker_state()
+            with keeping_the_post_tracking_as_it_is():
+                stop_tracking_internal_posts()
+                stop_tracking_internal_posts()
+            assert self.tracker_state() == inner_found
+            stop_tracking_internal_posts()
+
+        assert self.tracker_state() == outermost
 
 
 class TestDiscardCustomEventsQueuedBeforeTheRun:

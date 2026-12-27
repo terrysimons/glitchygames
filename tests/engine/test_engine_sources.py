@@ -101,6 +101,20 @@ class ScriptedSources(LiveSources):
         self.ended_frames.append(frame_number)
 
 
+class NamedSources(ScriptedSources):
+    """Scripted sources that note their name in a shared list when they are uninstalled."""
+
+    def __init__(self: Self, *, name: str, told: list[str]) -> None:
+        """Create the sources, naming themselves in ``told`` when uninstalled."""
+        super().__init__()
+        self.name = name
+        self.told = told
+
+    def on_uninstalled(self: Self) -> None:
+        super().on_uninstalled()
+        self.told.append(self.name)
+
+
 class FrameCountingSupervisor:
     """A supervisor that records the frame number of each call."""
 
@@ -194,6 +208,45 @@ class TestRegistry:
         assert scoped_sources.uninstalled_calls == 1
         assert installed_sources.uninstalled_calls == 1
         assert active_sources() is not scoped_sources
+
+    def test_reset_with_no_callback_uninstalls_each_door_at_once_scoped_first(self):
+        told: list[str] = []
+        installed_sources = NamedSources(name='installed', told=told)
+        scoped_sources = NamedSources(name='scoped', told=told)
+        install_sources(sources=installed_sources)
+        push_scoped_sources(sources=scoped_sources)
+
+        reset_sources(leave_uninstalling_to=None)
+
+        assert told == ['scoped', 'installed']
+
+    def test_reset_hands_every_door_to_the_callback_scoped_first_and_tells_none(self):
+        installed_sources = ScriptedSources()
+        first_scoped = ScriptedSources()
+        second_scoped = ScriptedSources()
+        install_sources(sources=installed_sources)
+        push_scoped_sources(sources=first_scoped)
+        push_scoped_sources(sources=second_scoped)
+        handed: list[object] = []
+
+        reset_sources(leave_uninstalling_to=handed.append)
+
+        assert handed == [first_scoped, second_scoped, installed_sources]
+        assert [
+            installed_sources.uninstalled_calls,
+            first_scoped.uninstalled_calls,
+            second_scoped.uninstalled_calls,
+        ] == [0, 0, 0]
+        # The registry is still reset: the doors are no longer the run's
+        assert not has_scoped_sources()
+        assert active_sources() not in {installed_sources, first_scoped, second_scoped}
+
+    def test_reset_with_a_callback_and_no_doors_hands_nothing(self):
+        handed: list[object] = []
+
+        reset_sources(leave_uninstalling_to=handed.append)
+
+        assert handed == []
 
     def test_scoped_sources_are_active_until_popped_and_are_told(self):
         """Pushing is allowed after the first frame; popping returns to the installed doors."""

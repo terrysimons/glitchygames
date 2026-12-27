@@ -16,7 +16,6 @@ import random
 import weakref
 from collections import deque
 from typing import TYPE_CHECKING, Any, cast
-from unittest.mock import Mock
 
 import numpy as np
 import pygame
@@ -568,11 +567,7 @@ def watch_the_earlier_doors_being_uninstalled(*, mocker: MockerFixture) -> dict[
     if registry.installed is not None:
         spies['installed'] = mocker.spy(registry.installed, 'on_uninstalled')
     for index, scoped_sources in enumerate(registry.scoped):
-        if isinstance(scoped_sources, Mock):
-            # A stand-in: its call record is its own
-            spies[f'scoped {index}'] = scoped_sources.on_uninstalled
-        else:
-            spies[f'scoped {index}'] = mocker.spy(scoped_sources, 'on_uninstalled')
+        spies[f'scoped {index}'] = mocker.spy(scoped_sources, 'on_uninstalled')
     return spies
 
 
@@ -1113,3 +1108,61 @@ def test_a_build_over_an_earlier_replay_keeps_the_new_runs_post_tracking(mocker,
         GoldenTraceEngine(game=QuickGame)
 
     assert current_context().value(slot=INTERNAL_POSTS_SLOT).owner_count == 1
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason='E1 of the review of 2026-12-27: the late restore re-allows SYSWMEVENT; design open',
+)
+@pytest.mark.draws_frames
+@pytest.mark.usefixtures('engine_run_environment')
+def test_telling_an_earlier_replay_it_is_uninstalled_leaves_the_new_runs_blocked_types(
+    mocker, tmp_path
+):
+    """The late restore of the earlier replay's block must not re-allow what the new run blocks.
+
+    The earlier run's game asked for SYSWMEVENT, so its block recorded it as allowed; the new
+    run blocks it (``allow_every_event_type``) unless its game asks for it.
+    """
+    replay = record_a_run(tmp_path=tmp_path)
+    with command_line([*ENGINE_ARGUMENTS, '--replay-trace', str(replay)]):
+        earlier_engine = GoldenTraceEngine(game=QuickGame)
+    assert earlier_engine.replay_sources is not None
+    block = earlier_engine.replay_sources._real_input_block
+    # The earlier run's game asked for the window system's messages (NATIVE_WINDOW_MESSAGES)
+    pygame.event.set_allowed(pygame.SYSWMEVENT)
+    block.block()
+
+    with command_line([*ENGINE_ARGUMENTS]):
+        GoldenTraceEngine(game=QuickGame)
+
+    assert pygame.event.get_blocked(pygame.SYSWMEVENT)
+
+
+@pytest.mark.expected_log(
+    'ERROR', 'game.engine', "Closing the earlier run's doors failed; the new run goes on"
+)
+@pytest.mark.usefixtures('engine_run_environment')
+def test_an_earlier_door_whose_uninstall_raises_is_logged_and_the_rest_still_run(mocker):
+    """Past the commit point: ``_close_or_log`` logs the failure at ERROR (``LOG.exception``).
+
+    The other earlier door still hears it, and the audio engine and journal still close.
+    """
+    earlier_run = build_an_earlier_engine_with_audio_and_a_journal(mocker=mocker)
+    audio_engine = existing_audio_engine()
+    registry = current_context().value(slot=SOURCES_REGISTRY_SLOT)
+    scoped_door = registry.scoped[-1]
+    scoped_failure = mocker.patch.object(
+        scoped_door, 'on_uninstalled', side_effect=OSError('planted')
+    )
+    installed_uninstall = mocker.spy(registry.installed, 'on_uninstalled')
+
+    with command_line([*ENGINE_ARGUMENTS]):
+        engine = GoldenTraceEngine(game=QuickGame)
+
+    scoped_failure.assert_called_once_with()
+    installed_uninstall.assert_called_once_with()
+    assert audio_engine is not None
+    assert audio_engine._closed
+    assert earlier_run.journal._is_closed
+    assert current_engine() is engine
