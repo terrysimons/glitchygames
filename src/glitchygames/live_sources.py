@@ -15,7 +15,7 @@ from glitchygames import clock
 from glitchygames.input.devices import LiveDeviceRegistry, ReadsMidiInput
 from glitchygames.input.state import capture_live_snapshot
 from glitchygames.render_target import is_inner_context
-from glitchygames.sources import without_discarded_scope_posts
+from glitchygames.sources import NoSourcesLifecycle, without_discarded_scope_posts
 from glitchygames.state.manager import DiskSaveManager
 from glitchygames.state.sandbox import save_namespace_snapshot
 
@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from glitchygames.supervision import ControlEvent
 
 
-class LiveSources:  # ruff: ignore[too-many-public-methods] - every EngineSources member
+class LiveSources:
     """The live doors (implements glitchygames.sources.EngineSources)."""
 
     def __init__(
@@ -54,6 +54,8 @@ class LiveSources:  # ruff: ignore[too-many-public-methods] - every EngineSource
 
         """
         self.random_seed = random_seed
+        # Live play has nothing of its own to start, stop or apply again
+        self.lifecycle = NoSourcesLifecycle()
         # The EngineSources property, as a plain attribute: set once, for the whole run
         self.captures_scene_starts = captures_scene_starts
         self._use_fastevents = use_fastevents
@@ -85,18 +87,6 @@ class LiveSources:  # ruff: ignore[too-many-public-methods] - every EngineSource
     def stop_requested(self: Self) -> bool:
         """Live play never asks to stop."""
         return False
-
-    def on_installed(self: Self) -> None:
-        """Nothing to start for live play."""
-
-    def on_uninstalled(self: Self) -> None:
-        """Nothing to stop for live play."""
-
-    def on_retired_after_a_build(self: Self) -> None:
-        """Nothing of its own to drop for live play."""
-
-    def on_returned_after_a_failed_build(self: Self) -> None:
-        """Nothing to apply again for live play."""
 
     def pump_events(self: Self) -> list[pygame.event.Event]:
         """Take every event from SDL's queue, but a playback scope's posts left behind.

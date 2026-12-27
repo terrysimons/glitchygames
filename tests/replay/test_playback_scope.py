@@ -924,16 +924,16 @@ class TestPlaybackSourcesDefersToTheInstalledDoors:
     ):
         """The scope and its replay are retired late: no SDL flag, no music, own claim only."""
         scope, _base, played = self._scope_over_a_watched_replay(mocker=mocker)
-        played._real_input_block.block()
+        played.lifecycle.real_input_block.block()
         set_allowed = mocker.spy(pygame.event, 'set_allowed')
         retire_silencer = mocker.spy(scope._silencer, 'retire')
         finish_silencer = mocker.spy(scope._silencer, 'finish')
 
-        scope.on_retired_after_a_build()
+        scope.lifecycle.retired_after_a_build()
 
         retire_silencer.assert_called_once_with()
         finish_silencer.assert_not_called()
-        assert not played._real_input_block.is_active
+        assert not played.lifecycle.real_input_block.is_active
         set_allowed.assert_not_called()
 
     def test_retiring_a_replay_with_a_rebuild_stops_the_rebuild_following_the_music(
@@ -947,7 +947,7 @@ class TestPlaybackSourcesDefersToTheInstalledDoors:
         assert replay._rebuild is not None
         stop_following = mocker.spy(replay._rebuild, 'stop_following_music')
 
-        replay.on_retired_after_a_build()
+        replay.lifecycle.retired_after_a_build()
 
         stop_following.assert_called_once_with()
 
@@ -955,14 +955,14 @@ class TestPlaybackSourcesDefersToTheInstalledDoors:
         self, mocker: MockerFixture
     ):
         scope, _base, played = self._scope_over_a_watched_replay(mocker=mocker)
-        played._real_input_block.block()
-        pygame.event.set_allowed(list(played._real_input_block.event_types))
+        played.lifecycle.real_input_block.block()
+        pygame.event.set_allowed(list(played.lifecycle.real_input_block.event_types))
 
-        scope.on_returned_after_a_failed_build()
+        scope.lifecycle.returned_after_a_failed_build()
 
-        assert played._real_input_block.is_active
+        assert played.lifecycle.real_input_block.is_active
         assert pygame.event.get_blocked(pygame.MOUSEMOTION)
-        played._real_input_block.restore()
+        played.lifecycle.real_input_block.restore()
 
     def test_end_frame_compares_then_lets_the_installed_doors_end_the_frame(
         self, mocker: MockerFixture

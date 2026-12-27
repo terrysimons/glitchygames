@@ -1572,7 +1572,64 @@ def first_frame_difference(
     )
 
 
-class ReplaySources:  # ruff: ignore[too-many-public-methods] - every EngineSources member
+class ReplayLifecycle:
+    """What a replay's sources do as they become, stop being and come back as the run's doors.
+
+    A replay owns the internal-post tracker while installed, blocks real input at SDL once it
+    pumps (rule 2), and a rebuild of it follows the game's music calls (rule 15).
+    """
+
+    def __init__(
+        self: Self,
+        *,
+        tracking_owner: object,
+        real_input_block: EventTypeBlock,
+        rebuild: Rebuild | None,
+    ) -> None:
+        """Create the lifecycle of one replay's sources.
+
+        Args:
+            tracking_owner: The replay's sources, which hold its claim on the internal-post
+                tracker.
+            real_input_block: The block of real input at SDL (kept as ``real_input_block``).
+            rebuild: The rebuild to its pause frame, if it has one.
+
+        """
+        self._tracking_owner = tracking_owner
+        self.real_input_block = real_input_block
+        self._rebuild = rebuild
+
+    def installed(self: Self) -> None:
+        """Own the internal-post tracker while installed (internal events pass through)."""
+        start_tracking_internal_posts(owner=self._tracking_owner)
+
+    def uninstalled(self: Self) -> None:
+        """Give up the internal-post tracker and restore the blocked state of real input.
+
+        A rebuild still running stops following the game's music calls (rule 15).
+        """
+        stop_tracking_internal_posts(owner=self._tracking_owner)
+        self.real_input_block.restore()
+        if self._rebuild is not None:
+            self._rebuild.stop_following_music()
+
+    def retired_after_a_build(self: Self) -> None:
+        """Give up only this replay's own claims, once a new run's build stands.
+
+        Its post-tracker claim and its rebuild's music following are its own; SDL's blocked
+        event types are the new run's now (``EventTypeBlock.retire`` calls nothing of SDL's).
+        """
+        stop_tracking_internal_posts(owner=self._tracking_owner)
+        self.real_input_block.retire()
+        if self._rebuild is not None:
+            self._rebuild.stop_following_music()
+
+    def returned_after_a_failed_build(self: Self) -> None:
+        """Block real input at SDL again if it was blocked: the build reset SDL's flags."""
+        self.real_input_block.reassert()
+
+
+class ReplaySources:
     """The replay's doors (implements glitchygames.sources.EngineSources; module docstring).
 
     Attributes:
@@ -1743,8 +1800,13 @@ class ReplaySources:  # ruff: ignore[too-many-public-methods] - every EngineSour
                 if event_type not in WATCHED_REAL_KEY_EVENT_TYPES
             )
         )
-        self._real_input_block = EventTypeBlock(event_types=blocked_event_types)
         self._has_blocked_real_input = False
+        # Holds the block of real input too (``lifecycle.real_input_block``)
+        self.lifecycle = ReplayLifecycle(
+            tracking_owner=self,
+            real_input_block=EventTypeBlock(event_types=blocked_event_types),
+            rebuild=self._rebuild,
+        )
         # A playback from a later frame continues the recording's sprite ids (rule 18)
         self._sprite_ids = StableSpriteIds(
             recorded_ids=_ids_given_before_start(frames=frames, start_frame=options.start_frame)
@@ -1822,35 +1884,6 @@ class ReplaySources:  # ruff: ignore[too-many-public-methods] - every EngineSour
         once the window was closed or (watched) Esc was pressed.
         """
         return self._stop_requested
-
-    def on_installed(self: Self) -> None:
-        """Own the internal-post tracker while installed (internal events pass through)."""
-        start_tracking_internal_posts(owner=self)
-
-    def on_uninstalled(self: Self) -> None:
-        """Give up the internal-post tracker and restore the blocked state of real input.
-
-        A rebuild still running stops following the game's music calls (rule 15).
-        """
-        stop_tracking_internal_posts(owner=self)
-        self._real_input_block.restore()
-        if self._rebuild is not None:
-            self._rebuild.stop_following_music()
-
-    def on_retired_after_a_build(self: Self) -> None:
-        """Give up only this replay's own claims, once a new run's build stands.
-
-        Its post-tracker claim and its rebuild's music following are its own; SDL's blocked
-        event types are the new run's now (``EventTypeBlock.retire`` calls nothing of SDL's).
-        """
-        stop_tracking_internal_posts(owner=self)
-        self._real_input_block.retire()
-        if self._rebuild is not None:
-            self._rebuild.stop_following_music()
-
-    def on_returned_after_a_failed_build(self: Self) -> None:
-        """Block real input at SDL again if it was blocked: the build reset SDL's flags."""
-        self._real_input_block.reassert()
 
     def pump_events(
         self: Self, *, real_events: list[pygame.event.Event] | None = None
@@ -2222,7 +2255,7 @@ class ReplaySources:  # ruff: ignore[too-many-public-methods] - every EngineSour
         kept. Either way the blocked state of real input is restored (rule 2), and the digest
         file written when asked for (rule 12).
         """
-        self._real_input_block.restore()
+        self.lifecycle.real_input_block.restore()
         if self.result.processing_comparison is not None:
             self.result.processing = self.result.processing_comparison.summary()
         if self.result.end_reason == RUNNING_END_REASON:
@@ -2757,11 +2790,11 @@ class ReplaySources:  # ruff: ignore[too-many-public-methods] - every EngineSour
         # After the drain, so the replayed code's posts made before the first drain are kept
         if not self._has_blocked_real_input:
             self._has_blocked_real_input = True
-            self._real_input_block.block()
+            self.lifecycle.real_input_block.block()
         else:
             # An event manager made since the last drain (a scene's widgets) called
             # set_allowed; block again without a new snapshot
-            self._real_input_block.reassert()
+            self.lifecycle.real_input_block.reassert()
         return live_events
 
     def _sort_live_events(

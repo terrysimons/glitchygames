@@ -60,7 +60,7 @@ if TYPE_CHECKING:
     from glitchygames.input.state import InputSnapshot
     from glitchygames.replay.driver import FrameOverlay
     from glitchygames.scenes import Scene, SceneManager
-    from glitchygames.sources import EngineSources
+    from glitchygames.sources import EngineSources, SourcesLifecycle
     from glitchygames.state.manager import SaveManager
     from glitchygames.supervision import ControlEvent
 
@@ -210,21 +210,10 @@ class HostSources:  # ruff: ignore[too-many-public-methods] - every EngineSource
         """Whether ``inner`` wants the run to end."""
         return self.inner.stop_requested
 
-    def on_installed(self: Self) -> None:
-        """Tell ``inner`` it is the run's doors, behind these."""
-        self.inner.on_installed()
-
-    def on_uninstalled(self: Self) -> None:
-        """Tell ``inner`` it stopped being the run's doors."""
-        self.inner.on_uninstalled()
-
-    def on_retired_after_a_build(self: Self) -> None:
-        """Tell ``inner`` a new run's build detached it and stands."""
-        self.inner.on_retired_after_a_build()
-
-    def on_returned_after_a_failed_build(self: Self) -> None:
-        """Tell ``inner`` a failed build that detached it put it back."""
-        self.inner.on_returned_after_a_failed_build()
+    @property
+    def lifecycle(self: Self) -> SourcesLifecycle:
+        """``inner``'s: the host adds no state of its own to start, stop or apply again."""
+        return self.inner.lifecycle
 
     def pump_events(self: Self) -> list[pygame.event.Event]:
         """Return ``inner``'s next batch, without the losses a window got back within it.

@@ -249,16 +249,21 @@ The one process-wide effect that is: SDL's blocked event types, which the build 
 resets, are blocked again by the earlier replay (below).
 
 The earlier run's doors are detached as the journal is: `reset_sources` is given
-`leave_uninstalling_to`, so the build never calls their `on_uninstalled`. Once the outermost
-build has succeeded each is told `on_retired_after_a_build`, which drops only the door's own
-state and calls nothing the process shares: a replay gives up its own claim on the internal-post
-tracker, stops its rebuild following the music and drops its block of real input
-(`EventTypeBlock.retire`) without calling SDL, because the build set SDL's blocked types for the
-new run (`allow_every_event_type`); a playback scope's silencer stops following the music and
-unpauses none (`FrameSilencer.retire`). A failed build drops those calls; the restore puts the
-doors back, and each is told `on_returned_after_a_failed_build`, which makes a replay block real
-input at SDL again (`EventTypeBlock.reassert`). `on_installed` is not the inverse of
-`on_uninstalled` (a playback scope's restarts its pump state), which is why neither is called.
+`leave_uninstalling_to`, so the build never calls their `lifecycle.uninstalled`. Each door has a
+`lifecycle` (`SourcesLifecycle`, kept apart from the doors so a door's public surface is the
+doors): `installed`, `uninstalled`, `retired_after_a_build` and `returned_after_a_failed_build`.
+Live doors have a lifecycle that does nothing (`NoSourcesLifecycle`), the host and recording
+doors hand on `inner`'s, a replay has `ReplayLifecycle` and a playback scope `PlaybackLifecycle`.
+Once the outermost build has succeeded each detached door's lifecycle is told
+`retired_after_a_build`, which drops only the door's own state and calls nothing the process
+shares: a replay gives up its own claim on the internal-post tracker, stops its rebuild
+following the music and drops its block of real input (`EventTypeBlock.retire`) without calling
+SDL, because the build set SDL's blocked types for the new run (`allow_every_event_type`); a
+playback scope's silencer stops following the music and unpauses none (`FrameSilencer.retire`).
+A failed build drops those calls; the restore puts the doors back, and each lifecycle is told
+`returned_after_a_failed_build`, which makes a replay block real input at SDL again
+(`EventTypeBlock.reassert`). `installed` is not the inverse of `uninstalled` (a playback scope's
+restarts its pump state), which is why neither is called.
 
 The internal-post tracker is keyed by owner (`InternalEventPosts.owners`): the engine for its
 run, each open recorder, a replay's sources while installed. A claim is released by its own
@@ -269,7 +274,7 @@ forgetting earlier claims (`begin_tracking_internal_posts_for_a_run`), and the e
 late release leaves the new run's claim and posts untouched. The earlier engine's claim is
 released as the build stands, or at its shutdown. The invariant is
 `tests/engine/test_failed_engine_build.py` (it also watches every earlier door's
-`on_uninstalled` and `on_retired_after_a_build`); the bugs it closed are
+`lifecycle.uninstalled` and `lifecycle.retired_after_a_build`); the bugs it closed are
 `bugs/2026-12-21-failed-engine-build-left-its-writes-in-the-context.md` and
 `bugs/2026-12-27-failed-build-uninstalled-the-earlier-runs-doors.md`.
 

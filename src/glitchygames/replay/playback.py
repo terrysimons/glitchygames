@@ -719,7 +719,55 @@ def _add_scope_post(
         internal_events.append(event)
 
 
-class PlaybackSources:  # ruff: ignore[too-many-public-methods] - every EngineSources member
+class PlaybackLifecycle:
+    """What a playback scope's doors do as they become, stop being and come back as the doors."""
+
+    def __init__(self: Self, *, scope: PlaybackSources, silencer: FrameSilencer) -> None:
+        """Create the lifecycle of one scope.
+
+        Args:
+            scope: The scope's doors, whose per-scope state (``live_posts_before_scope``,
+                ``has_pumped``, ``last_base_snapshot``) it sets as they are installed.
+            silencer: The scope's fast-forward silencer.
+
+        """
+        self._scope = scope
+        self._silencer = silencer
+
+    def installed(self: Self) -> None:
+        """Note the live game's pending posts and input, then let the replay own the tracker.
+
+        A scope that fast-forwards follows the game's music controls from here (rule 6), so
+        the rebuilt scene's own are followed too.
+        """
+        scope = self._scope
+        scope.live_posts_before_scope = list(pending_internal_posts())
+        scope.has_pumped = False
+        scope.last_base_snapshot = current_input()
+        if scope.is_fast_forwarding:
+            self._silencer.begin()
+        scope.replay.lifecycle.installed()
+
+    def uninstalled(self: Self) -> None:
+        """Let the replay give up the post tracker; end a fast-forward's silence (rule 6)."""
+        self._silencer.finish()
+        self._scope.replay.lifecycle.uninstalled()
+
+    def retired_after_a_build(self: Self) -> None:
+        """Drop the scope's own state once a new run's build stands; unpause no music.
+
+        The silencer stops following the game's music calls and forgets what it spared; the
+        music it paused belongs to the mixer the new run's build set up.
+        """
+        self._silencer.retire()
+        self._scope.replay.lifecycle.retired_after_a_build()
+
+    def returned_after_a_failed_build(self: Self) -> None:
+        """Let the replay block real input again."""
+        self._scope.replay.lifecycle.returned_after_a_failed_build()
+
+
+class PlaybackSources:
     """A playback scope's doors (implements glitchygames.sources.EngineSources; rule 5).
 
     Attributes:
@@ -800,6 +848,7 @@ class PlaybackSources:  # ruff: ignore[too-many-public-methods] - every EngineSo
         # Keeps the fast-forwarded frames silent (the rebuild's code path); the live game's
         # sounds playing as the scope began play on
         self._silencer = FrameSilencer(spares_playing_sounds=True)
+        self.lifecycle = PlaybackLifecycle(scope=self, silencer=self._silencer)
         self.exit_requested = False
         self.recording_quit = False
         # The EngineSources property, as a plain attribute: set once, for the whole scope
@@ -839,37 +888,6 @@ class PlaybackSources:  # ruff: ignore[too-many-public-methods] - every EngineSo
     def draws_overlay(self: Self) -> bool:
         """Whether the installed doors draw an overlay of their own."""
         return self.base.draws_overlay
-
-    def on_installed(self: Self) -> None:
-        """Note the live game's pending posts and input, then let the replay own the tracker.
-
-        A scope that fast-forwards follows the game's music controls from here (rule 6), so
-        the rebuilt scene's own are followed too.
-        """
-        self.live_posts_before_scope = list(pending_internal_posts())
-        self.has_pumped = False
-        self.last_base_snapshot = current_input()
-        if self.is_fast_forwarding:
-            self._silencer.begin()
-        self.replay.on_installed()
-
-    def on_uninstalled(self: Self) -> None:
-        """Let the replay give up the post tracker; end a fast-forward's silence (rule 6)."""
-        self._silencer.finish()
-        self.replay.on_uninstalled()
-
-    def on_retired_after_a_build(self: Self) -> None:
-        """Drop the scope's own state once a new run's build stands; unpause no music.
-
-        The silencer stops following the game's music calls and forgets what it spared; the
-        music it paused belongs to the mixer the new run's build set up.
-        """
-        self._silencer.retire()
-        self.replay.on_retired_after_a_build()
-
-    def on_returned_after_a_failed_build(self: Self) -> None:
-        """Let the replay block real input again."""
-        self.replay.on_returned_after_a_failed_build()
 
     def pump_events(self: Self) -> list[pygame.event.Event]:
         """Pump the installed doors once; serve the replay's batch plus the window's QUIT (rule 5).

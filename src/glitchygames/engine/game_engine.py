@@ -973,12 +973,13 @@ def _close_after_the_build(*, what: str, close: Callable[[], None]) -> None:
 def _retire_after_the_build(sources: EngineSources) -> None:
     """Leave one of the earlier run's doors to be retired once the build stands.
 
-    Told as the journal is closed (``_close_after_the_build``), by ``on_retired_after_a_build``,
-    which drops only the door's own state: SDL's blocked event types and the mixer are the new
-    run's by then, and its internal-post claim is its own, so nothing of the new run is undone.
+    Told as the journal is closed (``_close_after_the_build``), by
+    ``lifecycle.retired_after_a_build``, which drops only the door's own state: SDL's blocked
+    event types and the mixer are the new run's by then, and its internal-post claim is its
+    own, so nothing of the new run is undone.
     A failed build, which puts the same doors back, tells them
-    (``on_returned_after_a_failed_build``) to apply again what it reset under them.
-    ``on_installed`` is not the inverse of ``on_uninstalled`` (a playback scope's restarts its
+    (``lifecycle.returned_after_a_failed_build``) to apply again what it reset under them.
+    ``installed`` is not the inverse of ``uninstalled`` (a playback scope's restarts its
     pump state; a replay's takes another internal-post claim), hence neither is called then.
 
     Args:
@@ -986,7 +987,7 @@ def _retire_after_the_build(sources: EngineSources) -> None:
 
     """
     current_context().value(slot=CURRENT_ENGINE_SLOT).detached_doors.append(sources)
-    _close_after_the_build(what='doors', close=sources.on_retired_after_a_build)
+    _close_after_the_build(what='doors', close=sources.lifecycle.retired_after_a_build)
 
 
 def _return_the_doors_after_a_failed_build(*, doors: list[EngineSources]) -> None:
@@ -1000,7 +1001,7 @@ def _return_the_doors_after_a_failed_build(*, doors: list[EngineSources]) -> Non
     """
     for sources in doors:
         try:
-            sources.on_returned_after_a_failed_build()
+            sources.lifecycle.returned_after_a_failed_build()
         except Exception:
             LOG.exception("Re-applying the earlier run's doors after a failed build failed")
 
@@ -1126,8 +1127,8 @@ def _clear_a_half_made_engine[EngineT: GameEngine, **InitParameters](
     only once the outermost build in the context has returned (``build_depth``: a game flag
     tool's own engine, built inside this one, leaves its closes to it), by
     ``_close_the_earlier_runs_resources``; a failed build puts them back still open. The doors it
-    detached are told they are back (``on_returned_after_a_failed_build``: a replay blocks real
-    input at SDL again, as the build reset SDL's flags). A decorator,
+    detached are told they are back (``lifecycle.returned_after_a_failed_build``: a replay blocks
+    real input at SDL again, as the build reset SDL's flags). A decorator,
     not a ``try`` in ``__init__``: basedpyright then still sees the instance variables the methods
     ``__init__`` calls set.
 

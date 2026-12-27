@@ -3194,7 +3194,7 @@ class TestHeadless:
             with pytest.raises(RuntimeError, match='a headless replay never gives control back'):
                 asyncio.run(engine.start_async(wait_for_tick=wait_for_tick))
             assert engine.replay_sources is not None
-            engine.replay_sources.on_uninstalled()
+            engine.replay_sources.lifecycle.uninstalled()
 
     @pytest.mark.draws_frames
     def test_a_recording_that_fails_to_close_still_settles_the_replay(
@@ -3214,7 +3214,7 @@ class TestHeadless:
             )
             with pytest.raises(OSError, match='the disk is full'):
                 engine._shutdown(run_ended_by=ExitCode.INTERNAL_ERROR.describe())
-            sources.on_uninstalled()
+            sources.lifecycle.uninstalled()
         finish_run.assert_called_once_with()
         assert capsys.readouterr().out.startswith('Replay stopped at frame 0')
 
@@ -3261,7 +3261,7 @@ class TestHeadless:
             sources.result.frames_replayed = recorded_frame_count
             sources.result.end_reason = 'end_of_recording'
             engine._report_replay_result(run_ended_by=ExitCode.TERMINATED.describe())
-            sources.on_uninstalled()
+            sources.lifecycle.uninstalled()
         assert capsys.readouterr().out == (
             f'Replay matched {recorded_frame_count} frames (end of recording)\n'
             f'then the run ended with {ExitCode.TERMINATED.describe()}\n'

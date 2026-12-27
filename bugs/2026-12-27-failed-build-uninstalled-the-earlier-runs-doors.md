@@ -1,6 +1,6 @@
 # A Failed Engine Build Told the Earlier Run's Doors They Were Uninstalled
 
-- **Description**: `GameEngine.__init__` calls `reset_sources()`, which called `on_uninstalled` on
+- **Description**: `GameEngine.__init__` calls `reset_sources()`, which called `on_uninstalled` (now `lifecycle.uninstalled`) on
   the earlier run's installed and scoped doors during the build. When the build then failed, the
   restore of #429 put the same door objects back, but their `on_uninstalled` had already run: a
   replay's block of real input was lifted (`ReplaySources.on_uninstalled` restores it), its
@@ -18,9 +18,9 @@
 - **Status**: Fixed.
 - **Fix** (owner's decision, 2026-12-27: fix the root): the build never calls the earlier doors'
   `on_uninstalled`. `reset_sources(leave_uninstalling_to=...)` hands each door to the engine,
-  which retires it once the outermost build has succeeded (`on_retired_after_a_build`: only the
+  which retires it once the outermost build has succeeded (`lifecycle.retired_after_a_build`: only the
   door's own state; nothing of SDL or the mixer, which the new run's build set) and, after a
-  failed build and its restore, tells it it is back (`on_returned_after_a_failed_build`: a replay
+  failed build and its restore, tells it it is back (`lifecycle.returned_after_a_failed_build`: a replay
   blocks real input at SDL again, which the build's pygame start had reset: `pygame.init()` or the display start, not isolated). A first version
   held the plain `on_uninstalled` back and wrapped it in `keeping_the_post_tracking_as_it_is`;
   review found it fragile (it papered over an unbalanced release) and wrong for SDL (the late
@@ -28,7 +28,7 @@
   main). Both are gone: the internal-post tracker is keyed by owner (a release is the owner's
   own, a non-owner's is a no-op), and a block retired late calls no SDL.
 - **Tests** (`tests/engine/test_failed_engine_build.py` unless named): the invariant also watches
-  every earlier door (`on_uninstalled` and `on_retired_after_a_build`) at every failure point; a
+  every earlier door (`lifecycle.uninstalled` and `lifecycle.retired_after_a_build`) at every failure point; a
   failed build calls neither; a successful one retires each once and never uninstalls; nested
   builds retire only when the outermost succeeds; a real earlier replay's real-input block is
   active and blocked at SDL after a failed build, and retired without a call to SDL after a
@@ -38,6 +38,10 @@
   (`tests/test_recording.py`), `reset_sources` callback and order (`tests/engine/
   test_engine_sources.py`), silencer retire (`tests/replay/test_rebuild.py`), scope retire and
   return (`tests/replay/test_playback_scope.py`).
+- **Lifecycle object** (owner's decision, 2026-12-27): the four hooks were first four methods on
+  every door, which put six classes over ruff's 20-public-method limit. They are now one
+  `SourcesLifecycle` per door (`EngineSources.lifecycle`), so no new suppression is needed;
+  `HostSources` keeps its older one (21 public members counting `lifecycle`).
 - **Sibling sweep** of the doors' teardown for process-wide effects: the replay's post claim
   (keyed), its real-input block (SDL; retired without a call, re-applied after a failure), its
   rebuild's music following (own registry entry), the playback silencer's music unpause (mixer;

@@ -25,6 +25,7 @@ from pydantic import BaseModel, ConfigDict
 from glitchygames import clock
 from glitchygames.audio import Instrument
 from glitchygames.audio.engine import existing_audio_engine
+from glitchygames.checks import required
 from glitchygames.engine import NoRunningEngineError, current_engine
 from glitchygames.engine_context import (
     capture_dict_items,
@@ -33,7 +34,6 @@ from glitchygames.engine_context import (
 )
 from glitchygames.fonts.resolver import pinned_font
 from glitchygames.game_frames import GAME_FRAME_CLOCK_SLOT
-from glitchygames.host import HostSources
 from glitchygames.input.state import IDLE_INPUT
 from glitchygames.instant_replay import InstantReplayJournal
 from glitchygames.performance.adaptive_clamping import (
@@ -49,7 +49,7 @@ from glitchygames.randomness import (
 from glitchygames.recording import INTERNAL_POSTS_SLOT, GameplayRecorder
 from glitchygames.replay.tools.golden_traces import GoldenTraceEngine, command_line
 from glitchygames.scenes import Scene, SceneManager
-from glitchygames.sources import SOURCES_REGISTRY_SLOT
+from glitchygames.sources import SOURCES_REGISTRY_SLOT, NoSourcesLifecycle
 from tests import demo_runs
 
 if TYPE_CHECKING:
@@ -556,8 +556,8 @@ def put_the_run_where_a_build_resets_it(
 def watch_the_earlier_doors(*, mocker: MockerFixture) -> dict[str, Any]:
     """Spy on every door the context holds now (installed and scoped), by what a build may call.
 
-    A build must never call ``on_uninstalled`` (it is not undone by a failed build); it retires
-    the doors it detached (``on_retired_after_a_build``) only once it stands.
+    A build must never call ``lifecycle.uninstalled`` (it is not undone by a failed build); it
+    retires the doors it detached (``lifecycle.retired_after_a_build``) only once it stands.
 
     Args:
         mocker: Makes the spies.
@@ -571,9 +571,9 @@ def watch_the_earlier_doors(*, mocker: MockerFixture) -> dict[str, Any]:
     if registry.installed is not None:
         doors['installed'] = registry.installed
     return {
-        f'{where} {method}': mocker.spy(door, method)
+        f'{where} {method}': mocker.spy(door.lifecycle, method)
         for where, door in doors.items()
-        for method in ('on_uninstalled', 'on_retired_after_a_build')
+        for method in ('uninstalled', 'retired_after_a_build')
     }
 
 
@@ -618,8 +618,8 @@ def test_a_failed_build_leaves_every_slot_as_it_found_it(
     if earlier:
         stand_ins = build_an_earlier_engine_with_audio_and_a_journal(mocker=mocker).stand_ins
     # The class beside the fingerprint: a call the build made on the earlier run's doors (or
-    # any other object it holds) that no restore can undo. The doors' ``on_uninstalled`` is the
-    # one such call the build used to make (M4 of plans/future-work.md). Spied before the
+    # any other object it holds) that no restore can undo. The doors' ``lifecycle.uninstalled``
+    # is the one such call the build used to make (M4 of plans/future-work.md). Spied before the
     # fingerprint, which would otherwise read the spies as a change
     uninstall_calls = watch_the_earlier_doors(mocker=mocker)
     before = slot_fingerprints(stand_ins=stand_ins)
@@ -1025,10 +1025,10 @@ def test_a_build_that_succeeds_tells_each_earlier_door_it_is_uninstalled_once(mo
         GoldenTraceEngine(game=QuickGame)
 
     assert {name: spy.call_count for name, spy in uninstall_calls.items()} == {
-        'installed on_uninstalled': 0,
-        'installed on_retired_after_a_build': 1,
-        'scoped 0 on_uninstalled': 0,
-        'scoped 0 on_retired_after_a_build': 1,
+        'installed uninstalled': 0,
+        'installed retired_after_a_build': 1,
+        'scoped 0 uninstalled': 0,
+        'scoped 0 retired_after_a_build': 1,
     }
 
 
@@ -1083,27 +1083,27 @@ def test_a_failed_build_around_an_inner_build_that_succeeded_uninstalls_no_earli
 def test_a_failed_build_leaves_an_earlier_replays_real_input_block_on(mocker, tmp_path):
     """The real door's effect: a replay's block of real input is lifted only if the build stands.
 
-    ``ReplaySources.on_uninstalled`` restores the blocked state of real input; a failed build
+    ``ReplayLifecycle.uninstalled`` restores the blocked state of real input; a failed build
     that had called it left the replay still running with real input let through.
     """
     replay = record_a_run(tmp_path=tmp_path)
     with command_line([*ENGINE_ARGUMENTS, '--replay-trace', str(replay)]):
         earlier_engine = GoldenTraceEngine(game=QuickGame)
     assert earlier_engine.replay_sources is not None
-    earlier_engine.replay_sources._real_input_block.block()
-    assert earlier_engine.replay_sources._real_input_block.is_active
+    earlier_engine.replay_sources.lifecycle.real_input_block.block()
+    assert earlier_engine.replay_sources.lifecycle.real_input_block.is_active
 
     fail_a_build(mocker=mocker, failure_point='_partition_a_host_now', replay=None)
 
     # SDL's blocked flags are the process's and the build reset them: the failed build's
     # restore told the replay, which blocks real input at SDL again
-    assert earlier_engine.replay_sources._real_input_block.is_active
+    assert earlier_engine.replay_sources.lifecycle.real_input_block.is_active
     assert pygame.event.get_blocked(pygame.KEYDOWN)
 
     with command_line([*ENGINE_ARGUMENTS]):
         GoldenTraceEngine(game=QuickGame)
 
-    assert not earlier_engine.replay_sources._real_input_block.is_active
+    assert not earlier_engine.replay_sources.lifecycle.real_input_block.is_active
 
 
 @pytest.mark.draws_frames
@@ -1111,7 +1111,7 @@ def test_a_failed_build_leaves_an_earlier_replays_real_input_block_on(mocker, tm
 def test_a_build_over_an_earlier_replay_keeps_the_new_runs_post_tracking(mocker, tmp_path):
     """Telling the earlier replay it is uninstalled gives up an owner the build's reset forgot.
 
-    The replay's ``on_uninstalled`` gives up its internal-post claim. Told late, after the
+    The replay's ``lifecycle.uninstalled`` gives up its internal-post claim. Told late, after the
     new run took its own, it must not switch the new run's tracking off or clear its posts.
     """
     replay = record_a_run(tmp_path=tmp_path)
@@ -1140,7 +1140,7 @@ def test_telling_an_earlier_replay_it_is_uninstalled_leaves_the_new_runs_blocked
     with command_line([*ENGINE_ARGUMENTS, '--replay-trace', str(replay)]):
         earlier_engine = GoldenTraceEngine(game=QuickGame)
     assert earlier_engine.replay_sources is not None
-    block = earlier_engine.replay_sources._real_input_block
+    block = earlier_engine.replay_sources.lifecycle.real_input_block
     # The earlier run's game asked for the window system's messages (NATIVE_WINDOW_MESSAGES)
     pygame.event.set_allowed(pygame.SYSWMEVENT)
     block.block()
@@ -1165,9 +1165,11 @@ def test_an_earlier_door_whose_uninstall_raises_is_logged_and_the_rest_still_run
     registry = current_context().value(slot=SOURCES_REGISTRY_SLOT)
     scoped_door = registry.scoped[-1]
     scoped_failure = mocker.patch.object(
-        scoped_door, 'on_retired_after_a_build', side_effect=OSError('planted')
+        scoped_door.lifecycle, 'retired_after_a_build', side_effect=OSError('planted')
     )
-    installed_uninstall = mocker.spy(registry.installed, 'on_retired_after_a_build')
+    installed_uninstall = mocker.spy(
+        required(registry.installed, what='installed doors').lifecycle, 'retired_after_a_build'
+    )
 
     with command_line([*ENGINE_ARGUMENTS]):
         engine = GoldenTraceEngine(game=QuickGame)
@@ -1193,7 +1195,7 @@ def test_a_build_over_an_earlier_replay_leaves_sdls_blocked_types_to_the_new_run
     with command_line([*ENGINE_ARGUMENTS, '--replay-trace', str(replay)]):
         earlier_engine = GoldenTraceEngine(game=QuickGame)
     assert earlier_engine.replay_sources is not None
-    block = earlier_engine.replay_sources._real_input_block
+    block = earlier_engine.replay_sources.lifecycle.real_input_block
     pygame.event.set_allowed(pygame.SYSWMEVENT)
     block.block()
     set_event_types_allowed = mocker.spy(pygame.event, 'set_allowed')
@@ -1218,11 +1220,11 @@ def test_a_door_that_raises_when_told_it_is_back_is_logged_and_the_rest_are_told
     """After the restore, a door's re-apply raising is logged; the build's failure goes on."""
     build_an_earlier_engine_with_audio_and_a_journal(mocker=mocker)
     registry = current_context().value(slot=SOURCES_REGISTRY_SLOT)
-    installed = registry.installed
+    installed = required(registry.installed, what='installed doors')
     scoped_door = registry.scoped[-1]
-    installed_return = mocker.spy(installed, 'on_returned_after_a_failed_build')
+    installed_return = mocker.spy(installed.lifecycle, 'returned_after_a_failed_build')
     scoped_failure = mocker.patch.object(
-        scoped_door, 'on_returned_after_a_failed_build', side_effect=OSError('planted')
+        scoped_door.lifecycle, 'returned_after_a_failed_build', side_effect=OSError('planted')
     )
 
     fail_a_build(mocker=mocker, failure_point='_partition_a_host_now', replay=None)
@@ -1241,11 +1243,13 @@ def test_an_inner_build_that_fails_tells_only_the_doors_it_detached_they_are_bac
     """
     build_an_earlier_engine_with_audio_and_a_journal(mocker=mocker)
     registry = current_context().value(slot=SOURCES_REGISTRY_SLOT)
-    earlier_installed = registry.installed
+    earlier_installed = required(registry.installed, what='installed doors')
     earlier_scoped = registry.scoped[-1]
-    earlier_installed_return = mocker.spy(earlier_installed, 'on_returned_after_a_failed_build')
-    earlier_scoped_return = mocker.spy(earlier_scoped, 'on_returned_after_a_failed_build')
-    host_return = mocker.spy(HostSources, 'on_returned_after_a_failed_build')
+    earlier_installed_return = mocker.spy(
+        earlier_installed.lifecycle, 'returned_after_a_failed_build'
+    )
+    earlier_scoped_return = mocker.spy(earlier_scoped.lifecycle, 'returned_after_a_failed_build')
+    lifecycle_return = mocker.spy(NoSourcesLifecycle, 'returned_after_a_failed_build')
     steps_run: list[object] = []
 
     def build_an_inner_engine_that_fails(engine: object) -> None:
@@ -1264,9 +1268,9 @@ def test_an_inner_build_that_fails_tells_only_the_doors_it_detached_they_are_bac
     assert current_engine() is engine
     earlier_installed_return.assert_not_called()
     earlier_scoped_return.assert_not_called()
-    # The inner build detached the outer build's own host doors, and only those come back
-    assert host_return.call_count == 1
-    assert host_return.call_args.args[0] is not earlier_installed
+    # The inner build detached the outer build's own live doors, and only those come back
+    assert lifecycle_return.call_count == 1
+    assert lifecycle_return.call_args.args[0] is not earlier_installed.lifecycle
 
 
 @pytest.mark.draws_frames

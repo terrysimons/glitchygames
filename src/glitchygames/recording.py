@@ -309,7 +309,7 @@ if TYPE_CHECKING:
     from glitchygames.input.state import InputSnapshot
     from glitchygames.scene_start import SceneStart
     from glitchygames.scenes import Scene
-    from glitchygames.sources import EngineSources
+    from glitchygames.sources import EngineSources, SourcesLifecycle
     from glitchygames.state.manager import SaveManager
     from glitchygames.supervision import ControlEvent
     from glitchygames.tracing import JsonValue
@@ -1738,7 +1738,7 @@ class GameplayRecorder:
         self.close()
 
 
-class RecordingSources:  # ruff: ignore[too-many-public-methods] - every EngineSources member
+class RecordingSources:
     """Doors that record everything passing through them (implements EngineSources).
 
     ``GameEngine.start_trace_recording`` installs them around the run's doors (``inner``)
@@ -1821,21 +1821,10 @@ class RecordingSources:  # ruff: ignore[too-many-public-methods] - every EngineS
         """Whether ``inner`` wants the run to end."""
         return self.inner.stop_requested
 
-    def on_installed(self) -> None:
-        """Tell ``inner`` it is (again) the run's doors, behind these."""
-        self.inner.on_installed()
-
-    def on_uninstalled(self) -> None:
-        """Tell ``inner`` it stopped being the run's doors."""
-        self.inner.on_uninstalled()
-
-    def on_retired_after_a_build(self) -> None:
-        """Tell ``inner`` a new run's build detached it and stands."""
-        self.inner.on_retired_after_a_build()
-
-    def on_returned_after_a_failed_build(self) -> None:
-        """Tell ``inner`` a failed build that detached it put it back."""
-        self.inner.on_returned_after_a_failed_build()
+    @property
+    def lifecycle(self) -> SourcesLifecycle:
+        """``inner``'s: recording adds no state of its own to start, stop or apply again."""
+        return self.inner.lifecycle
 
     def pump_events(self) -> list[pygame.event.Event]:
         """Return ``inner``'s next batch, recorded exactly as returned.

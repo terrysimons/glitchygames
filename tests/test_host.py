@@ -55,7 +55,7 @@ from glitchygames.timing import DEFAULT_TARGET_FPS
 from tests.fonts.font_hosts import FontHosts
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
     from glitchygames.input.devices import DeviceRegistry
     from glitchygames.input.state import InputSnapshot
@@ -81,7 +81,27 @@ SAVED_JITTER_SEEDS: tuple[int, ...] = (
 )
 
 
-class RecordingDoors:  # ruff: ignore[too-many-public-methods] - every EngineSources member
+class RecordingLifecycle:
+    """A lifecycle that records each hook it is told (``RecordingDoors``)."""
+
+    def __init__(self: Self, *, record: Callable[..., None]) -> None:
+        """Create the lifecycle, noting each call with ``record``."""
+        self._record = record
+
+    def installed(self: Self) -> None:
+        self._record('installed')
+
+    def uninstalled(self: Self) -> None:
+        self._record('uninstalled')
+
+    def retired_after_a_build(self: Self) -> None:
+        self._record('retired_after_a_build')
+
+    def returned_after_a_failed_build(self: Self) -> None:
+        self._record('returned_after_a_failed_build')
+
+
+class RecordingDoors:
     """Stand-in inner doors that record every call and return a distinct answer for each."""
 
     def __init__(self: Self) -> None:
@@ -112,17 +132,10 @@ class RecordingDoors:  # ruff: ignore[too-many-public-methods] - every EngineSou
         self._record('stop_requested')
         return True
 
-    def on_installed(self: Self) -> None:
-        self._record('on_installed')
-
-    def on_uninstalled(self: Self) -> None:
-        self._record('on_uninstalled')
-
-    def on_retired_after_a_build(self: Self) -> None:
-        self._record('on_retired_after_a_build')
-
-    def on_returned_after_a_failed_build(self: Self) -> None:
-        self._record('on_returned_after_a_failed_build')
+    @property
+    def lifecycle(self: Self) -> RecordingLifecycle:
+        self._record('lifecycle')
+        return RecordingLifecycle(record=self._record)
 
     def pump_events(self: Self) -> list[pygame.event.Event]:
         self._record('pump_events')
@@ -193,10 +206,10 @@ class TestHostSources:
         assert host.opened_save_namespaces == {'game': inner.store}
         assert host.captures_scene_starts is True
         assert host.stop_requested is True
-        host.on_installed()
-        host.on_uninstalled()
-        host.on_retired_after_a_build()
-        host.on_returned_after_a_failed_build()
+        host.lifecycle.installed()
+        host.lifecycle.uninstalled()
+        host.lifecycle.retired_after_a_build()
+        host.lifecycle.returned_after_a_failed_build()
         (event,) = host.pump_events()
         assert event.marker == 'pumped'
         assert host.frame_seconds(measured=0.5) == 1.0
@@ -227,10 +240,14 @@ class TestHostSources:
             ('opened_save_namespaces', {}),
             ('captures_scene_starts', {}),
             ('stop_requested', {}),
-            ('on_installed', {}),
-            ('on_uninstalled', {}),
-            ('on_retired_after_a_build', {}),
-            ('on_returned_after_a_failed_build', {}),
+            ('lifecycle', {}),
+            ('installed', {}),
+            ('lifecycle', {}),
+            ('uninstalled', {}),
+            ('lifecycle', {}),
+            ('retired_after_a_build', {}),
+            ('lifecycle', {}),
+            ('returned_after_a_failed_build', {}),
             ('pump_events', {}),
             ('frame_seconds', {'measured': 0.5}),
             ('performance_frame_seconds', {'measured': 0.5, 'frame_seconds': 0.25}),
