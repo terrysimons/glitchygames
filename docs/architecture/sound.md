@@ -393,7 +393,12 @@ thread runs, in `tests/benchmarks/test_channel_fade_relations.py` under `--bench
   level) may be silent in both tones. The probe starts the stealer with `start_at_gains` (stop,
   mute, play, gains), so a mixer chunk mixed anywhere between the stop and the gains plays it
   muted; the stealer then arrives in the next chunk (CircleCI jobs 8845 and 8978). The benchmark
-  accepts the stealer in the action chunk or the next and requires it to keep sounding. The
+  accepts the stealer in the action chunk or the next and requires it to keep sounding, but
+  only a minority of trials may be late: at least `MINIMUM_ON_TIME_STEAL_TRIALS` (4 of 6) must
+  have it in the action chunk itself, so a steal that is always a chunk late (a delay that came
+  back) fails. Each trial whose stealer arrives a chunk late is logged at ERROR level (case,
+  trial, action chunk, arrival chunk) and shown in the report's arrival column, so the runs'
+  output counts how often the mute window happens. The
   recording shows that stop-then-play cuts the stolen voice; it does not test a bare `play`
   after `fadeout(10)`.
 - A volume or bus fade stepped once per frame over 50 ms reaches the channel as three gain steps

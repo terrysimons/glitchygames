@@ -34,13 +34,13 @@ from tests.audio.channel_fade_analysis import (
     DISCONTINUITY_THRESHOLD,
     MINIMUM_DELAYED_STEAL_TRIALS,
     action_chunk,
+    check_steal_immediate_trials,
     chunk_levels,
     delayed_steal_trials,
     recording_directory,
     recording_kept_on_failure,
     recording_path,
     shared_recording,
-    steal_cut_the_stolen_voice,
     trial_chunks,
     trial_report_path,
     worst_step_ratio,
@@ -88,6 +88,9 @@ def report_every_trial(samples: np.ndarray, *, case: str, request, capsys) -> No
         terminal.write_line(f'\n{text}\n(written to {path})')
 
 
+@pytest.mark.expected_log(
+    'ERROR', 'tests.audio.channel_fade_analysis', 'the stealer arrived', count=None
+)
 def test_fadeout_then_play_at_once_cuts_the_stolen_voice(
     benchmark, request, tmp_path_factory, capsys
 ):
@@ -95,7 +98,12 @@ def test_fadeout_then_play_at_once_cuts_the_stolen_voice(
 
     In every trial the stolen tone is gone from the chunk where it leaves full level and stays gone
     (no fade tail), and the stealer arrives in that chunk or the next one and keeps sounding
-    (``steal_cut_the_stolen_voice``); the switch steps far above the metric.
+    (``steal_stealer_arrival_offset``); the switch steps far above the metric. At least
+    ``MINIMUM_ON_TIME_STEAL_TRIALS`` (4 of 6) must have the stealer in the action chunk itself, so
+    a steal that is always a chunk late (a delay that came back) fails, and each trial whose
+    stealer came a chunk late is logged at ERROR level (``check_steal_immediate_trials``), so the
+    run's output shows how often the mute window happens. How many trials log varies from run to
+    run, so the test declares ``count=None``.
 
     The 2026-11-02 measurements, taken before #422 (``play`` on a channel straight after its
     ``fadeout(10)`` replaces the fading sound at the next chunk), are what the voice table's
@@ -123,8 +131,9 @@ def test_fadeout_then_play_at_once_cuts_the_stolen_voice(
 
         assert trial_report_path(case=STEAL_IMMEDIATE).is_file()
         assert len(recorded_trials) == TRIAL_COUNT
-        for chunks in recorded_trials:
-            assert steal_cut_the_stolen_voice(stolen=stolen, stealer=stealer, chunks=chunks)
+        check_steal_immediate_trials(
+            stolen=stolen, stealer=stealer, recorded_trials=recorded_trials, case=STEAL_IMMEDIATE
+        )
         assert worst_step_ratio(samples, case=STEAL_IMMEDIATE) > DISCONTINUITY_THRESHOLD
 
 

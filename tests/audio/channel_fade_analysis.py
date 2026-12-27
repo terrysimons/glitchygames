@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import logging
 import os
 import shutil
 import sys
@@ -38,6 +39,7 @@ from tests.audio.channel_fade_probe import (
 if TYPE_CHECKING:
     from collections.abc import Generator
 
+LOG = logging.getLogger(__name__)
 REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 # Where the steal benchmarks write each run's per-trial reports (test-results/ is untracked, as
 # for every test artifact; the same place as tests/benchmarks/test_logging_cost.py's report)
@@ -86,6 +88,11 @@ MINIMUM_DELAYED_STEAL_TRIALS = TRIAL_COUNT // 2 + 1
 # stealer from its stop to its gains, so a mixer chunk mixed anywhere between the two is silent
 # (CircleCI jobs 8845 and 8978, bugs/2026-12-22-the-steal-benchmark-met-the-start-mute-window.md)
 LATEST_STEALER_ARRIVAL_CHUNKS = 1
+# ... but a steal that is late in every trial is not that window, it is a delay that came back: at
+# least this many trials (a majority, as MINIMUM_DELAYED_STEAL_TRIALS) must have the stealer in the
+# action chunk itself. Each trial that arrives a chunk late is logged at ERROR level (LOG), so CI's
+# output shows how often the mute window happens
+MINIMUM_ON_TIME_STEAL_TRIALS = TRIAL_COUNT // 2 + 1
 # Once the stealer has arrived it keeps sounding at least this many chunks (about 93 ms): the
 # probe lets it play 150 ms at full level before its slow closing fade
 STEALER_SUSTAIN_CHUNKS = 8
@@ -386,8 +393,10 @@ def delayed_steal_trials(
     )
 
 
-def steal_cut_the_stolen_voice(*, stolen: np.ndarray, stealer: np.ndarray, chunks: range) -> bool:
-    """Whether the stolen tone was cut at the action chunk and the stealer took over on time.
+def steal_stealer_arrival_offset(
+    *, stolen: np.ndarray, stealer: np.ndarray, chunks: range
+) -> int | None:
+    """How many chunks after the action chunk a cut steal's stealer arrived, or None if no cut.
 
     The stolen tone is absent from the action chunk and from every chunk after it to the trial's
     end (no fade tail), and the stealer arrives in the action chunk or the next one
@@ -401,20 +410,85 @@ def steal_cut_the_stolen_voice(*, stolen: np.ndarray, stealer: np.ndarray, chunk
     (bugs/2026-12-22-the-steal-benchmark-met-the-start-mute-window.md).
 
     Returns:
-        True when the trial shows a cut and a stealer that came on time and stayed.
+        0 when the stealer is in the action chunk, 1 when it came a chunk late, None when the
+        trial shows no cut, or a stealer that did not arrive or did not stay.
     """
     first_changed = action_chunk(stolen, chunks)
     if first_changed >= chunks.stop or np.any(stolen[first_changed : chunks.stop] > ABSENT_LEVEL):
-        return False
+        return None
     stealer_present = stealer[: chunks.stop] > ABSENT_LEVEL
     arrival_window = stealer_present[
         first_changed : min(first_changed + LATEST_STEALER_ARRIVAL_CHUNKS + 1, chunks.stop)
     ]
     if not arrival_window.any():
-        return False
-    arrival = first_changed + int(np.argmax(arrival_window))
+        return None
+    offset = int(np.argmax(arrival_window))
+    arrival = first_changed + offset
     sustained = stealer_present[arrival : arrival + STEALER_SUSTAIN_CHUNKS]
-    return sustained.size == STEALER_SUSTAIN_CHUNKS and bool(sustained.all())
+    if sustained.size == STEALER_SUSTAIN_CHUNKS and bool(sustained.all()):
+        return offset
+    return None
+
+
+def steal_cut_the_stolen_voice(*, stolen: np.ndarray, stealer: np.ndarray, chunks: range) -> bool:
+    """Whether the stolen tone was cut at the action chunk and the stealer took over in time.
+
+    One trial's check (``steal_stealer_arrival_offset`` is not None); a recording's trials must
+    also meet ``MINIMUM_ON_TIME_STEAL_TRIALS`` (``check_steal_immediate_trials``).
+
+    Returns:
+        True when the trial shows a cut and a stealer that came in time and stayed.
+    """
+    return steal_stealer_arrival_offset(stolen=stolen, stealer=stealer, chunks=chunks) is not None
+
+
+def check_steal_immediate_trials(
+    *, stolen: np.ndarray, stealer: np.ndarray, recorded_trials: list[range], case: str
+) -> None:
+    """Check every trial cut the stolen voice, and that most had the stealer in the action chunk.
+
+    Each trial whose stealer arrived a chunk late is logged at ERROR level first (naming the
+    case, the trial, the action chunk and the arrival chunk), so the log shows it whether or not
+    the check then fails.
+
+    Args:
+        stolen: The stolen tone's chunk levels.
+        stealer: The stealer tone's chunk levels.
+        recorded_trials: Each trial's chunk range.
+        case: The steal case, named in the log and the failure.
+
+    Raises:
+        AssertionError: A trial shows no cut or no lasting stealer, or fewer than
+            ``MINIMUM_ON_TIME_STEAL_TRIALS`` trials have the stealer in the action chunk.
+    """
+    offsets = [
+        steal_stealer_arrival_offset(stolen=stolen, stealer=stealer, chunks=chunks)
+        for chunks in recorded_trials
+    ]
+    for trial, (chunks, offset) in enumerate(zip(recorded_trials, offsets, strict=True), start=1):
+        if offset:
+            first_changed = action_chunk(stolen, chunks)
+            LOG.error(
+                '%s: trial %d: the stealer arrived %d chunk(s) after the action chunk '
+                '(action chunk %d, arrival chunk %d): the start_at_gains mute window',
+                case,
+                trial,
+                offset,
+                first_changed,
+                first_changed + offset,
+            )
+    failed = [trial for trial, offset in enumerate(offsets, start=1) if offset is None]
+    if failed:
+        message = f'{case}: trials {failed} did not cut the stolen voice or lost their stealer'
+        raise AssertionError(message)
+    on_time = sum(offset == 0 for offset in offsets)
+    if on_time < MINIMUM_ON_TIME_STEAL_TRIALS:
+        message = (
+            f'{case}: {on_time} of {len(offsets)} trials had the stealer on time (in the action '
+            f'chunk), fewer than {MINIMUM_ON_TIME_STEAL_TRIALS}: a steal that is always a chunk '
+            'late is a delay that came back, not the start mute window'
+        )
+        raise AssertionError(message)
 
 
 def levels_after_the_action(levels: np.ndarray, chunks: range) -> np.ndarray:
@@ -438,6 +512,10 @@ class TrialReportRow:
         stealer_absent: Whether the stealer is absent from that chunk (a delayed steal).
         stealer_sounds_from_then_on: Whether the stealer sounds in a chunk from that one to the
             trial's end.
+        arrival_offset: The steal-immediate check's measure (``steal_stealer_arrival_offset``):
+            chunks from the action chunk to the stealer's arrival, 0 on time and 1 in the start
+            mute window, None when the trial is not a cut steal with a lasting stealer (always
+            so in a delayed steal's report, whose stealer is meant to be absent from that chunk).
 
     """
 
@@ -447,6 +525,7 @@ class TrialReportRow:
     stealer_level: float
     stealer_absent: bool
     stealer_sounds_from_then_on: bool
+    arrival_offset: int | None
 
 
 def trial_report_rows(samples: np.ndarray, *, case: str) -> list[TrialReportRow]:
@@ -474,6 +553,9 @@ def trial_report_rows(samples: np.ndarray, *, case: str) -> list[TrialReportRow]
                 stealer_sounds_from_then_on=bool(
                     np.any(stealer[first_changed : chunks.stop] > ABSENT_LEVEL)
                 ),
+                arrival_offset=steal_stealer_arrival_offset(
+                    stolen=stolen, stealer=stealer, chunks=chunks
+                ),
             )
         )
     return rows
@@ -499,13 +581,14 @@ def trial_report_text(*, rows: list[TrialReportRow], case: str) -> str:
         '',
         (
             '| Trial | Action chunk | Stolen level | Stealer level | Stealer absent '
-            '| Stealer sounds from then on |'
+            '| Stealer sounds from then on | Stealer arrival (chunks after the action) |'
         ),
-        '|---:|---:|---:|---:|---|---|',
+        '|---:|---:|---:|---:|---|---|---:|',
         *(
             f'| {row.trial} | {row.action_chunk} | {row.stolen_level:.3f} '
             f'| {row.stealer_level:.3f} | {"yes" if row.stealer_absent else "no"} '
-            f'| {"yes" if row.stealer_sounds_from_then_on else "no"} |'
+            f'| {"yes" if row.stealer_sounds_from_then_on else "no"} '
+            f'| {"none" if row.arrival_offset is None else row.arrival_offset} |'
             for row in rows
         ),
         '',

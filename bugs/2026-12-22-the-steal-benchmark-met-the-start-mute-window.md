@@ -42,6 +42,13 @@
   fail), or arrives in the trial's last chunk; the stolen tone fades instead of cutting, is still
   sounding in the action chunk, or returns two chunks after it or in the trial's last chunk; and
   levels of exactly 0.1 (a stealer at 0.1 has not arrived, a stolen tone at 0.1 is absent).
+- **Follow-up (review finding I1, the owner, 2026-12-27)**: one chunk of latitude in every trial
+  would let a steal that is *always* a chunk late (a delay that came back) pass. The benchmark now
+  also requires `MINIMUM_ON_TIME_STEAL_TRIALS` (`TRIAL_COUNT // 2 + 1`, 4 of 6) trials with the
+  stealer in the action chunk itself (`check_steal_immediate_trials`); a late trial stays allowed
+  but is logged at ERROR level (case, trial, action chunk, arrival chunk) and shown in the
+  per-trial report, so CI output counts how often the mute window happens. Tests: all six late,
+  and one below the floor, fail; exactly the floor passes with one ERROR record per late trial.
 - **Defect class**: a real-time ordering assertion that holds only while two calls land in one mixer
   chunk. Sweep: `test_a_delayed_steal_starts_the_stealer_after_the_fades_first_chunk` (covered: it
   asks only that the stealer sounds from the action chunk on, and a fraction of trials may have it
