@@ -17,7 +17,11 @@ plans/2026-11-02-sound-engine-m1-implementation.md):
   once: no stop, no mute and no ``start_at_gains`` (the call impl spec 7.1 measured on 2026-11-02;
   since #422 ``steal-immediate`` starts the stealer with ``start_at_gains``, whose stop cuts the
   voice by itself). The stealer plays at the mixer's full volume, 1.414 of a centered tone, so
-  this case is not in the loudness check of tests/audio/test_channel_fades.py.
+  this case is not in the loudness check of tests/audio/test_channel_fades.py. It is left out of
+  that file's other per-case lists too (whole chunks, chunk grid, trial split, steal report):
+  those hold for the mixer's chunking, which the other steal cases already show on this probe's
+  recordings, and each listed case costs a few seconds' recording; the benchmark
+  (tests/benchmarks/test_channel_fade_relations.py) is this case's one test.
 - ``bus-fade``: the channel's gains stepped once per frame from 1 to 0 over 50 ms, as a volume
   or bus fade reaches the channel through ``Channel.set_volume`` (``VoiceTable.advance``).
 - ``crt-skip``: ``Channel.fadeout(20)`` on a 1 kHz tone (the CRT skip on the bars tone).

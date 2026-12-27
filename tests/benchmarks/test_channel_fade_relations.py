@@ -112,9 +112,10 @@ def test_fadeout_then_play_at_once_cuts_the_stolen_voice(
 
     The 2026-11-02 measurements, taken before #422 (``play`` on a channel straight after its
     ``fadeout(10)`` replaces the fading sound at the next chunk), are what the voice table's
-    one-frame delayed play (src/glitchygames/audio/voices.py) rests on; this benchmark makes no
-    claim about whether that still holds, and whether it still answers impl spec 7.1's question is
-    open.
+    one-frame delayed play (src/glitchygames/audio/voices.py) rests on; this recording does not
+    repeat them, but ``test_a_bare_play_after_fadeout_replaces_the_fading_sound`` below does
+    (2026-12-27: a bare ``play`` after ``fadeout(10)`` still replaces the fading sound at the next
+    chunk, in 30 of 30 trials), which answers impl spec 7.1's question.
 
     The probe starts the stealer with ``start_at_gains`` (since #422: stop, mute, play, gains), so
     the stop cuts the stolen voice by itself: this recording shows that stop-then-play cuts it, not
@@ -154,6 +155,10 @@ def test_a_bare_play_after_fadeout_replaces_the_fading_sound(
     tone's fade tail sounds in no later chunk of the trial, and the switch steps far above the
     metric. A play on a fading channel therefore still replaces the fade, and the voice table's
     one-frame delayed play (src/glitchygames/audio/voices.py) is still what lets the fade sound.
+
+    The recording cannot tell a bare ``play`` from stop-then-play: that the probe's call is bare
+    rests on reading its ``steal-bare-play`` branch (``act`` in tests/audio/channel_fade_probe.py:
+    ``fadeout(10)`` then ``channel.play``, no ``start``, which is the stop-mute-play-gains call).
     """
     directory = benchmark_recording_directory(request=request, tmp_path_factory=tmp_path_factory)
     recording = recording_path(STEAL_BARE_PLAY, directory=directory)

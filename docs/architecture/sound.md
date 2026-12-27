@@ -380,8 +380,9 @@ thread runs, in `tests/benchmarks/test_channel_fade_relations.py` under `--bench
 
 - `Channel.fadeout(10)` (a steal) is one plateau or an immediate halt. Measured on 2026-11-02,
   before #422, `Channel.play` straight after it replaced the fading sound at the next chunk, which
-  is why the engine has its one-frame wait. That measurement is not repeated by the benchmark
-  today (see the steal-immediate bullet below), and nothing here claims it still holds.
+  is why the engine has its one-frame wait. The benchmark repeats it without the stop
+  (`test_a_bare_play_after_fadeout_replaces_the_fading_sound`; 2026-12-27: still the case, in 30
+  of 30 trials), so the wait is still what lets the fade sound.
 - The wait orders the fade before the stealer only if the mixer thread mixes a chunk during that
   frame. A mixer thread kept off the CPU for longer than a frame mixes the stealer into the fade's
   first chunk, the same cut as playing at once, so the delayed benchmark needs only
@@ -398,9 +399,10 @@ thread runs, in `tests/benchmarks/test_channel_fade_relations.py` under `--bench
   have it in the action chunk itself, so a steal that is always a chunk late (a delay that came
   back) fails. Each trial whose stealer arrives a chunk late is logged at ERROR level (case,
   trial, action chunk, arrival chunk) and shown in the report's arrival column, so the runs'
-  output counts how often the mute window happens. The
-  recording shows that stop-then-play cuts the stolen voice; it does not test a bare `play`
-  after `fadeout(10)`.
+  output counts how often the mute window happens. That recording shows that stop-then-play
+  cuts the stolen voice; it cannot tell a bare `play` from it. The bare `play` after
+  `fadeout(10)` is the separate steal-bare-play recording (the probe's call is bare by its act
+  branch, not by anything the recording shows).
 - A volume or bus fade stepped once per frame over 50 ms reaches the channel as three gain steps
   of a third, each at a chunk boundary.
 - The CRT skip's `Channel.fadeout(20)` is one or two plateaus and then a halt.
