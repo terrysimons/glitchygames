@@ -1636,7 +1636,11 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
                     frames=tuple(
                         FrameStateCopy(
                             frame=frame,
-                            pixels=frame.get_pixel_data(),
+                            pixels=list(frame.read_only_pixels),
+                            # A frame with no pixel list is its surface: nothing is read off it
+                            surface=None
+                            if frame.read_only_pixels
+                            else frame.read_only_image.copy(),
                             duration=frame.duration,
                             hitbox=frame.hitbox.copy() if frame.has_explicit_hitbox else None,
                         )
@@ -1666,11 +1670,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         for animation in state.animations:
             animation.frame_list[:] = [frame_copy.frame for frame_copy in animation.frames]
             for frame_copy in animation.frames:
-                frame_copy.frame.set_pixel_data(frame_copy.pixels)
-                frame_copy.frame.duration = frame_copy.duration
-                frame_copy.frame.hitbox = (
-                    None if frame_copy.hitbox is None else frame_copy.hitbox.copy()
-                )
+                self._put_frame_state_back(frame_copy)
             restored[animation.name] = animation.frame_list
         self._animations = restored
         self._animation_order = (
@@ -1688,6 +1688,31 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         self._last_drawn_frame = None
         self._update_surface_and_mark_dirty()
         self.dirty = 1
+
+    @staticmethod
+    def _put_frame_state_back(frame_copy: FrameStateCopy) -> None:
+        """Put one frame back, writing its pixels only when they differ from the copy.
+
+        A frame the step left alone is not written, so one that shared a compiled sprite's
+        pixels and surface keeps sharing them.
+        """
+        frame = frame_copy.frame
+        if frame_copy.surface is None:
+            if list(frame.read_only_pixels) != frame_copy.pixels:
+                frame.set_pixel_data(frame_copy.pixels)
+        elif frame.read_only_pixels or (
+            pygame.image.tobytes(frame.read_only_image, 'RGBA')
+            != pygame.image.tobytes(frame_copy.surface, 'RGBA')
+        ):
+            frame.image = frame_copy.surface.copy()
+            frame.pixels = []
+        if frame.duration != frame_copy.duration:
+            frame.duration = frame_copy.duration
+        copied_hitbox = frame_copy.hitbox
+        if (copied_hitbox is None) != (not frame.has_explicit_hitbox) or (
+            copied_hitbox is not None and frame.hitbox != copied_hitbox
+        ):
+            frame.hitbox = None if copied_hitbox is None else copied_hitbox.copy()
 
     def rename_animation_in_transitions(self: Self, *, old_name: str, new_name: str) -> None:
         """Rename an animation in transition_data, wherever it is a transition's from or to."""

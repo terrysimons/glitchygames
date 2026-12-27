@@ -12,12 +12,14 @@ from __future__ import annotations
 
 import logging
 from enum import Enum
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, ConfigDict
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Hashable, Mapping, Sequence
+
+    type StepRollback = Callable[[], Sequence[str]]
 
     from bitmappy.history.commands import UndoRedoCommand
 
@@ -70,7 +72,10 @@ class DroppedStep(BaseModel):
         redo_steps_dropped: The descriptions of the steps redone after it that went with it (a
             redo only: they were made on a result that was never brought back), in the order
             they would have been redone.
-        rolled_back: Whether what the step changed before it failed was put back.
+        rolled_back: Whether everything the step could change was put back: True only when the
+            roll back ran and left nothing.
+        not_rolled_back: The parts the roll back could not put back (it raised, or the part is
+            not in the copy); what the step changed there stays.
 
     """
 
@@ -80,8 +85,11 @@ class DroppedStep(BaseModel):
     description: str
     # The descriptions of the steps redone after it that went with it, oldest first (a redo only)
     redo_steps_dropped: tuple[str, ...] = ()
-    # Whether what the step changed before failing was put back (see ``guard_steps_with``)
+    # Whether everything the step could change was put back (see ``guard_steps_with``)
     rolled_back: bool = False
+    # The parts that could not be put back, when the roll back ran but left some (they stay as
+    # the step left them)
+    not_rolled_back: tuple[str, ...] = ()
 
 
 # The undo timeline's entry for the editor's own stack (a frame's entry is the frame's key)
@@ -147,11 +155,11 @@ class UndoRedoManager:
         # The step that failed to be undone or redone and was dropped by the latest undo or redo
         # (None when that one dropped nothing), for the editor to tell the player
         self.dropped_step: DroppedStep | None = None
-        # Copies the state a step can change, and puts it back (``guard_steps_with``)
-        self._copy_state: Callable[[], Any] | None = None
-        self._put_state_back: Callable[[Any], None] | None = None
-        # Whether the latest failed step's changes were put back
+        # Copies the state a step can change, and returns what puts it back (``guard_steps_with``)
+        self._copy_state: Callable[[], StepRollback] | None = None
+        # Whether the latest failed step's changes were put back, and the parts that were not
         self._last_step_rolled_back = False
+        self._last_step_parts_left: tuple[str, ...] = ()
         # The exception the latest command step raised (None: it answered False, or did not fail)
         self._last_step_error: Exception | None = None
 
@@ -170,25 +178,21 @@ class UndoRedoManager:
 
     # -- Rolling back a failed step ------------------------------------------
 
-    def guard_steps_with[StateCopyT](
-        self,
-        *,
-        copy_state: Callable[[], StateCopyT],
-        put_state_back: Callable[[StateCopyT], None],
-    ) -> None:
+    def guard_steps_with(self, *, copy_state: Callable[[], StepRollback]) -> None:
         """Roll back a step that fails halfway (the owner, 2026-12-27).
 
-        Before each undo or redo step runs, ``copy_state`` copies what the step can change; if the
-        step fails (raises or answers False), ``put_state_back`` puts that copy back, so a failed
-        step changes nothing. The copy is held only while the step runs.
+        Before each undo or redo step runs, ``copy_state`` copies what the step can change and
+        returns the function that puts that copy back (the copy and its put-back are one pair).
+        If the step fails (raises or answers False), the manager calls it, so a failed step
+        changes nothing. The copy is held only while the step runs. The put-back returns the
+        names of the parts it could not put back (none when it put everything back); a put-back
+        that raises counts as not putting back anything.
 
         Args:
-            copy_state: Returns a copy of the state a step can change.
-            put_state_back: Puts a copy ``copy_state`` returned back.
+            copy_state: Copies the state a step can change; returns the put-back function.
 
         """
         self._copy_state = copy_state
-        self._put_state_back = put_state_back
 
     # -- Frames -------------------------------------------------------------
 
@@ -411,17 +415,18 @@ class UndoRedoManager:
             description=command.description,
             redo_steps_dropped=redo_steps_dropped,
             rolled_back=self._last_step_rolled_back,
+            not_rolled_back=self._last_step_parts_left,
         )
         error = self._last_step_error
+        parts_left = ', '.join(self._last_step_parts_left) or 'everything it changed'
+        not_rolled_back = f'NOT rolled back: {parts_left}'
         LOG.error(
             'Failed to %s%s: %s (the step is dropped from the history; %s; %s; %s)',
             action,
             where,
             command.description,
             f'it raised {error!r}' if error is not None else 'it answered False',
-            'what it changed was rolled back'
-            if self._last_step_rolled_back
-            else 'what it changed is NOT rolled back',
+            'what it changed was rolled back' if self._last_step_rolled_back else not_rolled_back,
             f'also dropped, undone after it: {", ".join(redo_steps_dropped)}'
             if redo_steps_dropped
             else 'no other step dropped',
@@ -447,8 +452,11 @@ class UndoRedoManager:
             The step's result, or False if it raised.
 
         """
+        # Whatever an earlier step dropped was told then (a direct undo or redo resets it here)
+        self.dropped_step = None
         self._last_step_error = None
         self._last_step_rolled_back = False
+        self._last_step_parts_left = ()
         held_copy = self._hold_copy_of_state(command)
         try:
             succeeded = step()
@@ -457,15 +465,15 @@ class UndoRedoManager:
             self._last_step_error = error
             succeeded = False
         if not succeeded and held_copy is not None:
-            self._last_step_rolled_back = self._roll_back(held_copy, command)
+            self._roll_back(held_copy, command)
         return succeeded
 
-    def _hold_copy_of_state(self, command: UndoRedoCommand) -> object | None:
+    def _hold_copy_of_state(self, command: UndoRedoCommand) -> StepRollback | None:
         """Copy the state the step about to run can change, when a guard is set.
 
         Returns:
-            object | None: The copy, or None without a guard or when the copy failed (logged:
-            the step then runs without a roll back).
+            StepRollback | None: What puts the copy back, or None without a guard or when the
+            copy failed (logged: the step then runs without a roll back).
 
         """
         if self._copy_state is None:
@@ -478,25 +486,22 @@ class UndoRedoManager:
             )
             return None
 
-    def _roll_back(self, held_copy: object, command: UndoRedoCommand) -> bool:
-        """Put the copy back after a failed step.
-
-        Returns:
-            bool: True when it was put back.
-
-        """
-        put_state_back = self._put_state_back
-        if put_state_back is None:  # pragma: no cover - set together with the copy function
-            return False
+    def _roll_back(self, put_back: StepRollback, command: UndoRedoCommand) -> None:
+        """Put the copy back after a failed step, and note what could not be put back."""
         try:
-            put_state_back(held_copy)
+            parts_left = tuple(put_back())
         except Exception:
             LOG.exception('Could not roll back %s: it stays half applied', command.description)
-            return False
-        return True
+            parts_left = ('everything the step changed',)
+        self._last_step_parts_left = parts_left
+        self._last_step_rolled_back = not parts_left
 
     def undo(self) -> bool:
         """Undo the last global command.
+
+        The editor never calls this: it goes through ``undo_latest_step`` and ``redo_latest_step``,
+        which keep the timelines. A direct call (tests only) leaves the timelines alone, so a
+        step it moves or drops leaves its timeline entry as it was.
 
         Returns:
             True if undo was successful, False otherwise.
@@ -529,6 +534,10 @@ class UndoRedoManager:
     def redo(self) -> bool:
         """Redo the last undone global command.
 
+        The editor never calls this: it goes through ``undo_latest_step`` and ``redo_latest_step``,
+        which keep the timelines. A direct call (tests only) leaves the timelines alone, so a
+        step it moves or drops leaves its timeline entry as it was.
+
         Returns:
             True if redo was successful, False otherwise.
 
@@ -558,6 +567,10 @@ class UndoRedoManager:
 
     def undo_frame(self, animation: str, frame: int) -> bool:
         """Undo the last command for a specific frame.
+
+        The editor never calls this: it goes through ``undo_latest_step`` and ``redo_latest_step``,
+        which keep the timelines. A direct call (tests only) leaves the timelines alone, so a
+        step it moves or drops leaves its timeline entry as it was.
 
         Args:
             animation: Name of the animation.
@@ -603,6 +616,10 @@ class UndoRedoManager:
 
     def redo_frame(self, animation: str, frame: int) -> bool:
         """Redo the last undone command for a specific frame.
+
+        The editor never calls this: it goes through ``undo_latest_step`` and ``redo_latest_step``,
+        which keep the timelines. A direct call (tests only) leaves the timelines alone, so a
+        step it moves or drops leaves its timeline entry as it was.
 
         Args:
             animation: Name of the animation.

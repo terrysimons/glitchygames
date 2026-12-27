@@ -24,9 +24,12 @@ from src.apps.bitmappy.tests.running_editor_support import (
     stand_in_pad,
 )
 
+from bitmappy.controllers.modes import ControllerMode
+from bitmappy.film_strip_coordinator import FilmStripCoordinator
 from bitmappy.history import OperationType
+from bitmappy.history.commands import ControllerModeCommand, ControllerPositionCommand
 from bitmappy.history.undo_redo import DroppedStep
-from bitmappy.onion_skinning import get_onion_skinning_manager
+from bitmappy.onion_skinning import OnionSkinningManager, get_onion_skinning_manager
 from glitchygames.checks import required
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites.frame import SpriteFrame
@@ -1308,10 +1311,12 @@ class TestAStepThatSucceedsIsNotRolledBack:
         manager.push_command(_TestStep('fine step', before_failing=None))
         copies_taken = []
         original = editor.scene.copy_state_a_step_can_change
-        manager.guard_steps_with(
-            copy_state=lambda: copies_taken.append(original()) or copies_taken[-1],
-            put_state_back=editor.scene.put_state_a_step_changed_back,
-        )
+
+        def copy_state():
+            copies_taken.append('copy')
+            return original()
+
+        manager.guard_steps_with(copy_state=copy_state)
 
         editor.press_with_control(pygame.K_z)
 
@@ -1320,26 +1325,324 @@ class TestAStepThatSucceedsIsNotRolledBack:
 
 
 @pytest.mark.draws_frames
-class TestTheNoticeAndTheCopyAtTheEdges:
-    """The notice when nothing was put back, and a copy whose canvas frame is gone."""
+class TestTheNoticeSaysWhatStays:
+    """rolled_back is true only when everything was put back; the notice says what stays."""
 
-    def test_a_notice_for_a_step_that_could_not_be_rolled_back_says_what_stays(self):
+    @pytest.mark.parametrize(
+        ('dropped', 'wording'),
+        [
+            pytest.param(
+                DroppedStep(action='undo', description='odd step', rolled_back=True),
+                'Nothing it changed stays.',
+                id='everything put back',
+            ),
+            pytest.param(
+                DroppedStep(
+                    action='undo',
+                    description='odd step',
+                    not_rolled_back=('the onion skin marks', 'the film strips'),
+                ),
+                'Could not put back the onion skin marks, the film strips: '
+                'what it changed there stays.',
+                id='some parts left',
+            ),
+            pytest.param(
+                DroppedStep(action='undo', description='odd step'),
+                'What it changed before failing stays.',
+                id='no roll back at all',
+            ),
+        ],
+    )
+    def test_the_notice(self, dropped, wording):
         with running_editor_with_posted_input(_UndoingEditor) as editor:
             editor.settle()
 
-            editor.scene._tell_a_step_was_dropped(
-                DroppedStep(action='undo', description='odd step', rolled_back=False)
+            editor.scene._tell_a_step_was_dropped(dropped)
+
+            assert wording in _message(editor)
+
+    @pytest.mark.expected_log('ERROR', 'bitmappy.history.undo_redo', 'Failed to undo')
+    @pytest.mark.expected_log(
+        'ERROR', 'bitmappy.history.undo_redo', 'Error undoing half-applied step'
+    )
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'Could not put back the onion skin marks'
+    )
+    def test_a_part_that_cannot_be_put_back_is_named_and_the_others_are_put_back(self, mocker):
+        with running_editor_with_posted_input(_UndoingEditor) as editor:
+            editor.settle()
+
+            def cannot_restore() -> None:
+                msg = 'onion broke'
+                raise RuntimeError(msg)
+
+            mocker.patch.object(OnionSkinningManager, 'capture_state', return_value=cannot_restore)
+            pixel_before = editor.pixel_at(x=2, y=0)
+            editor.scene.undo_redo_manager.push_command(
+                _TestStep(
+                    'half-applied step',
+                    undo_fails=True,
+                    raises=True,
+                    before_failing=lambda: _changes_a_pixel(editor),
+                )
             )
 
-            assert 'What it changed before failing stays' in _message(editor)
+            editor.press_with_control(pygame.K_z)
 
-    def test_a_copy_taken_with_no_valid_canvas_frame_leaves_the_view_alone(self):
+            dropped = editor.scene.undo_redo_manager.dropped_step
+            assert dropped is not None
+            assert not dropped.rolled_back
+            assert dropped.not_rolled_back == ('the onion skin marks',)
+            assert 'Could not put back the onion skin marks' in _message(editor)
+            assert editor.pixel_at(x=2, y=0) == pixel_before
+
+    def test_a_copy_of_a_canvas_with_no_valid_frame_shows_the_rebuilds_first_frame(self):
+        """There is no frame to show again: the view is the one the strip rebuild gives."""
         with running_editor_with_posted_input(_UndoingEditor) as editor:
             editor.settle()
-            copy = editor.scene.copy_state_a_step_can_change()
-            copy = copy.model_copy(update={'canvas_frame': 99, 'selected_frame': 0})
-            canvas_frame = editor.scene.canvas.current_frame
+            editor.scene.canvas.current_frame = 99
+            put_back = editor.scene.copy_state_a_step_can_change()
 
-            editor.scene.put_state_a_step_changed_back(copy)
+            assert put_back() == ()
 
-            assert editor.scene.canvas.current_frame == canvas_frame
+            assert editor.scene.canvas.current_frame == 0
+
+
+def _plug_in_the_pad(editor: _PaintingEditor) -> ControllerSelection:
+    """Press and let go of the plugged-in pad's B, posted as a player's: the pad gets slot 0.
+
+    Returns:
+        ControllerSelection: The selection the editor made for it.
+
+    """
+    editor.run_frame(
+        pad_button(
+            input_mode=PAD_EDITOR_INPUT_MODE,
+            pad=stand_in_pad(CONTROLLER_INSTANCE),
+            button=pygame.CONTROLLER_BUTTON_B,
+            pressed=True,
+        ),
+        pad_button(
+            input_mode=PAD_EDITOR_INPUT_MODE,
+            pad=stand_in_pad(CONTROLLER_INSTANCE),
+            button=pygame.CONTROLLER_BUTTON_B,
+            pressed=False,
+        ),
+    )
+    return editor.scene.controller_selections[0]
+
+
+@pytest.mark.draws_frames
+@pytest.mark.expected_log('ERROR', 'bitmappy.history.undo_redo', 'Failed to undo')
+class TestAControllerStepThatFailsHalfwayChangesNothing:
+    """A controller's mode, its positions and its selection are put back with the sprite."""
+
+    @pytest.mark.expected_log(
+        'ERROR', 'bitmappy.history.commands', 'Error applying controller mode'
+    )
+    def test_a_mode_change_that_fails_after_switching_leaves_the_controllers_mode(
+        self, middle_frame_painted, mocker
+    ):
+        """ControllerModeCommand._switch_mode switches, then its indicator update raises."""
+        editor, *_ = middle_frame_painted
+        _plug_in_the_pad(editor)
+        mode_state = editor.scene.mode_switcher.controller_modes[0]
+        mode_before = mode_state.current_mode
+        other_mode = (
+            ControllerMode.FILM_STRIP
+            if mode_before != ControllerMode.FILM_STRIP
+            else ControllerMode.CANVAS
+        )
+        history_before = list(mode_state.mode_history)
+        switch_time_before = mode_state.last_mode_switch_time
+        mocker.patch.object(
+            editor.scene.controller_handler,
+            'update_controller_visual_indicator_for_mode',
+            side_effect=AttributeError('indicator'),
+        )
+        editor.scene.undo_redo_manager.push_command(
+            ControllerModeCommand(
+                editor.scene, 0, old_mode=other_mode.value, new_mode=mode_before.value
+            )
+        )
+
+        editor.press_with_control(pygame.K_z)
+
+        assert mode_state.current_mode == mode_before
+        assert mode_state.mode_history == history_before
+        assert mode_state.last_mode_switch_time == switch_time_before
+        assert editor.scene.undo_redo_manager.dropped_step.rolled_back
+
+    @pytest.mark.expected_log(
+        'ERROR', 'bitmappy.history.commands', 'Error applying controller position'
+    )
+    def test_a_position_change_that_fails_after_saving_leaves_the_position(
+        self, middle_frame_painted, mocker
+    ):
+        editor, *_ = middle_frame_painted
+        _plug_in_the_pad(editor)
+        mode_state = editor.scene.mode_switcher.controller_modes[0]
+        position_before = mode_state.get_current_position().position
+        mocker.patch.object(
+            editor.scene.controller_handler,
+            'update_controller_canvas_visual_indicator',
+            side_effect=AttributeError('indicator'),
+        )
+        editor.scene.undo_redo_manager.push_command(
+            ControllerPositionCommand(
+                editor.scene,
+                0,
+                old_position=(position_before[0] + 3, position_before[1] + 4),
+                new_position=position_before,
+            )
+        )
+
+        editor.press_with_control(pygame.K_z)
+
+        assert mode_state.get_current_position().position == position_before
+
+    @pytest.mark.expected_log('ERROR', 'bitmappy.history.undo_redo', 'Error undoing forgetting')
+    def test_a_controller_a_step_removed_gets_its_mode_state_back(self, middle_frame_painted):
+        editor, *_ = middle_frame_painted
+        _plug_in_the_pad(editor)
+        modes = editor.scene.mode_switcher.controller_modes
+        mode_before = modes[0].current_mode
+
+        def forgets_the_controller() -> None:
+            del modes[0]
+
+        editor.scene.undo_redo_manager.push_command(
+            _TestStep(
+                'forgetting', undo_fails=True, raises=True, before_failing=forgets_the_controller
+            )
+        )
+
+        editor.press_with_control(pygame.K_z)
+
+        assert modes[0].current_mode == mode_before
+
+    @pytest.mark.expected_log(
+        'ERROR', 'bitmappy.history.undo_redo', 'Error undoing broken controller step'
+    )
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', "Could not put back the controllers' modes"
+    )
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', "Could not put back the controllers' modes"
+    )
+    def test_a_part_that_fails_twice_in_one_put_back_is_named_once(
+        self, middle_frame_painted, mocker
+    ):
+        editor, *_ = middle_frame_painted
+        mocker.patch.object(
+            type(editor.scene.mode_switcher),
+            'put_controller_states_back',
+            side_effect=RuntimeError('modes broke'),
+        )
+        editor.scene.undo_redo_manager.push_command(
+            _TestStep('broken controller step', undo_fails=True, raises=True, before_failing=None)
+        )
+
+        editor.press_with_control(pygame.K_z)
+
+        assert editor.scene.undo_redo_manager.dropped_step.not_rolled_back == (
+            "the controllers' modes",
+        )
+
+    @pytest.mark.expected_log('ERROR', 'bitmappy.history.undo_redo', 'Error undoing selecting')
+    def test_a_selection_a_step_changes_before_failing_is_put_back(self, middle_frame_painted):
+        editor, *_ = middle_frame_painted
+        selection = _plug_in_the_pad(editor)
+        selection.set_selection(editor.animation, 1)
+        selection.activate()
+        selection_before = (selection.get_selection(), selection.is_active())
+        history_before = [entry.copy() for entry in selection.get_navigation_history()]
+
+        def moves_the_selection() -> None:
+            selection.set_selection(editor.animation, 2)
+            selection.deactivate()
+
+        editor.scene.undo_redo_manager.push_command(
+            _TestStep('selecting', undo_fails=True, raises=True, before_failing=moves_the_selection)
+        )
+
+        editor.press_with_control(pygame.K_z)
+
+        assert (selection.get_selection(), selection.is_active()) == selection_before
+        assert selection.get_navigation_history() == history_before
+
+
+@pytest.mark.draws_frames
+@pytest.mark.expected_log('ERROR', 'bitmappy.history.undo_redo', 'Failed to undo')
+class TestAnOnionMarkAStepChangesBeforeFailingIsPutBack:
+    """The onion skin marks are in the copy (a rename moves them by name)."""
+
+    def test_the_marks_and_the_global_switch_are_as_before(self):
+        with running_editor_with_posted_input(_UndoingEditor) as editor:
+            editor.settle()
+            onion = get_onion_skinning_manager()
+            marked_before = onion.is_frame_onion_skinned('strip_1', 0)
+            global_before = onion.is_global_onion_skinning_enabled()
+
+            def marks_and_switches() -> None:
+                onion.toggle_frame_onion_skinning('strip_1', 0)
+                onion.toggle_global_onion_skinning()
+
+            editor.scene.undo_redo_manager.push_command(
+                _TestStep('marking', undo_fails=True, before_failing=marks_and_switches)
+            )
+
+            editor.press_with_control(pygame.K_z)
+
+            assert onion.is_frame_onion_skinned('strip_1', 0) == marked_before
+            assert onion.is_global_onion_skinning_enabled() == global_before
+
+
+def _strips_of(editor: _UndoingEditor) -> tuple:
+    """The film strips the editor has: their names, their sprites, and whose frames they edit."""
+    sprite = editor.scene.canvas.animated_sprite
+    return (
+        list(editor.scene.film_strips),
+        list(editor.scene.film_strip_sprites),
+        {
+            name: strip.animated_sprite.animation_data[name] is sprite.animation_data[name]
+            for name, strip in editor.scene.film_strips.items()
+        },
+        list(sprite.animation_data),
+        editor.canvas_screen_digest(),
+    )
+
+
+@pytest.mark.draws_frames
+class TestAStripRebuildThatFailsHalfwayLeavesEveryStrip:
+    """A step whose film strip rebuild fails after the strips are gone gets every strip back."""
+
+    @pytest.mark.parametrize('undoing', ['an animation add', 'an animation delete'])
+    @pytest.mark.expected_log('ERROR', 'bitmappy.history.undo_redo', 'Failed to undo')
+    @pytest.mark.expected_log('ERROR', 'bitmappy.history.undo_redo', 'Error undoing')
+    def test_the_strips_are_rebuilt_from_the_restored_sprite(self, undoing, mocker):
+        with running_editor_with_posted_input(_UndoingEditor) as editor:
+            editor.settle()
+            editor.click_tab(animation='strip_1', tab_class_name='FilmStripTab')
+            if undoing == 'an animation delete':
+                editor.scene.film_strip_coordinator.delete_animation('strip_2', confirmed=True)
+                editor.settle()
+            before = _strips_of(editor)
+            original = FilmStripCoordinator._create_film_strips
+            calls: list[int] = []
+
+            def fails_the_first_time(coordinator, *arguments, **keywords):
+                calls.append(1)
+                if len(calls) == 1:
+                    msg = 'the rebuild broke'
+                    raise RuntimeError(msg)
+                return original(coordinator, *arguments, **keywords)
+
+            mocker.patch.object(FilmStripCoordinator, '_create_film_strips', fails_the_first_time)
+
+            editor.press_with_control(pygame.K_z)
+
+            assert len(calls) > 1
+            assert editor.scene.undo_redo_manager.dropped_step.rolled_back
+            assert _strips_of(editor) == before
+            assert editor.scene.film_strips

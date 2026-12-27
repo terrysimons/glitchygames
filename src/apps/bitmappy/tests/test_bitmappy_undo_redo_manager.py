@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Tests for the core UndoRedoManager functionality."""
 
+import gc
 import logging
+import weakref
 
 import pytest
 
@@ -724,88 +726,144 @@ class TestAStepThatFailsIsRolledBack:
     """``guard_steps_with``: a copy before each step, put back when the step fails."""
 
     @staticmethod
-    def _guarded(*, copy_state=None, put_state_back=None):
-        """A manager guarding its steps with a list as the state.
+    def _guarded(*, parts_left=(), copy_raises=False, put_back_raises=False):
+        """A manager guarding its steps with a copy that records its put-backs.
 
         Returns:
-            tuple: The manager, the state list and the list of copies put back.
+            tuple: The manager, the list of copies taken and the list of copies put back.
 
         """
-        state = ['before']
-        put_back: list[object] = []
+        taken: list[str] = []
+        put_back: list[str] = []
+
+        def copy_state():
+            if copy_raises:
+                msg = 'no copy'
+                raise RuntimeError(msg)
+            taken.append('copy')
+            held = f'copy {len(taken)}'
+
+            def put_state_back():
+                if put_back_raises:
+                    msg = 'cannot put back'
+                    raise RuntimeError(msg)
+                put_back.append(held)
+                return parts_left
+
+            return put_state_back
+
         manager = UndoRedoManager()
-        manager.guard_steps_with(
-            copy_state=copy_state or (lambda: list(state)),
-            put_state_back=put_state_back or put_back.append,
-        )
-        return manager, state, put_back
+        manager.guard_steps_with(copy_state=copy_state)
+        return manager, taken, put_back
 
     @pytest.mark.expected_log('ERROR', 'bitmappy.history.undo_redo', 'Failed to undo')
-    def test_a_failed_step_has_the_copy_put_back(self):
-        manager, state, put_back = self._guarded()
+    def test_a_failed_step_has_its_copy_put_back(self, caplog):
+        manager, _, put_back = self._guarded()
         manager.push_command(_FailingCommand(raises=False))
 
         assert not manager.undo()
 
-        assert put_back == [state]
-        assert manager.dropped_step is not None
-        assert manager.dropped_step.rolled_back
+        assert put_back == ['copy 1']
+        assert manager.dropped_step == DroppedStep(
+            action='undo', description='failing command', rolled_back=True
+        )
+        assert 'what it changed was rolled back' in caplog.text
+
+    @pytest.mark.expected_log('ERROR', 'bitmappy.history.undo_redo', 'Failed to undo')
+    def test_parts_the_put_back_leaves_make_the_roll_back_incomplete(self, caplog):
+        """rolled_back is True only when everything was put back; the parts left are named."""
+        manager, _, put_back = self._guarded(parts_left=('the onion skin marks',))
+        manager.push_command(_FailingCommand(raises=False))
+
+        assert not manager.undo()
+
+        assert put_back == ['copy 1']
+        assert manager.dropped_step == DroppedStep(
+            action='undo',
+            description='failing command',
+            rolled_back=False,
+            not_rolled_back=('the onion skin marks',),
+        )
+        assert 'NOT rolled back: the onion skin marks' in caplog.text
 
     def test_a_step_that_succeeds_puts_nothing_back(self):
-        manager, _, put_back = self._guarded()
+        manager, taken, put_back = self._guarded()
         manager.push_command(_Step())
 
         assert manager.undo()
 
+        assert len(taken) == 1
         assert put_back == []
         assert manager.dropped_step is None
 
     @pytest.mark.expected_log('ERROR', 'bitmappy.history.undo_redo', 'Failed to undo')
     @pytest.mark.expected_log('ERROR', 'bitmappy.history.undo_redo', 'Could not copy the state')
     def test_a_copy_that_fails_lets_the_step_run_unguarded(self):
-        def copy_state():
-            msg = 'no copy'
-            raise RuntimeError(msg)
-
-        manager, _, put_back = self._guarded(copy_state=copy_state)
+        manager, _, put_back = self._guarded(copy_raises=True)
         manager.push_command(_FailingCommand(raises=False))
 
         assert not manager.undo()
 
         assert put_back == []
-        assert manager.dropped_step is not None
-        assert not manager.dropped_step.rolled_back
+        assert manager.dropped_step == DroppedStep(action='undo', description='failing command')
 
     @pytest.mark.expected_log('ERROR', 'bitmappy.history.undo_redo', 'Failed to undo')
     @pytest.mark.expected_log('ERROR', 'bitmappy.history.undo_redo', 'Could not roll back')
-    def test_a_roll_back_that_fails_is_reported_not_rolled_back(self):
-        def put_state_back(_state):
-            msg = 'cannot put back'
-            raise RuntimeError(msg)
-
-        manager, _, _ = self._guarded(put_state_back=put_state_back)
+    def test_a_put_back_that_raises_leaves_everything_not_rolled_back(self):
+        manager, *_ = self._guarded(put_back_raises=True)
         manager.push_command(_FailingCommand(raises=False))
 
         assert not manager.undo()
 
-        assert manager.dropped_step is not None
-        assert not manager.dropped_step.rolled_back
+        assert manager.dropped_step == DroppedStep(
+            action='undo',
+            description='failing command',
+            not_rolled_back=('everything the step changed',),
+        )
 
-    @pytest.mark.expected_log('ERROR', 'bitmappy.history.undo_redo', 'Failed to undo')
-    def test_the_copy_is_not_kept_after_the_step(self):
-        copies = []
+    @pytest.mark.parametrize(
+        'step_fails',
+        [
+            pytest.param(
+                True,
+                id='fails',
+                marks=pytest.mark.expected_log(
+                    'ERROR', 'bitmappy.history.undo_redo', 'Failed to undo'
+                ),
+            ),
+            pytest.param(False, id='succeeds'),
+        ],
+    )
+    def test_the_copy_is_not_kept_after_the_step(self, step_fails):
+        class HeldCopy:
+            def __call__(self):
+                return ()
+
+        held = []
 
         def copy_state():
-            copies.append(['copy'])
-            return copies[-1]
+            held.append(weakref.ref(copy := HeldCopy()))
+            return copy
 
-        manager, _, _ = self._guarded(copy_state=copy_state)
-        manager.push_command(_FailingCommand(raises=False))
+        manager = UndoRedoManager()
+        manager.guard_steps_with(copy_state=copy_state)
+        manager.push_command(_FailingCommand(raises=False) if step_fails else _Step())
 
         manager.undo()
+        gc.collect()
 
-        assert len(copies) == 1
-        assert not any(value is copies[0] for value in vars(manager).values())
+        assert len(held) == 1
+        assert held[0]() is None
+
+    def test_a_direct_undo_forgets_what_an_earlier_step_dropped(self):
+        """undo() and redo() (tests only; the editor uses the latest-step calls) reset it too."""
+        manager = UndoRedoManager()
+        manager.dropped_step = DroppedStep(action='undo', description='old')
+        manager.push_command(_Step())
+
+        assert manager.undo()
+
+        assert manager.dropped_step is None
 
     @pytest.mark.expected_log('ERROR', 'bitmappy.history.undo_redo', 'Failed to redo')
     def test_a_timeline_entry_with_no_step_names_no_step(self):

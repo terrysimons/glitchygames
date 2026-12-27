@@ -38,18 +38,38 @@
     False (`UndoRedoManager._log_dropped_step`). It was a WARNING before; a step that raised also
     keeps its own "Error undoing ..." ERROR with the traceback from where it raised.
   - Roll back (the owner, 2026-12-27): a step that fails halfway changes nothing.
-    `UndoRedoManager.guard_steps_with` takes a copy function and a put-back function; before each
-    undo or redo step the manager holds a copy, and puts it back if the step raises or answers
-    False. The copy lives only while the step runs. The editor's copy (`EditorStateCopy`) holds
-    the animated sprite's animation state (`AnimatedSprite.copy_animation_state`: every frame's
-    pixels, duration and explicit hitbox; the frame lists themselves, refilled in place because
+    `UndoRedoManager.guard_steps_with(copy_state=...)` takes one function: it copies what a step
+    can change and returns the function that puts that copy back (the pair is one object, held only
+    while the step runs). The manager calls the put-back if the step raises or answers False. The
+    put-back returns the names of the parts it could not put back. The editor's copy
+    (`EditorStateCopy`, typed) holds the animated sprite's animation state
+    (`AnimatedSprite.copy_animation_state`: every frame's pixels (or its surface, when it has no
+    pixel list), duration and explicit hitbox; the frame lists themselves, refilled in place because
     the film strips share them; the animation names, order, loop flags, frame intervals and
-    transitions; the current animation and frame), the animation and frame on the canvas, and the
-    editor's selection. After a roll back the pictures and strips are drawn again from the sprite.
-    NOT in the copy: which film strip widgets exist (a step that fails after adding or removing a
-    strip leaves the strip set as it was; the strips' layout and pictures are redrawn), a
-    controller's own selection, and the onion skin marks. If the copy or the put-back itself
-    fails, it is logged at ERROR and the notice says what the step changed stays.
+    transitions; the current animation and frame), the animation and frame on the canvas, the
+    editor's selection, every controller's mode state (`ModeSwitcher.copy_controller_states`: mode,
+    a position per mode, history; a controller position or mode command changes them before its
+    indicator update, which can raise), every controller's own selection
+    (`ControllerSelection.copy_state`) and the onion skin marks
+    (`OnionSkinningManager.capture_state`). The film strips are not copied: after the sprite is put
+    back they are rebuilt from it with `FilmStripCoordinator.on_sprite_loaded`, as a load does (a
+    step that fails after an animation add or remove has killed and rebuilt them), and the
+    controllers' modes and selections and the canvas frame are put back again after that rebuild,
+    which resets them. Each part is put back on its own: one that raises is logged at ERROR and
+    named, and the others are still put back.
+  - Honest notice: `DroppedStep.rolled_back` is True only when everything was put back. When some
+    part could not be (its put-back raised, or the copy itself failed or raised), the notice says
+    "Could not put back <parts>: what it changed there stays." (`DroppedStep.not_rolled_back`
+    names them); with no guard it says "What it changed before failing stays." The ERROR log says
+    the same.
+  - Frame sharing: the put-back writes a frame only when its pixels differ from the copy
+    (`read_only_pixels`, no unsharing), so the frames of two sprites compiled from one library file
+    keep sharing after a rolled-back step; a frame with no pixel list is held as a surface and
+    compared by its bytes, never extracted.
+  - Direct `undo_frame` / `redo_frame` / `undo` / `redo` calls (tests only; the editor uses
+    `undo_latest_step` and `redo_latest_step`) leave the timelines alone and reset `dropped_step`.
+    Still outside the copy: anything a step changes outside the editor (files, the clipboard, the
+    AI console).
     Cost, measured on the largest library sprites (tardigrade: 16 frames, 16,384 pixels; slime:
     40 frames, 10,240 pixels): a copy takes 0.04 to 0.08 ms and about 70 to 140 KiB while held (the
     pixel tuples are shared, not copied); a put back, only when a step failed, takes about 1 to

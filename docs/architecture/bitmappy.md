@@ -688,10 +688,14 @@ redo also drops the steps undone after it (they rest on a result it never brough
 notice and the log name each of them. A step that fails halfway is rolled back: before each undo or
 redo step `UndoRedoManager` holds a copy of what a step can change (`EditorStateCopy`: the sprite's
 animation state through `AnimatedSprite.copy_animation_state`, the canvas's and the editor's
-selected frame) and puts it back if the step raises or answers False, so a failed step changes
-nothing. The copy is held only while the step runs (about 0.1 ms and 140 KiB on the largest library
-sprite). It does not hold which film strip widgets exist, a controller's selection or the onion
-marks. Each dropped step is also logged at ERROR (so at any log level), naming undo or redo, the
+selected frame, every controller's mode state and selection, and the onion skin marks) and puts it
+back if the step raises or answers False, so a failed step changes nothing. The film strips are
+rebuilt from the restored sprite (`on_sprite_loaded`), and a frame is written back only when its
+pixels differ, so frames shared between sprites stay shared. The copy is held only while the step
+runs (about 0.1 ms and 140 KiB on the largest library sprite). Each part is put back on its own;
+a part that cannot be put back is named in the notice ("Could not put back ...: what it changed
+there stays"), and `DroppedStep.rolled_back` is True only when everything was put back. Each
+dropped step is also logged at ERROR (so at any log level), naming undo or redo, the
 step, and its exception with the traceback. The next Ctrl+Z undoes the step before it
 (bugs/2026-12-27-a-failed-undo-step-blocked-the-history-behind-it.md).
 

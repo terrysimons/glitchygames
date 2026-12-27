@@ -52,6 +52,7 @@ from .history.commands import SelectionRestoringCommand
 from .history.editor_state_copy import EditorStateCopy
 from .indicators.collision import VisualCollisionManager
 from .masterhub import installed_masterhub
+from .onion_skinning import get_onion_skinning_manager
 from .panning import PAN_GESTURE_KEYS
 from .scroll_arrow import ScrollArrowSprite
 from .slider_manager import SliderManager
@@ -59,7 +60,7 @@ from .sprite_inspection import load_ai_training_data
 
 if TYPE_CHECKING:
     import argparse
-    from collections.abc import Generator, Mapping, Sequence
+    from collections.abc import Callable, Generator, Mapping, Sequence
 
     from glitchygames import events
     from glitchygames.events.voice import VoiceEventManager
@@ -1519,44 +1520,99 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
                 + (f', with the steps undone after it{after_it}' if after_it else '')
                 + '.'
             )
-        message += (
-            ' Nothing it changed stays.'
-            if dropped.rolled_back
-            else ' What it changed before failing stays.'
-        )
+        if dropped.rolled_back:
+            message += ' Nothing it changed stays.'
+        elif dropped.not_rolled_back:
+            message += (
+                f' Could not put back {", ".join(dropped.not_rolled_back)}:'
+                ' what it changed there stays.'
+            )
+        else:
+            message += ' What it changed before failing stays.'
         self.log.info('A %s step failed and left the history: %s', dropped.action, message)
         self._show_history_message(message)
-        if dropped.rolled_back:
-            # The rolled back frames are drawn again: every picture and every strip's layout
-            self.film_strip_coordinator.update_film_strips_for_pasted_frame()
-            self.film_strip_coordinator.update_film_strips_for_animated_sprite_update()
 
-    def copy_state_a_step_can_change(self) -> EditorStateCopy:
-        """Copy what an undo or redo step can change, to put back if the step fails.
+    def copy_state_a_step_can_change(self) -> Callable[[], tuple[str, ...]]:
+        """Copy what an undo or redo step can change, and say how to put it back.
 
         Returns:
-            EditorStateCopy: The copy (``UndoRedoManager.guard_steps_with``).
+            Callable[[], tuple[str, ...]]: Puts the copy back; it returns the parts it could
+            not put back (``UndoRedoManager.guard_steps_with``).
 
         """
         sprite = self.canvas.animated_sprite
-        return EditorStateCopy(
+        state = EditorStateCopy(
             sprite=sprite,
             sprite_state=sprite.copy_animation_state(),
             canvas_animation=self.canvas.current_animation,
             canvas_frame=self.canvas.current_frame,
             selected_animation=self.selected_animation,
             selected_frame=self.selected_frame,
+            controller_modes=self.mode_switcher.copy_controller_states(),
+            controller_selections={
+                controller_id: (selection, selection.copy_state())
+                for controller_id, selection in self.controller_selections.items()
+            },
+            put_onion_marks_back=get_onion_skinning_manager().capture_state(),
         )
+        return lambda: self.put_state_a_step_changed_back(state)
 
-    def put_state_a_step_changed_back(self, state: EditorStateCopy) -> None:
+    def put_state_a_step_changed_back(self, state: EditorStateCopy) -> tuple[str, ...]:
         """Put a copy ``copy_state_a_step_can_change`` took back: a failed step changes nothing.
+
+        Each part is put back on its own, so one that cannot be (it raises, logged) does not stop
+        the others. The film strips are rebuilt from the restored sprite, which resets the
+        selection, so the canvas and the selection are put back after.
 
         Args:
             state: The copy.
 
+        Returns:
+            tuple[str, ...]: The parts that could not be put back (none when all were).
+
         """
-        state.sprite.put_animation_state_back(state.sprite_state)
-        self.canvas.animated_sprite = state.sprite
+        modes = ("the controllers' modes", lambda: self._put_controller_modes_back(state))
+        selections = (
+            "the controllers' selections",
+            lambda: self._put_controller_selections_back(state),
+        )
+        parts: tuple[tuple[str, Callable[[], None]], ...] = (
+            ('the sprite', lambda: state.sprite.put_animation_state_back(state.sprite_state)),
+            modes,
+            # Before the rebuild, which keeps the active controllers' selections on their frames
+            selections,
+            ('the onion skin marks', state.put_onion_marks_back),
+            ('the film strips', lambda: self._rebuild_film_strips_from(state.sprite)),
+            # Again after it: the rebuild places the controllers' selections as a load does
+            modes,
+            selections,
+            ('the canvas and the selected frame', lambda: self._show_frame_of(state)),
+        )
+        not_put_back: list[str] = []
+        for part, put_back in parts:
+            try:
+                put_back()
+            except Exception:
+                self.log.exception('Could not put back %s after a failed step', part)
+                if part not in not_put_back:
+                    not_put_back.append(part)
+        return tuple(not_put_back)
+
+    def _put_controller_modes_back(self, state: EditorStateCopy) -> None:
+        self.mode_switcher.put_controller_states_back(state.controller_modes)
+
+    @staticmethod
+    def _put_controller_selections_back(state: EditorStateCopy) -> None:
+        for selection, saved in state.controller_selections.values():
+            selection.put_state_back(saved)
+
+    def _rebuild_film_strips_from(self, sprite: AnimatedSprite) -> None:
+        """Make every film strip again from the sprite, as a load does (none is left over)."""
+        self.canvas.animated_sprite = sprite
+        self.film_strip_coordinator.on_sprite_loaded(sprite)
+
+    def _show_frame_of(self, state: EditorStateCopy) -> None:
+        """Show the frame the canvas showed and select the frame the editor had selected."""
         frames = state.sprite.animation_data.get(state.canvas_animation)
         if frames is not None and 0 <= state.canvas_frame < len(frames):
             self.canvas.show_frame(state.canvas_animation, state.canvas_frame)
