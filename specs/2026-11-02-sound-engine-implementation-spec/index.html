@@ -5646,7 +5646,9 @@ engine in one process].</p>
    on <abbr title="Simple DirectMedia Layer: the library under pygame-ce that opens windows, plays sound and reads input">SDL</abbr>'s disk driver; pygame-ce 2.5.8, <abbr title="Simple DirectMedia Layer: the library under pygame-ce that opens windows, plays sound and reads input">SDL</abbr> 2.32.10, SDL_mixer 2.8.2): <code>Channel.play</code> straight
    after <code>Channel.fadeout(10)</code> on the same channel replaces the fading sound at the next mixer
    chunk, so the fade is never heard (worst step 10.3 times a 440 Hz tone's own largest, over
-   six steals), and the delay is kept. <strong>[Open]</strong> The delay does not make a steal smooth either:
+   six steals), and the delay is kept. Re-measured 2026-12-27 without the stop #422 added (a bare
+   <code>Channel.play</code> after <code>Channel.fadeout(10)</code>, the <code>steal-bare-play</code> case): it still replaces the
+   fading sound at the next chunk in 30 of 30 trials. <strong>[Open]</strong> The delay does not make a steal smooth either:
    SDL_mixer sets a fading channel's volume once per chunk (512 frames, 11.6 ms), so a 10 ms
    fade is one plateau or an immediate halt (worst step 8.3 to 9.7 times the tone's own in two
    recordings of six steals). A smooth steal needs a fade of several chunks or an
@@ -7343,7 +7345,7 @@ would change this set, and would go through the license check and the <abbr titl
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 19, 2026 11:40:09 UTC">December 19, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 27, 2026 19:06:06 UTC">December 27, 2026</span>
   </span>
 
     

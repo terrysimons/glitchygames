@@ -3875,8 +3875,11 @@ frames (11.6 ms) at 44.1 kHz. Measured through <abbr title="Simple DirectMedia L
 (<code>tests/audio/test_channel_fades.py</code>; the steal's ordering, which depends on when the mixer
 thread runs, in <code>tests/benchmarks/test_channel_fade_relations.py</code> under <code>--benchmark-only</code>):</p>
 <ul>
-<li><code>Channel.fadeout(10)</code> (a steal) is one plateau or an immediate halt, and <code>Channel.play</code> straight
-  after it replaces the fading sound at the next chunk, so the engine keeps its one-frame wait.</li>
+<li><code>Channel.fadeout(10)</code> (a steal) is one plateau or an immediate halt. Measured on 2026-11-02,
+  before #422, <code>Channel.play</code> straight after it replaced the fading sound at the next chunk, which
+  is why the engine has its one-frame wait. The benchmark repeats it without the stop
+  (<code>test_a_bare_play_after_fadeout_replaces_the_fading_sound</code>; 2026-12-27: still the case, in 30
+  of 30 trials), so the wait is still what lets the fade sound.</li>
 <li>The wait orders the fade before the stealer only if the mixer thread mixes a chunk during that
   frame. A mixer thread kept off the <abbr title="Central processing unit">CPU</abbr> for longer than a frame mixes the stealer into the fade's
   first chunk, the same cut as playing at once, so the delayed benchmark needs only
@@ -3884,6 +3887,19 @@ thread runs, in <code>tests/benchmarks/test_channel_fade_relations.py</code> und
   every trial, passing or not (the action chunk, both tones' levels in it, and whether the
   stealer is absent from it and sounds after it), to <code>test-results/channel-fade-steal-delayed.md</code>
   and <code>channel-fade-steal-immediate.md</code>, so a flaky run can be diagnosed afterwards.</li>
+<li>The steal-immediate recording's action chunk (the first chunk below the stolen tone's full
+  level) may be silent in both tones. The probe starts the stealer with <code>start_at_gains</code> (stop,
+  mute, play, gains), so a mixer chunk mixed anywhere between the stop and the gains plays it
+  muted; the stealer then arrives in the next chunk (CircleCI jobs 8845 and 8978). The benchmark
+  accepts the stealer in the action chunk or the next and requires it to keep sounding, but
+  only a minority of trials may be late: at least <code>MINIMUM_ON_TIME_STEAL_TRIALS</code> (4 of 6) must
+  have it in the action chunk itself, so a steal that is always a chunk late (a delay that came
+  back) fails. Each trial whose stealer arrives a chunk late is logged at ERROR level (case,
+  trial, action chunk, arrival chunk) and shown in the report's arrival column, so the runs'
+  output counts how often the mute window happens. That recording shows that stop-then-play
+  cuts the stolen voice; it cannot tell a bare <code>play</code> from it. The bare <code>play</code> after
+  <code>fadeout(10)</code> is the separate steal-bare-play recording (the probe's call is bare by its act
+  branch, not by anything the recording shows).</li>
 <li>A volume or bus fade stepped once per frame over 50 ms reaches the channel as three gain steps
   of a third, each at a chunk boundary.</li>
 <li>The <abbr title="Cathode-ray tube: the old television the power-on sequence imitates">CRT</abbr> skip's <code>Channel.fadeout(20)</code> is one or two plateaus and then a halt.</li>
@@ -4437,7 +4453,7 @@ once per sound).</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 19, 2026 11:40:09 UTC">December 19, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 27, 2026 19:06:06 UTC">December 27, 2026</span>
   </span>
 
     
