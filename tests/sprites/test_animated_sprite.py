@@ -6915,3 +6915,64 @@ class TestCachedSurfacesBelongToTheirFrame:
         sprite.remove_frame('walk', 1)
 
         assert green not in sprite._surface_cache
+
+
+class TestTheAnimationStateCopy:
+    """``copy_animation_state`` and ``put_animation_state_back`` (Bitmappy's rolled back steps)."""
+
+    def test_putting_it_back_undoes_every_kind_of_change(self):
+        sprite = _walker_on_green()
+        walk_frames = sprite.animation_data['walk']
+        sprite.animation_data['walk'][0].hitbox = pygame.Rect(0, 0, 1, 1)
+        sprite.transition_data = [{'from': 'walk', 'to': 'walk'}]
+        copy = sprite.copy_animation_state()
+        walk_frame_objects = list(walk_frames)
+        red_pixels = walk_frames[0].get_pixel_data()
+        # Changes: a pixel, a duration, a hitbox, a frame added and one removed, a rename, a
+        # new animation, the order, a flag, an interval, transitions and the current frame
+        walk_frames[0].set_pixel_data([OPAQUE_BLUE] * len(red_pixels))
+        walk_frames[0].duration = 9.0
+        walk_frames[0].hitbox = None
+        walk_frames[1].hitbox = pygame.Rect(0, 0, 2, 2)
+        walk_frames.append(_solid_frame(OPAQUE_BLUE))
+        walk_frames.pop(2)
+        sprite.rename_animation(old_name='walk', new_name='run')
+        sprite.animation_data['extra'] = [_solid_frame(OPAQUE_RED)]
+        sprite.animation_order.append('extra')
+        sprite.set_animation('run')
+        sprite.set_frame(0)
+
+        sprite.put_animation_state_back(copy)
+
+        assert list(sprite.animation_data) == ['walk']
+        assert sprite.animation_data['walk'] is walk_frames
+        assert walk_frames == walk_frame_objects
+        assert walk_frames[0].get_pixel_data() == red_pixels
+        assert walk_frames[0].duration == 0.1
+        assert walk_frames[0].hitbox == pygame.Rect(0, 0, 1, 1)
+        assert not walk_frames[1].has_explicit_hitbox
+        assert sprite.transition_data == [{'from': 'walk', 'to': 'walk'}]
+        assert sprite.current_animation == 'walk'
+        assert sprite.current_frame == 1
+        assert sprite.animation_order == ['walk']
+        assert tuple(sprite.image.get_at((0, 0))) == OPAQUE_GREEN
+
+    def test_a_sprite_without_a_set_animation_order_keeps_none(self):
+        sprite = _walker_on_green()
+        sprite._animation_order = None
+        copy = sprite.copy_animation_state()
+        sprite._animation_order = ['walk']
+
+        sprite.put_animation_state_back(copy)
+
+        assert sprite._animation_order is None
+
+    def test_the_copy_does_not_change_when_the_sprite_does(self):
+        sprite = _walker_on_green()
+        copy = sprite.copy_animation_state()
+
+        sprite.animation_data['walk'][0].duration = 3.0
+        sprite.transition_data.append({'from': 'a', 'to': 'b'})
+
+        assert copy.animations[0].frames[0].duration == 0.1
+        assert copy.transition_data == []

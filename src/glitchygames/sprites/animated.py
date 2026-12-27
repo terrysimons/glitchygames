@@ -63,6 +63,7 @@ from .sprite_toml import (
     SPRITE_FILE_KIND,
     write_sprite_toml,
 )
+from .state_copy import AnimatedSpriteStateCopy, AnimationStateCopy, FrameStateCopy
 from .tags import TAGS_KEY, normalize_sprite_tags
 from .tint import Tint, tinted
 
@@ -1615,6 +1616,78 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             # Setting the animation resets the frame to 0, so restore it afterwards
             self.frame_manager.current_animation = new_name
             self.frame_manager.current_frame = current_frame
+
+    def copy_animation_state(self: Self) -> AnimatedSpriteStateCopy:
+        """Copy the animation state a history step can change (Bitmappy's undo and redo).
+
+        Frame objects and frame lists are kept as they are (a film strip shares the lists); what
+        is copied is each frame's pixels, duration and explicit hitbox, the names and order, the
+        loop flags, the frame intervals, the transitions and the current animation and frame.
+
+        Returns:
+            AnimatedSpriteStateCopy: The copy, for ``put_animation_state_back``.
+
+        """
+        return AnimatedSpriteStateCopy(
+            animations=tuple(
+                AnimationStateCopy(
+                    name=name,
+                    frame_list=frames,
+                    frames=tuple(
+                        FrameStateCopy(
+                            frame=frame,
+                            pixels=frame.get_pixel_data(),
+                            duration=frame.duration,
+                            hitbox=frame.hitbox.copy() if frame.has_explicit_hitbox else None,
+                        )
+                        for frame in frames
+                    ),
+                )
+                for name, frames in self._animations.items()
+            ),
+            animation_order=None if self._animation_order is None else list(self._animation_order),
+            loop_flags=dict(self._loop_flags),
+            frame_intervals=dict(self._animation_frame_intervals),
+            animations_without_frame_index=set(self._animations_without_frame_index),
+            transition_data=copy.deepcopy(self.transition_data),
+            unchosen_animation_name=self.unchosen_animation_name,
+            current_animation=self.frame_manager.current_animation,
+            current_frame=self.frame_manager.current_frame,
+        )
+
+    def put_animation_state_back(self: Self, state: AnimatedSpriteStateCopy) -> None:
+        """Put the animation state copied by ``copy_animation_state`` back, as it was.
+
+        Each frame list is refilled in place with the frames it had (a frame a step added is out,
+        one it deleted is back), each frame gets its pixels, duration and hitbox again, and the
+        animations are in the order they had.
+        """
+        restored: dict[str, list[SpriteFrame]] = {}
+        for animation in state.animations:
+            animation.frame_list[:] = [frame_copy.frame for frame_copy in animation.frames]
+            for frame_copy in animation.frames:
+                frame_copy.frame.set_pixel_data(frame_copy.pixels)
+                frame_copy.frame.duration = frame_copy.duration
+                frame_copy.frame.hitbox = (
+                    None if frame_copy.hitbox is None else frame_copy.hitbox.copy()
+                )
+            restored[animation.name] = animation.frame_list
+        self._animations = restored
+        self._animation_order = (
+            None if state.animation_order is None else list(state.animation_order)
+        )
+        self._loop_flags = dict(state.loop_flags)
+        self._animation_frame_intervals = dict(state.frame_intervals)
+        self._animations_without_frame_index = set(state.animations_without_frame_index)
+        self.transition_data = copy.deepcopy(state.transition_data)
+        self.unchosen_animation_name = state.unchosen_animation_name
+        self.frame_manager.current_animation = state.current_animation
+        self.frame_manager.current_frame = state.current_frame
+        self.clear_surface_cache()
+        # The frame shown has new pixels: draw it again, though it is the same frame object
+        self._last_drawn_frame = None
+        self._update_surface_and_mark_dirty()
+        self.dirty = 1
 
     def rename_animation_in_transitions(self: Self, *, old_name: str, new_name: str) -> None:
         """Rename an animation in transition_data, wherever it is a transition's from or to."""

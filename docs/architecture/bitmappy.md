@@ -684,10 +684,16 @@ A step that fails to be undone or redone (its command raises or answers False) l
 kept as the latest was retried by every Ctrl+Z and the history behind it could not be reached): the
 manager drops it from its stack and timeline with no redo, and `UndoRedoManager.dropped_step` names
 it so the editor tells the player in the debug text box and redraws what the sprite holds. A failed
-redo also drops the steps undone after it (they rest on a result it never brought back). The manager
-cannot roll back what a step changed before failing. Each dropped step is also logged at ERROR (so
-at any log level), naming undo or redo, the step, and its exception with the traceback. The next
-Ctrl+Z undoes the step before it (bugs/2026-12-27-a-failed-undo-step-blocked-the-history-behind-it.md).
+redo also drops the steps undone after it (they rest on a result it never brought back), and the
+notice and the log name each of them. A step that fails halfway is rolled back: before each undo or
+redo step `UndoRedoManager` holds a copy of what a step can change (`EditorStateCopy`: the sprite's
+animation state through `AnimatedSprite.copy_animation_state`, the canvas's and the editor's
+selected frame) and puts it back if the step raises or answers False, so a failed step changes
+nothing. The copy is held only while the step runs (about 0.1 ms and 140 KiB on the largest library
+sprite). It does not hold which film strip widgets exist, a controller's selection or the onion
+marks. Each dropped step is also logged at ERROR (so at any log level), naming undo or redo, the
+step, and its exception with the traceback. The next Ctrl+Z undoes the step before it
+(bugs/2026-12-27-a-failed-undo-step-blocked-the-history-behind-it.md).
 
 ## Sprite Load/Save Pipeline
 

@@ -25,14 +25,15 @@ from src.apps.bitmappy.tests.running_editor_support import (
 )
 
 from bitmappy.history import OperationType
+from bitmappy.history.undo_redo import DroppedStep
 from bitmappy.onion_skinning import get_onion_skinning_manager
 from glitchygames.checks import required
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
+from glitchygames.sprites.frame import SpriteFrame
 from tests.running_game_support import pad_button
 
 if TYPE_CHECKING:
     from bitmappy.controllers.selection import ControllerSelection
-    from glitchygames.sprites.animated import SpriteFrame
 
 # A stand-in pad's instance id (plugged in from the run's start)
 CONTROLLER_INSTANCE = 12
@@ -1034,37 +1035,6 @@ class TestAFailedUndoStepLeavesTheHistory:
 
         assert editor.state() == state_after_first
 
-    @pytest.mark.expected_log(
-        'ERROR', 'bitmappy.history.undo_redo', 'Error undoing half-applied step'
-    )
-    @_failed_steps_log(action='undo', description='half-applied step')
-    def test_a_step_that_changed_part_of_the_picture_before_failing_is_shown_as_it_is(
-        self, two_paints
-    ):
-        """The manager cannot roll a step back: the screen shows what the sprite holds now."""
-        editor, *_ = two_paints
-        canvas_interface = editor.scene.canvas.canvas_interface
-
-        def change_a_pixel() -> None:
-            canvas_interface.set_pixel_at(2, 0, HALF_APPLIED_COLOR)
-
-        editor.scene.undo_redo_manager.push_command(
-            _TestStep(
-                'half-applied step', undo_fails=True, raises=True, before_failing=change_a_pixel
-            )
-        )
-
-        editor.press_with_control(pygame.K_z)
-
-        assert editor.pixel_at(x=2, y=0) == HALF_APPLIED_COLOR
-        assert _screen_rgb_at_pixel(editor, x=2, y=0) == HALF_APPLIED_COLOR
-        assert 'half-applied step' in _message(editor)
-        editor.press_with_control(pygame.K_z)
-        assert editor.pixel_at(x=1, y=0) != SECOND_COLOR
-        assert editor.pixel_at(x=0, y=0) == FIRST_COLOR
-        # What the failed step changed stays: it cannot be rolled back
-        assert editor.pixel_at(x=2, y=0) == HALF_APPLIED_COLOR
-
     @_failed_frame_steps_log(action='undo')
     def test_a_frames_own_step_failing_is_dropped_too(self, two_paints):
         editor, _, _, state_after_second = two_paints
@@ -1105,26 +1075,37 @@ class TestAFailedRedoStepLeavesTheHistory:
         editor.press_with_control(pygame.K_z)
         assert editor.state() == state_after_first
 
-    @_failed_steps_log(action='redo', description='broken step')
-    def test_the_steps_after_the_failed_redo_are_dropped_with_it(self, two_paints):
-        """A step after it was made on its result, which was never brought back."""
-        editor, state_before, _, _ = two_paints
+    @_failed_steps_log(action='redo', description='step A')
+    def test_the_steps_after_the_failed_redo_are_dropped_with_it_and_named(
+        self, two_paints, caplog
+    ):
+        """B and C were made on A's result, which never came back: both say so."""
+        editor, _, _, state_after_the_paints = two_paints
         manager = editor.scene.undo_redo_manager
-        # The two paints are undone: they are the redo steps after the broken one
-        manager.undo_stack.insert(0, _TestStep('broken step', execute_fails=True))
-        manager.undo_timeline.insert(0, 'editor')
+        manager.push_command(_TestStep('step A', execute_fails=True))
+        manager.push_command(_TestStep('step B'))
+        manager.push_frame_command(
+            editor.scene.canvas.current_animation,
+            editor.scene.canvas.current_frame,
+            _TestStep('step C'),
+        )
         for _ in range(3):
             editor.press_with_control(pygame.K_z)
-        assert editor.undo_steps() == 0
+        assert editor.state() == state_after_the_paints
+        caplog.clear()
 
         editor.press_with_control(pygame.K_y)
 
-        assert 'broken step' in _message(editor)
-        assert '2 undone step(s) after it' in _message(editor)
+        assert "Couldn't redo 'step A'" in _message(editor)
+        assert "'step B', 'step C'" in _message(editor)
+        (record,) = [r for r in caplog.records if r.getMessage().startswith('Failed to redo')]
+        assert record.levelno == logging.ERROR
+        assert 'step A' in record.getMessage()
+        assert 'step B, step C' in record.getMessage()
         assert not manager.redo_stack
         assert not manager.redo_timeline
         assert not any(manager.frame_redo_stacks.values())
-        assert editor.state() == state_before
+        assert editor.state() == state_after_the_paints
 
     @_failed_frame_steps_log(action='redo')
     def test_a_frames_own_step_failing_its_redo_is_dropped_too(self, two_paints):
@@ -1191,3 +1172,174 @@ class TestADroppedStepIsLoggedAsAnError:
             ]
             assert record.levelno == logging.ERROR
             assert 'answered False' in record.getMessage()
+
+
+def _frame_lists(
+    editor: _UndoingEditor,
+) -> dict[str, tuple[int, tuple[int, ...], tuple[float, ...]]]:
+    """Each animation's frame list (its identity), its frames (identities) and their durations."""
+    return {
+        name: (id(frames), tuple(id(frame) for frame in frames), tuple(f.duration for f in frames))
+        for name, frames in editor.scene.canvas.animated_sprite.animation_data.items()
+    }
+
+
+def _everything_a_step_can_change(editor: _UndoingEditor) -> tuple:
+    """The sprite's pixels and frame lists, the selection, the view and the canvas's screen."""
+    canvas = editor.scene.canvas
+    return (
+        editor.state(),
+        _frame_lists(editor),
+        list(canvas.animated_sprite.animation_data),
+        (canvas.current_animation, canvas.current_frame),
+        editor.canvas_screen_digest(),
+    )
+
+
+def _changes_a_pixel(editor: _UndoingEditor) -> None:
+    editor.scene.canvas.canvas_interface.set_pixel_at(2, 0, HALF_APPLIED_COLOR)
+
+
+def _changes_the_frame_list(editor: _UndoingEditor) -> None:
+    """A frame added and the first frame's duration changed, as a frame command does."""
+    sprite = editor.scene.canvas.animated_sprite
+    frames = sprite.animation_data[editor.scene.canvas.current_animation]
+    new_frame = SpriteFrame(surface=pygame.Surface(frames[0].get_size(), pygame.SRCALPHA))
+    new_frame.set_pixel_data([(*HALF_APPLIED_COLOR, 255)] * len(frames[0].get_pixel_data()))
+    frames.append(new_frame)
+    frames[0].duration = 7.5
+
+
+def _renames_and_adds_an_animation(editor: _UndoingEditor) -> None:
+    """An animation renamed (its dict is rebuilt) and another added, as strip commands do."""
+    sprite = editor.scene.canvas.animated_sprite
+    old_name = editor.scene.canvas.current_animation
+    sprite.rename_animation(old_name=old_name, new_name='renamed')
+    sprite.animation_data['extra'] = [SpriteFrame(surface=pygame.Surface((2, 2), pygame.SRCALPHA))]
+
+
+STEP_CHANGES = [
+    pytest.param(_changes_a_pixel, id='a pixel'),
+    pytest.param(_changes_the_frame_list, id='the frame list and a duration'),
+    pytest.param(_renames_and_adds_an_animation, id='an animation renamed and another added'),
+]
+
+
+@pytest.mark.draws_frames
+@pytest.mark.expected_log('ERROR', 'bitmappy.history.undo_redo', 'Failed to ')
+class TestAStepThatFailsHalfwayChangesNothing:
+    """A step that changes part of the sprite, then fails, is rolled back (owner, 2026-12-27)."""
+
+    @pytest.mark.parametrize('change', STEP_CHANGES)
+    @pytest.mark.parametrize(
+        'raises',
+        [
+            pytest.param(
+                True,
+                id='raises',
+                marks=pytest.mark.expected_log(
+                    'ERROR', 'bitmappy.history.undo_redo', 'Error undoing half-applied step'
+                ),
+            ),
+            pytest.param(False, id='answers false'),
+        ],
+    )
+    def test_a_failed_undo_leaves_the_sprite_and_the_screen_as_they_were(
+        self, two_paints, change, raises, caplog
+    ):
+        editor, _, state_after_first, _ = two_paints
+        manager = editor.scene.undo_redo_manager
+        manager.push_command(
+            _TestStep(
+                'half-applied step',
+                undo_fails=True,
+                raises=raises,
+                before_failing=lambda: change(editor),
+            )
+        )
+        before = _everything_a_step_can_change(editor)
+
+        with caplog.at_level(logging.ERROR):
+            editor.press_with_control(pygame.K_z)
+
+        assert _everything_a_step_can_change(editor) == before
+        assert manager.dropped_step is not None
+        assert manager.dropped_step.rolled_back
+        assert 'half-applied step' in _message(editor)
+        assert 'Nothing it changed stays' in _message(editor)
+        assert 'what it changed was rolled back' in caplog.text
+        # The history behind it is reached as it was
+        editor.press_with_control(pygame.K_z)
+        assert editor.state() == state_after_first
+
+    @pytest.mark.expected_log(
+        'ERROR', 'bitmappy.history.undo_redo', 'Error redoing half-applied step'
+    )
+    @pytest.mark.parametrize('change', STEP_CHANGES)
+    def test_a_failed_redo_leaves_the_sprite_and_the_screen_as_they_were(self, two_paints, change):
+        editor, *_ = two_paints
+        manager = editor.scene.undo_redo_manager
+        manager.push_command(
+            _TestStep(
+                'half-applied step',
+                execute_fails=True,
+                raises=True,
+                before_failing=lambda: change(editor),
+            )
+        )
+        editor.press_with_control(pygame.K_z)
+        before = _everything_a_step_can_change(editor)
+
+        editor.press_with_control(pygame.K_y)
+
+        assert _everything_a_step_can_change(editor) == before
+        assert manager.dropped_step is not None
+        assert manager.dropped_step.action == 'redo'
+        assert manager.dropped_step.rolled_back
+
+
+@pytest.mark.draws_frames
+class TestAStepThatSucceedsIsNotRolledBack:
+    """The copy is taken before each step and dropped when the step succeeds."""
+
+    def test_a_step_that_succeeds_is_not_rolled_back(self, two_paints):
+        editor, *_ = two_paints
+        manager = editor.scene.undo_redo_manager
+        manager.push_command(_TestStep('fine step', before_failing=None))
+        copies_taken = []
+        original = editor.scene.copy_state_a_step_can_change
+        manager.guard_steps_with(
+            copy_state=lambda: copies_taken.append(original()) or copies_taken[-1],
+            put_state_back=editor.scene.put_state_a_step_changed_back,
+        )
+
+        editor.press_with_control(pygame.K_z)
+
+        assert len(copies_taken) == 1
+        assert manager.dropped_step is None
+
+
+@pytest.mark.draws_frames
+class TestTheNoticeAndTheCopyAtTheEdges:
+    """The notice when nothing was put back, and a copy whose canvas frame is gone."""
+
+    def test_a_notice_for_a_step_that_could_not_be_rolled_back_says_what_stays(self):
+        with running_editor_with_posted_input(_UndoingEditor) as editor:
+            editor.settle()
+
+            editor.scene._tell_a_step_was_dropped(
+                DroppedStep(action='undo', description='odd step', rolled_back=False)
+            )
+
+            assert 'What it changed before failing stays' in _message(editor)
+
+    def test_a_copy_taken_with_no_valid_canvas_frame_leaves_the_view_alone(self):
+        with running_editor_with_posted_input(_UndoingEditor) as editor:
+            editor.settle()
+            copy = editor.scene.copy_state_a_step_can_change()
+            copy = copy.model_copy(update={'canvas_frame': 99, 'selected_frame': 0})
+            canvas_frame = editor.scene.canvas.current_frame
+
+            editor.scene.put_state_a_step_changed_back(copy)
+
+            assert editor.scene.canvas.current_frame == canvas_frame

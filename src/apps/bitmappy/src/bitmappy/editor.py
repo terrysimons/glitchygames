@@ -49,6 +49,7 @@ from .file_io import FileIOManager
 from .film_strip_coordinator import FilmStripCoordinator
 from .frame_operations import FrameOperationManager
 from .history.commands import SelectionRestoringCommand
+from .history.editor_state_copy import EditorStateCopy
 from .indicators.collision import VisualCollisionManager
 from .masterhub import installed_masterhub
 from .panning import PAN_GESTURE_KEYS
@@ -1499,8 +1500,8 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
     def _tell_a_step_was_dropped(self, dropped: DroppedStep) -> None:
         """Tell the player a step failed and left the history, in the debug text box.
 
-        The step may have changed part of the sprite before it failed (the history cannot roll
-        it back), so the canvas and film strips are brought up to date with the sprite after.
+        The notice names the step and every step dropped with it, and says whether what the step
+        changed before failing was put back (it is, when the manager guards its steps).
 
         Args:
             dropped: The step the undo or redo dropped.
@@ -1512,16 +1513,55 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
                 ' Ctrl+Z now undoes the step before it.'
             )
         else:
-            after_it = (
-                f' with the {dropped.redo_steps_dropped} undone step(s) after it'
-                if dropped.redo_steps_dropped
-                else ''
-            )
+            after_it = ''.join(f", '{description}'" for description in dropped.redo_steps_dropped)
             message = (
-                f"Couldn't redo '{dropped.description}': it is dropped from the history{after_it}."
+                f"Couldn't redo '{dropped.description}': it is dropped from the history"
+                + (f', with the steps undone after it{after_it}' if after_it else '')
+                + '.'
             )
+        message += (
+            ' Nothing it changed stays.'
+            if dropped.rolled_back
+            else ' What it changed before failing stays.'
+        )
         self.log.info('A %s step failed and left the history: %s', dropped.action, message)
         self._show_history_message(message)
+        if dropped.rolled_back:
+            # The rolled back frames are drawn again: every picture and every strip's layout
+            self.film_strip_coordinator.update_film_strips_for_pasted_frame()
+            self.film_strip_coordinator.update_film_strips_for_animated_sprite_update()
+
+    def copy_state_a_step_can_change(self) -> EditorStateCopy:
+        """Copy what an undo or redo step can change, to put back if the step fails.
+
+        Returns:
+            EditorStateCopy: The copy (``UndoRedoManager.guard_steps_with``).
+
+        """
+        sprite = self.canvas.animated_sprite
+        return EditorStateCopy(
+            sprite=sprite,
+            sprite_state=sprite.copy_animation_state(),
+            canvas_animation=self.canvas.current_animation,
+            canvas_frame=self.canvas.current_frame,
+            selected_animation=self.selected_animation,
+            selected_frame=self.selected_frame,
+        )
+
+    def put_state_a_step_changed_back(self, state: EditorStateCopy) -> None:
+        """Put a copy ``copy_state_a_step_can_change`` took back: a failed step changes nothing.
+
+        Args:
+            state: The copy.
+
+        """
+        state.sprite.put_animation_state_back(state.sprite_state)
+        self.canvas.animated_sprite = state.sprite
+        frames = state.sprite.animation_data.get(state.canvas_animation)
+        if frames is not None and 0 <= state.canvas_frame < len(frames):
+            self.canvas.show_frame(state.canvas_animation, state.canvas_frame)
+        self.selected_animation = state.selected_animation
+        self.selected_frame = state.selected_frame
 
     def _show_history_message(self, message: str) -> None:
         """Tell the user about the history, in the debug text box (where a refusal is told too).

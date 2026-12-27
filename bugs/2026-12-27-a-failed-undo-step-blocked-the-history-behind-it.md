@@ -37,11 +37,25 @@
     the step, and the exception it raised with its traceback (`exc_info`), or that it answered
     False (`UndoRedoManager._log_dropped_step`). It was a WARNING before; a step that raised also
     keeps its own "Error undoing ..." ERROR with the traceback from where it raised.
-  - Half-applied steps: the manager cannot roll back what a command changed before it failed
-    (commands have no transaction). The sprite keeps whatever the step changed, the editor
-    redraws it as it is, and the next Ctrl+Z undoes the step before. A command that fails before
-    changing anything (every defect found so far) leaves the state as it was. Rolling a failed
-    step back is a to-do in plans/future-work.md.
+  - Roll back (the owner, 2026-12-27): a step that fails halfway changes nothing.
+    `UndoRedoManager.guard_steps_with` takes a copy function and a put-back function; before each
+    undo or redo step the manager holds a copy, and puts it back if the step raises or answers
+    False. The copy lives only while the step runs. The editor's copy (`EditorStateCopy`) holds
+    the animated sprite's animation state (`AnimatedSprite.copy_animation_state`: every frame's
+    pixels, duration and explicit hitbox; the frame lists themselves, refilled in place because
+    the film strips share them; the animation names, order, loop flags, frame intervals and
+    transitions; the current animation and frame), the animation and frame on the canvas, and the
+    editor's selection. After a roll back the pictures and strips are drawn again from the sprite.
+    NOT in the copy: which film strip widgets exist (a step that fails after adding or removing a
+    strip leaves the strip set as it was; the strips' layout and pictures are redrawn), a
+    controller's own selection, and the onion skin marks. If the copy or the put-back itself
+    fails, it is logged at ERROR and the notice says what the step changed stays.
+    Cost, measured on the largest library sprites (tardigrade: 16 frames, 16,384 pixels; slime:
+    40 frames, 10,240 pixels): a copy takes 0.04 to 0.08 ms and about 70 to 140 KiB while held (the
+    pixel tuples are shared, not copied); a put back, only when a step failed, takes about 1 to
+    2 ms.
+  - A failed redo names every step dropped with it in the notice and the ERROR log (A, then the
+    steps undone after it, B and C, in the order they would have been redone).
 - **Tests** (failed on main before the fix; 10 of the real-editor ones failed, and the manager ones
   asserted the old put-back):
   - `TestAFailedUndoStepLeavesTheHistory` and `TestAFailedRedoStepLeavesTheHistory`
@@ -49,6 +63,13 @@
     on the editor's state and the screen after idle frames): the latest, the only and the first
     step failing, two failures in a row, a raise and a False, a frame's own step, a half-applied
     step shown as the sprite holds it, a failed redo and the steps after it.
+  - `TestAStepThatFailsHalfwayChangesNothing` (real editor): a step that changes a pixel, the frame
+    list and a duration, or renames an animation and adds another, and then raises or answers False
+    in an undo or a redo, leaves the sprite's pixels, frame lists, animation names, selection, view
+    and the screen over the canvas exactly as before. Planted: with the put-back skipped, all 9
+    fail. `TestTheAnimationStateCopy` (`tests/sprites/test_animated_sprite.py`) and
+    `TestAStepThatFailsIsRolledBack` (manager) cover the copy, the put-back and a failing copy or
+    put-back.
   - `TestADroppedStepIsLoggedAsAnError` (real editor): the record is ERROR, names the action and
     the step, carries the exception and its traceback, and says "answered False" for a False.
     Planted: with the log lowered to debug, the log tests fail (3 failed, 13 errors).
