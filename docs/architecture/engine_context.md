@@ -243,17 +243,23 @@ it keeps); its next plays are heard. A window that opens within the 50 ms fade (
 meets a sounding channel, as it did before this change: a to-do.
 
 What a failed build changes outside the context (SDL's driver variables,
-`pygame.register_quit`, the environment hints, the GIL switch interval, a failed live build's
-devices and AI link) is not put back, nor are the earlier run's doors told they are the run's
-doors again: `reset_sources` already called their `on_uninstalled` (a replay's real-input block
-lifted, its rebuild's music no longer followed, a playback scope's fast-forward silence ended),
-and the restore puts the same objects back without undoing that. Calling `on_installed` again is
-not the inverse (a playback scope's restarts its pump state and notes the live posts anew, and a
-replay's takes another internal-post owner the restore already counted), so it is left as a
-to-do in `plans/future-work.md` ("Engine context"), with the design that would fix it:
-detach the doors like the journal and tell them only once the outermost build succeeds. The invariant is
-`tests/engine/test_failed_engine_build.py`; the bug it closed is
-`bugs/2026-12-21-failed-engine-build-left-its-writes-in-the-context.md`.
+`pygame.register_quit`, the environment hints, the GIL switch interval, SDL's own blocked-event
+flags (`pygame.init()` resets them), the custom events the build discards from SDL's queue, a
+failed live build's devices and AI link) is not put back.
+
+The earlier run's doors are detached as the journal is: `reset_sources` is given
+`leave_uninstalling_to`, so each door's `on_uninstalled` (a replay's real-input block lifted, its
+rebuild's music no longer followed, a playback scope's fast-forward silence ended) is left on
+the pending list and told once the outermost build has succeeded; a failed build drops those
+calls, and the restore puts the doors back exactly as they were. `on_installed` is not the
+inverse (a playback scope's restarts its pump state, a replay's takes another internal-post
+owner), which is why the call is held back, not undone. Told late, a replay's `on_uninstalled`
+gives up an internal-post owner the build's reset had already forgotten, so each call runs inside
+`keeping_the_post_tracking_as_it_is` and cannot switch the new run's tracking off. The invariant
+is `tests/engine/test_failed_engine_build.py` (it also watches every earlier door's
+`on_uninstalled`); the bugs it closed are
+`bugs/2026-12-21-failed-engine-build-left-its-writes-in-the-context.md` and
+`bugs/2026-12-27-failed-build-uninstalled-the-earlier-runs-doors.md`.
 
 ## Read-only views
 

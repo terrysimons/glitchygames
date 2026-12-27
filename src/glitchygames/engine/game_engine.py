@@ -133,6 +133,7 @@ from glitchygames.recording import (
     fonts_header,
     forget_pending_posts,
     json_safe_value,
+    keeping_the_post_tracking_as_it_is,
     pending_internal_posts,
     post_event,
     post_input_event,
@@ -238,6 +239,7 @@ if TYPE_CHECKING:
     from glitchygames.fonts.loader import FontStart, FontStartOutcome
     from glitchygames.input.devices import OpenedController, ReplayDeviceRegistry
     from glitchygames.input.state import InputSnapshot
+    from glitchygames.sources import EngineSources
 
 LOG: logging.Logger = logging.getLogger('game.engine')
 LOG.addHandler(logging.NullHandler())
@@ -963,6 +965,27 @@ def _close_after_the_build(*, what: str, close: Callable[[], None]) -> None:
 
     """
     current_context().value(slot=CURRENT_ENGINE_SLOT).pending_closes.append((what, close))
+
+
+def _uninstall_after_the_build(sources: EngineSources) -> None:
+    """Leave one of the earlier run's doors to be told it is uninstalled once the build stands.
+
+    Told as the journal is closed (``_close_after_the_build``), because ``on_installed`` is not
+    the inverse of ``on_uninstalled`` (a playback scope's restarts its pump state; a replay's
+    takes another internal-post owner), so a failed build, which puts the same doors back,
+    could not undo it. The call leaves the internal-post tracker as the new run has it: the
+    build's reset already forgot the owner an earlier replay's ``on_uninstalled`` gives up.
+
+    Args:
+        sources: The door that stopped being the run's.
+
+    """
+
+    def uninstall() -> None:
+        with keeping_the_post_tracking_as_it_is():
+            sources.on_uninstalled()
+
+    _close_after_the_build(what='doors', close=uninstall)
 
 
 def _close_the_earlier_runs_resources(
@@ -2012,7 +2035,9 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
 
         # Fresh doors for this run (glitchygames/sources.py): the replay's when --replay-trace
         # is given, else live ones
-        reset_sources()
+        # The earlier run's doors are told they are uninstalled once the build cannot fail
+        # (_clear_a_half_made_engine): a failed build puts the same doors back
+        reset_sources(leave_uninstalling_to=_uninstall_after_the_build)
         # reset_sources() leaves the polled input alone (glitchygames/sources.py is a leaf)
         reset_current_input()
         # ...and the internal-post tracker (glitchygames/recording.py): no owners, none pending.

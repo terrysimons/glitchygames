@@ -257,6 +257,7 @@ them.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import logging
 import math
@@ -300,7 +301,7 @@ from glitchygames.state.sandbox import save_namespace_snapshot
 from glitchygames.tracing import StableSpriteIds, TraceFormatError, TraceWriter, sample_scene_frame
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Sequence
+    from collections.abc import Callable, Generator, Iterable, Sequence
     from pathlib import Path
     from types import TracebackType
 
@@ -603,6 +604,33 @@ def stop_tracking_internal_posts() -> None:
         internal_posts.pending.clear()
         internal_posts.live_game_posts.clear()
         internal_posts.input_posts.clear()
+
+
+@contextlib.contextmanager
+def keeping_the_post_tracking_as_it_is() -> Generator[None]:
+    """Leave the internal-post tracker as it stands, whatever is called inside.
+
+    A call that gives up an ownership the tracker no longer counts (``on_uninstalled`` of an
+    earlier run's replay, told after the new run's build reset the owners and took its own)
+    must not take the new run's ownership, nor, at zero, its pending posts. The owner count and
+    the pending posts are put back as they stood.
+
+    Yields:
+        None, while the call runs.
+
+    """
+    internal_posts = _internal_posts()
+    owner_count = internal_posts.owner_count
+    pending = list(internal_posts.pending)
+    live_game_posts = list(internal_posts.live_game_posts)
+    input_posts = list(internal_posts.input_posts)
+    try:
+        yield
+    finally:
+        internal_posts.owner_count = owner_count
+        internal_posts.pending[:] = pending
+        internal_posts.live_game_posts[:] = live_game_posts
+        internal_posts.input_posts[:] = input_posts
 
 
 def reset_internal_post_tracking() -> None:

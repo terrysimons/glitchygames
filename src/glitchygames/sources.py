@@ -36,7 +36,7 @@ from glitchygames.engine_context import (
 from glitchygames.randomness import engine_random_seed
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
     from datetime import datetime
 
     import pygame
@@ -662,7 +662,7 @@ def frame_clock_seconds() -> float:
     return _registry().frame_clock_seconds
 
 
-def reset_sources() -> None:
+def reset_sources(*, leave_uninstalling_to: Callable[[EngineSources], None] | None = None) -> None:
     """Forget the current engine context's sources, frame clock and observers (a new run, a test).
 
     The installed and scoped sources are uninstalled, and the frame clock, the held events and
@@ -671,11 +671,23 @@ def reset_sources() -> None:
     The frame's polled input is not reset here (this leaf may not import glitchygames.input):
     callers also call glitchygames.input.state.reset_current_input(), which likewise resets the
     current engine context's input only.
+
+    Args:
+        leave_uninstalling_to: Called with each of the sources, scoped ones first, in place of
+            their ``on_uninstalled``, which its caller then owns: an engine build leaves it
+            until the build has succeeded, because a failed build puts the same sources back
+            and ``on_installed`` is not the inverse of ``on_uninstalled``
+            (``GameEngine.__init__``). None (a new run outside a build, a test): they are told
+            now.
     """
     registry = _registry()
     for sources in [*registry.scoped, registry.installed]:
-        if sources is not None:
+        if sources is None:
+            continue
+        if leave_uninstalling_to is None:
             sources.on_uninstalled()
+        else:
+            leave_uninstalling_to(sources)
     registry.installed = None
     registry.scoped.clear()
     registry.frames_started = False

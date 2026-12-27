@@ -792,13 +792,9 @@ arc was lost. What follows is left.
     engine's 320x240 window came back 800x480). The display surface is the process's, the same
     object, so the earlier run's screen and scene images change size with it; the failed-build
     invariant compares the display surface by identity only.
-  - The earlier run's doors (review of 2026-12-21, M4): `reset_sources` calls their
-    `on_uninstalled` during the build (a replay's real-input block lifted, its rebuild's music
-    no longer followed, a playback scope's fast-forward silence ended), and a failed build puts
-    the same objects back without undoing it. `on_installed` is not the inverse (a playback
-    scope's restarts its pump state; a replay's takes another internal-post owner), so the fix
-    is to detach them as the journal is: `reset_sources` leaves the `on_uninstalled` calls on
-    the pending list, run once the outermost build has succeeded.
+  - The custom events a build discards from SDL's queue (`discard_custom_events_queued_before_the_run`)
+    stay dropped when the build then fails (found 2026-12-27 sweeping for siblings of the doors'
+    `on_uninstalled`): the earlier run's queued posts are lost; not restored, outside the context.
   - A host built right after an engine whose sound plays (review of 2026-12-21, M5): the earlier
     voices fade over 50 ms as the build begins, so a window that opens faster (headless) meets a
     sounding channel at the host's partition and the build fails with `MixerBusyError` (as
