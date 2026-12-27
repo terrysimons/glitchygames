@@ -38,7 +38,7 @@ from glitchygames.exit_codes import ExitCode
 from glitchygames.input import devices as devices_module
 from glitchygames.input.devices import MIDI_INPUT_KIND, MidiPortDescriptor, MidiPortInfo
 from glitchygames.input.stand_in_devices import StandInDeviceSources, stand_in_registry
-from glitchygames.input.state import IDLE_INPUT, held_key_codes
+from glitchygames.input.state import IDLE_INPUT, SCANCODE_COUNT, held_key_codes
 from glitchygames.live_sources import LiveSources
 from glitchygames.recording import (
     CONTROL_EVENTS_FIELD,
@@ -380,6 +380,13 @@ class TestJsonSafeValue:
 
         assert encoded == {'__unrepresentable__': GAMEPAD_TYPE_NAME}
         assert _json_round_trip(Gamepad()) == UnrepresentableValue(type_name=GAMEPAD_TYPE_NAME)
+
+    def test_key_states_are_unrepresentable_not_a_raise(self):
+        """pygame-ce's ScancodeWrapper is a tuple that refuses iteration."""
+        wrapper = pygame.key.ScancodeWrapper((False,) * SCANCODE_COUNT)
+        assert recording.json_safe_value(wrapper) == {
+            '__unrepresentable__': 'pygame.key.ScancodeWrapper'
+        }
 
     def test_a_numpy_scalar_with_no_plain_form_is_unrepresentable(self):
         """A numpy complex scalar unwraps to a Python complex, which JSON cannot hold."""
