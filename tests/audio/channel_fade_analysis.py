@@ -433,8 +433,10 @@ def steal_stealer_arrival_offset(
 def steal_cut_the_stolen_voice(*, stolen: np.ndarray, stealer: np.ndarray, chunks: range) -> bool:
     """Whether the stolen tone was cut at the action chunk and the stealer took over in time.
 
-    One trial's check (``steal_stealer_arrival_offset`` is not None); a recording's trials must
-    also meet ``MINIMUM_ON_TIME_STEAL_TRIALS`` (``check_steal_immediate_trials``).
+    One trial's check (``steal_stealer_arrival_offset`` is not None). Only
+    tests/audio/test_channel_fades.py's per-trial tests use it, to state what one trial must show;
+    the benchmark calls ``check_steal_immediate_trials``, which also holds a recording's trials to
+    ``MINIMUM_ON_TIME_STEAL_TRIALS``.
 
     Returns:
         True when the trial shows a cut and a stealer that came in time and stayed.

@@ -4370,6 +4370,24 @@ def test_the_performance_session_imports_tests_as_the_suite_does():
     assert import_modes[0] in pytest_command
 
 
+def test_the_performance_session_shows_error_log_records_live():
+    """The session clears ``addopts``, so it must ask for ERROR records itself.
+
+    ``--log-cli-level=WARNING`` comes from pyproject's addopts and is gone under ``-o addopts=``;
+    without a live log level a passing benchmark's records are captured and thrown away. The
+    steal-immediate benchmark logs an ERROR for each trial whose stealer came a chunk late, so
+    that CI's output shows how often the start mute window happens
+    (bugs/2026-12-22-the-steal-benchmark-met-the-start-mute-window.md).
+    """
+    import noxfile
+
+    session = RecordingSession(posargs=[])
+    noxfile.performance_test(session)
+
+    pytest_command = next(command for command in session.commands if command[0] == 'pytest')
+    assert '--log-cli-level=ERROR' in pytest_command
+
+
 def test_the_performance_session_saves_no_run_into_the_repository():
     """No benchmark run is saved: ``.benchmarks/`` is tracked, and nothing reads it.
 
