@@ -98,10 +98,11 @@ from glitchygames.sources import (
     take_redelivered_events,
 )
 from glitchygames.sprite_calls import (
+    RemovalNotingGroup,
     SpriteHandlerPlans,
     call_sprite_handler,
-    membership_check,
     skipping_removed,
+    skipping_removed_from_group,
     sprite_method,
 )
 from glitchygames.sprites.animated import AnimatedSprite
@@ -4438,7 +4439,6 @@ def pin_dirty_rect_drawing(group: object) -> None:
 
 
 _NESTED_SPRITES_NAME = 'update_nested_sprites'
-_TICK_NAME = 'dt_tick'
 
 
 class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
@@ -4575,7 +4575,7 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
             options = {'debug_events': False, 'no_unhandled_events': False}
 
         if groups is None:
-            groups = pygame.sprite.LayeredDirty()
+            groups = RemovalNotingGroup()
 
         if self.NAME == 'Unnamed Scene':
             self.NAME = type(self).__name__  # pyright: ignore[reportConstantRedefinition]
@@ -5015,6 +5015,10 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         Presence is asked of the group's ``spritedict`` (pygame's own membership dict) and not
         with ``sprite in group``: that goes through ``has()`` and ``has_internal()`` for each
         sprite, which was most of the walk's time (about 4 times the old loop, against about 1.1).
+        The engine's group (``RemovalNotingGroup``, the default) notes who leaves during the walk,
+        so a frame where nothing left asks no sprite at all
+        (bugs/2026-12-28-removal-hook-marks-who-left-during-a-walk.md); a group a game hands the
+        scene that is not the engine's is asked per sprite as before.
 
         Args:
             dt: The frame's delta time, as ``dt_tick`` takes it.
@@ -5023,8 +5027,8 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         group = self.all_sprites
         self._sprite_handler_plans.call_on_each_present(
             sprites=group.sprites(),
-            present=group.spritedict,
-            handler_name=_TICK_NAME,
+            present=group,
+            handler_name='dt_tick',
             arguments=(dt,),
         )
 
@@ -5175,7 +5179,7 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         Removed means skipped (the owner, 2026-12-28): a click that closes a dialog does not
         reach the dialog's buttons later in the same dispatch. A sprite is removed when it is no
         longer in ``all_sprites`` as it is reached, having been in it when the walk began
-        (``glitchygames.sprite_calls.skipping_removed``).
+        (``glitchygames.sprite_calls.skipping_removed_from_group``).
 
         Args:
             sprites: The sprites, in the order they are handed the event.
@@ -5184,7 +5188,7 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
             An iterator of each sprite not removed since the walk began.
 
         """
-        return skipping_removed(sprites, still_present=membership_check(self.all_sprites))
+        return skipping_removed_from_group(sprites, group=self.all_sprites)
 
     def sprites_holding_the_press(
         self: Self, *, button: int, release_handler: str, pos: tuple[int, int]

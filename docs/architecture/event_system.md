@@ -1354,7 +1354,7 @@ closes a dialog removes the dialog's buttons). The rule, the same as for collisi
 `glitchygames.sprite_calls.skipping_removed` is the one walk; `Scene.sprites_not_removed` applies
 it to the scene's sprites (`hand_press_to_sprites`, every drag and drop handler, the focus loss in
 `_unfocus_sprites`, Bitmappy's own sprite loops); `ui/menus.py`'s loops over the sprites under the
-pointer use `skipping_removed` directly, and `SceneManager.record_control_event` to the control event handlers. A release
+pointer use `skipping_removed_from_group`, and `SceneManager.record_control_event` uses `skipping_removed` for the control event handlers. A release
 already asked each sprite as it was reached (`hand_release_to_pressed_sprites`).
 
 The per-frame tick is the same rule (the owner, 2026-12-28): `Scene.tick_sprites(dt=...)` is the one
@@ -1365,8 +1365,18 @@ Clockwork Keep call it.
 
 The presence question for a group is `glitchygames.sprite_calls.membership_check(group)`: a pygame
 group's own `spritedict.__contains__` (half the cost of `sprite in group`, which runs `has()` in
-Python for every sprite), `in` for any other container. Scene and menu walks all use it, and a new
-walk over a group does too; `tick_sprites`, the hottest walk, asks the same `spritedict` inline (measured in bugs/2026-12-28-a-sprite-removed-in-a-dispatch-still-got-the-event.md).
+Python for every sprite), `in` for any other container. A walk over a group that is not the
+engine's uses it (measured in bugs/2026-12-28-a-sprite-removed-in-a-dispatch-still-got-the-event.md).
+
+The engine's own group, `glitchygames.sprite_calls.RemovalNotingGroup` (a `LayeredDirty`, what a
+`Scene` makes when it is given none, and what the games' and demos' scenes make), notes who left and
+who joined while a walk is open: every pygame removal (`kill()`, `remove()`, `empty()`) goes through
+`remove_internal` and every addition through `add_internal`. A walk over it
+(`SpriteHandlerPlans.call_on_each_present`, behind `tick_sprites`, and
+`skipping_removed_from_group`, behind the dispatch walks) asks no membership question per sprite
+until something has left or joined, and then asks as before, so the three rules above hold exactly.
+A group a game hands a scene that is not this class is still asked per sprite
+(bugs/2026-12-28-removal-hook-marks-who-left-during-a-walk.md).
 
 `tick_sprites` and `Scene.update` ask what a sprite's class needs once per class, not each sprite
 each frame: `SpriteHandlerPlans` (`sprite_calls.py`, one per scene). `tick_sprites` is

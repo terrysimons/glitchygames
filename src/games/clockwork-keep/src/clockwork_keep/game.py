@@ -69,6 +69,7 @@ from glitchygames.fonts.font_manager import TextFont, bundled_font
 from glitchygames.input import ActionMap
 from glitchygames.scenes import Scene
 from glitchygames.scenes.builtin_scenes.game_over_scene import CenteredLineSprite, GameOverScene
+from glitchygames.sprite_calls import RemovalNotingGroup
 from glitchygames.sprites import Sprite
 from glitchygames.sprites.hud_label import HudAnchor, HudLabel, HudLabelStyle
 from glitchygames.state import SaveManager, open_saves
@@ -238,7 +239,7 @@ class ClockworkKeepScene(Scene):
 
         """
         if groups is None:
-            groups = pygame.sprite.LayeredDirty()
+            groups = RemovalNotingGroup()
         super().__init__(options=options, groups=groups)
 
         self.floor_index = self._starting_floor_index(floor_index=floor_index, options=options)

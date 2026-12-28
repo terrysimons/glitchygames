@@ -48,6 +48,7 @@ from glitchygames.movement import Speed
 from glitchygames.randomness import random_stream
 from glitchygames.scenes import Scene
 from glitchygames.scenes.builtin_scenes.game_over_scene import GameOverScene
+from glitchygames.sprite_calls import RemovalNotingGroup
 from glitchygames.state import SaveManager, open_saves
 from glitchygames.state.high_scores import (
     HighScoreEntry,
@@ -194,7 +195,7 @@ class Game(Scene):
 
         """
         if groups is None:
-            groups = pygame.sprite.LayeredDirty()  # type: ignore[type-arg]
+            groups = RemovalNotingGroup()
 
         super().__init__(options=options, groups=groups)  # type: ignore[arg-type]
         # The court is black (named: a scene that sets no background shows the test pattern)
