@@ -1347,7 +1347,7 @@ pointer use `skipping_removed` directly, and `SceneManager.record_control_event`
 already asked each sprite as it was reached (`hand_release_to_pressed_sprites`).
 
 The per-frame tick is the same rule (the owner, 2026-12-28): `Scene.tick_sprites(dt=...)` is the one
-walk of a scene's group calling `dt_tick`, through `sprites_not_removed`. A sprite an earlier
+walk of a scene's group calling `dt_tick` (a snapshot of the group, each sprite checked against the group's `spritedict` as it is reached). A sprite an earlier
 sprite's tick removed (a ball that breaks a brick) gets no tick that frame; one removed and added
 back is ticked; one added by a tick waits for the next frame. PaddleSlap, Brave Adventurer and
 Clockwork Keep call it.

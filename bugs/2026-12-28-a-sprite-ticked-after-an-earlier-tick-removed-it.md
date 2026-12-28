@@ -12,8 +12,10 @@
   (bugs/2026-12-28-a-sprite-removed-in-a-dispatch-still-got-the-event.md) and collisions.
 - **Root Cause**: A loop over a snapshot that never asked whether its item was still present.
   Three games each held a copy of the loop.
-- **Fix**: one shared walk, `Scene.tick_sprites(dt=...)` (`sprites_not_removed`, so
-  `glitchygames.sprite_calls.skipping_removed`): present at the frame's start and absent when
+- **Fix**: one shared walk, `Scene.tick_sprites(dt=...)`: it walks `group.sprites()` (the group's
+  own snapshot) and asks pygame's `spritedict` whether each sprite is still present (not
+  `sprite in group`, which goes through `has()` and `has_internal()` and made the walk about 4
+  times the old loop; the first version used `skipping_removed`): present at the frame's start and absent when
   reached means skipped; removed and re-added is ticked; added by a tick waits for the next
   frame. The three games call it. Tests: `TestTickSpritesSkipRemovedSprites`
   (tests/scenes/test_scene.py) and one per game.
@@ -25,3 +27,13 @@
   lists, and its sprites leave on their own state (`is_gone`, a fade), not removed by another
   sprite's tick; Mr. Muncher, Drawing Fire and the demos have no group walk calling `dt_tick`;
   `Scene.update`'s loops are visual only (the pose rule), so nothing removes a sprite there.
+- **Speed** (the owner's target: about 2x the old loop at most): old loop against
+  `tick_sprites`, 40 interleaved rounds each (old and new alternating), the 4 fastest and 4
+  slowest of each dropped (10%, a rule fixed beforehand), microseconds per frame's walk of
+  sprites with an empty `dt_tick`, dummy driver:
+
+  | Sprites | Old median | Old range | New median | New range | New / old |
+  |---|---|---|---|---|---|
+  | 60 | 5.7 | 5.7-5.8 | 6.1 | 6.1-6.3 | 1.07x |
+  | 300 | 27.7 | 27.5-28.6 | 30.8 | 30.5-31.5 | 1.11x |
+  | 1000 | 92.8 | 92.3-95.7 | 102.7 | 102.1-106.5 | 1.11x |

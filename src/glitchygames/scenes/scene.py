@@ -4992,14 +4992,21 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         sprite's tick removed this frame gets no tick (the owner, 2026-12-28, "removed means
         skipped", as for input and collisions: a ball that breaks a brick leaves the brick no tick
         that frame); one removed and added back is ticked; one added by a tick waits for the next
-        frame (``sprites_not_removed``).
+        frame, as the walk is of the group's own snapshot.
+
+        Presence is asked of the group's ``spritedict`` (pygame's own membership dict) and not
+        with ``sprite in group``: that goes through ``has()`` and ``has_internal()`` for each
+        sprite, which was most of the walk's time (about 4 times the old loop, against about 1.1).
 
         Args:
             dt: The frame's delta time, as ``dt_tick`` takes it.
 
         """
-        for sprite in self.sprites_not_removed(self.all_sprites):
-            call_sprite_handler(sprite, 'dt_tick', dt)
+        group = self.all_sprites
+        spritedict = group.spritedict
+        for sprite in group.sprites():
+            if sprite in spritedict:
+                call_sprite_handler(sprite, 'dt_tick', dt)
 
     @override
     def update(self: Self) -> None:
