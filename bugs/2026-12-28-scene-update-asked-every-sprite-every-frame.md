@@ -60,7 +60,7 @@ and range of the other 32.
 | Code | old median (range) | new median (range) | new / old |
 |---|---|---|---|
 | dc9ffaf71 + 9783a0d43: `handler_for_sprite` called per sprite in each pass | 47.3 us (46.1-49.6) | 50.6 us (48.8-52.3) | 1.070 (slower) |
-| a1878507f: the shared walk (`call_on_each_present`), inline per-class tables | PENDING: queued as "glitchygames scene-update-caches timing 2", behind another project's pass; output in the builder's scratchpad (`timing2.out`, prints the commit) | | |
+| 82b6db004 (code of a1878507f): the shared walk (`call_on_each_present`), inline per-class tables | 46.4 us (46.0-47.1) | 22.6 us (22.5-23.2) | 0.488 (2.05x faster) |
 
 The owner's audit prototype measured 0.34-0.37x; the first design lost to its own per-sprite call
 into the plans (a call and two dict lookups cost about what the `getattr` and `isinstance` did),
