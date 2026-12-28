@@ -39,6 +39,9 @@ if TYPE_CHECKING:
 # Feature plan 7: a zombie this close (frame to frame) makes a neighbor panic
 PANIC_DISTANCE: Final = 96
 # Character BOM section 6: saved is 5 frames of 0.06 s, lost 5 of 0.08 s
+# The two effects' sprite file names (the sprite kit compiles them ahead)
+SAVED_EFFECT_NAME: Final = 'saved'
+LOST_EFFECT_NAME: Final = 'lost'
 SAVED_SECONDS: Final = 5 * 0.06
 LOST_SECONDS: Final = 5 * 0.08
 # The 12 places (a neighbor frame's top-left corner, 32x48), round the yard, clear of the TVs,
@@ -165,8 +168,8 @@ class Neighbor(AnimatedSprite):
         self.hidden = False
         self.is_gone = False
         self._effects = {
-            NeighborState.SAVED: NeighborEffect(name='saved', groups=groups),
-            NeighborState.LOST: NeighborEffect(name='lost', groups=groups),
+            NeighborState.SAVED: NeighborEffect(name=SAVED_EFFECT_NAME, groups=groups),
+            NeighborState.LOST: NeighborEffect(name=LOST_EFFECT_NAME, groups=groups),
         }
         # The effect playing (None while standing), and seconds into it
         self.effect: NeighborEffect | None = None

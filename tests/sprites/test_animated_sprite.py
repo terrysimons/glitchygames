@@ -24,7 +24,7 @@ from scripts.sprite_stack import (
 )
 
 import glitchygames.sprites.frame as frame_module
-from glitchygames.checks import required
+from glitchygames.checks import MissingValueError, required
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.display_mode import set_display_mode
 from glitchygames.events import KeyboardEvents, MouseEvents, MouseMotionEvent
@@ -7210,3 +7210,91 @@ class TestAnimationNamesSurviveASave:
             loaded_names = save_and_reload_names(animation_names=names, directory=Path(directory))
 
         assert loaded_names == names
+
+
+class TestCompileFileInSlices:
+    """A sprite file compiles into the cache a few pieces at a time (a loading card's frames).
+
+    The test gap: the compile was one call, so a game could not spread it over frames, and a
+    kid's file stalled one frame for 109 ms (Zombies' loading card, the speed round of 2026-12-28).
+    """
+
+    @staticmethod
+    def _write(tmp_path: Path) -> str:
+        toml_file = tmp_path / 'walker.toml'
+        toml_file.write_text(TWO_ANIMATIONS_TOML, encoding='utf-8')
+        return str(toml_file)
+
+    def test_the_parse_costs_a_whole_slice_and_every_other_piece_one(self, tmp_path):
+        """Costs are counts, never times: the parse of the text first, then pieces of one."""
+        filename = self._write(tmp_path)
+        costs = list(AnimatedSprite.compile_file_in_slices(filename=filename))
+        frame_count = sum(
+            len(frames) for frames in AnimatedSprite(filename).animation_data.values()
+        )
+
+        assert costs[0] == animated_module.PIECES_IN_A_PARSE
+        assert set(costs[1:]) == {animated_module.ONE_PIECE}
+        # The parse, the checks, the colors, a build per frame, the finish, a surface per frame
+        assert len(costs) == 4 + 2 * frame_count
+
+    def test_a_load_after_the_slices_compiles_nothing(self, tmp_path, mocker):
+        """The sliced compile is the one a load finds, under the same key."""
+        filename = self._write(tmp_path)
+        compiles = mocker.spy(compiled_sprites_module, 'compile_sprite_text')
+
+        for _ in AnimatedSprite.compile_file_in_slices(filename=filename):
+            pass
+        AnimatedSprite(filename)
+
+        assert compiles.call_count == 0
+        assert len(ENGINE_SPRITE_CACHE) == 1
+
+    def test_a_file_already_compiled_has_nothing_to_do(self, tmp_path):
+        """A second compile of a file (another kid of one look) yields no piece."""
+        filename = self._write(tmp_path)
+        AnimatedSprite(filename)
+
+        assert list(AnimatedSprite.compile_file_in_slices(filename=filename)) == []
+
+    def test_slices_dropped_part_way_keep_nothing(self, tmp_path):
+        """Nothing is kept until the last piece: a half-made compile never serves a load."""
+        slices = AnimatedSprite.compile_file_in_slices(filename=self._write(tmp_path))
+        next(slices)
+        next(slices)
+        slices.close()
+
+        assert len(ENGINE_SPRITE_CACHE) == 0
+
+    def test_a_missing_file_is_refused_as_a_load_refuses_it(self, tmp_path):
+        """The same error, raised on the first piece."""
+        with pytest.raises(FileNotFoundError, match=r'missing\.toml'):
+            next(AnimatedSprite.compile_file_in_slices(filename=str(tmp_path / 'missing.toml')))
+
+    def test_a_result_asked_for_before_the_work_ends_is_refused(self):
+        """Only finished work has made anything."""
+        with pytest.raises(MissingValueError, match='has not finished'):
+            animated_module.SliceResult[int]().made()
+
+    @pytest.mark.parametrize(
+        'sprite_file',
+        SHIPPED_SPRITE_FILES,
+        ids=[str(path.relative_to(SHARED_SPRITES_ROOT)) for path in SHIPPED_SPRITE_FILES],
+    )
+    def test_sliced_and_whole_compiles_agree_for_every_shipped_sprite(self, sprite_file):
+        """The conservation property: the sliced compile makes the sprite the loader makes."""
+        for _ in AnimatedSprite.compile_file_in_slices(filename=str(sprite_file)):
+            pass
+        sliced = AnimatedSprite(str(sprite_file))
+        ENGINE_SPRITE_CACHE.clear()
+        whole = AnimatedSprite(str(sprite_file))
+
+        for field in SHARED_SPRITE_FIELDS:
+            assert getattr(sliced, field) == getattr(whole, field), field
+        assert list(sliced.animation_data) == list(whole.animation_data)
+        for name, frames in sliced.animation_data.items():
+            for mine, theirs in zip(frames, whole.animation_data[name], strict=True):
+                assert list(mine.read_only_pixels) == list(theirs.read_only_pixels)
+                assert pygame.image.tobytes(mine.read_only_image, 'RGBA') == (
+                    pygame.image.tobytes(theirs.read_only_image, 'RGBA')
+                )

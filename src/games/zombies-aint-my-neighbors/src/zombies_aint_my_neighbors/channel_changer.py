@@ -25,6 +25,9 @@ if TYPE_CHECKING:
 
 
 SPRITES_DIRECTORY: Final = Path(__file__).resolve().parent / 'sprites'
+# The two props' sprite file names (the sprite kit compiles them ahead)
+REMOTE_SPRITE_NAME: Final = 'channel_changer'
+LASER_POINTER_SPRITE_NAME: Final = 'laser_pointer'
 
 
 class HandProp(AnimatedSprite):
@@ -106,7 +109,7 @@ class ChannelChanger(HandProp):
 
     def __init__(self, *, groups: pygame.sprite.LayeredDirty[Any] | None) -> None:
         """Load the remote, put away."""
-        super().__init__(sprite_name='channel_changer', tips=REMOTE_TIPS, groups=groups)
+        super().__init__(sprite_name=REMOTE_SPRITE_NAME, tips=REMOTE_TIPS, groups=groups)
 
 
 class LaserPointer(HandProp):
@@ -114,4 +117,4 @@ class LaserPointer(HandProp):
 
     def __init__(self, *, groups: pygame.sprite.LayeredDirty[Any] | None) -> None:
         """Load the laser pointer, put away."""
-        super().__init__(sprite_name='laser_pointer', tips=LASER_TIPS, groups=groups)
+        super().__init__(sprite_name=LASER_POINTER_SPRITE_NAME, tips=LASER_TIPS, groups=groups)
