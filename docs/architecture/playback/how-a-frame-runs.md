@@ -109,6 +109,16 @@ Points that matter for replay:
 - `scene_dt` is `self.dt` capped at the scene's `MAX_FRAME_SECONDS` when it sets one
   (`_scene_frame_seconds`); `self.dt` keeps the whole frame time for pacing, statistics and
   services.
+- Positioning (`position_world_sprites`, `src/glitchygames/world.py`) reads the engine's default
+  snap mode once for the whole group, not once per sprite: it cannot change while the loop runs
+  (bugs/2026-12-28-world-positioning-read-the-snap-settings-per-sprite.md). A sprite that sets
+  its own `pixel_snap_mode` keeps it.
+- A parallax layer (`ParallaxLayer`, `src/glitchygames/camera.py`) may declare a `band` (the rows
+  it draws in: only that strip is cleared and blitted) and `reuse_tiles=TileAxes.X` or
+  `TileAxes.BOTH` (its frames are composed from cached tiles of its drawing, within
+  `tile_cache_bytes`, 32 MiB by default). Both are optional, pixel-for-pixel equal to a direct
+  redraw, and described in `ParallaxLayer`'s docstring; Brave Adventurer's use is in
+  [its page](../../games/brave_adventurer.md#parallax-layers).
 - The supervisor slot runs after logic and events, before positioning, so what a supervisor
   changes is drawn this frame (`src/glitchygames/supervision.py`).
 - A scene switched to during the frame (resuming from the pause screen, or closing a dialog,

@@ -215,6 +215,10 @@ priority walks on to get off his spot, but never past the enemy's front: within 
 of it he steps back instead, so friends do not follow a player who walks through the enemy's
 line.
 
+A soldier asks "can I see my target" once per frame: `_choose_target` hands the answer it already
+worked out to `computer_intent`, so the ground walk of the line of sight is not repeated for the
+same two points.
+
 All the computer's randomness (stand-off, reaction delay, aim error) comes from **one random
 stream per soldier** (`drawing_fire.soldier.<battle>.<id>`), so a player taking a soldier over
 never shifts anyone else's randomness, and battles replay exactly.
