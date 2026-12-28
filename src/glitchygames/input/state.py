@@ -396,25 +396,29 @@ def held_key_codes(*, snapshot: InputSnapshot) -> frozenset[int]:
     )
 
 
-def _held_scancodes(*, pressed: Sequence[bool]) -> frozenset[int]:
+def held_scancodes(*, pressed: Sequence[bool]) -> frozenset[int]:
     """Return the scancodes held in a ``pygame.key.get_pressed()`` result.
 
     pygame-ce's ScancodeWrapper refuses iteration, and its subscript takes key codes, not
     scancodes. Its tuple ``count`` and ``index`` are not overridden and see the flags in
-    scancode order, so they find the held scancodes (usually none) without iterating.
+    scancode order, so they find the held scancodes (usually none) without iterating. Public so
+    every reader of key states (the live capture, the AI's introspection) shares this one path.
+
+    Args:
+        pressed: A ``pygame.key.get_pressed()`` result or an ``InputSnapshot.pressed_keys``.
 
     Returns:
         The held scancodes.
 
     """
-    held_scancodes: list[int] = []
+    found: list[int] = []
     held_count = pressed.count(True)
     search_start = 0
-    while len(held_scancodes) < held_count:
+    while len(found) < held_count:
         scancode = pressed.index(True, search_start)
-        held_scancodes.append(scancode)
+        found.append(scancode)
         search_start = scancode + 1
-    return frozenset(held_scancodes)
+    return frozenset(found)
 
 
 def capture_live_snapshot(
@@ -441,7 +445,7 @@ def capture_live_snapshot(
     mouse_x, mouse_y = pygame.mouse.get_pos()
     left, middle, right = pygame.mouse.get_pressed(num_buttons=MOUSE_BUTTON_COUNT)
     return InputSnapshot(
-        pressed_scancodes=_held_scancodes(pressed=pygame.key.get_pressed()),
+        pressed_scancodes=held_scancodes(pressed=pygame.key.get_pressed()),
         modifiers=int(pygame.key.get_mods()),
         mouse_position=(int(mouse_x), int(mouse_y)),
         mouse_buttons=(bool(left), bool(middle), bool(right)),

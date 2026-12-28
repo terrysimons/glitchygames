@@ -29,6 +29,7 @@ workers (tests/audio/channel_fade_analysis.py).
 from __future__ import annotations
 
 import itertools
+import logging
 import re
 from typing import TYPE_CHECKING
 
@@ -50,10 +51,12 @@ from tests.audio.channel_fade_analysis import (
     LEVEL_TOLERANCE,
     MAXIMUM_CRT_FADE_PLATEAUS,
     MINIMUM_DELAYED_STEAL_TRIALS,
+    MINIMUM_ON_TIME_STEAL_TRIALS,
     RECORDING_ATTEMPTS,
     action_chunk,
     check_no_chunk_louder_than_its_gains,
     check_on_the_chunk_grid,
+    check_steal_immediate_trials,
     chunk_levels,
     delayed_steal_trials,
     levels_after_the_action,
@@ -65,6 +68,7 @@ from tests.audio.channel_fade_analysis import (
     recording_kept_on_failure,
     recording_path,
     shared_recording,
+    steal_cut_the_stolen_voice,
     trial_chunks,
     trial_report_path,
     trial_report_rows,
@@ -285,6 +289,216 @@ def test_a_fade_that_halts_within_one_chunk_has_no_level_after_the_action():
     assert levels_after_the_action(levels, range(16)).size == 0
 
 
+# One steal-immediate trial's chunk levels, from the saved recordings of CircleCI jobs 8845
+# (trial 1) and 8978 (trial 2): the stolen tone at full level, one silent chunk (the mixer mixed
+# a chunk between the start's stop and its gains), then the stealer's second attack chunk
+# (0.934) and its full level
+LEAKAGE = 0.022
+STEAL_TRIAL_CHUNKS = 20
+ACTION_CHUNK = 4
+# The sustain the check requires, written out so that changing the check's constant fails here (8
+# chunks: about 93 ms of the 150 ms the probe lets the stealer play at full level)
+REQUIRED_SUSTAIN_CHUNKS = 8
+# Trials of TRIAL_COUNT whose stealer must be in the action chunk itself, written out (4 of 6)
+REQUIRED_ON_TIME_TRIALS = 4
+
+
+def steal_trial(
+    *,
+    stealer_first_chunk: int | None,
+    stolen_tail: float = 0.0,
+    stolen_tail_chunk: int = ACTION_CHUNK + 1,
+    stealer_chunks: int | None = None,
+    stealer_first_level: float = 0.934,
+) -> tuple[np.ndarray, np.ndarray, range]:
+    """The (stolen, stealer, chunks) of one steal-immediate trial with the stealer's arrival set.
+
+    Args:
+        stealer_first_chunk: The chunk the stealer first sounds, or None for never.
+        stolen_tail: A level the stolen tone keeps after the action chunk (a fade's tail).
+        stolen_tail_chunk: The chunk holding that level.
+        stealer_chunks: How many chunks the stealer sounds (None: to the trial's end).
+        stealer_first_level: The stealer's level in its first chunk.
+
+    Returns:
+        The stolen levels, the stealer levels and the trial's chunk range.
+    """
+    stolen = np.full(STEAL_TRIAL_CHUNKS, LEAKAGE)
+    stolen[:ACTION_CHUNK] = 0.998
+    stolen[ACTION_CHUNK] = 0.0
+    if stolen_tail:
+        stolen[stolen_tail_chunk] = stolen_tail
+    stealer = np.full(STEAL_TRIAL_CHUNKS, LEAKAGE)
+    stealer[ACTION_CHUNK] = 0.0
+    if stealer_first_chunk is not None:
+        end = STEAL_TRIAL_CHUNKS if stealer_chunks is None else stealer_first_chunk + stealer_chunks
+        stealer[stealer_first_chunk:end] = 0.998
+        stealer[stealer_first_chunk] = stealer_first_level
+    return stolen, stealer, range(STEAL_TRIAL_CHUNKS)
+
+
+def test_a_steal_whose_stealer_was_muted_for_the_action_chunk_still_cut_the_voice():
+    """CircleCI jobs 8845 and 8978: a silent action chunk, then the stealer, is a cut steal.
+
+    ``start_at_gains`` plays the stealer muted from its stop to its gains, so a mixer chunk mixed
+    anywhere between them holds neither tone. The old assertion (the stealer in the action chunk)
+    failed that trial; the stolen tone is gone and the stealer takes over a chunk later.
+    """
+    stolen, stealer, chunks = steal_trial(stealer_first_chunk=ACTION_CHUNK + 1)
+
+    assert stealer[action_chunk(stolen, chunks)] <= ABSENT_LEVEL  # What the old assertion rejected
+    assert steal_cut_the_stolen_voice(stolen=stolen, stealer=stealer, chunks=chunks)
+
+
+def test_a_steal_whose_stealer_arrives_in_the_action_chunk_cut_the_voice():
+    """The usual trial (0.209 in the action chunk, 0.934 after) is a cut steal."""
+    stolen, stealer, chunks = steal_trial(
+        stealer_first_chunk=ACTION_CHUNK, stealer_first_level=0.209
+    )
+
+    assert steal_cut_the_stolen_voice(stolen=stolen, stealer=stealer, chunks=chunks)
+
+
+@pytest.mark.parametrize(
+    ('stealer_first_chunk', 'keywords'),
+    [
+        pytest.param(None, {}, id='the-stealer-never-arrives'),
+        pytest.param(ACTION_CHUNK + 2, {}, id='the-stealer-arrives-two-chunks-late'),
+        pytest.param(
+            ACTION_CHUNK + 1, {'stolen_tail': 0.5}, id='the-stolen-tone-fades-instead-of-cutting'
+        ),
+        pytest.param(
+            ACTION_CHUNK + 1,
+            {'stolen_tail': 0.5, 'stolen_tail_chunk': ACTION_CHUNK + 2},
+            id='the-stolen-tone-returns-two-chunks-after-the-action',
+        ),
+        pytest.param(
+            ACTION_CHUNK + 1,
+            {'stolen_tail': 0.5, 'stolen_tail_chunk': STEAL_TRIAL_CHUNKS - 1},
+            id='the-stolen-tone-returns-in-the-trials-last-chunk',
+        ),
+        pytest.param(
+            ACTION_CHUNK + 1,
+            {'stolen_tail': 0.5, 'stolen_tail_chunk': ACTION_CHUNK},
+            id='the-stolen-tone-is-still-sounding-in-the-action-chunk',
+        ),
+        pytest.param(ACTION_CHUNK + 1, {'stealer_chunks': 3}, id='the-stealer-drops-out-early'),
+        pytest.param(
+            ACTION_CHUNK + 1,
+            {'stealer_chunks': REQUIRED_SUSTAIN_CHUNKS - 1},
+            id='the-stealer-drops-out-one-chunk-short-of-the-sustain',
+        ),
+        pytest.param(
+            ACTION_CHUNK + 1,
+            {'stealer_first_level': ABSENT_LEVEL},
+            id='a-stealer-at-exactly-the-absent-level-has-not-arrived',
+        ),
+    ],
+)
+def test_a_steal_that_did_not_cut_the_voice_or_lost_its_stealer_fails(
+    stealer_first_chunk, keywords
+):
+    """Each defect the relaxed check must still catch, at the boundary it is checked at."""
+    stolen, stealer, chunks = steal_trial(stealer_first_chunk=stealer_first_chunk, **keywords)
+
+    assert not steal_cut_the_stolen_voice(stolen=stolen, stealer=stealer, chunks=chunks)
+
+
+@pytest.mark.parametrize(
+    ('stealer_first_chunk', 'keywords'),
+    [
+        pytest.param(
+            ACTION_CHUNK + 1,
+            {'stealer_chunks': REQUIRED_SUSTAIN_CHUNKS},
+            id='the-stealer-sustains-exactly',
+        ),
+        pytest.param(
+            ACTION_CHUNK,
+            {'stealer_chunks': REQUIRED_SUSTAIN_CHUNKS, 'stealer_first_level': 0.209},
+            id='a-stealer-in-the-action-chunk-sustains-exactly-from-there',
+        ),
+        pytest.param(
+            ACTION_CHUNK + 1,
+            {'stolen_tail': ABSENT_LEVEL, 'stolen_tail_chunk': ACTION_CHUNK + 3},
+            id='a-stolen-tone-at-exactly-the-absent-level-is-absent',
+        ),
+    ],
+)
+def test_a_steal_at_the_edge_of_what_the_check_allows_passes(stealer_first_chunk, keywords):
+    """The check's limits are inclusive: the full sustain, and a level of exactly ABSENT_LEVEL."""
+    stolen, stealer, chunks = steal_trial(stealer_first_chunk=stealer_first_chunk, **keywords)
+
+    assert steal_cut_the_stolen_voice(stolen=stolen, stealer=stealer, chunks=chunks)
+
+
+def test_a_steal_with_no_chunk_below_full_level_did_not_cut_the_voice():
+    """A trial that never leaves full level has no action chunk, so no cut."""
+    stolen = np.ones(STEAL_TRIAL_CHUNKS)
+    stealer = np.zeros(STEAL_TRIAL_CHUNKS)
+
+    assert not steal_cut_the_stolen_voice(
+        stolen=stolen, stealer=stealer, chunks=range(STEAL_TRIAL_CHUNKS)
+    )
+
+
+@pytest.mark.parametrize(
+    'trial_end',
+    [
+        pytest.param(ACTION_CHUNK + 1, id='the-trial-ends-at-the-action-chunk'),
+        pytest.param(ACTION_CHUNK + 2, id='the-stealer-arrives-in-the-last-chunk'),
+        pytest.param(
+            ACTION_CHUNK + 1 + REQUIRED_SUSTAIN_CHUNKS - 1, id='the-trial-ends-one-chunk-short'
+        ),
+    ],
+)
+def test_a_trial_that_ends_before_the_stealer_has_sustained_did_not_cut_the_voice(trial_end):
+    """The arrival window and the sustain stop at the trial's end, though the arrays go on."""
+    stolen, stealer, _ = steal_trial(stealer_first_chunk=ACTION_CHUNK + 1)
+
+    assert not steal_cut_the_stolen_voice(stolen=stolen, stealer=stealer, chunks=range(trial_end))
+
+
+def test_a_trial_whose_stealer_is_sustained_to_the_end_of_a_short_trial_passes():
+    """A trial ending exactly when the sustain does is whole: the slice reaches ``chunks.stop``."""
+    stolen, stealer, _ = steal_trial(stealer_first_chunk=ACTION_CHUNK + 1)
+    chunks = range(ACTION_CHUNK + 1 + REQUIRED_SUSTAIN_CHUNKS)
+
+    assert steal_cut_the_stolen_voice(stolen=stolen, stealer=stealer, chunks=chunks)
+
+
+def test_a_silent_action_chunk_in_a_recording_is_a_cut_steal_through_the_whole_analysis():
+    """Samples of the CI failures' shape, split, measured and judged as the benchmark does.
+
+    Two trials of the probe's tones at the centered level (the stolen 440 Hz tone, then one silent
+    chunk, then the stealer's 660 Hz tone with its attack already running: 512 of its samples
+    passed under the mute), separated by silence. Chunk levels, the trial split and the action
+    chunk are the real analysis; the old assertion fails each trial, the relaxed check passes it.
+    """
+    centered = np.cos(np.pi / 4)
+    stolen_tone = centered * tone(frequency=STOLEN_TONE_HZ, sample_rate=DEFAULT_SAMPLE_RATE)
+    stealer_tone = centered * tone(frequency=STEALER_TONE_HZ, sample_rate=DEFAULT_SAMPLE_RATE)
+    silence = np.zeros(DEFAULT_BUFFER_SAMPLES)
+    chunk = DEFAULT_BUFFER_SAMPLES
+    trial = np.concatenate([
+        stolen_tone[: 8 * chunk],
+        silence,
+        stealer_tone[chunk : chunk + 20 * chunk],
+        np.zeros(12 * chunk),
+    ])
+    samples = np.concatenate([trial, trial])
+
+    stolen = chunk_levels(samples, frequency=STOLEN_TONE_HZ)
+    stealer = chunk_levels(samples, frequency=STEALER_TONE_HZ)
+    recorded_trials = trial_chunks(samples, case=STEAL_IMMEDIATE)
+
+    assert len(recorded_trials) == 2
+    for chunks in recorded_trials:
+        first_changed = action_chunk(stolen, chunks)
+        assert stolen[first_changed] == 0.0
+        assert stealer[first_changed] <= ABSENT_LEVEL  # The old assertion failed here
+        assert steal_cut_the_stolen_voice(stolen=stolen, stealer=stealer, chunks=chunks)
+
+
 @pytest.mark.parametrize(
     ('late_trials', 'delay_is_working'),
     [(0, True), (1, True), (2, True), (3, False), (TRIAL_COUNT, False)],
@@ -305,6 +519,145 @@ def test_one_late_mixer_thread_does_not_read_as_a_lost_delay(late_trials, delay_
 
     assert delayed == TRIAL_COUNT - late_trials
     assert (delayed >= MINIMUM_DELAYED_STEAL_TRIALS) is delay_is_working
+
+
+LATE_STEALER_LOGGER = 'tests.audio.channel_fade_analysis'
+LATE_STEALER_MESSAGE = 'the stealer arrived'
+
+
+def late_stealer_logged(*, count: int):
+    """The ``expected_log`` mark for ``count`` late-stealer ERROR records.
+
+    Returns:
+        The mark.
+    """
+    return pytest.mark.expected_log('ERROR', LATE_STEALER_LOGGER, LATE_STEALER_MESSAGE, count=count)
+
+
+def steal_recording(*, late_trials: int) -> tuple[np.ndarray, np.ndarray, list[range]]:
+    """Levels of TRIAL_COUNT cut steals, the first ``late_trials`` with the stealer a chunk late.
+
+    Each trial is ``STEAL_TRIAL_CHUNKS`` chunks (``steal_trial``): the stealer is in the action
+    chunk, or, in a late trial, in the one after it.
+
+    Returns:
+        The stolen levels, the stealer levels and each trial's chunk range.
+    """
+    stolen_trials = []
+    stealer_trials = []
+    for trial in range(TRIAL_COUNT):
+        late = trial < late_trials
+        stolen, stealer, _ = steal_trial(
+            stealer_first_chunk=ACTION_CHUNK + 1 if late else ACTION_CHUNK,
+            stealer_first_level=0.934 if late else 0.209,
+        )
+        stolen_trials.append(stolen)
+        stealer_trials.append(stealer)
+    recorded_trials = [
+        range(trial * STEAL_TRIAL_CHUNKS, (trial + 1) * STEAL_TRIAL_CHUNKS)
+        for trial in range(TRIAL_COUNT)
+    ]
+    return np.concatenate(stolen_trials), np.concatenate(stealer_trials), recorded_trials
+
+
+def test_the_on_time_floor_is_a_majority_of_the_trials():
+    """Four of six: written out so that changing the constant fails here."""
+    assert MINIMUM_ON_TIME_STEAL_TRIALS == REQUIRED_ON_TIME_TRIALS
+
+
+@late_stealer_logged(count=TRIAL_COUNT)
+def test_steal_trials_that_are_all_one_chunk_late_fail():
+    """The review's I1 defect: a delay that came back passes every trial one chunk late."""
+    stolen, stealer, recorded_trials = steal_recording(late_trials=TRIAL_COUNT)
+
+    with pytest.raises(AssertionError, match='on time'):
+        check_steal_immediate_trials(
+            stolen=stolen, stealer=stealer, recorded_trials=recorded_trials, case=STEAL_IMMEDIATE
+        )
+
+
+@pytest.mark.parametrize(
+    ('late_trials', 'passes'),
+    [
+        pytest.param(0, True, id='none-late'),
+        pytest.param(1, True, marks=late_stealer_logged(count=1), id='one-late'),
+        pytest.param(
+            TRIAL_COUNT - REQUIRED_ON_TIME_TRIALS,
+            True,
+            marks=late_stealer_logged(count=TRIAL_COUNT - REQUIRED_ON_TIME_TRIALS),
+            id='exactly-the-floor-on-time',
+        ),
+        pytest.param(
+            TRIAL_COUNT - REQUIRED_ON_TIME_TRIALS + 1,
+            False,
+            marks=late_stealer_logged(count=TRIAL_COUNT - REQUIRED_ON_TIME_TRIALS + 1),
+            id='one-below-the-floor',
+        ),
+        pytest.param(
+            TRIAL_COUNT, False, marks=late_stealer_logged(count=TRIAL_COUNT), id='all-late'
+        ),
+    ],
+)
+def test_the_on_time_floor_passes_exactly_at_the_floor(late_trials, passes):
+    """Boundary: the floor's trials on time pass, one fewer fails."""
+    stolen, stealer, recorded_trials = steal_recording(late_trials=late_trials)
+
+    if passes:
+        check_steal_immediate_trials(
+            stolen=stolen, stealer=stealer, recorded_trials=recorded_trials, case=STEAL_IMMEDIATE
+        )
+    else:
+        with pytest.raises(AssertionError, match='on time'):
+            check_steal_immediate_trials(
+                stolen=stolen,
+                stealer=stealer,
+                recorded_trials=recorded_trials,
+                case=STEAL_IMMEDIATE,
+            )
+
+
+@late_stealer_logged(count=2)
+def test_each_late_stealer_is_logged_at_error_level_with_its_trial_and_chunks(caplog):
+    """Two late trials of six pass, and each is one ERROR record naming case, trial and chunks."""
+    stolen, stealer, recorded_trials = steal_recording(late_trials=2)
+
+    with caplog.at_level(logging.DEBUG):
+        check_steal_immediate_trials(
+            stolen=stolen, stealer=stealer, recorded_trials=recorded_trials, case=STEAL_IMMEDIATE
+        )
+
+    errors = [record for record in caplog.records if record.levelno == logging.ERROR]
+    assert len(errors) == 2
+    for trial, error_record in enumerate(errors, start=1):
+        action = recorded_trials[trial - 1].start + ACTION_CHUNK
+        message = error_record.getMessage()
+        assert STEAL_IMMEDIATE in message
+        assert f'trial {trial}' in message
+        assert f'action chunk {action}' in message
+        assert f'arrival chunk {action + 1}' in message
+
+
+def test_steal_trials_that_are_all_on_time_log_nothing(caplog):
+    """No late stealer, no ERROR record."""
+    stolen, stealer, recorded_trials = steal_recording(late_trials=0)
+
+    with caplog.at_level(logging.DEBUG):
+        check_steal_immediate_trials(
+            stolen=stolen, stealer=stealer, recorded_trials=recorded_trials, case=STEAL_IMMEDIATE
+        )
+
+    assert not [record for record in caplog.records if record.levelno >= logging.ERROR]
+
+
+def test_a_trial_that_failed_the_cut_fails_the_check_even_when_the_floor_is_met():
+    """The floor counts on-time trials; it never excuses a trial with no cut or no stealer."""
+    stolen, stealer, recorded_trials = steal_recording(late_trials=0)
+    stealer[recorded_trials[-1].start + ACTION_CHUNK :] = 0.0
+
+    with pytest.raises(AssertionError, match='did not cut'):
+        check_steal_immediate_trials(
+            stolen=stolen, stealer=stealer, recorded_trials=recorded_trials, case=STEAL_IMMEDIATE
+        )
 
 
 class MadeUpTrial(BaseModel):

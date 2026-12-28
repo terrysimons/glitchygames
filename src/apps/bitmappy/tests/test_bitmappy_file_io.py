@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, ClassVar
 
 import pygame
 import pytest
+from _pytest.assertion import rewrite
 from src.apps.bitmappy.tests.real_editor_support import write_sprite_of_colored_animations
 from src.apps.bitmappy.tests.running_editor_support import (
     RunningEditor,
@@ -1578,10 +1579,18 @@ WRITING_OPEN_FLAGS = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_APPEND | os.O_T
 OPEN_AUDIT_EVENT = 'open'
 MAKE_FOLDER_AUDIT_EVENT = 'os.mkdir'
 OPEN_AUDIT_FLAGS_INDEX = 2
-# Where Python's import system caches a module's bytecode (``__pycache__`` and its ``.pyc``): the
-# module and function every such write passes through, on every Python this project runs
-IMPORT_SYSTEM_MODULE = 'importlib._bootstrap_external'
-BYTECODE_CACHE_FUNCTION = '_cache_bytecode'
+# Where a module's bytecode is cached (``__pycache__`` and its ``.pyc``) as a side effect of
+# importing it: the (module, function) pairs every such write passes through, on every Python this
+# project runs. The import system's ``_cache_bytecode`` (``SourceLoader.get_code``); py_compile and
+# compileall write through ``_write_atomic`` directly, are not imports, and stay noted. Pytest's
+# assertion rewriter caches the modules it rewrites (a conftest, a plugin, a test file) its own way
+# (``open`` plus ``os.replace`` in ``_write_pyc``, ``os.makedirs`` in ``try_makedirs``). A renamed
+# function stops being skipped, so its writes are noted again: a loud failure, never a silent one.
+BYTECODE_CACHE_WRITERS = (
+    ('importlib._bootstrap_external', '_cache_bytecode'),
+    ('_pytest.assertion.rewrite', '_write_pyc'),
+    ('_pytest.assertion.rewrite', 'try_makedirs'),
+)
 
 
 class WriteWatch:
@@ -1620,16 +1629,14 @@ def _written_by_the_import_systems_bytecode_cache() -> bool:
     """Say whether the audited call is Python's import system caching a module's bytecode.
 
     A module first imported while a test watches gets its ``__pycache__`` folder and ``.pyc``
-    written by the import system, not by the code under test. Judged by the code making the call
-    (``_cache_bytecode`` in ``importlib._bootstrap_external`` is on the stack), never by the
-    path's shape, so a ``.pyc`` the code under test wrote itself is still noted.
+    written by the import system (or by pytest's assertion rewriter, for the modules it rewrites),
+    not by the code under test. Judged by the code making the call (one of
+    ``BYTECODE_CACHE_WRITERS`` is on the stack), never by the path's shape, so a ``.pyc`` the code
+    under test wrote itself is still noted.
     """
     frame = inspect.currentframe()
     while frame is not None:
-        if (
-            frame.f_code.co_name == BYTECODE_CACHE_FUNCTION
-            and frame.f_globals.get('__name__') == IMPORT_SYSTEM_MODULE
-        ):
+        if (frame.f_globals.get('__name__'), frame.f_code.co_name) in BYTECODE_CACHE_WRITERS:
             return True
         frame = frame.f_back
     return False
@@ -1691,8 +1698,28 @@ class TestTheWriteWatch:
             _import_from_its_file(module_file=module_file)
 
         assert opened == []
-        # The control: the import did write its cache, so nothing noted means it was skipped
-        assert list((tmp_path / '__pycache__').glob('first_imported_while_watching.*.pyc'))
+        # The control: the import did write its cache, so nothing noted means it was skipped. The
+        # cache is where Python names it, which is not beside the source when a cache prefix is
+        # set by the environment variable PYTHONPYCACHEPREFIX or sys.pycache_prefix
+        assert Path(importlib.util.cache_from_source(str(module_file))).is_file()
+
+    def test_pytests_assertion_rewrite_cache_is_not_noted(self, tmp_path, mocker):
+        """A module pytest rewrites has its cache written by pytest's own code, unnoted."""
+        module_file = tmp_path / 'rewritten.py'
+        module_file.write_text('VALUE = 1\n', encoding='utf-8')
+        cache_folder = tmp_path / '__pycache__'
+        cache_file = cache_folder / 'rewritten.pytest-cache.pyc'
+        code = compile('VALUE = 1\n', str(module_file), 'exec')
+
+        with files_opened_for_writing() as opened:
+            made = rewrite.try_makedirs(cache_folder)
+            written = rewrite._write_pyc(mocker.Mock(), code, module_file.stat(), cache_file)
+
+        assert opened == []
+        # The control: both really wrote, so nothing noted means they were skipped
+        assert made
+        assert written
+        assert cache_file.is_file()
 
     def test_a_file_opened_to_write_is_noted(self, tmp_path):
         """A write of the code's own is noted, as the editor's would be."""

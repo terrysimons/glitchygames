@@ -115,6 +115,35 @@ def test_a_file_outside_the_include_list_is_reported(tmp_path):
     assert skipped == [PROJECT_FILE_NAME, 'typings/stub.pyi']
 
 
+def test_ruff_leaves_the_pygame_ce_submodule_alone(tmp_path):
+    """The project's ruff settings check no file under third_party/, checked out or not.
+
+    The pygame-ce submodule is its own project. Where it was checked out (the main checkout),
+    ruff's include list reached its 192 stub files, which no nox target names, and `ruff format .`
+    would have rewritten them (bugs/2026-12-22-ruff-reached-into-the-pygame-ce-submodule.md). CI
+    checks out no submodule, so this plants one: the project's settings, a stub where the
+    submodule's are under its own settings, and a file of the engine's as the control.
+    """
+    (tmp_path / PROJECT_FILE_NAME).write_text(
+        (REPOSITORY_ROOT / PROJECT_FILE_NAME).read_text(encoding='utf-8'), encoding='utf-8'
+    )
+    # The submodule is a project of its own, with its own settings: under them ruff's default
+    # include (stubs too) applies to its folder
+    submodule = tmp_path / 'third_party' / 'pygame-ce'
+    stub = submodule / 'buildconfig' / 'stubs' / 'pygame'
+    stub.mkdir(parents=True)
+    (submodule / PROJECT_FILE_NAME).write_text('[tool.ruff]\nline-length = 100\n', encoding='utf-8')
+    (stub / '__init__.pyi').write_text('x: int\n', encoding='utf-8')
+    engine = tmp_path / 'src' / 'glitchygames'
+    engine.mkdir(parents=True)
+    (engine / 'engine_file.py').write_text('x = 1\n', encoding='utf-8')
+
+    checked = ruff_file_list(root=tmp_path)
+
+    assert 'src/glitchygames/engine_file.py' in checked
+    assert sorted(path for path in checked if path.startswith('third_party/')) == []
+
+
 def test_the_nox_targets_cover_the_same_files_as_the_include_list():
     """The lint and format sessions' targets and [tool.ruff] include name the same files.
 

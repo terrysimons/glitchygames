@@ -179,6 +179,18 @@ def test_a_pixel_the_colorkey_hides_counts_as_clear():
     assert sprite_fingerprints.frame_rgba_bytes(surface=surface) == bytes([*CLEAR, 5, 6, 7, 255])
 
 
+def test_the_pixels_as_stored_keep_the_color_of_a_clear_pixel():
+    """``frame_rgba_pixels`` is the surface as stored: a clear pixel keeps its color."""
+    surface = pygame.Surface((2, 1), pygame.SRCALPHA)
+    surface.set_at((0, 0), (255, 0, 255, 0))
+    surface.set_at((1, 0), (1, 2, 3, 255))
+
+    assert sprite_fingerprints.frame_rgba_pixels(surface=surface) == [
+        [255, 0, 255, 0],
+        [1, 2, 3, 255],
+    ]
+
+
 def test_the_bytes_are_the_same_on_every_surface_format():
     """The same picture on a 24-bit, a 32-bit and a per-pixel alpha surface gives the same bytes."""
     pictures = [
@@ -303,6 +315,33 @@ def test_the_loading_display_leaves_a_callers_display_as_it_was():
 
     assert pygame.get_init()
     assert pygame.display.get_surface() is display
+
+
+def test_the_loading_display_takes_back_the_display_it_set_for_a_caller_with_none():
+    """With pygame running but no display set, the 1x1 display is gone again after."""
+    pygame.display.quit()
+    pygame.display.init()
+    assert pygame.display.get_surface() is None
+
+    with sprite_fingerprints.sprite_loading_display():
+        assert pygame.display.get_surface() is not None
+
+    assert pygame.get_init()
+    assert pygame.display.get_init()
+    assert pygame.display.get_surface() is None
+
+
+def test_the_loading_display_leaves_a_stopped_display_module_stopped_for_a_caller():
+    """With pygame running but its display module quit, the display module ends quit again."""
+    pygame.display.quit()
+    assert not pygame.display.get_init()
+
+    with sprite_fingerprints.sprite_loading_display():
+        assert pygame.display.get_surface() is not None
+
+    assert pygame.get_init()
+    assert not pygame.display.get_init()
+    pygame.display.init()
 
 
 def test_the_loading_display_starts_and_stops_pygame_for_a_tool():

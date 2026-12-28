@@ -524,6 +524,10 @@ src = [
   "src/apps/bitmappy/src",
   "src/apps/bitmappy/tests",
 ]
+# Not this project's code: the pygame-ce submodule is its own project. Where it is checked out,
+# ruff's include list reached its 192 stub files and `ruff format .` would rewrite them (taplo and
+# deptry exclude it too; bugs/2026-12-22-ruff-reached-into-the-pygame-ce-submodule.md)
+extend-exclude = ["third_party"]
 include = [
   "src/glitchygames/*.py",
   "src/games/mr-muncher/**/*.py",
