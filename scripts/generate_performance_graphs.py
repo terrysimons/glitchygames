@@ -670,8 +670,6 @@ def built_from_line(*, page: PerformancePage) -> str:
             f'Generated from {page.rows} ledger rows ({page.repository_rows} in the repository, '
             f'{page.published_rows} published, {page.pending_rows} pending). {ledger_link}'
         )
-    if not page.synced:
-        return PLACEHOLDER_NOTICE
     newest = 'none yet' if page.newest_measured_at is None else page.newest_measured_at
     return (
         f'Built from {page.rows} measurements in the performance store, the newest measured at '

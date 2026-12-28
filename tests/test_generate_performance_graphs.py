@@ -763,7 +763,7 @@ def test_an_unreadable_manifest_line_is_skipped_and_counted(tmp_path):
     """A line that is not a {commit, key} object is logged, never a crash."""
     path = tmp_path / performance_store.PLACEMENTS_KEY
     path.parent.mkdir(parents=True)
-    path.write_text('not json\n{"key": "a"}\n{"commit": "b", "key": "k"}\n', encoding='utf-8')
+    path.write_text('not json\n\n{"key": "a"}\n{"commit": "b", "key": "k"}\n', encoding='utf-8')
 
     assert read_manifest(mirror=tmp_path) == {'k': 'b'}
 
@@ -873,7 +873,10 @@ def test_the_script_shows_a_placeholders_notice_in_the_explorers_place():
     """Without this the explorer would say "No measurements yet." for a build that read none."""
     script = (PROJECT_ROOT / 'docs' / 'js' / 'performance.js').read_text(encoding='utf-8')
 
-    assert 'data.placeholder' in script
+    assert re.search(
+        r'if \(data\.placeholder\) \{\s*root\.textContent = data\.placeholder;\s*return null;',
+        script,
+    )
 
 
 def test_the_page_says_what_it_was_built_from(tmp_path, monkeypatch):
@@ -1026,3 +1029,16 @@ def test_a_row_object_that_cannot_be_read_stops_the_build(tmp_path):
 
     with pytest.raises(UnreadableLedgerError, match=r'1\.json'):
         bucket_placed_rows(mirror=mirror, main_commits={})
+
+
+@pytest.mark.expected_log('WARNING', 'scripts.generate_performance_graphs', 'synced rows')
+def test_an_unreadable_line_in_a_row_object_is_skipped_and_counted(tmp_path):
+    """The object's readable rows are still shown; the line that is no row is logged."""
+    row = ledger_row(commit=NEWER_COMMIT)
+    (key,) = write_mirror(mirror=tmp_path, rows=[row])
+    path = tmp_path / key
+    path.write_text(path.read_text(encoding='utf-8') + 'not a row\n', encoding='utf-8')
+
+    placement = bucket_placed_rows(mirror=tmp_path, main_commits=MAIN_COMMITS)
+
+    assert [placed.row.key for placed in placement.rows] == [row.key]
