@@ -657,7 +657,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         collided_sprites = self.sprites_at_position(pos=event.pos)
         # A sprite under the pointer may lack the handler (one with only other mouse handlers),
         # so each is asked first; a film strip's returns True when it took the release
-        for sprite in collided_sprites:
+        for sprite in self.sprites_not_removed(collided_sprites):
             release_handler = sprite_method(sprite, 'on_right_mouse_button_up_event')
             if release_handler is not None and release_handler(event):
                 return
@@ -880,7 +880,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         self.canvas.on_left_mouse_drag_event(event, trigger)
 
         # Each sprite there is asked for the handler first, as the press, release and motion do
-        for sprite in self.sprites_at_position(pos=event.pos):
+        for sprite in self.sprites_not_removed(self.sprites_at_position(pos=event.pos)):
             call_sprite_handler(sprite, 'on_left_mouse_drag_event', event, trigger)
 
     @override
@@ -920,7 +920,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
             return
 
         # Pass to other visible sprites there, each asked for the handler first
-        for sprite in self.all_sprites:
+        for sprite in self.sprites_not_removed(self.all_sprites):
             if sprite.visible and sprite.rect.collidepoint(event.pos):
                 call_sprite_handler(sprite, 'on_mouse_button_up_event', event)
 
@@ -940,7 +940,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
             trigger (object): The trigger object
 
         """
-        for sprite in self.all_sprites:
+        for sprite in self.sprites_not_removed(self.all_sprites):
             if sprite.visible:
                 call_sprite_handler(sprite, 'on_mouse_drag_event', event, trigger)
 
@@ -955,7 +955,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         # Handle slider hover effects
         self._slider_manager.update_slider_hover_effects(event.pos)
 
-        for sprite in self.all_sprites:
+        for sprite in self.sprites_not_removed(self.all_sprites):
             if sprite.visible:
                 call_sprite_handler(sprite, 'on_mouse_motion_event', event)
 

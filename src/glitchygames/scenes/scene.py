@@ -97,14 +97,14 @@ from glitchygames.sources import (
     set_frame_clock_seconds,
     take_redelivered_events,
 )
-from glitchygames.sprite_calls import call_sprite_handler, sprite_method
+from glitchygames.sprite_calls import call_sprite_handler, skipping_removed, sprite_method
 from glitchygames.sprites.animated import AnimatedSprite
 from glitchygames.supervision import PLAYBACK_KIND, ControlEvent
 from glitchygames.timing import DEFAULT_TARGET_FPS, PygameTimer
 from glitchygames.world import aim_camera, is_world_positioned, position_world_sprites
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
     from pathlib import Path
 
     from glitchygames.audio.accounting import AudioFrameAccount
@@ -1707,6 +1707,21 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         if self._added_by_scope_code():
             self._scope_control_event_handlers.append((kind, handler))
 
+    def remove_control_event_handler(
+        self: Self, *, kind: str, handler: Callable[[ControlEvent], None]
+    ) -> None:
+        """Stop calling ``handler`` for control events of ``kind``; an unknown one is ignored.
+
+        The counterpart of ``add_control_event_handler``. A handler removed while an event of its
+        kind is being handled (by an earlier handler of it) gets none of the rest of that event
+        (``record_control_event``: removed means skipped).
+        """
+        handlers = self._control_event_handlers.get(kind, [])
+        if handler in handlers:
+            handlers.remove(handler)
+        if (kind, handler) in self._scope_control_event_handlers:
+            self._scope_control_event_handlers.remove((kind, handler))
+
     def _remove_scope_supervision(self: Self) -> None:
         """Remove the supervisors and control event handlers a playback scope's code added."""
         # Every scope supervisor and handler is also in the live lists: add_supervisor and
@@ -1714,8 +1729,8 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         for supervisor in self._scope_supervisors:
             self._supervisors.remove(supervisor)
         self._scope_supervisors.clear()
-        for kind, handler in self._scope_control_event_handlers:
-            self._control_event_handlers[kind].remove(handler)
+        for kind, handler in list(self._scope_control_event_handlers):
+            self.remove_control_event_handler(kind=kind, handler=handler)
         self._scope_control_event_handlers.clear()
 
     def _run_live_or_scope_code(
@@ -1929,7 +1944,11 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             for scope_kind, scope_handler in self._scope_control_event_handlers
             if scope_kind == kind
         ]
-        for handler in list(self._control_event_handlers.get(kind, [])):
+        handlers = self._control_event_handlers.get(kind, [])
+        # Removed means skipped: a handler an earlier one took away gets none of this event
+        for handler in skipping_removed(
+            handlers, still_present=lambda handler: handler in handlers
+        ):
             try:
                 self._run_live_or_scope_code(
                     is_scope_code=handler in scope_handlers,
@@ -5056,7 +5075,7 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
 
         """
         self._sprites_given_press[event.button, release_handler] = list(sprites)
-        for sprite in sprites:
+        for sprite in self.sprites_not_removed(sprites):
             call_sprite_handler(sprite, press_handler, event)
 
     def hand_release_to_pressed_sprites(
@@ -5097,6 +5116,23 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
             if sprite in self.all_sprites:
                 call_sprite_handler(sprite, release_handler, event)
         return noted
+
+    def sprites_not_removed(self: Self, sprites: Iterable[Any]) -> Iterator[Any]:
+        """Walk sprites an event is handed to, skipping each one a handler removed meanwhile.
+
+        Removed means skipped (the owner, 2026-12-28): a click that closes a dialog does not
+        reach the dialog's buttons later in the same dispatch. A sprite is removed when it is no
+        longer in ``all_sprites`` as it is reached, having been in it when the walk began
+        (``glitchygames.sprite_calls.skipping_removed``).
+
+        Args:
+            sprites: The sprites, in the order they are handed the event.
+
+        Returns:
+            An iterator of each sprite not removed since the walk began.
+
+        """
+        return skipping_removed(sprites, still_present=lambda sprite: sprite in self.all_sprites)
 
     def sprites_holding_the_press(
         self: Self, *, button: int, release_handler: str, pos: tuple[int, int]
@@ -5330,7 +5366,7 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
 
         """
         # Every focused sprite has is_active (_get_focused_sprites)
-        for sprite in focused_sprites:
+        for sprite in self.sprites_not_removed(focused_sprites):
             self.log.debug('Unfocusing %s', type(sprite).__name__)
             sprite.is_active = False
             call_sprite_handler(sprite, 'on_focus_lost')
@@ -5740,8 +5776,10 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
 
         """
         self.log.debug('%s: Mouse Drag Event: %s %s', type(self), event, trigger)
-        for sprite in self.sprites_holding_the_press(
-            button=trigger.button, release_handler='on_mouse_button_up_event', pos=event.pos
+        for sprite in self.sprites_not_removed(
+            self.sprites_holding_the_press(
+                button=trigger.button, release_handler='on_mouse_button_up_event', pos=event.pos
+            )
         ):
             call_sprite_handler(sprite, 'on_mouse_drag_event', event, trigger)
 
@@ -5760,8 +5798,8 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
 
         """
         self.log.debug('%s: Mouse Drop Event: %s %s', type(self), event, trigger)
-        for sprite in self.sprites_given_the_release(
-            event=event, release_handler='on_mouse_button_up_event'
+        for sprite in self.sprites_not_removed(
+            self.sprites_given_the_release(event=event, release_handler='on_mouse_button_up_event')
         ):
             call_sprite_handler(sprite, 'on_mouse_drop_event', event, trigger)
 
@@ -5780,8 +5818,12 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
 
         """
         self.log.debug('%s: Left Mouse Drag Event: %s %s', type(self), event, trigger)
-        for sprite in self.sprites_holding_the_press(
-            button=trigger.button, release_handler='on_left_mouse_button_up_event', pos=event.pos
+        for sprite in self.sprites_not_removed(
+            self.sprites_holding_the_press(
+                button=trigger.button,
+                release_handler='on_left_mouse_button_up_event',
+                pos=event.pos,
+            )
         ):
             call_sprite_handler(sprite, 'on_left_mouse_drag_event', event, trigger)
 
@@ -5800,8 +5842,10 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
 
         """
         self.log.debug('%s: Left Mouse Drop Event: %s %s', type(self), event, trigger)
-        for sprite in self.sprites_given_the_release(
-            event=event, release_handler='on_left_mouse_button_up_event'
+        for sprite in self.sprites_not_removed(
+            self.sprites_given_the_release(
+                event=event, release_handler='on_left_mouse_button_up_event'
+            )
         ):
             call_sprite_handler(sprite, 'on_left_mouse_drop_event', event, trigger)
 
@@ -5820,8 +5864,12 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
 
         """
         self.log.debug('%s: Middle Mouse Drag Event: %s %s', type(self), event, trigger)
-        for sprite in self.sprites_holding_the_press(
-            button=trigger.button, release_handler='on_middle_mouse_button_up_event', pos=event.pos
+        for sprite in self.sprites_not_removed(
+            self.sprites_holding_the_press(
+                button=trigger.button,
+                release_handler='on_middle_mouse_button_up_event',
+                pos=event.pos,
+            )
         ):
             call_sprite_handler(sprite, 'on_middle_mouse_drag_event', event, trigger)
 
@@ -5840,8 +5888,10 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
 
         """
         self.log.debug('%s: Middle Mouse Drop Event: %s %s', type(self), event, trigger)
-        for sprite in self.sprites_given_the_release(
-            event=event, release_handler='on_middle_mouse_button_up_event'
+        for sprite in self.sprites_not_removed(
+            self.sprites_given_the_release(
+                event=event, release_handler='on_middle_mouse_button_up_event'
+            )
         ):
             call_sprite_handler(sprite, 'on_middle_mouse_drop_event', event, trigger)
 
@@ -5860,8 +5910,12 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
 
         """
         self.log.debug('%s: Right Mouse Drag Event: %s %s', type(self), event, trigger)
-        for sprite in self.sprites_holding_the_press(
-            button=trigger.button, release_handler='on_right_mouse_button_up_event', pos=event.pos
+        for sprite in self.sprites_not_removed(
+            self.sprites_holding_the_press(
+                button=trigger.button,
+                release_handler='on_right_mouse_button_up_event',
+                pos=event.pos,
+            )
         ):
             call_sprite_handler(sprite, 'on_right_mouse_drag_event', event, trigger)
 
@@ -5880,8 +5934,10 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
 
         """
         self.log.debug('%s: Right Mouse Drop Event: %s %s', type(self), event, trigger)
-        for sprite in self.sprites_given_the_release(
-            event=event, release_handler='on_right_mouse_button_up_event'
+        for sprite in self.sprites_not_removed(
+            self.sprites_given_the_release(
+                event=event, release_handler='on_right_mouse_button_up_event'
+            )
         ):
             call_sprite_handler(sprite, 'on_right_mouse_drop_event', event, trigger)
 

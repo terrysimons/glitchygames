@@ -7,7 +7,7 @@ hold pygame's own sprites, which have none of the engine's methods, so the engin
 import pygame
 import pytest
 
-from glitchygames.sprite_calls import call_sprite_handler, sprite_method
+from glitchygames.sprite_calls import call_sprite_handler, skipping_removed, sprite_method
 from glitchygames.sprites.root_sprite import RootSprite
 
 
@@ -82,3 +82,49 @@ def test_an_error_inside_a_handler_reaches_the_caller():
 
     with pytest.raises(AttributeError, match='the handler failed'):
         call_sprite_handler(sprite, 'on_key_down_event', 'the press')
+
+
+class TestSkippingRemoved:
+    """``skipping_removed``: the one walk for a dispatch over a snapshot ("removed means skipped").
+
+    The owner's rule, 2026-12-28: an item present when the walk began and not when reached is
+    skipped; one removed and added back is delivered; one never present at the start is
+    delivered; one added during the walk waits for the next.
+    """
+
+    def test_an_item_removed_during_the_walk_is_skipped(self):
+        present = {'a', 'b', 'c'}
+        reached = []
+        for item in skipping_removed(['a', 'b', 'c'], still_present=present.__contains__):
+            reached.append(item)
+            present.discard('b')
+        assert reached == ['a', 'c']
+
+    def test_an_item_removed_and_added_back_is_delivered(self):
+        present = {'a', 'b'}
+        reached = []
+        for item in skipping_removed(['a', 'b'], still_present=present.__contains__):
+            reached.append(item)
+            present.discard('b')
+            present.add('b')
+        assert reached == ['a', 'b']
+
+    def test_an_item_never_present_at_the_start_is_delivered(self):
+        present = {'a'}
+        reached = list(skipping_removed(['a', 'outsider'], still_present=present.__contains__))
+        assert reached == ['a', 'outsider']
+
+    def test_an_item_added_during_the_walk_waits_for_the_next(self):
+        present = {'a'}
+        reached = []
+        for item in skipping_removed(['a'], still_present=present.__contains__):
+            reached.append(item)
+            present.add('late')
+        assert reached == ['a']
+
+    def test_the_snapshot_is_taken_when_the_walk_starts(self):
+        source = ['a', 'b']
+        walk = skipping_removed(source, still_present=lambda item: True)
+        first = next(walk)
+        source.append('late')
+        assert [first, *walk] == ['a', 'b']

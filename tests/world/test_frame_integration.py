@@ -1621,6 +1621,54 @@ class TestControlEvents:
         assert second_frame_call.kwargs['control_events'] == []
 
     @pytest.mark.draws_frames
+    def test_a_handler_removed_by_an_earlier_one_is_not_called(self) -> None:
+        """Removed means skipped: a handler an earlier one took away gets none of the event.
+
+        A handler added meanwhile waits for the next event; one removed and added back is called.
+        """
+        called: list[str] = []
+        with running_scene(CameraFreeScene) as manager:
+
+            def removed_later(control_event: ControlEvent) -> None:
+                called.append('removed_later')
+
+            def put_back(control_event: ControlEvent) -> None:
+                called.append('put_back')
+
+            def added_meanwhile(control_event: ControlEvent) -> None:
+                called.append('added_meanwhile')
+
+            def remover(control_event: ControlEvent) -> None:
+                called.append('remover')
+                manager.remove_control_event_handler(kind=BREAKPOINT_KIND, handler=removed_later)
+                manager.remove_control_event_handler(kind=BREAKPOINT_KIND, handler=put_back)
+                manager.add_control_event_handler(kind=BREAKPOINT_KIND, handler=put_back)
+                manager.add_control_event_handler(kind=BREAKPOINT_KIND, handler=added_meanwhile)
+
+            for handler in (remover, removed_later, put_back):
+                manager.add_control_event_handler(kind=BREAKPOINT_KIND, handler=handler)
+            manager.record_control_event(kind=BREAKPOINT_KIND, data={'label': 'here'})
+            step(manager, frames=1)
+        assert called == ['remover', 'put_back']
+
+    @pytest.mark.draws_frames
+    def test_a_removed_handler_is_no_longer_called_and_an_unknown_one_is_ignored(self) -> None:
+        handled: list[ControlEvent] = []
+
+        def other_handler(control_event: ControlEvent) -> None:
+            handled.append(control_event)
+
+        with running_scene(CameraFreeScene) as manager:
+            manager.add_control_event_handler(kind=BREAKPOINT_KIND, handler=handled.append)
+            manager.remove_control_event_handler(kind=BREAKPOINT_KIND, handler=handled.append)
+            # Never added, and a kind nothing was added for: both ignored
+            manager.remove_control_event_handler(kind=BREAKPOINT_KIND, handler=other_handler)
+            manager.remove_control_event_handler(kind='never-used', handler=other_handler)
+            manager.record_control_event(kind=BREAKPOINT_KIND, data={'label': 'here'})
+            step(manager, frames=1)
+        assert handled == []
+
+    @pytest.mark.draws_frames
     def test_scheduled_control_events_are_applied_at_the_slot(self, mocker: MockerFixture) -> None:
         scheduled = ControlEvent(kind=BREAKPOINT_KIND, data={'label': 'from recording'})
         handled: list[ControlEvent] = []
