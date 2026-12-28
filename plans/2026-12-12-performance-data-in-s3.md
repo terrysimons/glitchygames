@@ -110,7 +110,7 @@ then 5 Task 6; then 6 and 7.
 
 | Assumption (design) | Where checked | Found while writing these plans |
 | --- | --- | --- |
-| The published gh-pages ledger records each row's placement | Sub-plan 4, Task 1 | Likely yes: of its 1,160 rows, the 1,071 with a code tree all name a commit with `uncommitted_changes` false (`landed_rows` rewrites a published row's commit to its landing commit, `recording_metrics._landed_run`). Task 1 proves it row by row against `landed_row_files`. |
+| The published gh-pages ledger records each row's placement | Sub-plan 4, Task 1 | Likely yes: of its 1,160 rows, the 1,071 with a code tree all name a commit with `uncommitted_changes` false (`landed_rows` rewrites a published row's commit to its landing commit, `recording_metrics._landed_run`). Task 1 proves it row by row against `landed_row_files`. **Checked 2026-12-27 on the real repository** (`origin/main` 7db5ae493, `origin/gh-pages` b6103010f): of 1,160 published rows, 1,085 have a row file that landed with the row's tree: 1,085 compared, 1,085 equal, 0 different. 18 have a row file but no code tree (history; same commit in both). 34 have a row file that did not land (the row's tree is not its file's landing tree) yet are published, so today's page shows the published copy: the migration places them by the published commit. 23 are only on gh-pages (no code tree, all clean; 16 name a commit on main, 7 name one that is not). The per-row pin is `tests/test_migrate_performance_rows.py`. |
 | CircleCI's pipeline-trigger API with parameters, under this project's setup workflow (dynamic config) | Sub-plan 6, Task 1 | The setup config (`.circleci/config.yml`) declares no parameters; a triggered parameter must be declared there and passed through to the continuation. |
 | Serial groups queue and order as the rebuild needs | Sub-plan 6, Task 1 | Open. |
 | Pi measuring times, for the job limit | Sub-plan 6, Task 1 | From the committed rows (first to last row of a 19-recording set, so without checkout, sync or the last recording): Pi 4 median 5.8 min (max 12.0), Pi 5 rev 1.1 median 2.1 min (max 8.0), Pi 5 rev 1.0 median 2.3 min (max 8.2). The whole job is measured in the spike. |
@@ -143,7 +143,8 @@ written into the sub-plans as a decision.
 10. **Local `docs-deploy`** measures nothing and publishes no Mac rows; pending rows show only in
     local builds; the published ledger is only the data-loss reference.
 11. **The engine tool for other projects** places `ledger-directory` row files by their recorded
-    commit when it is on `landed-ref` and clean (`place_rows`, the rule our docs build uses).
+    commit when it is on `landed-ref` and clean (`place_rows`, the rule our docs build uses for
+    rows measured from now on; the old rows keep today's placement: 15).
 12. **CI and hand measuring on one Pi** share one lock file both accounts can open, made by the
     playbook.
 13. **The git source is removed at the cutover**; deleting any test still needs the owner's yes
@@ -152,6 +153,14 @@ written into the sub-plans as a decision.
     `tests/s3_bucket_fake.py`, `tests/test_performance_store.py`,
     `tests/test_migrate_performance_rows.py`, `tests/test_measure_main.py`,
     `tests/test_refresh_requirements.py`, and `--known-rows-directory`.
+15. **The migration's manifest matches today's page** (the owner, 2026-12-28): every old row is
+    placed at the commit the published page shows it at now, on main or not (the 34 unlanded but
+    published rows, the 23 only on gh-pages, the clean history rows); a row that names no commit
+    (6) gets a `no-commit` line, because today's page keeps it in the ledger file and draws it on
+    no graph; the stricter "recorded commit on main, clean" rule is for rows measured from now
+    on. Verification keeps equal object
+    counts per prefix, so the migration runs before any Pi uploads a row, and an unequal count
+    names the keys (sub-plan 4).
 
 ## Tests named as behaviors (all sub-plans)
 
