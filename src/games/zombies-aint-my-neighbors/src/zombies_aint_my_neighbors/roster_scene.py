@@ -14,6 +14,7 @@ import pygame
 
 from glitchygames.color import BLACK
 from glitchygames.input.action_map import ActionMap
+from glitchygames.sprite_calls import RemovalNotingGroup
 from zombies_aint_my_neighbors.music import SCORE
 from zombies_aint_my_neighbors.pad_tolerant import PadTolerantScene
 from zombies_aint_my_neighbors.roster import DeviceIdentity, DeviceKind, JoinRoster
@@ -87,7 +88,7 @@ class RosterScene(PadTolerantScene):
 
         """
         if groups is None:
-            groups = pygame.sprite.LayeredDirty()
+            groups = RemovalNotingGroup()
         super().__init__(options=options, groups=groups)
         self.background_color = BLACK
         self.roster = as_roster(roster)

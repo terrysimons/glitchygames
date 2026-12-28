@@ -45,6 +45,7 @@ from glitchygames.fonts.font_manager import render_line
 from glitchygames.input import ActionMap
 from glitchygames.scenes import Scene
 from glitchygames.scenes.builtin_scenes.game_over_scene import CenteredLineSprite
+from glitchygames.sprite_calls import RemovalNotingGroup
 from glitchygames.sprites import Sprite
 
 if TYPE_CHECKING:
@@ -271,7 +272,7 @@ class TitleScene(Scene):
 
         """
         if groups is None:
-            groups = pygame.sprite.LayeredDirty()
+            groups = RemovalNotingGroup()
         super().__init__(options=options, groups=groups)
         # Named, so no part of the screen the backdrop leaves shows the test pattern
         self.background_color = SKY_COLOR

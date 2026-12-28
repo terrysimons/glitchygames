@@ -19,6 +19,7 @@ from glitchygames.engine import GameEngine
 from glitchygames.fonts.font_manager import bundled_font
 from glitchygames.input.state import current_input
 from glitchygames.scenes import Scene
+from glitchygames.sprite_calls import RemovalNotingGroup
 from glitchygames.sprites import Sprite
 from glitchygames.ui import TextLine
 
@@ -65,7 +66,7 @@ class Game(Scene):
 
         """
         if groups is None:
-            groups = pygame.sprite.LayeredDirty()  # type: ignore[type-arg]
+            groups = RemovalNotingGroup()
 
         super().__init__(options=options, groups=groups)  # type: ignore[arg-type]
         # The engine's font, loaded from the bundled file by the shared helper (cached): never a

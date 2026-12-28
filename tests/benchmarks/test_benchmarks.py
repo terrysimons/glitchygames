@@ -43,6 +43,7 @@ from glitchygames.lighting.pipeline import (
 from glitchygames.lighting.shape import DEFAULT_SHAPE_STRATEGY, DistanceBevelParameters
 from glitchygames.recording_history import frame_content_hash
 from glitchygames.scenes import Scene
+from glitchygames.sprite_calls import skipping_removed_from_group
 from glitchygames.sprites import SpriteFactory
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 from glitchygames.sprites.root_sprite import RootSprite
@@ -303,6 +304,24 @@ def test_benchmark_scene_tick_sprites_over_two_hundred_fifty_five_sprites(benchm
     for _ in range(255):
         scene.all_sprites.add(_BenchmarkTickingSprite(x=0, y=0, width=4, height=4))
     benchmark(scene.tick_sprites, dt=0.016)
+
+
+def test_benchmark_dispatch_walk_over_two_hundred_fifty_five_sprites(benchmark):
+    """Benchmark the event dispatch walk (``skipping_removed_from_group``) on the engine's group.
+
+    Nothing leaves during the walk, so the group, which notes removals, is asked nothing per
+    sprite (bugs/2026-12-28-removal-hook-marks-who-left-during-a-walk.md).
+    """
+    scene = Scene()
+    for _ in range(255):
+        scene.all_sprites.add(_BenchmarkTickingSprite(x=0, y=0, width=4, height=4))
+    sprites = scene.all_sprites.sprites()
+
+    def walk() -> None:
+        for _ in skipping_removed_from_group(sprites, group=scene.all_sprites):
+            pass
+
+    benchmark(walk)
 
 
 # ---------------------------------------------------------------------------
