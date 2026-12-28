@@ -337,6 +337,33 @@ class TestCallOnEachPresent:
 
         assert log == ['own:2']
 
+    def test_a_slotted_sprite_without_the_handler_is_passed_over_every_time(self):
+        class Slotted:
+            __slots__ = ()
+
+        sprites = [Slotted(), Slotted()]
+        plans = _plans()
+
+        for _ in range(2):
+            plans.call_on_each_present(sprites=sprites, present=set(sprites), handler_name='tick')
+
+        assert plans.handler_for_sprite(sprites[0], 'tick') is None
+
+    def test_a_handler_given_to_an_instance_after_its_class_was_decided_is_called(self):
+        log: list[str] = []
+
+        class DeclaresTickWithoutDefining(RootSprite):
+            tick: object
+
+        sprite = DeclaresTickWithoutDefining()
+        plans = _plans()
+        plans.call_on_each_present(sprites=[sprite], present={sprite}, handler_name='tick')
+        sprite.tick = lambda: log.append('own')
+
+        plans.call_on_each_present(sprites=[sprite], present={sprite}, handler_name='tick')
+
+        assert log == ['own']
+
     def test_a_class_is_decided_once_over_many_calls(self, mocker):
         log: list[str] = []
         sprites = [_RecordingSprite(log=log) for _ in range(4)]

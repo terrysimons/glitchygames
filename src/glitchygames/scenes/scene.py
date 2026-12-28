@@ -5053,19 +5053,20 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         # class needs is decided once per class, on first sight, and kept on this scene
         # (_sprite_handler_plans): the three passes, and their order, are unchanged
         plans = self._sprite_handler_plans
-        sprite: Any
-        for sprite in self.all_sprites:
-            nested_sprites_handler = plans.handler_for_sprite(sprite, _NESTED_SPRITES_NAME)
-            if nested_sprites_handler is not None:
-                nested_sprites_handler()
+        plans.call_on_each_present(present=self.all_sprites, handler_name=_NESTED_SPRITES_NAME)
 
         # Update all sprites that are dirty. An AnimatedSprite is given the frame's dt, so it
         # animates by time, not by frames rendered (its update() defaults to 16 ms; BUGS.md
         # #115). Games that animate in dt_tick override update() as a no-op taking dt. A playing
         # AnimatedSprite updates even when clean: drawing resets dirty 1 to 0, so gating it on
         # dirty froze every animation not pinned at dirty 2 after its first frame change
-        for sprite in self.all_sprites:
-            if plans.is_kind_of(sprite, AnimatedSprite):
+        animated_classes = plans.kind_answers(AnimatedSprite)
+        sprite: Any
+        for sprite in self.all_sprites.sprites():
+            animated = animated_classes.get(sprite.__class__)
+            if animated is None:
+                animated = plans.is_kind_of(sprite, AnimatedSprite)
+            if animated:
                 if sprite.dirty or sprite.is_playing:
                     sprite.update(self.dt)
                 continue
