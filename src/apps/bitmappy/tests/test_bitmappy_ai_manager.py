@@ -3584,15 +3584,47 @@ KILLED_WORKER_PROGRAM = textwrap.dedent("""
         manager.setup()
         thread = relay_threads()[0]
         closed = manager.worker_log_relay.log_connection.closed
+        reader = manager.worker_log_relay._reader
         manager.ai_process.kill()
         manager.ai_process.join(timeout=60)
-        thread.join(timeout=30)
+        # Evidence for a failure on Windows (CircleCI job 9157, 2026-12-28: the thread was still
+        # alive 30 s after the kill, and ended at the cleanup): the thread's state every 50 ms,
+        # what the reader's poll does, the worker's exit code, and what Python knows of who holds
+        # the write handle. The assertions below do not read it; a failing test prints it.
+        pause = threading.Event()
+        polls = 0
+        timeline = []
+        while polls < 600:  # 30 s of 50 ms waits
+            alive = thread.is_alive()
+            if not timeline or timeline[-1][1] != alive:
+                timeline.append([polls * 0.05, alive])
+            if not alive:
+                break
+            pause.wait(0.05)
+            polls += 1
+        try:
+            poll = repr(reader.poll(0))
+        except BaseException as error:
+            poll = 'raised ' + repr(error)
+        diagnostics = {
+            'waited_seconds': round(polls * 0.05, 2),
+            'thread_alive_changes_at_seconds': timeline,
+            'reader_poll_after_the_wait': poll,
+            'reader_closed': reader.closed,
+            'worker_exit_code': manager.ai_process.exitcode,
+            'worker_alive': manager.ai_process.is_alive(),
+            'editor_write_end_closed': closed,
+            'editor_write_end_closed_now': manager.worker_log_relay.log_connection.closed,
+            'child_processes_alive': [p.name for p in multiprocessing.active_children()],
+            'relay_threads_now': [t.name for t in relay_threads()],
+        }
         result = {
             'editor_write_end_closed': closed,
             'relay_thread_alive_after_the_kill': thread.is_alive(),
         }
         manager.cleanup()
         result['relay_threads_after_cleanup'] = len(relay_threads())
+        result['diagnostics'] = diagnostics
         print(json.dumps(result))
 """)
 
@@ -4335,12 +4367,13 @@ class TestRealWorker:
             program=KILLED_WORKER_PROGRAM, argument={'command_line': WINDOWED_ARGUMENTS}
         )
 
+        diagnostics = result.pop('diagnostics')
         assert exit_code == ExitCode.SUCCESS
         assert result == {
             'editor_write_end_closed': True,
             'relay_thread_alive_after_the_kill': False,
             'relay_threads_after_cleanup': 0,
-        }
+        }, f'the relay thread outlived the killed worker; diagnostics: {diagnostics}'
 
     @pytest.mark.parametrize('level', ['INFO', 'ERROR'])
     def test_the_workers_lines_reach_the_games_log_file(self, tmp_path, level):

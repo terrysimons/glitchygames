@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
+from pydantic import BaseModel, ConfigDict
 
 from glitchygames import clock
 from glitchygames.audio.diagnostics import (
@@ -209,13 +210,35 @@ def record(case: str, *, path: Path, failed: Path, attempt: RecordingAttempt | N
     raise AssertionError(message)
 
 
-def record_attempt(case: str, *, partial: Path) -> str | None:
-    """Record a probe case once, through SDL's disk audio driver in a child process.
+class ProbeRun(BaseModel):
+    """What one run of the probe's child process left: its exit status, output and environment."""
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    returncode: int
+    output: str
+    sdl_environment: dict[str, str]
+
+    @property
+    def failure(self) -> str | None:
+        """The child's output when it failed (or its exit status, when it printed nothing).
+
+        Returns:
+            The failure's text, or None when the child exited 0.
+        """
+        if self.returncode != 0:
+            return self.output or f'exit {self.returncode}'
+        return None
+
+
+def run_probe(case: str, *, partial: Path) -> ProbeRun:
+    """Run a probe case once, through SDL's disk audio driver in a child process.
+
+    The output is kept whether or not the child failed: on Windows (CircleCI job 9157,
+    2026-12-28) the child exited 0 and left no recording, and its output was thrown away.
 
     Returns:
-        The child's output when it failed (or its exit status, when it printed nothing), else
-        None: the recording is in ``partial``.
-
+        The child's exit status, its output and the SDL_* variables it was given.
     """
     environment = {
         **os.environ,
@@ -230,9 +253,24 @@ def record_attempt(case: str, *, partial: Path) -> str | None:
         capture_output=OutputCapture.TOGETHER,
         working_directory=REPOSITORY_ROOT,
     )
-    if result.returncode != 0:
-        return result.stdout or f'exit {result.returncode}'
-    return None
+    return ProbeRun(
+        returncode=result.returncode,
+        output=result.stdout or '',
+        sdl_environment={
+            name: value for name, value in environment.items() if name.startswith('SDL_')
+        },
+    )
+
+
+def record_attempt(case: str, *, partial: Path) -> str | None:
+    """Record a probe case once, through SDL's disk audio driver in a child process.
+
+    Returns:
+        The child's output when it failed (or its exit status, when it printed nothing), else
+        None: the recording is in ``partial``.
+
+    """
+    return run_probe(case, partial=partial).failure
 
 
 def read_recording(path: Path) -> np.ndarray:

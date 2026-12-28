@@ -14,7 +14,7 @@ import struct
 import sys
 import textwrap
 import threading
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
@@ -83,6 +83,33 @@ def worker_logger() -> Generator[tuple[logging.Logger, CollectingHandler]]:
     logger.removeHandler(handler)
     logger.setLevel(saved[0])
     logger.propagate = saved[1]
+
+
+@pytest.fixture(autouse=True)
+def every_relay_is_stopped(mocker: MockerFixture) -> Generator[None]:
+    """Stop each relay a test made, even when the test failed before its own ``stop``.
+
+    Windows CI (job 9157, 2026-12-28) showed a test that crashed mid-way leaving its relay thread
+    running, which then failed the tests after it ("left process-wide state changed"). The real
+    ``__init__`` runs; this only remembers the instance so the finalizer can close both pipe ends
+    and stop the thread.
+
+    Yields:
+        Nothing.
+
+    """
+    made: list[WorkerLogRelay] = []
+    real_init = WorkerLogRelay.__init__
+
+    def remembering_init(self: WorkerLogRelay, **keywords: Any) -> None:
+        real_init(self, **keywords)
+        made.append(self)
+
+    mocker.patch.object(WorkerLogRelay, '__init__', remembering_init)
+    yield
+    for relay in made:
+        relay.log_connection.close()
+        relay.stop()
 
 
 def relay_threads() -> list[threading.Thread]:
@@ -228,8 +255,12 @@ def test_stopping_before_starting_closes_the_pipe_only():
 def test_the_default_context_is_the_one_a_process_is_started_from():
     """With no context the pipe is multiprocessing's own, as ``multiprocessing.Process`` uses."""
     relay = WorkerLogRelay()
+    own_writer, own_reader = multiprocessing.Pipe()
 
-    assert isinstance(relay.log_connection, multiprocessing.connection.Connection)
+    # The class is the platform's own (Connection on POSIX, PipeConnection on Windows)
+    assert type(relay.log_connection) is type(own_writer)
+    own_writer.close()
+    own_reader.close()
     relay.stop()
 
 
@@ -263,13 +294,27 @@ def test_a_worker_killed_in_the_middle_of_a_record_leaves_no_thread(worker_logge
     assert relay_threads() == []
 
 
+# A record is a length header and its bytes in a byte stream on POSIX, so a killed worker can leave
+# half of one. Windows pipes carry whole messages (PipeConnection), the connection's handle is not
+# a file descriptor, and a record is never cut short there.
+POSIX_ONLY_CUT_SHORT_RECORD = pytest.mark.skipif(
+    sys.platform == 'win32',
+    reason='a Windows pipe carries whole messages: no record is cut short, and no descriptor',
+)
+
+
+def write_cut_short_record(*, connection: multiprocessing.connection.Connection) -> None:
+    """Write a length header promising 100 bytes, and 3 of them: what a killed worker leaves."""
+    os.write(connection.fileno(), struct.pack('!i', 100) + b'abc')
+
+
+@POSIX_ONLY_CUT_SHORT_RECORD
 def test_a_record_cut_short_ends_the_thread_once_the_worker_end_is_closed(worker_logger):
     """Half a record in the pipe, then no writer left: the read ends instead of waiting."""
     _logger, handler = worker_logger
     relay = WorkerLogRelay(context=SPAWN)
     relay.start()
-    # A length header promising 100 bytes, and 3 of them: what a killed worker leaves
-    os.write(relay.log_connection.fileno(), struct.pack('!i', 100) + b'abc')
+    write_cut_short_record(connection=relay.log_connection)
 
     relay.worker_started()
     relay.stop()
@@ -278,6 +323,7 @@ def test_a_record_cut_short_ends_the_thread_once_the_worker_end_is_closed(worker
     assert handler.records == []
 
 
+@POSIX_ONLY_CUT_SHORT_RECORD
 def test_a_thread_stuck_in_a_cut_short_record_is_reported_not_hidden(
     worker_logger, caplog, mocker: MockerFixture
 ):
@@ -288,7 +334,7 @@ def test_a_thread_stuck_in_a_cut_short_record_is_reported_not_hidden(
     """
     relay = WorkerLogRelay(context=SPAWN)
     relay.start()
-    os.write(relay.log_connection.fileno(), struct.pack('!i', 100) + b'abc')
+    write_cut_short_record(connection=relay.log_connection)
     mocker.patch('glitchygames.worker_log_relay.STOP_JOIN_SECONDS', 0.3)
 
     with caplog.at_level(logging.ERROR, logger='game.worker_log_relay'):
