@@ -18,6 +18,7 @@ from typing import TYPE_CHECKING
 import pygame
 import pytest
 
+from glitchygames.checks import required
 from glitchygames.events.base import UnhandledEventError
 from glitchygames.events.mouse import takes_mouse_events
 from glitchygames.replay.ghosts import GhostSample, GhostSprite, GhostTrack
@@ -1359,3 +1360,95 @@ def test_a_wheel_turn_over_a_sprite_that_claims_it_but_has_no_handler_raises_not
         stage.turn_wheel(notches=1, at=OVER_THE_SPRITE)
 
         assert claiming_sprite in stage.scene.sprites_at_position(pos=OVER_THE_SPRITE)
+
+
+class SpriteThatRemovesAnother(MouseSprite):
+    """A sprite whose chosen handler removes another sprite from every group (a dialog closing)."""
+
+    def __init__(self, *, rect: tuple[int, int, int, int], layer: int = 0):
+        """Make the sprite; ``victim`` and ``removing_in`` are set by the test."""
+        super().__init__(rect=rect, layer=layer)
+        self.victim: MouseSprite | None = None
+        self.removing_in: str | None = None
+
+
+def _make_remover(handler_name: str):
+    """Return a SpriteThatRemovesAnother method that records the call, then removes its victim.
+
+    Returns:
+        Callable: The method.
+
+    """
+    record = _make_recorder(handler_name)
+
+    def remove_the_victim(self, *arguments):
+        record(self, *arguments)
+        if self.removing_in == handler_name and self.victim is not None:
+            self.victim.kill()
+
+    remove_the_victim.__name__ = handler_name
+    remove_the_victim.__doc__ = f'Record the {handler_name} call, then remove the victim.'
+    return remove_the_victim
+
+
+for _handler_name in (*SPRITE_MOUSE_HANDLERS, 'on_mouse_button_up_event'):
+    setattr(SpriteThatRemovesAnother, _handler_name, _make_remover(_handler_name))
+
+
+@pytest.mark.draws_frames
+@pytest.mark.parametrize('handler_name', SPRITE_MOUSE_HANDLERS)
+def test_a_sprite_removed_during_a_mouse_dispatch_gets_no_more_of_that_event(handler_name):
+    """A click that closes a dialog does not reach the dialog's buttons later in the same event.
+
+    Every press, drag and drop is handed to a list of sprites made when the event began; the
+    sprite first in it removes the second while handling the event, and the second, no longer in
+    the scene, must not get it (the owner, 2026-12-28: removed means skipped, as for collisions).
+    The remover is lower, so it is handed the event first.
+    """
+    button = HANDLER_BUTTONS[handler_name]
+    with running_widgets() as stage:
+        remover = SpriteThatRemovesAnother(rect=SPRITE_RECT, layer=0)
+        victim = MouseSprite(rect=SPRITE_RECT, layer=1)
+        remover.victim = victim
+        remover.removing_in = handler_name
+        _add(stage, remover, victim)
+        under = stage.scene.sprites_at_position(pos=OVER_THE_SPRITE)
+        assert under[-2:] == [remover, victim]
+
+        _drag_and_drop(stage, OVER_THE_SPRITE, button=button)
+
+        # The remover was handed the event, so the removal happened
+        assert _calls(remover, handler_name) != []
+        assert not victim.alive()
+        assert _calls(victim, handler_name) == []
+
+
+class SpriteThatPutsAnotherBack(MouseSprite):
+    """A sprite whose press takes another out of the scene and puts it back, within the handler."""
+
+    def __init__(self, *, rect: tuple[int, int, int, int], layer: int = 0):
+        """Make the sprite; ``other`` is set by the test."""
+        super().__init__(rect=rect, layer=layer)
+        self.other: MouseSprite | None = None
+
+    def on_left_mouse_button_down_event(self, event):
+        """Note the press, then remove and re-add the other sprite."""
+        self.received.append(('on_left_mouse_button_down_event', (event,)))
+        other = required(self.other, what='the other sprite')
+        groups = other.groups()
+        other.kill()
+        other.add(*groups)
+
+
+@pytest.mark.draws_frames
+def test_a_sprite_removed_and_added_back_during_a_dispatch_still_gets_the_event():
+    """Removed then re-added before its turn: it is in the scene when reached, so it gets it."""
+    with running_widgets() as stage:
+        mover = SpriteThatPutsAnotherBack(rect=SPRITE_RECT, layer=0)
+        other = MouseSprite(rect=SPRITE_RECT, layer=1)
+        mover.other = other
+        _add(stage, mover, other)
+
+        stage.mouse_down(OVER_THE_SPRITE, button=1)
+
+        assert _calls(other, 'on_left_mouse_button_down_event') != []

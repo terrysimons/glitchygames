@@ -1325,6 +1325,26 @@ sequenceDiagram
     KM->>SCENE: on_key_chord_up_event(event, ())
 ```
 
+## A sprite removed during a dispatch gets no more of that event
+
+A press, drag, drop or control event is handed to a list of sprites (or handlers) made when the
+event began, one after another. A handler may remove a later one from the scene (a click that
+closes a dialog removes the dialog's buttons). The rule, the same as for collision callbacks
+(the owner, 2026-12-28, "removed means skipped"):
+
+- A sprite that was in the scene's group when the event began and is not when its turn comes is
+  skipped: it gets none of the rest of that event.
+- One removed and added back before its turn is in the group when reached, so it is handed the
+  event.
+- One added during the event is not in the list, so it waits for the next event.
+- A sprite that was not in the group at the start (handed the event by a game's own override) is
+  handed it, as before.
+
+`glitchygames.sprite_calls.skipping_removed` is the one walk; `Scene.sprites_not_removed` applies
+it to the scene's sprites (`hand_press_to_sprites`, every drag and drop handler, Bitmappy's own
+sprite loops), and `SceneManager.record_control_event` to the control event handlers. A release
+already asked each sprite as it was reached (`hand_release_to_pressed_sprites`).
+
 ## A press takes the keyboard focus
 
 A sprite with `is_active` True has the keyboard focus: the keys go to it. Mouse focus, above, is

@@ -3578,6 +3578,8 @@ class TestOnLeftMouseButtonDownEvent:
         )
         other_sprite = mocker.Mock(spec=['on_left_mouse_button_down_event'])
         mock_editor.sprites_at_position = mocker.Mock(return_value=[other_sprite])
+        # The press asks whether each sprite is still in the scene: a real group, not a mock
+        mock_editor.all_sprites = pygame.sprite.LayeredDirty()
         mock_editor.film_strip_scroll_offset = 3
         event = _make_event(pos=(15, 562), button=1)
 
@@ -6681,3 +6683,66 @@ class TestAWidgetPressedInTheEditorAndLetGoOfElsewhere:
             ] == expected_choices
             assert [item.name for item in items if item.is_active] == []
             assert scene.has_keyboard_focus() is False
+
+
+class _EditorEventWatcher(pygame.sprite.DirtySprite):
+    """A pygame sprite taking the editor's motion, drag and release, noting what it was handed.
+
+    ``removes`` is the sprite it takes out of the scene while handling the event named by
+    ``removing_in``.
+    """
+
+    def __init__(self, *, rect: pygame.Rect, layer: int) -> None:
+        super().__init__()
+        self.image = pygame.Surface(rect.size)
+        self.rect = rect
+        self._layer = layer
+        self.removes: _EditorEventWatcher | None = None
+        self.removing_in: str | None = None
+        self.handed: list[str] = []
+
+    def _take(self, handler_name: str) -> None:
+        self.handed.append(handler_name)
+        if self.removing_in == handler_name and self.removes is not None:
+            self.removes.kill()
+
+    def on_mouse_motion_event(self, event: object) -> None:
+        """Note the motion."""
+        self._take('on_mouse_motion_event')
+
+    def on_mouse_drag_event(self, event: object, trigger: object) -> None:
+        """Note the drag."""
+        self._take('on_mouse_drag_event')
+
+    def on_mouse_button_up_event(self, event: object) -> None:
+        """Note the release."""
+        self._take('on_mouse_button_up_event')
+
+
+@pytest.mark.draws_frames
+@pytest.mark.parametrize(
+    'handler_name', ['on_mouse_motion_event', 'on_mouse_drag_event', 'on_mouse_button_up_event']
+)
+def test_a_sprite_the_editor_removed_during_an_event_gets_no_more_of_it(handler_name):
+    """Removed means skipped (the owner, 2026-12-28): the editor's own sprite loops follow it.
+
+    The first watcher removes the second while it handles the event, so the second, already out
+    of the scene, is not handed the rest of that same event.
+    """
+    with running_editor_with_posted_input(UndoingEditor) as editor:
+        place = editor.empty_place()
+        rect = pygame.Rect(place[0] - 3, place[1] - 3, 6, 6)
+        remover = _EditorEventWatcher(rect=rect, layer=50)
+        victim = _EditorEventWatcher(rect=rect.copy(), layer=51)
+        remover.removes = victim
+        remover.removing_in = handler_name
+        editor.scene.all_sprites.add(remover, victim)
+        editor.run_frame()
+
+        editor.mouse_down(place)
+        editor.move_mouse(place, buttons=(1, 0, 0))
+        editor.mouse_up(place)
+
+        assert handler_name in remover.handed
+        assert not victim.alive()
+        assert handler_name not in victim.handed
