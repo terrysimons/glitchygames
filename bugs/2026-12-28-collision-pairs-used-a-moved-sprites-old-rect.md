@@ -25,3 +25,22 @@
   detection helpers (pure functions of their arguments). Game-side callers of `check_overlap`
   (PaddleSlap balls/paddles and balls/balls, Brave Adventurer enemies and collectibles,
   Clockwork Keep cogs) are covered by their goldens, which are unchanged.
+
+## Follow-up (owner, 2026-12-28): a removed sprite is skipped
+
+- **Decision**: a sprite a callback removes from its layer, or kills (alive in a pygame group when
+  the pass began, in none now), is skipped by every remaining pair of the pass, as `sprite_a` and as
+  `sprite_b`. A bullet that destroys one enemy no longer hits a second one later in the pass. A
+  sprite removed and added back is tested again; a sprite never in a group is not "killed".
+  `check_single` skips removed layer sprites and ends when the checked sprite itself is killed
+  (it need not be in the layer). The immediate contract (later pairs see the moved sprite, earlier
+  pairs are not retested, so layer order matters) is the owner's choice over a collect-then-callback
+  design.
+- **Tests**: `TestRemovedSpritesAreSkippedForTheRestOfThePass` (9; 7 failed first, the other 2 guard
+  the never-in-a-group and removed-then-re-added cases).
+- **Sweep of sibling snapshot loops** (callbacks run over a list taken earlier): `CollisionManager`
+  both methods (fixed); scene mouse/key dispatch (`scenes/scene.py` `sprites_holding_the_press` and
+  `sprites_given_the_release` loops) and `_control_event_handlers` dispatch (`list(...)`) walk
+  snapshots, so a sprite removed by an earlier handler in the same dispatch still receives the
+  event: uncovered, not changed here (no test, no owner decision). No loop in `transitions/`
+  was found.
