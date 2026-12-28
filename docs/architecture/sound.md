@@ -335,6 +335,16 @@ The logic is one engine API, `glitchygames.audio.cache_inventory` (`inventory`, 
 `verify`, `fill`, returning frozen models), which the tools, the tests and the sound editor all
 call.
 
+The parts of the disk layer that are not about sound are not copied for each cache: the root
+variable, the one-plain-name game folder rule (and no game named `engine`), the write-aside-then-
+replace write, the cross-process write lock (none in the browser), the prune and the write
+observers are `glitchygames.disk_cache_files`, and the folder walk behind `inventory` and `clear`
+is `glitchygames.cache_inventory_kinds`. The sound cache calls them with its own `CacheKind`
+(`sounds`, `.wav`) and keeps the WAV file, its peak chunk, the listening folders and its names
+and limits. A test (`tests/test_disk_cache_shared_code.py`) fails if a cache module defines its
+own lock, prune or folder rule, so the sprite cache
+(`plans/2026-12-28-persistent-sprite-compile-cache.md`) uses the same code.
+
 ## Voices, channels and buses
 
 The mixer's channels are partitioned once at startup: the live voice pool (`--live-voice-pool`,
@@ -729,8 +739,10 @@ At start, `startup.py`'s `StartupSounds` requests the game's declared `SOUNDS` t
 | `mix.py` | `Mix` and `MixPart`: instrument parts compiled into one sound, optionally an exact loop. |
 | `render.py` | `render_sound`: a `SoundSpec` in, mono float64 samples out. |
 | `synth.py` | The numpy toolkit under the renderers: oscillators (PolyBLEP for the built-in saw, square and pulses), envelopes, filters, mixing, `to_pcm16`. |
-| `disk_cache.py` | The disk layer: one WAV per sound, its peak, the per-game folder and limit. |
+| `disk_cache.py` | The disk layer: one WAV per sound, its peak, the per-game folder and limit. What is not about sound is shared (below). |
 | `cache_inventory.py` | The cache's operations (`inventory`, `clear`, `verify`, `fill`), the one API the tools and the tests call. |
+| `../disk_cache_files.py` | Shared with every disk cache (the sprite cache will use it): the root variable's three states, the game-folder rule, the atomic write, the write lock, the prune and the write observers. |
+| `../cache_inventory_kinds.py` | Shared with every disk cache: the folder walk behind `inventory`, `clear` and `keep_newest_engine_versions`, parameterized by a `CacheKind` (folder name, file suffix). |
 | `accounting.py` | `AudioAccountant`: each frame's audio work and the compile log, for the recording and the Audio panel. |
 | `voices.py` | The mixer's channel partition and the `VoiceTable`: plays, steals, delayed plays, scene ownership, an inner game's channels. |
 | `buses.py` | The bus tree under `master`: volume, mute, solo and channel reservations. |

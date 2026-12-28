@@ -222,9 +222,9 @@ git, a git archive, or a build stamp; held by every recorded run.
   (unset: the platform cache folder; empty: no disk layer, as the test harness sets; a test wanting
   the disk uses `disk_sound_cache`). Samples are shared process-wide (`ENGINE_SOUND_CACHE`). Cache
   operations are one API, `audio/cache_inventory.py` (`inventory`, `clear`, `verify`, `fill`); the
-  `sound-cache-{list,size,verify,clear,fill}` tools only call it. The listening WAVs (every
-  instrument's range, the pipe demos and tunes) are `audio/listening/`, rendered by
-  `listening-instruments` and `listening-pipes` into `<root>/listening/<render version>/`.
+  `sound-cache-{list,size,verify,clear,fill}` tools only call it; lock, prune, atomic write, folder
+  rules and walk are shared: `disk_cache_files.py`, `cache_inventory_kinds.py`. Listening WAVs
+  (`audio/listening/`): `listening-{instruments,pipes}` write `<root>/listening/<version>/`.
 - Live sounds: `audio.sound(Instrument(..., live=True)).start(owner=...)` returns a
   `LiveSoundHandle` (`set`, `release`, `stop`, `cancel`); parameters and routes are in
   `audio/live_controls.py`, the voice in `audio/live_instrument.py`. The older toolkit
