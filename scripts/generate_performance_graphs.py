@@ -45,7 +45,7 @@ from enum import StrEnum
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, Final
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 
 from glitchygames.checks import required
 from glitchygames.code_tree import commit_code_tree, landed_commits, run_git
@@ -304,6 +304,21 @@ class BucketPlacement(BaseModel):
     counts: PlacementCounts
 
 
+class ManifestLine(BaseModel):
+    """One line of the placements manifest: a row's object key and the main commit it is shown at.
+
+    Attributes:
+        key: The row's object key in the bucket.
+        commit: The full commit hash.
+
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    key: str
+    commit: str
+
+
 def read_manifest(*, mirror: Path) -> dict[str, str]:
     """Read the placements manifest the sync mirrored: object key -> main commit.
 
@@ -326,16 +341,12 @@ def read_manifest(*, mirror: Path) -> dict[str, str]:
         if not line.strip():
             continue
         try:
-            entry = json.loads(line)
-        except json.JSONDecodeError:
+            placement = ManifestLine.model_validate_json(line)
+        except ValidationError:
+            # Not JSON, or not a {commit, key} object: both are invalid JSON for the model
             unreadable_lines += 1
             continue
-        key = entry.get('key') if isinstance(entry, dict) else None
-        commit = entry.get('commit') if isinstance(entry, dict) else None
-        if not isinstance(key, str) or not isinstance(commit, str):
-            unreadable_lines += 1
-            continue
-        manifest[key] = commit
+        manifest[placement.key] = placement.commit
     if unreadable_lines:
         LOG.warning('Skipped %d unreadable lines of the placements manifest', unreadable_lines)
     return manifest
