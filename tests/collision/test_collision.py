@@ -17,6 +17,9 @@ from glitchygames.collision.bounds import opaque_bounds, trims_transparent_hitbo
 from glitchygames.collision.detection import snapped_world_position
 from glitchygames.collision.layers import get_sprite_collision_rect
 from glitchygames.pixel_snap import PixelSnapMode, set_active_default_snap_mode
+from glitchygames.sprites import RootSprite
+from glitchygames.sprites import root_sprite as root_sprite_module
+from glitchygames.sprites.root_sprite import FIXED_IMAGE_CHECK_VARIABLE, FixedImageChangedError
 
 
 def _default_rect(world_x: float, world_y: float, size: int = 32) -> pygame.Rect:
@@ -663,6 +666,169 @@ class TestVisiblePixelCollisionRect:
         hits: list[tuple] = []
         manager.check_overlap('balls', 'balls', callback=lambda a, b: hits.append((a, b)))
         assert hits == []
+
+
+class CountingSurface(pygame.Surface):
+    """A surface that counts how often its visible pixels are measured (get_bounding_rect)."""
+
+    measure_count = 0
+
+    def get_bounding_rect(self, min_alpha: int = 1) -> pygame.Rect:
+        """Count the measure, then answer as pygame does."""
+        self.measure_count += 1
+        return super().get_bounding_rect(min_alpha)
+
+
+def _counting_image(*, visible: pygame.Rect) -> CountingSurface:
+    """A transparent counting image with one visible block."""
+    image = CountingSurface((20, 20), pygame.SRCALPHA)
+    image.fill((0, 255, 0, 255), visible)
+    return image
+
+
+class FixedImageWorldSprite(RootSprite):
+    """A world sprite that declares its image fixed: drawn once, never changed."""
+
+    IMAGE_IS_FIXED = True
+
+    def __init__(self, *, image: CountingSurface):
+        """Initialize the test double."""
+        super().__init__()
+        self.counted_image = image  # the same surface, typed as the counting one
+        self.image = image
+        self.rect = image.get_rect()
+        self.world_x = 100.0
+        self.world_y = 50.0
+
+
+class RedrawnWorldSprite(FixedImageWorldSprite):
+    """The same sprite without the declaration: the engine must assume its image changes."""
+
+    IMAGE_IS_FIXED = False
+
+
+class FixedImageScreenSprite(FixedImageWorldSprite):
+    """A fixed-image sprite with no world position: collides from its screen rect."""
+
+    def __init__(self, *, image):
+        """Initialize the test double."""
+        super().__init__(image=image)
+        del self.world_x
+        del self.world_y
+        self.rect = image.get_rect(topleft=(30, 40))
+
+
+class TestSpritesCanDeclareAFixedImage:
+    """A sprite that declares IMAGE_IS_FIXED has what depends on its image measured once."""
+
+    @pytest.fixture(autouse=True)
+    def check_fixed_images(self, monkeypatch):
+        """The trap is on, as the harness runs every test."""
+        monkeypatch.setenv(FIXED_IMAGE_CHECK_VARIABLE, '1')
+
+    def test_a_fixed_image_is_measured_once_however_often_the_hitbox_is_asked_for(self):
+        """Ten collision rects of a sprite drawn once measure its picture once, not ten times."""
+        sprite = FixedImageWorldSprite(image=_counting_image(visible=pygame.Rect(2, 10, 6, 5)))
+
+        rects = [get_sprite_collision_rect(sprite) for _ in range(10)]
+
+        assert rects == [pygame.Rect(102, 60, 6, 5)] * 10
+        assert sprite.counted_image.measure_count == 1
+
+    def test_a_sprite_that_does_not_declare_it_is_measured_every_time(self):
+        """Without the declaration the engine cannot know the picture is unchanged."""
+        sprite = RedrawnWorldSprite(image=_counting_image(visible=pygame.Rect(2, 10, 6, 5)))
+
+        for _ in range(10):
+            get_sprite_collision_rect(sprite)
+
+        assert sprite.counted_image.measure_count == 10
+
+    def test_a_screen_sprite_with_a_fixed_image_is_measured_once(self):
+        """The rect-only path (no world position) uses the same declaration."""
+        sprite = FixedImageScreenSprite(image=_counting_image(visible=pygame.Rect(5, 5, 4, 4)))
+
+        rects = [get_sprite_collision_rect(sprite) for _ in range(10)]
+
+        assert rects == [pygame.Rect(35, 45, 4, 4)] * 10
+        assert sprite.counted_image.measure_count == 1
+
+    def test_the_rect_equals_what_measuring_every_time_gives(self):
+        """Declaring the image fixed never changes an answer, only how often it is worked out."""
+        image = _counting_image(visible=pygame.Rect(3, 4, 7, 8))
+        fixed = FixedImageWorldSprite(image=image)
+        measured = RedrawnWorldSprite(image=image)
+
+        assert get_sprite_collision_rect(fixed) == get_sprite_collision_rect(measured)
+
+    def test_replacing_the_image_measures_the_new_one(self):
+        """A new surface is allowed: the cache belongs to the surface it measured."""
+        sprite = FixedImageWorldSprite(image=_counting_image(visible=pygame.Rect(2, 10, 6, 5)))
+        assert get_sprite_collision_rect(sprite) == pygame.Rect(102, 60, 6, 5)
+
+        replacement = _counting_image(visible=pygame.Rect(0, 0, 9, 9))
+        sprite.image = replacement
+
+        assert get_sprite_collision_rect(sprite) == pygame.Rect(100, 50, 9, 9)
+        assert get_sprite_collision_rect(sprite) == pygame.Rect(100, 50, 9, 9)
+        assert replacement.measure_count == 1
+
+    def test_drawing_into_a_fixed_image_is_caught_at_the_next_use(self):
+        """The declaration is checked, not trusted: a redraw after the first measure fails."""
+        sprite = FixedImageWorldSprite(image=_counting_image(visible=pygame.Rect(2, 10, 6, 5)))
+        get_sprite_collision_rect(sprite)
+
+        sprite.image.fill((255, 0, 0, 255), pygame.Rect(0, 0, 3, 3))
+
+        with pytest.raises(FixedImageChangedError, match='FixedImageWorldSprite'):
+            get_sprite_collision_rect(sprite)
+
+    def test_a_draw_made_before_the_first_measure_is_the_fixed_image(self):
+        """Only a change after the image was first relied on is a breach."""
+        image = _counting_image(visible=pygame.Rect(2, 10, 6, 5))
+        sprite = FixedImageWorldSprite(image=image)
+        image.fill((255, 0, 0, 255), pygame.Rect(0, 0, 3, 3))
+
+        assert get_sprite_collision_rect(sprite) == pygame.Rect(100, 50, 8, 15)
+        assert get_sprite_collision_rect(sprite) == pygame.Rect(100, 50, 8, 15)
+
+    def test_the_trap_is_off_unless_asked_for(self, monkeypatch, mocker):
+        """Players pay nothing for the check: off, no pixel is hashed and a redraw is not seen."""
+        monkeypatch.delenv(FIXED_IMAGE_CHECK_VARIABLE)
+        fingerprint_spy = mocker.spy(root_sprite_module, '_pixel_fingerprint')
+        sprite = FixedImageWorldSprite(image=_counting_image(visible=pygame.Rect(2, 10, 6, 5)))
+        get_sprite_collision_rect(sprite)
+
+        sprite.image.fill((255, 0, 0, 255), pygame.Rect(0, 0, 3, 3))
+
+        assert get_sprite_collision_rect(sprite) == pygame.Rect(102, 60, 6, 5)
+        assert fingerprint_spy.call_count == 0
+
+    def test_only_the_value_one_turns_the_trap_on(self, monkeypatch):
+        """The variable is read at each use: any other value is off."""
+        monkeypatch.setenv(FIXED_IMAGE_CHECK_VARIABLE, '0')
+        sprite = FixedImageWorldSprite(image=_counting_image(visible=pygame.Rect(2, 10, 6, 5)))
+        get_sprite_collision_rect(sprite)
+        sprite.image.fill((255, 0, 0, 255), pygame.Rect(0, 0, 3, 3))
+
+        assert get_sprite_collision_rect(sprite) == pygame.Rect(102, 60, 6, 5)
+
+    def test_turning_the_trap_on_later_takes_the_pixels_then_as_the_baseline(self, monkeypatch):
+        """Measured with the check off, the first checked use is the baseline; a draw then fails."""
+        monkeypatch.delenv(FIXED_IMAGE_CHECK_VARIABLE)
+        sprite = FixedImageWorldSprite(image=_counting_image(visible=pygame.Rect(2, 10, 6, 5)))
+        get_sprite_collision_rect(sprite)
+
+        monkeypatch.setenv(FIXED_IMAGE_CHECK_VARIABLE, '1')
+        get_sprite_collision_rect(sprite)
+        sprite.image.fill((255, 0, 0, 255), pygame.Rect(0, 0, 3, 3))
+
+        with pytest.raises(FixedImageChangedError):
+            get_sprite_collision_rect(sprite)
+
+    def test_the_default_is_not_fixed(self):
+        """A sprite says nothing and its image is assumed to change."""
+        assert RootSprite.IMAGE_IS_FIXED is False
 
 
 class TestSnappedCollisionPosition:
