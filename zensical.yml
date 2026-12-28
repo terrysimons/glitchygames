@@ -48,6 +48,7 @@ nav:
     - "glitchygames/index.md"
     - glitchygames.api: "glitchygames/api/index.md"
     - glitchygames.audio: "glitchygames/audio/index.md"
+    - glitchygames.camera: "glitchygames/camera/index.md"
     - glitchygames.collision: "glitchygames/collision/index.md"
     - glitchygames.color: "glitchygames/color/index.md"
     - glitchygames.effects: "glitchygames/effects/index.md"
