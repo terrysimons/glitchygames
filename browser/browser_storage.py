@@ -8,7 +8,9 @@ the saves' folder, then ``mount_engine_caches``: the sound cache's and the font 
 flushes after every save (glitchygames.state ``observe_disk_save_changes``), after every burst
 of written sounds and stored fonts (glitchygames.audio.disk_cache ``observe_sound_writes`` and
 glitchygames.fonts.font_cache ``observe_font_writes``, through ``flush_soon``), and when the
-page is hidden. Verified across reloads in Chromium and WebKit (../pygame-ce-wasm, results V1-*);
+page is hidden. The page's "Clear saved data" button empties every mounted folder and writes that
+back (``clear_stored_files``, ``install_clear_saved_data_button``).
+Verified across reloads in Chromium and WebKit (../pygame-ce-wasm, results V1-*);
 the font cache across reloads in Chrome (Task 17 of
 plans/2026-12-06-font-library-3-fetcher-and-cache-tools.md).
 """
@@ -17,13 +19,18 @@ import asyncio
 import errno
 import logging
 import os
+import shutil
 from pathlib import Path
-from typing import Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 import js
 import pyodide_js
+from browser_page import element_by_id
 from browser_tasks import start_in_background
 from pyodide.ffi import JsException, create_once_callable, create_proxy, jsnull
+
+if TYPE_CHECKING:
+    from pyodide.ffi import JsProxy
 
 LOG = logging.getLogger('game.browser')
 
@@ -80,6 +87,29 @@ _pending_flushes: set[asyncio.Task[str | None]] = set()
 # (a request asks for one more pass after it), 'again' (that pass is owed)
 _sound_flush_state: set[str] = set()
 
+# The folders mount_persistent_directory mounted: everything glitchygames stores in the browser
+# (saves, the font choice, downloaded fonts, cached sounds) is in them, and nothing else is
+_mounted_folders: list[Path] = []
+
+# Holds 'cleared' once the page's stored files were cleared: the page is about to reload, so a
+# write-back now (a late save, a cached sound, the page hiding as it reloads) would refill
+# IndexedDB
+_clearing_state: set[str] = set()
+
+# The clicks' own tasks (apart from the flushes: clearing waits for those, never for itself)
+_pending_clears: set[asyncio.Task[None]] = set()
+
+# What the page's "Clear saved data" confirmation says: saves are the player's data, so it says
+# they go, and that every game on this site shares these stores (IDBFS keeps one database per
+# mounted folder, per site, not per game)
+CLEAR_CONFIRMATION = (
+    'Clear saved data?\n\n'
+    'This deletes everything GlitchyGames stored in this browser for this site, for every '
+    'GlitchyGames game on it: saves (your progress is deleted too), downloaded fonts and your '
+    'font choice, and cached sounds.\n\n'
+    'This cannot be undone. The page reloads afterwards.'
+)
+
 
 async def _sync(*, populate: bool) -> str | None:
     """Run FS.syncfs and wait for its callback.
@@ -113,6 +143,7 @@ async def mount_persistent_directory(path: str) -> dict[str, object]:
     try:
         file_system.mount(file_system.filesystems.IDBFS, js.Object.new(), path)
         report['mounted'] = True
+        _mounted_folders.append(Path(path))
     except MOUNT_ERRORS as error:
         report['mounted'] = f'FAILED: {type(error).__name__}: {error_text(error)}'
         return report
@@ -130,6 +161,8 @@ async def flush() -> str | None:
     Returns:
         None on success, else the error text.
     """
+    if 'cleared' in _clearing_state:
+        return None
     error = await _sync(populate=False)
     if error is not None:
         LOG.warning('Writing the stored files back to IndexedDB failed: %s', error)
@@ -187,6 +220,92 @@ async def _sound_flush_passes() -> str | None:
                 return error
     finally:
         _sound_flush_state.discard('running')
+
+
+class ClearFailedError(Exception):
+    """The stored files could not all be removed, or their removal could not be written back."""
+
+
+def _remove_folder_contents(folder: Path) -> list[str]:
+    """Remove everything inside ``folder`` (the mounted folder itself stays: it is a mount point).
+
+    Returns:
+        One text per entry that could not be removed.
+    """
+    problems: list[str] = []
+    for entry in sorted(folder.iterdir()):
+        try:
+            if entry.is_dir() and not entry.is_symlink():
+                shutil.rmtree(entry)
+            else:
+                entry.unlink()
+        except OSError as error:
+            problems.append(f'{entry}: {error}')
+    return problems
+
+
+async def clear_stored_files() -> None:
+    """Delete everything glitchygames stores in this browser: every mounted folder, then IndexedDB.
+
+    The IDBFS databases themselves are not deleted: Emscripten keeps each one's connection open,
+    so ``indexedDB.deleteDatabase`` would sit blocked until the page unloads. Emptying the
+    mounted folders and writing that back removes every record from them through IDBFS's own
+    path. Flushes in flight finish first (a second FS.syncfs must not overlap), and afterwards
+    none starts (``flush`` does nothing), so nothing refills the stores before the reload.
+
+    Raises:
+        ClearFailedError: When a file could not be removed or the write-back failed; the stored
+            data is then still there.
+    """
+    _clearing_state.add('cleared')
+    # A flush_soon pass scheduled for the next turn starts as a task first; then wait out each
+    # flush in flight (a finished pass owes none: with 'cleared' set, flush() writes nothing)
+    await asyncio.sleep(0)
+    while _pending_flushes:
+        await asyncio.wait(set(_pending_flushes))
+    problems = [
+        problem for folder in _mounted_folders for problem in _remove_folder_contents(folder)
+    ]
+    if problems:
+        message = 'Could not remove ' + '; '.join(problems)
+        raise ClearFailedError(message)
+    error = await _sync(populate=False)
+    if error is not None:
+        message = f'Could not write the cleared storage back to IndexedDB: {error}'
+        raise ClearFailedError(message)
+
+
+async def _confirm_and_clear() -> None:
+    """Ask the player; on OK clear the stored files and reload the page, else do nothing."""
+    if not js.confirm(CLEAR_CONFIRMATION):
+        return
+    try:
+        await clear_stored_files()
+    except ClearFailedError as error:
+        LOG.exception('Clearing the saved data failed')
+        status = element_by_id(element_id='status')
+        if status is not None:
+            status.textContent = f'The saved data could not be cleared ({error}). Reload to retry.'
+        return
+    js.location.reload()
+
+
+def install_clear_saved_data_button(*, button: JsProxy) -> None:
+    """Make the page's "Clear saved data" button work (index.html ships it disabled).
+
+    Args:
+        button: The page's button element.
+    """
+
+    def on_click(_event: object) -> None:
+        start_in_background(
+            work=_confirm_and_clear(),
+            description='Clearing the saved data',
+            keep_in=_pending_clears,
+        )
+
+    button.addEventListener('click', create_proxy(on_click))
+    button.disabled = False
 
 
 def flush_on_page_hide() -> None:

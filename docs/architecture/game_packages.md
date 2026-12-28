@@ -264,6 +264,31 @@ In `scripts/build_browser_bundle.py`, a `GAMES` entry: its `module` and `scene_c
 a `TOUCH_LAYOUTS` entry for its touch controls. `tests/test_build_browser_bundle.py` pins which
 games ship member packages. Demos have no browser build.
 
+### What a game's page stores, and the "Clear saved data" button
+
+A browser game keeps data only in IndexedDB, through Emscripten's IDBFS: `browser/boot.py` mounts
+`~/.local/share` (saves: `glitchygames.state.open_saves`, one folder per game) and the engine's
+cache root, `~/.cache/glitchygames` (compiled sounds, downloaded fonts and the font loader's
+remembered choice, `fonts/font-consent.toml`), and `browser/browser_storage.py` writes each
+change back (`FS.syncfs`). It stores nothing in `localStorage`, Cache Storage or a service
+worker: the page only reads the docs site's color scheme from `localStorage`, which is the docs
+site's, not ours. IDBFS names a database by its mounted folder, so every game served from one
+site shares them (a player's saves for all games, and one font cache).
+
+Every game's page (the shared template, `browser/index.html`) has a "Clear saved data" button in
+the page's header beside the game's title, outside the canvas. It starts disabled and boot
+enables it once the folders are mounted. Pressing it asks with `confirm()` (the text says saves
+are deleted too, for every GlitchyGames game on the site, and that it cannot be undone); on Cancel
+nothing happens. On OK `browser_storage.clear_stored_files` waits for any write-back in flight,
+empties every mounted folder (never the folders themselves, and nothing outside them), writes
+that back to IndexedDB, and reloads the page, so the game starts as a first visit: the font
+prompt shows again. After the clearing no write-back starts, so a late save or the reload's own
+page-hide flush cannot refill the stores. If a removal or the write-back fails, the page stays,
+the status line says the data could not be cleared and the log has the cause. The databases are
+emptied, not deleted: IDBFS keeps its connection open, so `indexedDB.deleteDatabase` would block
+until the page unloads (from Emscripten's `libidbfs.js`; not measured in a page). In landscape on a touch device the header is hidden (the canvas fills the
+screen); rotate to portrait to reach it.
+
 ### 5. The docs
 
 - `docs/games/<game>.md` (a game) or a section of the page for the feature a demo shows (the

@@ -26,6 +26,7 @@ import pytest
 
 from tests.browser_page_stand_ins import (
     StandInDocument,
+    StandInElement,
     StandInJsNull,
     StandInWindow,
     page_log_records,
@@ -42,6 +43,7 @@ pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 BROWSER_STORAGE_PATH = PROJECT_ROOT / 'browser' / 'browser_storage.py'
 BROWSER_TASKS_PATH = PROJECT_ROOT / 'browser' / 'browser_tasks.py'
+BROWSER_PAGE_PATH = PROJECT_ROOT / 'browser' / 'browser_page.py'
 # Event-loop turns a test may take to settle; past it the test fails loudly instead of hanging
 TURN_LIMIT = 1000
 
@@ -63,6 +65,9 @@ class StandInFileSystem:
         self.in_flight = 0
         self.most_in_flight = 0
         self.pending_callbacks: list[Callable[[object], None]] = []
+        # Called as each write-back starts: a test reads what is on disk then (IDBFS reads the
+        # mounted folders when FS.syncfs starts, so that is what a write-back stores)
+        self.on_write_back_start: Callable[[], None] | None = None
         # Injected failures: what mount or syncfs throws at once, and the error a load's
         # callback is given in place of JS null
         self.mount_error: Exception | None = None
@@ -95,6 +100,8 @@ class StandInFileSystem:
             asyncio.get_running_loop().call_soon(callback, result)
             return
         self.write_backs += 1
+        if self.on_write_back_start is not None:
+            self.on_write_back_start()
         self.in_flight += 1
         self.most_in_flight = max(self.most_in_flight, self.in_flight)
 
@@ -132,15 +139,50 @@ class StandInPyodideJs(types.ModuleType):
     FS: StandInFileSystem
 
 
+class StandInConfirm:
+    """``window.confirm(text)``: answers as the player does (set by the test), keeping the text."""
+
+    def __init__(self) -> None:
+        """Start answering Cancel."""
+        self.answer = False
+        self.prompts: list[str] = []
+
+    def __call__(self, text: str) -> bool:
+        """Show the dialog.
+
+        Returns:
+            What the player chose: True for OK.
+        """
+        self.prompts.append(text)
+        return self.answer
+
+
+class StandInLocation:
+    """``location``: ``reload()`` is counted, and a test may read the page's state as it happens."""
+
+    def __init__(self) -> None:
+        """Start never reloaded."""
+        self.reloads = 0
+        self.on_reload: Callable[[], None] | None = None
+
+    def reload(self) -> None:
+        """Reload the page."""
+        self.reloads += 1
+        if self.on_reload is not None:
+            self.on_reload()
+
+
 class StandInJs(types.ModuleType):
-    """``js`` as far as browser_storage uses it: a mount's options, ``window`` and ``document``."""
+    """``js`` as far as browser_storage uses it: a mount's options, the page, its dialogs."""
 
     Object: types.SimpleNamespace
     window: StandInWindow
     document: StandInDocument
+    confirm: StandInConfirm
+    location: StandInLocation
 
 
-def stand_in_js() -> StandInJs:
+def stand_in_js(*, jsnull: StandInJsNull) -> StandInJs:
     """Return the ``js`` stand-in.
 
     Returns:
@@ -149,7 +191,15 @@ def stand_in_js() -> StandInJs:
     module = StandInJs('js')
     module.Object = types.SimpleNamespace(new=object)
     module.window = StandInWindow(framed=False)
-    module.document = StandInDocument(jsnull=StandInJsNull(), elements=[])
+    module.document = StandInDocument(
+        jsnull=jsnull,
+        elements=[
+            StandInElement(tag='button', element_id='clear-saved-data'),
+            StandInElement(tag='p', element_id='status'),
+        ],
+    )
+    module.confirm = StandInConfirm()
+    module.location = StandInLocation()
     return module
 
 
@@ -160,7 +210,7 @@ def load_browser_storage(*, mocker: MockerFixture) -> tuple[types.ModuleType, St
         The module and its stand-in file system.
 
     """
-    jsnull = object()
+    jsnull = StandInJsNull()
     file_system = StandInFileSystem(jsnull=jsnull)
     pyodide_ffi = StandInPyodideFfi('pyodide.ffi')
     pyodide_ffi.create_once_callable = lambda function: function
@@ -171,7 +221,7 @@ def load_browser_storage(*, mocker: MockerFixture) -> tuple[types.ModuleType, St
     pyodide.ffi = pyodide_ffi
     pyodide_js = StandInPyodideJs('pyodide_js')
     pyodide_js.FS = file_system
-    js_module = stand_in_js()
+    js_module = stand_in_js(jsnull=jsnull)
     mocker.patch.dict(
         'sys.modules',
         {
@@ -185,6 +235,7 @@ def load_browser_storage(*, mocker: MockerFixture) -> tuple[types.ModuleType, St
     module = types.ModuleType('browser_storage')
     for name, path in (
         ('browser_tasks', BROWSER_TASKS_PATH),
+        ('browser_page', BROWSER_PAGE_PATH),
         ('browser_storage', BROWSER_STORAGE_PATH),
     ):
         specification = importlib.util.spec_from_file_location(name, path)
@@ -220,7 +271,9 @@ async def settle(*, storage: types.ModuleType, file_system: StandInFileSystem) -
         await asyncio.sleep(0)
         if file_system.pending_callbacks:
             file_system.finish_one()
-        elif not storage._sound_flush_state and not storage._pending_flushes:
+        elif not (
+            storage._sound_flush_state or storage._pending_flushes or storage._pending_clears
+        ):
             return
     message = f'storage did not settle within {TURN_LIMIT} event-loop turns'
     raise AssertionError(message)
@@ -760,3 +813,291 @@ def test_hiding_the_page_starts_a_flush(
         listened_type
         for listened_type, _ in (*storage.js.window.listeners, *storage.js.document.listeners)
     ) == ['pagehide', 'visibilitychange']
+
+
+# --- the page's "Clear saved data" button (browser/index.html): everything the page stores
+
+
+def mount_with_files(
+    *, storage: types.ModuleType, tmp_path: Path, files: dict[str, str]
+) -> list[Path]:
+    """Mount two folders (the saves', the caches') and put each file (path under tmp_path) in one.
+
+    Returns:
+        The two mounted folders.
+    """
+    saves, caches = tmp_path / 'share', tmp_path / 'cache'
+    for folder in (saves, caches):
+        asyncio.run(storage.mount_persistent_directory(str(folder)))
+    for name, text in files.items():
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding='utf-8')
+    return [saves, caches]
+
+
+STORED_FILES = {
+    'share/zombies/saves.toml': 'a save',
+    'cache/glitchygames/fonts/font-consent.toml': 'consent',
+    'cache/glitchygames/fonts/Tiny5.ttf': 'a downloaded font',
+    'cache/glitchygames/sounds/hit.wav': 'a sound',
+    'cache/loose.toml': 'a file straight in a mounted folder',
+}
+
+
+def left_in(folders: list[Path]) -> list[str]:
+    """Return what each folder still holds (its files' paths below it), sorted.
+
+    Returns:
+        The paths.
+    """
+    return sorted(
+        str(path.relative_to(folder))
+        for folder in folders
+        for path in folder.rglob('*')
+        if path.is_file()
+    )
+
+
+def test_clearing_removes_every_stored_file_and_keeps_the_mounted_folders(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    """Saves, the font choice, fonts and sounds go; the folders IDBFS mounted stay mounted."""
+    storage, file_system = load_browser_storage(mocker=mocker)
+    folders = mount_with_files(storage=storage, tmp_path=tmp_path, files=STORED_FILES)
+    stored_when_written_back: list[list[str]] = []
+    file_system.on_write_back_start = lambda: stored_when_written_back.append(left_in(folders))
+
+    async def clear() -> None:
+        clearing = asyncio.ensure_future(storage.clear_stored_files())
+        await run_until(lambda: len(file_system.pending_callbacks) == 1)
+        file_system.finish_one()
+        await clearing
+
+    asyncio.run(clear())
+
+    assert left_in(folders) == []
+    assert all(folder.is_dir() for folder in folders)
+    # One write-back, started after the removal: IndexedDB stores the empty folders
+    assert stored_when_written_back == [[]]
+
+
+def test_clearing_touches_only_the_folders_the_page_mounted(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    """A file beside the mounted folders (the opened files') is not glitchygames' store."""
+    storage, file_system = load_browser_storage(mocker=mocker)
+    folders = mount_with_files(
+        storage=storage, tmp_path=tmp_path, files={**STORED_FILES, 'opened/sprite.toml': 'kept'}
+    )
+
+    async def clear() -> None:
+        clearing = asyncio.ensure_future(storage.clear_stored_files())
+        await run_until(lambda: len(file_system.pending_callbacks) == 1)
+        file_system.finish_one()
+        await clearing
+
+    asyncio.run(clear())
+
+    assert left_in(folders) == []
+    assert (tmp_path / 'opened' / 'sprite.toml').read_text(encoding='utf-8') == 'kept'
+
+
+def test_clearing_waits_for_a_write_back_in_flight_before_removing_anything(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    """A second FS.syncfs never overlaps the one running ("2 operations in flight at once")."""
+    storage, file_system = load_browser_storage(mocker=mocker)
+    folders = mount_with_files(storage=storage, tmp_path=tmp_path, files=STORED_FILES)
+
+    async def clear_during_a_flush() -> list[str]:
+        storage.flush_in_background()
+        await run_until(lambda: len(file_system.pending_callbacks) == 1)
+        clearing = asyncio.ensure_future(storage.clear_stored_files())
+        for _ in range(20):
+            await asyncio.sleep(0)
+        held = left_in(folders)
+        file_system.finish_one()  # the flush ends
+        await run_until(lambda: len(file_system.pending_callbacks) == 1)  # the clearing's own
+        file_system.finish_one()
+        await clearing
+        return held
+
+    held_while_flushing = asyncio.run(clear_during_a_flush())
+
+    assert sorted(held_while_flushing) == sorted([
+        'zombies/saves.toml',
+        'glitchygames/fonts/font-consent.toml',
+        'glitchygames/fonts/Tiny5.ttf',
+        'glitchygames/sounds/hit.wav',
+        'loose.toml',
+    ])
+    assert file_system.most_in_flight == 1
+    assert left_in(folders) == []
+
+
+def test_after_clearing_nothing_is_written_back_again(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    """The page is about to reload: a late save, sound or pagehide must not refill IndexedDB."""
+    storage, file_system = load_browser_storage(mocker=mocker)
+    mount_with_files(storage=storage, tmp_path=tmp_path, files=STORED_FILES)
+
+    async def clear_then_write() -> int:
+        clearing = asyncio.ensure_future(storage.clear_stored_files())
+        await run_until(lambda: len(file_system.pending_callbacks) == 1)
+        file_system.finish_one()
+        await clearing
+        before = file_system.write_backs
+        storage.flush_soon()
+        storage.flush_in_background()
+        await storage.flush()
+        await settle(storage=storage, file_system=file_system)
+        return file_system.write_backs - before
+
+    assert asyncio.run(clear_then_write()) == 0
+
+
+def test_a_write_back_that_fails_is_raised_so_the_page_does_not_reload(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    """If IndexedDB refuses the emptied folders the stored data is still there: say so."""
+    storage, file_system = load_browser_storage(mocker=mocker)
+    mount_with_files(storage=storage, tmp_path=tmp_path, files=STORED_FILES)
+    file_system.syncfs_error = storage.JsException('Unable to connect to IndexedDB')
+
+    with pytest.raises(storage.ClearFailedError, match='Unable to connect to IndexedDB'):
+        asyncio.run(storage.clear_stored_files())
+
+
+def test_a_file_that_cannot_be_removed_is_raised_naming_it(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    """A failed removal is not skipped: the stored data would come back after the reload."""
+    storage, _ = load_browser_storage(mocker=mocker)
+    mount_with_files(storage=storage, tmp_path=tmp_path, files=STORED_FILES)
+    mocker.patch.object(storage.shutil, 'rmtree', side_effect=OSError(errno.EBUSY, 'busy'))
+
+    with pytest.raises(storage.ClearFailedError, match='Could not remove'):
+        asyncio.run(storage.clear_stored_files())
+
+
+def installed_button(*, storage: types.ModuleType) -> StandInElement:
+    """Install the click handler on the page's button.
+
+    Returns:
+        The button.
+    """
+    button = storage.js.document.getElementById('clear-saved-data')
+    storage.install_clear_saved_data_button(button=button)
+    return button.wrapped
+
+
+def click_and_settle(
+    *, storage: types.ModuleType, file_system: StandInFileSystem, button: StandInElement
+) -> None:
+    """Click the button and finish the page's write-backs."""
+
+    async def click() -> None:
+        button.dispatch(event_type='click')
+        await settle(storage=storage, file_system=file_system)
+
+    asyncio.run(click())
+
+
+def test_the_button_is_enabled_once_the_storage_is_ready(mocker: MockerFixture) -> None:
+    """index.html ships it disabled; boot enables it after the folders are mounted."""
+    storage, _ = load_browser_storage(mocker=mocker)
+    button = storage.js.document.getElementById('clear-saved-data').wrapped
+    button.disabled = True
+
+    installed_button(storage=storage)
+
+    assert button.disabled is False
+    assert [listened for listened, _, _ in button.listeners] == ['click']
+
+
+def test_cancelling_the_confirmation_deletes_nothing_and_does_not_reload(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    """Cancel leaves every stored file, starts no write-back and keeps the page."""
+    storage, file_system = load_browser_storage(mocker=mocker)
+    folders = mount_with_files(storage=storage, tmp_path=tmp_path, files=STORED_FILES)
+    button = installed_button(storage=storage)
+    storage.js.confirm.answer = False
+
+    click_and_settle(storage=storage, file_system=file_system, button=button)
+
+    assert len(storage.js.confirm.prompts) == 1
+    assert len(left_in(folders)) == len(STORED_FILES)
+    assert file_system.write_backs == 0
+    assert storage.js.location.reloads == 0
+
+
+def test_the_confirmation_says_saves_go_too_and_names_the_rest(mocker: MockerFixture) -> None:
+    """Saves are the player's data: the dialog says they are deleted, with the other stores."""
+    storage, file_system = load_browser_storage(mocker=mocker)
+    button = installed_button(storage=storage)
+
+    click_and_settle(storage=storage, file_system=file_system, button=button)
+
+    (prompt,) = storage.js.confirm.prompts
+    for phrase in ('saves', 'downloaded fonts', 'font choice', 'sounds', 'cannot be undone'):
+        assert phrase in prompt
+
+
+def test_confirming_clears_every_store_then_reloads_the_page_after_the_write_back(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    """OK: the folders are emptied, IndexedDB is written, and only then the page reloads."""
+    storage, file_system = load_browser_storage(mocker=mocker)
+    folders = mount_with_files(storage=storage, tmp_path=tmp_path, files=STORED_FILES)
+    button = installed_button(storage=storage)
+    storage.js.confirm.answer = True
+    written_back_before_reload: list[int] = []
+    storage.js.location.on_reload = lambda: written_back_before_reload.append(
+        file_system.write_backs - file_system.in_flight
+    )
+
+    click_and_settle(storage=storage, file_system=file_system, button=button)
+
+    assert left_in(folders) == []
+    assert storage.js.location.reloads == 1
+    assert written_back_before_reload == [1]
+
+
+@pytest.mark.expected_log('ERROR', 'game.browser', 'Clearing the saved data failed', count=1)
+def test_a_failed_clearing_says_so_on_the_page_and_does_not_reload(
+    mocker: MockerFixture, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The player sees that the data is still there, the log has the cause, the page stays."""
+    storage, file_system = load_browser_storage(mocker=mocker)
+    mount_with_files(storage=storage, tmp_path=tmp_path, files=STORED_FILES)
+    button = installed_button(storage=storage)
+    storage.js.confirm.answer = True
+    file_system.syncfs_error = storage.JsException('Unable to connect to IndexedDB')
+
+    with caplog.at_level(logging.ERROR, logger='game.browser'):
+        click_and_settle(storage=storage, file_system=file_system, button=button)
+
+    status = storage.js.document.getElementById('status').wrapped
+    assert 'could not be cleared' in status.textContent
+    assert storage.js.location.reloads == 0
+    assert any('Clearing the saved data failed' in message for message in caplog.messages)
+
+
+@pytest.mark.expected_log('ERROR', 'game.browser', 'Clearing the saved data failed', count=1)
+def test_a_failed_clearing_on_a_page_without_a_status_line_is_still_logged(
+    mocker: MockerFixture, tmp_path: Path
+) -> None:
+    """The status line is a courtesy: its absence never hides the failure or reloads."""
+    storage, file_system = load_browser_storage(mocker=mocker)
+    mount_with_files(storage=storage, tmp_path=tmp_path, files=STORED_FILES)
+    button = installed_button(storage=storage)
+    storage.js.document.body.children[:] = [button]
+    storage.js.confirm.answer = True
+    file_system.syncfs_error = storage.JsException('Unable to connect to IndexedDB')
+
+    click_and_settle(storage=storage, file_system=file_system, button=button)
+
+    assert storage.js.location.reloads == 0
