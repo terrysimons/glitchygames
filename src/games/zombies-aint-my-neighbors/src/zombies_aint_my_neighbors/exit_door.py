@@ -21,6 +21,8 @@ if TYPE_CHECKING:
 
 # The props BOM: opening is 3 frames of 0.08 s
 OPENING_SECONDS: Final = 3 * 0.08
+# The door's sprite file (the sprite kit compiles it ahead)
+SPRITE_FILE: Final = SPRITES_DIRECTORY / 'exit_door.toml'
 DOOR_SIZE: Final = 48
 
 
@@ -40,7 +42,7 @@ class ExitDoor(AnimatedSprite):
             groups: The sprite group to join (a group of its own when None).
 
         """
-        super().__init__(filename=str(SPRITES_DIRECTORY / 'exit_door.toml'), groups=groups)
+        super().__init__(filename=str(SPRITE_FILE), groups=groups)
         self.world_x = world_x
         self.world_y = world_y
         # Seconds since it began opening (None: shut)

@@ -89,6 +89,14 @@ its own playback and its own copies of everything else the load set, and an Arca
 what another game compiled. The compile's load logs the file's warnings (a skipped transition,
 say) once; the sprites loaded from it log none.
 
+A game that must not stall a frame on a big file compiles it a few pieces at a time with
+`AnimatedSprite.compile_file_in_slices(filename=...)`, a generator that yields each piece's cost
+(`ONE_PIECE` for a frame built or drawn, `PIECES_IN_A_PARSE` for the text's parse, which cannot be
+cut) and keeps the compile, under the key a load uses, when its last piece is done; the class's
+own load then finds it. The loader is written once as slices and a plain load runs them all, so
+the two compiles are the same (`tests/sprites/test_animated_sprite.py`, `TestCompileFileInSlices`,
+for every shipped sprite). Costs are counts, never times, so a replay slices as the live game did.
+
 A frame's `image` and `pixels` copy the shared surface and pixels on their first read
 (copy-on-write), so whatever a game or the editor then does with them, drawing into the surface
 included, changes only that sprite. Engine code reads frames through `read_only_image` and

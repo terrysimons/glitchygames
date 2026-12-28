@@ -88,7 +88,9 @@ def test_it_times_the_shipped_sprites_by_group_and_leaves_the_rest_out(repositor
     }
     assert set(rows) == {'mascot-demo', 'games, apps, engine assets'}
     for row in rows.values():
-        assert row.split()[-10] == '1'  # one sprite in each group
+        assert (
+            row.split()[-(len(benchmark_sprite_cache.STAGES) + 3)] == '1'
+        )  # one sprite in each group
         assert 'n/a' not in row
 
 
@@ -139,11 +141,11 @@ def test_a_stage_this_code_lacks_prints_not_available(repository, capsys, mocker
 
 def test_a_missing_loader_step_is_left_out_of_the_stages(monkeypatch):
     """A timer is installed only for a step the loader has."""
-    monkeypatch.delattr(animated.AnimatedSprite, '_frames_from_plans')
+    monkeypatch.delattr(animated.AnimatedSprite, '_frame_plan')
 
     with benchmark_sprite_cache.stage_timers(seconds_by_stage={}) as present:
-        assert 'frames' not in present
-        assert {'parse', 'plan', 'compile'} <= present
+        assert 'plan' not in present
+        assert {'parse', 'frames', 'drawn'} <= present
 
 
 def test_a_tree_without_frame_plans_times_no_image_stage_it_cannot_find(mocker):
@@ -164,7 +166,7 @@ def test_the_timers_leave_the_loader_as_they_found_it(repository):
     """The wrappers are removed when the run ends, so later loads are not timed or slowed."""
     before = {
         name: animated.AnimatedSprite.__dict__[name]
-        for name in ('_plan_toml_animations', '_frames_from_plans', '_compile_of_this_load')
+        for name in ('_frame_plan', '_create_optimized_surface', '_create_toml_frame')
     }
 
     benchmark_sprite_cache.benchmark(repository_root=repository, runs=1, match='')

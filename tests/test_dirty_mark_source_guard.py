@@ -43,7 +43,7 @@ DIRECT_MARKS_ALLOWED: dict[tuple[str, str], int] = {
     ('camera.py', 'ParallaxLayer.__init__'): 1,
     ('game_objects/paddle.py', 'BasePaddle.__init__'): 1,
     ('scenes/builtin_scenes/pause_scene.py', 'PauseOverlay.__init__'): 1,
-    ('sprites/animated.py', 'AnimatedSprite.__init__'): 1,
+    ('sprites/animated.py', 'AnimatedSprite._set_up_without_a_file'): 1,
     # A transition capture gives the player back the mode it recorded before hiding it
     ('scenes/scene.py', 'SceneManager._capture_outgoing_scene'): 1,
     ('scenes/scene.py', 'SceneManager._capture_arriving_scene'): 1,

@@ -20,6 +20,7 @@ from typing import IO, TYPE_CHECKING, Any, Final, NamedTuple, Self, cast, overri
 import pygame
 
 from glitchygames.animation import AnimationStateMachine
+from glitchygames.checks import required
 from glitchygames.collision.bounds import trims_transparent_hitbox
 from glitchygames.color import (
     MAGENTA_TRANSPARENCY_KEY,
@@ -68,6 +69,8 @@ from .tags import TAGS_KEY, normalize_sprite_tags
 from .tint import Tint, tinted
 
 if TYPE_CHECKING:
+    from collections.abc import Generator
+
     from glitchygames.lighting.pipeline import LightingStages
     from glitchygames.lighting.scene import SpriteLighting
     from glitchygames.sprites.compiled_sprites import CompiledSprite, SpriteKey
@@ -80,6 +83,51 @@ toml_tags_line = sprite_toml.toml_tags_line
 
 # The frame order lives in sprite_toml, shared with split_sprite_text; still importable from here
 frame_tables_in_load_order = sprite_toml.frame_tables_in_load_order
+
+
+class SliceResult[Result]:
+    """Where sliced work leaves what it made: the work sets it as it ends, the caller reads it."""
+
+    def __init__(self) -> None:
+        """Make an empty holder."""
+        self._made: Result | None = None
+
+    def make(self, value: Result) -> None:
+        """Keep what the work made."""
+        self._made = value
+
+    def made(self) -> Result:
+        """Return what the work made.
+
+        Returns:
+            What the work set (it sets it as its last step, so only a finished piece of work has).
+
+        """
+        return required(self._made, what='what the sliced work made (it has not finished)')
+
+
+# What a piece of sliced work costs, as a count of pieces (a count, never a measured time, so the
+# slicing is the same on every machine and in every replay): a frame built, or a frame's drawn
+# surface made, is one piece; parsing a sprite file's text (``tomllib``, which cannot be cut) is
+# the most one slice holds, as measured on the largest shipped sprite file (Zombies' kid: 8.4 ms
+# to parse against 0.35 ms for the mean piece)
+ONE_PIECE: Final = 1
+PIECES_IN_A_PARSE: Final = 12
+
+
+def run_slices_to_the_end(slices: Generator[int]) -> None:
+    """Run a sliced piece of work (a generator yielding between its pieces) to the end.
+
+    The loaders are written once, as slices (``AnimatedSprite.compile_file_in_slices`` runs them
+    a few at a time); a load that must not wait for anyone runs them all here.
+
+    Args:
+        slices: The work: after each piece it yields what the piece cost (``ONE_PIECE``,
+            ``PIECES_IN_A_PARSE``).
+
+    """
+    for _ in slices:
+        pass
 
 
 def _as_written_rgba(*, pixel: tuple[int, ...]) -> tuple[int, int, int, int]:
@@ -588,6 +636,18 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         groups: pygame.sprite.LayeredDirty[Any] | None = None,
     ) -> None:
         """Initialize the Sprite Animation prototype."""
+        self._set_up_without_a_file(groups=groups)
+        if filename:
+            self.load(filename)
+
+    def _set_up_without_a_file(
+        self: Self, *, groups: pygame.sprite.LayeredDirty[Any] | None = None
+    ) -> None:
+        """Set the sprite up as its constructor does before it loads a file.
+
+        A blank sprite of a class is this and nothing else (``compile_file_in_slices`` compiles on
+        one, as the constructor's own load would).
+        """
         # A RootSprite (its mouse and keyboard handlers), in the given group, or a group of its
         # own when None
         super().__init__(groups=groups)
@@ -709,9 +769,6 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         self._frame_anchor_reference_cache: tuple[tuple[SpriteFrame, ...], pygame.Rect] | None = (
             None
         )
-
-        if filename:
-            self.load(filename)
 
     def __getitem__(self: Self, animation_name: str) -> SpriteFrame | None:
         """Return the current frame of the specified animation.
@@ -2048,21 +2105,33 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             self.frame_manager.current_frame = 0
             self.log.debug('No animations available, set to empty')
 
-    def _load_toml(self: Self, filename: str, *, require_sprite_content: bool = False) -> None:
-        """Load animated sprite from TOML file: read the file's text and load the text.
+    @staticmethod
+    def _read_sprite_text(filename: str) -> str:
+        """Read a sprite file's text, as every load does.
+
+        Returns:
+            str: The text.
 
         Raises:
             FileNotFoundError: If the sprite file does not exist.
-            ValueError: If the file is not UTF-8 text or its TOML cannot be loaded.
+            ValueError: If the file is not UTF-8 text.
 
         """
         try:
             # Text mode: CRLF and a lone CR read as LF, whatever OS saved the file
-            text = Path(filename).read_text(encoding='utf-8')
+            return Path(filename).read_text(encoding='utf-8')
         except FileNotFoundError as e:
             raise FileNotFoundError(ERR_SPRITE_FILE_NOT_FOUND.format(filename)) from e
         except UnicodeDecodeError as e:
             raise ValueError(ERR_TOML_LOAD_FAILED.format(filename, e)) from e
+
+    def _load_toml(self: Self, filename: str, *, require_sprite_content: bool = False) -> None:
+        """Load animated sprite from TOML file: read the file's text and load the text.
+
+        A file that is missing, or not UTF-8 text, or whose TOML cannot be loaded, raises as
+        ``_read_sprite_text`` and ``load_text`` document.
+        """
+        text = self._read_sprite_text(filename)
         self.load_text(
             text=text, source_name=filename, require_sprite_content=require_sprite_content
         )
@@ -2143,20 +2212,94 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             CompiledSprite: The compile.
 
         """
-        is_one_sprite = self._load_text_uncached(
-            text=text, source_name=source_name, require_sprite_content=require_sprite_content
+        compiled: SliceResult[CompiledSprite] = SliceResult()
+        run_slices_to_the_end(
+            self.compile_text_in_slices(
+                text=text,
+                source_name=source_name,
+                result=compiled,
+                require_sprite_content=require_sprite_content,
+            )
         )
-        return self._compile_of_this_load(is_one_sprite=is_one_sprite)
+        return compiled.made()
 
-    def _compile_of_this_load(self: Self, *, is_one_sprite: bool) -> CompiledSprite:
-        """Return what this sprite's load set, read-only, its frames the compile's templates.
+    def compile_text_in_slices(
+        self: Self,
+        *,
+        text: str,
+        source_name: str,
+        result: SliceResult[CompiledSprite],
+        require_sprite_content: bool = False,
+    ) -> Generator[int]:
+        """Compile text as ``compile_text_by_loading`` does, yielding between its pieces of work.
+
+        Args:
+            text: The sprite file's TOML text.
+            source_name: What the text came from (a file name, a console).
+            result: Where the compile is left when the work ends.
+            require_sprite_content: Refuse text that is not one sprite (load_text).
+
+        Yields:
+            int: A piece's cost in pieces (``ONE_PIECE``, ``PIECES_IN_A_PARSE``), after each
+            piece of work: the parse, the checks, the colors and attributes, each frame built,
+            and each frame's drawn surface made.
+
+        """
+        is_one_sprite: SliceResult[bool] = SliceResult()
+        yield from self._load_text_in_slices(
+            text=text,
+            source_name=source_name,
+            result=is_one_sprite,
+            require_sprite_content=require_sprite_content,
+        )
+        yield from self._compile_of_this_load_in_slices(
+            is_one_sprite=is_one_sprite.made(), result=result
+        )
+
+    @classmethod
+    def compile_file_in_slices(cls, *, filename: str) -> Generator[int]:
+        """Compile a sprite file into the engine's cache a slice at a time, for this class.
+
+        A load of the file by this class (``load``) then finds the compile and does little: a
+        game that must not stall (a loading card) calls this a few slices a frame and builds its
+        sprite after. The compile is the loader's own, run on a blank sprite of this class
+        (the state its constructor leaves before it loads), so it is the compile a load would
+        make and is kept under the same key. Nothing is kept until the last slice: a generator
+        dropped part way leaves the cache as it was. A file already compiled yields nothing.
+
+        Args:
+            filename: The file, as the class's constructor passes it to ``load`` (it is part of
+                the cache key).
+
+        Yields:
+            int: A piece's cost in pieces, after each piece of work (``compile_text_in_slices``).
+
+        """
+        # Imported here: compiled_sprites imports this module
+        from glitchygames.sprites.compiled_sprites import ENGINE_SPRITE_CACHE, sprite_key
+
+        text = cls._read_sprite_text(filename)
+        key = sprite_key(text=text, source_name=filename, sprite_class=cls)
+        if ENGINE_SPRITE_CACHE.compiled(key=key) is not None:
+            return
+        blank = cls.__new__(cls)
+        cls._set_up_without_a_file(blank)
+        compiled: SliceResult[CompiledSprite] = SliceResult()
+        yield from blank.compile_text_in_slices(text=text, source_name=filename, result=compiled)
+        ENGINE_SPRITE_CACHE.keep(key=key, compiled=compiled.made())
+
+    def _compile_of_this_load_in_slices(
+        self: Self, *, is_one_sprite: bool, result: SliceResult[CompiledSprite]
+    ) -> Generator[int]:
+        """Make what this sprite's load set read-only, its frames the compile's templates.
 
         Args:
             is_one_sprite: Whether the text is one static or animated sprite
                 (``sprite_toml.is_one_sprite``), for loads that require it.
+            result: Where the compile is left when the work ends.
 
-        Returns:
-            CompiledSprite: The compile.
+        Yields:
+            int: ``ONE_PIECE``, after each frame's drawn surface is made.
 
         """
         from glitchygames.sprites.compiled_sprites import CompiledSprite, compiled_sprite_bytes
@@ -2167,8 +2310,9 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             for index, frame in enumerate(frames):
                 drawn_surfaces[name, index] = AnimatedSprite._create_optimized_surface(frame)
                 frame.pixels = tuple(frame.read_only_pixels)
+                yield ONE_PIECE
             animations[name] = tuple(frames)
-        return CompiledSprite(
+        compiled = CompiledSprite(
             name=self.name,
             description=self.description,
             tags=tuple(self.tags),
@@ -2196,6 +2340,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
                 text=self._loaded_text or '',
             ),
         )
+        result.make(compiled)
 
     def _apply_compiled_sprite(self: Self, compiled: CompiledSprite, *, key: SpriteKey) -> None:
         """Take what a compile holds: frames of this sprite's own sharing it, copies of the rest.
@@ -2268,6 +2413,44 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         Returns:
             bool: Whether the text is one static or animated sprite (``sprite_toml.is_one_sprite``).
 
+        """
+        is_one_sprite: SliceResult[bool] = SliceResult()
+        run_slices_to_the_end(
+            self._load_text_in_slices(
+                text=text,
+                source_name=source_name,
+                result=is_one_sprite,
+                require_sprite_content=require_sprite_content,
+            )
+        )
+        return is_one_sprite.made()
+
+    def _load_text_in_slices(
+        self: Self,
+        *,
+        text: str,
+        source_name: str,
+        result: SliceResult[bool],
+        require_sprite_content: bool = False,
+    ) -> Generator[int]:
+        """Load the text of a sprite file, yielding between its pieces of work.
+
+        The one loader: ``_load_text_uncached`` runs it to the end, and
+        ``compile_file_in_slices`` runs it a slice at a time. The pieces are the text's parse, its
+        checks, its colors and attributes, each frame built, then the sprite's own finish.
+
+        Args:
+            text: The sprite file's TOML text.
+            source_name: What the text came from (a file name, a console).
+            result: Where whether the text is one static or animated sprite
+                (``sprite_toml.is_one_sprite``) is left when the work ends.
+            require_sprite_content: Refuse text that is not one sprite (load_text).
+
+        Yields:
+            int: A piece's cost in pieces, after the parse (``PIECES_IN_A_PARSE``), after the
+            checks, after the colors and attributes, after each frame is built, and after the
+            finish.
+
         Raises:
             ValueError: If require_sprite_content and the text is not one sprite.
 
@@ -2278,6 +2461,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         data, text_repairs, color_repairs = sprite_toml.parse_sprite_toml_with_repairs(
             text=text, source_name=source_name
         )
+        yield PIECES_IN_A_PARSE
         # Checked first, as SpriteFactory always checked before loading; the empty sprite (what
         # the writer writes for no frames) is one sprite too
         is_one_sprite = sprite_toml.is_one_sprite(
@@ -2291,6 +2475,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         # Every value checked once, here, so a bad one fails at load, naming the source and field
         # (sprite_file_schema.py), never later in update: a file's text and any other text alike
         validate_sprite_file(data=data, source_name=source_name)
+        yield ONE_PIECE
 
         self._loaded_text = text
         self.name = data.get('sprite', {}).get('name', 'animated_sprite')
@@ -2336,15 +2521,15 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
 
         self.log.debug('Found %s animation(s) in TOML file', len(animations))
 
-        # Text to plan (every block's rows and pixels), then plan to frames (their images)
-        frame_plans = self._plan_toml_animations(data, color_map, animations)
-        self._frames_from_plans(frame_plans, color_map)
+        yield ONE_PIECE
+        yield from self._load_toml_animations_in_slices(data, color_map, animations)
         self._finish_load(
             transitions=data.get('transition', []),
             log_missing_animations=not animations,
             log_skipped_transitions=True,
         )
-        return is_one_sprite
+        yield ONE_PIECE
+        result.make(is_one_sprite)
 
     def _finish_load(
         self: Self,
@@ -2395,55 +2580,42 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             self._last_drawn_frame = None  # Force update regardless of previous state
             self._update_surface_and_mark_dirty()
 
-    def _plan_toml_animations(
+    def _load_toml_animations_in_slices(
         self: Self,
         data: dict[str, Any],
         color_map: dict[str, tuple[int, ...]],
         animations: list[dict[str, Any]],
-    ) -> dict[str, list[FramePlan]]:
-        """Plan the [[animation]] tables, or the static sprite as a one-frame animation.
+    ) -> Generator[int]:
+        """Load the [[animation]] tables, or the static sprite as a one-frame animation.
 
         An animation (or static sprite) with nothing to draw is left out. The animations are
-        planned in file order, which is the sprite's animation order (``animation_order``).
+        added in file order, which is the sprite's animation order (``animation_order``).
 
-        Returns:
-            Each animation's name and its frames' plans, in file order.
+        Yields:
+            int: ``ONE_PIECE``, after each frame is built (``compile_file_in_slices``).
         """
         # Check if this is a static sprite (has sprite.pixels but no animations)
         if not animations and 'sprite' in data and 'pixels' in data['sprite']:
             self.log.debug('Detected static sprite, converting to single-frame animation')
-            return self._plan_static_sprite(data, color_map)
+            self._convert_static_sprite(data, color_map)
+            yield ONE_PIECE
+            return
         # Process normal animated sprite
-        plans: dict[str, list[FramePlan]] = {}
         for anim_data in animations:
             anim_name = anim_data.get('namespace', 'default')
-            frame_plans = self._plan_toml_animation(anim_data, color_map)
-            if frame_plans:
-                plans[anim_name] = frame_plans
-        return plans
+            frames: list[SpriteFrame] = []
+            yield from self._process_toml_animation_in_slices(anim_data, color_map, frames)
+            if frames:
+                self._animations[anim_name] = frames
 
-    def _frames_from_plans(
-        self: Self,
-        plans: dict[str, list[FramePlan]],
-        color_map: dict[str, tuple[int, ...]],
-    ) -> None:
-        """Build every planned frame (``frame_from_plan``) into the sprite's animations."""
-        for anim_name, frame_plans in plans.items():
-            self._animations[anim_name] = [
-                frame_from_plan(plan=frame_plan, color_map=color_map) for frame_plan in frame_plans
-            ]
-
-    def _plan_static_sprite(
+    def _convert_static_sprite(
         self: Self,
         data: dict[str, Any],
         color_map: dict[str, tuple[int, ...]],
-    ) -> dict[str, list[FramePlan]]:
-        """Plan a static sprite as a single-frame animation.
+    ) -> None:
+        """Convert a static sprite to a single-frame animation.
 
-        Nothing is planned when the pixels are blank and there is nothing to draw.
-
-        Returns:
-            The one animation's name and its one frame's plan, or nothing.
+        Nothing is added when the pixels are blank and there is nothing to draw.
         """
         sprite_data = data['sprite']
         pixels = sprite_data['pixels']
@@ -2453,25 +2625,27 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         if not normalized.rows:
             # Nothing to draw: no animation, as a blank animation frame is skipped
             self.log.debug('Skipping empty static sprite')
-            return {}
+            return
         self._record_pixel_row_repairs('sprite', normalized.repairs)
         width, height = normalized.width, normalized.height
 
         # Parse hitbox for static sprite from [sprite.hitbox]
         static_hitbox = AnimatedSprite._parse_hitbox_data(sprite_data.get('hitbox'))
 
-        # The frame is planned as an animation frame's is (_plan_toml_frame), so its key pixels
-        # are transparent and the default hitbox fits the visible pixels (sprite clean-up Task
-        # 5b, the owner's yes of 2026-11-26)
+        # The frame is planned and built as an animation frame's is (_create_toml_frame), so its
+        # key pixels are transparent and the default hitbox fits the visible pixels (sprite
+        # clean-up Task 5b, the owner's yes of 2026-11-26)
         plan = AnimatedSprite._frame_plan(
             normalized=normalized,
             color_map=color_map,
             duration=STILL_PICTURE_DURATION,
             hitbox=static_hitbox,
         )
+        frame = frame_from_plan(plan=plan, color_map=color_map)
 
         # Create a single animation with one frame
         animation_name = sprite_data.get('name', 'idle')
+        self._animations[animation_name] = [frame]
         self.unchosen_animation_name = animation_name
 
         self.log.debug(
@@ -2480,7 +2654,6 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             width,
             height,
         )
-        return {animation_name: [plan]}
 
     @staticmethod
     def _frame_plan(
@@ -2566,15 +2739,21 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             color_order.append(char)  # Preserve order
         return color_map, color_order, original_alpha_values
 
-    def _plan_toml_animation(
+    def _process_toml_animation_in_slices(
         self: Self,
         anim_data: dict[str, Any],
         color_map: dict[str, tuple[int, ...]],
-    ) -> list[FramePlan]:
-        """Plan a single animation from TOML data.
+        frames: list[SpriteFrame],
+    ) -> Generator[int]:
+        """Process a single animation from TOML data, yielding after each frame is built.
 
-        Returns:
-            list: The frames' plans, in load order.
+        Args:
+            anim_data: The [[animation]] table.
+            color_map: The sprite's glyph-to-color map.
+            frames: Where the animation's frames are added, in load order.
+
+        Yields:
+            int: ``ONE_PIECE``, after each frame (``compile_file_in_slices``).
 
         """
         anim_name = anim_data.get('namespace', 'default')
@@ -2595,20 +2774,18 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         self.log.debug("Processing animation '%s' with %s frame(s)", anim_name, len(frames_data))
         self._log_animation_metadata(anim_data, anim_name)
 
-        frame_plans: list[FramePlan] = []
         for frame_idx, frame_data in enumerate(frame_tables_in_load_order(frames_data)):
-            frame_plan = self._plan_toml_frame(
+            frame = self._create_toml_frame(
                 frame_data, frame_idx, color_map, frame_interval, animation_name=anim_name
             )
-            if frame_plan:
-                frame_plans.append(frame_plan)
+            if frame:
+                frames.append(frame)
+            yield ONE_PIECE
 
-        if frame_plans:
-            self.log.debug("Animation '%s' loaded with %s frame(s)", anim_name, len(frame_plans))
+        if frames:
+            self.log.debug("Animation '%s' loaded with %s frame(s)", anim_name, len(frames))
         else:
             self.log.debug("Animation '%s' has no valid frames", anim_name)
-
-        return frame_plans
 
     def _log_animation_metadata(self: Self, anim_data: dict[str, Any], anim_name: str) -> None:
         """Log animation metadata for debugging."""
@@ -2616,6 +2793,33 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         for key, value in anim_data.items():
             if key != 'frame':  # Don't show the frame array
                 self.log.debug('    %s: %s', key, value)
+
+    def _create_toml_frame(
+        self: Self,
+        frame_data: dict[str, Any],
+        frame_idx: int,
+        color_map: dict[str, tuple[int, ...]],
+        frame_interval: float = 0.5,
+        animation_name: str = 'default',
+    ) -> SpriteFrame | None:
+        """Create a SpriteFrame from TOML frame data: its plan, then the frame built from it.
+
+        One slice of work (``compile_file_in_slices``): the plan (text to rows, colors and
+        pixels) and the frame (its image, one array write) are one piece, so a slice's cost is
+        what it was when the frame was built in one step.
+
+        animation_name names the frame in pixel-row repair reports.
+
+        Returns:
+            SpriteFrame: The result, or None for a frame with nothing to draw.
+
+        """
+        plan = self._plan_toml_frame(
+            frame_data, frame_idx, color_map, frame_interval, animation_name=animation_name
+        )
+        if plan is None:
+            return None
+        return frame_from_plan(plan=plan, color_map=color_map)
 
     def _plan_toml_frame(
         self: Self,

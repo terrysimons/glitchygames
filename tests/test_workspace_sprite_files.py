@@ -744,3 +744,24 @@ def test_every_loaded_frame_image_is_the_per_pixel_image(sprite_file):
             assert surface_identity(frame.read_only_image) == surface_identity(reference), (
                 f'{repository_sprite_file_id(sprite_file)} {animation_name}[{frame_index}]'
             )
+
+
+@pytest.mark.usefixtures('display')
+@pytest.mark.parametrize('sprite_file', ACTUAL_SPRITE_FILES, ids=repository_sprite_file_id)
+def test_every_frame_image_of_the_sliced_compile_is_the_per_pixel_image(sprite_file):
+    """The loading card's compile (``compile_file_in_slices``) builds the same images.
+
+    A game that must not stall compiles a file a slice at a time and loads it after; that
+    compile runs the same frame builder as the whole load, and its frames are what the sprite
+    then shares.
+    """
+    for _ in AnimatedSprite.compile_file_in_slices(filename=str(sprite_file)):
+        pass
+    sprite = AnimatedSprite(str(sprite_file))
+    for animation_name, frames in sprite.animations.items():
+        for frame_index, frame in enumerate(frames):
+            width, height = frame.get_size()
+            reference = loaded_image_pixel_by_pixel(width, height, frame.read_only_pixels)
+            assert surface_identity(frame.read_only_image) == surface_identity(reference), (
+                f'{repository_sprite_file_id(sprite_file)} {animation_name}[{frame_index}]'
+            )

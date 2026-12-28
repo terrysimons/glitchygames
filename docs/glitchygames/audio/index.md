@@ -92,6 +92,18 @@ The instrument families' own modules are data tables, read through `glitchygames
       inherited_members: false
       show_submodules: false
 
+::: glitchygames.disk_cache_files
+    options:
+      heading_level: 2
+      inherited_members: false
+      show_submodules: false
+
+::: glitchygames.cache_inventory_kinds
+    options:
+      heading_level: 2
+      inherited_members: false
+      show_submodules: false
+
 ::: glitchygames.audio.accounting
     options:
       heading_level: 2

@@ -12,15 +12,14 @@ The stages are the loader's own steps, each wrapped with a timer:
 
 - ``parse``: the TOML text to a document (``sprite_toml.parse_sprite_toml_with_repairs``);
 - ``schema``: the document's checks (``validate_sprite_file``);
-- ``plan``: the text to each frame's plan (rows, colors, pixel tuples: ``_plan_toml_animations``);
-- ``frames``: the plans to frames (``_frames_from_plans``), of which ``image`` is the part that
+- ``plan``: the text to each frame's plan (rows to colors and pixel tuples: ``_frame_plan``);
+- ``frames``: the plans to frames (``frame_from_plan``), of which ``image`` is the part that
   builds each frame's image (``create_alpha_surface`` and ``create_indexed_surface``);
-- ``compile``: the sprite's compile pack (``_compile_of_this_load``);
 - ``drawn``: every drawn surface the load builds (``_create_optimized_surface``: the compile's
   one per frame, and the load's own first image).
 
 A stage this code does not have (the run is against an older tree) prints ``n/a``. Stage times
-nest (``image`` is inside ``frames``, ``drawn`` mostly inside ``compile``), so they do not add
+nest (``image`` is inside ``frames``, ``drawn`` apart from both), so they do not add
 up to the cold load. A load that raises is listed and the run exits non-zero: a shipped
 file must load.
 
@@ -61,7 +60,7 @@ GROUPS = (
     ('mascot-demo', 'src/demos/mascot-demo'),
     ('games, apps, engine assets', SHIPPED_PREFIX),
 )
-STAGES = ('parse', 'schema', 'plan', 'frames', 'image', 'compile', 'drawn')
+STAGES = ('parse', 'schema', 'plan', 'frames', 'image', 'drawn')
 MILLISECONDS = 1000.0
 
 
@@ -128,12 +127,11 @@ def stage_timers(*, seconds_by_stage: dict[str, float]) -> Generator[set[str]]:
     steps: tuple[tuple[str, object | None, str], ...] = (
         ('parse', sprite_toml, 'parse_sprite_toml_with_repairs'),
         ('schema', animated, 'validate_sprite_file'),
-        ('plan', animated.AnimatedSprite, '_plan_toml_animations'),
-        ('frames', animated.AnimatedSprite, '_frames_from_plans'),
+        ('plan', animated.AnimatedSprite, '_frame_plan'),
+        ('frames', animated, 'frame_from_plan'),
         ('image', frame_plan, 'create_alpha_surface'),
         ('image', frame_plan, 'create_indexed_surface'),
         ('image', animated.AnimatedSprite, '_create_toml_surface'),
-        ('compile', animated.AnimatedSprite, '_compile_of_this_load'),
         ('drawn', animated.AnimatedSprite, '_create_optimized_surface'),
     )
     present: set[str] = set()

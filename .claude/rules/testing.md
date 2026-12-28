@@ -13,6 +13,13 @@ stays within its size limit (`tests/test_claude_md.py`). It is the home for test
 that `CLAUDE.md`'s Testing Guidelines have no room for. It also loads for sprite files and the
 sprite engine (`src/**/sprites/**`, `scripts/*.toml`), for its section on pixel fingerprints.
 
+## The fixed-image check
+
+`GLITCHYGAMES_CHECK_FIXED_IMAGES=1` (set by `tests/harness.py`; read at each use, never at import)
+makes a sprite that declares `IMAGE_IS_FIXED = True` hash its image on first use and compare on each
+later one: a draw into it raises `FixedImageChangedError`. A player's run leaves it unset
+(docs/glitchygames/sprites/index.md).
+
 ## No module first imported under a faked `sys.platform`
 
 A module that reads `sys.platform` as it loads is built for the faked platform when a test first
