@@ -217,7 +217,7 @@ git, a git archive, or a build stamp; held by every recorded run.
   `ALIASES` are read-only. `tests/audio/test_instrument_catalog.py` renders and pitch-checks
   every entry.
 - `--sound-cache disk` is the default: compiled sounds are also files in the game's own folder
-  (`<root>/<game package>/sounds/<render version>/`; engine sounds once in `<root>/engine/`), read
+  (`<root>/<game package>/sounds/<render version>/`; engine sounds once in `<root>/engine/`; no game: `no-game`), read
   back on later launches; a read writes nothing. `GLITCHYGAMES_SOUND_CACHE_ROOT` names the root
   (unset: the platform cache folder; empty: no disk layer, as the test harness sets; a test wanting
   the disk uses `disk_sound_cache`). Samples are shared process-wide (`ENGINE_SOUND_CACHE`). Cache
