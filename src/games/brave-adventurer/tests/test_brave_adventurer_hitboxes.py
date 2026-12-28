@@ -44,16 +44,16 @@ class TestRedrawnGameSprites:
         assert get_sprite_collision_rect(cobra).size == striking_visible.size
 
     def test_gold_scarab_measures_its_drawn_image_once(self, mocker):
-        """The scarab is drawn once and never again, so its visible bounds are measured once.
+        """The scarab declares its image fixed, so its visible bounds are measured once.
 
         Its collision rect still equals the generic one (the image's visible pixels at the
         snapped position), at any bob height.
         """
         from brave_adventurer.terrain import GoldScarab
-        from glitchygames.collision import detection
+        from glitchygames.sprites import root_sprite
 
         scarab = GoldScarab(500.0, 200.0, pygame.sprite.LayeredDirty())
-        measure_spy = mocker.spy(detection, 'opaque_bounds')
+        measure_spy = mocker.spy(root_sprite, 'opaque_bounds')
         visible = scarab.image.get_bounding_rect()
 
         rects = []
@@ -62,12 +62,26 @@ class TestRedrawnGameSprites:
             scarab.dt_tick(0.0)
             rects.append(get_sprite_collision_rect(scarab))
 
+        assert GoldScarab.IMAGE_IS_FIXED is True
         assert visible.size != scarab.image.get_size()  # drawn, not a blank image
-        assert measure_spy.call_count == 0  # measured when it was made, not per collision
+        assert measure_spy.call_count == 1  # once for the three, not once per collision
         for rect in rects:
             assert rect.size == visible.size
         assert [rect.y for rect in rects] != [rects[0].y] * 3  # follows the bob
         assert rects[0].x == 500 + visible.x
+
+    def test_gold_scarab_image_never_changes_while_it_bobs(self):
+        """The declaration holds: 600 frames of bobbing and collision never touch its pixels."""
+        from brave_adventurer.terrain import GoldScarab
+
+        scarab = GoldScarab(500.0, 200.0, pygame.sprite.LayeredDirty())
+        pixels_at_start = pygame.image.tobytes(scarab.image, 'RGBA')
+
+        for _ in range(600):
+            scarab.dt_tick(1 / 60)
+            get_sprite_collision_rect(scarab)  # the trap would raise on a changed image
+
+        assert pygame.image.tobytes(scarab.image, 'RGBA') == pixels_at_start
 
 
 class TestPapyrusHitboxScale:

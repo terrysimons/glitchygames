@@ -8,7 +8,8 @@
   Scarab 6,726, Cobra 2,100, Scorpion 1,260, and GoldScarab 18,663 on 46 surfaces that are drawn
   once. Sprites loaded from one file each measured the same shared compiled frame (four sprites,
   three frames: 12 measures where 3 are needed).
-- **Status**: Fixed for the two cases the engine can know are unchanging.
+- **Status**: Fixed for the two cases the engine can know are unchanging. (GoldScarab's special
+  case was replaced by the general opt-in: bugs/2026-12-28-sprites-could-not-declare-a-fixed-image.md.)
 - **Root Cause**: `opaque_bounds` is deliberately uncached per surface (Clockwork's and Brave's
   sprites redraw their pose into one surface, so a cache keyed by the surface keeps a stale pose).
   The two places that are safe were not using that: `SpriteFrame.opaque_bounds` cached per frame

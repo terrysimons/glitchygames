@@ -1056,6 +1056,26 @@ class TestMovingGear:
         assert tuple(gear.image.get_at((0, 0))) != tuple(gear.image.get_at((5, 0)))
         assert (gear.world_x, gear.world_y) == (100.0, 200.0)
 
+    def test_gear_declares_its_image_fixed_and_never_draws_into_it(self):
+        """The declaration holds: 600 frames of moving and collision leave its pixels as drawn.
+
+        The harness's trap (GLITCHYGAMES_CHECK_FIXED_IMAGES) would raise on any change, and the
+        gear's hitbox is the visible pixels at its snapped position, measured once.
+        """
+        gear = MovingGear(
+            world_x=100.0, world_y=200.0, groups=pygame.sprite.LayeredDirty(), move_range_x=30.0
+        )
+        pixels_at_start = pygame.image.tobytes(gear.image, 'RGBA')
+
+        rect = get_sprite_collision_rect(gear)
+        for _ in range(600):
+            gear.dt_tick(1 / 60)
+            rect = get_sprite_collision_rect(gear)
+
+        assert MovingGear.IMAGE_IS_FIXED is True
+        assert pygame.image.tobytes(gear.image, 'RGBA') == pixels_at_start
+        assert rect.size == gear.image.get_bounding_rect().size
+
     def test_gear_moves_on_a_sine_path_about_its_centre(self):
         gear = MovingGear(
             world_x=100.0,

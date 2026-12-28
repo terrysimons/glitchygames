@@ -279,7 +279,7 @@ present. Check rendering on the real driver with `SDL_VIDEODRIVER=cocoa uv run p
   shipped sprites too (`testing.sprite_files.check_values_match_the_schema`).
 - Hitboxes (`collision/`) default to the visible pixels, static and animated; TOML hitboxes win.
   Only alpha 0 hides: opaque magenta is a color (an older file's opaque magenta is its key).
-  `common_hitbox_x_range()` for standing; `frame_anchor` for frames of different shapes.
+  `common_hitbox_x_range()` standing; `frame_anchor` mixed shapes; `IMAGE_IS_FIXED = True` if drawn once.
 - Engine-level patterns must work for other genres (top-down RPG, shooter, puzzle, fighting), not
   just today's games: flag any that lock one out.
 

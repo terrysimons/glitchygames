@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Protocol, TypeIs
 
-from glitchygames.collision.bounds import opaque_bounds, trims_transparent_hitbox
+from glitchygames.collision.bounds import sprite_opaque_bounds, trims_transparent_hitbox
 from glitchygames.collision.detection import (
     WorldRectSprite,
     check_aabb_overlap,
@@ -389,7 +389,7 @@ def get_sprite_collision_rect(sprite: object) -> pygame.Rect:
     if _has_rect(sprite) and sprite.rect is not None:
         image = getattr(sprite, 'image', None)
         if image is not None and trims_transparent_hitbox(sprite):
-            visible_bounds = opaque_bounds(image)
+            visible_bounds = sprite_opaque_bounds(sprite, image=image)
             return pygame.Rect(
                 sprite.rect.x + visible_bounds.x,
                 sprite.rect.y + visible_bounds.y,

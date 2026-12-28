@@ -12,7 +12,7 @@ from typing import Protocol, TypeIs
 
 import pygame
 
-from glitchygames.collision.bounds import opaque_bounds, trims_transparent_hitbox
+from glitchygames.collision.bounds import sprite_opaque_bounds, trims_transparent_hitbox
 from glitchygames.pixel_snap import resolve_snap_mode, snap_to_pixel
 from glitchygames.world import WorldPositioned
 
@@ -130,7 +130,7 @@ def get_collision_rect(
     # Looked up by name: a RectSprite needs only a rect (no image: its whole rect collides)
     image = getattr(sprite, 'image', None)
     if image is not None and trims_transparent_hitbox(sprite):
-        visible_bounds = opaque_bounds(image)
+        visible_bounds = sprite_opaque_bounds(sprite, image=image)
         return pygame.Rect(
             snapped_x + visible_bounds.x,
             snapped_y + visible_bounds.y,

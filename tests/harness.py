@@ -55,6 +55,11 @@ os.environ.update(font_cache_environment(folder=FILLED_FONT_CACHE_FOLDER))
 # tests/test_font_download_isolation_guard.py checks (glitchygames/fonts/downloads.py, rule 2)
 os.environ['GLITCHYGAMES_FONT_DOWNLOADS'] = 'never'
 
+# Every sprite that declares IMAGE_IS_FIXED is checked at each use: a draw into its image fails
+# the test (glitchygames/sprites/root_sprite.py, docs/glitchygames/sprites/index.md). Set, not
+# defaulted, like the font downloads' variable above
+os.environ['GLITCHYGAMES_CHECK_FIXED_IMAGES'] = '1'
+
 # Importing tests.sdl_defaults defaults the SDL drivers to dummy (keeping any value the invoker
 # set); it must come before pygame is imported/initialized in any test worker
 from tests.sdl_defaults import SDL_VARIABLES_DEFAULTED_AT_STARTUP  # isort: skip
