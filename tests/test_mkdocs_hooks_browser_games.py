@@ -15,6 +15,7 @@ from mkdocs.exceptions import PluginError
 from scripts import mkdocs_hooks
 
 from tests.explorer_site import EXPLORER_PAGE_FILES, make_explorer_site
+from tests.ledger_repositories import git
 from tests.mkdocs_config_support import fresh_mkdocs_config
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
@@ -385,3 +386,87 @@ def test_the_hook_reuses_a_games_site_module_already_imported(mocker):
     mocker.patch.dict(sys.modules, {'glitchy_site.games_site': imported})
 
     assert mkdocs_hooks.load_games_site_module() is imported
+
+
+ACCOUNT = '123456789012'
+
+
+def bucket_deploy(*, tmp_path, mocker, monkeypatch, command='gh-deploy'):
+    """Set up a deploy's post-build whose performance pages came from the bucket.
+
+    Returns:
+        The mkdocs configuration, its site holding the explorers and the games.
+    """
+    monkeypatch.setenv('GLITCHYGAMES_AWS_ACCOUNT_ID', ACCOUNT)
+    repository = tmp_path / 'repository'
+    repository.mkdir()
+    git(repository=repository, arguments=['init', '--quiet'])
+    (repository / 'README').write_text('clean\n', encoding='utf-8')
+    git(repository=repository, arguments=['add', 'README'])
+    performance_script = mkdocs_hooks.load_performance_script()
+    mocker.patch.object(performance_script, 'ROW_SOURCE', performance_script.RowSource.BUCKET)
+    mocker.patch.object(performance_script, 'PROJECT_ROOT', repository)
+    mocker.patch.object(
+        mkdocs_hooks, 'BROWSER_GAMES_DIRECTORY', make_games_site(tmp_path / 'games')
+    )
+    mocker.patch.object(mkdocs_hooks, 'repository_head_commit', return_value=HEAD)
+    mocker.patch.object(mkdocs_hooks.BUILD_STATE, 'command', command)
+    mocker.patch.object(mkdocs_hooks, 'build_browser_games')
+    config = fresh_mkdocs_config()
+    config['site_dir'] = str(make_explorer_site(tmp_path / 'site'))
+    return config
+
+
+def test_a_deploy_from_the_bucket_stops_when_the_built_site_names_the_account(
+    tmp_path, mocker, monkeypatch, capsys
+):
+    """Right before the push: the page that holds the account number is named, never the number."""
+    config = bucket_deploy(tmp_path=tmp_path, mocker=mocker, monkeypatch=monkeypatch)
+    (tmp_path / 'site' / 'quality' / 'metrics' / 'leaky.html').write_text(
+        f'<p>{ACCOUNT}</p>', encoding='utf-8'
+    )
+
+    with pytest.raises(PluginError, match='Nothing is pushed'):
+        mkdocs_hooks.on_post_build(config)
+
+    shown = capsys.readouterr()
+    assert 'quality/metrics/leaky.html' in shown.err
+    assert ACCOUNT not in shown.out + shown.err
+
+
+def test_a_deploy_from_the_bucket_with_a_clean_site_publishes(tmp_path, mocker, monkeypatch):
+    """Nothing names the account: the post-build passes, with the games copied in."""
+    config = bucket_deploy(tmp_path=tmp_path, mocker=mocker, monkeypatch=monkeypatch)
+
+    mkdocs_hooks.on_post_build(config)
+
+    assert (tmp_path / 'site' / 'play' / 'paddleslap' / 'index.html').is_file()
+
+
+def test_a_local_build_from_the_bucket_never_searches_for_the_account(
+    tmp_path, mocker, monkeypatch
+):
+    """Only a build that publishes needs the account: a local one may have none set."""
+    config = bucket_deploy(
+        tmp_path=tmp_path, mocker=mocker, monkeypatch=monkeypatch, command='serve'
+    )
+    monkeypatch.delenv('GLITCHYGAMES_AWS_ACCOUNT_ID')
+    (tmp_path / 'site' / 'leaky.html').write_text(f'<p>{ACCOUNT}</p>', encoding='utf-8')
+
+    mkdocs_hooks.on_post_build(config)
+
+
+def test_a_deploy_from_git_history_does_not_load_the_store(tmp_path, mocker):
+    """Until the cutover a deploy's post-build is what it was: no boto3, no account."""
+    games = make_games_site(tmp_path / 'games')
+    mocker.patch.object(mkdocs_hooks, 'BROWSER_GAMES_DIRECTORY', games)
+    mocker.patch.object(mkdocs_hooks, 'repository_head_commit', return_value=HEAD)
+    mocker.patch.object(mkdocs_hooks.BUILD_STATE, 'command', 'gh-deploy')
+    mocker.patch.object(mkdocs_hooks, 'build_browser_games')
+    loading = mocker.patch.object(mkdocs_hooks, 'load_performance_store')
+    config = fresh_mkdocs_config()
+    config['site_dir'] = str(make_explorer_site(tmp_path / 'site'))
+
+    mkdocs_hooks.on_post_build(config)
+
+    loading.assert_not_called()

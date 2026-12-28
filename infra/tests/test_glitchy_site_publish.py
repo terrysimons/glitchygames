@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -237,7 +238,7 @@ def test_publishing_refuses_a_missing_empty_or_index_less_source(
     for stubber in stubbers:
         stubber.activate()
 
-    with pytest.raises(PublishRefusedError, match=str(source)):
+    with pytest.raises(PublishRefusedError, match=re.escape(str(source))):
         publish(source_directory=source, clients=SiteClients(**clients))
 
     for stubber in stubbers:

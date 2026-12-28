@@ -16,8 +16,11 @@ Every ``mkdocs build``, ``mkdocs serve`` and ``mkdocs gh-deploy`` (so ``nox -s d
 2. generates docs/quality/metrics/ with scripts/generate_performance_graphs.py, which calls the
    engine's ``performance-pages`` tool (glitchygames/replay/tools/performance_pages.py) and adds
    our page's snippet: the run ledger (our row files and the ledger published on gh-pages,
-   merged with the pending rows ``nox -s replay-metrics`` measured) and its graphs (a ``git
-   show`` and a few small files; rewritten only when they changed). Rows
+   merged with the pending rows ``nox -s replay-metrics`` measured; or, when ``ROW_SOURCE`` is
+   ``RowSource.BUCKET``, the synced copy of the performance bucket in .cache/performance-rows,
+   which this hook never fetches: ``nox -s docs-deploy`` and ``docs-serve`` sync it, and a build
+   with no copy writes a placeholder) and its graphs (a ``git show`` and a few small files;
+   rewritten only when they changed). Rows
    measured on uncommitted changes are left out of a build that is published (``mkdocs
    gh-deploy``) and shown, labelled, in a local one (``build``, ``serve``): ``on_startup``
    learns which. Without a startup event (unknown), they are left out.
@@ -43,10 +46,16 @@ build (``lint-docs``, ``docs-serve``) builds no games, as that needs the pygame-
 WebAssembly toolchain: it copies a games site built from this commit and otherwise leaves play/
 out, saying why.
 
-Last, ``on_post_build`` checks the explorers' pages (``EXPLORER_PAGES``: requirements, replay
+Then ``on_post_build`` checks the explorers' pages (``EXPLORER_PAGES``: requirements, replay
 performance, code complexity) without a browser: each built page must hold its explorer, and
 every local script, stylesheet and ``data-source`` the page names must be a file of the built
-site (``missing_explorer_files``), or the build stops naming what is missing.
+site (``missing_explorer_files``), or the build stops naming what is missing. A build with no
+synced performance rows (a pull request's, once the pages are built from the bucket) writes a
+placeholder whose explorer element and data file pass this check.
+
+Last, a deploy whose performance pages come from the bucket (``ROW_SOURCE``) searches the built
+site and every tracked file for the AWS account number and stops before the push naming the
+files that hold it (``check_site_names_no_account``).
 """
 
 from __future__ import annotations
@@ -65,6 +74,7 @@ from typing import TYPE_CHECKING, Literal, Protocol, override
 from mkdocs.exceptions import PluginError
 
 from glitchygames import clock
+from glitchygames.exit_codes import ExitCode
 
 try:
     import resource
@@ -85,6 +95,8 @@ GRAPH_SCRIPT_PATH = SCRIPTS_DIRECTORY / 'generate_complexity_graphs.py'
 GRAPH_SCRIPT_MODULE_NAME = 'generate_complexity_graphs'
 PERFORMANCE_SCRIPT_PATH = SCRIPTS_DIRECTORY / 'generate_performance_graphs.py'
 PERFORMANCE_SCRIPT_MODULE_NAME = 'generate_performance_graphs'
+PERFORMANCE_STORE_PATH = SCRIPTS_DIRECTORY / 'performance_store.py'
+PERFORMANCE_STORE_MODULE_NAME = 'performance_store'
 # The mkdocs commands whose site stays on this machine (gh-deploy publishes it)
 LOCAL_BUILD_COMMANDS = frozenset({'build', 'serve'})
 # A local build generates the complexity graphs too when this is COMPLEXITY_GRAPHS_ON (a deploy
@@ -249,6 +261,46 @@ def load_performance_script() -> ModuleType:
     return load_script(path=PERFORMANCE_SCRIPT_PATH, module_name=PERFORMANCE_SCRIPT_MODULE_NAME)
 
 
+def load_performance_store() -> ModuleType:
+    """Return the performance store script as a module (loaded once, then reused).
+
+    Only a deploy that builds from the bucket loads it (``check_site_names_no_account``): it
+    imports boto3, which no other build needs.
+
+    Returns:
+        The module.
+
+    """
+    return load_script(path=PERFORMANCE_STORE_PATH, module_name=PERFORMANCE_STORE_MODULE_NAME)
+
+
+def check_site_names_no_account(*, site_directory: Path) -> None:
+    """Stop a deploy whose built site, or a tracked file, holds the AWS account number.
+
+    ``performance_store.check_no_account`` (the ``check-no-account`` command): ``mkdocs
+    gh-deploy`` builds and pushes in one command, so the search of the built site sits here, right
+    before the push. Only a deploy that builds its performance pages from the bucket runs it (the
+    account is in its environment then). Files are named on standard error, never the number.
+
+    Args:
+        site_directory: The built docs site.
+
+    Raises:
+        PluginError: A file holds the number, or the account setting is missing.
+
+    """
+    performance_script = load_performance_script()
+    status = load_performance_store().check_no_account(
+        repository=performance_script.PROJECT_ROOT, site=site_directory
+    )
+    if status != ExitCode.SUCCESS:
+        message = (
+            'Nothing is pushed: the built site or a tracked file holds the AWS account number, '
+            'or the account is not set (the files are named above)'
+        )
+        raise PluginError(message)
+
+
 def load_games_site_module() -> ModuleType:
     """Return the games site's check, shared with the website's publisher (loaded once).
 
@@ -282,7 +334,7 @@ def generate_performance_graphs() -> None:
             pending_path=performance_script.PENDING_LEDGER_PATH,
             include_uncommitted_changes=BUILD_STATE.command in LOCAL_BUILD_COMMANDS,
         )
-    except (OSError, UnreadableLedgerError) as error:
+    except (OSError, UnreadableLedgerError, performance_script.PlacementManifestError) as error:
         message = f'Could not generate the performance graphs: {error}'
         raise PluginError(message) from error
 
@@ -589,3 +641,7 @@ def on_post_build(config: MkDocsConfig) -> None:
     if missing:
         message = "The explorers' pages name files the built site lacks:\n" + '\n'.join(missing)
         raise PluginError(message)
+    # Last, so what is searched is what would be pushed
+    performance_script = load_performance_script()
+    if publishing_site and performance_script.ROW_SOURCE is performance_script.RowSource.BUCKET:
+        check_site_names_no_account(site_directory=site_directory)

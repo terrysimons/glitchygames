@@ -1,6 +1,7 @@
 """Nox session definitions for linting, testing, security scanning, and benchmarks."""
 
 import argparse
+import ast
 import contextlib
 import dataclasses
 import hashlib
@@ -14,8 +15,10 @@ import shlex
 import shutil
 import socket
 import sys
+import tempfile
 import time
 import tomllib
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -730,6 +733,137 @@ def _pending_ledger_path() -> Path:
     return Path(settings.get('pending-ledger', _DEFAULT_PENDING_LEDGER))
 
 
+# Where the performance pages' rows come from: scripts/generate_performance_graphs.py's
+# ROW_SOURCE (RowSource.GIT_HISTORY until sub-plan 5's cutover, then RowSource.BUCKET). Read here
+# without importing it (this file runs outside the project's environment), as the name of the
+# RowSource member
+_PERFORMANCE_ROW_SOURCE_SCRIPT = _REPOSITORY / 'scripts' / 'generate_performance_graphs.py'
+_BUCKET_ROW_SOURCE = 'BUCKET'
+# The synced copy of the performance bucket (scripts/performance_store.py DEFAULT_MIRROR), and the
+# file a successful sync touches there: its time is when the copy was last synced
+_PERFORMANCE_MIRROR = Path('.cache') / 'performance-rows'
+_PERFORMANCE_SYNCED_MARKER = _PERFORMANCE_MIRROR / '.synced'
+_PERFORMANCE_STORE = ('python', '-m', 'scripts.performance_store')
+# The variable (a CircleCI project variable, never in a tracked file: it names the account) holding
+# the performance read role's ARN, and the one CircleCI puts the job's OIDC identity in
+_PERFORMANCE_READ_ROLE_VARIABLE = 'PERFORMANCE_READ_ROLE_ARN'
+_OIDC_VARIABLE_NAME = 'CIRCLE_OIDC_TOKEN_V2'
+
+
+def _performance_row_source() -> str:
+    """Return the name of the ``RowSource`` member the performance pages are built from.
+
+    Read from ``ROW_SOURCE`` in scripts/generate_performance_graphs.py (the one choice), with
+    ``ast``: the noxfile runs outside the project's environment and imports none of it.
+
+    Returns:
+        ``GIT_HISTORY`` or ``BUCKET``.
+
+    Raises:
+        RuntimeError: ``ROW_SOURCE`` is not assigned a ``RowSource`` member there.
+
+    """
+    tree = ast.parse(_PERFORMANCE_ROW_SOURCE_SCRIPT.read_text(encoding='utf-8'))
+    for node in tree.body:
+        if (
+            isinstance(node, ast.AnnAssign)
+            and isinstance(node.target, ast.Name)
+            and node.target.id == 'ROW_SOURCE'
+            and isinstance(node.value, ast.Attribute)
+        ):
+            return node.value.attr
+    message = f'{_PERFORMANCE_ROW_SOURCE_SCRIPT} does not assign ROW_SOURCE a RowSource member'
+    raise RuntimeError(message)
+
+
+def _performance_read_environment(session: nox.Session, *, token_directory: Path) -> dict[str, str]:
+    """Return the environment that signs the performance sync in with the read role (CircleCI).
+
+    boto3 assumes ``AWS_ROLE_ARN`` with the OIDC token in ``AWS_WEB_IDENTITY_TOKEN_FILE``, as
+    ``deploy-site`` does. The ARN comes from ``PERFORMANCE_READ_ROLE_ARN``; neither it nor the
+    token is logged, and the token file is private to this user.
+
+    Args:
+        session: The session (it stops, naming the variable, when one is missing).
+        token_directory: Where the token file goes.
+
+    Returns:
+        ``AWS_ROLE_ARN`` and ``AWS_WEB_IDENTITY_TOKEN_FILE``.
+
+    """
+    role_arn = os.environ.get(_PERFORMANCE_READ_ROLE_VARIABLE, '')
+    if not role_arn:
+        session.error(
+            f'{_PERFORMANCE_READ_ROLE_VARIABLE} is not set: add it in CircleCI Project Settings > '
+            "Environment Variables, set to the performance stack's PerformanceReadRoleArn output "
+            '(infra/README.md)'
+        )
+    oidc_token = os.environ.get(_OIDC_VARIABLE_NAME, '')
+    if not oidc_token:
+        session.error(
+            f'{_OIDC_VARIABLE_NAME} is not set: CircleCI gives every job an OIDC token unless '
+            "the project's OIDC tokens are off (Project Settings)"
+        )
+    token_file = token_directory / 'performance-read-token'
+    token_file.touch(mode=0o600)
+    token_file.write_text(oidc_token, encoding='utf-8')
+    return {'AWS_ROLE_ARN': role_arn, 'AWS_WEB_IDENTITY_TOKEN_FILE': str(token_file)}
+
+
+def _sync_performance_rows(session: nox.Session) -> None:
+    """Mirror the performance bucket into ``.cache/performance-rows``, with its placements.
+
+    ``performance_store sync --include-placements``: only the docs build's sync fetches the
+    placements manifest, with the read role (a measuring sync's write role cannot read it). On
+    CircleCI the read role is assumed by OIDC (``--credentials web-identity``); elsewhere the
+    ``glitchygames`` profile signs in (``aws login --region us-east-1 --profile glitchygames``).
+    The account and bucket come from ``GLITCHYGAMES_AWS_ACCOUNT_ID`` and
+    ``GLITCHYGAMES_PERFORMANCE_BUCKET``. A failed sync fails the session. Touches the mirror's
+    ``.synced`` marker when it succeeds.
+
+    Args:
+        session: The session.
+
+    """
+    command = (*_PERFORMANCE_STORE, 'sync', '--include-placements')
+    if os.environ.get('CIRCLECI') == 'true':
+        with tempfile.TemporaryDirectory(prefix='performance-read-') as token_directory:
+            session.run(
+                *command,
+                '--credentials',
+                'web-identity',
+                env=_performance_read_environment(session, token_directory=Path(token_directory)),
+            )
+    else:
+        session.run(*command, '--credentials', 'profile')
+    _mark_performance_rows_synced()
+
+
+def _mark_performance_rows_synced() -> None:
+    """Record that the mirror was synced now (its marker's time)."""
+    _PERFORMANCE_SYNCED_MARKER.parent.mkdir(parents=True, exist_ok=True)
+    _PERFORMANCE_SYNCED_MARKER.touch()
+
+
+def _performance_rows_note(*, synced_now: bool) -> str:
+    """Say which performance rows a build will use: the copy's age, or none.
+
+    Args:
+        synced_now: Whether this run's sync succeeded.
+
+    Returns:
+        The line for the session's log.
+
+    """
+    if not _PERFORMANCE_SYNCED_MARKER.is_file():
+        return 'Performance rows: no synced copy, so the Performance page is a placeholder.'
+    synced_at = datetime.fromtimestamp(_PERFORMANCE_SYNCED_MARKER.stat().st_mtime, tz=UTC)
+    when = synced_at.strftime('%Y-%m-%d %H:%M UTC')
+    if synced_now:
+        return f'Performance rows: synced at {when}.'
+    return f'Performance rows: the sync failed; using the copy synced at {when}.'
+
+
 def _ledger_has_rows(*, path: Path) -> bool:
     """Return whether a ledger file exists and holds a line that is not blank.
 
@@ -873,17 +1007,38 @@ def docs_deploy(session: nox.Session) -> None:
     pending rows are still merged and published. A measurement is preceded by
     ``glitchygames font-cache-fill``, as in ``replay-metrics``.
 
+    Once the performance pages are built from the bucket (``ROW_SOURCE`` in
+    scripts/generate_performance_graphs.py is ``RowSource.BUCKET``: the cutover,
+    plans/2026-12-12-performance-data-in-s3-5-docs-from-the-bucket.md) the deploy measures and
+    clears nothing here (the rows are in the bucket; ``--no-measure`` has nothing to skip), and
+    before it builds: ``performance_store sync --include-placements`` mirrors the bucket into
+    ``.cache/performance-rows`` (on CircleCI as the read role, ``PERFORMANCE_READ_ROLE_ARN`` and
+    the job's OIDC token; locally with the ``glitchygames`` profile, so ``aws login --region
+    us-east-1 --profile glitchygames`` first), then ``check-published`` stops it when the synced
+    rows are fewer than the ledger gh-pages holds, or lack a (machine, recording) it holds
+    (``--allow-fewer-rows``, for a hand-run deploy that removed rows on purpose), then
+    ``check-no-account`` stops it when a tracked file holds the AWS account number (the built
+    site is searched the same way by the hook, right before the push).
+
     Usage:
         nox -s docs-deploy                  # Measure, build (graphs included) and push gh-pages
         nox -s docs-deploy -- --build-only  # Measure and build into site/; no push
         nox -s docs-deploy -- --no-measure  # Build and push without measuring (CI)
+        nox -s docs-deploy -- --allow-fewer-rows  # From the bucket: a deliberate removal
 
     A deploy (not --build-only) is refused unless HEAD is on origin/main: a branch's measured
     rows would be published as landed though their code never reached main.
     """
     _install_from_lockfile(session)
     build_only = '--build-only' in session.posargs
-    measure = '--no-measure' not in session.posargs
+    from_the_bucket = _performance_row_source() == _BUCKET_ROW_SOURCE
+    if '--allow-fewer-rows' in session.posargs and not from_the_bucket:
+        session.log(
+            '--allow-fewer-rows has no effect until the cutover: the performance rows are '
+            'still read from git history, and no data-loss check runs.'
+        )
+    # From the bucket the rows are already stored: nothing is measured or cleared here
+    measure = '--no-measure' not in session.posargs and not from_the_bucket
     if not build_only:
         # Only main is published: a branch's history would publish its measured rows as landed
         # though their code never reached main (glitchygames/code_tree.py landed_code_trees)
@@ -898,6 +1053,16 @@ def docs_deploy(session: nox.Session) -> None:
         external=True,
         success_codes=_GIT_FETCH_STATUSES if build_only else [0],
     )
+    if from_the_bucket:
+        _sync_performance_rows(session)
+        # Before anything is built or pushed: a short sync (the network dropped) or the account
+        # number in a tracked file stops here (the built site is checked by the hook)
+        session.run(
+            *_PERFORMANCE_STORE,
+            'check-published',
+            *(('--allow-fewer-rows',) if '--allow-fewer-rows' in session.posargs else ()),
+        )
+        session.run(*_PERFORMANCE_STORE, 'check-no-account')
     if measure:
         # A replay never downloads: fill first, into the root the measurement reads
         _glitchygames(session, *_FONT_CACHE_FILL[1:])
@@ -911,6 +1076,8 @@ def docs_deploy(session: nox.Session) -> None:
     # gh-deploy builds the browser games afresh itself (scripts/mkdocs_hooks.py), however it is
     # run, and publishes them as play/
     session.run('mkdocs', 'gh-deploy', '--strict', '--config-file', _DOCS_CONFIGURATION)
+    if from_the_bucket:
+        return
     # Only rows waiting here can have been published. Without any (CircleCI's deploy: a fresh
     # checkout that never measures) there is nothing to clear, and ``uv run`` would first build
     # every member from PyPI for nothing, failing a deploy that already published when the
@@ -1073,6 +1240,34 @@ def _listening_process(session: nox.Session, *, port: int) -> str | None:
     return f'pid {fields["p"]}: {command}'
 
 
+def _sync_performance_rows_for_serving(session: nox.Session) -> None:
+    """Try to sync the performance rows for ``docs-serve``; go on without them (it only serves).
+
+    Logs the copy's age after the attempt, or that there is none (the page is a placeholder).
+
+    Args:
+        session: The session.
+
+    """
+    synced_now = False
+    try:
+        session.run(
+            'uv',
+            'run',
+            '--locked',
+            *_PERFORMANCE_STORE,
+            'sync',
+            '--include-placements',
+            external=True,
+        )
+    except CommandFailed:
+        pass
+    else:
+        _mark_performance_rows_synced()
+        synced_now = True
+    session.log(_performance_rows_note(synced_now=synced_now))
+
+
 @nox.session(venv_backend='none', name='docs-serve', default=False)
 def docs_serve(session: nox.Session) -> None:
     """Serve the docs locally, built strictly as docs-deploy builds them, but for the graphs.
@@ -1091,6 +1286,12 @@ def docs_serve(session: nox.Session) -> None:
     addresses both work. A taken address is refused before the build, naming its holder where
     ``lsof`` can and a free address near it (or that none within 20 ports is): mkdocs binds only
     after the whole build, about five minutes. So is a port outside 1-65535.
+
+    Once the performance pages are built from the bucket (``ROW_SOURCE`` in
+    scripts/generate_performance_graphs.py), the session first tries ``performance_store sync
+    --include-placements`` (logged in: ``aws login --region us-east-1 --profile glitchygames``),
+    and never fails on it: offline or logged out it logs "the sync failed; using the copy synced
+    at <time>", or "no synced copy" (the page is a placeholder), and serves.
 
     Usage:
         nox -s docs-serve                               # Serve at http://127.0.0.1:8000/
@@ -1114,6 +1315,8 @@ def docs_serve(session: nox.Session) -> None:
             f'{host}:{port} is in use{held_by}: stop it, or serve on another address: '
             f'nox -s docs-serve -- --dev-addr {host}:{free_port}'
         )
+    if _performance_row_source() == _BUCKET_ROW_SOURCE:
+        _sync_performance_rows_for_serving(session)
     session.run(
         'uv',
         'run',

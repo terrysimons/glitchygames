@@ -61,6 +61,8 @@ from scripts.performance_store import (
 
 from glitchygames.exit_codes import ExitCode
 from glitchygames.recording_metrics import ledger_text, write_row_files
+from glitchygames.replay.tools.settings import load_project_settings
+from tests.ledger_repositories import git
 from tests.s3_bucket_fake import LIST_PAGE_SIZE, RowBucketFake
 from tests.test_recording_metrics import ledger_row
 
@@ -1600,3 +1602,315 @@ def test_a_known_directory_is_the_prefix_inside_the_mirror(tmp_path: Path) -> No
     bucket.objects[key] = b'row\n'
     sync_down(bucket=bucket, destination=tmp_path, prefix=prefix)
     assert (prefix_directory(mirror=tmp_path, prefix=prefix) / RECORDING_SLUG).is_dir()
+
+
+def mirror_rows(*, mirror: Path, rows: list[LedgerRow]) -> None:
+    """Fill a mirror as ``sync_down`` does: each row at its key."""
+    for row in rows:
+        path = mirror / row_key(row=row)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(ledger_text(rows=[row]), encoding='utf-8')
+
+
+def check_published(
+    *, mirror: Path, published: list[LedgerRow], mocker: MockerFixture, arguments: list[str] | None
+) -> int:
+    """Run ``check-published`` against a mirror, with a published ledger holding ``published``.
+
+    Returns:
+        The exit status.
+
+    """
+    mocker.patch(
+        'scripts.performance_store.published_ledger_text',
+        return_value=ledger_text(rows=published),
+    )
+    return main(['check-published', '--mirror', str(mirror), *(arguments or [])])
+
+
+def test_a_missing_machine_and_recording_stops_the_deploy(
+    tmp_path: Path, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The count is not lower, yet a Pi's recording the site shows has no synced row."""
+    mirror_rows(mirror=tmp_path, rows=[timed_row(minute=0), timed_row(minute=1)])
+
+    status = check_published(
+        mirror=tmp_path, published=[timed_row(minute=0), pi_row()], mocker=mocker, arguments=None
+    )
+
+    assert status != ExitCode.SUCCESS
+    shown = capsys.readouterr()
+    assert 'the published ledger holds 1 rows the synced copy lacks' in shown.err
+    assert pi_row().key in shown.err
+
+
+def test_a_lower_count_stops_the_deploy(
+    tmp_path: Path, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A sync that stopped halfway (the network dropped) leaves fewer rows than the site shows."""
+    mirror_rows(mirror=tmp_path, rows=[timed_row(minute=0)])
+
+    status = check_published(
+        mirror=tmp_path,
+        published=[timed_row(minute=0), timed_row(minute=1)],
+        mocker=mocker,
+        arguments=None,
+    )
+
+    assert status == ExitCode.UNUSABLE_INPUT
+    shown = capsys.readouterr()
+    assert 'the published ledger holds 1 rows the synced copy lacks' in shown.err
+    assert timed_row(minute=1).key in shown.err
+    assert not shown.out
+
+
+def test_allow_fewer_rows_passes_it_and_says_why(
+    tmp_path: Path, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A deliberate removal: the hand-run deploy names the problems as a warning and goes on."""
+    mirror_rows(mirror=tmp_path, rows=[timed_row(minute=0)])
+
+    status = check_published(
+        mirror=tmp_path,
+        published=[timed_row(minute=0), pi_row()],
+        mocker=mocker,
+        arguments=['--allow-fewer-rows'],
+    )
+
+    assert status == ExitCode.SUCCESS
+    shown = capsys.readouterr()
+    assert 'warning: --allow-fewer-rows' in shown.err
+    assert 'the published ledger holds 1 rows the synced copy lacks' in shown.err
+    assert pi_row().key in shown.err
+
+
+def test_a_relabelled_published_row_counts_as_its_synced_row(
+    tmp_path: Path, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The site shows a row relabelled with its main commit: same key, other bytes, no loss."""
+    synced = timed_row(minute=0)
+    relabelled = synced.model_copy(update={'code_tree': None, 'frame_count': 99})
+    assert relabelled.key == synced.key
+    assert ledger_text(rows=[relabelled]) != ledger_text(rows=[synced])
+    mirror_rows(mirror=tmp_path, rows=[synced])
+
+    status = check_published(mirror=tmp_path, published=[relabelled], mocker=mocker, arguments=None)
+
+    assert status == ExitCode.SUCCESS
+    assert not capsys.readouterr().err
+
+
+def test_a_lost_row_is_not_hidden_by_a_newer_one(
+    tmp_path: Path, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Published minutes 0 and 1, synced 0 and 2: the count and the pairs match, a row is lost.
+
+    A Pi uploading during a deploy adds a newer row to the synced copy while a sync that stopped
+    early lacks an older one (review of 2026-12-28).
+    """
+    mirror_rows(mirror=tmp_path, rows=[timed_row(minute=0), timed_row(minute=2)])
+
+    status = check_published(
+        mirror=tmp_path,
+        published=[timed_row(minute=0), timed_row(minute=1)],
+        mocker=mocker,
+        arguments=None,
+    )
+
+    assert status == ExitCode.UNUSABLE_INPUT
+    shown = capsys.readouterr()
+    assert timed_row(minute=1).key in shown.err
+    assert timed_row(minute=2).key not in shown.err
+
+
+def test_many_lost_rows_are_named_up_to_a_limit(
+    tmp_path: Path, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The problem counts every lost row and names the first few."""
+    lost = [timed_row(minute=minute) for minute in range(1, 9)]
+    mirror_rows(mirror=tmp_path, rows=[timed_row(minute=0)])
+
+    status = check_published(
+        mirror=tmp_path,
+        published=[timed_row(minute=0), *lost],
+        mocker=mocker,
+        arguments=None,
+    )
+
+    assert status == ExitCode.UNUSABLE_INPUT
+    shown = capsys.readouterr().err
+    assert 'the published ledger holds 8 rows the synced copy lacks' in shown
+    assert 'and 3 more' in shown
+
+
+def test_a_moved_recording_is_not_a_lost_row(
+    tmp_path: Path, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The synced row is at the recording's new path, the published at its old: not a loss."""
+    synced = timed_row(minute=0)
+    old_path = 'old/place/golden.jsonl.gz'
+    published = synced.model_copy(update={'recording': old_path})
+    mirror_rows(mirror=tmp_path, rows=[synced])
+    settings = load_project_settings(project_root=performance_store.PROJECT_ROOT)
+    mocker.patch(
+        'scripts.performance_store.load_project_settings',
+        return_value=settings.model_copy(
+            update={'recording_renames': {old_path: synced.recording}}
+        ),
+    )
+
+    assert (
+        check_published(mirror=tmp_path, published=[published], mocker=mocker, arguments=None) == 0
+    )
+    assert not capsys.readouterr().err
+    # Without the rename the same rows are a loss: the test holds the rename's effect
+    mocker.patch('scripts.performance_store.load_project_settings', return_value=settings)
+    assert (
+        check_published(mirror=tmp_path, published=[published], mocker=mocker, arguments=None)
+        == ExitCode.UNUSABLE_INPUT
+    )
+
+
+@pytest.mark.parametrize('arguments', [None, ['--allow-fewer-rows']])
+def test_a_missing_published_ledger_is_refused_not_passed(
+    tmp_path: Path,
+    mocker: MockerFixture,
+    capsys: pytest.CaptureFixture[str],
+    arguments: list[str] | None,
+) -> None:
+    """With no gh-pages ledger here, nothing can be compared: say so, never pass vacuously."""
+    mirror_rows(mirror=tmp_path, rows=[timed_row(minute=0)])
+
+    status = check_published(mirror=tmp_path, published=[], mocker=mocker, arguments=arguments)
+
+    assert status == ExitCode.UNUSABLE_INPUT
+    shown = capsys.readouterr().err
+    assert 'missing or empty' in shown
+    assert 'git fetch origin gh-pages' in shown
+
+
+def test_check_published_calls_no_aws(
+    tmp_path: Path,
+    mocker: MockerFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A pull request's tooling has no target set, and the check needs none."""
+    monkeypatch.delenv(ACCOUNT_VARIABLE, raising=False)
+    monkeypatch.delenv(BUCKET_VARIABLE, raising=False)
+    open_bucket_call = mocker.patch('scripts.performance_store.open_bucket')
+
+    mirror_rows(mirror=tmp_path, rows=[timed_row(minute=0)])
+
+    assert (
+        check_published(
+            mirror=tmp_path, published=[timed_row(minute=0)], mocker=mocker, arguments=None
+        )
+        == 0
+    )
+    open_bucket_call.assert_not_called()
+
+
+ACCOUNT = '123456789012'
+
+
+def tracked_repository(*, tmp_path: Path, contents: dict[str, str]) -> Path:
+    """Return a git repository tracking these files.
+
+    Returns:
+        The repository.
+
+    """
+    repository = tmp_path / 'repository'
+    repository.mkdir()
+    git(repository=repository, arguments=['init', '--quiet'])
+    for name, text in contents.items():
+        path = repository / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding='utf-8')
+    git(repository=repository, arguments=['add', '.'])
+    return repository
+
+
+def test_check_no_account_finds_the_number_in_a_built_page(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The built site names the account: the deploy stops, naming the page."""
+    monkeypatch.setenv(ACCOUNT_VARIABLE, ACCOUNT)
+    repository = tracked_repository(tmp_path=tmp_path, contents={'README': 'clean\n'})
+    site = tmp_path / 'site'
+    (site / 'quality').mkdir(parents=True)
+    (site / 'quality' / 'performance.html').write_text(
+        f'<p>bucket in {ACCOUNT}</p>', encoding='utf-8'
+    )
+    (site / 'index.html').write_text('<p>clean</p>', encoding='utf-8')
+
+    status = main(['check-no-account', '--site', str(site), '--repository', str(repository)])
+
+    assert status == ExitCode.UNUSABLE_INPUT
+    shown = capsys.readouterr()
+    assert 'quality/performance.html' in shown.err
+    assert 'index.html' not in shown.err.replace('performance', '')
+
+
+def test_check_no_account_names_files_but_never_the_number(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A tracked file holds the account: its name is printed, the number never is."""
+    monkeypatch.setenv(ACCOUNT_VARIABLE, ACCOUNT)
+    repository = tracked_repository(
+        tmp_path=tmp_path,
+        contents={'notes/stack.txt': f'deployed to {ACCOUNT}\n', 'README': 'clean\n'},
+    )
+
+    status = main(['check-no-account', '--repository', str(repository)])
+
+    assert status == ExitCode.UNUSABLE_INPUT
+    shown = capsys.readouterr()
+    assert 'notes/stack.txt' in shown.err
+    assert ACCOUNT not in shown.err + shown.out
+    assert 'README' not in shown.err
+
+
+def test_check_no_account_passes_a_clean_repository_and_site(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Nothing names it: exit 0, and still the number is never printed."""
+    monkeypatch.setenv(ACCOUNT_VARIABLE, ACCOUNT)
+    repository = tracked_repository(tmp_path=tmp_path, contents={'README': 'clean\n'})
+    site = tmp_path / 'site'
+    site.mkdir()
+    (site / 'index.html').write_bytes(b'\x00\xffbinary but clean')
+
+    status = main(['check-no-account', '--site', str(site), '--repository', str(repository)])
+
+    assert status == ExitCode.SUCCESS
+    assert ACCOUNT not in ''.join(capsys.readouterr())
+
+
+def test_check_no_account_finds_it_in_a_binary_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A built asset is searched as bytes: a font or image holding the number counts."""
+    monkeypatch.setenv(ACCOUNT_VARIABLE, ACCOUNT)
+    repository = tracked_repository(tmp_path=tmp_path, contents={'README': 'clean\n'})
+    site = tmp_path / 'site'
+    site.mkdir()
+    (site / 'data.bin').write_bytes(b'\x00\xff' + ACCOUNT.encode() + b'\x00')
+
+    status = main(['check-no-account', '--site', str(site), '--repository', str(repository)])
+
+    assert status == ExitCode.UNUSABLE_INPUT
+    assert 'data.bin' in capsys.readouterr().err
+
+
+def test_check_no_account_refuses_without_the_account_setting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """With no account to look for, a pass would mean nothing: the check refuses."""
+    monkeypatch.delenv(ACCOUNT_VARIABLE, raising=False)
+    repository = tracked_repository(tmp_path=tmp_path, contents={'README': 'clean\n'})
+
+    status = main(['check-no-account', '--repository', str(repository)])
+
+    assert status == ExitCode.OPTIONS_REFUSED
+    assert ACCOUNT_VARIABLE in capsys.readouterr().err

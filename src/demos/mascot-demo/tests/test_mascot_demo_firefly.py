@@ -21,6 +21,7 @@ import argparse
 import contextlib
 import itertools
 import math
+import re
 import sys
 from typing import TYPE_CHECKING
 
@@ -940,7 +941,7 @@ def test_the_throb_level_reads_the_frame_clock(mocker: MockerFixture) -> None:
 def test_the_intensity_of_a_level_outside_the_throb_is_refused() -> None:
     """Only levels 0 to 7 have an intensity."""
     for level in (-1, THROB_LEVELS):
-        with pytest.raises(ValueError, match=str(level)):
+        with pytest.raises(ValueError, match=re.escape(str(level))):
             throb_intensity(level=level)
 
 

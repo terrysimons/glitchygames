@@ -33,6 +33,19 @@ The target and the credentials (the plan's Global Constraints):
   (the session's ``credential_provider`` component, ``remove('env')``): web identity
   (``AWS_ROLE_ARN`` and ``AWS_WEB_IDENTITY_TOKEN_FILE``) is the provider used whatever keys are
   exported.
+The command line (``python -m scripts.performance_store``), by sub-plan:
+
+- ``upload`` and ``sync`` (sub-plan 3): the outbox up, the bucket's mirror down. ``sync
+  --include-placements`` (the docs build, under the read role) also mirrors
+  ``history/v1/placements.jsonl``.
+- ``check-published [--mirror PATH] [--allow-fewer-rows]`` (sub-plan 5, decision 7; no AWS): stops
+  when the mirror's rows are fewer than the ledger published on gh-pages, or lack a (machine,
+  recording) it holds, comparing by ``LedgerRow.key``. ``--allow-fewer-rows`` is a hand-run
+  deploy's way past a deliberate removal (``nox -s docs-deploy -- --allow-fewer-rows``).
+- ``check-no-account [--site PATH] [--repository PATH]`` (sub-plan 5; no AWS): stops when
+  ``GLITCHYGAMES_AWS_ACCOUNT_ID``'s number is in a tracked file or the built site, naming files
+  only, never the number.
+
 - Our errors (``StoreRequestError``, ``CredentialsUnavailableError``) name the operation and the
   key (or prefix) and never the bucket or the account, and are raised ``from None`` so botocore's
   message (which holds the endpoint URL, so the bucket) stays out of the traceback. botocore's own
@@ -67,16 +80,21 @@ from botocore.exceptions import (
 )
 from pydantic import BaseModel, ConfigDict, Field
 
+from glitchygames.code_tree import run_git
 from glitchygames.exit_codes import ExitCode
 from glitchygames.recording_metrics import (
     ROW_FILE_SUFFIX,
     LedgerRow,
+    UnreadableRowFileError,
     file_name_part,
     ledger_text,
     parse_ledger,
+    published_ledger_text,
+    read_row_files_recursively,
 )
 from glitchygames.replay import processing
 from glitchygames.replay.tools import measure
+from glitchygames.replay.tools.settings import load_project_settings
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Iterable, Mapping
@@ -116,6 +134,8 @@ SYNC_PREFIX: Final = 'replay-rows/'
 PLACEMENTS_KEY: Final = 'history/v1/placements.jsonl'
 DEFAULT_OUTBOX: Final = '.cache/performance-outbox'
 DEFAULT_MIRROR: Final = '.cache/performance-rows'
+# This repository: the published ledger's ref is read from its settings (pyproject.toml)
+PROJECT_ROOT: Final = Path(__file__).resolve().parent.parent
 # The session that uploads what an earlier run left in the outbox (noxfile.py)
 UPLOAD_SESSION_COMMAND: Final = 'nox -s performance-upload'
 ACCESS_DENIED_STATUS: Final = 403
@@ -1127,6 +1147,154 @@ def upload_and_report(
     return ExitCode.UNUSABLE_INPUT
 
 
+def rows_lost(
+    *, mirror: Path, published_text: str, recording_renames: Mapping[str, str]
+) -> list[str]:
+    """Return the published rows the synced rows lack (the data-loss check).
+
+    Decision 7 of plans/2026-12-12-performance-data-in-s3-design.md: a deploy publishes the
+    synced rows, so a sync that stopped halfway (the network dropped) would republish a shorter
+    site. Each published row must be in the synced copy, compared by ``LedgerRow.held_key``, never
+    by bytes (the published ledger holds each row relabelled with the main commit it is shown at)
+    and with a recording that moved at its current path (a rename is not a loss). Reviewed
+    2026-12-28: a count and (machine, recording) pairs let a newer synced row hide a lost one (a
+    Pi uploading during a deploy).
+
+    Args:
+        mirror: The mirror's root (``sync_down``'s destination).
+        published_text: The published ledger's text (``published_ledger_text``).
+        recording_renames: Recordings that moved, old path -> new (``[tool.glitchygames]``).
+
+    Returns:
+        One problem naming how many published rows are missing and the first few (empty when
+        nothing was lost).
+
+    A row object that can't be read raises ``UnreadableRowFileError``.
+
+    """
+    synced_keys = {
+        row.held_key(recording_renames=recording_renames)
+        for row in read_row_files_recursively(directory=mirror / ROWS_PREFIX)
+    }
+    published_keys = {
+        row.held_key(recording_renames=recording_renames)
+        for row in parse_ledger(text=published_text).rows
+    }
+    lost = sorted(published_keys - synced_keys)
+    if not lost:
+        return []
+    named = ', '.join(lost[:LOST_ROWS_NAMED])
+    more = len(lost) - LOST_ROWS_NAMED
+    names = f'{named} and {more} more' if more > 0 else named
+    return [f'the published ledger holds {len(lost)} rows the synced copy lacks: {names}']
+
+
+LOST_ROWS_NAMED: Final = 5
+
+
+def check_published(*, mirror: Path, allow_fewer_rows: bool) -> int:
+    """Run the data-loss check against the published ledger: ``check-published``.
+
+    Args:
+        mirror: The mirror's root.
+        allow_fewer_rows: Pass with the problems as a warning (a deliberate removal, by hand).
+
+    Returns:
+        0 when nothing was lost, or the problems are allowed; else ``UNUSABLE_INPUT``, the
+        problems on standard error. A published ledger that is missing or empty is refused
+        outright (nothing to compare), even with ``allow_fewer_rows``.
+
+    """
+    settings = load_project_settings(project_root=PROJECT_ROOT)
+    published_text = published_ledger_text(
+        project_root=PROJECT_ROOT, published_ledger=settings.published_ledger
+    )
+    if not published_text.strip():
+        # Missing is not empty: with no published ledger the check would pass whatever was lost
+        sys.stderr.write(
+            f'the published ledger ({settings.published_ledger}) is missing or empty here, so '
+            'nothing can be compared: fetch it first (git fetch origin gh-pages)\n'
+        )
+        return ExitCode.UNUSABLE_INPUT
+    problems = rows_lost(
+        mirror=mirror,
+        published_text=published_text,
+        recording_renames=settings.recording_renames,
+    )
+    if not problems:
+        return ExitCode.SUCCESS
+    if allow_fewer_rows:
+        sys.stderr.write('warning: --allow-fewer-rows given, so these were not stopped:\n')
+    else:
+        sys.stderr.write(
+            'the deploy would publish less than the site holds now (a sync that stopped early? '
+            'run it again; a deliberate removal: --allow-fewer-rows, by hand):\n'
+        )
+    sys.stderr.writelines(f'  {problem}\n' for problem in problems)
+    return ExitCode.SUCCESS if allow_fewer_rows else ExitCode.UNUSABLE_INPUT
+
+
+def files_naming_account(*, account_id: str, repository: Path, site: Path | None) -> list[str]:
+    """Return the files that hold the account number: tracked ones, and the built site's.
+
+    The search is over bytes, in this process (the number is never an argument of a command), and
+    names files only.
+
+    Args:
+        account_id: The 12-digit account number.
+        repository: The git repository whose tracked files are searched.
+        site: The built site, or None to search the tracked files only.
+
+    Returns:
+        Each file, as ``tracked: <path>`` or ``site: <path>``; empty when none holds it.
+
+    """
+    needle = account_id.encode()
+    tracked = run_git(repository=repository, arguments=['ls-files', '-z']).split('\0')
+    found = [
+        f'tracked: {name}'
+        for name in tracked
+        if name and (repository / name).is_file() and needle in (repository / name).read_bytes()
+    ]
+    if site is not None:
+        found.extend(
+            f'site: {path.relative_to(site).as_posix()}'
+            for path in sorted(site.rglob('*'))
+            if path.is_file() and needle in path.read_bytes()
+        )
+    return found
+
+
+def check_no_account(*, repository: Path, site: Path | None) -> int:
+    """Stop when the account number is in a tracked file or the built site: ``check-no-account``.
+
+    The account comes from ``GLITCHYGAMES_AWS_ACCOUNT_ID``. Only file names are printed, never
+    the number.
+
+    Args:
+        repository: The git repository.
+        site: The built site (None: tracked files only).
+
+    Returns:
+        0 when no file holds it; ``UNUSABLE_INPUT`` naming each file that does; ``OPTIONS_REFUSED``
+        when the variable is unset (a pass would mean nothing).
+
+    """
+    account_id = os.environ.get(ACCOUNT_VARIABLE, '')
+    if not ACCOUNT_PATTERN.fullmatch(account_id):
+        sys.stderr.write(
+            f'{ACCOUNT_VARIABLE} is unset or not a 12-digit account number: with no account to '
+            f'look for, a pass would mean nothing; set it in {WHERE_TO_SET}\n'
+        )
+        return ExitCode.OPTIONS_REFUSED
+    files = files_naming_account(account_id=account_id, repository=repository, site=site)
+    if not files:
+        return ExitCode.SUCCESS
+    sys.stderr.write('these files hold the AWS account number, so nothing is published:\n')
+    sys.stderr.writelines(f'  {name}\n' for name in files)
+    return ExitCode.UNUSABLE_INPUT
+
+
 def build_parser() -> argparse.ArgumentParser:
     """Return the command line's parser.
 
@@ -1146,6 +1314,22 @@ def build_parser() -> argparse.ArgumentParser:
         action='store_true',
         help='also mirror the placements manifest (the docs build, with the read role)',
     )
+    published = subcommands.add_parser(
+        'check-published',
+        help='stop when the synced rows hold less than the published ledger (no AWS)',
+    )
+    published.add_argument('--mirror', type=Path, default=DEFAULT_MIRROR)
+    published.add_argument(
+        '--allow-fewer-rows',
+        action='store_true',
+        help='a deliberate removal (a hand-run deploy): report the problems and pass',
+    )
+    account = subcommands.add_parser(
+        'check-no-account',
+        help='stop when the AWS account number is in a tracked file or the built site (no AWS)',
+    )
+    account.add_argument('--site', type=Path, default=None)
+    account.add_argument('--repository', type=Path, default=PROJECT_ROOT)
     for subcommand in (upload, sync):
         subcommand.add_argument(
             '--credentials',
@@ -1163,6 +1347,11 @@ def run_command(*, arguments: argparse.Namespace) -> int:
         The exit status (non-zero when anything was refused).
 
     """
+    # The two checks read files and git only: no target, no credentials, no AWS
+    if arguments.command == 'check-published':
+        return check_published(mirror=arguments.mirror, allow_fewer_rows=arguments.allow_fewer_rows)
+    if arguments.command == 'check-no-account':
+        return check_no_account(repository=arguments.repository, site=arguments.site)
     store_target = target()
     if arguments.command == 'upload':
         return upload_and_report(
@@ -1183,7 +1372,7 @@ def run_command(*, arguments: argparse.Namespace) -> int:
 
 
 def main(arguments: list[str] | None = None) -> int:
-    """Run the command line (``upload`` or ``sync``).
+    """Run the command line (``upload``, ``sync``, ``check-published`` or ``check-no-account``).
 
     Returns:
         0 on success; non-zero on any refusal or failure, with the reason on stderr.
@@ -1198,6 +1387,7 @@ def main(arguments: list[str] | None = None) -> int:
     except (
         ConflictingRowError,
         UnkeyableRowError,
+        UnreadableRowFileError,
         WrongAccountError,
         CredentialsUnavailableError,
     ) as error:

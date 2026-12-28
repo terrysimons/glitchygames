@@ -1255,6 +1255,8 @@ jobs:
               exit 1
             fi
             export GIT_SSH_COMMAND="ssh -i $deploy_key -o IdentitiesOnly=yes"
+            # Once the pages are built from the bucket (sub-plan 5, Task 6) the session signs
+            # in to AWS itself (nox -s docs-deploy); nothing here echoes the account or a role
             nox -s docs-deploy -- --no-measure
       # The browser games the deploy just built and stamped (build/browser/site, from this
       # commit: the docs hook refused any other), for deploy-site to publish at

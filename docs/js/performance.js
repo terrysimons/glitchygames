@@ -362,6 +362,11 @@
                 return response.json();
             })
             .then(function (data) {
+                // A build that read no synced measurements (a pull request's)
+                if (data.placeholder) {
+                    root.textContent = data.placeholder;
+                    return null;
+                }
                 if (data.recordings.length === 0) {
                     root.textContent = "No measurements yet.";
                     return null;
