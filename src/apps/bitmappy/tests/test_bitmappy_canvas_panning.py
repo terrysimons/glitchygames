@@ -7,6 +7,7 @@ import pygame
 import pytest
 from src.apps.bitmappy.tests.running_editor_support import (
     UndoingEditor,
+    load_sprite_into_open_canvas,
     running_editor_with_posted_input,
 )
 
@@ -361,10 +362,10 @@ class TestPanningInTheRealEditor:
             tmp_path / 'second.toml',
             opaque_glyph_color='red = 0\ngreen = 200\nblue = 0',
         )
-        editor.scene.canvas.on_load_file_event(str(first_sprite))
+        load_sprite_into_open_canvas(editor.scene.canvas, str(first_sprite))
         pan_once(editor, key=pygame.K_RIGHT)
 
-        editor.scene.canvas.on_load_file_event(str(second_sprite))
+        load_sprite_into_open_canvas(editor.scene.canvas, str(second_sprite))
         press_key(editor, key=pygame.K_DOWN, modifiers=CONTROL_AND_SHIFT)
 
         assert editor.scene.canvas.pixels == [
@@ -386,7 +387,7 @@ class TestPanningInTheRealEditor:
         press_key(editor, key=pygame.K_RIGHT, modifiers=CONTROL_AND_SHIFT)
         assert editor.scene.canvas.pan_session is not None, 'precondition: a pan is in progress'
 
-        editor.scene.canvas.on_load_file_event(str(sprite_path))
+        load_sprite_into_open_canvas(editor.scene.canvas, str(sprite_path))
 
         assert editor.scene.canvas.pan_session is None
 
@@ -422,7 +423,7 @@ class TestPanningInTheRealEditor:
             tmp_path / 'translucent.toml',
             opaque_glyph_color='red = 0\ngreen = 0\nblue = 0\nalpha = 128',
         )
-        editor.scene.canvas.on_load_file_event(str(sprite_path))
+        load_sprite_into_open_canvas(editor.scene.canvas, str(sprite_path))
 
         pan_once(editor, key=pygame.K_RIGHT)
 
@@ -571,7 +572,7 @@ class TestPanningGesturesInTheRealEditor:
             '[colors."."]\nred = 255\ngreen = 0\nblue = 255\n',
             encoding='utf-8',
         )
-        editor.scene.canvas.on_load_file_event(str(sprite_path))
+        load_sprite_into_open_canvas(editor.scene.canvas, str(sprite_path))
         first_frame_before = frame_pixels(editor.scene)
         press_key(editor, key=pygame.K_DOWN, modifiers=CONTROL_AND_SHIFT)
         first_frame_panned = frame_pixels(editor.scene)

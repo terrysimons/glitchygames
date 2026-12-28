@@ -30,6 +30,7 @@ from src.apps.bitmappy.tests.real_editor_support import open_sprite
 from src.apps.bitmappy.tests.running_editor_support import (
     RunningEditor,
     UndoingEditor,
+    load_sprite_into_open_canvas,
     running_editor_manager,
     running_editor_with_devices,
     running_editor_with_posted_input,
@@ -4682,11 +4683,11 @@ class TestUndoHistoryStartsOverInTheRealEditor:
             tmp_path / 'second.toml',
             dark_color=GREEN_RGB,
         )
-        idle_editor.scene.canvas.on_load_file_event(first_sprite)
+        load_sprite_into_open_canvas(idle_editor.scene.canvas, first_sprite)
         _paint_pixel(idle_editor, x=0, y=0, color=(*PAINT_RGB, 255))
         assert idle_editor.undo_steps() > 0, 'precondition: the paint is undoable'
 
-        idle_editor.scene.canvas.on_load_file_event(second_sprite)
+        load_sprite_into_open_canvas(idle_editor.scene.canvas, second_sprite)
         loaded_pixels = _frame_pixel_data(idle_editor.scene)
         idle_editor.scene.handle_undo()
 
@@ -4702,14 +4703,14 @@ class TestUndoHistoryStartsOverInTheRealEditor:
             tmp_path / 'second.toml',
             dark_color=GREEN_RGB,
         )
-        idle_editor.scene.canvas.on_load_file_event(first_sprite)
+        load_sprite_into_open_canvas(idle_editor.scene.canvas, first_sprite)
         _paint_pixel(idle_editor, x=1, y=1, color=(*PAINT_RGB, 255))
         idle_editor.scene.handle_undo()
         assert any(idle_editor.scene.undo_redo_manager.frame_redo_stacks.values()), (
             'precondition: the paint is redoable'
         )
 
-        idle_editor.scene.canvas.on_load_file_event(second_sprite)
+        load_sprite_into_open_canvas(idle_editor.scene.canvas, second_sprite)
         loaded_pixels = _frame_pixel_data(idle_editor.scene)
         idle_editor.scene.handle_redo()
 
@@ -4730,7 +4731,7 @@ class TestUndoHistoryStartsOverInTheRealEditor:
         until every step A recorded would have been undone.
         """
         first_sprite = _write_two_animation_sprite(tmp_path / 'first.toml', dark_color=DARK_RGB)
-        bitmap_editor.canvas.on_load_file_event(first_sprite)
+        load_sprite_into_open_canvas(bitmap_editor.canvas, first_sprite)
         bitmap_editor.film_strip_coordinator.add_new_animation()
         assert 'strip_3' in bitmap_editor.canvas.animated_sprite.animations
         second_sprite = tmp_path / 'second.toml'
@@ -4741,7 +4742,7 @@ class TestUndoHistoryStartsOverInTheRealEditor:
 
         steps_recorded_for_the_first_sprite = len(bitmap_editor.undo_redo_manager.undo_stack)
 
-        bitmap_editor.canvas.on_load_file_event(str(second_sprite))
+        load_sprite_into_open_canvas(bitmap_editor.canvas, str(second_sprite))
         for _ in range(steps_recorded_for_the_first_sprite):
             bitmap_editor.handle_undo()
 
@@ -4753,7 +4754,8 @@ class TestUndoHistoryStartsOverInTheRealEditor:
         tmp_path,
     ):
         """The new history still knows the frame the load showed, so a selection undoes to it."""
-        bitmap_editor.canvas.on_load_file_event(
+        load_sprite_into_open_canvas(
+            bitmap_editor.canvas,
             _write_two_animation_sprite(tmp_path / 'loaded.toml', dark_color=GREEN_RGB),
         )
 
@@ -4773,7 +4775,7 @@ class TestUndoHistoryStartsOverInTheRealEditor:
         _paint_pixel(idle_editor, x=1, y=1, color=(*PAINT_RGB, 255))
         assert idle_editor.undo_steps() > 0, 'precondition: the paint is undoable'
 
-        idle_editor.scene.canvas.on_load_file_event(str(tmp_path / 'missing.toml'))
+        load_sprite_into_open_canvas(idle_editor.scene.canvas, str(tmp_path / 'missing.toml'))
         idle_editor.scene.handle_undo()
 
         idle_editor.scene.canvas.force_redraw()
@@ -4799,7 +4801,8 @@ class TestUndoHistoryStartsOverInTheRealEditor:
         )
 
         second_sprite = tmp_path / 'second.toml'
-        idle_editor.scene.canvas.on_load_file_event(
+        load_sprite_into_open_canvas(
+            idle_editor.scene.canvas,
             _write_two_animation_sprite(second_sprite, dark_color=GREEN_RGB),
         )
 
@@ -4826,7 +4829,7 @@ class TestUndoHistoryStartsOverInTheRealEditor:
         idle_editor.choose_color(PAINT_RGB)
         idle_editor.mouse_down((canvas.rect.x + 1, canvas.rect.y + 1))
 
-        scene.canvas.on_load_file_event(str(second_sprite))
+        load_sprite_into_open_canvas(scene.canvas, str(second_sprite))
         idle_editor.mouse_up((0, 0))
 
         assert not scene.undo_redo_manager.frame_undo_stacks

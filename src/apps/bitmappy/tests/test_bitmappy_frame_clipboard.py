@@ -16,6 +16,7 @@ import pygame
 import pytest
 from src.apps.bitmappy.tests.running_editor_support import (
     RunningEditor,
+    load_sprite_into_open_canvas,
     running_editor_with_posted_input,
 )
 
@@ -91,7 +92,7 @@ def running(tmp_path: Path) -> Generator[RunningEditor]:
     sprite_path.write_text(SPRITE_TOML, encoding='utf-8')
     with running_editor_with_posted_input(RunningEditor) as running_editor:
         running_editor.settle()
-        running_editor.scene.canvas.on_load_file_event(str(sprite_path))
+        load_sprite_into_open_canvas(running_editor.scene.canvas, str(sprite_path))
         select_frame(running_editor.scene, animation='idle', frame=0)
         running_editor.settle()
         yield running_editor

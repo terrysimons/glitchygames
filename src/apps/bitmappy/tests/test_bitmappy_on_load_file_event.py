@@ -11,7 +11,11 @@ from typing import TYPE_CHECKING
 
 import pygame
 import pytest
-from src.apps.bitmappy.tests.running_editor_support import UndoingEditor, running_editor_manager
+from src.apps.bitmappy.tests.running_editor_support import (
+    UndoingEditor,
+    load_sprite_into_open_canvas,
+    running_editor_manager,
+)
 
 from bitmappy.controllers.manager import MultiControllerManager
 from bitmappy.editor import BitmapEditorScene
@@ -202,7 +206,7 @@ class TestOnLoadFileEvent:
         )
         sprite_before = self.canvas.animated_sprite
 
-        self.canvas.on_load_file_event(load_file_event(filename=sprite_file))
+        load_sprite_into_open_canvas(self.canvas, load_file_event(filename=sprite_file))
 
         loaded_sprite = self.canvas.animated_sprite
         assert loaded_sprite is not sprite_before
@@ -222,7 +226,7 @@ class TestOnLoadFileEvent:
 
         with caplog.at_level(logging.ERROR):
             # Should handle the exception gracefully (no raise)
-            self.canvas.on_load_file_event(load_file_event(filename=missing_file))
+            load_sprite_into_open_canvas(self.canvas, load_file_event(filename=missing_file))
 
         assert any('File not found' in record.getMessage() for record in caplog.records)
         assert self.scene.debug_text.text.startswith('Error: File not found')
@@ -236,7 +240,7 @@ class TestOnLoadFileEvent:
         typed_name = 'sprites/old/hero.toml'
 
         with caplog.at_level(logging.ERROR):
-            self.canvas.on_load_file_event(load_file_event(filename=typed_name))
+            load_sprite_into_open_canvas(self.canvas, load_file_event(filename=typed_name))
 
         assert self.scene.debug_text.text == f'Error: File not found - {typed_name}'
 
@@ -251,7 +255,7 @@ class TestOnLoadFileEvent:
         sprite_before = self.canvas.animated_sprite
 
         with caplog.at_level(logging.ERROR):
-            self.canvas.on_load_file_event(load_file_event(filename=invalid_file))
+            load_sprite_into_open_canvas(self.canvas, load_file_event(filename=invalid_file))
 
         error_messages = [record.getMessage() for record in caplog.records]
         # Logged once, with its traceback, not three times (BUGS.md #178 item 5)
@@ -273,7 +277,7 @@ class TestOnLoadFileEvent:
         )
         reporter = mocker.spy(self.canvas, 'report_load_failure')
 
-        self.canvas.on_load_file_event(load_file_event(filename=invalid_file))
+        load_sprite_into_open_canvas(self.canvas, load_file_event(filename=invalid_file))
 
         assert reporter.call_count == 1
         assert reporter.call_args.kwargs['file_name'] == str(invalid_file)
@@ -295,7 +299,7 @@ class TestOnLoadFileEvent:
         sprite_before = self.canvas.animated_sprite
         reporter = mocker.spy(self.canvas, 'report_load_failure')
 
-        self.canvas.on_load_file_event(HashableEvent(pygame.USEREVENT))
+        load_sprite_into_open_canvas(self.canvas, HashableEvent(pygame.USEREVENT))
 
         assert reporter.call_count == 1
         assert not reporter.call_args.kwargs['file_name']
@@ -317,7 +321,7 @@ class TestOnLoadFileEvent:
             ),
         )
 
-        assert self.canvas.on_load_file_event(sprite_file) is True
+        assert load_sprite_into_open_canvas(self.canvas, sprite_file) is True
 
     @pytest.mark.expected_log(
         'ERROR', 'game.tools.bitmappy', 'Error in on_load_file_event for animated sprite'
@@ -329,13 +333,13 @@ class TestOnLoadFileEvent:
         )
         sprite_before = self.canvas.animated_sprite
 
-        assert self.canvas.on_load_file_event(refused) is False
+        assert load_sprite_into_open_canvas(self.canvas, refused) is False
         assert self.canvas.animated_sprite is sprite_before
 
     @pytest.mark.expected_log('ERROR', 'game.tools.bitmappy', 'File not found')
     def test_a_missing_file_says_so(self, tmp_path):
         """A file that is not there: False."""
-        assert self.canvas.on_load_file_event(str(tmp_path / 'missing.toml')) is False
+        assert load_sprite_into_open_canvas(self.canvas, str(tmp_path / 'missing.toml')) is False
 
     @pytest.mark.expected_log(
         'ERROR', 'game.tools.bitmappy', 'Error in on_load_file_event for animated sprite'
@@ -357,7 +361,7 @@ class TestOnLoadFileEvent:
             type(self.canvas), '_update_ui_components', side_effect=ValueError('planted')
         )
 
-        assert self.canvas.on_load_file_event(sprite_file) is False
+        assert load_sprite_into_open_canvas(self.canvas, sprite_file) is False
         assert ' '.join(self.scene.debug_text.text.split()) == (
             f'Error loading sprite: planted ({sprite_file})'
         )
@@ -394,7 +398,7 @@ class TestOnLoadFileEvent:
                 type(editor.scene.canvas), failing_step, side_effect=ValueError('planted')
             )
 
-            assert editor.scene.canvas.on_load_file_event(sprite_file) is False
+            assert load_sprite_into_open_canvas(editor.scene.canvas, sprite_file) is False
             editor.settle()
 
             assert editor.scene.has_unsaved_changes()
@@ -410,7 +414,7 @@ class TestOnLoadFileEvent:
         )
         assert (self.canvas.pixels_across, self.canvas.pixels_tall) == (32, 32)
 
-        self.canvas.on_load_file_event(load_file_event(filename=sprite_file))
+        load_sprite_into_open_canvas(self.canvas, load_file_event(filename=sprite_file))
 
         assert (self.canvas.pixels_across, self.canvas.pixels_tall) == (10, 10)
         assert len(self.canvas.pixels) == 100
@@ -431,7 +435,7 @@ class TestOnLoadFileEvent:
             ),
         )
 
-        self.canvas.on_load_file_event(load_file_event(filename=sprite_file))
+        load_sprite_into_open_canvas(self.canvas, load_file_event(filename=sprite_file))
 
         loaded_sprite = self.canvas.animated_sprite
         assert set(self.scene.film_strips) == set(loaded_sprite._animations)
@@ -461,7 +465,7 @@ class TestOnLoadFileEvent:
             ),
         )
 
-        self.canvas.on_load_file_event(load_file_event(filename=sprite_file))
+        load_sprite_into_open_canvas(self.canvas, load_file_event(filename=sprite_file))
 
         loaded_sprite = self.canvas.animated_sprite
         expected_animation = self._get_first_animation_name(loaded_sprite)
@@ -492,7 +496,7 @@ class TestOnLoadFileEvent:
             self.scene.film_strip_operation_tracker, 'add_frame_selection'
         )
 
-        self.canvas.on_load_file_event(load_file_event(filename=sprite_file))
+        load_sprite_into_open_canvas(self.canvas, load_file_event(filename=sprite_file))
 
         add_frame_selection.assert_not_called()
         assert self.canvas._loading_sprite is False
@@ -508,7 +512,7 @@ class TestOnLoadFileEvent:
             ),
         )
 
-        self.canvas.on_load_file_event(sprite_file)  # type: ignore[invalid-argument-type]
+        load_sprite_into_open_canvas(self.canvas, sprite_file)  # type: ignore[invalid-argument-type]
 
         assert self.canvas.animated_sprite.name == 'test_sprite'
         assert canvas_pixel_colors(self.canvas) == expected_pixel_colors(BORDERED_FRAME_ROWS)
@@ -534,7 +538,7 @@ class TestOnLoadFileEvent:
 
         # Name the canvas's logger: another test may have raised its level
         with caplog.at_level(logging.DEBUG, logger=self.canvas.log.name):
-            self.canvas.on_load_file_event(load_file_event(filename=sprite_file))
+            load_sprite_into_open_canvas(self.canvas, load_file_event(filename=sprite_file))
 
         assert self.canvas.animated_sprite.name == 'orphan'
         assert canvas_pixel_colors(self.canvas) == expected_pixel_colors(BORDERED_FRAME_ROWS)

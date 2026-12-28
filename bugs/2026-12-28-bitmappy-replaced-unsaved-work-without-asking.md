@@ -23,6 +23,9 @@
   follow-ups: a file is read and checked before the prompt (a refused file gets only its error,
   a good one is parsed once), and an AI answer over the untouched previous AI result asks nothing. See
   docs/architecture/bitmappy.md, "Replacing the sprite asks first with unsaved changes".
+  Review follow-ups: a cancelled or failed Save dialog declines the request (it had been
+  dropped silently, leaking the AI request); the canvas's load and the new-canvas step refuse
+  with a `RuntimeError` outside the guard's `proceed`; a request replaced while waiting says so.
 - **Defect class**: a content-replacing path that does not go through the one guard.
 - **Sweep**: every caller of `on_load_file_event` and of the new-canvas code, listed in
   `TestNoPathReplacesWithoutAsking` (covered: Load dialog, browser picker, drop, New, AI;

@@ -30,6 +30,11 @@ from src.apps.bitmappy.tests.running_editor_support import (
     UndoingEditor,
     running_editor_with_posted_input,
 )
+from src.apps.bitmappy.tests.test_bitmappy_file_io import (
+    _make_a_new_canvas_with_the_dialog,
+    _open_from_the_browser,
+    _open_with_the_load_dialog,
+)
 from src.apps.bitmappy.tests.test_bitmappy_quit_prompt import (
     PAINT_COLOR,
     SAVE_FAILED_MESSAGE,
@@ -38,18 +43,15 @@ from src.apps.bitmappy.tests.test_bitmappy_quit_prompt import (
     SMALL_SPRITE_COLOR,
     SMALL_SPRITE_TOML,
     _choose,
-    _click,
     _confirm_the_save_dialog,
     _painted,
     _pixel_at,
-    _type_the_name,
 )
 from src.apps.bitmappy.tests.training_library_support import use_training_library
 
 from bitmappy.animated_canvas import AnimatedCanvasSprite
 from bitmappy.models import AIRequestState, AIResponse
-from glitchygames.ui.dialogs import ConfirmationDialogScene, LoadDialogScene, NewCanvasDialogScene
-from glitchygames.user_files import install_user_files
+from glitchygames.ui.dialogs import ConfirmationDialogScene
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -77,19 +79,6 @@ def _replace_prompt(editor: RunningEditor) -> ConfirmationDialogScene | None:
     return None
 
 
-class _PickingUserFiles:
-    """A browser's user files whose picker hands the chosen file straight back."""
-
-    def __init__(self, *, chosen: Path) -> None:
-        self.chosen = chosen
-
-    def open_file(self, *, accepted_extensions, on_opened, on_failed) -> None:
-        on_opened(self.chosen)
-
-    def save_file(self, *, path: Path) -> None:
-        """Take the saved file: the player has it."""
-
-
 class _AnswerQueue(queue.Queue):
     """The AI worker's answers, in this process; closing it is nothing."""
 
@@ -107,40 +96,30 @@ class ReplacingPath:
 
 
 def _start_the_load_dialog(
-    editor: RunningEditor, folder: Path, content: str = SMALL_SPRITE_TOML
+    editor: UndoingEditor, folder: Path, content: str = SMALL_SPRITE_TOML
 ) -> None:
-    """Open the Load dialog from the menu, name the sprite file, and click Load."""
-    (folder / 'ball.toml').write_text(content, encoding='utf-8')
-    editor.scene.on_load_dialog_event(pygame.event.Event(pygame.USEREVENT))
-    editor.settle()
-    load_dialog = editor.manager.active_scene
-    assert isinstance(load_dialog, LoadDialogScene)
-    _type_the_name(load_dialog, file_name='ball.toml')
-    _click(editor, load_dialog.dialog.confirm_button.rect.center)
+    """File > Load, posted: click the menu item, type the name, click Load."""
+    ball = folder / 'ball.toml'
+    ball.write_text(content, encoding='utf-8')
+    _open_with_the_load_dialog(editor, ball)
     editor.settle(SETTLE_FRAMES)
 
 
 def _start_the_browser_picker(
-    editor: RunningEditor, folder: Path, content: str = SMALL_SPRITE_TOML
+    editor: UndoingEditor, folder: Path, content: str = SMALL_SPRITE_TOML
 ) -> None:
-    """Choose the file in a browser's file picker."""
+    """File > Load in a browser: click the menu item; the picker hands the file over."""
     chosen = folder / 'ball.toml'
     chosen.write_text(content, encoding='utf-8')
-    install_user_files(user_files=_PickingUserFiles(chosen=chosen))
-    editor.scene.on_load_dialog_event(pygame.event.Event(pygame.USEREVENT))
+    _open_from_the_browser(editor, chosen)
     editor.settle(SETTLE_FRAMES)
 
 
 def _start_a_new_canvas(
-    editor: RunningEditor, folder: Path, content: str = SMALL_SPRITE_TOML
+    editor: UndoingEditor, folder: Path, content: str = SMALL_SPRITE_TOML
 ) -> None:
-    """Open the New dialog from the menu, type a size, and click New."""
-    editor.scene.on_new_canvas_dialog_event(pygame.event.Event(pygame.USEREVENT))
-    editor.settle()
-    new_dialog = editor.manager.active_scene
-    assert isinstance(new_dialog, NewCanvasDialogScene)
-    new_dialog.dialog.input_box.text = f'{NEW_CANVAS_SIZE}x{NEW_CANVAS_SIZE}'
-    _click(editor, new_dialog.dialog.confirm_button.rect.center)
+    """File > New, posted: click the menu item, type a size, click Create."""
+    _make_a_new_canvas_with_the_dialog(editor, f'{NEW_CANVAS_SIZE}x{NEW_CANVAS_SIZE}')
     editor.settle(SETTLE_FRAMES)
 
 
@@ -235,7 +214,6 @@ class TestWithUnsavedChanges:
             assert not path.replaced(editor)
             assert editor.scene.has_unsaved_changes()
             # The paused editor still holds its drawing
-            editor.manager.active_scene.next_scene = None
             assert editor.undo_steps() == undo_steps
 
     @pytest.mark.draws_frames
@@ -385,13 +363,44 @@ class TestAnAiAnswerThatArrivesWhileThePromptIsUp:
 
             _choose(editor, keys=[pygame.K_ESCAPE])
 
-            # The first was declined (said so); the second is offered now
-            assert 'your drawing was kept' in editor.scene.debug_text.text or (
-                _replace_prompt(editor) is not None
-            )
+            # The first was declined, and says so; the second is offered next
+            assert 'your drawing was kept' in editor.scene.debug_text.text
             editor.settle(SETTLE_FRAMES)
             assert _replace_prompt(editor) is not None
             assert answers.qsize() == 0
+            assert _pixel_at(editor, x=0, y=0) == PAINT_COLOR
+
+    @pytest.mark.draws_frames
+    def test_cancelling_the_save_dialog_declines_the_answer(self, tmp_path):
+        """Save..., then Cancel in the Save dialog: the drawing is kept, it says so, no leak."""
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            _painted(editor)
+            _start_an_ai_answer(editor, tmp_path)
+            _choose(editor, keys=[pygame.K_RETURN])
+
+            _choose(editor, keys=[pygame.K_ESCAPE])
+
+            assert 'your drawing was kept' in editor.scene.debug_text.text
+            assert not editor.scene._ai_integration.pending_ai_requests
+            assert not editor.scene.replacement_is_waiting
+            assert _pixel_at(editor, x=0, y=0) == PAINT_COLOR
+
+    @pytest.mark.draws_frames
+    @pytest.mark.expected_log('ERROR', SAVE_LOGGER, SAVE_FAILED_MESSAGE)
+    def test_a_failed_save_declines_the_answer(self, tmp_path):
+        """Save... that could not write: the drawing is kept, it says so, the request is gone."""
+        (tmp_path / 'not-a-folder').write_text('', encoding='utf-8')
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            _painted(editor)
+            _start_an_ai_answer(editor, tmp_path)
+            _choose(editor, keys=[pygame.K_RETURN])
+
+            _confirm_the_save_dialog(editor, file_name='not-a-folder/mine.toml')
+            editor.settle(SETTLE_FRAMES)
+
+            assert 'your drawing was kept' in editor.scene.debug_text.text
+            assert not editor.scene._ai_integration.pending_ai_requests
+            assert not editor.scene.replacement_is_waiting
             assert _pixel_at(editor, x=0, y=0) == PAINT_COLOR
 
     @pytest.mark.draws_frames
@@ -408,27 +417,59 @@ class TestAnAiAnswerThatArrivesWhileThePromptIsUp:
 
 @pytest.mark.usefixtures('widgets_let_go_of_the_focus')
 class TestARequestThatIsReplacedWhileWaiting:
-    """A newer replacement replaces a waiting one, which counts as declined."""
+    """A newer replacement replaces a waiting one, which counts as declined and says so."""
 
     @pytest.mark.draws_frames
-    def test_the_older_request_is_declined(self, tmp_path):
-        """Two requests while a dialog is over the editor: the newer asks, the older is declined."""
+    def test_three_drops_in_one_frame_ask_about_the_first_and_drop_the_second(self, tmp_path):
+        """The first drop asks; the second waits; the third replaces the second."""
         with running_editor_with_posted_input(UndoingEditor) as editor:
             _painted(editor)
-            editor.scene.on_load_dialog_event(pygame.event.Event(pygame.USEREVENT))
-            editor.settle()
-            declined: list[str] = []
-            for what in ('first', 'second'):
-                editor.scene.replace_content_after_asking(
-                    what=what,
-                    proceed=lambda: None,
-                    declined=lambda what=what: declined.append(what),
-                )
+            for name, content in (
+                ('first', SMALL_SPRITE_TOML),
+                ('second', GREEN_SPRITE_TOML),
+                ('third', BLUE_SPRITE_TOML),
+            ):
+                (tmp_path / f'{name}.toml').write_text(content, encoding='utf-8')
+            drops = [
+                pygame.event.Event(pygame.DROPFILE, file=str(tmp_path / f'{name}.toml'))
+                for name in ('first', 'second', 'third')
+            ]
+            pointer_before = editor.mouse_position
 
-            assert declined == ['first']
+            editor.run_frame(editor.motion_to(editor.scene.canvas.rect.center), *drops)
+            editor.run_frame(editor.motion_to(pointer_before))
+            editor.settle(SETTLE_FRAMES)
+
+            prompt = _replace_prompt(editor)
+            assert prompt is not None
             assert editor.scene.replacement_is_waiting
-            _choose(editor, keys=[pygame.K_ESCAPE])
+            assert editor.scene.debug_text.text == (
+                'Loading second.toml was dropped: a newer request replaced it.'
+            )
+            assert _pixel_at(editor, x=0, y=0) == PAINT_COLOR
+
+            _choose(editor, keys=[pygame.K_RIGHT, pygame.K_RETURN])
+            editor.settle(SETTLE_FRAMES)
+
+            # The first was loaded; the one that waited is the third, never the second
+            assert _pixel_at(editor, x=0, y=0) == BLUE_SPRITE_COLOR
+
+    @pytest.mark.draws_frames
+    def test_a_window_close_while_the_prompt_is_up_leaves_it_up(self, tmp_path):
+        """The quit prompt's convention: the editor says no to a close, and the prompt stays."""
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            _painted(editor)
+            _start_a_drop(editor, tmp_path)
             assert _replace_prompt(editor) is not None
+
+            editor.run_frame(pygame.event.Event(pygame.QUIT))
+            editor.settle(SETTLE_FRAMES)
+
+            assert _replace_prompt(editor) is not None
+            assert editor.manager.quit_requested is not True
+            _choose(editor, keys=[pygame.K_ESCAPE])
+            assert _replace_prompt(editor) is None
+            assert _pixel_at(editor, x=0, y=0) == PAINT_COLOR
 
 
 # The same sprite in another color, as the AI's next answer
@@ -436,6 +477,10 @@ GREEN_SPRITE_TOML = SMALL_SPRITE_TOML.replace(
     'red = 255\ngreen = 0\nblue = 0', 'red = 0\ngreen = 255\nblue = 0'
 )
 GREEN_SPRITE_COLOR = (0, 255, 0)
+BLUE_SPRITE_TOML = SMALL_SPRITE_TOML.replace(
+    'red = 255\ngreen = 0\nblue = 0', 'red = 0\ngreen = 0\nblue = 255'
+)
+BLUE_SPRITE_COLOR = (0, 0, 255)
 # A file the canvas refuses: not TOML
 REFUSED_FILE_TEXT = 'this is not a sprite file ['
 REFUSED_LOAD_LOG = (
@@ -481,6 +526,21 @@ class TestAnUntouchedAiResultIsReplacedWithoutAsking:
             assert _replace_prompt(editor) is not None
             assert _pixel_at(editor, x=0, y=0) == SMALL_SPRITE_COLOR
             assert _pixel_at(editor, x=1, y=1) == PAINT_COLOR
+
+    @pytest.mark.draws_frames
+    def test_undoing_back_to_the_answer_counts_as_untouched(self, tmp_path):
+        """Answer, paint, undo, answer: the canvas is exactly the answer again, so no prompt."""
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            editor.settle()
+            _start_an_ai_answer(editor, tmp_path)
+            editor.paint(x=1, y=1, color=PAINT_COLOR)
+            editor.press_with_control(pygame.K_z)
+            editor.settle(SETTLE_FRAMES)
+
+            _start_an_ai_answer(editor, tmp_path, GREEN_SPRITE_TOML)
+
+            assert _replace_prompt(editor) is None
+            assert _pixel_at(editor, x=0, y=0) == GREEN_SPRITE_COLOR
 
     @pytest.mark.draws_frames
     def test_saving_between_answers_asks_nothing(self, tmp_path):
@@ -664,3 +724,70 @@ class TestNoPathReplacesWithoutAsking:
             ('file_io.py', '_try_canvas_drop'),
             ('ai_manager.py', '_load_ai_sprite_after_asking'),
         }
+
+
+class TestTheCanvasRefusesALoadOutsideTheGuard:
+    """The invariant at run time: a path that goes around the guard fails when it runs.
+
+    The source scan above is the backstop; these plants take the ways it cannot see (an alias,
+    a ``getattr``, a call of a private step).
+    """
+
+    @pytest.fixture
+    def idle_editor(self, tmp_path):
+        """The real editor, with a sprite file to load.
+
+        Yields:
+            UndoingEditor: The editor.
+
+        """
+        (tmp_path / 'ball.toml').write_text(SMALL_SPRITE_TOML, encoding='utf-8')
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            _painted(editor)
+            yield editor
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        'how',
+        ['direct', 'alias', 'getattr', 'private step'],
+    )
+    def test_a_load_outside_the_guard_raises_and_changes_nothing(self, idle_editor, tmp_path, how):
+        """Each way of calling the canvas's load without the guard raises, and the drawing stays."""
+        canvas = idle_editor.scene.canvas
+        path = str(tmp_path / 'ball.toml')
+        loader_name = 'on_load_file_event'
+        aliased_load = canvas.on_load_file_event
+        loaders = {
+            'direct': lambda: canvas.on_load_file_event(path),
+            'alias': lambda: aliased_load(path),
+            'getattr': lambda: getattr(canvas, loader_name)(path),
+            'private step': lambda: canvas._load_file_into_canvas(path, counts_as_saved=True),
+        }
+
+        with pytest.raises(RuntimeError, match='replace_content_after_asking'):
+            loaders[how]()
+
+        assert _pixel_at(idle_editor, x=0, y=0) == PAINT_COLOR
+        assert idle_editor.scene.has_unsaved_changes()
+
+    @pytest.mark.draws_frames
+    def test_a_new_canvas_outside_the_guard_raises(self, idle_editor):
+        """The New step is refused the same way."""
+        with pytest.raises(RuntimeError, match='replace_content_after_asking'):
+            idle_editor.scene._replace_with_new_canvas(width=8, height=8, pixel_size=1)
+
+        assert _pixel_at(idle_editor, x=0, y=0) == PAINT_COLOR
+
+    @pytest.mark.draws_frames
+    def test_the_guard_closes_again_after_the_replacement(self, idle_editor):
+        """Inside the guard's proceed it is open; after it, closed (also when proceed raises)."""
+        scene = idle_editor.scene
+        seen: list[bool] = []
+        scene.remember_content_as_saved()
+
+        scene.replace_content_after_asking(
+            what='A test', proceed=lambda: seen.append(scene.content_replacement_is_open)
+        )
+
+        assert seen == [True]
+        assert not scene.content_replacement_is_open

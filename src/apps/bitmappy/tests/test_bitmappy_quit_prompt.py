@@ -885,7 +885,8 @@ class TestWhereALoadedSpriteCameFrom:
             # The AI's temp file lands here (the harness's own temp folders are made before)
             mocker.patch.object(tempfile, 'tempdir', str(tmp_path))
 
-            editor.scene._ai_integration._load_ai_sprite('request-1', SMALL_SPRITE_TOML)
+            with editor.scene.replacing_content():
+                editor.scene._ai_integration._load_ai_sprite('request-1', SMALL_SPRITE_TOML)
             editor.settle()
 
             assert _screen_rgb(_canvas_point(editor, x=0, y=0)) == SMALL_SPRITE_COLOR

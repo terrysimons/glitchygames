@@ -470,8 +470,17 @@ the one replacement outside it: nothing is open yet, so nothing can be lost.
   stay in the response queue (`AIManager.check_responses` stops reading while
   `replacement_is_waiting`) and are offered after the first is answered, so none is dropped
   silently. Cancel on an answer says so in the AI text box and drops that request.
+- Every end of a request that is not `proceed` runs `declined`: Cancel, a cancelled Save dialog
+  and a failed save alike (the editor sees a request still awaiting its save once the Save
+  dialog is gone, `_decline_a_replacement_whose_save_did_not_work`). An AI answer is therefore
+  never lost silently: it says "your drawing was kept" and its request is cleaned up.
 - A newer request replaces a waiting one that has not been shown yet; the older counts as
-  declined.
+  declined, and the text box says "<what> was dropped: a newer request replaced it." (the AI's
+  own notice wins for an AI answer). When a waiting request finally shows, what is unsaved is
+  checked again: if nothing is left to lose, it proceeds without asking.
+- A window close while the prompt is up follows the quit prompt: the editor says no
+  (`ConfirmationDialogScene.agrees_to_quit` passes to the editor) and the prompt stays until it
+  is answered.
 - A file is read before it asks. Load, the picker and a drop call
   `AnimatedCanvasSprite.read_file_for_loading`, which reads and checks the file (the Load rules:
   unreadable, unknown version, nothing to draw, too large for the canvas area, a picture that
@@ -482,11 +491,19 @@ the one replacement outside it: nothing is open yet, so nothing can be lost.
   manager calls `remember_content_as_ai_result`, which keeps the canvas's `content_fingerprint`
   (the one path the quit prompt uses). The next answer passes `replaces_ai_result=True`: while the
   canvas still equals that fingerprint nothing of the player's is in it, so no prompt; any edit
-  makes it ask. Load, New and a drop still ask over an untouched AI result.
+  makes it ask, except that undoing back to exactly the AI's result counts as untouched again.
+  Load, New and a drop still ask over an untouched AI result.
+- The guard is enforced at run time, not only by a source scan: `proceed` runs inside
+  `BitmapEditorScene.replacing_content()`, and the canvas's load (`on_load_file_event`) and the
+  new-canvas step raise `RuntimeError` unless it is open (`content_replacement_is_open`). A path
+  that goes around the guard (an alias, a `getattr`, a call of a private step) fails when it runs.
+  `--file` at start-up opens it itself. `read_file_for_loading` is not gated: it only reads, and
+  runs before the guard on purpose.
 
 `tests/test_bitmappy_replace_prompt.py` drives every path with posted input through each choice,
 and an invariant test lists every caller of the canvas's `on_load_file_event` and fails on a new
-one, so no path can replace the sprite without joining the guard.
+one, so no path can replace the sprite without joining the guard; plants of an alias, a
+`getattr` and a private-step call assert the run-time refusal.
 
 Replays: the bundled demo (`src/apps/bitmappy/src/bitmappy/demos/drawing.jsonl.gz`) ends by
 frame count, the supervisor setting `quit_requested` with no QUIT event, so the prompt never

@@ -39,6 +39,7 @@ from bitmappy.onion_skinning import get_onion_skinning_manager
 from glitchygames import events
 from glitchygames.checks import required
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
+from glitchygames.sprites.animated import AnimatedSprite
 from glitchygames.sprites.frame import SpriteFrame
 from glitchygames.ui.dialogs import (
     ConfirmationDialogScene,
@@ -206,18 +207,18 @@ class StandInCanvas:
         self.reported_failures: list[tuple[str, Exception]] = []
         self.reported_refusals: list[tuple[str, str]] = []
 
-    def read_file_for_loading(self, event: events.HashableEvent | str) -> object | None:
-        """Read the file: the configured sprite (an empty one when it has none to load).
+    def read_file_for_loading(self, event: events.HashableEvent | str) -> AnimatedSprite | None:
+        """Read the file: a sprite the load is then given back (this stand-in loads its own).
 
         Returns:
-            FakeAnimatedSprite: What the file holds.
+            AnimatedSprite: What the file holds.
 
         """
         self.read_paths.append(str(event))
-        return self._sprite_to_load if self._sprite_to_load is not None else FakeAnimatedSprite({})
+        return AnimatedSprite()
 
     def on_load_file_event(
-        self, event: events.HashableEvent | str, *, read_sprite: object | None = None
+        self, event: events.HashableEvent | str, *, read_sprite: AnimatedSprite | None = None
     ) -> bool:
         """Load the configured sprite, remembering the requested file.
 
@@ -1317,7 +1318,10 @@ def _make_a_new_canvas_with_the_dialog(editor: UndoingEditor, size: str) -> None
     _type_in_the_dialog(editor, size)
     assert dialog_scene.dialog.input_box.text == size
     editor.click(dialog_scene.dialog.confirm_button.rect.center)
-    assert editor.manager.active_scene is editor.scene
+    # Over unsaved changes the editor asks next (the replace prompt: the caller answers it)
+    assert editor.manager.active_scene is editor.scene or isinstance(
+        editor.manager.active_scene, ConfirmationDialogScene
+    )
 
 
 class TestTheCanvasAreaLimit:

@@ -2139,7 +2139,9 @@ class TestAnAnswerTheCanvasRefuses:
             mocker.patch.object(tempfile, 'tempdir', str(answers))
             if before_the_answer is not None:
                 before_the_answer()
-            manager._load_ai_sprite('request-1', answer)
+            # The answer's own load, as set-up: the asking is tested in test_bitmappy_replace_prompt
+            with editor.scene.replacing_content():
+                manager._load_ai_sprite('request-1', answer)
             editor.settle()
             return before, what_the_editor_holds(), manager, editor.scene.debug_text.text
 

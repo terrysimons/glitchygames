@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from collections.abc import Generator, Sequence
     from pathlib import Path
 
+    from bitmappy.animated_canvas import AnimatedCanvasSprite
     from glitchygames.input.devices import DeviceDescriptor
     from glitchygames.replay.tools.golden_traces import GoldenTraceEngine
     from glitchygames.replay.tools.scripted_sessions import PostedPolledInput
@@ -400,6 +401,31 @@ class UndoingEditor(RunningEditor):
             for name, frames in self.scene.canvas.animated_sprite.animation_data.items()
         }
         return frames_by_animation, (self.scene.selected_animation, self.scene.selected_frame)
+
+
+def load_sprite_into_open_canvas(
+    canvas: AnimatedCanvasSprite, source: events.HashableEvent | str
+) -> bool:
+    """Load a sprite file straight into a real editor's canvas, as test set-up.
+
+    The canvas refuses a load unless the editor's replace guard is open (the guard's ``proceed``
+    opens it), so this opens it for the one load: a test that sets a sprite up, or one that is
+    about the load itself, not about asking. Tests of the asking go through the editor's own
+    entry points with posted input (test_bitmappy_replace_prompt.py).
+
+    Args:
+        canvas: The editor's canvas.
+        source: The file's path, or the load event naming it.
+
+    Returns:
+        bool: What the canvas's load answered (True when it loaded).
+
+    """
+    editor = canvas.parent_scene
+    if editor is None:
+        return canvas.on_load_file_event(source)
+    with editor.replacing_content():
+        return canvas.on_load_file_event(source)
 
 
 @contextlib.contextmanager

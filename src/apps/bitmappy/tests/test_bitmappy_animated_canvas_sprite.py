@@ -17,6 +17,7 @@ from src.apps.bitmappy.tests.real_editor_support import (
 from src.apps.bitmappy.tests.running_editor_support import (
     RunningEditor,
     UndoingEditor,
+    load_sprite_into_open_canvas,
     running_editor_manager,
     running_editor_with_posted_input,
 )
@@ -1330,6 +1331,9 @@ class ParentSceneStandIn:
         self.film_strip_operation_tracker = FrameSelectionRecorder()
         self.undo_redo_manager = UndoFrameRecorder()
         self.debug_text = type('DebugText', (), {'text': ''})()
+        # This stand-in is an editor whose replace guard is open (the canvas's own tests load
+        # freely); the refusal outside the guard is tested with the real editor
+        self.content_replacement_is_open = True
         self.ai_sprite_position_updates = 0
         self.new_undo_histories = 0
         # How many times the canvas said its sprite is now as saved (a save that worked, a load)
@@ -2636,7 +2640,8 @@ class TestSavingOneFrameInTheRunningEditor:
             answered.add_animation('blink', [frame] * frame_count)
             answered.set_animation_metadata('blink', {'is_looping': False})
             answered.save(str(answer))
-            ai_manager._load_ai_sprite('request-1', answer.read_text(encoding='utf-8'))
+            with editor.scene.replacing_content():
+                ai_manager._load_ai_sprite('request-1', answer.read_text(encoding='utf-8'))
             editor.settle()
             self._save(editor, path)
 
@@ -3071,7 +3076,7 @@ class TestLoading:
         image_path = tmp_path / 'red.png'
         pygame.image.save(image, str(image_path))
 
-        canvas.on_load_file_event(str(image_path))
+        load_sprite_into_open_canvas(canvas, str(image_path))
 
         assert not bitmap_editor.debug_text.text.startswith('Error')
         assert canvas.pixels[0][:3] == RED_RGB
@@ -3118,22 +3123,6 @@ class TestLoading:
 
 class TestReadingAFileBeforeLoadingIt:
     """The editor reads a file before it asks about unsaved changes, then loads what it read."""
-
-    @pytest.mark.expected_log(
-        'ERROR', 'game.tools.bitmappy', 'Error in on_load_file_event for animated sprite'
-    )
-    def test_a_read_result_that_is_not_a_sprite_is_a_load_error(self, tmp_path):
-        """What ``read_file_for_loading`` answered must be a sprite: anything else is refused."""
-        canvas, _ = _make_real_canvas()
-        parent_scene = ParentSceneStandIn()
-        canvas.parent_scene = parent_scene
-        before = canvas.animated_sprite
-
-        loaded = canvas.on_load_file_event(str(tmp_path / 'x.toml'), read_sprite='not a sprite')
-
-        assert loaded is False
-        assert canvas.animated_sprite is before
-        assert 'not a sprite' in parent_scene.debug_text.text
 
     def test_a_file_read_ahead_is_taken_without_reading_it_again(self, tmp_path, mocker):
         """``read_file_for_loading`` reads once; the load given its result takes it."""

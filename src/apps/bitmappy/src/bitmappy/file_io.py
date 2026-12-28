@@ -36,7 +36,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from glitchygames import events
-    from glitchygames.sprites.animated import SpriteFrame
+    from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 
     from .protocols import DropTarget, FileIOCanvas, FileIOEditorContext, LoadingCanvas
 
@@ -356,7 +356,7 @@ class FileIOManager:
     # Sprite loading into canvas
     # ──────────────────────────────────────────────────────────────────────
 
-    def _read_dropped_file(self, canvas: FileIOCanvas, file_path: str) -> object | None:
+    def _read_dropped_file(self, canvas: FileIOCanvas, file_path: str) -> AnimatedSprite | None:
         """Read and check a dropped file without touching the canvas.
 
         Args:
@@ -364,7 +364,7 @@ class FileIOManager:
             file_path: The file the player dropped.
 
         Returns:
-            object | None: The sprite it holds; None when it was refused, and the player
+            AnimatedSprite | None: The sprite it holds; None when it was refused, and the player
             was shown why (the canvas shows its own load errors; any other is shown here).
 
         """
@@ -382,7 +382,9 @@ class FileIOManager:
             self._report_load_failure(file_name=file_path, error=error)
             return None
 
-    def _load_dropped_file(self, file_path: str, *, read_sprite: object | None = None) -> None:
+    def _load_dropped_file(
+        self, file_path: str, *, read_sprite: AnimatedSprite | None = None
+    ) -> None:
         """Load a dropped sprite file or picture into the editor (the canvas converts a picture).
 
         Args:
@@ -424,7 +426,7 @@ class FileIOManager:
             return
         canvas.report_load_failure(file_name=file_name, error=error)
 
-    def _load_into_canvas(self, file_path: str, *, read_sprite: object | None) -> None:
+    def _load_into_canvas(self, file_path: str, *, read_sprite: AnimatedSprite | None) -> None:
         """Load a sprite file or picture into the editor's canvas sprite, if there is one.
 
         Args:
@@ -455,7 +457,7 @@ class FileIOManager:
         canvas_sprite: LoadingCanvas,
         file_path: str,
         *,
-        read_sprite: object | None,
+        read_sprite: AnimatedSprite | None,
     ) -> bool:
         """Load a sprite file or picture into the canvas sprite (the canvas converts a picture).
 

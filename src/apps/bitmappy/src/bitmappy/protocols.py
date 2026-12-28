@@ -61,6 +61,15 @@ class CanvasEditorServices(Protocol):
         """Note the sprite as it is now as saved (after a save, a load or a new canvas)."""
         ...
 
+    @property
+    def content_replacement_is_open(self) -> bool:
+        """Whether the sprite may be replaced now (only inside the editor's replace guard)."""
+        ...
+
+    def replacing_content(self) -> AbstractContextManager[None]:
+        """Open the replacement of the sprite for a ``with`` block (the guard's ``proceed``)."""
+        ...
+
     def converted_picture(self, file_path: str) -> str:
         """Convert a picture to a sprite file's text in memory; ValueError on failure."""
         ...
@@ -524,21 +533,20 @@ class LoadingCanvas(Protocol):
         ...
 
     def on_load_file_event(
-        self, event: HashableEvent | str, *, read_sprite: object | None = None
+        self, event: HashableEvent | str, *, read_sprite: AnimatedSprite | None = None
     ) -> bool:
         """Load a sprite file (an event whose text is the file, or the file) into the canvas.
 
-        ``read_sprite`` is what ``read_file_for_loading`` answered for the file, handed back
-        unopened (the manager never looks inside it): taken, not read again.
+        ``read_sprite`` is what ``read_file_for_loading`` answered for the file: taken, not read
+        again.
         True when it loaded; False when it failed, and the canvas has shown why.
         """
         ...
 
-    def read_file_for_loading(self, event: HashableEvent | str) -> object | None:
+    def read_file_for_loading(self, event: HashableEvent | str) -> AnimatedSprite | None:
         """Read and check a sprite file or picture, touching nothing.
 
-        The sprite it holds (opaque to the caller); None when it was refused, and the canvas has
-        shown why.
+        The sprite it holds; None when it was refused, and the canvas has shown why.
         """
         ...
 

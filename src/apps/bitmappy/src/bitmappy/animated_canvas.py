@@ -1539,7 +1539,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         _trigger: object = None,
         *,
         counts_as_saved: bool = True,
-        read_sprite: object | None = None,
+        read_sprite: AnimatedSprite | None = None,
     ) -> bool:
         """Handle load file event for animated sprites (its ``text`` is the file, or the file).
 
@@ -1559,8 +1559,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
                 answer passes False: its temp file is deleted, so the sprite is unsaved.
             read_sprite: What ``read_file_for_loading`` answered for the file (the editor reads a
                 file before asking about unsaved changes): the canvas takes it and reads nothing
-                again. None reads the file here. Anything but an ``AnimatedSprite`` is a
-                ``TypeError``, shown as a load error.
+                again. None reads the file here.
 
         Returns:
             bool: True once the file's sprite is the canvas's, wholly set up; False when the load
@@ -1687,7 +1686,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         event: events.HashableEvent | str,
         *,
         counts_as_saved: bool,
-        read_sprite: object | None = None,
+        read_sprite: AnimatedSprite | None = None,
     ) -> bool:
         """Load a sprite file and make it the canvas's animated sprite.
 
@@ -1700,20 +1699,22 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             bool: Always True (a step's answer, so a failure is told from it: None).
 
         Raises:
-            TypeError: ``read_sprite`` is not a sprite (shown as a load error by the caller).
+            RuntimeError: The editor's replace guard is not open (see
+                ``BitmapEditorScene.content_replacement_is_open``): the load would replace the
+                sprite without asking about unsaved changes.
 
         """
+        parent = self.parent_scene
+        if parent is not None and not parent.content_replacement_is_open:
+            message = 'A load replaces the sprite only through replace_content_after_asking'
+            raise RuntimeError(message)
         filename = event if isinstance(event, str) else event.text
         LOG.debug(f'DEBUG: Loading sprite from filename: {filename}')
 
         # Load the sprite from file, unless the editor read it before asking about unsaved changes
-        if read_sprite is None:
-            loaded_sprite = self._read_checked_sprite(filename)
-        elif isinstance(read_sprite, AnimatedSprite):
-            loaded_sprite = read_sprite
-        else:
-            msg = f'{filename}: the read result is a {type(read_sprite).__name__}, not a sprite'
-            raise TypeError(msg)
+        loaded_sprite = (
+            read_sprite if read_sprite is not None else self._read_checked_sprite(filename)
+        )
 
         # Set the loaded sprite as the current animated sprite. A pan gesture or a stroke of
         # the previous sprite must not carry over: its frames are gone. The stroke is dropped
