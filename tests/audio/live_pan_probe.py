@@ -22,6 +22,7 @@ import pygame
 from glitchygames import clock
 from glitchygames.audio.diagnostics import DEFAULT_BUFFER_SAMPLES, DEFAULT_SAMPLE_RATE
 from glitchygames.audio.live import LiveStream, LiveVoiceOptions
+from tests.audio.device_clock import DeviceClock
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -119,7 +120,7 @@ def play(case: str) -> None:
         _play_on(stream)
     elif case == PAUSED:
         stream.pause()
-        clock.raw_sleep(PAUSE_SECONDS)
+        DeviceClock(sample_rate=DEFAULT_SAMPLE_RATE).wait(PAUSE_SECONDS)
         stream.resume()
         _play_on(stream)
     elif case == STOLEN:

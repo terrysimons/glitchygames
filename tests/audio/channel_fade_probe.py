@@ -42,7 +42,6 @@ import sys
 import numpy as np
 import pygame
 
-from glitchygames import clock
 from glitchygames.audio.diagnostics import DEFAULT_BUFFER_SAMPLES, DEFAULT_SAMPLE_RATE
 from glitchygames.audio.voices import (
     MILLISECONDS_PER_SECOND,
@@ -53,6 +52,7 @@ from glitchygames.audio.voices import (
 from glitchygames.checks import required
 from glitchygames.crt_power_on_sound import BARS_TONE_HZ, SKIP_FADE_MILLISECONDS
 from glitchygames.timing import DEFAULT_TARGET_FPS
+from tests.audio.device_clock import DeviceClock
 
 STEAL_IMMEDIATE = 'steal-immediate'
 STEAL_DELAYED = 'steal-delayed'
@@ -141,7 +141,13 @@ def start(channel: pygame.mixer.Channel, sound: pygame.mixer.Sound) -> None:
     start_at_gains(channel, sound, loops=-1, gains=constant_power_gains(pan=0.0, gain=1.0))
 
 
-def act(case: str, *, channel: pygame.mixer.Channel, stealer: pygame.mixer.Sound | None) -> None:
+def act(
+    case: str,
+    *,
+    channel: pygame.mixer.Channel,
+    stealer: pygame.mixer.Sound | None,
+    device_clock: DeviceClock,
+) -> None:
     """Make the mixer calls of ``case`` on the playing channel."""
     if case == STEAL_IMMEDIATE:
         channel.fadeout(STEAL_FADE_MILLISECONDS)
@@ -153,7 +159,7 @@ def act(case: str, *, channel: pygame.mixer.Channel, stealer: pygame.mixer.Sound
         )
     elif case == STEAL_DELAYED:
         channel.fadeout(STEAL_FADE_MILLISECONDS)
-        clock.raw_sleep(FRAME_SECONDS)
+        device_clock.wait(FRAME_SECONDS)
         start(channel, required(stealer, what='the stealing tone (the steal cases have two)'))
     elif case == BUS_FADE:
         # VoiceTable._step_volume_fade with one frame's dt per step, then _apply_gains
@@ -163,7 +169,7 @@ def act(case: str, *, channel: pygame.mixer.Channel, stealer: pygame.mixer.Sound
             elapsed += FRAME_SECONDS
             gain = max(0.0, 1.0 - elapsed / BUS_FADE_SECONDS)
             channel.set_volume(*constant_power_gains(pan=0.0, gain=gain))
-            clock.raw_sleep(FRAME_SECONDS)
+            device_clock.wait(FRAME_SECONDS)
     else:
         channel.fadeout(SKIP_FADE_MILLISECONDS)
 
@@ -181,13 +187,14 @@ def record(case: str) -> None:
     ]
     stealer = sounds[1] if len(sounds) > 1 else None
     channel = pygame.mixer.Channel(0)
+    device_clock = DeviceClock(sample_rate=DEFAULT_SAMPLE_RATE)
     for trial in range(TRIAL_COUNT):
         start(channel, sounds[0])
-        clock.raw_sleep(LEAD_SECONDS + trial * LEAD_STEP_SECONDS)
-        act(case, channel=channel, stealer=stealer)
-        clock.raw_sleep(AFTER_ACTION_SECONDS)
+        device_clock.wait(LEAD_SECONDS + trial * LEAD_STEP_SECONDS)
+        act(case, channel=channel, stealer=stealer, device_clock=device_clock)
+        device_clock.wait(AFTER_ACTION_SECONDS)
         channel.fadeout(CLOSING_FADE_MILLISECONDS)
-        clock.raw_sleep(CLOSING_FADE_MILLISECONDS / MILLISECONDS_PER_SECOND + SILENCE_SECONDS)
+        device_clock.wait(CLOSING_FADE_MILLISECONDS / MILLISECONDS_PER_SECOND + SILENCE_SECONDS)
     pygame.mixer.quit()  # Flushes the recording
 
 
@@ -198,16 +205,21 @@ class StallingChannel(pygame.mixer.Channel):
     calls, so the mixer thread mixes chunks after the mute and after the play.
     """
 
+    def __init__(self, id_: int, *, device_clock: DeviceClock) -> None:
+        """Make the channel; its holds are ``device_clock``'s, so each spans chunks mixed."""
+        super().__init__(id_)
+        self.device_clock = device_clock
+
     def set_volume(self, *volumes: float) -> None:
         """Set the volume; hold after a one-argument (start's mute) call."""
         super().set_volume(*volumes)
         if len(volumes) == 1:
-            clock.raw_sleep(STALL_SECONDS)
+            self.device_clock.wait(STALL_SECONDS)
 
     def play(self, *args, **kwargs) -> None:
         """Play, then hold."""
         super().play(*args, **kwargs)
-        clock.raw_sleep(STALL_SECONDS)
+        self.device_clock.wait(STALL_SECONDS)
 
 
 def record_stalled_start() -> None:
@@ -228,14 +240,15 @@ def record_stalled_start() -> None:
         )
         for frequency in (STOLEN_TONE_HZ, STEALER_TONE_HZ)
     )
-    channel = StallingChannel(0)
+    device_clock = DeviceClock(sample_rate=DEFAULT_SAMPLE_RATE)
+    channel = StallingChannel(0, device_clock=device_clock)
     start(channel, fading)
-    clock.raw_sleep(LEAD_SECONDS)
+    device_clock.wait(LEAD_SECONDS)
     channel.fadeout(STALLED_START_FADE_MILLISECONDS)
     start(channel, started)
-    clock.raw_sleep(AFTER_ACTION_SECONDS)
+    device_clock.wait(AFTER_ACTION_SECONDS)
     channel.fadeout(CLOSING_FADE_MILLISECONDS)
-    clock.raw_sleep(CLOSING_FADE_MILLISECONDS / MILLISECONDS_PER_SECOND + SILENCE_SECONDS)
+    device_clock.wait(CLOSING_FADE_MILLISECONDS / MILLISECONDS_PER_SECOND + SILENCE_SECONDS)
     pygame.mixer.quit()  # Flushes the recording
 
 
