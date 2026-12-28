@@ -32,6 +32,16 @@ everything the worker wrote before it ended, without sending anything through th
 logs at ERROR if the thread has not ended within ``STOP_JOIN_SECONDS`` (only when ``worker_started``
 was never called for a worker that was started).
 
+The pre-start window (Windows, CircleCI job 9180, 2026-12-28): starting a spawned worker pickles
+the write end with ``multiprocessing.reduction.DupHandle`` and no process id, which duplicates the
+handle into the editor; the worker closes that duplicate only when it unpickles its arguments,
+about a second after the start. A worker killed before then leaves the duplicate open in the
+editor, so the thread sees no end of the pipe and runs until ``stop`` ends it (the cause is read
+from CPython's source, and tests/ print the process's handle counts on Windows to confirm it). On
+macOS and Linux the worker inherits the descriptor and the editor holds no duplicate, so there
+is no such window. The editor's cleanup always ends the thread; a worker killed in its first
+second costs the thread its lifetime until then.
+
 The parent's levels decide, twice: the worker sends only records at or above the lowest level
 any logger had in the parent when the relay was made (``lowest_level_in_use``), so no DEBUG record
 is pickled to be dropped, and the forwarder then drops those the parent's own logger would not
