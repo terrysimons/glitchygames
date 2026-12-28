@@ -945,3 +945,48 @@ class TestAPlainSpriteUnderAMenuItem:
             assert (moved.call_count, pressed.call_count, released.call_count) == (1, 1, 1)
             assert plain_sprite.motions_taken == 0
             assert plain_sprite in stage.scene.all_sprites
+
+
+class TestAMenuItemRemovedDuringTheDispatchGetsNoMoreOfIt:
+    """Removed means skipped (the owner, 2026-12-28): the menus' own sprite loops follow it.
+
+    A choice's callback may close a menu (remove its items). The loops over the sprites under
+    the pointer in ``MenuBar`` and ``MenuItem`` must not hand the rest of the same press or
+    release to an item an earlier one removed.
+    """
+
+    @pytest.mark.draws_frames
+    def test_a_choice_callback_that_removes_another_item_stops_its_choice(self, mocker):
+        """An item removed by an earlier item's callback is not chosen by the same release."""
+        with running_widgets() as stage:
+            chosen_item = _create_menu_item(stage.groups, name='A', position=(0, 100))
+            removed_item = _create_menu_item(stage.groups, name='B', position=(0, 100))
+            stage.run_frame()
+            removed_callback = mocker.Mock()
+            chosen_item.callbacks = {'on_menu_item_event': lambda menu, event: removed_item.kill()}
+            removed_item.callbacks = {'on_menu_item_event': removed_callback}
+            stage.mouse_down(chosen_item.rect.center)
+
+            stage.mouse_up(chosen_item.rect.center)
+
+            assert not removed_item.alive()
+            removed_callback.assert_not_called()
+
+    @pytest.mark.draws_frames
+    def test_a_press_the_bar_hands_on_skips_an_item_an_earlier_one_removed(self, mocker):
+        """The bar hands a press to each item under it; one an earlier item removed gets none."""
+        with running_widgets(scene_class=MenusGame) as stage:
+            first_item, second_item, _third_item = stage.scene.items
+            second_item.rect.center = first_item.rect.center
+            stage.run_frame()
+            mocker.patch.object(
+                first_item,
+                'on_left_mouse_button_down_event',
+                side_effect=lambda event: second_item.kill(),
+            )
+            second_pressed = mocker.spy(second_item, 'on_left_mouse_button_down_event')
+
+            stage.mouse_down(first_item.rect.center)
+
+            assert not second_item.alive()
+            second_pressed.assert_not_called()

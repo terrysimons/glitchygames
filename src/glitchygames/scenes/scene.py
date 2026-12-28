@@ -1707,6 +1707,21 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         if self._added_by_scope_code():
             self._scope_control_event_handlers.append((kind, handler))
 
+    def remove_control_event_handler(
+        self: Self, *, kind: str, handler: Callable[[ControlEvent], None]
+    ) -> None:
+        """Stop calling ``handler`` for control events of ``kind``; an unknown one is ignored.
+
+        The counterpart of ``add_control_event_handler``. A handler removed while an event of its
+        kind is being handled (by an earlier handler of it) gets none of the rest of that event
+        (``record_control_event``: removed means skipped).
+        """
+        handlers = self._control_event_handlers.get(kind, [])
+        if handler in handlers:
+            handlers.remove(handler)
+        if (kind, handler) in self._scope_control_event_handlers:
+            self._scope_control_event_handlers.remove((kind, handler))
+
     def _remove_scope_supervision(self: Self) -> None:
         """Remove the supervisors and control event handlers a playback scope's code added."""
         # Every scope supervisor and handler is also in the live lists: add_supervisor and
@@ -1714,8 +1729,8 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         for supervisor in self._scope_supervisors:
             self._supervisors.remove(supervisor)
         self._scope_supervisors.clear()
-        for kind, handler in self._scope_control_event_handlers:
-            self._control_event_handlers[kind].remove(handler)
+        for kind, handler in list(self._scope_control_event_handlers):
+            self.remove_control_event_handler(kind=kind, handler=handler)
         self._scope_control_event_handlers.clear()
 
     def _run_live_or_scope_code(
