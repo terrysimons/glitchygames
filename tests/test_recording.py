@@ -1397,9 +1397,9 @@ class TestPutBackCustomEvents:
         self, event_queue
     ):
         """Events of one type come back in their order; SDL hands the types over one by one."""
-        pygame.event.post(pygame.event.Event(PROBE_EVENT_TYPE, number=1))
-        pygame.event.post(pygame.event.Event(pygame.USEREVENT, number=2))
-        pygame.event.post(pygame.event.Event(PROBE_EVENT_TYPE, number=3))
+        post_event(pygame.event.Event(PROBE_EVENT_TYPE, number=1))
+        post_event(pygame.event.Event(pygame.USEREVENT, number=2))
+        post_event(pygame.event.Event(PROBE_EVENT_TYPE, number=3))
 
         dropped = discard_custom_events_queued_before_the_run()
         assert sorted(event.dict['number'] for event in dropped) == [1, 2, 3]
@@ -1412,7 +1412,7 @@ class TestPutBackCustomEvents:
         assert probe_numbers == [1, 3]
 
     def test_an_inner_context_drops_and_gives_back_nothing(self, event_queue):
-        pygame.event.post(pygame.event.Event(PROBE_EVENT_TYPE, owner='outer'))
+        post_event(pygame.event.Event(PROBE_EVENT_TYPE, owner='outer'))
         with EngineContext(name='inner').active():
             private_event_queue().enabled = True
             dropped = discard_custom_events_queued_before_the_run()
