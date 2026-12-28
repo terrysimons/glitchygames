@@ -26,7 +26,7 @@ from glitchygames.fonts.downloads import (
     reason_font_downloads_are_off,
     reason_the_variable_forbids_font_downloads,
 )
-from glitchygames.sources import pop_scoped_sources, push_scoped_sources
+from glitchygames.sources import NoSourcesLifecycle, pop_scoped_sources, push_scoped_sources
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -125,7 +125,7 @@ def test_a_replay_turns_downloads_off(downloads_allowed):
 
 def test_playback_inside_a_live_run_counts_as_a_replay(downloads_allowed):
     """Scoped sources mean a playback scope serves the frame."""
-    scoped = types.SimpleNamespace(on_uninstalled=lambda: None, on_installed=lambda: None)
+    scoped = types.SimpleNamespace(lifecycle=NoSourcesLifecycle())
     push_scoped_sources(sources=cast('EngineSources', scoped))
     try:
         assert reason_font_downloads_are_off() == REPLAY_OFF_REASON

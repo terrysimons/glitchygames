@@ -276,7 +276,7 @@ class TestControllerPositionUndoRedo:
         'ERROR', 'bitmappy.history.commands', 'Error applying controller position'
     )
     @pytest.mark.expected_log(
-        'WARNING',
+        'ERROR',
         'bitmappy.history.undo_redo',
         'Failed to undo: Controller 0 moved from (5, 5) to (10, 10)',
     )

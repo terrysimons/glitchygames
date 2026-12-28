@@ -189,7 +189,7 @@ class TestPushing:
 
 
 class TestUndoAndRedo:
-    """Undo and redo move a step between the stacks; a failed step is never lost."""
+    """Undo and redo move a step between the stacks; a failed step leaves the history."""
 
     def test_undo_then_redo_moves_the_step_back_and_forth(self, manager):
         command = RecordedCommand('paint')
@@ -217,7 +217,7 @@ class TestUndoAndRedo:
         assert not manager.undo()
         assert not manager.redo()
 
-    @pytest.mark.expected_log('WARNING', 'bitmappy.history.undo_redo', 'Failed to undo: paint')
+    @pytest.mark.expected_log('ERROR', 'bitmappy.history.undo_redo', 'Failed to undo: paint')
     @pytest.mark.parametrize(
         'outcome',
         [
@@ -231,16 +231,17 @@ class TestUndoAndRedo:
             ),
         ],
     )
-    def test_a_failed_undo_keeps_the_step_to_undo(self, manager, outcome):
+    def test_a_failed_undo_drops_the_step(self, manager, outcome):
         command = RecordedCommand('paint', undo_outcome=outcome)
         manager.push_command(command)
 
         assert not manager.undo()
 
-        assert manager.undo_stack == [command]
+        assert manager.undo_stack == []
+        assert manager.redo_stack == []
         assert not manager.is_undoing
 
-    @pytest.mark.expected_log('WARNING', 'bitmappy.history.undo_redo', 'Failed to redo: paint')
+    @pytest.mark.expected_log('ERROR', 'bitmappy.history.undo_redo', 'Failed to redo: paint')
     @pytest.mark.parametrize(
         'outcome',
         [
@@ -254,14 +255,15 @@ class TestUndoAndRedo:
             ),
         ],
     )
-    def test_a_failed_redo_keeps_the_step_to_redo(self, manager, outcome):
+    def test_a_failed_redo_drops_the_step(self, manager, outcome):
         command = RecordedCommand('paint', execute_outcome=outcome)
         manager.push_command(command)
         manager.undo()
 
         assert not manager.redo()
 
-        assert manager.redo_stack == [command]
+        assert manager.redo_stack == []
+        assert manager.undo_stack == []
         assert not manager.is_redoing
 
 
@@ -295,7 +297,7 @@ class TestFrameUndoAndRedo:
         assert command.steps == ['undo']
 
     @pytest.mark.expected_log(
-        'WARNING', 'bitmappy.history.undo_redo', 'Failed to undo frame command for idle[0]'
+        'ERROR', 'bitmappy.history.undo_redo', 'Failed to undo frame command for idle[0]'
     )
     @pytest.mark.parametrize(
         'outcome',
@@ -310,16 +312,17 @@ class TestFrameUndoAndRedo:
             ),
         ],
     )
-    def test_a_failed_frame_undo_keeps_the_step(self, manager, outcome):
+    def test_a_failed_frame_undo_drops_the_step(self, manager, outcome):
         command = RecordedCommand('stroke', undo_outcome=outcome)
         manager.push_frame_command('idle', 0, command)
 
         assert not manager.undo_frame('idle', 0)
 
-        assert manager.frame_undo_stacks['idle', 0] == [command]
+        assert manager.frame_undo_stacks['idle', 0] == []
+        assert manager.frame_redo_stacks['idle', 0] == []
 
     @pytest.mark.expected_log(
-        'WARNING', 'bitmappy.history.undo_redo', 'Failed to redo frame command for idle[0]'
+        'ERROR', 'bitmappy.history.undo_redo', 'Failed to redo frame command for idle[0]'
     )
     @pytest.mark.parametrize(
         'outcome',
@@ -334,14 +337,15 @@ class TestFrameUndoAndRedo:
             ),
         ],
     )
-    def test_a_failed_frame_redo_keeps_the_step(self, manager, outcome):
+    def test_a_failed_frame_redo_drops_the_step(self, manager, outcome):
         command = RecordedCommand('stroke', execute_outcome=outcome)
         manager.push_frame_command('idle', 0, command)
         manager.undo_frame('idle', 0)
 
         assert not manager.redo_frame('idle', 0)
 
-        assert manager.frame_redo_stacks['idle', 0] == [command]
+        assert manager.frame_redo_stacks['idle', 0] == []
+        assert manager.frame_undo_stacks['idle', 0] == []
 
 
 class TestClearingHistory:

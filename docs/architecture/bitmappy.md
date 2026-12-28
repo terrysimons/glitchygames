@@ -686,6 +686,26 @@ wherever that frame is then. A new step after undoing starts a new history, so i
 the editor's and every frame's
 (bugs/2026-11-29-undo-jumped-back-past-later-steps-on-another-frame.md).
 
+A step that fails to be undone or redone (its command raises or answers False) leaves the history
+(the owner, 2026-12-27; it reverses the earlier rule that history is never lost, as a failed step
+kept as the latest was retried by every Ctrl+Z and the history behind it could not be reached): the
+manager drops it from its stack and timeline with no redo, and `UndoRedoManager.dropped_step` names
+it so the editor tells the player in the debug text box and redraws what the sprite holds. A failed
+redo also drops the steps undone after it (they rest on a result it never brought back), and the
+notice and the log name each of them. A step that fails halfway is rolled back: before each undo or
+redo step `UndoRedoManager` holds a copy of what a step can change (`EditorStateCopy`: the sprite's
+animation state through `AnimatedSprite.copy_animation_state`, the canvas's and the editor's
+selected frame, every controller's mode state and selection, and the onion skin marks) and puts it
+back if the step raises or answers False, so a failed step changes nothing. The film strips are
+rebuilt from the restored sprite (`on_sprite_loaded`), and a frame is written back only when its
+pixels differ, so frames shared between sprites stay shared. The copy is held only while the step
+runs (about 0.1 ms and 140 KiB on the largest library sprite). Each part is put back on its own;
+a part that cannot be put back is named in the notice ("Could not put back ...: what it changed
+there stays"), and `DroppedStep.rolled_back` is True only when everything was put back. Each
+dropped step is also logged at ERROR (so at any log level), naming undo or redo, the
+step, and its exception with the traceback. The next Ctrl+Z undoes the step before it
+(bugs/2026-12-27-a-failed-undo-step-blocked-the-history-behind-it.md).
+
 ## Sprite Load/Save Pipeline
 
 How sprites are loaded from TOML files, saved back, and imported via drag-and-drop. Inside each

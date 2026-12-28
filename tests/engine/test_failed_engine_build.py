@@ -25,6 +25,7 @@ from pydantic import BaseModel, ConfigDict
 from glitchygames import clock
 from glitchygames.audio import Instrument
 from glitchygames.audio.engine import existing_audio_engine
+from glitchygames.checks import required
 from glitchygames.engine import NoRunningEngineError, current_engine
 from glitchygames.engine_context import (
     capture_dict_items,
@@ -45,10 +46,10 @@ from glitchygames.randomness import (
     numpy_stream,
     random_stream,
 )
-from glitchygames.recording import INTERNAL_POSTS_SLOT
+from glitchygames.recording import INTERNAL_POSTS_SLOT, GameplayRecorder
 from glitchygames.replay.tools.golden_traces import GoldenTraceEngine, command_line
 from glitchygames.scenes import Scene, SceneManager
-from glitchygames.sources import SOURCES_REGISTRY_SLOT
+from glitchygames.sources import SOURCES_REGISTRY_SLOT, NoSourcesLifecycle
 from tests import demo_runs
 
 if TYPE_CHECKING:
@@ -552,6 +553,35 @@ def put_the_run_where_a_build_resets_it(
     return tuple(stand_ins.values())
 
 
+def watch_the_earlier_doors(*, mocker: MockerFixture) -> dict[str, Any]:
+    """Spy on every door the context holds now (installed and scoped), by what a build may call.
+
+    A build must never call ``lifecycle.uninstalled`` (it is not undone by a failed build); it
+    retires the doors it detached (``lifecycle.retired_after_a_build``) only once it stands.
+
+    Args:
+        mocker: Makes the spies.
+
+    Returns:
+        Each spy, named ``<where the door is held> <method>``; empty when no doors are held.
+
+    """
+    registry = current_context().value(slot=SOURCES_REGISTRY_SLOT)
+    doors = {f'scoped {index}': door for index, door in enumerate(registry.scoped)}
+    if registry.installed is not None:
+        doors['installed'] = registry.installed
+    return {
+        f'{where} {method}': mocker.spy(door.lifecycle, method)
+        for where, door in doors.items()
+        for method in ('uninstalled', 'retired_after_a_build')
+    }
+
+
+def called(spies: dict[str, Any]) -> list[str]:
+    """Return the names of the spies that were called."""
+    return [name for name, spy in spies.items() if spy.called]
+
+
 def fail_a_build(
     *, mocker: MockerFixture, failure_point: str, replay: Path | None
 ) -> pytest.ExceptionInfo[PlantedBuildFailureError]:
@@ -587,6 +617,11 @@ def test_a_failed_build_leaves_every_slot_as_it_found_it(
     stand_ins: tuple[object, ...] = ()
     if earlier:
         stand_ins = build_an_earlier_engine_with_audio_and_a_journal(mocker=mocker).stand_ins
+    # The class beside the fingerprint: a call the build made on the earlier run's doors (or
+    # any other object it holds) that no restore can undo. The doors' ``lifecycle.uninstalled``
+    # is the one such call the build used to make (M4 of plans/future-work.md). Spied before the
+    # fingerprint, which would otherwise read the spies as a change
+    uninstall_calls = watch_the_earlier_doors(mocker=mocker)
     before = slot_fingerprints(stand_ins=stand_ins)
 
     fail_a_build(mocker=mocker, failure_point=failure_point, replay=replay)
@@ -595,6 +630,7 @@ def test_a_failed_build_leaves_every_slot_as_it_found_it(
         before=before, after=slot_fingerprints(stand_ins=stand_ins)
     )
     assert not explanation, explanation
+    assert called(uninstall_calls) == []
 
 
 @pytest.mark.draws_frames
@@ -965,3 +1001,300 @@ def test_a_real_game_flag_tool_inside_a_failed_build_leaves_every_slot_as_it_fou
     assert SceneManager()._instant_replay_journal is earlier_run.journal
     assert not earlier_run.journal._is_closed
     assert current_engine() is earlier_run.engine
+
+
+@pytest.mark.usefixtures('engine_run_environment')
+def test_a_failed_build_never_tells_the_earlier_runs_doors_they_are_uninstalled(mocker):
+    """Told only once the build cannot fail: so never, here (installed and scoped doors)."""
+    build_an_earlier_engine_with_audio_and_a_journal(mocker=mocker)
+    uninstall_calls = watch_the_earlier_doors(mocker=mocker)
+    assert {name.split()[0] for name in uninstall_calls} == {'installed', 'scoped'}
+
+    fail_a_build(mocker=mocker, failure_point='_partition_a_host_now', replay=None)
+
+    assert called(uninstall_calls) == []
+
+
+@pytest.mark.usefixtures('engine_run_environment')
+def test_a_build_that_succeeds_tells_each_earlier_door_it_is_uninstalled_once(mocker):
+    """The success path: every earlier door is retired exactly once, never uninstalled."""
+    build_an_earlier_engine_with_audio_and_a_journal(mocker=mocker)
+    uninstall_calls = watch_the_earlier_doors(mocker=mocker)
+
+    with command_line([*ENGINE_ARGUMENTS]):
+        GoldenTraceEngine(game=QuickGame)
+
+    assert {name: spy.call_count for name, spy in uninstall_calls.items()} == {
+        'installed uninstalled': 0,
+        'installed retired_after_a_build': 1,
+        'scoped 0 uninstalled': 0,
+        'scoped 0 retired_after_a_build': 1,
+    }
+
+
+@pytest.mark.usefixtures('engine_run_environment')
+def test_a_build_around_an_inner_build_uninstalls_the_earlier_doors_when_the_outermost_succeeds(
+    mocker,
+):
+    """Nested builds: the doors hear it once, after the outermost build, not the inner one."""
+    build_an_earlier_engine_with_audio_and_a_journal(mocker=mocker)
+    uninstall_calls = watch_the_earlier_doors(mocker=mocker)
+    calls_when_the_inner_build_returned: list[int] = []
+
+    def build_an_engine(*_arguments: object, **_keywords: object) -> None:
+        inner_build = mocker.patch.object(GoldenTraceEngine, '_run_game_flag_tool')
+        with command_line([*ENGINE_ARGUMENTS]):
+            GoldenTraceEngine(game=QuickGame)
+        mocker.stop(inner_build)
+        calls_when_the_inner_build_returned.extend(
+            spy.call_count for spy in uninstall_calls.values()
+        )
+
+    mocker.patch.object(GoldenTraceEngine, '_run_game_flag_tool', build_an_engine)
+    with command_line([*ENGINE_ARGUMENTS]):
+        GoldenTraceEngine(game=QuickGame)
+
+    assert calls_when_the_inner_build_returned == [0, 0, 0, 0]
+    assert [spy.call_count for spy in uninstall_calls.values()] == [0, 1, 0, 1]
+
+
+@pytest.mark.usefixtures('engine_run_environment')
+def test_a_failed_build_around_an_inner_build_that_succeeded_uninstalls_no_earlier_door(mocker):
+    """A game flag tool's engine builds inside a build that then fails: no door is told."""
+    build_an_earlier_engine_with_audio_and_a_journal(mocker=mocker)
+    uninstall_calls = watch_the_earlier_doors(mocker=mocker)
+
+    def build_an_engine_then_exit(*_arguments: object, **_keywords: object) -> None:
+        inner_build = mocker.patch.object(GoldenTraceEngine, '_run_game_flag_tool')
+        with command_line([*ENGINE_ARGUMENTS]):
+            GoldenTraceEngine(game=QuickGame)
+        mocker.stop(inner_build)
+        raise SystemExit(0)
+
+    mocker.patch.object(GoldenTraceEngine, '_run_game_flag_tool', build_an_engine_then_exit)
+    with command_line([*ENGINE_ARGUMENTS]), pytest.raises(SystemExit):
+        GoldenTraceEngine(game=QuickGame)
+
+    assert called(uninstall_calls) == []
+
+
+@pytest.mark.draws_frames
+@pytest.mark.usefixtures('engine_run_environment')
+def test_a_failed_build_leaves_an_earlier_replays_real_input_block_on(mocker, tmp_path):
+    """The real door's effect: a replay's block of real input is lifted only if the build stands.
+
+    ``ReplayLifecycle.uninstalled`` restores the blocked state of real input; a failed build
+    that had called it left the replay still running with real input let through.
+    """
+    replay = record_a_run(tmp_path=tmp_path)
+    with command_line([*ENGINE_ARGUMENTS, '--replay-trace', str(replay)]):
+        earlier_engine = GoldenTraceEngine(game=QuickGame)
+    assert earlier_engine.replay_sources is not None
+    earlier_engine.replay_sources.lifecycle.real_input_block.block()
+    assert earlier_engine.replay_sources.lifecycle.real_input_block.is_active
+
+    fail_a_build(mocker=mocker, failure_point='_partition_a_host_now', replay=None)
+
+    # SDL's blocked flags are the process's and the build reset them: the failed build's
+    # restore told the replay, which blocks real input at SDL again
+    assert earlier_engine.replay_sources.lifecycle.real_input_block.is_active
+    assert pygame.event.get_blocked(pygame.KEYDOWN)
+
+    with command_line([*ENGINE_ARGUMENTS]):
+        GoldenTraceEngine(game=QuickGame)
+
+    assert not earlier_engine.replay_sources.lifecycle.real_input_block.is_active
+
+
+@pytest.mark.draws_frames
+@pytest.mark.usefixtures('engine_run_environment')
+def test_a_build_over_an_earlier_replay_keeps_the_new_runs_post_tracking(mocker, tmp_path):
+    """Telling the earlier replay it is uninstalled gives up an owner the build's reset forgot.
+
+    The replay's ``lifecycle.uninstalled`` gives up its internal-post claim. Told late, after the
+    new run took its own, it must not switch the new run's tracking off or clear its posts.
+    """
+    replay = record_a_run(tmp_path=tmp_path)
+    with command_line([*ENGINE_ARGUMENTS, '--replay-trace', str(replay)]):
+        GoldenTraceEngine(game=QuickGame)
+
+    with command_line([*ENGINE_ARGUMENTS]):
+        GoldenTraceEngine(game=QuickGame)
+
+    posts = current_context().value(slot=INTERNAL_POSTS_SLOT)
+    assert posts.owner_count == 1
+    assert [type(owner) for owner in posts.owners] == [GoldenTraceEngine]
+
+
+@pytest.mark.draws_frames
+@pytest.mark.usefixtures('engine_run_environment')
+def test_telling_an_earlier_replay_it_is_uninstalled_leaves_the_new_runs_blocked_types(
+    mocker, tmp_path
+):
+    """The late restore of the earlier replay's block must not re-allow what the new run blocks.
+
+    The earlier run's game asked for SYSWMEVENT, so its block recorded it as allowed; the new
+    run blocks it (``allow_every_event_type``) unless its game asks for it.
+    """
+    replay = record_a_run(tmp_path=tmp_path)
+    with command_line([*ENGINE_ARGUMENTS, '--replay-trace', str(replay)]):
+        earlier_engine = GoldenTraceEngine(game=QuickGame)
+    assert earlier_engine.replay_sources is not None
+    block = earlier_engine.replay_sources.lifecycle.real_input_block
+    # The earlier run's game asked for the window system's messages (NATIVE_WINDOW_MESSAGES)
+    pygame.event.set_allowed(pygame.SYSWMEVENT)
+    block.block()
+
+    with command_line([*ENGINE_ARGUMENTS]):
+        GoldenTraceEngine(game=QuickGame)
+
+    assert pygame.event.get_blocked(pygame.SYSWMEVENT)
+
+
+@pytest.mark.expected_log(
+    'ERROR', 'game.engine', "Closing the earlier run's doors failed; the new run goes on"
+)
+@pytest.mark.usefixtures('engine_run_environment')
+def test_an_earlier_door_whose_uninstall_raises_is_logged_and_the_rest_still_run(mocker):
+    """Past the commit point: ``_close_or_log`` logs the failure at ERROR (``LOG.exception``).
+
+    The other earlier door still hears it, and the audio engine and journal still close.
+    """
+    earlier_run = build_an_earlier_engine_with_audio_and_a_journal(mocker=mocker)
+    audio_engine = existing_audio_engine()
+    registry = current_context().value(slot=SOURCES_REGISTRY_SLOT)
+    scoped_door = registry.scoped[-1]
+    scoped_failure = mocker.patch.object(
+        scoped_door.lifecycle, 'retired_after_a_build', side_effect=OSError('planted')
+    )
+    installed_uninstall = mocker.spy(
+        required(registry.installed, what='installed doors').lifecycle, 'retired_after_a_build'
+    )
+
+    with command_line([*ENGINE_ARGUMENTS]):
+        engine = GoldenTraceEngine(game=QuickGame)
+
+    scoped_failure.assert_called_once_with()
+    installed_uninstall.assert_called_once_with()
+    assert audio_engine is not None
+    assert audio_engine._closed
+    assert earlier_run.journal._is_closed
+    assert current_engine() is engine
+
+
+@pytest.mark.draws_frames
+@pytest.mark.usefixtures('engine_run_environment')
+def test_a_build_over_an_earlier_replay_leaves_sdls_blocked_types_to_the_new_run(mocker, tmp_path):
+    """The late retire of the earlier block calls nothing of SDL's: the new run's choices stand.
+
+    E1 as the reviewer asked: the block recorded SYSWMEVENT as allowed (the earlier game asked
+    for it), and the new run blocks it. Every other type the block blocked stays as the new
+    run's build left it (allowed by ``allow_every_event_type``).
+    """
+    replay = record_a_run(tmp_path=tmp_path)
+    with command_line([*ENGINE_ARGUMENTS, '--replay-trace', str(replay)]):
+        earlier_engine = GoldenTraceEngine(game=QuickGame)
+    assert earlier_engine.replay_sources is not None
+    block = earlier_engine.replay_sources.lifecycle.real_input_block
+    pygame.event.set_allowed(pygame.SYSWMEVENT)
+    block.block()
+    set_event_types_allowed = mocker.spy(pygame.event, 'set_allowed')
+    retire = mocker.spy(block, 'retire')
+
+    with command_line([*ENGINE_ARGUMENTS]):
+        GoldenTraceEngine(game=QuickGame)
+
+    retire.assert_called_once_with()
+    assert not block.is_active
+    assert pygame.event.get_blocked(pygame.SYSWMEVENT)
+    assert not pygame.event.get_blocked(pygame.KEYDOWN)
+    # Nothing the retire did reached SDL: the engine's own calls came before it, none after
+    assert set_event_types_allowed.call_count >= 1
+
+
+@pytest.mark.expected_log(
+    'ERROR', 'game.engine', "Re-applying the earlier run's doors after a failed build failed"
+)
+@pytest.mark.usefixtures('engine_run_environment')
+def test_a_door_that_raises_when_told_it_is_back_is_logged_and_the_rest_are_told(mocker):
+    """After the restore, a door's re-apply raising is logged; the build's failure goes on."""
+    build_an_earlier_engine_with_audio_and_a_journal(mocker=mocker)
+    registry = current_context().value(slot=SOURCES_REGISTRY_SLOT)
+    installed = required(registry.installed, what='installed doors')
+    scoped_door = registry.scoped[-1]
+    installed_return = mocker.spy(installed.lifecycle, 'returned_after_a_failed_build')
+    scoped_failure = mocker.patch.object(
+        scoped_door.lifecycle, 'returned_after_a_failed_build', side_effect=OSError('planted')
+    )
+
+    fail_a_build(mocker=mocker, failure_point='_partition_a_host_now', replay=None)
+
+    scoped_failure.assert_called_once_with()
+    installed_return.assert_called_once_with()
+
+
+@pytest.mark.usefixtures('engine_run_environment')
+def test_an_inner_build_that_fails_tells_only_the_doors_it_detached_they_are_back(mocker):
+    """A failed inner build re-applies its own detached doors, not the outer build's earlier ones.
+
+    The outer build detached the earlier run's doors; its inner build (a game flag tool's
+    engine) then detached the outer's new doors and failed. Only those are told they are back:
+    the earlier run's are still detached by the outer build, which stands.
+    """
+    build_an_earlier_engine_with_audio_and_a_journal(mocker=mocker)
+    registry = current_context().value(slot=SOURCES_REGISTRY_SLOT)
+    earlier_installed = required(registry.installed, what='installed doors')
+    earlier_scoped = registry.scoped[-1]
+    earlier_installed_return = mocker.spy(
+        earlier_installed.lifecycle, 'returned_after_a_failed_build'
+    )
+    earlier_scoped_return = mocker.spy(earlier_scoped.lifecycle, 'returned_after_a_failed_build')
+    lifecycle_return = mocker.spy(NoSourcesLifecycle, 'returned_after_a_failed_build')
+    steps_run: list[object] = []
+
+    def build_an_inner_engine_that_fails(engine: object) -> None:
+        steps_run.append(engine)
+        if len(steps_run) > 1:
+            raise PlantedBuildFailureError
+        with command_line([*ENGINE_ARGUMENTS]), pytest.raises(PlantedBuildFailureError):
+            GoldenTraceEngine(game=QuickGame)
+
+    mocker.patch.object(
+        GoldenTraceEngine, '_partition_a_host_now', build_an_inner_engine_that_fails
+    )
+    with command_line([*ENGINE_ARGUMENTS]):
+        engine = GoldenTraceEngine(game=QuickGame)
+
+    assert current_engine() is engine
+    earlier_installed_return.assert_not_called()
+    earlier_scoped_return.assert_not_called()
+    # The inner build detached the outer build's own live doors, and only those come back
+    assert lifecycle_return.call_count == 1
+    assert lifecycle_return.call_args.args[0] is not earlier_installed.lifecycle
+
+
+@pytest.mark.draws_frames
+@pytest.mark.usefixtures('engine_run_environment')
+def test_an_earlier_replays_late_release_leaves_an_open_recorders_claim_in_place(mocker, tmp_path):
+    """The release by a non-owner at engine level: a recorder's claim and the new run's stay.
+
+    The earlier replay's claim is its own to give up; an open recorder (another owner) holds
+    its claim through the build, and the new run's claim is untouched.
+    """
+    replay = record_a_run(tmp_path=tmp_path)
+    with command_line([*ENGINE_ARGUMENTS, '--replay-trace', str(replay)]):
+        earlier_engine = GoldenTraceEngine(game=QuickGame)
+    recorder = GameplayRecorder(path=tmp_path / 'open.jsonl.gz', header={})
+    posts = current_context().value(slot=INTERNAL_POSTS_SLOT)
+    assert any(owner is recorder for owner in posts.owners)
+    assert any(owner is earlier_engine.replay_sources for owner in posts.owners)
+
+    with command_line([*ENGINE_ARGUMENTS]):
+        new_engine = GoldenTraceEngine(game=QuickGame)
+
+    assert [type(owner) for owner in posts.owners if owner is not recorder] == [GoldenTraceEngine]
+    assert any(owner is new_engine for owner in posts.owners)
+    assert any(owner is recorder for owner in posts.owners)
+    assert not any(owner is earlier_engine.replay_sources for owner in posts.owners)
+    recorder.close()
+    assert list(posts.owners) == [new_engine]

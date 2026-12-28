@@ -98,6 +98,5 @@
 - **Not covered** (outside the context, in plans/future-work.md, "Engine context"): what a failed
   build changes in the process. That is the SDL driver variables, `pygame.register_quit`,
   `GameEngine.USE_FASTEVENTS`, the environment hints, the GIL switch interval, `pygame.init()`, and
-  the devices and AI link of a failed live build's doors. Also the earlier run's doors'
-  `on_uninstalled`, which a failed build does not undo (M4), and a host built within the 50 ms
+  the devices and AI link of a failed live build's doors. Also a host built within the 50 ms
   fade of an earlier engine's sound (M5), and the display's size a nested tool's engine changes.
