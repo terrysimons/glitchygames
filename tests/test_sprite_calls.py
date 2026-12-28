@@ -7,7 +7,13 @@ hold pygame's own sprites, which have none of the engine's methods, so the engin
 import pygame
 import pytest
 
-from glitchygames.sprite_calls import call_sprite_handler, skipping_removed, sprite_method
+from glitchygames.interfaces import SpriteInterface
+from glitchygames.sprite_calls import (
+    SpriteHandlerPlans,
+    call_sprite_handler,
+    skipping_removed,
+    sprite_method,
+)
 from glitchygames.sprites.root_sprite import RootSprite
 
 
@@ -128,3 +134,87 @@ class TestSkippingRemoved:
         first = next(walk)
         source.append('late')
         assert [first, *walk] == ['a', 'b']
+
+
+HOOK = 'update_nested_sprites'
+
+
+def _plans() -> SpriteHandlerPlans:
+    """Return plans that know SpriteInterface's empty hook, as a scene's do."""
+    return SpriteHandlerPlans(empty_defaults={HOOK: SpriteInterface.update_nested_sprites})
+
+
+class _EmptyHookSprite(RootSprite):
+    """An engine sprite with SpriteInterface's empty hook."""
+
+
+class _OwnHookSprite(RootSprite):
+    """An engine sprite whose hook does work."""
+
+    def update_nested_sprites(self):
+        """Note the call."""
+        self.noted = True
+
+
+class TestSpriteHandlerPlans:
+    """``SpriteHandlerPlans.handler_for_sprite`` answers as ``sprite_method`` does, per class."""
+
+    def test_a_class_defining_the_hook_gives_the_bound_method(self):
+        sprite = _OwnHookSprite()
+
+        assert _plans().handler_for_sprite(sprite, HOOK) == sprite.update_nested_sprites
+
+    def test_the_empty_default_and_a_missing_hook_give_nothing(self):
+        plans = _plans()
+
+        assert plans.handler_for_sprite(_EmptyHookSprite(), HOOK) is None
+        assert plans.handler_for_sprite(pygame.sprite.DirtySprite(), HOOK) is None
+
+    def test_a_hook_given_to_one_instance_is_found_though_its_class_has_none(self):
+        plans = _plans()
+        sprite = _EmptyHookSprite()
+        assert plans.handler_for_sprite(sprite, HOOK) is None
+        sprite.update_nested_sprites = lambda: None
+
+        assert plans.handler_for_sprite(sprite, HOOK) == sprite.update_nested_sprites
+
+    def test_a_sprite_answering_for_any_name_is_asked_by_name(self):
+        class AnswersForAnyName(pygame.sprite.DirtySprite):
+            def __getattr__(self, name):
+                if name == HOOK:
+                    return lambda: None
+                raise AttributeError(name)
+
+        sprite = AnswersForAnyName()
+
+        assert _plans().handler_for_sprite(sprite, HOOK) is not None
+        assert _plans().handler_for_sprite(sprite, 'on_key_up_event') is None
+
+    def test_a_value_under_the_name_is_not_a_handler(self):
+        assert _plans().handler_for_sprite(KeyPressSprite(), 'on_key_up_event') is None
+
+    def test_a_sprite_without_an_instance_dict_has_nothing_unless_its_class_does(self):
+        class Slotted:
+            __slots__ = ()
+
+        assert _plans().handler_for_sprite(Slotted(), HOOK) is None
+
+    def test_the_decision_is_kept_per_class_and_per_instance_of_the_plans(self, mocker):
+        plans = _plans()
+        decide = mocker.spy(plans, '_decide')
+
+        for _ in range(3):
+            plans.handler_for_sprite(_OwnHookSprite(), HOOK)
+        plans.handler_for_sprite(_EmptyHookSprite(), HOOK)
+        _plans().handler_for_sprite(_OwnHookSprite(), HOOK)
+
+        assert decide.call_count == 2
+
+    def test_a_kind_is_decided_once_per_class(self, mocker):
+        plans = _plans()
+        sprite = _OwnHookSprite()
+
+        assert plans.is_kind_of(sprite, RootSprite) is True
+        assert plans.is_kind_of(sprite, pygame.sprite.Group) is False
+        assert plans.is_kind_of(_OwnHookSprite(), RootSprite) is True
+        assert plans.is_kind_of(_EmptyHookSprite(), _OwnHookSprite) is False

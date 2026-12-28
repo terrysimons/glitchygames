@@ -7,8 +7,8 @@ import logging
 import math
 import operator
 import weakref
-from enum import Enum, IntEnum
-from typing import TYPE_CHECKING, Any, ClassVar, NamedTuple, Self, cast, override
+from enum import IntEnum
+from typing import TYPE_CHECKING, Any, ClassVar, Self, cast, override
 
 import pygame
 
@@ -97,7 +97,12 @@ from glitchygames.sources import (
     set_frame_clock_seconds,
     take_redelivered_events,
 )
-from glitchygames.sprite_calls import call_sprite_handler, skipping_removed, sprite_method
+from glitchygames.sprite_calls import (
+    SpriteHandlerPlans,
+    call_sprite_handler,
+    skipping_removed,
+    sprite_method,
+)
 from glitchygames.sprites.animated import AnimatedSprite
 from glitchygames.supervision import PLAYBACK_KIND, ControlEvent
 from glitchygames.timing import DEFAULT_TARGET_FPS, PygameTimer
@@ -4432,63 +4437,6 @@ def pin_dirty_rect_drawing(group: object) -> None:
 
 
 _NESTED_SPRITES_NAME = 'update_nested_sprites'
-# Stands for the __dict__ of a sprite that has none (a class with __slots__)
-_NO_INSTANCE_ATTRIBUTES: dict[str, object] = {}
-
-
-class _NestedSprites(Enum):
-    """How ``Scene.update`` reaches a sprite class's ``update_nested_sprites``."""
-
-    # The class defines it: call it (an instance's own replaces it through normal lookup)
-    CALL = 'call'
-    # The class has none, or SpriteInterface's empty one: nothing to call unless the instance was
-    # given one of its own (checked on the instance's __dict__ each frame)
-    SKIP = 'skip'
-    # The class answers attribute lookups itself (__getattr__): ask by name, as every path does
-    ASK = 'ask'
-
-
-class _SpriteClassPlan(NamedTuple):
-    """What ``Scene.update`` decides once per sprite class (never per sprite per frame)."""
-
-    nested_sprites: _NestedSprites
-    is_animated: bool
-
-
-def _class_of(sprite: object) -> type[Any]:
-    """Return a sprite's own class (its ``type``, not a ``__class__`` a test double may claim).
-
-    Returns:
-        type[Any]: The class.
-
-    """
-    return type(sprite)
-
-
-def _sprite_class_plan(sprite_class: type[Any]) -> _SpriteClassPlan:
-    """Decide, for one sprite class, how ``Scene.update`` treats its sprites.
-
-    Args:
-        sprite_class: The sprite's class, of any kind (pygame's own included).
-
-    Returns:
-        _SpriteClassPlan: How to reach its nested-sprites hook, and whether it is animated.
-
-    """
-    answers_itself = (
-        getattr(sprite_class, '__getattr__', None) is not None
-        or sprite_class.__getattribute__ is not object.__getattribute__
-    )
-    method = getattr(sprite_class, _NESTED_SPRITES_NAME, None)
-    if answers_itself or (method is not None and not callable(method)):
-        nested_sprites = _NestedSprites.ASK
-    elif method is None or method is SpriteInterface.update_nested_sprites:
-        nested_sprites = _NestedSprites.SKIP
-    else:
-        nested_sprites = _NestedSprites.CALL
-    return _SpriteClassPlan(
-        nested_sprites=nested_sprites, is_animated=issubclass(sprite_class, AnimatedSprite)
-    )
 
 
 class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
@@ -4714,7 +4662,9 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         # http://n0nick.github.io/blog/2012/06/03/quick-dirty-using-pygames-dirtysprite-layered/
         self.all_sprites = groups
         # What each sprite class needs from update(), decided on first sight (Scene.update)
-        self._sprite_class_plans: dict[type[Any], _SpriteClassPlan] = {}
+        self._sprite_handler_plans = SpriteHandlerPlans(
+            empty_defaults={_NESTED_SPRITES_NAME: SpriteInterface.update_nested_sprites}
+        )
 
         # No lights: nothing is lit until the game gives the scene a light set
         # (glitchygames/lighting/scene.py); light_sprites(), the engine's lighting step after
@@ -5070,16 +5020,6 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
             if sprite in spritedict:
                 call_sprite_handler(sprite, 'dt_tick', dt)
 
-    def _plan_for_sprite_class(self: Self, sprite_class: type[Any]) -> _SpriteClassPlan:
-        """Return what ``update()`` needs from a sprite class, deciding it on first sight.
-
-        Returns:
-            _SpriteClassPlan: The class's plan, kept for this scene's later frames.
-
-        """
-        plan = self._sprite_class_plans[sprite_class] = _sprite_class_plan(sprite_class)
-        return plan
-
     @override
     def update(self: Self) -> None:
         """Update the active scene."""
@@ -5089,18 +5029,13 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         # sprite object, but that doesn't work for some reason. Asked first: pygame's own
         # sprites have no update_nested_sprites (glitchygames/sprite_calls.py). What a sprite's
         # class needs is decided once per class, on first sight, and kept on this scene
-        # (_sprite_class_plans): the three passes, and their order, are unchanged
-        plans = self._sprite_class_plans
+        # (_sprite_handler_plans): the three passes, and their order, are unchanged
+        plans = self._sprite_handler_plans
         sprite: Any
         for sprite in self.all_sprites:
-            nested_class = _class_of(sprite)
-            plan = plans.get(nested_class) or self._plan_for_sprite_class(nested_class)
-            if plan.nested_sprites is _NestedSprites.CALL:
-                sprite.update_nested_sprites()
-            elif plan.nested_sprites is _NestedSprites.ASK or (
-                _NESTED_SPRITES_NAME in getattr(sprite, '__dict__', _NO_INSTANCE_ATTRIBUTES)
-            ):
-                call_sprite_handler(sprite, _NESTED_SPRITES_NAME)
+            nested_sprites_handler = plans.handler_for_sprite(sprite, _NESTED_SPRITES_NAME)
+            if nested_sprites_handler is not None:
+                nested_sprites_handler()
 
         # Update all sprites that are dirty. An AnimatedSprite is given the frame's dt, so it
         # animates by time, not by frames rendered (its update() defaults to 16 ms; BUGS.md
@@ -5108,8 +5043,7 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         # AnimatedSprite updates even when clean: drawing resets dirty 1 to 0, so gating it on
         # dirty froze every animation not pinned at dirty 2 after its first frame change
         for sprite in self.all_sprites:
-            update_class = _class_of(sprite)
-            if (plans.get(update_class) or self._plan_for_sprite_class(update_class)).is_animated:
+            if plans.is_kind_of(sprite, AnimatedSprite):
                 if sprite.dirty or sprite.is_playing:
                     sprite.update(self.dt)
                 continue

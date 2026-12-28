@@ -10,22 +10,27 @@
 - **Root Cause**: no per-class decision. Confirmed on the base by counting: 5 sprites with
   `SpriteInterface`'s empty `update_nested_sprites`, 3 updates, `call_sprite_handler` called 15
   times (`test_sprites_with_the_empty_default_are_not_asked_each_frame`).
-- **Fix**: `Scene._sprite_class_plans` (per scene, not module state, so the process-state guard
-  and several games in one process are untouched; a new scene re-decides, so a class patched
-  between tests is seen) holds, per class, a `_SpriteClassPlan`: the nested-sprites hook is
-  called directly (the class defines one), skipped (none, or `SpriteInterface`'s empty one; an
-  instance given its own is still found in the instance's `__dict__`) or asked by name (a class
-  that answers lookups itself with `__getattr__` or `__getattribute__`), and whether the class is
-  an `AnimatedSprite`. A class is decided when first seen, so classes made at run time work.
-  The three passes and their order are unchanged (not fused). `call_sprite_handler`'s contract
-  is unchanged and still used by every other path.
+- **Fix**: `sprite_calls.SpriteHandlerPlans` (the shared ask-first path, the ask decided once per
+  class). `handler_for_sprite(sprite, name)` returns the handler to call or None: called directly
+  (the class defines it), passed over (the class has none, or only the engine's empty default,
+  `SpriteInterface.update_nested_sprites`, unless the instance's own `__dict__` has one) or asked
+  by name (a class answering lookups itself with `__getattr__`/`__getattribute__`).
+  `is_kind_of(sprite, kind)` is the per-class `isinstance`. A scene keeps its own instance
+  (`Scene._sprite_handler_plans`, not module state: the process-state guard and several games in
+  one process are untouched; a new scene decides again, so a class patched between tests is seen);
+  a class is decided when first seen, so classes made at run time work. `Scene.update` calls
+  through it, so the ask-first guard (tests/test_sprite_calls_ask_first.py) recognizes it: its
+  `SHARED_WAY` names `handler_for_sprite`, so a misspelled hook name is found, and a planted direct
+  `sprite.update_nested_sprites()` beside it is still found (self-test). The three passes and
+  their order are unchanged (not fused); `call_sprite_handler`'s contract is unchanged. The same
+  helper suits `Scene.dt_tick`'s pass (the sibling, its own item).
 - **Limit**: a method assigned to a class after a scene has already decided it is not seen by
   that scene (an instance's own is). Nothing in the engine does it; a test patching a class
   does so before making its scene.
 - **Test gap**: tests checked what `update` ended up calling, never what it asked. The new
   `TestSceneUpdateDecidesOncePerClass` (tests/scenes/test_scene_rendering.py) counts the asks
-  (failed first), and holds order, run-time classes, instance methods, patched classes,
-  `__getattr__` sprites and plain pygame sprites.
+  (failed first); `TestSpriteHandlerPlans` (tests/test_sprite_calls.py) holds the helper; both hold order, run-time classes, instance methods, patched
+  classes, `__getattr__` sprites and plain pygame sprites.
 - **Defect class**: a per-sprite, per-frame lookup whose answer is a property of the class.
   Sweep: `Scene.dt_tick`'s pass (`call_sprite_handler(sprite, 'dt_tick', dt)`) asks every sprite
   every frame the same way: uncovered here, left for its own item. The lighting module's
