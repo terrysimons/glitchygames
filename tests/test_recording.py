@@ -1109,6 +1109,20 @@ class TestGameplayRecorder:
         assert not result.is_complete
         recorder.close()
 
+    def test_a_discarded_recording_publishes_nothing_and_leaves_no_partial_file(self, tmp_path):
+        """``discard`` (a rebaseline that ended early): the old file stays; twice is a no-op."""
+        path = tmp_path / 'play.jsonl.gz'
+        path.write_bytes(b'the old NEW')
+        recorder = GameplayRecorder(path=path, header={})
+        recorder.record_frame(dt=0.01, scene=None)
+
+        recorder.discard()
+        recorder.discard()
+        recorder.close()
+
+        assert path.read_bytes() == b'the old NEW'
+        assert not partial_path(destination=path).exists()
+
     def test_killed_mid_frame_keeps_complete_frames_and_reports_the_partial_line(self, tmp_path):
         """A file cut inside its last frame reads back every complete frame."""
         path = tmp_path / 'play.jsonl.gz'

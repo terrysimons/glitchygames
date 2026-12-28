@@ -125,7 +125,9 @@ class TestWriteAsideWithoutReplacing:
         )
 
     @pytest.mark.parametrize(
-        'no_hard_links', [errno.EPERM, errno.ENOTSUP, errno.EXDEV], indirect=True
+        'no_hard_links',
+        [errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EXDEV, errno.EMLINK, errno.ENOSYS],
+        indirect=True,
     )
     def test_without_hard_links_a_new_file_is_published_by_an_exclusive_copy(
         self, no_hard_links, tmp_path: Path
@@ -138,6 +140,48 @@ class TestWriteAsideWithoutReplacing:
 
         assert destination.read_text(encoding='utf-8') == 'new\n'
         assert [path.name for path in tmp_path.iterdir()] == ['new.txt']
+
+    @pytest.mark.parametrize('winerror', [1, 50])
+    def test_a_windows_file_system_without_hard_links_falls_back_too(
+        self, mocker, tmp_path: Path, winerror: int
+    ) -> None:
+        """CreateHardLink's ERROR_INVALID_FUNCTION and ERROR_NOT_SUPPORTED (on Windows only)."""
+
+        class WindowsLinkError(OSError):
+            def __init__(self, windows_error: int) -> None:
+                super().__init__(errno.EINVAL, 'not supported')
+                self.winerror = windows_error
+
+        error = WindowsLinkError(winerror)
+        mocker.patch('glitchygames.output_files.os.link', side_effect=error)
+        destination = tmp_path / 'new.txt'
+
+        write_aside_then_replace(
+            destination=destination, write=self.write_text('new\n'), replace_existing=False
+        )
+
+        assert destination.read_text(encoding='utf-8') == 'new\n'
+
+    @pytest.mark.parametrize('failure', [errno.ENOENT, errno.EACCES, errno.EIO])
+    def test_any_other_link_error_is_raised_as_itself_and_nothing_is_written(
+        self, mocker, tmp_path: Path, failure: int
+    ) -> None:
+        """A missing folder or a refused permission is not "no hard links": no copy is tried."""
+        mocker.patch(
+            'glitchygames.output_files.os.link', side_effect=OSError(failure, os.strerror(failure))
+        )
+        copied = mocker.patch('glitchygames.output_files.shutil.copyfileobj')
+        destination = tmp_path / 'new.txt'
+
+        with pytest.raises(OSError, match=os.strerror(failure)) as raised:
+            write_aside_then_replace(
+                destination=destination, write=self.write_text('new\n'), replace_existing=False
+            )
+
+        assert raised.value.errno == failure
+        assert not destination.exists()
+        copied.assert_not_called()
+        assert list(tmp_path.iterdir()) == []
 
     @pytest.mark.parametrize('no_hard_links', [errno.EPERM], indirect=True)
     def test_without_hard_links_a_taken_name_is_refused_and_kept(

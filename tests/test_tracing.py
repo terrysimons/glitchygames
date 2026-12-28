@@ -17,11 +17,13 @@ import json
 import tracemalloc
 import types
 import weakref
+import zlib
 from typing import TYPE_CHECKING, Any, cast
 
 import pygame
 import pytest
 
+from glitchygames import tracing as tracing_module
 from glitchygames.tracing import (
     TRACE_FORMAT_VERSION,
     StableSpriteIds,
@@ -994,6 +996,68 @@ class TestATraceIsWrittenAsideAndMovedIntoPlace:
         writer.abandon()
 
         assert read_trace_result(path=path).is_complete
+
+    def test_abandoning_a_new_file_writer_whose_name_was_taken_keeps_its_partial_file(
+        self, tmp_path
+    ):
+        """A closed writer is left alone: its kept partial file is the only copy of the frames."""
+        path = tmp_path / 'run.jsonl.gz'
+        writer = TraceWriter(path=path, header={'source': 'recording'}, replace_existing=False)
+        writer.write_frame(frame_record=_frame(0, BALL))
+        path.write_bytes(b'made in between')
+        with pytest.raises(FileExistsError):
+            writer.close()
+
+        writer.abandon()
+
+        assert read_trace_result(path=writer.partial_path).is_complete
+        assert path.read_bytes() == b'made in between'
+
+    def test_a_stream_that_fails_to_compress_is_a_failed_close_too(self, tmp_path, mocker):
+        """A ``zlib.error`` counts as OSError does: the old file stays, no partial file."""
+        path = tmp_path / 'golden.jsonl.gz'
+        path.write_bytes(b'the old golden')
+        writer = TraceWriter(path=path, header={'source': 'recording'})
+        real_close = gzip.GzipFile.close
+
+        def close_then_fail(stream) -> None:
+            real_close(stream)
+            message = 'Error -2 while flushing'
+            raise zlib.error(message)
+
+        mocker.patch.object(gzip.GzipFile, 'close', new=close_then_fail)
+
+        with pytest.raises(zlib.error):
+            writer.close()
+
+        assert path.read_bytes() == b'the old golden'
+        assert self.partial_files(tmp_path) == []
+
+    def test_a_final_move_that_fails_leaves_a_re_recording_no_partial_file(self, tmp_path):
+        """The destination is a directory: the move fails as ``write_aside_then_replace``'s does."""
+        path = tmp_path / 'golden.jsonl.gz'
+        path.mkdir()
+        writer = TraceWriter(path=path, header={'source': 'recording'})
+        writer.write_frame(frame_record=_frame(0, BALL))
+
+        with pytest.raises(OSError, match=r'[Dd]irectory'):
+            writer.close()
+
+        assert path.is_dir()
+        assert self.partial_files(tmp_path) == []
+
+    def test_a_new_file_writers_failed_final_move_keeps_its_partial_file(self, tmp_path, mocker):
+        path = tmp_path / 'run.jsonl.gz'
+        writer = TraceWriter(path=path, header={'source': 'recording'}, replace_existing=False)
+        writer.write_frame(frame_record=_frame(0, BALL))
+        mocker.patch.object(
+            tracing_module, 'publish_aside', side_effect=OSError(errno.EIO, 'Input/output error')
+        )
+
+        with pytest.raises(OSError, match='Input/output'):
+            writer.close()
+
+        assert read_trace_result(path=writer.partial_path).is_complete
 
     def test_a_new_file_writer_never_replaces_and_keeps_its_finished_partial_file(self, tmp_path):
         path = tmp_path / 'run.jsonl.gz'

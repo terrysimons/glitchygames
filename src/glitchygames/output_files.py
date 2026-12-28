@@ -1,9 +1,10 @@
 """Files a run writes as its output: checked before the run starts, written whole.
 
 - ``output_refusal``: why an output file cannot be written, asked before a run starts
-  (``--record-trace``'s recording, ``--rebaseline``'s partial file, ``--replay-digest``'s digest
-  file), so the engine refuses it with ``ExitCode.CANNOT_WRITE_OUTPUT`` and one line before any
-  game code runs, instead of failing part way with a traceback. With ``replace_existing=False``
+  (``--record-trace``'s recording, ``--rebaseline``'s file and its partial file,
+  ``--replay-digest``'s digest file), so the engine refuses it with
+  ``ExitCode.CANNOT_WRITE_OUTPUT`` and one line before any game code runs, instead of failing
+  part way with a traceback. With ``replace_existing=False``
   (an output that means a new file: ``--record-trace``, ``sound-render``'s ``--sound-output``,
   sound-migrate's file) a name already taken is refused before anything is opened. It creates
   the parent directories (as the writers do) and opens the file for appending; a file the check
@@ -14,12 +15,18 @@
 - ``write_aside_then_replace``: writes an output whole: to its partial file, then moved into
   place, so the destination is never left half written (a watched replay's restart handoff,
   glitchygames/replay/rebuild.py; a bookmarked copy, glitchygames/replay/driver.py). A
-  rebaseline writes its partial file over the whole run and moves it once the run is over
-  (glitchygames/replay/rebaseline.py), with the same ``partial_path``. With
-  ``replace_existing=False`` it never replaces anything: the partial file is linked to the
+  recording (``TraceWriter``, which a rebaseline's recorder is too) streams into the same
+  ``partial_path`` over the whole run and is moved by the same ``publish_aside`` once it closes.
+- ``publish_aside``: the one publish step. ``replace_existing=True`` renames the partial file
+  over the destination. ``False`` never replaces anything: the partial file is linked to the
   destination name (``os.link``, which fails on any existing name, a dangling symbolic link
   included) and the partial file removed, so a file that appears at any moment is never lost
-  (``FileExistsError``; sound-migrate).
+  (``FileExistsError``; sound-migrate). Where the file system cannot link (FAT, exFAT, some
+  network and cloud-sync mounts: ``LINK_UNSUPPORTED_ERRNOS``), the final name is claimed with an
+  exclusive create (``O_CREAT | O_EXCL``, which fails on a taken name and never follows a
+  dangling symbolic link) and the finished file copied into it; a failed copy removes the claimed
+  name. Any other error from the link (a missing folder, a refused permission) is raised as
+  itself.
 - ``write_text_whole``: writes a durable record (a file later runs read: a replay-ledger row file,
   the pending ledger) whole, through ``write_aside_then_replace``, and syncs it to the disk before
   it replaces the file, so a power cut keeps either the old text or the new
@@ -31,14 +38,33 @@ This module is a leaf: it imports only the standard library.
 
 from __future__ import annotations
 
+import errno
 import os
 import shutil
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
 
+
+# What ``os.link`` raises where the file system has no hard links (FAT, exFAT, some network and
+# cloud-sync mounts), or the two folders are on different devices: not a taken name, not a missing
+# folder or a refused permission, which are raised as themselves
+LINK_UNSUPPORTED_ERRNOS: Final[frozenset[int]] = frozenset({
+    errno.EPERM,
+    errno.ENOTSUP,
+    errno.EOPNOTSUPP,
+    errno.EXDEV,
+    errno.EMLINK,
+    errno.ENOSYS,
+})
+# The Windows errors CreateHardLink gives on a file system without hard links
+# (https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-createhardlinka):
+# ERROR_INVALID_FUNCTION (FAT, exFAT) and ERROR_NOT_SUPPORTED (some network shares). Python maps
+# them to errno values that other failures share, so they are read from ``winerror``. Not run
+# on Windows here.
+LINK_UNSUPPORTED_WINDOWS_ERRORS: Final[frozenset[int]] = frozenset({1, 50})
 
 # The suffix of the file an output is written to before it is moved into place
 PARTIAL_SUFFIX = '.partial'
@@ -102,6 +128,8 @@ def publish_aside(*, aside: Path, destination: Path, replace_existing: bool) -> 
 
     Raises:
         FileExistsError: ``replace_existing`` is False and the destination name is taken.
+        OSError: The move failed, or the link failed for a reason other than a file system
+            without hard links (a missing folder, a refused permission).
 
     """
     if replace_existing:
@@ -111,9 +139,13 @@ def publish_aside(*, aside: Path, destination: Path, replace_existing: bool) -> 
         os.link(aside, destination)
     except FileExistsError:
         raise
-    except OSError:
-        # The file system cannot hard-link here (FAT, exFAT, some network and cloud-sync mounts:
-        # EPERM, ENOTSUP, EXDEV and the like)
+    except OSError as error:
+        if (
+            error.errno not in LINK_UNSUPPORTED_ERRNOS
+            and getattr(error, 'winerror', None) not in LINK_UNSUPPORTED_WINDOWS_ERRORS
+        ):
+            raise
+        # The file system cannot hard-link here
         _publish_by_exclusive_copy(aside=aside, destination=destination)
         return
     aside.unlink(missing_ok=True)

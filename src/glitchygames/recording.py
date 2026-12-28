@@ -1699,6 +1699,20 @@ class GameplayRecorder:
             return
         LOG.info('Recorded %d frames to %s', self.frame_count, self.path)
 
+    def discard(self) -> None:
+        """Give up the recording: nothing is published and the partial file is removed (once).
+
+        For a run whose recording must not replace its destination, a rebaseline that ended early
+        (glitchygames/replay/rebaseline.py, rule 4).
+        """
+        if self._is_closed:
+            return
+        self._is_closed = True
+        stop_tracking_internal_posts()
+        self._previous_scene = None
+        self._writer.abandon()
+        LOG.info('Discarded the %d frames recorded for %s', self.frame_count, self.path)
+
     def __enter__(self) -> Self:
         """Return the recorder for a ``with`` block.
 

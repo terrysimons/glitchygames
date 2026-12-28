@@ -3110,17 +3110,25 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         if record_trace_path is not None:
             self.start_trace_recording(path=Path(record_trace_path))
 
-    def stop_trace_recording(self: Self) -> None:
+    def stop_trace_recording(self: Self, *, publish: bool = True) -> None:
         """Close the recording, if one is running.
 
         The ``RecordingSources`` stay installed (the run is ending); with the recorder closed
         they only delegate.
+
+        Args:
+            publish: False gives the recording up instead (nothing is moved into place and its
+                partial file is removed): a rebaseline that ended early writes nothing.
+
         """
         recorder = self.trace_recorder
         if recorder is None:
             return
         self.trace_recorder = None
-        recorder.close()
+        if publish:
+            recorder.close()
+        else:
+            recorder.discard()
         if recorder.write_failed:
             self.recording_write_failed = True
 
@@ -3503,11 +3511,11 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             ))
         rebaseline_path = options.get('rebaseline')
         if rebaseline_path is not None:
-            outputs.append((
-                '--rebaseline',
-                partial_path(destination=Path(rebaseline_path)),
-                True,
-            ))
+            # NEW itself (it may be there; a directory is refused) and its partial file
+            outputs.extend([
+                ('--rebaseline', Path(rebaseline_path), True),
+                ('--rebaseline', partial_path(destination=Path(rebaseline_path)), True),
+            ])
         replay_digest_path = options.get('replay_digest')
         if replay_digest_path is not None:
             outputs.append(('--replay-digest', Path(replay_digest_path), True))
@@ -4185,8 +4193,9 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
 
         """
         try:
-            # First, so the recording is complete even if a report below fails
-            self.stop_trace_recording()
+            # First, so the recording is complete even if a report below fails. A rebaseline that
+            # ended early writes nothing (rule 4 of glitchygames/replay/rebaseline.py)
+            self.stop_trace_recording(publish=self.rebaseline is None or run_ended_by is None)
         finally:
             # After closing: until then a repeated signal must stay ignored (exit_on_signal).
             # Even when closing failed, the replay is settled (its blocked input restored) and

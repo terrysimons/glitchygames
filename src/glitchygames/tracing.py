@@ -728,14 +728,16 @@ class TraceWriter:
     def close(self) -> None:
         """Finish the gzip stream, close the partial file and publish it (closing twice is a no-op).
 
-        A writer whose write failed publishes nothing: ``path`` keeps what it held. A new-file
-        writer keeps the partial file with the frames written before the failure; one that
-        replaces on purpose (a re-recording) removes it.
+        A writer whose write failed publishes nothing: ``path`` keeps what it held. Every failure
+        (the write, finishing the stream, the final move) cleans up as ``write_aside_then_replace``
+        does when this writer replaces on purpose (a re-recording: no partial file is left); a
+        new-file writer keeps the partial file, so the frames recorded are not lost.
 
         Raises:
             OSError: The stream could not be finished, or the partial file could not be moved
                 into place: ``FileExistsError`` when ``replace_existing`` is False and ``path`` is
-                taken. The partial file is kept.
+                taken.
+            zlib.error: The stream could not be compressed to its end.
 
         """
         if self._gzip_file is None:
@@ -743,27 +745,43 @@ class TraceWriter:
         gzip_file = self._gzip_file
         self._gzip_file = None
         try:
-            gzip_file.close()
-        except OSError:
+            try:
+                gzip_file.close()
+            finally:
+                self._raw_file.close()
+        except OSError, zlib.error:
             self._failed = True
+            self._discard_a_re_recordings_partial_file()
             raise
-        finally:
-            self._raw_file.close()
-            if self._failed and self._replace_existing:
-                # A re-recording that failed is worth nothing: the old file stays, no side file
-                self.partial_path.unlink(missing_ok=True)
         if self._failed:
+            self._discard_a_re_recordings_partial_file()
             return
-        publish_aside(
-            aside=self.partial_path, destination=self.path, replace_existing=self._replace_existing
-        )
+        try:
+            publish_aside(
+                aside=self.partial_path,
+                destination=self.path,
+                replace_existing=self._replace_existing,
+            )
+        except OSError:
+            self._discard_a_re_recordings_partial_file()
+            raise
+
+    def _discard_a_re_recordings_partial_file(self) -> None:
+        """Remove the partial file of a writer that replaces on purpose: the old file stays."""
+        if self._replace_existing:
+            self.partial_path.unlink(missing_ok=True)
 
     def abandon(self) -> None:
-        """Close without publishing and remove the partial file: ``path`` keeps what it held."""
-        if self._gzip_file is not None:
-            self._failed = True
-            with contextlib.suppress(OSError):
-                self.close()
+        """Close without publishing and remove the partial file: ``path`` keeps what it held.
+
+        A writer that is already closed is left alone: it published, or deliberately kept its
+        partial file (a new-file recording whose name was taken meanwhile).
+        """
+        if self._gzip_file is None:
+            return
+        self._failed = True
+        with contextlib.suppress(OSError, zlib.error):
+            self.close()
         self.partial_path.unlink(missing_ok=True)
 
     def __enter__(self) -> Self:

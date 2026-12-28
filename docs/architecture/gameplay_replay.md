@@ -965,9 +965,10 @@ writes what that code did to NEW: the same inputs and a new picture. The contrac
 - NEW is written to `NEW.partial` and moved into place only when the run ends normally; a run
   that crashes, is interrupted or fails its own exit (`sys.exit(1)`) writes nothing; the game's
   own successful exit (`sys.exit(0)`) ends it early as `quit_game()` does (NEW holds the frames
-  that ran, exit `REBASELINE_INPUT_LOST`). If the move fails (say NEW is a directory),
-  the finished `NEW.partial` is kept, its path logged and printed, and the run exits
-  `CANNOT_WRITE_OUTPUT` (73). NEW is never OLD, and `NEW.partial` is never OLD either. A
+  that ran, exit `REBASELINE_INPUT_LOST`). A killed rebaseline leaves `NEW.partial` (its frames
+  so far, readable) and NEW as it was. NEW itself is checked before the replay starts (a
+  directory is refused); if the final move still fails, NEW is left as it was, the error is
+  logged and printed, no side file is kept, and the run exits `CANNOT_WRITE_OUTPUT` (73). NEW is never OLD, and `NEW.partial` is never OLD either. A
   `NEW.partial` that cannot be written at all is refused before the replay starts, with one
   line and `CANNOT_WRITE_OUTPUT` (73), as is an unwritable `--record-trace` (or one that is already there) or
   `--replay-digest` file. NEW is an original, never a bookmarked copy (OLD's
