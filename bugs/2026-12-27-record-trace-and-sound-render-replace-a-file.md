@@ -46,7 +46,16 @@
   `TestATraceIsWrittenAsideAndMovedIntoPlace` (tests/test_tracing.py), the `..._whole` and
   `..._replaces_the_file_there_whole` tests in tests/replay/tools/test_golden_trace_harness.py and
   test_scripted_sessions.py, and the digest pair in tests/world/test_gameplay_replay.py.
-  `--rebaseline` was already atomic.
+  `--rebaseline` was atomic by its own move; it now streams into `NEW.partial` through the same shared
+  publish (a first version streamed into `NEW.partial.partial`, found in review). A rebaseline that ends
+  early or whose final move fails leaves the old NEW and no partial file; NEW is refused up front only when
+  it is a directory (a read-only NEW in a writable folder can be replaced, and the check never opens or
+  creates NEW). Tests: `TestARebaselinesPartialFile` (tests/world/test_gameplay_replay.py).
+- **Review round, 2026-12-27**: the hard-link fallback runs only for the errors that mean "no hard links"
+  (EPERM, ENOTSUP, EOPNOTSUPP, EXDEV, EMLINK, ENOSYS; on Windows `winerror` 1 and 50, read on a
+  `sys.platform == 'win32'` branch); any other link error is raised as itself. A `zlib.error` while writing or
+  closing a recording is a failed write like a full disk (`as_an_os_error`), so a rebaseline never prints
+  success after it.
 - **Owner rulings, 2026-12-27**: (1) a killed `--record-trace` run leaves its frames in `PATH.partial`,
   not at PATH, and that stays: the engine logs the partial file's path when recording starts, `*.partial`
   is in `.gitignore`, and `--replay-trace PATH.partial` replays to the cut-off (exit 65;

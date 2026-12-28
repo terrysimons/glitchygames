@@ -65,6 +65,7 @@ from glitchygames.recording import (
     SCENE_START_FIELD,
     GameplayRecorder,
     RecordingSources,
+    RecordingWriteError,
     UnrepresentableValue,
     event_to_record,
     json_safe_value,
@@ -6930,6 +6931,55 @@ class TestARebaselinesPartialFile:
         assert new_path.read_bytes() == b'the old NEW'
         assert not list(tmp_path.glob('*.partial'))
         assert f'{new_path} was not written' in capsys.readouterr().out
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('ending', 'expected_status'),
+        [
+            (KeyboardInterrupt(), ExitCode.INTERRUPTED),
+            (SystemExit(ExitCode.TERMINATED), ExitCode.TERMINATED),
+            (SystemExit(1), 1),
+            (
+                RecordingWriteError(path=Path('x'), cause=OSError(errno.ENOSPC, 'No space left')),
+                ExitCode.CANNOT_WRITE_OUTPUT,
+            ),
+        ],
+        ids=['ctrl-c', 'sigterm', 'sys-exit-1', 'recording-write-error'],
+    )
+    @pytest.mark.expected_log('WARNING', 'game.replay.rebaseline', 'ended early')
+    def test_a_rebaseline_cut_short_any_way_leaves_the_old_new_and_no_partial_file(
+        self, mocker, tmp_path, ending, expected_status
+    ):
+        recording_path = record_session(tmp_path=tmp_path, mocker=mocker)
+        new_path = tmp_path / 'rebaselined.jsonl.gz'
+        new_path.write_bytes(b'the old NEW')
+
+        def end_the_run() -> None:
+            raise ending
+
+        exit_status = rebaseline_session(
+            recording_path=recording_path, new_path=new_path, mocker=mocker, action=end_the_run
+        )
+
+        assert exit_status == expected_status
+        assert new_path.read_bytes() == b'the old NEW'
+        assert not list(tmp_path.glob('*.partial'))
+
+    @pytest.mark.draws_frames
+    def test_a_read_only_new_in_a_writable_folder_is_replaced(self, mocker, tmp_path):
+        """The rename needs the folder's permission only: the check does not open NEW."""
+        recording_path = record_session(tmp_path=tmp_path, mocker=mocker)
+        new_path = tmp_path / 'rebaselined.jsonl.gz'
+        new_path.write_bytes(b'the old NEW')
+        new_path.chmod(0o444)
+
+        exit_status = rebaseline_session(
+            recording_path=recording_path, new_path=new_path, mocker=mocker
+        )
+
+        assert exit_status == ExitCode.SUCCESS
+        assert read_trace_result(path=new_path).is_complete
+        assert not list(tmp_path.glob('*.partial'))
 
     @pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot write --rebaseline')
     @pytest.mark.draws_frames

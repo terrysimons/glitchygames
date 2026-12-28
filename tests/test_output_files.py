@@ -10,11 +10,14 @@ from __future__ import annotations
 import contextlib
 import errno
 import os
+import shutil
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
 
 from glitchygames.output_files import (
+    destination_refusal,
     output_refusal,
     publish_aside,
     write_aside_then_replace,
@@ -26,6 +29,34 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
+
+class TestDestinationRefusal:
+    """destination_refusal checks only what a rename over the final name needs."""
+
+    def test_a_directory_is_refused(self, tmp_path: Path) -> None:
+        assert destination_refusal(path=tmp_path) == f'{tmp_path} is a directory'
+
+    def test_a_read_only_file_in_a_writable_folder_can_be_replaced(self, tmp_path: Path) -> None:
+        """A rename needs the folder's permission, not the file's: not refused, not opened."""
+        destination = tmp_path / 'golden.jsonl.gz'
+        destination.write_bytes(b'the old NEW')
+        destination.chmod(0o444)
+
+        assert destination_refusal(path=destination) is None
+        assert destination.read_bytes() == b'the old NEW'
+        write_aside_then_replace(
+            destination=destination,
+            write=lambda aside: aside.write_bytes(b'the new one'),
+            replace_existing=True,
+        )
+        assert destination.read_bytes() == b'the new one'
+
+    def test_an_absent_file_is_not_created_by_the_check(self, tmp_path: Path) -> None:
+        destination = tmp_path / 'golden.jsonl.gz'
+
+        assert destination_refusal(path=destination) is None
+        assert list(tmp_path.iterdir()) == []
 
 
 class TestOutputRefusal:
@@ -154,6 +185,8 @@ class TestWriteAsideWithoutReplacing:
 
         error = WindowsLinkError(winerror)
         mocker.patch('glitchygames.output_files.os.link', side_effect=error)
+        # The module is imported already: only the platform check changes
+        mocker.patch.object(sys, 'platform', 'win32')
         destination = tmp_path / 'new.txt'
 
         write_aside_then_replace(
@@ -161,6 +194,32 @@ class TestWriteAsideWithoutReplacing:
         )
 
         assert destination.read_text(encoding='utf-8') == 'new\n'
+
+    @pytest.mark.parametrize('winerror', [5, 32, 1314])
+    def test_any_other_windows_link_error_is_raised_as_itself(
+        self, mocker, tmp_path: Path, winerror: int
+    ) -> None:
+        """ERROR_ACCESS_DENIED and the like are not "no hard links": no copy is tried."""
+
+        class WindowsLinkError(OSError):
+            def __init__(self, windows_error: int) -> None:
+                super().__init__(errno.EINVAL, 'refused')
+                self.winerror = windows_error
+
+        mocker.patch.object(os, 'link', side_effect=WindowsLinkError(winerror))
+        # Patched by object, not by dotted name: a dotted name imports its parts, and nothing may
+        # be first imported while the platform is faked
+        mocker.patch.object(sys, 'platform', 'win32')
+        copied = mocker.patch.object(shutil, 'copyfileobj')
+        destination = tmp_path / 'new.txt'
+
+        with pytest.raises(OSError, match='refused'):
+            write_aside_then_replace(
+                destination=destination, write=self.write_text('new\n'), replace_existing=False
+            )
+
+        assert not destination.exists()
+        copied.assert_not_called()
 
     @pytest.mark.parametrize('failure', [errno.ENOENT, errno.EACCES, errno.EIO])
     def test_any_other_link_error_is_raised_as_itself_and_nothing_is_written(

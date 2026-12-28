@@ -41,6 +41,7 @@ from glitchygames.input.stand_in_devices import StandInDeviceSources, stand_in_r
 from glitchygames.input.state import IDLE_INPUT, apply_snapshot_changes
 from glitchygames.live_sources import LiveSources
 from glitchygames.logical_names import logical_name
+from glitchygames.output_files import partial_path
 from glitchygames.process import OutputCapture, run_command
 from glitchygames.randomness import engine_random
 from glitchygames.recording import (
@@ -1608,3 +1609,20 @@ class TestRecordingEdgeCases:
             engine.stop_trace_recording()
 
             assert engine.trace_recorder is None
+
+
+class TestGivingARecordingUp:
+    """A run that must write nothing gives its recording up instead of closing it."""
+
+    def test_giving_a_recording_up_publishes_nothing_and_leaves_no_partial_file(self, tmp_path):
+        """``stop_trace_recording(publish=False)``: what a rebaseline that ended early does."""
+        path = tmp_path / 'session.jsonl.gz'
+        with constructed_engine() as engine:
+            engine.start_trace_recording(path=path)
+            assert partial_path(destination=path).is_file()
+            engine.stop_trace_recording(publish=False)
+
+            assert engine.trace_recorder is None
+            assert engine.recording_write_failed is False
+
+        assert list(tmp_path.iterdir()) == []

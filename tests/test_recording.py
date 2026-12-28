@@ -15,6 +15,7 @@ import gzip
 import json
 import logging
 import math
+import zlib
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -856,6 +857,41 @@ class TestRecorderWriteFailures:
         error_records = [record for record in caplog.records if record.levelno == logging.ERROR]
         assert len(error_records) == 1
         assert 'could not be written' in error_records[0].getMessage()
+
+
+class TestARecordingWhoseStreamFailsToCompress:
+    """A ``zlib.error`` is a failed write like a full disk: noted, never reported as success."""
+
+    @pytest.mark.expected_log('ERROR', 'game.recording', 'could not be written')
+    def test_a_failed_close_is_noted_not_raised(self, tmp_path, mocker, caplog):
+        recorder = GameplayRecorder(path=tmp_path / 'play.jsonl.gz', header={})
+        real_close = TraceWriter.close
+
+        def close_then_fail(writer: TraceWriter) -> None:
+            real_close(writer)
+            message = 'Error -2 while flushing'
+            raise zlib.error(message)
+
+        mocker.patch.object(TraceWriter, 'close', autospec=True, side_effect=close_then_fail)
+        recorder.close()
+
+        assert recorder.write_failed is True
+        assert 'could not be compressed (Error -2 while flushing)' in caplog.text
+
+    @pytest.mark.expected_log('ERROR', 'game.recording', 'could not be written')
+    def test_a_failed_frame_write_raises_the_recording_write_error(
+        self, tmp_path, mocker, event_queue
+    ):
+        path = tmp_path / 'play.jsonl.gz'
+        recorder = GameplayRecorder(path=path, header={})
+        message = 'Error -2 while compressing'
+        mocker.patch.object(TraceWriter, 'write_frame', side_effect=zlib.error(message))
+
+        with pytest.raises(RecordingWriteError, match='could not be compressed') as error_info:
+            recorder.record_frame(dt=0.01, scene=None)
+
+        assert error_info.value.path == path
+        assert recorder.write_failed is True
 
 
 class TestFrameHistories:

@@ -262,6 +262,7 @@ import logging
 import math
 import numbers
 import weakref
+import zlib
 from collections.abc import Mapping, Sized
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
@@ -1400,6 +1401,25 @@ class TraceRecordingAlreadyStartedError(RuntimeError):
     """GameEngine.start_trace_recording() was called while the engine was already recording."""
 
 
+def as_an_os_error(*, error: OSError | zlib.error) -> OSError:
+    """Return a failed write's error as an ``OSError``: a compression failure is one too.
+
+    The stream a recording is compressed into can fail without the operating system being
+    involved (``zlib.error``); it is a failed write like a full disk, and is reported and ends
+    the run the same way (``RecordingWriteError``).
+
+    Args:
+        error: What the trace writer raised.
+
+    Returns:
+        The error itself when it is an ``OSError``, else an ``OSError`` carrying its message.
+
+    """
+    if isinstance(error, OSError):
+        return error
+    return OSError(f'the recording could not be compressed ({error})')
+
+
 class RecordingWriteError(OSError):
     """A recording's file could not be written part way (the disk filled, it went away).
 
@@ -1651,8 +1671,8 @@ class GameplayRecorder:
         failure: OSError | None = None
         try:
             self._writer.write_frame(frame_record=frame_record, force_keyframe=is_new_scene_object)
-        except OSError as error:
-            failure = error
+        except (OSError, zlib.error) as error:
+            failure = as_an_os_error(error=error)
         if failure is not None:
             write_error = RecordingWriteError(path=self.path, cause=failure)
             # One line, no traceback: the reason is the operating system's, not a bug
@@ -1673,8 +1693,8 @@ class GameplayRecorder:
         failure: OSError | None = None
         try:
             self._writer.close()
-        except OSError as error:
-            failure = error
+        except (OSError, zlib.error) as error:
+            failure = as_an_os_error(error=error)
         if failure is not None:
             # Logged once (one line, no traceback): after a failed frame write the close may
             # fail too

@@ -700,7 +700,7 @@ class TraceWriter:
             self._gzip_file.write(_json_line(record))
             if self.flush_every_frame:
                 self._gzip_file.flush()
-        except OSError:
+        except OSError, zlib.error:
             self._failed = True
             raise
 

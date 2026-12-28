@@ -1033,6 +1033,24 @@ class TestATraceIsWrittenAsideAndMovedIntoPlace:
         assert path.read_bytes() == b'the old golden'
         assert self.partial_files(tmp_path) == []
 
+    def test_a_stream_that_fails_to_compress_mid_run_marks_the_writer_failed(
+        self, tmp_path, mocker
+    ):
+        """A ``zlib.error`` while writing counts as OSError does: nothing is published."""
+        path = tmp_path / 'golden.jsonl.gz'
+        path.write_bytes(b'the old golden')
+        writer = TraceWriter(path=path, header={'source': 'recording'})
+        message = 'Error -2 while compressing'
+        mocker.patch.object(gzip.GzipFile, 'write', side_effect=zlib.error(message))
+
+        with pytest.raises(zlib.error):
+            writer.write_frame(frame_record=_frame(0, BALL))
+        mocker.stopall()
+        writer.close()
+
+        assert path.read_bytes() == b'the old golden'
+        assert self.partial_files(tmp_path) == []
+
     def test_a_final_move_that_fails_leaves_a_re_recording_no_partial_file(self, tmp_path):
         """The destination is a directory: the move fails as ``write_aside_then_replace``'s does."""
         path = tmp_path / 'golden.jsonl.gz'

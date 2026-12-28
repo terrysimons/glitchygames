@@ -786,7 +786,7 @@ the code it exits with as `Exiting with OPTIONS_REFUSED (64)`, at INFO (shown wi
 | 66 | `MISSING_INPUT` | The input file does not exist |
 | 69 | `SERVICE_UNAVAILABLE` | Something the run requires is unavailable: a service (the local AI service) is not installed, cannot be reached, or answered an error, or a font the game declares is still missing after its loading screen (`--missing-fonts error`) |
 | 70 | `INTERNAL_ERROR` | An uncaught exception during a run or its teardown (logged with its traceback, after the teardown), or an audit that could not run |
-| 73 | `CANNOT_WRITE_OUTPUT` | An output file or directory cannot be created or written (a rebaseline's new recording could not be moved into place) |
+| 73 | `CANNOT_WRITE_OUTPUT` | An output file or directory cannot be created or written (a rebaseline's new recording could not be written) |
 | 129 | `HANGUP` | Stopped by SIGHUP (Unix only) |
 | 130 | `INTERRUPTED` | Stopped by SIGINT (Ctrl-C) |
 | 143 | `TERMINATED` | Stopped by SIGTERM |

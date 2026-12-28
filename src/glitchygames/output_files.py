@@ -41,6 +41,7 @@ from __future__ import annotations
 import errno
 import os
 import shutil
+import sys
 from typing import TYPE_CHECKING, Final
 
 if TYPE_CHECKING:
@@ -140,15 +141,30 @@ def publish_aside(*, aside: Path, destination: Path, replace_existing: bool) -> 
     except FileExistsError:
         raise
     except OSError as error:
-        if (
-            error.errno not in LINK_UNSUPPORTED_ERRNOS
-            and getattr(error, 'winerror', None) not in LINK_UNSUPPORTED_WINDOWS_ERRORS
-        ):
+        if not _is_a_file_system_without_hard_links(error=error):
             raise
         # The file system cannot hard-link here
         _publish_by_exclusive_copy(aside=aside, destination=destination)
         return
     aside.unlink(missing_ok=True)
+
+
+def _is_a_file_system_without_hard_links(*, error: OSError) -> bool:
+    """Say whether a failed ``os.link`` means the file system has no hard links at all.
+
+    Args:
+        error: What ``os.link`` raised.
+
+    Returns:
+        True for the errno values in ``LINK_UNSUPPORTED_ERRNOS``, and on Windows for the
+        ``winerror`` values in ``LINK_UNSUPPORTED_WINDOWS_ERRORS``; False for any other failure
+        (a missing folder, a refused permission), which the caller raises as itself.
+
+    """
+    if error.errno in LINK_UNSUPPORTED_ERRNOS:
+        return True
+    # winerror exists only on Windows' OSError
+    return sys.platform == 'win32' and error.winerror in LINK_UNSUPPORTED_WINDOWS_ERRORS
 
 
 def _publish_by_exclusive_copy(*, aside: Path, destination: Path) -> None:
@@ -216,6 +232,26 @@ def already_exists_message(*, path: Path) -> str:
 
     """
     return f'{path}: already exists; not replacing it'
+
+
+def destination_refusal(*, path: Path) -> str | None:
+    """Say why a file cannot be replaced by a rename, without opening or creating it.
+
+    For the final name of an output written aside (``write_aside_then_replace``): the rename
+    needs only a name that is not a directory, and a writable folder (which the check of the
+    partial file beside it, ``output_refusal``, proves). A read-only file in a writable folder
+    can be replaced, and an absent one is not created by this check.
+
+    Args:
+        path: The final name.
+
+    Returns:
+        The reason (one line, naming the path), or None when a rename can replace it.
+
+    """
+    if path.is_dir():
+        return f'{path} is a directory'
+    return None
 
 
 def output_refusal(*, path: Path, replace_existing: bool) -> str | None:
