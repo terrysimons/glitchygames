@@ -1776,7 +1776,7 @@ class GameplayRecorder:
         if self._is_closed:
             return
         self._is_closed = True
-        stop_tracking_internal_posts()
+        stop_tracking_internal_posts(owner=self)
         self._previous_scene = None
         self._writer.abandon()
         LOG.info('Discarded the %d frames recorded for %s', self.frame_count, self.path)
