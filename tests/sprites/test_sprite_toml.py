@@ -606,7 +606,7 @@ def test_a_parsed_document_is_written_back_equal_or_refused_with_a_value_error(t
 
 
 @pytest.mark.parametrize(
-    ('text', 'path'),
+    ('text', 'field_pattern'),
     [
         ('animation = 3\n', 'animation'),
         ('[animation]\nnamespace = "a"\n', 'animation'),
@@ -633,10 +633,10 @@ def test_a_parsed_document_is_written_back_equal_or_refused_with_a_value_error(t
         ('[[animation]]\nloop = "yes"\n', r'animation\[0\]\.loop'),
     ],
 )
-def test_a_value_of_the_wrong_type_is_refused_naming_its_path(text, path):
+def test_a_value_of_the_wrong_type_is_refused_naming_its_path(text, field_pattern):
     """Valid TOML of the wrong type or shape raises ValueError naming where, never TypeError."""
     document = parse_sprite_toml(text=text, source_name='test')
-    with pytest.raises(ValueError, match=f'Cannot write the sprite document.*{path}'):
+    with pytest.raises(ValueError, match=f'Cannot write the sprite document.*{field_pattern}'):
         write_sprite_toml(data=document)
 
 

@@ -8,6 +8,7 @@ origin that publishes a ledger on gh-pages and lands row files on main, and a cl
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
@@ -75,10 +76,14 @@ class LandedRowFile(NamedTuple):
     landing_commit: str
 
 
-def write_text(*, path: Path, text: str) -> None:
-    """Write a file (parent directories made), as the tests need them."""
+def write_fixture(*, path: Path, text: str) -> None:
+    """Write a fixture file (parent directories made) with exactly these bytes.
+
+    The migration copies bytes faithfully and the tests compare them as bytes, so a fixture is
+    never written in text mode, which turns a line feed into CR LF on Windows.
+    """
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding='utf-8')
+    path.write_bytes(text.encode('utf-8'))
 
 
 def make_origin(*, tmp_path: Path) -> Path:
@@ -91,8 +96,8 @@ def make_origin(*, tmp_path: Path) -> Path:
     origin = tmp_path / 'origin'
     origin.mkdir()
     git(repository=origin, arguments=['init', '--quiet', '--initial-branch', 'main'])
-    write_text(path=origin / CODE_FILE, text='speed = 1\n')
-    write_text(
+    write_fixture(path=origin / CODE_FILE, text='speed = 1\n')
+    write_fixture(
         path=origin / 'pyproject.toml',
         text=(
             '[tool.glitchygames]\n'
@@ -136,7 +141,7 @@ def land_by_squash(*, origin: Path, file_name: str, rows_text: str) -> LandedRow
     """
     branch = f'branch-{file_name}'
     git(repository=origin, arguments=['checkout', '--quiet', '-b', branch])
-    write_text(path=origin / LEDGER_DIRECTORY / file_name, text=rows_text)
+    write_fixture(path=origin / LEDGER_DIRECTORY / file_name, text=rows_text)
     git(repository=origin, arguments=['add', LEDGER_DIRECTORY])
     git(repository=origin, arguments=['commit', '--quiet', '-m', f'measured {file_name}'])
     git(repository=origin, arguments=['checkout', '--quiet', 'main'])
@@ -154,7 +159,7 @@ def publish_ledger(*, origin: Path, rows: tuple[LedgerRow, ...]) -> None:
     else:
         git(repository=origin, arguments=['checkout', '--quiet', '--orphan', 'gh-pages'])
         git(repository=origin, arguments=['rm', '--quiet', '-r', '-f', '.'])
-    write_text(path=origin / OUR_PUBLISHED_LEDGER_PATH, text=ledger_text(rows=rows))
+    write_fixture(path=origin / OUR_PUBLISHED_LEDGER_PATH, text=ledger_text(rows=rows))
     git(repository=origin, arguments=['add', OUR_PUBLISHED_LEDGER_PATH])
     git(repository=origin, arguments=['commit', '--quiet', '--allow-empty', '-m', 'site'])
     git(repository=origin, arguments=['checkout', '--quiet', 'main'])
@@ -354,7 +359,7 @@ def test_a_file_row_that_did_not_land_but_is_published_takes_the_published_commi
     ).model_copy(update={'code_tree': 'c' * 40})
     publish_ledger(origin=history.origin, rows=(history.gh_pages_only_row, published_copy))
     git(repository=history.clone, arguments=['fetch', '--quiet', 'origin'])
-    write_text(
+    write_fixture(
         path=history.clone / LEDGER_DIRECTORY / 'untracked.json', text=ledger_text(rows=[unlanded])
     )
 
@@ -369,7 +374,7 @@ def test_a_row_file_that_did_not_land_and_is_not_published_is_gathered_unplaced(
     """Its rows are uploaded (the data is kept) but have no place in the manifest."""
     unlanded = ledger_row(commit=BRANCH_COMMIT, measured_at='2026-12-02T11:00:00+00:00')
     unlanded = unlanded.model_copy(update={'code_tree': 'c' * 40})
-    write_text(
+    write_fixture(
         path=history.clone / LEDGER_DIRECTORY / 'untracked.json', text=ledger_text(rows=[unlanded])
     )
     by_key, _ = gathered_by_key(clone=history.clone)
@@ -386,7 +391,7 @@ def test_uncommitted_row_files_of_named_worktrees_are_gathered(history, tmp_path
     extra = ledger_row(
         commit=history.first_commit, measured_at='2026-12-03T10:00:00+00:00'
     ).model_copy(update={'code_tree': 'd' * 40})
-    write_text(path=worktree / LEDGER_DIRECTORY / 'extra.json', text=ledger_text(rows=[extra]))
+    write_fixture(path=worktree / LEDGER_DIRECTORY / 'extra.json', text=ledger_text(rows=[extra]))
 
     by_key, _ = gathered_by_key(clone=history.clone, worktrees=(worktree,))
 
@@ -416,14 +421,14 @@ def test_a_path_that_is_not_a_checkout_is_refused_by_name(history, tmp_path):
     )
 
     for refused in (other_repository, plain, without_ledger, tmp_path / 'missing'):
-        with pytest.raises(NotACheckoutError, match=str(refused)):
+        with pytest.raises(NotACheckoutError, match=re.escape(str(refused))):
             gathered_by_key(clone=history.clone, worktrees=(refused,))
 
 
 def test_an_unreadable_row_file_is_skipped_and_named(history):
     """A truncated row file is left out with its path; the other rows are still gathered."""
     broken = history.clone / LEDGER_DIRECTORY / 'broken.json'
-    write_text(path=broken, text='{"recording": "trunc')
+    write_fixture(path=broken, text='{"recording": "trunc')
     by_key, gathered = gathered_by_key(clone=history.clone)
     assert [entry for entry in gathered.skipped if str(broken) in entry]
     assert history.landed_row.key in by_key
@@ -442,7 +447,7 @@ def test_a_row_file_that_is_not_text_is_skipped_and_named(history):
 def test_a_history_row_is_placed_at_its_recorded_commit_on_main_or_not(history):
     """A row with no code tree is shown at its recorded commit, as today's page shows it."""
     off_main = ledger_row(commit=BRANCH_COMMIT, measured_at='2026-12-04T10:00:00+00:00')
-    write_text(
+    write_fixture(
         path=history.clone / LEDGER_DIRECTORY / 'zz-history.json', text=ledger_text(rows=[off_main])
     )
 
@@ -457,7 +462,7 @@ def test_a_history_row_with_uncommitted_changes_has_no_place(history):
     dirty = ledger_row(
         commit=history.first_commit, measured_at='2026-12-04T11:00:00+00:00'
     ).model_copy(update={'allowed_uncommitted_changes': True})
-    write_text(
+    write_fixture(
         path=history.clone / LEDGER_DIRECTORY / 'zz-history.json', text=ledger_text(rows=[dirty])
     )
 
@@ -470,7 +475,7 @@ def test_a_history_row_with_uncommitted_changes_has_no_place(history):
 def test_a_commitless_row_is_placed_as_shown_with_no_commit(history, tmp_path):
     """The page shows a commitless row in its ledger file and draws it on no graph: so say so."""
     no_commit = ledger_row(commit=None, measured_at='2026-12-04T12:00:00+00:00')
-    write_text(
+    write_fixture(
         path=history.clone / LEDGER_DIRECTORY / 'zz-history.json',
         text=ledger_text(rows=[no_commit]),
     )
@@ -554,7 +559,7 @@ def add_every_kind_of_row(*, history: MigrationFixture) -> EveryKindOfRow:
         commit=history.first_commit, measured_at='2026-12-04T11:00:00+00:00'
     ).model_copy(update={'allowed_uncommitted_changes': True})
     no_commit = ledger_row(commit=None, measured_at='2026-12-04T12:00:00+00:00')
-    write_text(
+    write_fixture(
         path=history.clone / LEDGER_DIRECTORY / 'untracked.json',
         text=ledger_text(
             rows=[unlanded_published, unlanded_hidden, off_main_history, dirty, no_commit]
@@ -671,7 +676,7 @@ class FailingOnThirdRowBucket(RowBucketFake):
 def test_a_complete_migration_verifies_and_a_rerun_uploads_nothing(history, tmp_path):
     """Every row, the archive and the manifest are stored and verified; a second run is a no-op."""
     benchmarks = tmp_path / 'benchmarks'
-    write_text(path=benchmarks / 'Darwin-CPython-3.13-64bit' / '0001_a.json', text='{"a": 1}\n')
+    write_fixture(path=benchmarks / 'Darwin-CPython-3.13-64bit' / '0001_a.json', text='{"a": 1}\n')
     bucket = RowBucketFake()
 
     first = run_migration(history=history, bucket=bucket, benchmarks_directory=benchmarks)
@@ -749,8 +754,8 @@ def test_a_manifest_differing_only_in_a_missing_last_line_is_refused(history, tm
 def test_benchmarks_are_archived_under_their_paths(history, tmp_path):
     """Each benchmark file lands at ``archive/benchmarks-2026/<path below it>``, byte for byte."""
     benchmarks = tmp_path / 'benchmarks'
-    write_text(path=benchmarks / 'Linux-CPython-3.14-64bit' / '0002_b.json', text='{"b": 2}\n')
-    write_text(path=benchmarks / '0003_c.json', text='{"c": 3}\n')
+    write_fixture(path=benchmarks / 'Linux-CPython-3.14-64bit' / '0002_b.json', text='{"b": 2}\n')
+    write_fixture(path=benchmarks / '0003_c.json', text='{"c": 3}\n')
     bucket = RowBucketFake()
 
     report = run_migration(history=history, bucket=bucket, benchmarks_directory=benchmarks)
@@ -828,7 +833,7 @@ def test_a_head_equal_to_origin_main_is_accepted_and_the_report_names_it(history
 def test_a_changed_tracked_row_file_is_refused_but_an_untracked_one_is_not(history, tmp_path):
     """Tracked ledger files must match HEAD; the untracked ones are the data."""
     tracked = history.clone / LEDGER_DIRECTORY / 'landed.json'
-    write_text(path=history.clone / LEDGER_DIRECTORY / 'untracked.json', text='')
+    write_fixture(path=history.clone / LEDGER_DIRECTORY / 'untracked.json', text='')
     bucket = RowBucketFake()
     run_migration(history=history, bucket=bucket, benchmarks_directory=tmp_path / 'none')
 
@@ -879,7 +884,7 @@ def test_two_rows_for_one_object_key_are_a_conflict_and_the_first_wins(history):
             )
         }
     )
-    write_text(
+    write_fixture(
         path=history.clone / LEDGER_DIRECTORY / 'zzz.json', text=ledger_text(rows=[other_os])
     )
     assert other_os.key != history.history_row.key
@@ -1065,7 +1070,7 @@ def test_a_failing_request_stops_the_command(mocker: MockerFixture, command_envi
 def test_a_skipped_row_file_stops_the_run_before_anything_is_written(history, tmp_path):
     """A truncated row file would be missing from a manifest that is written once: not verified."""
     broken = history.clone / LEDGER_DIRECTORY / 'broken.json'
-    write_text(path=broken, text='{"recording": "trunc')
+    write_fixture(path=broken, text='{"recording": "trunc')
     bucket = RowBucketFake()
 
     report = run_migration(history=history, bucket=bucket, benchmarks_directory=tmp_path / 'none')
@@ -1084,7 +1089,7 @@ def test_the_command_names_the_skipped_file_and_exits_non_zero(
     """The command prints "not verified" with the skipped path and writes nothing."""
     del command_environment
     broken = history.clone / LEDGER_DIRECTORY / 'broken.json'
-    write_text(path=broken, text='{"recording": "trunc')
+    write_fixture(path=broken, text='{"recording": "trunc')
     bucket = RowBucketFake()
     mocker.patch('scripts.migrate_performance_rows.open_bucket', return_value=bucket)
     mocker.patch('scripts.migrate_performance_rows.check_account')
@@ -1108,7 +1113,7 @@ def test_a_dry_run_writes_nothing_and_prints_the_counts(
         repository=history.clone,
         arguments=['worktree', 'add', '--quiet', '--detach', str(worktree)],
     )
-    write_text(
+    write_fixture(
         path=history.clone / LEDGER_DIRECTORY / 'unshown.json',
         text=ledger_text(
             rows=[ledger_row(commit=BRANCH_COMMIT, measured_at='2026-12-09T10:00:00+00:00')]
@@ -1151,7 +1156,7 @@ def test_a_dry_run_with_a_skipped_file_says_a_real_run_would_stop(
     """The dry run lists the skipped file and exits non-zero."""
     del command_environment
     broken = history.clone / LEDGER_DIRECTORY / 'broken.json'
-    write_text(path=broken, text='{"recording": "trunc')
+    write_fixture(path=broken, text='{"recording": "trunc')
     mocker.patch('scripts.migrate_performance_rows.check_account')
 
     status = migrate_performance_rows.main(['--dry-run'])
@@ -1186,7 +1191,7 @@ def test_a_prefix_of_more_than_one_page_verifies_through_the_fakes_paging(histor
         )
         for number in range(LIST_PAGE_SIZE + 1)
     ]
-    write_text(path=history.clone / LEDGER_DIRECTORY / 'many.json', text=ledger_text(rows=rows))
+    write_fixture(path=history.clone / LEDGER_DIRECTORY / 'many.json', text=ledger_text(rows=rows))
     bucket = RowBucketFake()
 
     report = run_migration(history=history, bucket=bucket, benchmarks_directory=tmp_path / 'none')

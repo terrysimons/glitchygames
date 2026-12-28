@@ -1,5 +1,6 @@
 """Tests for glitchygames/fonts/downloads.py: the one gate every font download asks."""
 
+import re
 import sys
 import types
 from typing import TYPE_CHECKING, Any, cast
@@ -183,7 +184,7 @@ def test_any_other_value_is_refused_at_read_time(monkeypatch, downloads_allowed,
 
     with pytest.raises(FontDownloadsVariableError, match=FONT_DOWNLOADS_VARIABLE):
         reason_font_downloads_are_off()
-    with pytest.raises(FontDownloadsVariableError, match=repr(value)):
+    with pytest.raises(FontDownloadsVariableError, match=re.escape(repr(value))):
         reason_the_variable_forbids_font_downloads()
 
 
