@@ -164,6 +164,12 @@ class CollisionManager:
         sprites (e.g. collect a pickup) without skipping pairs; a sprite removed during
         the pass can still be paired later in it.
 
+        Outcomes depend on layer order: pairs are tested once each, in layer order, and
+        a pair already tested earlier in the pass is not tested again after a later
+        callback moves a sprite. A sprite_b that overlapped sprite_a's old place and
+        comes earlier in the layer has already been tested; only the pairs after the
+        callback see the new place.
+
         Args:
             layer_a_name: Name of the first layer.
             layer_b_name: Name of the second layer.
@@ -199,7 +205,9 @@ class CollisionManager:
         """Check one sprite against all sprites in a layer (iterating a snapshot of it).
 
         After a callback runs, the sprite's rect is computed again, so a callback that
-        moves it changes which later sprites in the layer it meets.
+        moves it changes which later sprites in the layer it meets. Outcomes depend on
+        layer order: a sprite already tested earlier in the pass is not tested again after
+        a later callback moves the sprite.
 
         Args:
             sprite: The sprite to check.

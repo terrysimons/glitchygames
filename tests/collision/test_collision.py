@@ -776,6 +776,129 @@ class TestCallbacksThatMoveSprites:
         assert hits == [near_cog, far_cog]
 
 
+class TestCallbacksThatMoveSpritesWithHitboxes:
+    """The moved sprite's hitbox, frame and presence are read again after a callback."""
+
+    @staticmethod
+    def _manager_with(player, cogs):
+        manager = CollisionManager()
+        manager.add_layer('player')
+        manager.add_layer('cogs')
+        manager.get_layer('player').add(player)
+        for cog in cogs:
+            manager.get_layer('cogs').add(cog)
+        return manager
+
+    def test_hitbox_sprite_moved_by_a_callback_meets_the_next_cog_at_its_new_hitbox(self):
+        """A moved sprite with a TOML-style hitbox is tested at its new hitbox."""
+        player = HitboxSprite(world_x=100.0, world_y=100.0)
+        near_cog = FakeSprite(world_x=110.0, world_y=110.0)
+        far_cog = FakeSprite(world_x=500.0, world_y=500.0)
+        manager = self._manager_with(player, [near_cog, far_cog])
+        hits = []
+
+        def move(hit_player, cog):
+            hits.append(cog)
+            hit_player.world_x = 510.0
+            hit_player.world_y = 510.0
+
+        manager.check_overlap('player', 'cogs', callback=move)
+
+        assert hits == [near_cog, far_cog]
+
+    def test_a_callback_that_changes_the_hitbox_changes_the_next_pair(self):
+        """Shrinking the moving sprite's hitbox in place drops the overlap with the next cog."""
+        player = HitboxSprite(world_x=100.0, world_y=100.0)
+        near_cog = FakeSprite(world_x=110.0, world_y=110.0)
+        # The player's hitbox is (104, 102, 24, 28): this cog overlaps only its right part.
+        edge_cog = FakeSprite(world_x=125.0, world_y=105.0)
+        manager = self._manager_with(player, [near_cog, edge_cog])
+        hits = []
+
+        def shrink(hit_player, cog):
+            hits.append(cog)
+            hit_player.hitbox_width = 4
+
+        manager.check_overlap('player', 'cogs', callback=shrink)
+
+        assert hits == [near_cog]
+
+    def test_a_callback_that_grows_the_hitbox_changes_the_next_pair(self):
+        """A larger hitbox after the first callback reaches a cog the first one missed."""
+        player = HitboxSprite(world_x=100.0, world_y=100.0, hitbox_width=8)
+        near_cog = FakeSprite(world_x=105.0, world_y=105.0)
+        reach_cog = FakeSprite(world_x=125.0, world_y=105.0)
+        manager = self._manager_with(player, [near_cog, reach_cog])
+        hits = []
+
+        def grow(hit_player, cog):
+            hits.append(cog)
+            hit_player.hitbox_width = 40
+
+        manager.check_overlap('player', 'cogs', callback=grow)
+
+        assert hits == [near_cog, reach_cog]
+
+    def test_a_callback_that_removes_and_moves_the_sprite_away_skips_later_pairs(self):
+        """A sprite removed from its layer and moved off meets nothing later; nothing raises."""
+        player = HitboxSprite(world_x=100.0, world_y=100.0)
+        first_cog = FakeSprite(world_x=110.0, world_y=110.0)
+        second_cog = FakeSprite(world_x=120.0, world_y=105.0)
+        manager = self._manager_with(player, [first_cog, second_cog])
+        hits = []
+
+        def remove_and_move(hit_player, cog):
+            hits.append(cog)
+            manager.get_layer('player').remove(hit_player)
+            hit_player.world_x = -1000.0
+
+        manager.check_overlap('player', 'cogs', callback=remove_and_move)
+
+        assert hits == [first_cog]
+        assert manager.get_layer('player').sprites == []
+
+    def test_a_callback_that_empties_the_sprites_rect_skips_later_pairs(self):
+        """A screen-rect sprite whose rect a callback clears (hidden) meets nothing later."""
+
+        @dataclass
+        class ScreenSprite:
+            rect: pygame.Rect | None = field(default_factory=lambda: pygame.Rect(100, 100, 32, 32))
+
+        player = ScreenSprite()
+        first_cog = ScreenSprite(rect=pygame.Rect(110, 110, 32, 32))
+        second_cog = ScreenSprite(rect=pygame.Rect(120, 105, 32, 32))
+        manager = self._manager_with(player, [first_cog, second_cog])
+        hits = []
+
+        def hide(hit_player, cog):
+            hits.append(cog)
+            hit_player.rect = None
+
+        manager.check_overlap('player', 'cogs', callback=hide)
+
+        assert hits == [first_cog]
+
+    def test_check_single_with_a_hitbox_sprite_moved_by_the_callback(self):
+        """check_single reads the moved hitbox sprite's new place for the next cog."""
+        player = HitboxSprite(world_x=100.0, world_y=100.0)
+        near_cog = FakeSprite(world_x=110.0, world_y=110.0)
+        far_cog = FakeSprite(world_x=500.0, world_y=500.0)
+        manager = CollisionManager()
+        manager.add_layer('cogs')
+        manager.get_layer('cogs').add(near_cog)
+        manager.get_layer('cogs').add(far_cog)
+        hits = []
+
+        def move(hit_player, cog):
+            hits.append(cog)
+            hit_player.world_x = 510.0
+            hit_player.world_y = 510.0
+
+        manager.check_single(player, 'cogs', callback=move)
+
+        assert hits == [near_cog, far_cog]
+
+
 class TestCallbacksThatRemoveSprites:
     """Callbacks may remove sprites from the layers being checked without skipping pairs."""
 
