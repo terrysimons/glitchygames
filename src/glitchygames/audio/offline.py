@@ -170,9 +170,10 @@ def render_to_file(  # ruff: ignore[too-many-arguments] - impl spec 8's signatur
         stems: Also write each bus's events to a file of its own (the output is then stereo).
         parameter_timeline: Live parameters over time; must be None until live sounds (M2).
         events: More sounds placed in the mix.
-        replace_existing: False never replaces: the file is published by a hard link that fails
-            when the name is taken (``write_aside_then_replace``), so a file that appears at any
-            moment is kept and ``FileExistsError`` is raised.
+        replace_existing: False never replaces: the file is published by a hard link (or, where
+            the file system has none, an exclusive create and a copy) that fails when the name is
+            taken (``write_aside_then_replace``), so a file that appears at any moment is kept and
+            ``FileExistsError`` is raised.
 
     Returns:
         What was written.

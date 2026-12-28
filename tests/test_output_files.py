@@ -8,14 +8,15 @@ tests/world/test_gameplay_replay.py; these tests pin the helper's own file handl
 from __future__ import annotations
 
 import contextlib
+import errno
 import os
 from typing import TYPE_CHECKING
 
 import pytest
 
 from glitchygames.output_files import (
-    NoReplaceWriteUnsupportedError,
     output_refusal,
+    publish_aside,
     write_aside_then_replace,
     write_text_whole,
 )
@@ -115,21 +116,100 @@ class TestWriteAsideWithoutReplacing:
         assert destination.read_text(encoding='utf-8') == 'mine\n'
         assert [path.name for path in tmp_path.iterdir()] == ['taken.txt']
 
-    def test_a_file_system_that_cannot_link_fails_and_never_replaces(
-        self, mocker, tmp_path: Path
+    @pytest.fixture
+    def no_hard_links(self, mocker, request):
+        """Make ``os.link`` fail as a file system without hard links does (EPERM, EXDEV...)."""
+        mocker.patch(
+            'glitchygames.output_files.os.link',
+            side_effect=OSError(request.param, os.strerror(request.param)),
+        )
+
+    @pytest.mark.parametrize(
+        'no_hard_links', [errno.EPERM, errno.ENOTSUP, errno.EXDEV], indirect=True
+    )
+    def test_without_hard_links_a_new_file_is_published_by_an_exclusive_copy(
+        self, no_hard_links, tmp_path: Path
+    ) -> None:
+        destination = tmp_path / 'new.txt'
+
+        write_aside_then_replace(
+            destination=destination, write=self.write_text('new\n'), replace_existing=False
+        )
+
+        assert destination.read_text(encoding='utf-8') == 'new\n'
+        assert [path.name for path in tmp_path.iterdir()] == ['new.txt']
+
+    @pytest.mark.parametrize('no_hard_links', [errno.EPERM], indirect=True)
+    def test_without_hard_links_a_taken_name_is_refused_and_kept(
+        self, no_hard_links, tmp_path: Path
     ) -> None:
         destination = tmp_path / 'taken.txt'
         destination.write_text('mine\n', encoding='utf-8')
-        mocker.patch('glitchygames.output_files.os.link', side_effect=PermissionError('no links'))
 
-        with pytest.raises(NoReplaceWriteUnsupportedError, match='cannot link') as raised:
+        with pytest.raises(FileExistsError):
             write_aside_then_replace(
                 destination=destination, write=self.write_text('new\n'), replace_existing=False
             )
 
-        assert isinstance(raised.value.__cause__, PermissionError)
         assert destination.read_text(encoding='utf-8') == 'mine\n'
         assert [path.name for path in tmp_path.iterdir()] == ['taken.txt']
+
+    @pytest.mark.parametrize('no_hard_links', [errno.EPERM], indirect=True)
+    def test_without_hard_links_a_dangling_symbolic_link_is_refused_and_not_followed(
+        self, no_hard_links, tmp_path: Path
+    ) -> None:
+        destination = tmp_path / 'link.txt'
+        target = tmp_path / 'nowhere.txt'
+        destination.symlink_to(target)
+
+        with pytest.raises(FileExistsError):
+            write_aside_then_replace(
+                destination=destination, write=self.write_text('new\n'), replace_existing=False
+            )
+
+        assert destination.is_symlink()
+        assert not target.exists()
+
+    @pytest.mark.parametrize('no_hard_links', [errno.EPERM], indirect=True)
+    def test_without_hard_links_a_copy_that_fails_midway_leaves_nothing_at_the_final_name(
+        self, no_hard_links, mocker, tmp_path: Path
+    ) -> None:
+        """The claimed name is removed by the ``except BaseException`` around the copy.
+
+        The exclusive create is what makes the name this call's own, so removing it cannot take
+        someone else's file; the finished aside file is left for ``publish_aside``'s caller.
+        """
+        destination = tmp_path / 'new.txt'
+        aside = tmp_path / 'new.txt.partial'
+        aside.write_text('finished\n', encoding='utf-8')
+
+        def copy_part_then_fail(source, target):
+            target.write(source.read(3))
+            raise OSError(errno.ENOSPC, 'No space left on device')
+
+        mocker.patch(
+            'glitchygames.output_files.shutil.copyfileobj', side_effect=copy_part_then_fail
+        )
+
+        with pytest.raises(OSError, match='No space left'):
+            publish_aside(aside=aside, destination=destination, replace_existing=False)
+
+        assert not destination.exists()
+        assert aside.read_text(encoding='utf-8') == 'finished\n'
+
+    @pytest.mark.parametrize('no_hard_links', [errno.EPERM], indirect=True)
+    def test_without_hard_links_an_interrupt_during_the_copy_also_removes_the_claimed_name(
+        self, no_hard_links, mocker, tmp_path: Path
+    ) -> None:
+        destination = tmp_path / 'new.txt'
+        aside = tmp_path / 'new.txt.partial'
+        aside.write_text('finished\n', encoding='utf-8')
+        mocker.patch('glitchygames.output_files.shutil.copyfileobj', side_effect=KeyboardInterrupt)
+
+        with pytest.raises(KeyboardInterrupt):
+            publish_aside(aside=aside, destination=destination, replace_existing=False)
+
+        assert not destination.exists()
 
     def test_the_default_still_replaces(self, tmp_path: Path) -> None:
         destination = tmp_path / 'taken.txt'

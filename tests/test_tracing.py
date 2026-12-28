@@ -902,6 +902,17 @@ class TestFormatVersionThree:
             TraceReader(path=path)
 
 
+def fail_the_gzip_close(mocker) -> None:
+    """Make finishing a gzip stream fail (the trailer cannot be written), the stream closed."""
+    real_close = gzip.GzipFile.close
+
+    def close_then_fail(stream) -> None:
+        real_close(stream)
+        raise OSError(errno.ENOSPC, 'No space left')
+
+    mocker.patch.object(gzip.GzipFile, 'close', new=close_then_fail)
+
+
 class TestATraceIsWrittenAsideAndMovedIntoPlace:
     """``TraceWriter`` streams into ``PATH.partial`` and publishes it when it closes.
 
@@ -947,6 +958,42 @@ class TestATraceIsWrittenAsideAndMovedIntoPlace:
         assert path.read_bytes() == b'the old golden'
         assert self.partial_files(tmp_path) == ['golden.jsonl.gz.partial']
         writer.abandon()
+
+    def test_a_stream_that_cannot_be_finished_leaves_the_old_file_and_no_partial_file(
+        self, tmp_path, mocker
+    ):
+        path = tmp_path / 'golden.jsonl.gz'
+        path.write_bytes(b'the old golden')
+        writer = TraceWriter(path=path, header={'source': 'recording'})
+        fail_the_gzip_close(mocker)
+
+        with pytest.raises(OSError, match='No space left'):
+            writer.close()
+
+        assert path.read_bytes() == b'the old golden'
+        assert self.partial_files(tmp_path) == []
+
+    def test_a_new_file_stream_that_cannot_be_finished_keeps_its_partial_file(
+        self, tmp_path, mocker
+    ):
+        path = tmp_path / 'run.jsonl.gz'
+        writer = TraceWriter(path=path, header={'source': 'recording'}, replace_existing=False)
+        fail_the_gzip_close(mocker)
+
+        with pytest.raises(OSError, match='No space left'):
+            writer.close()
+
+        assert not path.exists()
+        assert self.partial_files(tmp_path) == ['run.jsonl.gz.partial']
+
+    def test_abandoning_a_writer_already_closed_removes_nothing_it_published(self, tmp_path):
+        path = tmp_path / 'run.jsonl.gz'
+        writer = TraceWriter(path=path, header={'source': 'recording'})
+        writer.close()
+
+        writer.abandon()
+
+        assert read_trace_result(path=path).is_complete
 
     def test_a_new_file_writer_never_replaces_and_keeps_its_finished_partial_file(self, tmp_path):
         path = tmp_path / 'run.jsonl.gz'

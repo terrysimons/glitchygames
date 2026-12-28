@@ -1557,6 +1557,11 @@ class GameplayRecorder:
         return self._writer.path
 
     @property
+    def partial_path(self) -> Path:
+        """The file the recording streams into until it closes (where a killed run leaves it)."""
+        return self._writer.partial_path
+
+    @property
     def frame_count(self) -> int:
         """How many frames have been written."""
         return self._writer.frame_count

@@ -46,9 +46,18 @@
   `TestATraceIsWrittenAsideAndMovedIntoPlace` (tests/test_tracing.py), the `..._whole` and
   `..._replaces_the_file_there_whole` tests in tests/replay/tools/test_golden_trace_harness.py and
   test_scripted_sessions.py, and the digest pair in tests/world/test_gameplay_replay.py.
-  `--rebaseline` was already atomic. Behavior changes: a killed `--record-trace` run leaves its frames in
-  `PATH.partial`, not at PATH; the no-replace publish needs a file system that can hard-link
-  (FAT/exFAT and some cloud-sync mounts fail closed with exit 73, as sound-migrate does).
+  `--rebaseline` was already atomic.
+- **Owner rulings, 2026-12-27**: (1) a killed `--record-trace` run leaves its frames in `PATH.partial`,
+  not at PATH, and that stays: the engine logs the partial file's path when recording starts, `*.partial`
+  is in `.gitignore`, and `--replay-trace PATH.partial` replays to the cut-off (exit 65;
+  `test_a_partial_file_a_killed_run_left_replays_to_its_cut_off`). (2) Where the file system cannot
+  hard-link, `publish_aside` falls back to an exclusive create (`O_CREAT | O_EXCL`: fails on any taken
+  name, a dangling link included) and a copy, so the no-replace guarantee holds there too and
+  sound-migrate, sound-render and `--record-trace` work on FAT/exFAT and cloud-sync mounts.
+  The claimed name is removed by an `except BaseException` around the copy (a full disk or an interrupt
+  leaves nothing at the final name); only a kill with no chance to clean up (SIGKILL, power loss) can leave
+  a half-written file there, with the finished `.partial` beside it; and a reader may see the name
+  partly written while the copy runs, which a link does not allow. `NoReplaceWriteUnsupportedError` is gone.
 - **More tests**: `TestAPlainEngineRecordsOnlyANewFile` (a plain `GameEngine`, which every game builds, refuses
   an existing file; a planted class default of True failed it), `test_a_file_that_appears_during_the_run_is_kept_...`
   and `test_sound_render_refuses_a_file_that_appears_while_it_renders` (file and dangling link).

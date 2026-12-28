@@ -266,10 +266,16 @@ the old recording first.
 
 A recording streams into `PATH.partial` and is moved to `PATH` when the run ends (the same
 publish step as every output: `glitchygames.output_files.publish_aside`). A killed run therefore
-leaves the frames so far, readable, in `PATH.partial` and nothing at `PATH`; a name taken
-meanwhile is kept, the run exits `CANNOT_WRITE_OUTPUT` (73) and the finished recording stays as
-`PATH.partial`. A file system that cannot hard-link (FAT, exFAT, some network and cloud-sync
-mounts) refuses the final move the same way, and exit 73 names that cause.
+leaves the frames so far, readable, in `PATH.partial` and nothing at `PATH` (the engine logs the
+partial file's path when recording starts). Replay it as it is, or give it its name:
+`--replay-trace PATH.partial` replays up to the cut-off and exits `UNUSABLE_INPUT` (65), as for any
+truncated recording. A name taken meanwhile is kept, the run exits `CANNOT_WRITE_OUTPUT` (73) and
+the finished recording stays as `PATH.partial`. `*.partial` is git-ignored. Where the file system
+cannot hard-link (FAT, exFAT, some network and cloud-sync mounts) the final move claims the name
+with an exclusive create (`O_CREAT | O_EXCL`: it fails if the name is taken, a dangling symbolic
+link included) and copies the file in: still never a replacement. A copy that fails removes the
+name it claimed; only a kill during the copy itself can leave a half-written file there, and the
+finished `PATH.partial` is then still beside it.
 
 The tools that re-record a file on purpose (`record-golden-trace`, `record-session`,
 `--replay-digest`, `scripts/record_golden_traces.py`, `scripts/record_scripted_session.py`) keep

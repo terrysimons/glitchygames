@@ -100,9 +100,9 @@ Version 0 recipe files (`[recipes.*]`) still load and sound exactly as before;
 `glitchygames sound-migrate FILE` converts one to version 1, writing `<stem>.v1.toml` beside it. It
 never replaces a file: if that file (or the one named with `--migrated-output`) already exists it
 refuses, exits `CANNOT_WRITE_OUTPUT` (73) and writes nothing; move or delete the old one first.
-The write publishes with a hard link, so a folder on a filesystem without hard links (FAT, exFAT,
-some network and cloud-sync mounts) is refused too, with a message naming that cause and exit 73;
-write the output to another disk with `--migrated-output`. It never falls back to replacing.
+The write publishes with a hard link; on a filesystem without hard links (FAT, exFAT, some network
+and cloud-sync mounts) it claims the final name with an exclusive create and copies the file in
+instead. Either way it never replaces: a name taken at any moment is refused and kept.
 
 ## Effects
 

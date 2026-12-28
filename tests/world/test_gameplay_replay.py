@@ -7651,3 +7651,21 @@ def test_a_digest_write_that_fails_part_way_leaves_the_old_file_whole(tmp_path, 
 
     assert digest_path.read_text(encoding='utf-8') == 'the old digests\n'
     assert sorted(entry.name for entry in tmp_path.iterdir()) == [digest_path.name]
+
+
+@pytest.mark.expected_log('WARNING', 'game.replay', 'is cut off after')
+@pytest.mark.draws_frames
+def test_a_partial_file_a_killed_run_left_replays_to_its_cut_off(mocker, tmp_path, capsys):
+    """``--replay-trace PATH.partial``: a cut-short recording replays to its cut-off, exit 65."""
+    recording_path = record_session(tmp_path=tmp_path, mocker=mocker)
+    cut_off_after_frame(recording_path=recording_path, frame_number=2)
+    partial_file = recording_path.with_name(recording_path.name + '.partial')
+    recording_path.rename(partial_file)
+
+    with pytest.raises(SystemExit) as exit_info:
+        replay_session_with_arguments(
+            recording_path=partial_file, mocker=mocker, arguments=('--headless',)
+        )
+
+    assert exit_info.value.code == ExitCode.UNUSABLE_INPUT
+    assert capsys.readouterr().out == 'Replay ended early at frame 3: the recording is truncated\n'

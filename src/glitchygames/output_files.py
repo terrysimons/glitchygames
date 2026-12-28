@@ -32,20 +32,12 @@ This module is a leaf: it imports only the standard library.
 from __future__ import annotations
 
 import os
+import shutil
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
-
-
-class NoReplaceWriteUnsupportedError(OSError):
-    """The destination's file system cannot link, so a write that never replaces is impossible.
-
-    Raised by ``write_aside_then_replace(replace_existing=False)`` when ``os.link`` fails for any
-    reason but a taken name (FAT and exFAT, some SMB, NFS and cloud-sync mounts); the original
-    error is its ``__cause__``. The write fails closed: nothing is replaced.
-    """
 
 
 # The suffix of the file an output is written to before it is moved into place
@@ -79,9 +71,8 @@ def write_aside_then_replace(
         write: Writes the whole output to the path it is given (what it returns is ignored).
         replace_existing: False publishes without replacing: the partial file is hard-linked to
             the destination name, which fails when anything is there (``FileExistsError``; the
-            destination is untouched). A file system that cannot link fails the same way: there is
-            no fall back to replacing. Failures are those of ``publish_aside``
-            (``FileExistsError``, ``NoReplaceWriteUnsupportedError``).
+            destination is untouched). A file system that cannot link gets an exclusive create
+            and a copy instead (``publish_aside``): still never a replacement.
 
     """
     aside = partial_path(destination=destination)
@@ -105,12 +96,12 @@ def publish_aside(*, aside: Path, destination: Path, replace_existing: bool) -> 
         replace_existing: True replaces whatever is at the destination (a rename, atomic: the old
             file or the new is there, never half of either). False hard-links the partial file to
             the destination name, which fails when anything is there (a dangling symbolic link
-            included), so a file that appears at any moment is never lost.
+            included), so a file that appears at any moment is never lost. Where the file system
+            cannot link, the final name is claimed with an exclusive create and the file copied
+            into it (``_publish_by_exclusive_copy``): the same guarantee.
 
     Raises:
         FileExistsError: ``replace_existing`` is False and the destination name is taken.
-        NoReplaceWriteUnsupportedError: ``replace_existing`` is False and the file system cannot
-            link.
 
     """
     if replace_existing:
@@ -120,9 +111,41 @@ def publish_aside(*, aside: Path, destination: Path, replace_existing: bool) -> 
         os.link(aside, destination)
     except FileExistsError:
         raise
-    except OSError as error:
-        message = f'{destination}: its file system cannot link ({error.strerror or error})'
-        raise NoReplaceWriteUnsupportedError(message) from error
+    except OSError:
+        # The file system cannot hard-link here (FAT, exFAT, some network and cloud-sync mounts:
+        # EPERM, ENOTSUP, EXDEV and the like)
+        _publish_by_exclusive_copy(aside=aside, destination=destination)
+        return
+    aside.unlink(missing_ok=True)
+
+
+def _publish_by_exclusive_copy(*, aside: Path, destination: Path) -> None:
+    """Publish without a hard link: claim the final name exclusively, copy into it, drop the aside.
+
+    ``O_CREAT | O_EXCL`` fails when anything is at the name, a dangling symbolic link included
+    (it never follows one), so this never replaces. The one weakness a link does not have: while
+    the copy runs, a reader can see the final name partly written. A copy that fails (a full
+    disk, an interrupt) removes the name this call claimed before it re-raises, so no half-written
+    file is left there; only a kill that gives the process no chance to clean up (SIGKILL, power
+    loss) can leave one, and the finished partial file is then still beside it.
+
+    Args:
+        aside: The finished partial file.
+        destination: The output's file (not there; ``FileExistsError`` when it is taken).
+
+    """
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_BINARY', 0)
+    # 0o666: the process's umask narrows it, as it does for any file the process creates
+    descriptor = os.open(destination, flags, 0o666)
+    try:
+        with os.fdopen(descriptor, 'wb') as claimed, aside.open('rb') as finished:
+            shutil.copyfileobj(finished, claimed)
+            claimed.flush()
+            os.fsync(claimed.fileno())
+    except BaseException:
+        # Only the name this call created: the exclusive create above is what proves it is ours
+        destination.unlink(missing_ok=True)
+        raise
     aside.unlink(missing_ok=True)
 
 

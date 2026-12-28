@@ -40,6 +40,11 @@ ALLOWED_WRITERS = {
     ('output_files.py', 'write_text_whole'): (
         'writes the partial copy, synced, which then replaces the file whole'
     ),
+    ('output_files.py', '_publish_by_exclusive_copy'): (
+        'claims a name that is not there with an exclusive create and copies a finished file into '
+        'it, never replacing (the publish of a new-file output on a file system without hard '
+        'links); a ledger file is never published this way'
+    ),
     ('output_files.py', 'output_refusal'): (
         'opens the output for appending to ask whether it can be written, and writes nothing'
     ),

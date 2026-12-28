@@ -16,6 +16,7 @@ import gzip
 import importlib.metadata
 import itertools
 import json
+import logging
 import os
 import platform
 import signal
@@ -1265,6 +1266,19 @@ class TestARecordingIsANewFile:
         else:
             assert recording_path.is_symlink()
         assert read_trace_result(path=tmp_path / 'appears.jsonl.gz.partial').is_complete
+
+    @pytest.mark.draws_frames
+    def test_the_engine_logs_where_the_partial_recording_is_when_it_starts(
+        self, mocker, tmp_path, caplog
+    ):
+        """A killed run leaves ``PATH.partial``: the start says so, naming it."""
+        recording_path = tmp_path / 'logged.jsonl.gz'
+        caplog.set_level(logging.INFO, logger='game.engine')
+        with engine_run_environment(mocker):
+            _schedule_quit_in_arrival()
+            run_engine('--record-trace', str(recording_path))
+        assert f'{recording_path}.partial' in caplog.text
+        assert 'where a killed run leaves it' in caplog.text
 
     @pytest.mark.draws_frames
     def test_a_recording_to_a_new_path_is_written_as_before(self, mocker, tmp_path):

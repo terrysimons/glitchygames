@@ -3088,7 +3088,13 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         )
         install_sources(sources=RecordingSources(inner=inner, recorder=recorder))
         self.trace_recorder = recorder
-        self.log.info('Recording gameplay to %s (random seed %s)', path, self.random_seed)
+        self.log.info(
+            'Recording gameplay to %s (random seed %s); written to %s until the run ends, '
+            'which is where a killed run leaves it',
+            path,
+            self.random_seed,
+            recorder.partial_path,
+        )
         return recorder
 
     def _start_requested_trace_recording(self: Self) -> None:
