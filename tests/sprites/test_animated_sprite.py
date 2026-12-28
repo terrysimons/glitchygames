@@ -6957,6 +6957,25 @@ class TestTheAnimationStateCopy:
         assert sprite.animation_order == ['walk']
         assert tuple(sprite.image.get_at((0, 0))) == OPAQUE_GREEN
 
+    def test_a_sprite_pinned_at_dirty_two_stays_pinned_after_a_put_back(self):
+        """A put-back marks the sprite through the shared rule, so a pinned sprite stays at 2."""
+        sprite = _walker_on_green()
+        copy = sprite.copy_animation_state()
+        sprite.dirty = 2
+
+        sprite.put_animation_state_back(copy)
+
+        assert sprite.dirty == 2
+
+    def test_a_clean_sprite_is_marked_to_redraw_after_a_put_back(self):
+        sprite = _walker_on_green()
+        copy = sprite.copy_animation_state()
+        sprite.dirty = 0
+
+        sprite.put_animation_state_back(copy)
+
+        assert sprite.dirty == 1
+
     def test_a_sprite_without_a_set_animation_order_keeps_none(self):
         sprite = _walker_on_green()
         sprite._animation_order = None
