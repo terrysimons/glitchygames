@@ -605,6 +605,11 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
             groups=self.editor.all_sprites,
         )
 
+        # A strip's tabs depend on how many animations there are (the delete tab shows from the
+        # second on): every strip builds them again, not only the new one
+        for film_strip in self.editor.film_strips.values():
+            film_strip.layout.create_film_tabs()
+
         self.update_film_strip_visibility()
         # A second strip puts a second slot in use: the AI panel moves up below that slot
         self.editor.update_ai_sprite_position()
@@ -1563,8 +1568,8 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         # Deselect the current strip if there is one
         if self.selected_strip is not None:
             LOG.debug('BitmapEditorScene: Deselecting current strip')
+            # The strip keeps its own animation: only is_selected says it is not the one edited
             self.selected_strip.is_selected = False
-            self.selected_strip.current_animation = ''
             self.selected_strip.current_frame = 0
             self.selected_strip.mark_dirty()
             # Mark the film strip sprite as dirty=2 for full surface blit
@@ -1872,8 +1877,9 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
                     current_frame,
                 )
             else:
-                # This is not the current animation - clear selection
-                strip_widget.current_animation = ''
+                # This is not the current animation - clear selection, but the strip keeps its
+                # own animation (its tabs and counters read it)
+                strip_widget.current_animation = strip_name
                 strip_widget.current_frame = 0
                 strip_widget.mark_dirty()
 
