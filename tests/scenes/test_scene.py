@@ -54,7 +54,7 @@ from tests.running_game_support import (
 from tests.ui.running_widgets_support import held_buttons, running_widgets
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Sequence
+    from collections.abc import Callable, Generator, Sequence
 
     from pytest_mock import MockType
 
@@ -3738,3 +3738,100 @@ class TestTransitionCaptureKeepsThePlayersMode:
         assert arriving.player.dirty == after
         assert leaving.player.visible
         assert arriving.player.visible
+
+
+class _TickingSprite(pygame.sprite.DirtySprite):
+    """A sprite that notes each tick, and may remove another sprite as it is ticked."""
+
+    def __init__(self, *, name: str, log: list[str]):
+        """Make the sprite; ``victim`` is set by the test."""
+        super().__init__()
+        self.name = name
+        self.log = log
+        self.victim: pygame.sprite.Sprite | None = None
+        self.on_tick: Callable[[], None] | None = None
+        image = pygame.Surface((1, 1))
+        self.image = image
+        self.rect = image.get_rect()
+
+    def dt_tick(self, dt: float) -> None:
+        """Note the tick, then remove the victim."""
+        self.log.append(f'{self.name}:{dt}')
+        if self.victim is not None:
+            self.victim.kill()
+        if self.on_tick is not None:
+            self.on_tick()
+
+
+class TestTickSpritesSkipRemovedSprites:
+    """A sprite removed by an earlier sprite's tick in the same frame gets no tick that frame.
+
+    The owner, 2026-12-28 ("removed means skipped", as for input and collisions): a ball that
+    breaks a brick leaves the brick no tick that frame
+    (bugs/2026-12-28-a-sprite-ticked-after-an-earlier-tick-removed-it.md). Test gap: no tick
+    test had a sprite whose tick removed another.
+    """
+
+    @staticmethod
+    def _scene_with(*sprites: pygame.sprite.Sprite) -> Scene:
+        scene = Scene()
+        scene.all_sprites.add(*sprites)
+        return scene
+
+    def test_a_sprite_removed_by_an_earlier_tick_gets_no_tick(self):
+        """The first sprite's tick removes the second: the second is not ticked."""
+        log: list[str] = []
+        remover = _TickingSprite(name='remover', log=log)
+        victim = _TickingSprite(name='victim', log=log)
+        remover.victim = victim
+        scene = self._scene_with(remover, victim)
+        # Walk order is the group's order: the remover must come first for the test to mean it
+        assert list(scene.all_sprites) == [remover, victim]
+
+        scene.tick_sprites(dt=0.25)
+
+        assert log == ['remover:0.25']
+        assert not victim.alive()
+
+    def test_a_sprite_removed_and_added_back_by_an_earlier_tick_is_ticked(self):
+        """Present when its turn comes, so it is ticked."""
+        log: list[str] = []
+        mover = _TickingSprite(name='mover', log=log)
+        other = _TickingSprite(name='other', log=log)
+        scene = self._scene_with(mover, other)
+
+        def move_other_out_and_back() -> None:
+            other.kill()
+            scene.all_sprites.add(other)
+
+        mover.on_tick = move_other_out_and_back
+        scene.tick_sprites(dt=0.5)
+
+        assert log == ['mover:0.5', 'other:0.5']
+
+    def test_a_sprite_added_by_a_tick_waits_for_the_next_frame(self):
+        """Not in the frame's snapshot, so not ticked until the next tick."""
+        log: list[str] = []
+        adder = _TickingSprite(name='adder', log=log)
+        newcomer = _TickingSprite(name='newcomer', log=log)
+        scene = self._scene_with(adder)
+
+        def add_the_newcomer() -> None:
+            scene.all_sprites.add(newcomer)
+
+        adder.on_tick = add_the_newcomer
+        scene.tick_sprites(dt=0.5)
+        assert log == ['adder:0.5']
+
+        scene.tick_sprites(dt=0.5)
+        assert 'newcomer:0.5' in log
+
+    def test_a_sprite_without_a_tick_is_passed_over(self):
+        """A sprite with no dt_tick (pygame's own) is passed over: the frame goes on."""
+        log: list[str] = []
+        ticking = _TickingSprite(name='ticking', log=log)
+        scene = self._scene_with(pygame.sprite.DirtySprite(), ticking)
+
+        scene.tick_sprites(dt=0.1)
+
+        assert log == ['ticking:0.1']

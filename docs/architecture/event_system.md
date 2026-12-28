@@ -1346,6 +1346,12 @@ it to the scene's sprites (`hand_press_to_sprites`, every drag and drop handler,
 pointer use `skipping_removed` directly, and `SceneManager.record_control_event` to the control event handlers. A release
 already asked each sprite as it was reached (`hand_release_to_pressed_sprites`).
 
+The per-frame tick is the same rule (the owner, 2026-12-28): `Scene.tick_sprites(dt=...)` is the one
+walk of a scene's group calling `dt_tick`, through `sprites_not_removed`. A sprite an earlier
+sprite's tick removed (a ball that breaks a brick) gets no tick that frame; one removed and added
+back is ticked; one added by a tick waits for the next frame. PaddleSlap, Brave Adventurer and
+Clockwork Keep call it.
+
 ## A press takes the keyboard focus
 
 A sprite with `is_active` True has the keyboard focus: the keys go to it. Mouse focus, above, is
