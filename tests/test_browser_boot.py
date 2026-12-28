@@ -25,6 +25,7 @@ from glitchygames.state.manager import (
 )
 from glitchygames.user_files import install_user_files, installed_user_files
 from tests.browser_page_stand_ins import (
+    StandInElementProxy,
     StandInPage,
     StandInProxy,
     load_browser_module,
@@ -588,6 +589,10 @@ class StandInBootStorage(types.ModuleType):
         """Record the listener installation."""
         self._record('flush on page hide')
 
+    def install_clear_saved_data_button(self, *, button: StandInElementProxy) -> None:
+        """Record which page element got the button's behavior."""
+        self._record(f'clear button on {button.id}')
+
     def flush_in_background(self) -> None:
         """Record a background flush."""
         self._record('flush in background')
@@ -725,7 +730,7 @@ class BootRun:
 
 # Event-loop turns a boot may take (then the test fails instead of hanging)
 TURN_LIMIT = 1000
-PAGE_ELEMENTS = ('status', 'canvas', 'start-overlay')
+PAGE_ELEMENTS = ('status', 'canvas', 'start-overlay', 'clear-saved-data')
 
 
 @pytest.fixture
@@ -809,6 +814,7 @@ def test_the_boot_runs_in_order_canvas_storage_engine_then_the_final_flush(
         f'mount {boot_run.save_root}',
         'mount caches',
         'flush on page hide',
+        'clear button on clear-saved-data',
         'engine built',
         'engine started',
         'engine ended',
@@ -821,6 +827,23 @@ def test_sdl_draws_on_the_pages_canvas_element(boot_run: BootRun) -> None:
     asyncio.run(boot_run.play())
 
     assert boot_run.canvases == [boot_run.page.document.get_element_by_id('canvas')]
+
+
+def test_a_page_without_the_clear_button_fails_naming_it_before_mounting_anything(
+    mocker: MockerFixture, tmp_path: Path, process_state_restored: None
+) -> None:
+    """A page not made from browser/index.html has no button: a RuntimeError names it."""
+    del process_state_restored
+    run = BootRun(
+        mocker=mocker,
+        tmp_path=tmp_path,
+        page=StandInPage(element_ids=('status', 'canvas', 'start-overlay')),
+    )
+
+    with pytest.raises(RuntimeError, match="no 'clear-saved-data' element"):
+        asyncio.run(run.boot.main())
+
+    assert run.storage.calls == []
 
 
 def test_a_page_without_a_canvas_fails_naming_it_before_mounting_anything(

@@ -297,8 +297,8 @@ Circuit's flag; off with `--headless` and in replays). Load and Save take the fi
 `nox -s browser -- <game>` builds a browser bundle; `scripts/measure_browser_frames.py --headed`
 times it in Chrome. The page installs its own clipboard (`browser/browser_clipboard.py`) and user
 files (`src/glitchygames/user_files.py`); touch buttons (`browser/touch_controls.js`) send key
-events (`tests/test_browser_touch_controls.py`). The shared pause and game-over screens resume with
-Space and quit with Esc, so a game's own pause must not be on Esc (Mr. Muncher's is P).
+events (`tests/test_browser_touch_controls.py`); "Clear saved data" empties its stores. The shared
+pause and game-over screens use Space and Esc, so a game's own pause is not on Esc (Mr. Muncher's: P).
 
 ## Testing Guidelines
 
