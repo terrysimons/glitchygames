@@ -497,40 +497,11 @@ class DropCanvas(Protocol):
         ...
 
 
-class AnimationSource(Protocol):
-    """A loaded sprite's animations by name (AnimatedSprite satisfies it)."""
-
-    @property
-    def animations(self) -> Mapping[str, Sequence[SpriteFrame]]:
-        """Each animation's frames, by name."""
-        ...
-
-
-class MiniView(Protocol):
-    """The canvas's mini view: its pixels, its dirty mark and a redraw (AnimatedCanvasSprite)."""
-
-    pixels: list[tuple[int, ...]]
-    dirty: int
-
-    def force_redraw(self) -> None:
-        """Repaint the mini view now."""
-        ...
-
-
 class LoadingCanvas(Protocol):
-    """The sprite FileIOManager loads a dropped file into (AnimatedCanvasSprite satisfies it)."""
+    """The sprite FileIOManager loads a dropped file into (AnimatedCanvasSprite satisfies it).
 
-    pixels: list[tuple[int, ...]]
-
-    @property
-    def animated_sprite(self) -> AnimationSource | None:
-        """The sprite the canvas edits, once one is loaded."""
-        ...
-
-    @property
-    def mini_view(self) -> MiniView | None:
-        """The canvas's mini view, when it has one."""
-        ...
+    Only what the manager calls: the canvas's load sets its own pixels and sprite up.
+    """
 
     def on_load_file_event(
         self, event: HashableEvent | str, *, read_sprite: AnimatedSprite | None = None
