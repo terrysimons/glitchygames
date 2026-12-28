@@ -251,6 +251,18 @@ def test_benchmark_position_world_sprites_for_one_hundred_sprites(benchmark):
     benchmark(position_world_sprites, sprites=sprites, camera=camera, screen_size=(320, 240))
 
 
+def test_benchmark_position_world_sprites_for_one_thousand_sprites(benchmark):
+    """Benchmark the positioning step at a crowd's size: the per-sprite cost shows at 1000."""
+    camera = Camera2D(320, 240)
+    camera.world_x = 123.4
+    camera.world_y = 5.6
+    sprites = [
+        _BenchmarkWorldSprite(world_x=index * 7.3 - 100.1, world_y=(index % 9) * 11.7)
+        for index in range(1000)
+    ]
+    benchmark(position_world_sprites, sprites=sprites, camera=camera, screen_size=(320, 240))
+
+
 # ---------------------------------------------------------------------------
 # Lighting benchmarks (the numbers are recorded in glitchygames.lighting.pipeline's docstring)
 # ---------------------------------------------------------------------------
