@@ -114,6 +114,7 @@ from glitchygames.fonts.font_manager import (
 from glitchygames.fonts.resolver import PINNED_FONTS_SLOT, UNREADABLE_GAME_CATALOGS_SLOT
 from glitchygames.fonts.shaping import SHAPED_FONTS_SLOT
 from glitchygames.game_frames import GAME_FRAME_CLOCK_SLOT
+from glitchygames.hit_test_rects import HIT_TEST_RECTS_SLOT
 from glitchygames.input.state import reset_current_input
 from glitchygames.lighting.ambient import AMBIENT_DECLARATIONS_SLOT
 from glitchygames.lighting.materials import GLOW_DECLARATIONS_SLOT
@@ -552,6 +553,8 @@ def _reset_all_singleton_instances():
     default_context().reset_value(slot=FLAG_OPTIONS_SLOT)
     # A fresh performance manager each test (glitchygames.performance.adaptive_clamping)
     default_context().reset_value(slot=PERFORMANCE_MANAGERS_SLOT)
+    # ...and no mouse hit-test rect lists (glitchygames.hit_test_rects)
+    default_context().reset_value(slot=HIT_TEST_RECTS_SLOT)
 
     # Reset ResourceManager singleton instances (FontManager, event managers, etc.): the default
     # context's (glitchygames.events.base)

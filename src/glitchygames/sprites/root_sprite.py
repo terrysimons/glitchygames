@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Self, cast, override
 import pygame
 
 from glitchygames.events import KeyboardEvents, MouseEvents
+from glitchygames.hit_test_rects import note_rect_replaced
 from glitchygames.interfaces import SpriteInterface
 
 if TYPE_CHECKING:
@@ -39,6 +40,10 @@ class RootSprite(MouseEvents, KeyboardEvents, SpriteInterface, pygame.sprite.Dir
     # the sprite's on_mouse_wheel_event and not to the scene, nor the notch's press and release of
     # button 4 or 5 (events/mouse.py). A sprite that scrolls says True
     TAKES_MOUSE_WHEEL: ClassVar[bool] = False
+    # The rect setter reports a replaced rect (glitchygames/hit_test_rects.py): the mouse hit test
+    # keeps this sprite's rect in a list until it is told. A subclass that overrides the rect
+    # property must call note_rect_replaced() in its setter
+    REPORTS_RECT_REPLACEMENT: ClassVar[bool] = True
 
     # Override pygame's optional property typing — GlitchyGames sprites always
     # have a valid image and rect after __init__, so the getter return types
@@ -64,6 +69,7 @@ class RootSprite(MouseEvents, KeyboardEvents, SpriteInterface, pygame.sprite.Dir
     @rect.setter
     def rect(self, value: pygame.FRect | pygame.Rect | None) -> None:
         self._gg_rect = cast('pygame.FRect | pygame.Rect', value)
+        note_rect_replaced()
 
     def __init__(self: Self, groups: pygame.sprite.LayeredDirty[Any] | None = None) -> None:
         """Initialize a RootSprite.

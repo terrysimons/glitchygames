@@ -112,6 +112,7 @@ from glitchygames.fonts.resolver import (
 )
 from glitchygames.fonts.shaping import SHAPED_FONTS_SLOT, shaped_font
 from glitchygames.game_frames import game_frame_clock
+from glitchygames.hit_test_rects import HIT_TEST_RECTS_SLOT, note_rect_replaced
 from glitchygames.input.devices import JOYSTICK_COUNT_CALL, EnumerationAnswer
 from glitchygames.input.state import IDLE_INPUT, current_input, set_current_input
 from glitchygames.lighting.ambient import ambient_declarations, set_ambient
@@ -1858,7 +1859,21 @@ def check_transparency_backdrop(*, first: EngineContext, second: EngineContext) 
     assert transparency_shows_as_magenta() is default_magenta
 
 
+def check_hit_test_rects(*, first: EngineContext, second: EngineContext) -> None:
+    """Each context counts its own rect replacements, and keeps its own rect lists."""
+    default_count = current_context().value(slot=HIT_TEST_RECTS_SLOT).replacement_count
+    with first.active():
+        note_rect_replaced()
+        note_rect_replaced()
+        replacement_count = current_context().value(slot=HIT_TEST_RECTS_SLOT).replacement_count
+        assert replacement_count == len(('first', 'second'))
+    with second.active():
+        assert current_context().value(slot=HIT_TEST_RECTS_SLOT).replacement_count == 0
+    assert current_context().value(slot=HIT_TEST_RECTS_SLOT).replacement_count == default_count
+
+
 ISOLATION_CHECKS: dict[str, Callable[..., None]] = {
+    'glitchygames.hit_test_rects.lists': check_hit_test_rects,
     'glitchygames.pixel_snap.default_mode': check_default_snap_mode,
     'glitchygames.backgrounds.default_pattern': check_default_background,
     'glitchygames.game_frames.clock': check_game_frame_clock,

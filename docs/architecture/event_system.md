@@ -1278,6 +1278,17 @@ A sprite with no mouse handlers at all, such as a replay's ghost, is not there f
 `Scene.sprites_at_position()` and of the menus, leaves it out, and what is below gets the event and
 the focus.
 
+`sprites_under_pointer()` does not loop over the group per event. `src/glitchygames/hit_test_rects.py`
+keeps one list of the group's rect objects and asks pygame's C-level `Rect.collidelistall` which
+the pointer touches, so a frame of 60 motion events over 1,000 sprites costs about a tenth of what
+`pygame.sprite.spritecollide` did (bugs/2026-12-28-the-mouse-hit-test-looped-over-every-sprite-per-event.md).
+The answer is the same sprites in the same drawing order. The list is read again when the group's
+sprites change (added, removed, moved to another layer: compared on every call) or when any sprite
+assigns a new rect object (`RootSprite` and `AnimatedSprite` report it from their `rect` setters;
+the count is per engine context). A rect moved in place, as the engine moves a world sprite, needs
+no rebuild. A subclass that overrides the `rect` property must call `note_rect_replaced()`; a group
+holding a pygame sprite that is not a `RootSprite` falls back to `spritecollide`.
+
 **Every engine path asks a sprite for a method before calling it.** A scene's group may hold any
 sprite pygame's groups take: the engine's own (each a `RootSprite`, with every handler and hook), a
 replay's ghost, and pygame's own sprites, which have none of them. So the scene's frame
