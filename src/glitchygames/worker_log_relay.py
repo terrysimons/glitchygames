@@ -110,6 +110,9 @@ class PipeHandler(logging.Handler):
     def __init__(self, connection: Connection) -> None:
         """Take the pipe's write end."""
         super().__init__()
+        # The message alone: ``logging.basicConfig`` would give a handler with no formatter its
+        # own format, whose prefix the editor's handlers would then write a second time
+        self.setFormatter(logging.Formatter())
         self.connection = connection
 
     @override
@@ -241,11 +244,15 @@ def send_logs_to_parent(connection: Connection, *, level: int = logging.DEBUG) -
     ``fork`` would otherwise also write through the handlers it inherited), at ``level``: the
     parent's levels decide what is written.
 
+    This configures the worker's logging, which the repository's logger-level guard
+    (tests/test_logger_level_source_guard.py) allows only where a command starts: a spawned
+    worker's first call is its process start (a fresh interpreter, nothing configured before it),
+    so it is the worker's own ``logging.basicConfig``, not a level set on a logger a module
+    imported. ``force=True`` replaces handlers a ``fork`` worker inherited.
+
     Args:
         connection: The relay's ``log_connection``.
         level: The relay's ``worker_level``: records below it are not sent.
 
     """
-    root = logging.getLogger()
-    root.handlers[:] = [PipeHandler(connection)]
-    root.setLevel(level)
+    logging.basicConfig(level=level, handlers=[PipeHandler(connection)], force=True)
