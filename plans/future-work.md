@@ -1886,6 +1886,11 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
 
 ## Performance and pacing
 
+- **A persistent sprite compile cache** (the owner, 2026-12-28: "Both: A now, B planned"; this is B).
+  Compiled sprite frames saved under the engine's cache folder and read back on later launches, so a
+  cold load (about 517 ms for 111 shipped game and app sprites, 4.4 s for mascot-demo's 43; one
+  Zombies kid sprite 60 ms) becomes a read. Plan, with the measurements, decisions, tests and six
+  open questions for the owner: plans/2026-12-28-persistent-sprite-compile-cache.md. Not started.
 - **A faster ball-collision pass** (2026-12-28). The multi-ball tests' collision pass tests every
   pair of balls every frame (`MultiBallTestBase.handle_ball_collisions`), so its cost grows with
   the square of the ball count: about 3.4 seconds per simulated second at 500 balls. The extreme
