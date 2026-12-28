@@ -1687,7 +1687,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         # The frame shown has new pixels: draw it again, though it is the same frame object
         self._last_drawn_frame = None
         self._update_surface_and_mark_dirty()
-        self.dirty = 1
+        mark_dirty_for_redraw(self)
 
     @staticmethod
     def _put_frame_state_back(frame_copy: FrameStateCopy) -> None:
