@@ -56,4 +56,5 @@
   Misses are 0.3x of BASE (the rect memo). The remaining cost over BASE on hit cases is the owner's
   Bundle 9 semantic itself: after the first callback every pair asks whether sprite_b was removed or
   killed (one `alive()` per pair for sprites in a pygame group; 1.35x BASE on hit10 with grouped sprites,
-  equal to Bundle 9). A cheaper kill check would need the sprites to say when they die: an owner decision.
+  equal to Bundle 9). A cheaper kill check would need the sprites to say when they die. The owner chose to build it
+  (2026-12-28): bugs/2026-12-28-collision-pass-asked-every-pair-if-sprite-b-was-alive.md.
