@@ -33,13 +33,20 @@
   `TestAGoodDropIsLoadedOnceByTheCanvas` (the running editor: no write to the canvas's pixel list
   comes from `file_io.py`; the canvas's own load still writes it and the shown frame is the pixel
   list). Three stand-in tests in `TestLoadDroppedFile` changed expectations: the first-frame test
-  (now: the drop leaves pixels and mini view to the canvas load), and the two "leaves canvas
+  (now: the drop leaves the pixels to the canvas load, renamed), and the two "leaves canvas
   pixels alone" tests with a redraw count of 1, not 2 (the second redraw was the removed one).
+  `test_animation_without_frames_leaves_canvas_pixels_alone` (vacuous after the fix) became
+  `test_a_sprite_with_an_animation_but_no_frames_is_refused_and_writes_no_pixels`, on the running
+  editor (it passed on the base: the refusal already held; it adds the no-write check).
 - **Defect class**: a caller repeats work the callee already does (a post-condition done twice), and
   a catch that turns an error into "go on" where the surrounding rule says "stop and say". Swept:
   `git grep` of `continue` after a caught error in the drop path (this was the only one);
   `on_load_file_event`'s other callers (the Load dialog, the browser's picker, `--file`, the AI
   answer) do nothing after the load (covered by bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md).
   No conservation invariant added beyond the writer check above.
-- **Not done**: `LoadingCanvas.mini_view` (`protocols.py`) and `AnimatedCanvasSprite.mini_view`
-  (always None) are now read by nothing; removing the dead attribute is left to the owner.
+- **Also removed** (what nothing read once the repetition was gone): `LoadingCanvas.pixels`,
+  `.animated_sprite` and `.mini_view`, the `MiniView` and `AnimationSource` protocols
+  (`protocols.py`) and `AnimatedCanvasSprite.mini_view` (assigned None once, never read).
+- **Not done**: `test_sprite_without_animations_leaves_canvas_pixels_alone` and
+  `test_nothing_loaded_leaves_canvas_pixels_alone` now duplicate
+  `test_the_drop_leaves_the_pixels_to_the_canvas_load`; they stay until the owner says to drop them.
