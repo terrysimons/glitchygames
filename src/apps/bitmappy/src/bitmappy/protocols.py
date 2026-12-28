@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     from bitmappy.controllers.manager import MultiControllerManager
     from bitmappy.controllers.modes import ModeSwitcher
     from bitmappy.controllers.selection import ControllerSelection
+    from bitmappy.drop_answer import DropAnswer
     from bitmappy.film_strip import FilmStripWidget
     from bitmappy.film_strip_coordinator import FilmStripCoordinator
     from bitmappy.film_strip_sprite import FilmStripSprite
@@ -434,11 +435,11 @@ class WorkerProcess(Protocol):
 class DropTarget(Protocol):
     """A film strip that may take a dropped file (FilmStripSprite satisfies it)."""
 
-    def on_drop_file_event(self, event: DropFileEvent) -> bool:
-        """Take the dropped file if it was dropped on this strip.
+    def on_drop_file_event(self, event: DropFileEvent) -> DropAnswer:
+        """Take or refuse the dropped file if it was dropped on this strip.
 
         Returns:
-            True when the strip took the drop.
+            DropAnswer: Taken, refused with its reason, or not mine (the drop is elsewhere).
 
         """
         ...
@@ -507,6 +508,10 @@ class LoadingCanvas(Protocol):
 
     def report_load_failure(self, *, file_name: str, error: Exception) -> None:
         """Show the player a file that could not be loaded (the caller has logged it)."""
+        ...
+
+    def report_refused_drop(self, *, file_name: str, reason: str) -> None:
+        """Show the player why a dropped file was not taken."""
         ...
 
     def _update_border_thickness(self) -> None:
