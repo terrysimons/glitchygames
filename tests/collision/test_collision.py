@@ -17,6 +17,7 @@ from glitchygames.collision.bounds import opaque_bounds, trims_transparent_hitbo
 from glitchygames.collision.detection import snapped_world_position
 from glitchygames.collision.layers import get_sprite_collision_rect
 from glitchygames.pixel_snap import PixelSnapMode, set_active_default_snap_mode
+from glitchygames.sprite_calls import RemovalNotingGroup
 from glitchygames.sprites import RootSprite
 from glitchygames.sprites import root_sprite as root_sprite_module
 from glitchygames.sprites.root_sprite import FIXED_IMAGE_CHECK_VARIABLE, FixedImageChangedError
@@ -1474,3 +1475,307 @@ class TestAPassDoesNotRescanTheLayersAfterEveryCallback:
 
         assert hits[0] == (sprites[0], sprites[1])
         assert (sprites[0], sprites[2]) in hits
+
+
+class _AliveCountingSprite(pygame.sprite.DirtySprite):
+    """A sprite the engine's group (a LayeredDirty) accepts, counting alive() questions."""
+
+    def __init__(self, world_x: float, world_y: float) -> None:
+        """Place the sprite with no questions counted."""
+        super().__init__()
+        self.world_x = world_x
+        self.world_y = world_y
+        self.image = pygame.Surface((32, 32))
+        self.rect = _default_rect(world_x, world_y)
+        self.alive_questions = 0
+
+    def alive(self) -> bool:
+        """Count the question, then answer as pygame does."""
+        self.alive_questions += 1
+        return super().alive()
+
+
+# A pass hears removals from the engine's group; any other pygame group is asked instead.
+_ENGINE_GROUP = RemovalNotingGroup
+_PLAIN_GROUP = pygame.sprite.Group
+_BOTH_GROUPS = pytest.mark.parametrize(
+    'group_class', [_ENGINE_GROUP, _PLAIN_GROUP], ids=['engine_group', 'plain_group']
+)
+
+
+class TestAPassHearsOfRemovalsInsteadOfAskingPerPair:
+    """After a callback the pass asks no sprite whether it is alive until a sprite has left a group.
+
+    Bundle 9's "removed means skipped" asked sprite_b.alive() for every remaining pair after the
+    first callback (10 bullets on 300 enemies with hits cost 1.3x the pass before it). A sprite in
+    the engine's group (RemovalNotingGroup) says when it leaves, so a pass asks only about sprites
+    that left; a sprite in a plain pygame group has no such hook and is asked, as before. Results
+    are the same either way, each case below runs on both paths.
+    """
+
+    @staticmethod
+    def _field(*, group_class, bullet_count, enemy_count, sprite_class=_AliveCountingSprite):
+        manager = CollisionManager()
+        bullets = manager.add_layer('bullets')
+        enemies = manager.add_layer('enemies')
+        group = group_class()
+        bullet_sprites = [sprite_class(world_x=100.0, world_y=100.0) for _ in range(bullet_count)]
+        enemy_sprites = [sprite_class(world_x=100.0, world_y=100.0) for _ in range(enemy_count)]
+        group.add(*bullet_sprites, *enemy_sprites)
+        for sprite in bullet_sprites:
+            bullets.add(sprite)
+        for sprite in enemy_sprites:
+            enemies.add(sprite)
+        return manager, group, bullet_sprites, enemy_sprites
+
+    @staticmethod
+    def _questions(*sprite_lists):
+        return sum(sprite.alive_questions for sprites in sprite_lists for sprite in sprites)
+
+    def test_a_pass_where_nothing_dies_asks_no_sprite_if_it_is_alive(self):
+        """The count that failed on the Bundle 9 code: one question per pair after a callback."""
+        manager, _group, bullets, enemies = self._field(
+            group_class=_ENGINE_GROUP, bullet_count=3, enemy_count=20
+        )
+        hits = []
+
+        manager.check_overlap('bullets', 'enemies', callback=lambda *pair: hits.append(pair))
+
+        assert len(hits) == 60
+        assert self._questions(bullets, enemies) == 0
+
+    def test_check_single_where_nothing_dies_asks_no_sprite_if_it_is_alive(self):
+        """check_single hears too: the checked sprite and the layer sprites are not asked."""
+        manager, _group, _bullets, enemies = self._field(
+            group_class=_ENGINE_GROUP, bullet_count=0, enemy_count=20
+        )
+        checked = _AliveCountingSprite(world_x=100.0, world_y=100.0)
+        enemies[0].groups()[0].add(checked)
+        hits = []
+
+        manager.check_single(checked, 'enemies', callback=lambda *pair: hits.append(pair))
+
+        assert len(hits) == 20
+        assert self._questions(enemies, [checked]) == 0
+
+    def test_sprites_in_a_plain_group_are_still_asked(self):
+        """The fallback: no hook to hear from, so each remaining pair asks, as it did."""
+        manager, _group, bullets, enemies = self._field(
+            group_class=_PLAIN_GROUP, bullet_count=3, enemy_count=20
+        )
+
+        manager.check_overlap('bullets', 'enemies', callback=lambda *_pair: None)
+
+        assert self._questions(bullets, enemies) > 0
+
+    @_BOTH_GROUPS
+    def test_a_killed_enemy_is_skipped_by_the_rest_of_the_pass(self, group_class):
+        """kill() from the group the sprite is in: no later bullet hits it."""
+        manager, _group, bullets, enemies = self._field(
+            group_class=group_class, bullet_count=3, enemy_count=4
+        )
+        hits = []
+
+        def destroy(bullet, enemy):
+            hits.append((bullet, enemy))
+            enemy.kill()
+
+        manager.check_overlap('bullets', 'enemies', callback=destroy)
+
+        # The first bullet kills each enemy in turn; later bullets find none alive.
+        assert [enemy for _bullet, enemy in hits] == enemies
+        assert {bullet for bullet, _enemy in hits} == {bullets[0]}
+
+    @_BOTH_GROUPS
+    def test_a_killed_bullet_ends_its_own_inner_loop(self, group_class):
+        """sprite_a killed by its callback meets no more sprite_b."""
+        manager, _group, bullets, enemies = self._field(
+            group_class=group_class, bullet_count=2, enemy_count=3
+        )
+        hits = []
+
+        def spend(bullet, enemy):
+            hits.append((bullet, enemy))
+            bullet.kill()
+
+        manager.check_overlap('bullets', 'enemies', callback=spend)
+
+        assert hits == [(bullets[0], enemies[0]), (bullets[1], enemies[0])]
+
+    @_BOTH_GROUPS
+    def test_a_sprite_killed_from_a_group_that_is_not_a_collision_layer(self, group_class):
+        """A sprite in a second (UI or bookkeeping) group is dead once kill() leaves every group."""
+        manager, _group, _bullets, enemies = self._field(
+            group_class=group_class, bullet_count=1, enemy_count=3
+        )
+        other = group_class()
+        other.add(*enemies)
+        hits = []
+
+        def destroy_from_the_other_group(_bullet, enemy):
+            hits.append(enemy)
+            for sprite in enemies:
+                if sprite is enemy:
+                    sprite.kill()
+
+        manager.check_overlap('bullets', 'enemies', callback=destroy_from_the_other_group)
+
+        assert hits == enemies
+
+    @_BOTH_GROUPS
+    def test_a_sprite_that_left_one_group_but_is_in_another_is_not_skipped(self, group_class):
+        """alive() is True while any group holds the sprite: leaving one group is not dying."""
+        manager, group, _bullets, enemies = self._field(
+            group_class=group_class, bullet_count=2, enemy_count=3
+        )
+        other = group_class()
+        other.add(*enemies)
+        hits = []
+
+        def leave_the_first_group(bullet, enemy):
+            hits.append((bullet, enemy))
+            group.remove(enemy)
+
+        manager.check_overlap('bullets', 'enemies', callback=leave_the_first_group)
+
+        assert len(hits) == 6
+
+    @_BOTH_GROUPS
+    def test_a_sprite_killed_and_put_back_in_a_group_is_tested_again(self, group_class):
+        """Alive again by the time it is tested: the answer is what alive() says then."""
+        manager, group, bullets, enemies = self._field(
+            group_class=group_class, bullet_count=2, enemy_count=2
+        )
+        hits = []
+
+        def kill_and_revive(bullet, enemy):
+            hits.append((bullet, enemy))
+            enemy.kill()
+            group.add(enemy)
+
+        manager.check_overlap('bullets', 'enemies', callback=kill_and_revive)
+
+        assert len(hits) == len(bullets) * len(enemies)
+
+    @_BOTH_GROUPS
+    def test_a_sprite_removed_from_its_layer_is_skipped(self, group_class):
+        """Removed from the layer but still in its group: skipped."""
+        manager, _group, _bullets, enemies = self._field(
+            group_class=group_class, bullet_count=2, enemy_count=3
+        )
+        hits = []
+
+        def remove_from_layer(_bullet, enemy):
+            hits.append(enemy)
+            manager.get_layer('enemies').remove(enemy)
+
+        manager.check_overlap('bullets', 'enemies', callback=remove_from_layer)
+
+        assert hits == enemies
+
+    @_BOTH_GROUPS
+    def test_a_cleared_layer_ends_the_pass_for_its_sprites(self, group_class):
+        """clear() takes every snapshot sprite out of the layer."""
+        manager, _group, _bullets, _enemies = self._field(
+            group_class=group_class, bullet_count=2, enemy_count=3
+        )
+        hits = []
+
+        def clear_the_layer(*pair):
+            hits.append(pair)
+            manager.get_layer('enemies').clear()
+
+        manager.check_overlap('bullets', 'enemies', callback=clear_the_layer)
+
+        assert len(hits) == 1
+
+    @_BOTH_GROUPS
+    def test_a_sprite_in_no_group_is_never_skipped_as_killed(self, group_class):
+        """alive() is False for it from the start: not killed by anything, so tested."""
+        manager, _group, _bullets, enemies = self._field(
+            group_class=group_class, bullet_count=1, enemy_count=3
+        )
+        for enemy in enemies:
+            enemy.kill()
+        hits = []
+
+        manager.check_overlap('bullets', 'enemies', callback=lambda *pair: hits.append(pair))
+
+        assert len(hits) == 3
+
+    @_BOTH_GROUPS
+    def test_a_sprite_in_an_engine_group_and_a_plain_group_is_still_seen_dying(self, group_class):
+        """Mixed membership: the plain group cannot tell, so the sprite is asked; same result."""
+        manager, _group, _bullets, enemies = self._field(
+            group_class=group_class, bullet_count=2, enemy_count=3
+        )
+        plain = pygame.sprite.Group()
+        plain.add(*enemies)
+        hits = []
+
+        def destroy(_bullet, enemy):
+            hits.append(enemy)
+            enemy.kill()
+
+        manager.check_overlap('bullets', 'enemies', callback=destroy)
+
+        assert hits == enemies
+
+    def test_a_sprite_killed_in_a_plain_group_after_joining_it_mid_pass_is_still_seen(self):
+        """Joined a plain group in a callback, then killed there: kill() leaves the engine group."""
+        manager, _group, _bullets, enemies = self._field(
+            group_class=_ENGINE_GROUP, bullet_count=1, enemy_count=3
+        )
+        plain = pygame.sprite.Group()
+        hits = []
+
+        def join_then_die(_bullet, enemy):
+            hits.append(enemy)
+            plain.add(enemy)
+            enemy.kill()
+
+        manager.check_overlap('bullets', 'enemies', callback=join_then_die)
+
+        assert hits == enemies
+
+    def test_the_pass_closes_its_walks_when_it_ends_even_when_a_callback_raises(self):
+        """No pass leaves a walk open on the engine group (each removal pays for it)."""
+        manager, group, _bullets, _enemies = self._field(
+            group_class=_ENGINE_GROUP, bullet_count=1, enemy_count=2
+        )
+        open_walks = []
+
+        def note_open_walks(*_pair):
+            open_walks.append(len(group._walk_logs))
+
+        def explode(*_pair):
+            message = 'callback failed'
+            raise RuntimeError(message)
+
+        manager.check_overlap('bullets', 'enemies', callback=note_open_walks)
+        assert group._walk_logs == []
+        with pytest.raises(RuntimeError):
+            manager.check_overlap('bullets', 'enemies', callback=explode)
+
+        assert open_walks == [1, 1]
+        assert group._walk_logs == []
+
+    def test_a_pass_started_inside_a_callback_hears_on_its_own(self):
+        """Nested passes each open and close their own walk; the outer pass still sees kills."""
+        manager, group, bullets, enemies = self._field(
+            group_class=_ENGINE_GROUP, bullet_count=2, enemy_count=3
+        )
+        hits = []
+        inner = []
+
+        def destroy(bullet, enemy):
+            hits.append(enemy)
+            if bullet is bullets[0]:
+                manager.check_single(bullet, 'enemies', callback=lambda *pair: inner.append(pair))
+            enemy.kill()
+
+        manager.check_overlap('bullets', 'enemies', callback=destroy)
+
+        assert hits == enemies
+        assert inner
+        assert group._walk_logs == []

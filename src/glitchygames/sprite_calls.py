@@ -134,6 +134,30 @@ class RemovalNotingGroup(pygame.sprite.LayeredDirty[Any]):
         super().add_internal(sprite, layer)
 
 
+def engine_groups_that_hear_every_removal_of(sprite: object) -> list[RemovalNotingGroup] | None:
+    """Return the sprite's groups when every one of them notes its removals, else None.
+
+    Such a sprite cannot leave its last group without one of these groups noting it in an open
+    walk (``RemovalNotingGroup.begin_walk``), so a pass that opened a walk on each asks it
+    ``alive()`` only after hearing it left a group. A sprite in any other pygame group, or in
+    none, or that is not a pygame sprite, is not heard from.
+
+    Args:
+        sprite: Any object.
+
+    Returns:
+        The groups (at least one, all ``RemovalNotingGroup``), or None.
+
+    """
+    if not isinstance(sprite, pygame.sprite.Sprite):
+        return None
+    groups = sprite.groups()
+    engine_groups = [group for group in groups if isinstance(group, RemovalNotingGroup)]
+    if not groups or len(engine_groups) != len(groups):
+        return None
+    return engine_groups
+
+
 def left_since_the_walk_began(log: list[tuple[Any, bool]], *, item: object) -> bool:
     """Return whether an item absent now was in the group when the walk began.
 

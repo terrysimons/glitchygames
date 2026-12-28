@@ -14,6 +14,7 @@ from glitchygames.sprite_calls import (
     RemovalNotingGroup,
     SpriteHandlerPlans,
     call_sprite_handler,
+    engine_groups_that_hear_every_removal_of,
     membership_check,
     skipping_removed,
     skipping_removed_from_group,
@@ -766,3 +767,43 @@ class TestCallOnEachPresentOnAGroup:
         _plans().call_on_each_present(present=group, handler_name='tick', arguments=(1,))
 
         assert log == [f'{id(sprite)}:1' for sprite in group.sprites()]
+
+
+class TestEngineGroupsThatHearEveryRemoval:
+    """A pass may trust the engine groups' walk logs only for a sprite whose every group is one."""
+
+    @pytest.mark.parametrize(
+        ('group_kinds', 'heard'),
+        [
+            pytest.param([RemovalNotingGroup], True, id='engine-group'),
+            pytest.param([RemovalNotingGroup, RemovalNotingGroup], True, id='two-engine-groups'),
+            pytest.param([pygame.sprite.Group], False, id='plain-group'),
+            pytest.param([RemovalNotingGroup, pygame.sprite.Group], False, id='mixed'),
+            pytest.param([], False, id='no-group'),
+        ],
+    )
+    def test_the_groups_are_returned_only_when_every_one_reports(self, group_kinds, heard):
+        sprite = pygame.sprite.DirtySprite()
+        groups = [kind() for kind in group_kinds]
+        for group in groups:
+            group.add(sprite)
+
+        found = engine_groups_that_hear_every_removal_of(sprite)
+
+        assert found == (groups if heard else None)
+
+    def test_an_object_that_is_not_a_pygame_sprite_is_not_heard_from(self):
+        assert engine_groups_that_hear_every_removal_of(object()) is None
+
+    def test_a_kill_through_a_second_group_is_noted_in_each_groups_walk(self):
+        first_group, second_group = RemovalNotingGroup(), RemovalNotingGroup()
+        sprite = pygame.sprite.DirtySprite()
+        first_group.add(sprite)
+        second_group.add(sprite)
+        groups = engine_groups_that_hear_every_removal_of(sprite)
+        assert groups is not None
+        logs = [group.begin_walk() for group in groups]
+
+        sprite.kill()
+
+        assert logs == [[(sprite, True)], [(sprite, True)]]
