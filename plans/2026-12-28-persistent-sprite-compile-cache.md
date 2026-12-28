@@ -333,21 +333,15 @@ browser's first visit, costs no disk, and the cache needs the same builder for d
 - First-visit cost in the browser (a write to IndexedDB per sprite): measured in step 6 before it is
   turned on.
 
-## Open questions for the owner
+## Owner decisions (2026-12-28)
 
-1. **One content-addressed pool, or a folder per game** like sounds (`<root>/<game>/sprites/...`)?
-   Recommendation: one pool, because a sprite's compile depends only on its text, the engine's and
-   Bitmappy's sprites are then stored once, `load_text` needs no game name, and the measured whole
-   library is about 5 MB compressed so one limit is ample. Per game would repeat the sound cache's
-   "a game's limit and prune touch only its own files" (the owner, 2026-11-15).
-2. **Do the in-process array builder (step 1) first and alone?** Recommendation: yes. It is an
-   estimated 36-41% of every cold load for no disk, no version and no cache risk, and step 1 is
-   needed for the cache anyway; if it is enough for the Zombies stall, the rest can wait.
-3. **Browser: on or off** until step 6's headed-Chrome numbers exist? Recommendation: decide from
-   the numbers; default off in the page until then.
-4. **A new `docs/architecture/sprite_cache.md`**, or the section in an existing page? The rule is
-   no new .md without asking.
-5. **A shared `GLITCHYGAMES_CACHE_ROOT`** instead of a third variable? Recommendation: no change
-   now (two exist: sound, font); a later item can add one that all three fall back to.
-6. **Compression**: zlib level 1 on the planes (recommended: 13-20 times smaller, about 1 ms to
-   read the largest file), or raw (simplest, 14 times the disk)?
+The owner approved the plan as written, with these answers to its open questions:
+
+1. **One content-addressed pool**, not a folder per game.
+2. **Step 1 (the compile split and the array builder, no cache) first and alone**, as its own item,
+   proven byte-identical on every shipped sprite; the disk cache (steps 2-6) follows one item at a
+   time.
+3. **Browser off** until step 6's headed-Chrome numbers show the cache pays.
+4. **A new page, `docs/architecture/sprite_cache.md`**, like `sound.md` for the sound cache.
+5. **Its own variable, `GLITCHYGAMES_SPRITE_CACHE_ROOT`**; no shared cache root now.
+6. **zlib level 1** on the stored planes.
