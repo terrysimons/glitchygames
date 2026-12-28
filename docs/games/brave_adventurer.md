@@ -370,6 +370,7 @@ drawn size:
 | Wall top | Feet within 16 px of the top, head above it, not rising, and the support span over the wall |
 | Wall side | Pushed out on the side the hitbox was on before this frame's move (`velocity_x × dt` back), so a dt hitch cannot carry a fast player through; if it already overlapped (a wider pose), the side of the wall's center decides (`_entered_wall_from_left`) |
 | Snapping | Terrain edges are taken where the engine draws them (`snapped_world_position`), so collision agrees with the picture |
+| Scarabs and terrain | Each piece's snapped left edge is read once per pass, however many scarabs there are. A scarab finds the ground under its center by bisecting the sorted left edges, and reads only the walls from the first one it can touch to the first one right of it (the whole list, in order, when it is not sorted). The result is the same as checking every piece (`test_results_match_the_every_piece_check`) |
 | Enemies | `check_overlap('player', 'enemies')`: one death per pass even when touching two enemies; none while respawning |
 | Collectibles | `check_overlap('player', 'collectibles')`: `bonus_points` (kept in the score), sound, the scarab removed from the group, its list and its layer |
 
