@@ -5,6 +5,10 @@ Status: plan, for the owner's approval (2026-12-28). Nothing is built. The owner
 card finer) is its own small item in Zombies; this is B. It also answers the to-do in
 plans/future-work.md, "A persistent sprite compile cache".
 
+Build status (2026-12-28): step 0 (`scripts/benchmark_sprite_cache.py`) and step 1 (frame images by
+array write, the load split into plan and frame) are built and measured: cold load 27-32% shorter,
+bugs/2026-12-28-sprite-frame-images-were-built-pixel-by-pixel.md. Steps 2-6 are not started.
+
 ## Intent
 
 Compiled sprite frames are saved under the engine's cache folder and read back on later launches,

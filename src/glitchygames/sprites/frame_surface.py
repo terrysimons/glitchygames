@@ -20,7 +20,7 @@ from glitchygames.color import (
     TRANSPARENCY_KEY_COLOR,
 )
 
-from .pixel_utils import opaque_surface
+from .pixel_utils import opaque_surface, write_rgba_rows
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -38,36 +38,6 @@ def _rgba_of(*, pixel: tuple[int, ...]) -> tuple[int, int, int, int]:
         return (red, green, blue, alpha)
     red, green, blue = pixel[:3]
     return (red, green, blue, MAX_COLOR_CHANNEL_VALUE)
-
-
-def _write_rgba_rows(*, surface: pygame.Surface, width: int, rgba: np.ndarray) -> None:
-    """Write row-major RGBA pixels into the top of a surface, as many as there are.
-
-    The surface's own pixels past them stay as they are. An opaque surface takes the red,
-    green and blue; a per-pixel alpha surface the alpha too.
-
-    Args:
-        surface: The surface.
-        width: Its width.
-        rgba: Up to the surface's pixel count of pixels, one (red, green, blue, alpha) row each.
-
-    """
-    full_rows, partial = divmod(len(rgba), width)
-    colors = pygame.surfarray.pixels3d(surface)
-    alpha_plane = (
-        pygame.surfarray.pixels_alpha(surface) if surface.get_flags() & pygame.SRCALPHA else None
-    )
-    if full_rows:
-        block = rgba[: full_rows * width].reshape(full_rows, width, 4).transpose(1, 0, 2)
-        colors[:, :full_rows] = block[:, :, :3]
-        if alpha_plane is not None:
-            alpha_plane[:, :full_rows] = block[:, :, 3]
-    if partial:  # rgba never exceeds the surface's pixel count: a partial row fits inside it
-        tail = rgba[full_rows * width :]
-        colors[:partial, full_rows] = tail[:, :3]
-        if alpha_plane is not None:
-            alpha_plane[:partial, full_rows] = tail[:, 3]
-    del colors, alpha_plane  # unlock the surface
 
 
 def colorkey_for(*, visible: np.ndarray) -> tuple[int, int, int]:
@@ -160,5 +130,5 @@ def build_frame_surface(
         drawn[transparent, :3] = colorkey
     if pixel_count == 0:
         return surface
-    _write_rgba_rows(surface=surface, width=width, rgba=drawn)
+    write_rgba_rows(surface=surface, width=width, rgba=drawn)
     return surface

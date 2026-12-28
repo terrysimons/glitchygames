@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 
+import numpy as np
 import pygame
 
 from glitchygames.color import (
@@ -511,13 +512,112 @@ def compute_envelope_bounding_box(
     }
 
 
+def write_rgba_rows(*, surface: pygame.Surface, width: int, rgba: np.ndarray) -> None:
+    """Write row-major RGBA pixels into the top of a surface, as many as there are.
+
+    The surface's own pixels past them stay as they are. An opaque surface takes the red,
+    green and blue; a per-pixel alpha surface the alpha too.
+
+    Args:
+        surface: The surface.
+        width: Its width.
+        rgba: Up to the surface's pixel count of pixels, one (red, green, blue, alpha) row each.
+
+    """
+    full_rows, partial = divmod(len(rgba), width)
+    colors = pygame.surfarray.pixels3d(surface)
+    alpha_plane = (
+        pygame.surfarray.pixels_alpha(surface) if surface.get_flags() & pygame.SRCALPHA else None
+    )
+    if full_rows:
+        block = rgba[: full_rows * width].reshape(full_rows, width, 4).transpose(1, 0, 2)
+        colors[:, :full_rows] = block[:, :, :3]
+        if alpha_plane is not None:
+            alpha_plane[:, :full_rows] = block[:, :, 3]
+    if partial:  # rgba never exceeds the surface's pixel count: a partial row fits inside it
+        tail = rgba[full_rows * width :]
+        colors[:partial, full_rows] = tail[:, :3]
+        if alpha_plane is not None:
+            alpha_plane[:partial, full_rows] = tail[:, 3]
+    del colors, alpha_plane  # unlock the surface
+
+
+# What _glyph_codes marks a pixel no row reaches with (a glyph's code point is never negative)
+NO_GLYPH_CODE = -1
+
+
+def _glyph_codes(*, width: int, height: int, pixel_lines: Sequence[str]) -> np.ndarray:
+    """Return each pixel's glyph as a code point, row by row, NO_GLYPH_CODE where no row reaches.
+
+    A row longer than the width, and a row past the height, are ignored; a shorter row leaves
+    its last pixels unreached, as the per-pixel loop this replaced did.
+
+    Returns:
+        A (height, width) array of code points.
+
+    """
+    rows = pixel_lines[:height]
+    if len(rows) == height and all(len(row) == width for row in rows):
+        # The usual frame is rectangular (normalize_pixel_rows): every glyph in one conversion
+        text = ''.join(rows)
+        return (
+            np
+            .frombuffer(text.encode('utf-32-le'), dtype=np.uint32)
+            .astype(np.int64)
+            .reshape(height, width)
+        )
+    codes = np.full((height, width), NO_GLYPH_CODE, dtype=np.int64)
+    for y, row in enumerate(rows):
+        visible = row[:width]
+        if visible:
+            codes[y, : len(visible)] = np.frombuffer(visible.encode('utf-32-le'), dtype=np.uint32)
+    return codes
+
+
+def glyph_codes_to_rgba(
+    *,
+    codes: np.ndarray,
+    color_map: Mapping[str, tuple[int, ...]],
+    rgba_of_color: Callable[[tuple[int, ...]], tuple[int, ...]],
+    unreached: tuple[int, ...],
+) -> np.ndarray:
+    """Return a frame's pixels as row-major RGBA, built from its glyphs without a loop per pixel.
+
+    The color map is read once per distinct glyph, never once per pixel: each distinct code
+    point is looked up, and the colors are taken by index.
+
+    Args:
+        codes: Each pixel's glyph as a code point (``_glyph_codes``), in any shape.
+        color_map: Glyph to color; a glyph it lacks is the transparency key.
+        rgba_of_color: Gives a color as the (red, green, blue, alpha) written for it.
+        unreached: What a pixel no row reaches (``NO_GLYPH_CODE``) is written as.
+
+    Returns:
+        A (pixel count, 4) uint8 array.
+
+    """
+    distinct_codes, inverse = np.unique(codes.reshape(-1), return_inverse=True)
+    palette = np.array(
+        [
+            unreached
+            if code == NO_GLYPH_CODE
+            else rgba_of_color(color_map.get(chr(code), TRANSPARENCY_KEY_COLOR))
+            for code in distinct_codes.tolist()
+        ],
+        dtype=np.uint8,
+    ).reshape(-1, 4)
+    return palette[inverse.reshape(-1)]
+
+
 def create_alpha_surface(
     width: int,
     height: int,
-    pixel_lines: list[str],
-    color_map: dict[str, tuple[int, ...]],
+    pixel_lines: Sequence[str],
+    color_map: Mapping[str, tuple[int, ...]],
 ) -> pygame.Surface:
-    """Create a per-pixel alpha surface from TOML pixel data.
+    """Create a per-pixel alpha surface from TOML pixel data, written in one array write.
+
+    A glyph the palette lacks is transparent; an RGB color is opaque.
 
     Returns:
         pygame.Surface with SRCALPHA.
@@ -525,12 +625,14 @@ def create_alpha_surface(
     """
     surface = pygame.Surface((width, height), pygame.SRCALPHA)
     surface.fill(TRANSPARENCY_KEY_COLOR)
-
-    for y, row in enumerate(pixel_lines):
-        for x, char in enumerate(row):
-            if x < width and y < height:
-                # A glyph the palette lacks is transparent; an RGB color is opaque
-                surface.set_at((x, y), _with_alpha(color_map.get(char, TRANSPARENCY_KEY_COLOR)))
+    if width * height:
+        rgba = glyph_codes_to_rgba(
+            codes=_glyph_codes(width=width, height=height, pixel_lines=pixel_lines),
+            color_map=color_map,
+            rgba_of_color=_with_alpha,
+            unreached=TRANSPARENCY_KEY_COLOR,
+        )
+        write_rgba_rows(surface=surface, width=width, rgba=rgba)
     return surface
 
 
@@ -561,13 +663,28 @@ def opaque_surface(width: int, height: int) -> pygame.Surface:
     return pygame.Surface((width, height), 0, OPAQUE_FRAME_DEPTH, OPAQUE_FRAME_MASKS)
 
 
+def _indexed_rgba(color: tuple[int, ...]) -> tuple[int, ...]:
+    """Return a color as an indexed frame writes it: opaque colors as they are, any other magenta.
+
+    Returns:
+        The color's red, green and blue, with the alpha the array holds (ignored by the frame).
+
+    """
+    if len(color) == RGBA_COMPONENT_COUNT:
+        red, green, blue, alpha = color
+        if alpha == MAX_COLOR_CHANNEL_VALUE:  # Only keep fully opaque pixels
+            return (red, green, blue, MAX_COLOR_CHANNEL_VALUE)
+        return (*MAGENTA_TRANSPARENCY_KEY, MAX_COLOR_CHANNEL_VALUE)  # Transparent
+    return (*color, MAX_COLOR_CHANNEL_VALUE)
+
+
 def create_indexed_surface(
     width: int,
     height: int,
-    pixel_lines: list[str],
-    color_map: dict[str, tuple[int, ...]],
+    pixel_lines: Sequence[str],
+    color_map: Mapping[str, tuple[int, ...]],
 ) -> pygame.Surface:
-    """Create an RGB indexed transparency surface from TOML pixel data.
+    """Create an RGB indexed transparency surface from TOML pixel data, in one array write.
 
     Only called for a frame whose every pixel is opaque (needs_alpha_channel is false), so no
     pixel is transparent here.
@@ -578,20 +695,14 @@ def create_indexed_surface(
     """
     surface = opaque_surface(width, height)
     surface.fill(MAGENTA_TRANSPARENCY_KEY)
-
-    for y, row in enumerate(pixel_lines):
-        for x, char in enumerate(row):
-            if x < width and y < height:
-                color = color_map.get(char, TRANSPARENCY_KEY_COLOR)
-                # Convert to RGB for indexed transparency
-                if len(color) == RGBA_COMPONENT_COUNT:
-                    r, g, b, a = color
-                    if a == MAX_COLOR_CHANNEL_VALUE:  # Only keep fully opaque pixels
-                        surface.set_at((x, y), (r, g, b))
-                    else:
-                        surface.set_at((x, y), (255, 0, 255))  # Transparent
-                else:
-                    surface.set_at((x, y), color)
+    if width * height:
+        rgba = glyph_codes_to_rgba(
+            codes=_glyph_codes(width=width, height=height, pixel_lines=pixel_lines),
+            color_map=color_map,
+            rgba_of_color=_indexed_rgba,
+            unreached=(*MAGENTA_TRANSPARENCY_KEY, MAX_COLOR_CHANNEL_VALUE),
+        )
+        write_rgba_rows(surface=surface, width=width, rgba=rgba)
     return surface
 
 
