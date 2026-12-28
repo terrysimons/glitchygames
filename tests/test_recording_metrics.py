@@ -1064,6 +1064,15 @@ class TestPlacedRows:
         assert relabelled.run.source_revision.committed_at == self.MAIN_DATE
         assert relabelled.run.source_revision.uncommitted_changes is False
 
+    def test_a_row_placed_at_no_commit_is_kept_as_recorded(self):
+        row = ledger_row(commit=OLDER_COMMIT).model_copy(
+            update={'allowed_uncommitted_changes': True}
+        )
+
+        relabelled = relabelled_row(placed=PlacedRow(row=row, commit=None, committed_at=None))
+
+        assert relabelled == row
+
     def test_a_relabelled_row_keeps_another_repositorys_engine_revision(self):
         game_revision = SourceRevision(
             source=RevisionSource.GIT_CHECKOUT,

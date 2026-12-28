@@ -16,16 +16,13 @@ from pydantic import ValidationError
 from scripts import migrate_performance_rows
 from scripts.migrate_performance_rows import (
     ARCHIVE_DIRECTORY_KEY,
-    NO_COMMIT,
     CheckoutNotOnMainError,
     ManifestMismatchError,
     MigrationReport,
     NotACheckoutError,
-    PlacementLine,
     gather_rows,
     manifest_text,
     migrate,
-    parse_manifest,
     placements,
     verify,
 )
@@ -35,6 +32,7 @@ from scripts.performance_store import (
     WrongAccountError,
     row_key,
 )
+from scripts.placement_manifest import NO_COMMIT, PlacementLine, parse_manifest
 
 from glitchygames.code_tree import commit_code_tree, landed_row_files
 from glitchygames.exit_codes import ExitCode
@@ -238,6 +236,7 @@ class MigrationFixture(NamedTuple):
         gh_pages_only_row: A row with no row file, only in the published ledger.
         landing_commit: The squash commit that landed ``landed_row``'s file.
         first_commit: Main's first commit (``history_row``'s and ``gh_pages_only_row``'s).
+        first_committed_at: Its date.
 
     """
 
@@ -248,11 +247,14 @@ class MigrationFixture(NamedTuple):
     gh_pages_only_row: LedgerRow
     landing_commit: str
     first_commit: str
+    first_committed_at: str
 
 
-@pytest.fixture
-def history(tmp_path: Path) -> MigrationFixture:
+def build_migration_history(*, tmp_path: Path) -> MigrationFixture:
     """Return a clone with a landed row, a history row and a row only on gh-pages.
+
+    A plain function, so the tests of the page built from the bucket
+    (tests/test_generate_performance_graphs.py) start from the same repository.
 
     Returns:
         The clone and its rows.
@@ -261,13 +263,25 @@ def history(tmp_path: Path) -> MigrationFixture:
     origin = make_origin(tmp_path=tmp_path)
     first_commit = git(repository=origin, arguments=['rev-parse', 'HEAD']).strip()
     landed_row = row_measured_on_branch(origin=origin, measured_at='2026-12-01T10:00:00+00:00')
-    history_row = ledger_row(commit=first_commit, measured_at='2026-12-01T11:00:00+00:00')
+    # A commit's hash fixes its date: a row recorded at a main commit records that commit's date
+    first_committed_at = git(
+        repository=origin, arguments=['show', '-s', '--format=%cI', first_commit]
+    ).strip()
+    history_row = ledger_row(
+        commit=first_commit,
+        committed_at=first_committed_at,
+        measured_at='2026-12-01T11:00:00+00:00',
+    )
     landed = land_by_squash(
         origin=origin,
         file_name='landed.json',
         rows_text=ledger_text(rows=[landed_row, history_row]),
     )
-    gh_pages_only_row = ledger_row(commit=first_commit, measured_at='2026-12-01T12:00:00+00:00')
+    gh_pages_only_row = ledger_row(
+        commit=first_commit,
+        committed_at=first_committed_at,
+        measured_at='2026-12-01T12:00:00+00:00',
+    )
     builder_clone = clone_of(tmp_path=tmp_path, origin=origin, name='builder')
     publish_ledger(
         origin=origin,
@@ -281,7 +295,19 @@ def history(tmp_path: Path) -> MigrationFixture:
         gh_pages_only_row=gh_pages_only_row,
         landing_commit=landed.landing_commit,
         first_commit=first_commit,
+        first_committed_at=first_committed_at,
     )
+
+
+@pytest.fixture
+def history(tmp_path: Path) -> MigrationFixture:
+    """Return ``build_migration_history``'s clone.
+
+    Returns:
+        The clone and its rows.
+
+    """
+    return build_migration_history(tmp_path=tmp_path)
 
 
 def gathered_by_key(*, clone: Path, worktrees: tuple[Path, ...] = ()):
@@ -321,9 +347,11 @@ def test_a_file_row_that_did_not_land_but_is_published_takes_the_published_commi
     unlanded = ledger_row(commit=BRANCH_COMMIT, measured_at=measured_at).model_copy(
         update={'code_tree': 'c' * 40}
     )
-    published_copy = ledger_row(commit=history.first_commit, measured_at=measured_at).model_copy(
-        update={'code_tree': 'c' * 40}
-    )
+    published_copy = ledger_row(
+        commit=history.first_commit,
+        committed_at=history.first_committed_at,
+        measured_at=measured_at,
+    ).model_copy(update={'code_tree': 'c' * 40})
     publish_ledger(origin=history.origin, rows=(history.gh_pages_only_row, published_copy))
     git(repository=history.clone, arguments=['fetch', '--quiet', 'origin'])
     write_text(
@@ -476,20 +504,43 @@ def test_a_row_only_on_gh_pages_is_placed_at_its_published_commit_on_main_or_not
     assert by_key[off_main.key].placement == BRANCH_COMMIT
 
 
-def test_the_manifest_places_each_row_where_todays_build_does(history, tmp_path):
-    """The manifest's commits are the ones today's build shows, row for row, of every kind.
+class EveryKindOfRow(NamedTuple):
+    """The rows ``add_every_kind_of_row`` added to a history, by what they are.
 
-    A landed row, a history row, a gh-pages-only row, a row file that did not land but is
-    published, and history rows off main; a row file that did not land and is not published, a
-    dirty history row is in neither the build nor the manifest; a commitless row is in both.
+    Attributes:
+        unlanded_published: A row file that did not land, whose row is published.
+        unlanded_hidden: A row file that did not land and is not published.
+        off_main_gh_pages: A row only on gh-pages, at a commit that is not on main.
+        off_main_history: A history row at a commit that is not on main.
+        dirty: A history row measured on uncommitted changes.
+        no_commit: A history row that names no commit.
+
+    """
+
+    unlanded_published: LedgerRow
+    unlanded_hidden: LedgerRow
+    off_main_gh_pages: LedgerRow
+    off_main_history: LedgerRow
+    dirty: LedgerRow
+    no_commit: LedgerRow
+
+
+def add_every_kind_of_row(*, history: MigrationFixture) -> EveryKindOfRow:
+    """Add the other kinds of row the migration places to a history (and fetch gh-pages).
+
+    Returns:
+        The rows added.
+
     """
     measured_at = '2026-12-02T11:00:00+00:00'
     unlanded_published = ledger_row(commit=BRANCH_COMMIT, measured_at=measured_at).model_copy(
         update={'code_tree': 'c' * 40}
     )
-    published_copy = ledger_row(commit=history.first_commit, measured_at=measured_at).model_copy(
-        update={'code_tree': 'c' * 40}
-    )
+    published_copy = ledger_row(
+        commit=history.first_commit,
+        committed_at=history.first_committed_at,
+        measured_at=measured_at,
+    ).model_copy(update={'code_tree': 'c' * 40})
     off_main_gh_pages = ledger_row(commit=BRANCH_COMMIT, measured_at='2026-12-05T10:00:00+00:00')
     publish_ledger(
         origin=history.origin,
@@ -509,6 +560,24 @@ def test_the_manifest_places_each_row_where_todays_build_does(history, tmp_path)
             rows=[unlanded_published, unlanded_hidden, off_main_history, dirty, no_commit]
         ),
     )
+    return EveryKindOfRow(
+        unlanded_published=unlanded_published,
+        unlanded_hidden=unlanded_hidden,
+        off_main_gh_pages=off_main_gh_pages,
+        off_main_history=off_main_history,
+        dirty=dirty,
+        no_commit=no_commit,
+    )
+
+
+def test_the_manifest_places_each_row_where_todays_build_does(history, tmp_path):
+    """The manifest's commits are the ones today's build shows, row for row, of every kind.
+
+    A landed row, a history row, a gh-pages-only row, a row file that did not land but is
+    published, and history rows off main; a row file that did not land and is not published, a
+    dirty history row is in neither the build nor the manifest; a commitless row is in both.
+    """
+    extra = add_every_kind_of_row(history=history)
     build = todays_build(clone=history.clone, tmp_path=tmp_path)
     today = {row_key(row=row): row.commit or NO_COMMIT for row in build}
     _, gathered = gathered_by_key(clone=history.clone)
@@ -517,13 +586,13 @@ def test_the_manifest_places_each_row_where_todays_build_does(history, tmp_path)
 
     assert manifest == today
     assert manifest[row_key(row=history.landed_row)] == history.landing_commit
-    assert manifest[row_key(row=unlanded_published)] == history.first_commit
-    assert manifest[row_key(row=off_main_gh_pages)] == BRANCH_COMMIT
-    assert manifest[row_key(row=off_main_history)] == BRANCH_COMMIT
-    assert manifest[row_key(row=no_commit)] == NO_COMMIT
-    for hidden in (unlanded_hidden, dirty):
+    assert manifest[row_key(row=extra.unlanded_published)] == history.first_commit
+    assert manifest[row_key(row=extra.off_main_gh_pages)] == BRANCH_COMMIT
+    assert manifest[row_key(row=extra.off_main_history)] == BRANCH_COMMIT
+    assert manifest[row_key(row=extra.no_commit)] == NO_COMMIT
+    for hidden in (extra.unlanded_hidden, extra.dirty):
         assert row_key(row=hidden) not in manifest
-    assert row_key(row=dirty) not in today
+    assert row_key(row=extra.dirty) not in today
 
 
 def test_the_manifest_is_one_sorted_json_object_per_line():

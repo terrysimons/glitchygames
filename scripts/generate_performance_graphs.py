@@ -37,8 +37,10 @@ Output (gitignored): docs/quality/metrics/
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import logging
+import sys
 import tomllib
 from datetime import UTC, datetime
 from enum import StrEnum
@@ -74,6 +76,7 @@ from glitchygames.replay.tools.settings import ProjectSettings, load_project_set
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
+    from types import ModuleType
 
     from glitchygames.recording_history import RunSummary
     from glitchygames.recording_metrics import PerformanceSeries
@@ -130,6 +133,8 @@ MIRROR_DIRECTORY = PROJECT_ROOT / '.cache' / 'performance-rows'
 # (``performance_store.PLACEMENTS_KEY``), as their keys name them
 MIRROR_ROWS_PREFIX = 'replay-rows/v1/'
 MIRROR_MANIFEST_KEY = 'history/v1/placements.jsonl'
+# The module holding the manifest's one line format, loaded by path (see _placement_manifest_module)
+PLACEMENT_MANIFEST_MODULE_NAME = 'placement_manifest_script'
 ROW_OBJECT_SUFFIX = '.json'
 # What a build with no synced rows shows in the explorer's place (docs/js/performance.js)
 PLACEHOLDER_HEADING = 'Performance measurements are not in this build.'
@@ -304,26 +309,39 @@ class BucketPlacement(BaseModel):
     counts: PlacementCounts
 
 
-class ManifestLine(BaseModel):
-    """One line of the placements manifest: a row's object key and the main commit it is shown at.
+def _placement_manifest_module() -> ModuleType:
+    """Return ``placement_manifest`` (the manifest's one format), loaded by path from here.
 
-    Attributes:
-        key: The row's object key in the bucket.
-        commit: The full commit hash.
+    The mkdocs hook loads this script by path and cannot import ``scripts.*``; the module imports
+    only pydantic, so a docs build needs nothing else for it.
+
+    Returns:
+        The module (loaded once, then reused).
+
+    Raises:
+        ImportError: The module can't be loaded.
 
     """
-
-    model_config = ConfigDict(frozen=True, extra='forbid')
-
-    key: str
-    commit: str
+    loaded = sys.modules.get(PLACEMENT_MANIFEST_MODULE_NAME)
+    if loaded is not None:
+        return loaded
+    path = Path(__file__).resolve().with_name('placement_manifest.py')
+    specification = importlib.util.spec_from_file_location(PLACEMENT_MANIFEST_MODULE_NAME, path)
+    if specification is None or specification.loader is None:
+        message = f'{path} is not a loadable Python module'
+        raise ImportError(message)
+    module = importlib.util.module_from_spec(specification)
+    sys.modules[PLACEMENT_MANIFEST_MODULE_NAME] = module
+    specification.loader.exec_module(module)
+    return module
 
 
 def read_manifest(*, mirror: Path) -> dict[str, str]:
     """Read the placements manifest the sync mirrored: object key -> main commit.
 
-    One JSON object per line, ``{"commit": ..., "key": ...}`` (sub-plan 4's migration writes it
-    once). A line that is not one is skipped and counted in a warning.
+    One ``placement_manifest.PlacementLine`` per line (sub-plan 4's migration writes it once): the
+    commit is a full commit hash, or ``NO_COMMIT``. A line that is not one is skipped and counted
+    in a warning.
 
     Args:
         mirror: The mirror's root.
@@ -335,15 +353,16 @@ def read_manifest(*, mirror: Path) -> dict[str, str]:
     path = mirror / MIRROR_MANIFEST_KEY
     if not path.is_file():
         return {}
+    manifest_module = _placement_manifest_module()
     manifest: dict[str, str] = {}
     unreadable_lines = 0
     for line in path.read_text(encoding='utf-8').splitlines():
         if not line.strip():
             continue
         try:
-            placement = ManifestLine.model_validate_json(line)
+            placement = manifest_module.parse_placement_line(line=line)
         except ValidationError:
-            # Not JSON, or not a {commit, key} object: both are invalid JSON for the model
+            # Not JSON, or not a line of the format (a commit that is neither a hash nor NO_COMMIT)
             unreadable_lines += 1
             continue
         manifest[placement.key] = placement.commit
@@ -382,7 +401,9 @@ def bucket_placed_rows(*, mirror: Path, main_commits: Mapping[str, str]) -> Buck
 
     A key the manifest names is placed at the manifest's commit (a historical row: whatever
     commit it recorded, whether or not it measured uncommitted changes), dated from
-    ``main_commits``; a commit not there drops the row, counted. Every other row goes through
+    ``main_commits``. A manifest row at ``NO_COMMIT``, or at a commit not on main, is shown as it
+    was recorded (``PlacedRow`` with no commit): today's page shows such rows as they are, and the
+    migration places each row where today's page shows it. Every other row goes through
     ``place_rows``: shown when its recorded commit is on main and it measured no uncommitted
     changes. A manifest line naming a key the mirror lacks is counted and logged.
 
@@ -397,21 +418,23 @@ def bucket_placed_rows(*, mirror: Path, main_commits: Mapping[str, str]) -> Buck
     A row object that can't be read raises ``UnreadableLedgerError`` (see ``_mirrored_rows``).
 
     """
+    manifest_module = _placement_manifest_module()
     manifest = read_manifest(mirror=mirror)
     keyed = _mirrored_rows(mirror=mirror)
     manifest_rows: list[PlacedRow] = []
-    manifest_dropped = 0
     unmanifested: list[LedgerRow] = []
     for key, rows in keyed.items():
         commit = manifest.get(key)
         if commit is None:
             unmanifested.extend(rows)
-        elif commit in main_commits:
+        elif commit == manifest_module.NO_COMMIT or commit not in main_commits:
+            # Shown as recorded, as today's page shows it: a row that names no commit, or a
+            # published one whose commit never landed on main (owner: match today's page)
+            manifest_rows.extend(PlacedRow(row=row, commit=None, committed_at=None) for row in rows)
+        else:
             manifest_rows.extend(
                 PlacedRow(row=row, commit=commit, committed_at=main_commits[commit]) for row in rows
             )
-        else:
-            manifest_dropped += len(rows)
     commit_rows, commit_counts = place_rows(rows=unmanifested, main_commits=main_commits)
     manifest_missing = len(manifest.keys() - keyed.keys())
     if manifest_missing:
@@ -426,7 +449,7 @@ def bucket_placed_rows(*, mirror: Path, main_commits: Mapping[str, str]) -> Buck
         manifest_missing=manifest_missing,
         counts=PlacementCounts(
             placed=len(manifest_rows) + len(commit_rows),
-            dropped_off_main=manifest_dropped + commit_counts.dropped_off_main,
+            dropped_off_main=commit_counts.dropped_off_main,
             dropped_uncommitted=commit_counts.dropped_uncommitted,
         ),
     )
@@ -458,6 +481,8 @@ def machine_coverage(
     newest: dict[str, tuple[datetime, str]] = {}
     has_tip: dict[str, bool] = {}
     for placed in rows:
+        if placed.commit is None or placed.committed_at is None:
+            continue  # shown at no commit: it reaches no commit
         machine = placed.row.machine
         instant = _instant(placed.committed_at)
         if machine not in newest or instant > newest[machine][0]:

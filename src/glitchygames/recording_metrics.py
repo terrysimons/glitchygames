@@ -1197,16 +1197,19 @@ class PlacedRow(BaseModel):
 
     Attributes:
         row: The measured row.
-        commit: The full commit hash it is placed at.
-        committed_at: That commit's date (ISO 8601 with its offset).
+        commit: The full commit hash it is placed at, or None for a row shown as it was recorded
+            (a historical row that named no commit, or whose commit never landed on main: today's
+            page keeps it in the ledger as recorded, and ``performance_series`` leaves out one
+            with no commit).
+        committed_at: That commit's date (ISO 8601 with its offset), None with no commit.
 
     """
 
     model_config = ConfigDict(frozen=True, extra='forbid')
 
     row: LedgerRow
-    commit: str
-    committed_at: str
+    commit: str | None
+    committed_at: str | None
 
 
 class PlacementCounts(BaseModel):
@@ -1270,9 +1273,11 @@ def relabelled_row(*, placed: PlacedRow) -> LedgerRow:
     the field); another repository's engine keeps its own.
 
     Returns:
-        The row, relabelled.
+        The row, relabelled (unchanged when it is placed at no commit).
 
     """
+    if placed.commit is None:
+        return placed.row
     run = placed.row.run
     landed_fields = {
         'commit': placed.commit,

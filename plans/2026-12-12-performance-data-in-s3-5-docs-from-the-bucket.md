@@ -86,8 +86,14 @@ Needs sub-plans 2 and 3; Task 6 needs sub-plan 4's verified run.
   - `bucket_placed_rows(*, mirror: Path, main_commits: Mapping[str, str]) -> BucketPlacement`
     (`rows: tuple[PlacedRow, ...]`, `manifest_placed: int`, `commit_placed: int`,
     `manifest_missing: int`, `counts: PlacementCounts`): every mirrored row file read with its key;
-    a key the manifest names is placed at the manifest's commit (dated from `main_commits`; a
-    commit not there is dropped and counted); every other row through `place_rows`.
+    a key the manifest names is placed at the manifest's commit (dated from `main_commits`); a line
+    at `NO_COMMIT`, or at a commit not on main, shows the row as recorded (`PlacedRow` with
+    `commit=None`: `relabelled_row` leaves it alone, `performance_series` draws it only if it
+    recorded a commit), because the owner's rule is "match today's page" and today's page shows
+    those rows (decided at Task 3, 2026-12-28: the first design dropped off-main manifest rows,
+    and Task 3's test showed the pages then differed); every other row through `place_rows`.
+    The manifest's one reader and format are `scripts/placement_manifest.py` (pydantic only, so
+    the docs build, which loads this script by path, needs no boto3), shared with the migration.
 
 - [ ] **Step 1: Write the failing tests** (mirrors built in `tmp_path` with
   `performance_store.row_key`):

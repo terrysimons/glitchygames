@@ -68,14 +68,13 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import re
 import sys
 from collections import Counter
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Final, Self
 
-from pydantic import BaseModel, ConfigDict, field_validator
+from pydantic import BaseModel, ConfigDict
 
 from glitchygames.code_tree import run_git
 from glitchygames.exit_codes import ExitCode
@@ -107,6 +106,7 @@ from scripts.performance_store import (
     stored_sha256,
     target,
 )
+from scripts.placement_manifest import NO_COMMIT, PlacementLine
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -120,9 +120,6 @@ REMOTE_REFS: Final = ('main', 'gh-pages')
 WORKTREE_ARGUMENT: Final = '--worktree'
 NOT_VERIFIED: Final = 'not verified'
 NAMED_KEY_LIMIT: Final = 5
-# Where a commit goes in a manifest line for a row that names none (shown only in the ledger file)
-NO_COMMIT: Final = 'no-commit'
-COMMIT_PATTERN: Final = re.compile(r'[0-9a-f]{40}')
 
 
 class NotACheckoutError(ValueError):
@@ -157,38 +154,6 @@ class MigrationRow(BaseModel):
     body: bytes
     source: str
     placement: str | None
-
-
-class PlacementLine(BaseModel):
-    """One line of the placements manifest: a row's object key and where it is shown.
-
-    Attributes:
-        key: The row's object key.
-        commit: The commit it is shown at (40 lower-case hex digits), or ``NO_COMMIT``.
-
-    """
-
-    model_config = ConfigDict(frozen=True, extra='forbid')
-
-    key: str
-    commit: str
-
-    @field_validator('commit')
-    @classmethod
-    def _commit_or_no_commit(cls, value: str) -> str:
-        """Refuse anything but a full commit or ``NO_COMMIT``.
-
-        Returns:
-            The value.
-
-        Raises:
-            ValueError: It is neither.
-
-        """
-        if value != NO_COMMIT and COMMIT_PATTERN.fullmatch(value) is None:
-            message = f'{value!r} is neither a 40-digit commit nor {NO_COMMIT!r}'
-            raise ValueError(message)
-        return value
 
 
 class GatheredRows(BaseModel):
@@ -433,18 +398,6 @@ def manifest_text(*, placements: Sequence[PlacementLine]) -> str:
         json.dumps(line.model_dump(), sort_keys=True, separators=(',', ':')) + '\n'
         for line in placements
     )
-
-
-def parse_manifest(*, text: str) -> list[PlacementLine]:
-    """Read a placements manifest (the one format ``manifest_text`` writes).
-
-    A line that is not a ``PlacementLine`` raises ``ValueError`` (pydantic's ``ValidationError``).
-
-    Returns:
-        Its lines, in order.
-
-    """
-    return [PlacementLine.model_validate_json(line) for line in text.splitlines() if line.strip()]
 
 
 def archive_sources(*, benchmarks_directory: Path) -> dict[str, bytes]:

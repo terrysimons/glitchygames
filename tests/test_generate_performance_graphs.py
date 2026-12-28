@@ -12,9 +12,11 @@ in tmp_path.
 from __future__ import annotations
 
 import filecmp
+import importlib.util
 import json
 import re
 import shutil
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -24,6 +26,7 @@ from scripts.generate_performance_graphs import (
     EXPLORER_DATA_NAME,
     LEDGER_NAME,
     MIRROR_DIRECTORY,
+    PLACEMENT_MANIFEST_MODULE_NAME,
     PROJECT_ROOT,
     PROJECT_SETTINGS,
     ROW_SOURCE,
@@ -38,9 +41,12 @@ from scripts.generate_performance_graphs import (
     generate_performance_page,
     latest_table,
     machine_coverage,
+    main_placement,
     published_ledger_path,
     read_manifest,
 )
+from scripts.migrate_performance_rows import migrate
+from scripts.placement_manifest import NO_COMMIT
 
 from glitchygames.code_tree import commit_code_tree, staged_code_tree
 from glitchygames.exit_codes import ExitCode
@@ -53,14 +59,28 @@ from glitchygames.recording_metrics import (
     PlacedRow,
     ledger_text,
     parse_ledger,
+    performance_series,
     write_row_files,
 )
 from glitchygames.replay.tools import command
-from glitchygames.replay.tools.performance_pages import PLOTLY_JS_URL, UnreadableLedgerError
-from glitchygames.replay.tools.settings import ProjectSettings
+from glitchygames.replay.tools.performance_pages import (
+    PLOTLY_JS_URL,
+    LedgerInputs,
+    PerformancePagesBuild,
+    UnreadableLedgerError,
+    build_performance_pages,
+    ledger_file_name,
+)
+from glitchygames.replay.tools.settings import ProjectSettings, load_project_settings
 from tests.explorer_site import make_explorer_site
 from tests.ledger_repositories import clone_with_published_ledger, git
+from tests.s3_bucket_fake import RowBucketFake
 from tests.test_code_tree import LEDGER_DIRECTORY, PATHS
+from tests.test_migrate_performance_rows import (
+    MigrationFixture,
+    add_every_kind_of_row,
+    build_migration_history,
+)
 from tests.test_recording_metrics import (
     NEWER_COMMIT,
     OLDER_COMMIT,
@@ -720,8 +740,12 @@ def test_a_historical_row_is_shown_at_its_manifest_commit_whatever_it_recorded(t
     assert (placement.manifest_placed, placement.commit_placed) == (2, 0)
 
 
-def test_a_manifest_commit_not_on_main_drops_the_row_counted(tmp_path):
-    """A manifest naming a commit main's history lacks (a stale ref): dropped and counted."""
+def test_a_manifest_commit_not_on_main_shows_the_row_as_recorded(tmp_path):
+    """A manifest naming a commit main lacks: the row stays as today's page shows it.
+
+    Owner, 2026-12-28: the page from the bucket matches today's page, which shows a published row
+    whose commit never landed on main (the migration's rehearsal: 34 rows) as it was recorded.
+    """
     row = ledger_row(commit=NEWER_COMMIT)
     keyed = write_mirror(mirror=tmp_path, rows=[row])
     (key,) = keyed
@@ -729,9 +753,9 @@ def test_a_manifest_commit_not_on_main_drops_the_row_counted(tmp_path):
 
     placement = bucket_placed_rows(mirror=tmp_path, main_commits=MAIN_COMMITS)
 
-    assert placement.rows == ()
-    assert placement.counts.dropped_off_main == 1
-    assert placement.manifest_placed == 0
+    assert placement.rows == (PlacedRow(row=row, commit=None, committed_at=None),)
+    assert placement.counts.placed == placement.manifest_placed == 1
+    assert placement.counts.dropped_off_main == 0
 
 
 @pytest.mark.expected_log(
@@ -760,12 +784,17 @@ def test_without_a_manifest_every_row_is_placed_by_its_commit(tmp_path):
 
 @pytest.mark.expected_log('WARNING', 'scripts.generate_performance_graphs', 'placements manifest')
 def test_an_unreadable_manifest_line_is_skipped_and_counted(tmp_path):
-    """A line that is not a {commit, key} object is logged, never a crash."""
+    """A line that is not a placement line is logged, never a crash."""
     path = tmp_path / performance_store.PLACEMENTS_KEY
     path.parent.mkdir(parents=True)
-    path.write_text('not json\n\n{"key": "a"}\n{"commit": "b", "key": "k"}\n', encoding='utf-8')
+    path.write_text(
+        'not json\n\n{"key": "a"}\n{"commit": "b", "key": "k"}\n'
+        + json.dumps({'commit': 'b' * 40, 'key': 'k'})
+        + '\n',
+        encoding='utf-8',
+    )
 
-    assert read_manifest(mirror=tmp_path) == {'k': 'b'}
+    assert read_manifest(mirror=tmp_path) == {'k': 'b' * 40}
 
 
 PI_CPU_MODEL = 'Raspberry Pi 4'
@@ -987,6 +1016,22 @@ def test_a_machine_with_rows_at_the_tip_commit_itself_is_not_behind():
     assert coverage.newest_commit == tip
 
 
+def test_a_row_shown_as_recorded_with_no_commit_reaches_no_commit():
+    """A row placed at no commit says nothing of how far its machine has measured."""
+    tip_tree = '5' * 40
+    row = ledger_row(commit=None).model_copy(update={'code_tree': tip_tree})
+    unplaced = PlacedRow(row=row, commit=None, committed_at=None)
+    placed = place_one(row=ledger_row(commit=OLDER_COMMIT), commit=OLDER_COMMIT)
+
+    (coverage,) = machine_coverage(
+        rows=[unplaced, placed], tip_commit='9' * 40, tip_code_tree=tip_tree
+    )
+
+    assert coverage.newest_commit == OLDER_COMMIT
+    assert not coverage.has_tip_code_tree
+    assert machine_coverage(rows=[unplaced], tip_commit='9' * 40, tip_code_tree=tip_tree) == []
+
+
 def test_the_newest_commit_of_a_machine_is_the_latest_by_date_not_by_order():
     """Rows come in any order, and dates carry offsets: the newest instant wins."""
     row = ledger_row(commit=NEWER_COMMIT)
@@ -1042,3 +1087,147 @@ def test_an_unreadable_line_in_a_row_object_is_skipped_and_counted(tmp_path):
     placement = bucket_placed_rows(mirror=tmp_path, main_commits=MAIN_COMMITS)
 
     assert [placed.row.key for placed in placement.rows] == [row.key]
+
+
+def migrated_mirror(*, history: MigrationFixture, mirror: Path, tmp_path: Path) -> None:
+    """Migrate a history into the bucket's fake and sync it down, as ``sync_down`` would.
+
+    Args:
+        history: The repository whose rows are migrated.
+        mirror: Where the synced copy goes.
+        tmp_path: A folder for the migration's archive.
+
+    """
+    bucket = RowBucketFake()
+    migrate(
+        repository=history.clone,
+        worktrees=(),
+        bucket=bucket,
+        benchmarks_directory=tmp_path / 'no-benchmarks',
+        account_check=lambda: None,
+    )
+    for key, body in bucket.objects.items():
+        path = mirror / key
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(body)
+
+
+def pages_built_from(
+    *, history: MigrationFixture, source: RowSource, mirror: Path, directory: Path, tmp_path: Path
+) -> tuple[PerformancePagesBuild, str]:
+    """Build the published pages of a history from one row source, as the hook does.
+
+    Returns:
+        The build and the ledger file it wrote (read as text).
+
+    """
+    settings = load_project_settings(project_root=history.clone)
+    ledger = LedgerInputs(
+        project_root=history.clone,
+        settings=settings,
+        pending_path=tmp_path / 'no-pending.jsonl',
+    )
+    if source is RowSource.BUCKET:
+        placed = main_placement(project_root=history.clone, settings=settings, mirror=mirror)
+        ledger = ledger.model_copy(update={'placed_rows': placed.placement.rows})
+    build = build_performance_pages(ledger=ledger, directory=directory, published=True)
+    ledger_file = directory / ledger_file_name(settings=settings)
+    return build, ledger_file.read_text(encoding='utf-8')
+
+
+def shown_at(*, row: LedgerRow) -> tuple[str | None, str | None]:
+    """Return the commit and commit date a row is drawn at.
+
+    Returns:
+        The commit and its date, None for each the row lacks.
+
+    """
+    revision = row.run.game_or_engine_revision
+    return row.commit, None if revision is None else revision.committed_at
+
+
+def test_the_page_from_the_bucket_places_every_row_where_the_page_from_git_does(tmp_path):
+    """Both sources give one row per ``LedgerRow.key``, at the same commit and date.
+
+    The set: a landed row, a history row, a gh-pages-only row, a row file that did not land but
+    is published, history rows off main, a row file that did not land and is not published, a
+    dirty history row, and a commitless row. The ledger files both pages write hold the same
+    bytes, and neither page draws the commitless row on a graph.
+    """
+    history = build_migration_history(tmp_path=tmp_path)
+    extra = add_every_kind_of_row(history=history)
+    mirror = tmp_path / 'mirror'
+    migrated_mirror(history=history, mirror=mirror, tmp_path=tmp_path)
+
+    from_git, git_ledger = pages_built_from(
+        history=history,
+        source=RowSource.GIT_HISTORY,
+        mirror=mirror,
+        directory=tmp_path / 'git-pages',
+        tmp_path=tmp_path,
+    )
+    from_bucket, bucket_ledger = pages_built_from(
+        history=history,
+        source=RowSource.BUCKET,
+        mirror=mirror,
+        directory=tmp_path / 'bucket-pages',
+        tmp_path=tmp_path,
+    )
+
+    by_key_git = {row.key: row for row in from_git.sources.rows}
+    by_key_bucket = {row.key: row for row in from_bucket.sources.rows}
+    assert by_key_git.keys() == by_key_bucket.keys()
+    assert len(from_git.sources.rows) == len(from_bucket.sources.rows)
+    for key, row in by_key_git.items():
+        assert shown_at(row=by_key_bucket[key]) == shown_at(row=row), key
+    assert extra.no_commit.key in by_key_bucket
+    assert extra.no_commit.key not in {
+        point.key
+        for series in performance_series(rows=from_bucket.sources.rows, recording_renames={})
+        for point in series.rows
+    }
+    assert git_ledger == bucket_ledger
+
+
+def test_a_no_commit_line_keeps_the_row_in_the_ledger_file_and_off_every_graph(tmp_path):
+    """A row the manifest places at ``NO_COMMIT`` is in the written ledger file, on no graph.
+
+    As on today's page: ``performance_series`` leaves out a row with no commit, and the ledger
+    file the page writes keeps it, as recorded: no invented commit and no invented date.
+    """
+    history = build_migration_history(tmp_path=tmp_path)
+    extra = add_every_kind_of_row(history=history)
+    mirror = tmp_path / 'mirror'
+    migrated_mirror(history=history, mirror=mirror, tmp_path=tmp_path)
+    manifest_text = (mirror / performance_store.PLACEMENTS_KEY).read_text(encoding='utf-8')
+    assert f'"commit":"{NO_COMMIT}"' in manifest_text, 'the migration wrote the line'
+
+    build, ledger_text_written = pages_built_from(
+        history=history,
+        source=RowSource.BUCKET,
+        mirror=mirror,
+        directory=tmp_path / 'bucket-pages',
+        tmp_path=tmp_path,
+    )
+
+    written = {row.key: row for row in parse_ledger(text=ledger_text_written).rows}
+    assert written[extra.no_commit.key] == extra.no_commit
+    assert written[extra.no_commit.key].commit is None
+    drawn = {
+        point.key
+        for series in performance_series(rows=build.sources.rows, recording_renames={})
+        for point in series.rows
+    }
+    assert extra.no_commit.key not in drawn
+    assert drawn, 'the other rows are drawn'
+
+
+def test_a_manifest_module_that_cannot_be_loaded_is_refused(mocker, tmp_path):
+    """The manifest's format module is found beside the script; one that cannot load is named."""
+    mocker.patch.dict(sys.modules)
+    sys.modules.pop(PLACEMENT_MANIFEST_MODULE_NAME, None)
+    write_mirror(mirror=tmp_path, rows=[], manifest={})
+    mocker.patch.object(importlib.util, 'spec_from_file_location', return_value=None)
+
+    with pytest.raises(ImportError, match=r'placement_manifest\.py'):
+        read_manifest(mirror=tmp_path)
