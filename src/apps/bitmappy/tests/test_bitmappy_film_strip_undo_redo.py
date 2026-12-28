@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 
 import pygame
 import pytest
+from src.apps.bitmappy.tests.real_editor_support import write_sprite_of_colored_animations
 from src.apps.bitmappy.tests.running_editor_support import (
     PAD_EDITOR_INPUT_MODE,
     UndoingEditor,
@@ -851,3 +852,186 @@ class TestEveryFilmStripSharesItsSpritesFrames:
             assert _every_strip_shares_the_sprites_frames(editor)
             editor.press_with_control(pygame.K_y)
             assert _every_strip_shares_the_sprites_frames(editor)
+
+
+def _animation_order_is_the_animations_order(editor: _UndoingEditor) -> bool:
+    sprite = editor.scene.canvas.animated_sprite
+    return sprite.animation_order == list(sprite.animation_data)
+
+
+class TestTheAnimationOrderIsTheSpritesAnimationsOrder:
+    """One order, not two lists kept in step: ``animation_order`` is ``animation_data``'s order.
+
+    The sprite kept a second list, set only for a loaded file, that an add, an undo or a redo
+    did not update (plans/future-work.md, 2026-12-16;
+    bugs/2026-12-27-the-animation-order-was-a-second-list.md).
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('opened', ['a new sprite', 'a file opened'])
+    @pytest.mark.parametrize(
+        'actions',
+        [
+            pytest.param([_add_animation], id='add'),
+            pytest.param([_add_animation, _rename_animation], id='add, rename'),
+            pytest.param([_add_animation, _delete_animation], id='add, delete'),
+            pytest.param(
+                [_add_animation, _add_animation, _delete_animation], id='add twice, delete'
+            ),
+        ],
+    )
+    def test_after_each_action_and_every_undo_and_redo(self, actions, opened, tmp_path):
+        with running_editor_with_posted_input(_UndoingEditor) as editor:
+            editor.files_directory = tmp_path
+            editor.settle()
+            if opened == 'a file opened':
+                editor.scene.load_opened_file(
+                    write_sprite_of_colored_animations(
+                        directory=tmp_path, animation_names=['strip_1', 'strip_2']
+                    )
+                )
+                editor.settle()
+            for action in actions:
+                action(editor)
+                assert _animation_order_is_the_animations_order(editor)
+            for key in (pygame.K_z,) * len(actions) + (pygame.K_y,) * len(actions):
+                editor.press_with_control(key)
+                assert _animation_order_is_the_animations_order(editor)
+
+
+def _delete_tab_counts(editor: _UndoingEditor) -> dict[str, int]:
+    """How many delete-animation tabs each film strip has, by animation."""
+    return {
+        name: sum(
+            1
+            for tab in strip.film_strip_widget.film_tabs
+            if type(tab).__name__ == 'FilmStripDeleteTab'
+        )
+        for name, strip in editor.scene.film_strip_sprites.items()
+    }
+
+
+class TestEveryFilmStripHasItsDeleteTab:
+    """With several animations every strip has the tab that deletes it, as soon as it is built.
+
+    A strip's tabs were built before its editor was set, so only the strip the editor then
+    selected got the delete tab, until another strip was clicked
+    (bugs/2026-12-27-only-the-first-film-strip-had-its-delete-tab-after-a-load.md).
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('opened', ['--file', 'a file opened'])
+    def test_each_strip_has_one(self, opened, tmp_path):
+        names = ['strip_1', 'strip_2', 'strip_3']
+        file = write_sprite_of_colored_animations(directory=tmp_path, animation_names=names)
+        arguments = ['--file', str(file)] if opened == '--file' else []
+        with running_editor_with_posted_input(_UndoingEditor, extra_arguments=arguments) as editor:
+            editor.files_directory = tmp_path
+            editor.settle()
+            if opened == 'a file opened':
+                editor.scene.load_opened_file(file)
+                editor.settle()
+
+            counts = _delete_tab_counts(editor)
+
+            assert len(counts) > 1
+            assert set(counts.values()) == {1}, counts
+
+    @pytest.mark.draws_frames
+    def test_the_only_animation_has_none(self):
+        with running_editor_with_posted_input(_UndoingEditor) as editor:
+            editor.settle()
+
+            assert _delete_tab_counts(editor) == {'strip_1': 0}
+
+
+def _turn_onion_skinning_on_over_the_selected_animation(editor: _UndoingEditor) -> None:
+    editor.press_and_settle(pygame.K_o)
+
+
+def _marked(editor: _UndoingEditor, animation: str) -> bool:
+    return get_onion_skinning_manager().is_frame_onion_skinned(animation, 0)
+
+
+class TestDeletingAnimationsAndTheirOnionSkinningMarks:
+    """The marks belong to the animation: its delete takes them, and its undo gives them back.
+
+    The marks are kept by animation name, so a delete that left them made a new or renamed
+    animation of that name show them
+    (bugs/2026-12-27-a-deleted-animations-onion-marks-went-to-the-next-of-its-name.md).
+    """
+
+    @staticmethod
+    def _with_a_marked_second_animation(editor: _UndoingEditor) -> None:
+        """Add an animation (selected) and turn onion skinning on: its frame is marked."""
+        _add_animation(editor)
+        _turn_onion_skinning_on_over_the_selected_animation(editor)
+        assert _marked(editor, 'strip_2')
+
+    @pytest.mark.draws_frames
+    def test_the_next_animation_of_that_name_is_not_marked(self):
+        with running_editor_with_posted_input(_UndoingEditor) as editor:
+            editor.settle()
+            self._with_a_marked_second_animation(editor)
+
+            _delete_animation(editor)
+            _add_animation(editor)
+
+            assert list(editor.scene.canvas.animated_sprite.animation_data) == [
+                'strip_1',
+                'strip_2',
+            ]
+            assert not _marked(editor, 'strip_2')
+
+    @pytest.mark.draws_frames
+    def test_an_animation_renamed_to_that_name_is_not_marked(self):
+        with running_editor_with_posted_input(_UndoingEditor) as editor:
+            editor.settle()
+            self._with_a_marked_second_animation(editor)
+
+            _delete_animation(editor)
+            editor.scene.film_strip_coordinator.on_animation_rename('strip_1', 'strip_2')
+            editor.settle()
+
+            assert not _marked(editor, 'strip_2')
+
+    @pytest.mark.draws_frames
+    def test_undo_gives_the_marks_back_and_redo_takes_them_again(self):
+        with running_editor_with_posted_input(_UndoingEditor) as editor:
+            editor.settle()
+            self._with_a_marked_second_animation(editor)
+            _delete_animation(editor)
+
+            editor.press_with_control(pygame.K_z)
+            assert _marked(editor, 'strip_2')
+
+            editor.press_with_control(pygame.K_y)
+            assert 'strip_2' not in editor.scene.canvas.animated_sprite.animation_data
+            assert not get_onion_skinning_manager().get_animation_onion_state('strip_2')
+
+            editor.press_with_control(pygame.K_z)
+            assert _marked(editor, 'strip_2')
+
+    @pytest.mark.draws_frames
+    def test_an_added_animation_undone_takes_its_marks_and_redo_gives_them_back(self):
+        with running_editor_with_posted_input(_UndoingEditor) as editor:
+            editor.settle()
+            self._with_a_marked_second_animation(editor)
+
+            editor.press_with_control(pygame.K_z)
+            assert 'strip_2' not in editor.scene.canvas.animated_sprite.animation_data
+            assert not get_onion_skinning_manager().get_animation_onion_state('strip_2')
+
+            editor.press_with_control(pygame.K_y)
+            assert _marked(editor, 'strip_2')
+
+    @pytest.mark.draws_frames
+    def test_an_added_animation_undone_leaves_no_marks_for_the_next_of_its_name(self):
+        with running_editor_with_posted_input(_UndoingEditor) as editor:
+            editor.settle()
+            self._with_a_marked_second_animation(editor)
+
+            editor.press_with_control(pygame.K_z)
+            _add_animation(editor)
+
+            assert not _marked(editor, 'strip_2')

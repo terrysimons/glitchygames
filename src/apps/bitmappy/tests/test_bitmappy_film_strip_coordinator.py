@@ -1665,16 +1665,14 @@ class TestOnAnimationRename:
         assert bitmap_editor.film_strips == {}
 
     def test_widget_internals_follow_only_a_matching_sprite(self, bitmap_editor, tmp_path):
-        """A widget sprite without the old name, or without an order, is handled."""
+        """A widget sprite without the old name, or never loaded from a file, is handled."""
         coordinator = _open(bitmap_editor, tmp_path, {'one': 1, 'two': 1, 'three': 1})
         unrelated_widget = _widget(bitmap_editor, 'one')
         unrelated_widget.animated_sprite = AnimatedSprite()
         unrelated_widget.animated_sprite.add_animation('other', [_make_frame()])
         frames = [_make_frame()]
-        # Never loaded from a file: it keeps no animation order of its own
         unordered_sprite = AnimatedSprite()
         unordered_sprite.add_animation('walk', frames)
-        assert not unordered_sprite.has_own_animation_order
         unordered_widget = _widget(bitmap_editor, 'two')
         unordered_widget.animated_sprite = unordered_sprite
         other_current_sprite = AnimatedSprite()
@@ -1690,7 +1688,6 @@ class TestOnAnimationRename:
 
         assert list(_strip_animated_sprite(unrelated_widget).animation_data) == ['other']
         assert unordered_sprite.animation_data == {'stroll': frames}
-        assert not unordered_sprite.has_own_animation_order
         assert other_current_sprite.frame_manager.current_animation == 'idle'
         # The other animation stays, in its place (BUGS.md #178 item 21)
         assert other_current_sprite.animation_order == ['idle', 'stroll']

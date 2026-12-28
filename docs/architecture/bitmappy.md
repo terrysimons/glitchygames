@@ -568,7 +568,14 @@ onion manager then follows the sprite's frames (`OnionSkinningManager.follow_fra
 read or change it moves the marks to where their frames are now, so a frame inserted, deleted or
 moved by any code keeps its own mark and takes no other's. Each mark knows whether the user set it
 (Shift+click, a controller's Y) or a default did (opening a sprite, O's window); O recomputes its
-3-frame window only when no mark is the user's.
+3-frame window only when no mark is the user's. The marks are kept by animation name, so an
+animation that is removed (a delete, or the undo of an add) takes its marks with it
+(`OnionSkinningManager.take_animation_marks`), and the command that puts it back gives them back
+(`AnimationAddCommand`): a new or renamed animation that takes the name shows none of them.
+The sprite has one animation order, that of `AnimatedSprite.animation_data` (`animation_order` reads
+it, a loaded file's first): no second list is kept in step with it. Every film strip's tabs are
+built with its editor set, so with several animations each strip has its delete tab as soon as it is
+built, after any load.
 While M is held, transparency shows as magenta instead of the checkerboard
 (`glitchygames.ui.checkerboard.show_transparency_as_magenta`, the engine context's switch that
 `checkerboard_surface` reads): each press and release asks for one repaint of the canvas in its

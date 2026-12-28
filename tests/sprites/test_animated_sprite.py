@@ -2545,7 +2545,6 @@ class TestAnimatedSpriteLoadEdgeCases:
         """Test _set_initial_animation when no animations exist."""
         sprite = AnimatedSprite()
         sprite._animations = {}
-        sprite._animation_order = []
         sprite._set_initial_animation()
         assert not sprite.frame_manager.current_animation
         assert sprite.frame_manager.current_frame == 0
@@ -3736,6 +3735,11 @@ blue = 255
 """
 
 
+REPEATED_NAMESPACE_TOML = LOOPING_AND_ONE_SHOT_TOML.replace(
+    '[[animation]]\nnamespace = "strike"', '[[animation]]\nnamespace = "idle"'
+)
+
+
 class TestPerAnimationLoop:
     """Each animation's own [[animation]] loop flag applies while it plays."""
 
@@ -4112,12 +4116,11 @@ class TestAnimatedSpriteAnimationEditing:
         sprite.restore_animation_settings('walk', position=0, loop_flag=False, frame_interval=0.25)
 
         assert list(sprite.animation_data) == ['walk', 'run']
-        assert not sprite.has_own_animation_order
         assert sprite._loop_flags['walk'] is False
         assert sprite._animation_frame_intervals['walk'] == pytest.approx(0.25)
 
     def test_a_sprite_never_loaded_orders_its_animations_as_added(self):
-        """Without a file's order, animation_order follows the animations, through edits."""
+        """Without a file, animation_order follows the animations, through edits."""
         sprite = AnimatedSprite()
         sprite.add_animation('walk', [self._solid_frame((255, 0, 0))])
         sprite.add_animation('run', [self._solid_frame((0, 255, 0))])
@@ -4125,20 +4128,61 @@ class TestAnimatedSpriteAnimationEditing:
         sprite.rename_animation(old_name='walk', new_name='stroll')
         sprite.remove_animation('run')
 
-        assert not sprite.has_own_animation_order
         assert sprite.animation_order == ['stroll']
 
-    def test_a_loaded_sprite_keeps_the_files_animation_order(self, tmp_path):
-        """A loaded file's order is the sprite's own, and edits keep it in step."""
+    def test_a_loaded_sprite_orders_its_animations_as_the_file_does(self, tmp_path):
+        """A loaded file's order is the sprite's, and edits move it as they move the animations."""
         toml_file = tmp_path / 'loops.toml'
         toml_file.write_text(LOOPING_AND_ONE_SHOT_TOML, encoding='utf-8')
         sprite = AnimatedSprite(str(toml_file))
-        assert sprite.has_own_animation_order
         assert sprite.animation_order == ['idle', 'strike']
 
         sprite.rename_animation(old_name='idle', new_name='rest')
 
         assert sprite.animation_order == ['rest', 'strike']
+
+    def test_the_animation_order_is_the_animations_order_through_every_edit(self, tmp_path):
+        """One order, not two: after any add, remove, rename or restore the order is the data's.
+
+        Before (the second list ``_animation_order``, kept only for a loaded file): an added
+        animation was not listed, a restore listed one that was never removed, and a removed
+        one stayed listed (plans/future-work.md, 2026-12-16).
+        """
+        toml_file = tmp_path / 'loops.toml'
+        toml_file.write_text(LOOPING_AND_ONE_SHOT_TOML, encoding='utf-8')
+        sprite = AnimatedSprite(str(toml_file))
+
+        def order_is_the_animations() -> bool:
+            return sprite.animation_order == list(sprite.animation_data)
+
+        sprite.add_animation('walk', [self._solid_frame((255, 0, 0))])
+        assert sprite.animation_order == ['idle', 'strike', 'walk']
+        assert order_is_the_animations()
+
+        strike_frames = list(sprite.animation_data['strike'])
+        sprite.remove_animation('strike')
+        assert sprite.animation_order == ['idle', 'walk']
+        sprite.add_animation('strike', strike_frames)
+        sprite.restore_animation_settings('strike', position=0, loop_flag=None, frame_interval=None)
+        assert sprite.animation_order == ['strike', 'idle', 'walk']
+        assert order_is_the_animations()
+
+        sprite.rename_animation(old_name='idle', new_name='rest')
+        assert sprite.animation_order == ['strike', 'rest', 'walk']
+        assert order_is_the_animations()
+
+        sprite.animation_data = {'walk': sprite.animation_data['walk']}
+        assert sprite.animation_order == ['walk']
+
+    def test_a_repeated_namespace_is_listed_once(self, tmp_path):
+        """Two [[animation]] tables of one namespace are one animation, listed once."""
+        toml_file = tmp_path / 'repeated.toml'
+        toml_file.write_text(REPEATED_NAMESPACE_TOML, encoding='utf-8')
+
+        sprite = AnimatedSprite(str(toml_file))
+
+        assert sprite.animation_order == list(sprite.animation_data)
+        assert len(sprite.animation_order) == len(set(sprite.animation_order))
 
     def test_metadata_copied_from_a_sprite_never_loaded_has_no_glyph_choices(self):
         """A source with no file gives the copy an empty color order and no remembered colors."""
