@@ -3468,7 +3468,16 @@ the remedy; <code>--replay-trace OLD --rebaseline NEW --headless</code> converts
   the picture), whichever way the file came: <code>AnimatedCanvasSprite.on_load_file_event</code> answers
   whether it finished, and a drop or an <abbr title="Artificial intelligence: here, the local AI service's language models">AI</abbr> answer goes no further when it did not; a picture a
   film strip can't read is shown by the same reporter
-  (bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md). In a
+  (bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md). A dropped file gets one answer
+  from each target, asked in turn (each film strip, then the canvas; <code>drop_answer.py</code>): taken,
+  refused with its reason, or not mine (the pointer is elsewhere). Only "not mine" passes the drop
+  on; a refusal is shown in the same box ("Drop not taken: a film strip takes pictures (.png, ...),
+  not NAME (PATH)", likewise for the canvas, or the failed load's own "Error loading sprite"
+  message) and no second target handles the file. The film strips and the canvas take the same
+  picture formats (.png, .jpg, .jpeg, .bmp, .gif: the one list <code>PICTURE_EXTENSIONS</code> in
+  <code>drop_answer.py</code>, read by both and by the refusals), the canvas also sprite files (.toml); every
+  picture is converted in memory as a .png is. A drop on no target says nothing
+  (bugs/2026-12-27-bitmappy-drops-that-are-not-taken-say-why.md). In a
   browser a Save whose download the page cannot start is shown like a failed save ("Error saving
   NAME: why") and does not count as saved.</p>
 <h2 id="bootstrap-main-loop">Bootstrap &amp; Main Loop<a class="headerlink" href="#bootstrap-main-loop" title="Permanent link">#</a></h2>
@@ -3919,7 +3928,14 @@ onion manager then follows the sprite's frames (<code>OnionSkinningManager.follo
 read or change it moves the marks to where their frames are now, so a frame inserted, deleted or
 moved by any code keeps its own mark and takes no other's. Each mark knows whether the user set it
 (Shift+click, a controller's Y) or a default did (opening a sprite, O's window); O recomputes its
-3-frame window only when no mark is the user's.
+3-frame window only when no mark is the user's. The marks are kept by animation name, so an
+animation that is removed (a delete, or the undo of an add) takes its marks with it
+(<code>OnionSkinningManager.take_animation_marks</code>), and the command that puts it back gives them back
+(<code>AnimationAddCommand</code>): a new or renamed animation that takes the name shows none of them.
+The sprite has one animation order, that of <code>AnimatedSprite.animation_data</code> (<code>animation_order</code> reads
+it, a loaded file's first): no second list is kept in step with it. Every film strip's tabs are
+built with its editor set, so with several animations each strip has its delete tab as soon as it is
+built, after any load.
 While M is held, transparency shows as magenta instead of the checkerboard
 (<code>glitchygames.ui.checkerboard.show_transparency_as_magenta</code>, the engine context's switch that
 <code>checkerboard_surface</code> reads): each press and release asks for one repaint of the canvas in its
@@ -4080,7 +4096,9 @@ which reads and writes the file; drag and drop is all the editor's (<code>FileIO
     subgraph DragDrop["Drag and Drop (FileIOManager)"]
         DROP_FILE["Dropped file"] --&gt; WHERE{"Where?"}
         WHERE --&gt;|"Film strip: image file"| FS_DROP["FilmStripSprite.on_drop_file_event()\non a frame: replace it\nelsewhere: insert a new frame"]
-        WHERE --&gt;|"Canvas: .toml or .png"| CLOAD
+        WHERE --&gt;|"Film strip: any other file"| REFUSED["Refused: the notice says what\nthe target takes (nothing else is asked)"]
+        WHERE --&gt;|"Canvas: .toml or a picture"| CLOAD
+        WHERE --&gt;|"Canvas: any other file"| REFUSED
     end
 
     subgraph Picture["A picture (.png), however it arrives"]
@@ -4174,7 +4192,7 @@ workarounds are in <code>CONTROLLER_CONTROLS_README.md</code> at the repository 
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 28, 2026 06:42:10 UTC">December 28, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 28, 2026 11:55:49 UTC">December 28, 2026</span>
   </span>
 
     
