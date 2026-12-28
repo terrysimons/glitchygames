@@ -24,6 +24,8 @@ from typing import TYPE_CHECKING, Any, TypeIs, cast, override
 
 import pygame
 
+from glitchygames.dirty_area_group import DirtyAreaGroup
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Container, Iterable, Iterator, Mapping
 
@@ -69,8 +71,8 @@ def call_sprite_handler(sprite: object, handler_name: str, *arguments: object) -
     return True
 
 
-class RemovalNotingGroup(pygame.sprite.LayeredDirty[Any]):
-    """The engine's sprite group: a ``LayeredDirty`` that notes who left (and joined) in a walk.
+class RemovalNotingGroup(DirtyAreaGroup):
+    """The engine's sprite group: a ``DirtyAreaGroup`` that notes who left (and joined) in a walk.
 
     Every pygame removal (``Sprite.kill()``, ``Group.remove()``, ``Group.empty()``) goes through
     ``remove_internal``, and every addition through ``add_internal``. While a walk over a snapshot
@@ -78,6 +80,9 @@ class RemovalNotingGroup(pygame.sprite.LayeredDirty[Any]):
     nothing left and nothing joined (nearly every frame) asks no membership question per sprite;
     one in which something did asks as it always did (the owner, 2026-12-28; the numbers and the
     reason are in bugs/2026-12-28-removal-hook-marks-who-left-during-a-walk.md).
+
+    It is the one engine group: being a ``DirtyAreaGroup`` it also covers a busy frame with one
+    rect (glitchygames/dirty_area_group.py), so a scene's group has both.
 
     A group that is not this class (a plain pygame group, or any container a game hands a scene)
     has no log: the walks fall back to asking ``membership_check`` for every sprite.
