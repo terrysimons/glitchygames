@@ -23,8 +23,10 @@
      process holds it) is raised at once with no chmod. Any other failure is raised as itself.
   2. `_publish_by_exclusive_copy` refuses an existing path or link (`os.path.lexists`:
      `FileExistsError`) before the exclusive create, which still guards the race.
-  3. `publish_aside` refuses a directory destination with `IsADirectoryError` before the rename,
-     on every platform; `write_aside_then_replace` still removes the aside.
+  3. `publish_aside` refuses a directory destination, a symbolic link to a directory included
+     (Windows cannot replace one: WinError 5; owner 2026-12-28), with `IsADirectoryError` before the
+     rename, on every platform. A link to a file is replaced itself and its target kept;
+     `write_aside_then_replace` still removes the aside.
 - **Defect class**: a rule enforced by a platform's own file-system behavior instead of in code.
   Sweep of the other `os.replace`/`.replace(` and `O_EXCL` users: `grep -rn "O_EXCL\|\.replace(" src`
   found `O_EXCL` only in `output_files.py`; every output goes through `publish_aside`, so
@@ -35,3 +37,7 @@
   (tests/test_output_files.py), faked from the Windows contract; four failed before the fix.
   A locked writable file (no chmod, one attempt) and a read-only locked file (bit restored) are
   tested too.
+
+- **Second Windows run (job 9108)**: one test never pinned `sys.platform` and took the Windows retry
+  on real Windows (now pinned to `linux`); a directory link was claimed replaceable on every
+  platform (now refused).

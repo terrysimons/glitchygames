@@ -129,6 +129,7 @@ class TestReplacingAReadOnlyFileOnWindows:
         destination = tmp_path / 'golden.jsonl.gz'
         destination.write_bytes(b'the old NEW')
         destination.chmod(0o444)
+        mocker.patch.object(sys, 'platform', 'linux')
         replace = mocker.patch.object(
             Path, 'replace', autospec=True, side_effect=PermissionError(errno.EACCES, 'refused')
         )
@@ -185,23 +186,6 @@ class TestReplacingAReadOnlyFileOnWindows:
 
         assert replace.call_count == 1
 
-    def test_a_symbolic_link_to_a_directory_is_replaced_not_refused(self, tmp_path: Path) -> None:
-        """The rename replaces the link itself, as on every platform."""
-        folder = tmp_path / 'folder'
-        folder.mkdir()
-        destination = tmp_path / 'link'
-        destination.symlink_to(folder, target_is_directory=True)
-
-        write_aside_then_replace(
-            destination=destination,
-            write=lambda aside: aside.write_bytes(b'new'),
-            replace_existing=True,
-        )
-
-        assert not destination.is_symlink()
-        assert destination.read_bytes() == b'new'
-        assert folder.is_dir()
-
 
 class TestADirectoryDestinationIsRefusedTheSameEverywhere:
     """Windows says only "Access is denied" for a directory: the check comes before the rename."""
@@ -224,6 +208,47 @@ class TestADirectoryDestinationIsRefusedTheSameEverywhere:
         replace.assert_not_called()
         assert destination.is_dir()
         assert list(tmp_path.iterdir()) == [destination]
+
+    def test_a_symbolic_link_to_a_directory_is_refused_like_a_directory(
+        self, mocker, tmp_path: Path
+    ) -> None:
+        """Windows cannot replace a directory link (WinError 5): no platform does."""
+        folder = tmp_path / 'folder'
+        folder.mkdir()
+        destination = tmp_path / 'link'
+        destination.symlink_to(folder, target_is_directory=True)
+        replace = mocker.patch.object(Path, 'replace', autospec=True)
+
+        with pytest.raises(IsADirectoryError, match=r'[Dd]irectory'):
+            write_aside_then_replace(
+                destination=destination,
+                write=lambda aside: aside.write_bytes(b'new'),
+                replace_existing=True,
+            )
+
+        replace.assert_not_called()
+        assert destination.is_symlink()
+        assert folder.is_dir()
+        assert sorted(path.name for path in tmp_path.iterdir()) == ['folder', 'link']
+
+    def test_a_symbolic_link_to_a_file_is_replaced_itself_and_its_target_kept(
+        self, tmp_path: Path
+    ) -> None:
+        """The rename replaces the link, never what it points to (as before)."""
+        target = tmp_path / 'target.txt'
+        target.write_bytes(b'target')
+        destination = tmp_path / 'link'
+        destination.symlink_to(target)
+
+        write_aside_then_replace(
+            destination=destination,
+            write=lambda aside: aside.write_bytes(b'new'),
+            replace_existing=True,
+        )
+
+        assert not destination.is_symlink()
+        assert destination.read_bytes() == b'new'
+        assert target.read_bytes() == b'target'
 
     def test_publish_aside_keeps_the_finished_partial_file_when_it_refuses(
         self, tmp_path: Path
@@ -614,8 +639,7 @@ class TestWriteTextWhole:
         destination = tmp_path / 'record'
         destination.mkdir()
 
-        # The platform picks which: replacing a directory with a file is refused
-        with pytest.raises((IsADirectoryError, PermissionError)):
+        with pytest.raises(IsADirectoryError):
             write_text_whole(destination=destination, text=self.TEXT)
 
         assert sorted(path.name for path in tmp_path.iterdir()) == ['record']

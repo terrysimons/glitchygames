@@ -159,8 +159,9 @@ def _replace_destination(*, aside: Path, destination: Path) -> None:
     """Rename the finished partial file over the destination, the same on every platform.
 
     A directory at the destination is refused with ``IsADirectoryError`` before the rename
-    (POSIX says so by itself; Windows only says "Access is denied"). Windows also refuses to
-    replace a read-only file, where POSIX needs only the folder's permission: when the
+    (POSIX says so by itself; Windows only says "Access is denied"), a symbolic link to a
+    directory included (Windows cannot replace one either, so no platform does). Windows also
+    refuses to replace a read-only file, where POSIX needs only the folder's permission: when the
     destination is a read-only regular file (not a link, not a directory) and the rename fails
     with ``PermissionError`` on Windows, its read-only bit is cleared and the rename tried once
     more; if that fails too the bit is put back. A ``PermissionError`` on a writable file (another
@@ -178,7 +179,8 @@ def _replace_destination(*, aside: Path, destination: Path) -> None:
         OSError: The second try failed (the read-only bit is put back first).
 
     """
-    if destination.is_dir() and not destination.is_symlink():
+    if destination.is_dir():
+        # A symbolic link to a directory too (is_dir follows it): Windows cannot replace one
         raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), str(destination))
     try:
         aside.replace(destination)
