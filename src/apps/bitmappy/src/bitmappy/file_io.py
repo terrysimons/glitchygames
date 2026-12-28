@@ -17,10 +17,19 @@ from typing import TYPE_CHECKING
 
 import pygame
 
+from glitchygames.checks import required
 from glitchygames.input.state import current_input
 from glitchygames.sprites.sprite_text import surface_rgba_pixels
 
 from .constants import PNG_CONVERSION_FAILED_MESSAGE
+from .drop_answer import (
+    CANVAS_EXTENSIONS,
+    DropAnswer,
+    DropOutcome,
+    not_mine,
+    refusal_of_a_kind,
+    taken,
+)
 from .toml_processing import sprite_text_from_pixels
 
 if TYPE_CHECKING:
@@ -102,38 +111,47 @@ class FileIOManager:
             self._report_load_failure(file_name=file_path, error=error)
             return
 
-        # First, check if any film strip sprites can handle the drop
-        if self._try_film_strip_drop(event):
-            return
+        # One answer per target (drop_answer.py): the first target that is not "not mine" ends the
+        # drop. A refusal is shown to the player and goes no further, so no second target handles
+        # a drop the first refused.
+        answer = self._try_film_strip_drop(event)
+        if not answer.ends_the_drop:
+            answer = self._try_canvas_drop(file_path)
+        if answer.outcome is DropOutcome.REFUSED:
+            self._report_refused_drop(file_name=file_path, answer=answer)
 
-        # If no film strip handled it, check if drop is on the canvas
-        self._try_canvas_drop(file_path)
-
-    def _try_film_strip_drop(self, event: events.DropFileEvent) -> bool:
-        """Try to handle a file drop via film strip sprites.
+    def _try_film_strip_drop(self, event: events.DropFileEvent) -> DropAnswer:
+        """Ask each film strip in turn about the drop, until one says it is not "not mine".
 
         Args:
             event: The pygame event containing the dropped file information.
 
         Returns:
-            True if a film strip handled the drop, False otherwise.
+            DropAnswer: The first strip's answer that is taken or refused; not mine if no strip
+            has the drop under the pointer.
 
         """
         for strip_name, film_strip_sprite in self._film_strip_sprites().items():
             try:
-                if film_strip_sprite.on_drop_file_event(event):
-                    self.log.info("Film strip '%s' handled the drop", strip_name)
-                    return True
+                answer = film_strip_sprite.on_drop_file_event(event)
             except AttributeError, TypeError, ValueError, OSError, pygame.error:
                 self.log.exception('Error in film strip drop handler')
                 continue
-        return False
+            if answer.ends_the_drop:
+                self.log.info("Film strip '%s' answered the drop: %s", strip_name, answer.outcome)
+                return answer
+        return not_mine()
 
-    def _try_canvas_drop(self, file_path: str) -> None:
-        """Try to handle a file drop on the canvas.
+    def _try_canvas_drop(self, file_path: str) -> DropAnswer:
+        """Take or refuse a file dropped on the canvas.
 
         Args:
             file_path: Path to the dropped file.
+
+        Returns:
+            DropAnswer: Not mine when the pointer is not over the canvas; refused when the file
+            is of a kind the canvas does not take; taken once the load has been asked for (a load
+            the canvas refuses is shown by the canvas itself).
 
         """
         # Get current mouse position since drop events don't include position
@@ -145,16 +163,37 @@ class FileIOManager:
             and canvas.rect.collidepoint(mouse_position)
         ):
             self.log.info('Drop not on canvas or film strip - ignoring drop at %s', mouse_position)
-            return
+            return not_mine()
 
         self.log.info('Drop detected on canvas at %s', mouse_position)
-        if file_path.lower().endswith(('.png', '.toml')):
-            # The canvas opens it as Load does: a picture is converted there, in memory, and
-            # opens with no file name (one path for every way a picture arrives)
-            self.log.info('Sprite file or picture dropped - loading it')
-            self._load_dropped_file(file_path)
-        else:
+        if not file_path.lower().endswith(CANVAS_EXTENSIONS):
             self.log.info('Unsupported file type dropped on canvas: %s', file_path)
+            return refusal_of_a_kind(
+                target='the canvas',
+                takes='sprite files and pictures',
+                extensions=CANVAS_EXTENSIONS,
+                file=file_path,
+            )
+        # The canvas opens it as Load does: a picture is converted there, in memory, and
+        # opens with no file name (one path for every way a picture arrives)
+        self.log.info('Sprite file or picture dropped - loading it')
+        self._load_dropped_file(file_path)
+        return taken()
+
+    def _report_refused_drop(self, *, file_name: str, answer: DropAnswer) -> None:
+        """Show the player why a target refused the drop (the notice a failed load uses).
+
+        Args:
+            file_name: The dropped file.
+            answer: The refusal: an error that stopped a load, or the reason in words.
+
+        """
+        if answer.error is not None:
+            self._report_load_failure(file_name=file_name, error=answer.error)
+            return
+        # The editor makes its canvas in its __init__, before any event can reach it
+        canvas = required(self._canvas(), what="the editor's canvas")
+        canvas.report_refused_drop(file_name=file_name, reason=answer.reason)
 
     # ──────────────────────────────────────────────────────────────────────
     # PNG-to-TOML conversion pipeline

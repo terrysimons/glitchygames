@@ -80,6 +80,13 @@ ALLOWED_BINARY = {
         1,
         "hashes a font file's or license artifact's bytes (every lookup and the cache's verify)",
     ),
+    ('glitchygames/output_files.py', '_publish_by_exclusive_copy'): (
+        1,
+        (
+            'writes the claimed name with the finished file copied byte for byte: a text mode '
+            'would change its line ends'
+        ),
+    ),
     ('glitchygames/output_files.py', 'output_refusal'): (
         1,
         "opens the output 'ab' only to learn whether it can be written; writes nothing",

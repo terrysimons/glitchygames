@@ -330,6 +330,99 @@ def test_sound_render_to_an_unwritable_path_cannot_write_output(tmp_path, capsys
     assert f'{directory} is a directory' in capsys.readouterr().err
 
 
+def test_sound_render_refuses_to_replace_a_file_that_is_already_there(tmp_path, capsys):
+    """An existing --sound-output is refused (CANNOT_WRITE_OUTPUT) and left as it was."""
+    sound_file = tmp_path / 'pickups.toml'
+    sound_file.write_text(COIN_FILE, encoding='utf-8')
+    output = tmp_path / 'coin.wav'
+    output.write_bytes(b'an earlier render')
+
+    status = command.main(['sound-render', f'{sound_file}#coin', '--sound-output', str(output)])
+
+    captured = capsys.readouterr()
+    assert status == ExitCode.CANNOT_WRITE_OUTPUT
+    assert f'{output}: already exists; not replacing it' in captured.err
+    assert not captured.out
+    assert output.read_bytes() == b'an earlier render'
+    assert sorted(path.name for path in tmp_path.iterdir()) == sorted([
+        sound_file.name,
+        output.name,
+    ])
+
+
+@pytest.mark.parametrize('appears_as', ['file', 'dangling-link'])
+def test_sound_render_refuses_a_file_that_appears_while_it_renders(
+    tmp_path, capsys, mocker, appears_as
+):
+    """A name taken after the pre-run check and before the publish is kept, not replaced."""
+    sound_file = tmp_path / 'pickups.toml'
+    sound_file.write_text(COIN_FILE, encoding='utf-8')
+    output = tmp_path / 'coin.wav'
+    link_target = tmp_path / 'link-target'
+    real_to_pcm16 = audio_offline.to_pcm16
+
+    def convert_then_let_the_name_be_taken(frames):
+        if appears_as == 'file':
+            output.write_bytes(b'made in between')
+        else:
+            output.symlink_to(link_target)
+        return real_to_pcm16(frames)
+
+    mocker.patch.object(audio_offline, 'to_pcm16', side_effect=convert_then_let_the_name_be_taken)
+
+    status = command.main(['sound-render', f'{sound_file}#coin', '--sound-output', str(output)])
+
+    captured = capsys.readouterr()
+    assert status == ExitCode.CANNOT_WRITE_OUTPUT
+    assert f'{output}: already exists; not replacing it' in captured.err
+    assert not captured.out
+    assert not link_target.exists()
+    if appears_as == 'file':
+        assert output.read_bytes() == b'made in between'
+    else:
+        assert output.is_symlink()
+    assert sorted(path.name for path in tmp_path.iterdir()) == sorted([
+        sound_file.name,
+        output.name,
+    ])
+
+
+def test_sound_render_on_a_filesystem_without_hard_links_writes_and_never_replaces(
+    tmp_path, capsys, mocker
+):
+    """No hard links: the WAV is written by an exclusive copy; a taken name is still refused."""
+    sound_file = tmp_path / 'pickups.toml'
+    sound_file.write_text(COIN_FILE, encoding='utf-8')
+    output = tmp_path / 'coin.wav'
+    mocker.patch(
+        'glitchygames.output_files.os.link', side_effect=PermissionError(errno.EPERM, 'no links')
+    )
+
+    first_status = command.main([
+        'sound-render',
+        f'{sound_file}#coin',
+        '--sound-output',
+        str(output),
+    ])
+    first_bytes = output.read_bytes()
+    capsys.readouterr()
+    second_status = command.main([
+        'sound-render',
+        f'{sound_file}#coin',
+        '--sound-output',
+        str(output),
+    ])
+
+    assert first_status == ExitCode.SUCCESS
+    assert second_status == ExitCode.CANNOT_WRITE_OUTPUT
+    assert f'{output}: already exists; not replacing it' in capsys.readouterr().err
+    assert output.read_bytes() == first_bytes
+    assert sorted(path.name for path in tmp_path.iterdir()) == sorted([
+        sound_file.name,
+        output.name,
+    ])
+
+
 def test_sound_render_without_an_output_is_refused(tmp_path):
     """``--sound-output`` is required: without it the tool is refused, OPTIONS_REFUSED."""
     sound_file = tmp_path / 'pickups.toml'
@@ -636,25 +729,29 @@ def test_migrate_refuses_a_file_that_appears_while_it_writes(tmp_path, capsys, m
     assert sorted(path.name for path in tmp_path.iterdir()) == sorted([recipes.name, migrated.name])
 
 
-def test_migrate_on_a_filesystem_without_hard_links_fails_closed_naming_why(
+def test_migrate_on_a_filesystem_without_hard_links_still_writes_and_never_replaces(
     tmp_path, capsys, mocker
 ):
-    """No hard links (FAT, some network mounts): exit 73, the message names the cause, no file."""
+    """No hard links (FAT, some network mounts): the file is written by an exclusive copy.
+
+    A second run is refused with exit 73 and the first result is kept, as with hard links.
+    """
     recipes = write_recipes(tmp_path, MIGRATABLE_RECIPES)
+    migrated = tmp_path / f'recipes{MIGRATED_SUFFIX}'
     mocker.patch(
         'glitchygames.output_files.os.link', side_effect=PermissionError(errno.EPERM, 'no links')
     )
 
-    status = command.main(['sound-migrate', str(recipes)])
+    first_status = command.main(['sound-migrate', str(recipes)])
+    first_text = migrated.read_text(encoding='utf-8')
+    capsys.readouterr()
+    second_status = command.main(['sound-migrate', str(recipes)])
 
-    captured = capsys.readouterr()
-    assert status == ExitCode.CANNOT_WRITE_OUTPUT
-    assert "this folder's filesystem does not support the no-replace write (hard links)" in (
-        captured.err
-    )
-    assert '--migrated-output' in captured.err
-    assert not captured.out
-    assert [path.name for path in tmp_path.iterdir()] == [recipes.name]
+    assert first_status == ExitCode.SUCCESS
+    assert second_status == ExitCode.CANNOT_WRITE_OUTPUT
+    assert f'{migrated}: already exists; not replacing it' in capsys.readouterr().err
+    assert migrated.read_text(encoding='utf-8') == first_text
+    assert sorted(path.name for path in tmp_path.iterdir()) == sorted([recipes.name, migrated.name])
 
 
 def test_migrate_refuses_a_dangling_symbolic_link_at_the_target(tmp_path, capsys):

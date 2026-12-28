@@ -47,6 +47,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Self
 
 from glitchygames.exit_codes import ExitCode
+from glitchygames.output_files import write_aside_then_replace
 from glitchygames.process import TimeoutExpired, run_command, with_options_appended
 
 if TYPE_CHECKING:
@@ -176,7 +177,11 @@ def write_digest_file(*, path: Path, digests: Sequence[str], divergence: str | N
         for frame_number, digest in enumerate(digests)
     ]
     lines.append(json.dumps({DIGEST_DIVERGENCE_FIELD: divergence}))
-    path.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+    text = '\n'.join(lines) + '\n'
+    # Aside, then moved over a digest file that is there: a crash leaves the old file whole
+    write_aside_then_replace(
+        destination=path, write=lambda aside: aside.write_text(text, encoding='utf-8')
+    )
 
 
 def read_digest_file(*, path: Path) -> tuple[list[str], str | None]:

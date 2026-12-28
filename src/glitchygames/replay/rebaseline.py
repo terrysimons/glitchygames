@@ -62,9 +62,11 @@ The rules:
    that ran (not the one it left part way through) and the run exits
    ``ExitCode.REBASELINE_INPUT_LOST`` (rule 5). A partial file that cannot be written is
    refused before the replay starts, on one line, with ``ExitCode.CANNOT_WRITE_OUTPUT``
-   (``GameEngine._refuse_unwritable_outputs``). If
-   the final move fails, the finished partial file is kept, its path logged and printed, and
-   the run exits ``ExitCode.CANNOT_WRITE_OUTPUT``.
+   (``GameEngine._refuse_unwritable_outputs``, which also asks about NEW itself). The recorder
+   streams into ``NEW.partial`` and moves it over NEW when it closes, through the one publish step
+   (``glitchygames.output_files.publish_aside``): a killed rebaseline leaves ``NEW.partial``
+   (its frames so far, readable) and NEW as it was. If the final move fails, NEW is left as it was,
+   the error is logged and printed, and the run exits ``ExitCode.CANNOT_WRITE_OUTPUT``.
 5. Output: the summary (``RebaselineSummary.describe``) is printed to stdout instead of the
    replay's report, e.g. ``Rebaselined 9800 frames to NEW: 412 frames differ (first at 6120:
    sprite Ball#2 rect expected [412, 300, 16, 16], got [412, 301, 16, 16]); sprites affected:
@@ -434,8 +436,8 @@ class Rebaseline:
 
     Attributes:
         destination: NEW's file.
-        write_failed: True once ``write`` could not move the partial file into place (the
-            engine then exits ``ExitCode.CANNOT_WRITE_OUTPUT``).
+        write_failed: True once ``write`` found the recording could not be written (the engine
+            then exits ``ExitCode.CANNOT_WRITE_OUTPUT``).
 
     """
 
@@ -465,7 +467,7 @@ class Rebaseline:
         self._source_path = source_path
         self.destination = destination
         self.write_failed = False
-        self._partial_path = partial_path(destination=destination)
+        self._recorder: GameplayRecorder | None = None
 
     def start_recording(self: Self) -> GameplayRecorder:
         """Open the partial file and install recording doors over the replay (rule 3).
@@ -499,7 +501,10 @@ class Rebaseline:
                 **header.get(OPTIONS_HEADER_FIELD, {}),
                 RANDOM_SEED_HEADER_FIELD: replay_seed,
             }
-        recorder = GameplayRecorder(path=self._partial_path, header=header)
+        # NEW's own path: the recorder streams into NEW.partial and moves it over NEW when it
+        # closes (replace_existing: a rebaseline replaces NEW on purpose)
+        recorder = GameplayRecorder(path=self.destination, header=header, replace_existing=True)
+        self._recorder = recorder
         install_sources(
             sources=RecordingSources(
                 inner=active_sources(), recorder=recorder, replayed=self._replay_sources
@@ -509,44 +514,32 @@ class Rebaseline:
         return recorder
 
     def write(self: Self, *, result: ReplayResult) -> str:
-        """Move the closed recording into place and summarize the rebaseline (rules 4 and 5).
+        """Summarize the rebaseline once its recording closed and moved into place (rules 4, 5).
 
-        Lost input (rule 2) is logged as a warning. A failed move keeps the partial file, logs
-        it as an error and sets ``write_failed``.
+        The recorder moved ``NEW.partial`` over NEW when it closed (the one publish step,
+        ``glitchygames.output_files.publish_aside``). Lost input (rule 2) is logged as a warning.
+        A recording that could not be written (the recorder's ``write_failed``, already logged
+        as an error) sets ``write_failed``.
 
         Args:
             result: The replay's settled result.
 
         Returns:
-            The summary line, then (after a failed move) a line saying where the recording is.
+            The summary line, then (after a failed write) a line saying NEW was not written.
 
         """
         summary = RebaselineSummary.from_result(result=result, path=self.destination)
         lost_input = summary.describe_lost_input()
         if lost_input is not None:
             LOG.warning('The rebaseline lost recorded input: %s', lost_input)
-        move_error: OSError | None = None
-        try:
-            self._partial_path.replace(self.destination)
-        except OSError as error:
-            move_error = error
-        if move_error is None:
+        if self._recorder is None or not self._recorder.write_failed:
             return summary.describe()
         self.write_failed = True
-        # Logged without a traceback: the message says what failed and where the recording is
-        LOG.error(
-            'Could not move the rebaselined recording %s to %s (%s); it is kept at %s',
-            self._partial_path,
-            self.destination,
-            move_error,
-            self._partial_path,
-        )
         return (
-            f'{summary.describe()}\n{self._partial_path} could not be moved to '
-            f'{self.destination} ({move_error}); the rebaselined recording is kept there'
+            f'{summary.describe()}\n{self.destination} could not be written '
+            '(the file that was there, if any, is unchanged)'
         )
 
     def discard(self: Self) -> None:
-        """Remove the partial recording of a run that ended early (rule 4)."""
-        self._partial_path.unlink(missing_ok=True)
+        """Say a run that ended early wrote nothing (rule 4): the engine gave its recording up."""
         LOG.warning('The rebaseline ended early; %s was not written', self.destination)

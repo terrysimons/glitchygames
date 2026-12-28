@@ -16,6 +16,7 @@ import gzip
 import importlib.metadata
 import itertools
 import json
+import logging
 import os
 import platform
 import signal
@@ -27,6 +28,7 @@ from typing import TYPE_CHECKING, Any, ClassVar, Self, override
 import pygame
 import pytest
 
+from glitchygames import tracing as tracing_module
 from glitchygames.effects.shake import Shake, ShakeStyle
 from glitchygames.engine import game_engine as game_engine_module
 from glitchygames.events import FPSEVENT
@@ -39,6 +41,7 @@ from glitchygames.input.stand_in_devices import StandInDeviceSources, stand_in_r
 from glitchygames.input.state import IDLE_INPUT, apply_snapshot_changes
 from glitchygames.live_sources import LiveSources
 from glitchygames.logical_names import logical_name
+from glitchygames.output_files import partial_path
 from glitchygames.process import OutputCapture, run_command
 from glitchygames.randomness import engine_random
 from glitchygames.recording import (
@@ -1207,6 +1210,87 @@ class TestTheRecordingHeader:
         assert 'lexend-regular' in recorded_font_ids
 
 
+class TestARecordingIsANewFile:
+    """--record-trace writes a new file: one already there is refused, never replaced."""
+
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot write --record-trace')
+    def test_a_recording_over_a_file_already_there_is_refused_and_leaves_it_as_it_was(
+        self, mocker, tmp_path, caplog
+    ):
+        """--record-trace PATH with PATH there: CANNOT_WRITE_OUTPUT, one line, no byte changed."""
+        recording_path = tmp_path / 'earlier.jsonl.gz'
+        recording_path.write_bytes(b'an earlier recording')
+        caplog.clear()
+        with engine_run_environment(mocker), pytest.raises(SystemExit) as exit_info:
+            run_engine('--record-trace', str(recording_path))
+        assert exit_info.value.code == ExitCode.CANNOT_WRITE_OUTPUT
+        refusals = [record for record in caplog.records if 'Cannot write' in record.getMessage()]
+        assert len(refusals) == 1
+        assert f'{recording_path}: already exists; not replacing it' in refusals[0].getMessage()
+        assert refusals[0].exc_info is None
+        assert recording_path.read_bytes() == b'an earlier recording'
+        assert Script.logic_dts == []
+
+    @pytest.mark.draws_frames
+    @pytest.mark.expected_log('ERROR', 'game.recording', 'already exists; not replacing it')
+    @pytest.mark.parametrize('appears_as', ['file', 'dangling-link'])
+    def test_a_file_that_appears_during_the_run_is_kept_and_the_recording_is_not_lost(
+        self, mocker, tmp_path, caplog, appears_as
+    ):
+        """A name taken between the pre-run check and the end of the run is never replaced.
+
+        The recording streams into ``PATH.partial`` and is linked into place only when the run
+        ends: the run exits CANNOT_WRITE_OUTPUT, the file (or the dangling link, not followed)
+        stays as it was, and the finished recording is kept as the partial file.
+        """
+        recording_path = tmp_path / 'appears.jsonl.gz'
+        link_target = tmp_path / 'link-target'
+        real_publish = tracing_module.publish_aside
+
+        def publish_after_the_name_is_taken(**arguments):
+            if appears_as == 'file':
+                recording_path.write_bytes(b'made in between')
+            else:
+                recording_path.symlink_to(link_target)
+            return real_publish(**arguments)
+
+        mocker.patch.object(tracing_module, 'publish_aside', publish_after_the_name_is_taken)
+        with engine_run_environment(mocker):
+            _schedule_quit_in_arrival()
+            with pytest.raises(SystemExit) as exit_info:
+                run_engine('--record-trace', str(recording_path))
+        assert exit_info.value.code == ExitCode.CANNOT_WRITE_OUTPUT
+        assert f'{recording_path}: already exists; not replacing it' in caplog.text
+        assert not link_target.exists()
+        if appears_as == 'file':
+            assert recording_path.read_bytes() == b'made in between'
+        else:
+            assert recording_path.is_symlink()
+        assert read_trace_result(path=tmp_path / 'appears.jsonl.gz.partial').is_complete
+
+    @pytest.mark.draws_frames
+    def test_the_engine_logs_where_the_partial_recording_is_when_it_starts(
+        self, mocker, tmp_path, caplog
+    ):
+        """A killed run leaves ``PATH.partial``: the start says so, naming it."""
+        recording_path = tmp_path / 'logged.jsonl.gz'
+        caplog.set_level(logging.INFO, logger='game.engine')
+        with engine_run_environment(mocker):
+            _schedule_quit_in_arrival()
+            run_engine('--record-trace', str(recording_path))
+        assert f'{recording_path}.partial' in caplog.text
+        assert 'where a killed run leaves it' in caplog.text
+
+    @pytest.mark.draws_frames
+    def test_a_recording_to_a_new_path_is_written_as_before(self, mocker, tmp_path):
+        """--record-trace to a path that is not there writes the recording."""
+        recording_path = tmp_path / 'new.jsonl.gz'
+        with engine_run_environment(mocker):
+            _schedule_quit_in_arrival()
+            run_engine('--record-trace', str(recording_path))
+        assert read_trace_result(path=recording_path).is_complete
+
+
 class TestRecordingEdgeCases:
     """Recording set-up that the normal run does not reach."""
 
@@ -1525,3 +1609,20 @@ class TestRecordingEdgeCases:
             engine.stop_trace_recording()
 
             assert engine.trace_recorder is None
+
+
+class TestGivingARecordingUp:
+    """A run that must write nothing gives its recording up instead of closing it."""
+
+    def test_giving_a_recording_up_publishes_nothing_and_leaves_no_partial_file(self, tmp_path):
+        """``stop_trace_recording(publish=False)``: what a rebaseline that ended early does."""
+        path = tmp_path / 'session.jsonl.gz'
+        with constructed_engine() as engine:
+            engine.start_trace_recording(path=path)
+            assert partial_path(destination=path).is_file()
+            engine.stop_trace_recording(publish=False)
+
+            assert engine.trace_recorder is None
+            assert engine.recording_write_failed is False
+
+        assert list(tmp_path.iterdir()) == []

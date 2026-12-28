@@ -112,7 +112,7 @@ from glitchygames.input.state import current_input, reset_current_input, set_cur
 from glitchygames.live_sources import LiveSources
 from glitchygames.logical_names import logical_name
 from glitchygames.machine_state import current_machine_state
-from glitchygames.output_files import output_refusal, partial_path
+from glitchygames.output_files import destination_refusal, output_refusal, partial_path
 from glitchygames.randomness import seed_engine_random
 from glitchygames.read_only_views import ClassOnlyView, ReadOnlyView, ReadOnlyViews
 from glitchygames.recording import (
@@ -1265,6 +1265,11 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
     # RecordingSources it installs write to it. A class default so it reads None on an engine
     # whose __init__ did not run.
     trace_recorder: GameplayRecorder | None = None
+    # False: --record-trace PATH refuses a PATH that is already there (CANNOT_WRITE_OUTPUT,
+    # before anything is opened: bugs/2026-12-27-record-trace-and-sound-render-replace-a-file.md).
+    # A tool that re-records a file on purpose (record-session, the golden harness) sets it True
+    # on its engine before ``__init__`` runs, which is when the outputs are checked.
+    replaces_an_existing_recording: bool = False
     # True once a recording's file could not be written (GameplayRecorder.write_failed, read as
     # it is closed): the run then exits CANNOT_WRITE_OUTPUT (BUGS.md #82). Set on the instance
     # only; the class default reads False on an engine whose __init__ did not run.
@@ -3137,10 +3142,18 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         midi_ports = [descriptor.to_json() for descriptor in registry.take_opened_midi_ports()]
         if midi_ports:
             header[MIDI_PORTS_HEADER_FIELD] = midi_ports
-        recorder = GameplayRecorder(path=path, header=header)
+        recorder = GameplayRecorder(
+            path=path, header=header, replace_existing=self.replaces_an_existing_recording
+        )
         install_sources(sources=RecordingSources(inner=inner, recorder=recorder))
         self.trace_recorder = recorder
-        self.log.info('Recording gameplay to %s (random seed %s)', path, self.random_seed)
+        self.log.info(
+            'Recording gameplay to %s (random seed %s); written to %s until the run ends, '
+            'which is where a killed run leaves it',
+            path,
+            self.random_seed,
+            recorder.partial_path,
+        )
         return recorder
 
     def _start_requested_trace_recording(self: Self) -> None:
@@ -3156,17 +3169,25 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         if record_trace_path is not None:
             self.start_trace_recording(path=Path(record_trace_path))
 
-    def stop_trace_recording(self: Self) -> None:
+    def stop_trace_recording(self: Self, *, publish: bool = True) -> None:
         """Close the recording, if one is running.
 
         The ``RecordingSources`` stay installed (the run is ending); with the recorder closed
         they only delegate.
+
+        Args:
+            publish: False gives the recording up instead (nothing is moved into place and its
+                partial file is removed): a rebaseline that ended early writes nothing.
+
         """
         recorder = self.trace_recorder
         if recorder is None:
             return
         self.trace_recorder = None
-        recorder.close()
+        if publish:
+            recorder.close()
+        else:
+            recorder.discard()
         if recorder.write_failed:
             self.recording_write_failed = True
 
@@ -3526,8 +3547,10 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         """Exit with ExitCode.CANNOT_WRITE_OUTPUT if an output file of the run cannot be written.
 
         Checked before any game code runs (``glitchygames.output_files.output_refusal``):
-        ``--record-trace``'s recording, ``--rebaseline``'s partial file (NEW itself is only
-        moved into place at the end: glitchygames/replay/rebaseline.py, rule 4) and
+        ``--record-trace``'s recording (refused when a file is already there, unless the tool
+        re-records on purpose), ``--rebaseline``'s partial file and NEW (the partial file is
+        written first and renamed over NEW at the end, so NEW is only checked not to be a
+        directory: ``destination_refusal``; glitchygames/replay/rebaseline.py, rule 4) and
         ``--replay-digest``'s digest file. The refusal is logged on one line, without a
         traceback.
 
@@ -3535,18 +3558,36 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             options: The parsed options (a recording over a replay already refused).
 
         """
-        outputs: list[tuple[str, Path]] = []
+        # Each output with whether it may replace a file that is there. --record-trace means a
+        # new file unless a tool re-records one on purpose (``replaces_an_existing_recording``:
+        # ``record-session``); a rebaseline's partial file and a digest file are rewritten
+        outputs: list[tuple[str, Path, bool]] = []
+        refusals: list[tuple[str, str | None]] = []
         record_trace_path = options.get('record_trace')
         if record_trace_path is not None:
-            outputs.append(('--record-trace', Path(record_trace_path)))
+            outputs.append((
+                '--record-trace',
+                Path(record_trace_path),
+                self.replaces_an_existing_recording,
+            ))
         rebaseline_path = options.get('rebaseline')
         if rebaseline_path is not None:
-            outputs.append(('--rebaseline', partial_path(destination=Path(rebaseline_path))))
+            # The partial file is opened for writing; NEW is only renamed over (it may be there,
+            # even read-only: not opened or created here), so only a directory refuses it
+            outputs.append((
+                '--rebaseline',
+                partial_path(destination=Path(rebaseline_path)),
+                True,
+            ))
+            refusals.append(('--rebaseline', destination_refusal(path=Path(rebaseline_path))))
         replay_digest_path = options.get('replay_digest')
         if replay_digest_path is not None:
-            outputs.append(('--replay-digest', Path(replay_digest_path)))
-        for flag, path in outputs:
-            refusal_reason = output_refusal(path=path)
+            outputs.append(('--replay-digest', Path(replay_digest_path), True))
+        refusals.extend(
+            (flag, output_refusal(path=path, replace_existing=replace_existing))
+            for flag, path, replace_existing in outputs
+        )
+        for flag, refusal_reason in refusals:
             if refusal_reason is not None:
                 self.log.error('Cannot write %s: %s', flag, refusal_reason)
                 exit_with(exit_code=ExitCode.CANNOT_WRITE_OUTPUT)
@@ -4219,8 +4260,9 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
 
         """
         try:
-            # First, so the recording is complete even if a report below fails
-            self.stop_trace_recording()
+            # First, so the recording is complete even if a report below fails. A rebaseline that
+            # ended early writes nothing (rule 4 of glitchygames/replay/rebaseline.py)
+            self.stop_trace_recording(publish=self.rebaseline is None or run_ended_by is None)
         finally:
             # After closing: until then a repeated signal must stay ignored (exit_on_signal).
             # Even when closing failed, the replay is settled (its blocked input restored) and
@@ -5042,7 +5084,7 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         A replay exits with its own code (a divergence is ``REPLAY_DIVERGED``; never the
         ``INTERNAL_ERROR`` or ``INTERRUPTED`` of an early end), unless the viewer stepped back:
         then the replay restarts (``_restart_replay``), its window already closed. A rebaseline
-        whose new recording could not be moved into place (glitchygames/replay/rebaseline.py,
+        whose new recording could not be written (glitchygames/replay/rebaseline.py,
         rule 4), and a replay whose digest file could not be written (rule 12 of
         glitchygames/replay/driver.py), exit ``CANNOT_WRITE_OUTPUT``.
 

@@ -37,7 +37,6 @@ def _compiled(*, byte_count: int, name: str = 'kept') -> CompiledSprite:
         color_budget=None,
         color_palette=None,
         animations=MappingProxyType({'idle': (SpriteFrame(surface),)}),
-        animation_order=('idle',),
         animation_frame_intervals=MappingProxyType({'idle': 0.5}),
         loop_flags=MappingProxyType({'idle': True}),
         animations_without_frame_index=frozenset(),

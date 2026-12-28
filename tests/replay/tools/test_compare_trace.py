@@ -3094,7 +3094,10 @@ def test_a_step_back_across_a_pause_keeps_old_in_step(color_game, mocker, tmp_pa
 @pytest.mark.draws_frames
 def test_olds_own_pauses_are_skipped(color_game, mocker, tmp_path):
     """OLD paused where the live game did not: its pause screen's frames are never sent."""
-    pausing_old = record_a_pausing_run(color_game=color_game, path=tmp_path / 'old.jsonl.gz')
+    # Not old.jsonl.gz: the color_game fixture's OLD is already there, and a recording is a new file
+    pausing_old = record_a_pausing_run(
+        color_game=color_game, path=tmp_path / 'pausing-old.jsonl.gz'
+    )
 
     run = live_play(
         mocker=mocker,

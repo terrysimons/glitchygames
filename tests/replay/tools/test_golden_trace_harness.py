@@ -13,6 +13,8 @@ tests/world/test_gameplay_replay.py).
 
 from __future__ import annotations
 
+import errno
+import gzip
 import os
 import sys
 from typing import TYPE_CHECKING, Any, override
@@ -847,3 +849,49 @@ def test_a_golden_game_can_run_stand_in_devices_on_both_layers():
             )
             is True
         )
+
+
+def fail_the_third_gzip_write(mocker) -> None:
+    """Make a trace's third gzip write fail (the header and one frame go through): a full disk."""
+    real_write = gzip.GzipFile.write
+    calls = []
+
+    def write(stream, data):
+        calls.append(data)
+        if len(calls) > 2:
+            raise OSError(errno.ENOSPC, 'No space left on device')
+        return real_write(stream, data)
+
+    mocker.patch.object(gzip.GzipFile, 'write', new=write)
+
+
+@pytest.mark.draws_frames
+def test_a_golden_trace_replaces_the_file_there_whole(stand_in_project, tmp_path, monkeypatch):
+    """Re-recording over a golden replaces it, through a side file that is gone afterwards."""
+    monkeypatch.chdir(stand_in_project)
+    path = tmp_path / 'golden.jsonl.gz'
+    path.write_bytes(b'the old golden')
+
+    exit_code = run_game_flag_tool(options=golden_trace_options(path=path), game=NudgedScene)
+
+    assert exit_code == ExitCode.SUCCESS
+    assert read_trace(path=path)['frames']
+    assert not list(tmp_path.glob('*.partial'))
+
+
+@pytest.mark.expected_log('ERROR', 'game.tools', '--record-golden-trace: cannot write')
+@pytest.mark.draws_frames
+def test_a_golden_trace_whose_write_fails_part_way_leaves_the_old_file_whole(
+    stand_in_project, tmp_path, monkeypatch, mocker
+):
+    """A failure while writing: the old golden keeps its bytes, no side file is left."""
+    monkeypatch.chdir(stand_in_project)
+    path = tmp_path / 'golden.jsonl.gz'
+    path.write_bytes(b'the old golden')
+    fail_the_third_gzip_write(mocker)
+
+    exit_code = run_game_flag_tool(options=golden_trace_options(path=path), game=NudgedScene)
+
+    assert exit_code == ExitCode.CANNOT_WRITE_OUTPUT
+    assert path.read_bytes() == b'the old golden'
+    assert not list(tmp_path.glob('*.partial'))

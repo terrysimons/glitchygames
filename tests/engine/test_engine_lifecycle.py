@@ -1795,3 +1795,33 @@ class TestStartupOptions:
 
         (record,) = startup_option_records(caplog, game_name=game_class.NAME)
         assert option_shown(record=record, name='random_seed') == '5'
+
+
+class TestAPlainEngineRecordsOnlyANewFile:
+    """Every real game builds a plain ``GameEngine``: its ``--record-trace`` refuses a file there.
+
+    The harness's ``GoldenTraceEngine`` is a different class (it sets
+    ``replaces_an_existing_recording`` itself), so a test through it cannot tell what a game's
+    own engine does.
+    """
+
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot write --record-trace')
+    def test_an_existing_recording_is_refused_and_kept(self, mocker, tmp_path):
+        """A plain engine refuses a --record-trace PATH that is there: exit 73, bytes unchanged."""
+        recording = tmp_path / 'earlier.jsonl.gz'
+        recording.write_bytes(b'an earlier recording')
+        mocker.patch.object(
+            sys,
+            'argv',
+            ['test_engine_lifecycle', *ENGINE_ARGUMENTS, '--record-trace', str(recording)],
+        )
+
+        with pytest.raises(SystemExit) as exit_information:
+            GameEngine(game=FirstFrameGame)
+
+        assert exit_information.value.code == ExitCode.CANNOT_WRITE_OUTPUT
+        assert recording.read_bytes() == b'an earlier recording'
+
+    def test_the_engine_class_does_not_replace_by_default(self):
+        """Only a tool that re-records on purpose turns replacing on, never the engine's class."""
+        assert GameEngine.replaces_an_existing_recording is False

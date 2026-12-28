@@ -253,3 +253,49 @@ def test_the_tool_exits_non_zero_for_a_sprite_the_engine_refuses(tmp_path):
 
     assert completed.returncode != 0
     assert not (tmp_path / 'out' / 'refused.json').exists()
+
+
+ICON_TOOL = REPOSITORY_ROOT / 'src/quicklook/tools/make_app_icon.py'
+# Every macOS app icon slot: five sizes at two scales, and the catalog that lists them
+ICON_FILE_COUNT = 10
+
+
+def load_icon_tool():
+    """Return the icon tool's module (a script in QuickLook's tools, not an installed package).
+
+    Returns:
+        The module.
+
+    """
+    specification = importlib.util.spec_from_file_location('make_app_icon', ICON_TOOL)
+    assert specification is not None
+    assert specification.loader is not None
+    module = importlib.util.module_from_spec(specification)
+    specification.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.draws_frames
+@pytest.mark.black_frame_expected(reason='the tool sets its own 1x1 display mode')
+@pytest.mark.parametrize(
+    'sprite_name', ['small_heart.toml', 'player.toml'], ids=['still', 'animated']
+)
+def test_the_icon_tool_writes_the_icon_set_for_a_sprite(sprite_name, tmp_path, mocker):
+    """Run in process (a child adds no coverage): every icon size and Contents.json are written.
+
+    The tool reads the sprite's first animation through the sprite's public ``animation_order``
+    and ``animation_data``: it read private fields once, and broke when one was removed.
+    """
+    icon_set = tmp_path / 'AppIcon.appiconset'
+    mocker.patch.object(
+        sys, 'argv', ['make_app_icon.py', str(GOLDEN_DIRECTORY / sprite_name), str(icon_set)]
+    )
+    # The tool ends with pygame.quit(), which would take the test harness's display with it
+    mocker.patch('pygame.quit')
+
+    load_icon_tool().main()
+
+    contents = json.loads((icon_set / 'Contents.json').read_text())
+    assert len(contents['images']) == ICON_FILE_COUNT
+    for image in contents['images']:
+        assert (icon_set / image['filename']).stat().st_size > 0

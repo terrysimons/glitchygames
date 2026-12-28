@@ -17,8 +17,10 @@ from src.apps.bitmappy.tests.running_editor_support import (
     running_editor_with_posted_input,
 )
 
+from bitmappy.drop_answer import DropAnswer, DropOutcome
 from bitmappy.film_strip import FilmStripWidget
 from bitmappy.film_strip_sprite import FilmStripSprite
+from glitchygames.sprites.frame import SpriteFrame
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -50,14 +52,14 @@ def with_two_frames(editor: RunningEditor) -> Callable[[], list]:
 
 def drop_on_the_strip(
     editor: RunningEditor, mocker, *, path: Path, position: tuple[int, int]
-) -> bool:
+) -> DropAnswer:
     """Drop a file at a screen position, as the player's input, and say what the strip answered.
 
     The editor hands the drop to its film strip itself (through the engine's frame); a spy reads
     the strip's answer.
 
     Returns:
-        What the strip's drop handler returned: True if it took the file.
+        What the strip's drop handler returned: taken, refused or not mine.
 
     """
     handler = mocker.spy(editor.strip_sprite('strip_1'), 'on_drop_file_event')
@@ -126,7 +128,7 @@ class TestFilmStripDropPNG:
                 position=editor.frame_position(animation='strip_1', frame=0),
             )
 
-            assert result is True
+            assert result.outcome is DropOutcome.TAKEN
             frames = editor.scene.canvas.animated_sprite.animations['strip_1']
             size = (editor.scene.canvas.pixels_across, editor.scene.canvas.pixels_tall)
             assert len(frames) == 2
@@ -186,7 +188,7 @@ class TestFilmStripDropPNG:
                 position=editor.strip_position_off_the_frames('strip_1'),
             )
 
-            assert result is True
+            assert result.outcome is DropOutcome.TAKEN
             frames = editor.scene.canvas.animated_sprite.animations['strip_1']
             assert len(frames) == 2
             assert frame_rgba_pixels(frames[-1]) == {(*DROPPED_IMAGE_COLOR, OPAQUE_ALPHA)}
@@ -215,7 +217,7 @@ class TestFilmStripDropPNG:
 
     @pytest.mark.draws_frames
     def test_drop_unsupported_file_type(self, tmp_path, mocker):
-        """Test dropping an unsupported file type returns False and changes nothing."""
+        """Test dropping an unsupported file type is refused and changes nothing."""
         text_path = tmp_path / 'notes.txt'
         text_path.write_text('not an image')
         with running_editor_with_posted_input(RunningEditor) as editor:
@@ -228,12 +230,12 @@ class TestFilmStripDropPNG:
                 position=editor.frame_position(animation='strip_1', frame=0),
             )
 
-            assert result is False
+            assert result.outcome is DropOutcome.REFUSED
             assert len(frames()) == 2
 
     @pytest.mark.draws_frames
     def test_drop_outside_film_strip_bounds(self, mocker):
-        """Test dropping outside film strip bounds returns False and changes nothing.
+        """Test dropping outside film strip bounds is not the strip's and changes nothing.
 
         The editor hands a drop to every film strip, wherever it lands: each strip checks its
         own bounds (and the canvas is not there either).
@@ -249,14 +251,14 @@ class TestFilmStripDropPNG:
                 position=(int(strip.rect.right) + 10, int(strip.rect.bottom) + 10),
             )
 
-            assert result is False
+            assert result.outcome is DropOutcome.NOT_MINE
             assert len(frames()) == 2
 
     def test_image_conversion_to_sprite_frame(self):
         """Test that a dropped image becomes a canvas-sized RGBA SpriteFrame."""
         new_frame = self.film_strip_sprite._convert_image_to_sprite_frame(str(self.png_path))
 
-        assert new_frame is not None
+        assert isinstance(new_frame, SpriteFrame)
         assert new_frame.get_size() == (FRAME_SIZE, FRAME_SIZE)
         # What the frame draws (a keyed or per-pixel alpha surface alike): the dropped color
         assert frame_rgba_pixels(new_frame) == {(*DROPPED_IMAGE_COLOR, OPAQUE_ALPHA)}
@@ -280,5 +282,5 @@ class TestFilmStripDropPNG:
                 position=editor.frame_position(animation='strip_1', frame=0),
             )
 
-            assert result is False
+            assert result.outcome is DropOutcome.REFUSED
             assert len(frames()) == 2

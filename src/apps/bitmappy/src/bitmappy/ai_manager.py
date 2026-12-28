@@ -1103,8 +1103,6 @@ class AIManager:
         # With no loop flag, it loops in the example as it would in the saved file
         new_sprite.is_looping = animated_sprite.is_looping
         new_sprite.looping_to_save = animated_sprite.looping_to_save
-        # Set the animation order to only include this animation
-        new_sprite._animation_order = [current_animation]  # type: ignore[reportPrivateUsage]
         # The sprite will automatically play the first (and only) animation
         return new_sprite
 
