@@ -72,12 +72,9 @@ if TYPE_CHECKING:
     from glitchygames.lighting.scene import SpriteLighting
     from glitchygames.sprites.compiled_sprites import CompiledSprite, SpriteKey
 
-# The toml_* writers live in sprite_toml; they stay importable from here for existing importers
-toml_basic_string = sprite_toml.toml_basic_string
-toml_key = sprite_toml.toml_key
-toml_multiline_basic_string = sprite_toml.toml_multiline_basic_string
+# The pixel-block and tags-line writers live in sprite_toml; importable from here for importers
+# (the string, key and scalar writers live in glitchygames.toml_text)
 toml_pixel_block = sprite_toml.toml_pixel_block
-toml_scalar = sprite_toml.toml_scalar
 toml_tags_line = sprite_toml.toml_tags_line
 
 

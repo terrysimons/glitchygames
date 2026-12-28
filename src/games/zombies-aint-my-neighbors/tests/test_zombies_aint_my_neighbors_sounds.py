@@ -408,3 +408,25 @@ def test_running_the_rig_writes_the_sound_file(tmp_path, monkeypatch):
     sound_rig.main()
 
     assert target.read_text(encoding='utf-8') == sound_rig.document()
+
+
+def test_the_sound_file_escapes_the_names_and_waves_it_writes(mocker):
+    """An effect named, or a wave called, with a quote or a backslash still writes valid TOML.
+
+    Test gap closed: the rig wrote ``waveform = "{wave}"`` by hand, so only the names the rig
+    uses today were known to parse; the shared escaping (``toml_basic_string``, ``toml_key``)
+    holds for any text.
+    """
+    import tomllib
+
+    hostile = 'a"b\\c\nd'
+    tone = sound_rig.ToneSpec(
+        waveform=hostile, start_frequency=440.0, end_frequency=220.0, duration=0.1
+    )
+    effect = sound_rig.EffectSpec(name=hostile, comment=(), volume=0.5, tones=(tone,))
+    mocker.patch.object(sound_rig, 'effects', return_value=(effect,))
+
+    written = tomllib.loads(sound_rig.document())
+
+    assert list(written['effects']) == [hostile]
+    assert written['effects'][hostile]['tones'][0]['waveform'] == hostile
