@@ -671,3 +671,29 @@ def test_canonical_text_is_what_the_engine_writes_without_a_display():
     assert text != raw
     assert text.startswith('[glitchygames]')
     assert text == sprite_to_text(sprite=sprite_from_text(text=raw, source_name='blink.toml'))
+
+
+def test_the_build_escapes_every_name_it_writes():
+    """A sprite, description, tag or animation holding a quote, backslash or newline parses.
+
+    Test gap closed: the build wrote ``name = "{name}"`` and its namespaces by hand, so only the
+    names the rig uses today were known to parse; the shared escaping holds for any text.
+    """
+    hostile = 'a"b\\c\nd'
+    text = build.character_sprite_text(
+        header=(),
+        name=hostile,
+        description=hostile,
+        tags=(hostile,),
+        hitbox={'offset_x': 0, 'offset_y': 0, 'width': 1, 'height': 1},
+        palette=palettes.DEX.palette,
+        frames={hostile: (('b',), ('b',))},
+        specs=(poses.AnimationSpec(state=hostile, facings=(), frame_interval=0.5, loop=True),),
+    )
+
+    document = tomllib.loads(text)
+
+    assert document['sprite']['name'] == hostile
+    assert document['sprite']['description'] == hostile
+    assert document['sprite']['tags'] == [hostile]
+    assert [animation['namespace'] for animation in document['animation']] == [hostile]

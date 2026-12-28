@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Final
 
 from pydantic import BaseModel, ConfigDict
 
+from glitchygames.sprites.sprite_toml import toml_basic_string, toml_key
 from zombies_aint_my_neighbors.sounds import (
     GATE,
     GROANS,
@@ -585,12 +586,15 @@ def _number(value: float) -> str:
 def _tone_lines(effect_name: str, tone: ToneSpec) -> list[str]:
     lines = [
         '',
-        f'[[effects.{effect_name}.tones]]',
-        f'waveform = "{tone.waveform}"',
+        f'[[effects.{toml_key(effect_name)}.tones]]',
+        f'waveform = {toml_basic_string(tone.waveform)}',
         f'start_frequency = {_number(tone.start_frequency)}',
     ]
     if tone.end_frequency is not None:
-        lines += [f'end_frequency = {_number(tone.end_frequency)}', f'easing = "{SWOOP_EASING}"']
+        lines += [
+            f'end_frequency = {_number(tone.end_frequency)}',
+            f'easing = {toml_basic_string(SWOOP_EASING)}',
+        ]
     lines += [f'offset = {_number(tone.offset)}', f'duration = {_number(tone.duration)}']
     if tone.volume is not None:
         lines.append(f'volume = {_number(tone.volume)}')
@@ -624,7 +628,11 @@ def document() -> str:
         'version = 1',
     ]
     for effect in effects():
-        lines += ['', *(f'# {line}' for line in effect.comment), f'[effects.{effect.name}]']
+        lines += [
+            '',
+            *(f'# {line}' for line in effect.comment),
+            f'[effects.{toml_key(effect.name)}]',
+        ]
         lines.append(f'volume = {_number(effect.volume)}')
         for tone in effect.tones:
             lines += _tone_lines(effect.name, tone)

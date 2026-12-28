@@ -12,7 +12,7 @@ import copy
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
-from glitchygames.sprites.sprite_toml import parse_sprite_toml, write_sprite_toml
+from glitchygames.sprites.sprite_toml import parse_sprite_toml, toml_basic_string, write_sprite_toml
 from zombies_aint_my_neighbors.art import (
     door_rig,
     intro_rig,
@@ -142,10 +142,10 @@ def character_sprite_text(  # ruff: ignore[too-many-arguments] - a sprite file h
     lines = [
         *(f'# {line}' for line in header),
         '[sprite]',
-        f'name = "{name}"',
-        f'description = "{description}"',
-        f'profile = "{PROFILE}"',
-        'tags = [' + ', '.join(f'"{tag}"' for tag in tags) + ']',
+        f'name = {toml_basic_string(name)}',
+        f'description = {toml_basic_string(description)}',
+        f'profile = {toml_basic_string(PROFILE)}',
+        'tags = [' + ', '.join(toml_basic_string(tag) for tag in tags) + ']',
         'frame_anchor = "bottom"',
         '',
         '[sprite.hitbox]',
@@ -153,7 +153,7 @@ def character_sprite_text(  # ruff: ignore[too-many-arguments] - a sprite file h
         '',
         '[colors]',
         *(
-            f'"{character}" = {{ red = {red}, green = {green}, blue = {blue} }}'
+            f'{toml_basic_string(character)} = {{ red = {red}, green = {green}, blue = {blue} }}'
             for character, (red, green, blue) in palette.items()
         ),
     ]
@@ -177,7 +177,7 @@ def character_sprite_text(  # ruff: ignore[too-many-arguments] - a sprite file h
         lines += [
             '',
             '[[animation]]',
-            f'namespace = "{namespace}"',
+            f'namespace = {toml_basic_string(namespace)}',
             f'frame_interval = {_format_interval(spec.frame_interval)}',
             f'loop = {"true" if spec.loop else "false"}',
         ]
@@ -185,7 +185,7 @@ def character_sprite_text(  # ruff: ignore[too-many-arguments] - a sprite file h
             lines += [
                 '',
                 '[[animation.frame]]',
-                f'namespace = "{namespace}"',
+                f'namespace = {toml_basic_string(namespace)}',
                 f'frame_index = {index}',
                 'pixels = """',
                 *grid,
@@ -198,9 +198,9 @@ def character_sprite_text(  # ruff: ignore[too-many-arguments] - a sprite file h
         lines += [
             '',
             '[[transition]]',
-            f'from = "{source}"',
-            f'to = "{target}"',
-            f'when = "{when}"',
+            f'from = {toml_basic_string(source)}',
+            f'to = {toml_basic_string(target)}',
+            f'when = {toml_basic_string(when)}',
         ]
     return canonical_text(text='\n'.join(lines) + '\n', name=name)
 

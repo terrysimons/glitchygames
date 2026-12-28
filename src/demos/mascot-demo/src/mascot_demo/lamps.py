@@ -54,6 +54,7 @@ from pydantic import BaseModel, ConfigDict
 
 from glitchygames.lighting.lights import PointLight
 from glitchygames.sprites import AnimatedSprite
+from glitchygames.sprites.sprite_toml import toml_basic_string
 from glitchygames.world import CoordinateSpace
 from mascot_demo.forest import native_to_world
 from mascot_demo.light_combine import (
@@ -176,7 +177,7 @@ def lamp_sprite_text(*, design: LampDesign) -> str:
         'version = 1',
         '',
         '[sprite]',
-        f'name = "{design.name}"',
+        f'name = {toml_basic_string(design.name)}',
         'profile = "8-bit+"',
         'pixels = """',
         *design.pixels,
@@ -185,7 +186,12 @@ def lamp_sprite_text(*, design: LampDesign) -> str:
         '[colors]',
     ]
     for glyph, (red, green, blue) in colors.items():
-        lines.extend([f'[colors."{glyph}"]', f'red = {red}', f'green = {green}', f'blue = {blue}'])
+        lines.extend([
+            f'[colors.{toml_basic_string(glyph)}]',
+            f'red = {red}',
+            f'green = {green}',
+            f'blue = {blue}',
+        ])
     return '\n'.join(lines) + '\n'
 
 

@@ -16,6 +16,8 @@ from typing import cast
 
 import pygame
 import pytest
+from hypothesis import example, given
+from hypothesis import strategies as st
 from scripts.sprite_stack import (
     SpriteStack,
     SpriteStackInterface,
@@ -7144,3 +7146,75 @@ class TestPuttingTheAnimationStateBackKeepsFramesSharing:
         assert list(changed.read_only_pixels) == []
         assert tuple(changed.read_only_image.get_at((0, 0))) == OPAQUE_GREEN
         assert tuple(untouched.read_only_image.get_at((0, 0))) == OPAQUE_RED
+
+
+# What a name may hold: any text a file can carry (no lone surrogates, which UTF-8 cannot write)
+# and the characters TOML's escaping exists for, which random text rarely draws
+HOSTILE_NAME_ALPHABET = st.characters(
+    exclude_categories=['Cs'],
+    include_characters=[
+        '"',
+        '\\',
+        '\n',
+        '\r',
+        '\t',
+        '\x00',
+        '\x7f',
+        "'",
+        '#',
+        '[',
+        ']',
+        '█',
+        '=',
+        '.',
+    ],
+)
+HOSTILE_NAMES = st.text(alphabet=HOSTILE_NAME_ALPHABET, min_size=0, max_size=12)
+
+
+def save_and_reload_names(*, animation_names: list[str], directory: Path) -> list[str]:
+    """Save a sprite with one two-frame animation per name, load the file, return the names.
+
+    Returns:
+        list[str]: The loaded sprite's animation names, in file order.
+
+    """
+    sprite = AnimatedSprite()
+    sprite.name = 'hostile_names'
+    for name in animation_names:
+        frames = []
+        for _ in range(2):
+            frame = SpriteFrame(pygame.Surface((2, 2)), duration=FRAME_DURATION)
+            frame.pixels = [(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0)]
+            frames.append(frame)
+        sprite.add_animation(name, frames)
+    sprite.set_animation(animation_names[0])
+    save_path = directory / 'hostile_names.toml'
+    sprite.save(str(save_path), 'toml')
+    # The file is TOML whatever the names: tomllib reads it, and the loader reads the same names
+    written = tomllib.loads(save_path.read_text(encoding='utf-8'))
+    assert [animation['namespace'] for animation in written['animation']] == animation_names
+    return list(AnimatedSprite(str(save_path)).animation_data)
+
+
+class TestAnimationNamesSurviveASave:
+    """Every sprite writer escapes an animation's name: save, then load, gives the name back.
+
+    The test gap this closes: nothing round-tripped a name holding a quote, a backslash or a
+    newline through the writers, so a writer that wrote ``namespace = "{name}"`` by hand (the
+    state plans/future-work.md recorded in 2026-10) would have gone unnoticed. The class of
+    defect: a value written into TOML text without the shared escaping.
+    """
+
+    @given(names=st.lists(HOSTILE_NAMES, min_size=1, max_size=3, unique=True))
+    @example(names=['a"b'])
+    @example(names=['a\\b'])
+    @example(names=['line\nbreak'])
+    @example(names=['█ünï\u2603'])
+    @example(names=['"\\\n"', ''])
+    def test_any_animation_names_round_trip(self, names):
+        """Names of any text keep their text, count and order through a save and a load."""
+        with tempfile.TemporaryDirectory() as directory:
+            loaded_names = save_and_reload_names(animation_names=names, directory=Path(directory))
+
+        assert loaded_names == names
