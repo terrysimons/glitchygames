@@ -26,13 +26,20 @@ Placement of a row (its ``main_commit``, the commit on main it is shown at today
   landing commit's code tree is the row's (``recording_metrics.landed_rows``). A row of a file
   that did not land, but that the published ledger also holds, takes the published commit (today's
   build shows that copy).
-- A row with no code tree (history): its recorded commit when that is on ``origin/main`` and the
-  row measured no uncommitted changes.
+- A row with no code tree (history): its recorded commit, on main or not, unless the row
+  measured uncommitted changes (today's page leaves such a row out) or names no commit (the
+  manifest names a commit per row, so it has none to name).
 - A row only on gh-pages: its published commit (the published ledger already holds each landed
-  row at its landing commit: ``tests/test_migrate_performance_rows.py``), when it measured no
-  uncommitted changes.
+  row at its landing commit: ``tests/test_migrate_performance_rows.py``), even when that commit
+  is not on main, unless it measured uncommitted changes.
 
-A row with no placement is uploaded but is not in the manifest.
+Every row is placed where the page built today shows it (the owner, 2026-12-28); the stricter
+rule (a recorded commit on main, no uncommitted changes) applies only to rows measured from now
+on. A row with no placement is uploaded but is not in the manifest.
+
+Run it before any Raspberry Pi uploads a row: verification requires each prefix to hold exactly
+the objects this run stored, so another upload there reads "not verified" (the extra keys are
+named).
 
 The script never deletes anything, local or remote. Deleting the row files is sub-plan 5's
 cutover, after the owner reports a verified run.
@@ -56,7 +63,7 @@ from typing import TYPE_CHECKING, Final
 
 from pydantic import BaseModel, ConfigDict
 
-from glitchygames.code_tree import landed_commits, landed_row_files, run_git
+from glitchygames.code_tree import landed_row_files, run_git
 from glitchygames.exit_codes import ExitCode
 from glitchygames.recording_metrics import (
     ROW_FILE_SUFFIX,
@@ -87,7 +94,7 @@ from scripts.performance_store import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
 
     from glitchygames.code_tree import LandedRowFile
 
@@ -98,6 +105,7 @@ ARCHIVE_DIRECTORY_KEY: Final = f'{ARCHIVE_PREFIX}benchmarks-2026/'
 REMOTE_REFS: Final = ('main', 'gh-pages')
 WORKTREE_ARGUMENT: Final = '--worktree'
 NOT_VERIFIED: Final = 'not verified'
+NAMED_KEY_LIMIT: Final = 5
 
 
 class NotACheckoutError(ValueError):
@@ -254,7 +262,6 @@ def placement_of_file_row(
     row: LedgerRow,
     file_name: str,
     landed: Mapping[str, LandedRowFile],
-    main_commits: Mapping[str, str],
     published: LedgerRow | None,
 ) -> str | None:
     """Return the main commit a row of a row file is shown at, by today's rule, or None.
@@ -262,13 +269,13 @@ def placement_of_file_row(
     Returns:
         A row with a code tree: its file's landing commit when the file landed with that tree
         (``recording_metrics.landed_rows``), else the commit of its copy on gh-pages (today's build
-        shows that copy), else None. A row with none: its recorded commit when it is on main and
-        the row measured no uncommitted changes, else None.
+        shows that copy), else None. A row with none: its recorded commit, unless the row
+        measured uncommitted changes or names no commit, else None.
 
     """
     if row.code_tree is None:
         commit = row.commit
-        if commit is None or commit not in main_commits or row.from_uncommitted_changes:
+        if commit is None or row.from_uncommitted_changes:
             return None
         return commit
     placed = landed_rows(row_files={file_name: (row,)}, landed=landed, keep_unlanded=False)
@@ -304,7 +311,6 @@ def gather_rows(
         paths=settings.code_tree_paths,
         revision=settings.landed_ref,
     )
-    main_commits = landed_commits(repository=repository, landed_ref=settings.landed_ref)
     published_rows = parse_ledger(
         text=published_ledger_text(
             project_root=repository, published_ledger=settings.published_ledger
@@ -352,7 +358,6 @@ def gather_rows(
                         row=row,
                         file_name=file_name,
                         landed=landed,
-                        main_commits=main_commits,
                         published=published_by_key.get(row.key),
                     ),
                 )
@@ -438,6 +443,21 @@ def write_manifest(*, bucket: RowBucket, text: str) -> None:
     raise ManifestMismatchError(message)
 
 
+def named_keys(*, keys: Iterable[str]) -> str:
+    """Return keys for a message: up to ``NAMED_KEY_LIMIT`` of them, sorted, then how many more.
+
+    Returns:
+        The keys, ``none`` for no keys.
+
+    """
+    ordered = sorted(keys)
+    if not ordered:
+        return 'none'
+    shown = ', '.join(ordered[:NAMED_KEY_LIMIT])
+    more = len(ordered) - NAMED_KEY_LIMIT
+    return f'{shown} and {more} more' if more > 0 else shown
+
+
 def verify(*, sources: Mapping[str, bytes], bucket: RowBucket) -> list[str]:
     """Check every source object is stored with the same SHA-256, and each prefix's count.
 
@@ -460,9 +480,14 @@ def verify(*, sources: Mapping[str, bytes], bucket: RowBucket) -> list[str]:
             problems.append(f'{key}: its stored SHA-256 differs from the source bytes')
     expected = Counter(prefix_of(key=key) for key in sources)
     for prefix, count in sorted(expected.items()):
-        stored_count = len(bucket.list_keys(prefix=prefix))
-        if stored_count != count:
-            problems.append(f'{prefix}: the bucket holds {stored_count} objects, sources {count}')
+        stored_keys = set(bucket.list_keys(prefix=prefix))
+        if len(stored_keys) != count:
+            wanted = {key for key in sources if prefix_of(key=key) == prefix}
+            problems.append(
+                f'{prefix}: the bucket holds {len(stored_keys)} objects, sources {count}; '
+                f'extra in the bucket: {named_keys(keys=stored_keys - wanted)}; '
+                f'missing from it: {named_keys(keys=wanted - stored_keys)}'
+            )
     return problems
 
 
@@ -575,7 +600,15 @@ def build_parser() -> argparse.ArgumentParser:
         The parser.
 
     """
-    parser = argparse.ArgumentParser(prog='python -m scripts.migrate_performance_rows')
+    parser = argparse.ArgumentParser(
+        prog='python -m scripts.migrate_performance_rows',
+        description=(
+            'Copy every measured row and the old benchmarks into the performance bucket, '
+            'then verify them. Run it before any Raspberry Pi uploads a row: verification needs '
+            'each prefix to hold exactly what this run stored, so an earlier upload reads '
+            '"not verified" (the extra keys are named).'
+        ),
+    )
     parser.add_argument(
         WORKTREE_ARGUMENT,
         dest='worktrees',

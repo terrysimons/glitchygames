@@ -143,7 +143,8 @@ written into the sub-plans as a decision.
 10. **Local `docs-deploy`** measures nothing and publishes no Mac rows; pending rows show only in
     local builds; the published ledger is only the data-loss reference.
 11. **The engine tool for other projects** places `ledger-directory` row files by their recorded
-    commit when it is on `landed-ref` and clean (`place_rows`, the rule our docs build uses).
+    commit when it is on `landed-ref` and clean (`place_rows`, the rule our docs build uses for
+    rows measured from now on; the old rows keep today's placement: 15).
 12. **CI and hand measuring on one Pi** share one lock file both accounts can open, made by the
     playbook.
 13. **The git source is removed at the cutover**; deleting any test still needs the owner's yes
@@ -152,6 +153,12 @@ written into the sub-plans as a decision.
     `tests/s3_bucket_fake.py`, `tests/test_performance_store.py`,
     `tests/test_migrate_performance_rows.py`, `tests/test_measure_main.py`,
     `tests/test_refresh_requirements.py`, and `--known-rows-directory`.
+15. **The migration's manifest matches today's page** (the owner, 2026-12-28): every old row is
+    placed at the commit the published page shows it at now, on main or not (the 34 unlanded but
+    published rows, the 23 only on gh-pages, the clean history rows); the stricter "recorded
+    commit on main, clean" rule is for rows measured from now on. Verification keeps equal object
+    counts per prefix, so the migration runs before any Pi uploads a row, and an unequal count
+    names the keys (sub-plan 4).
 
 ## Tests named as behaviors (all sub-plans)
 

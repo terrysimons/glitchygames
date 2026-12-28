@@ -404,47 +404,98 @@ def test_a_row_file_that_is_not_text_is_skipped_and_named(history):
     assert len(by_key) == 3
 
 
-def test_a_history_row_is_placed_only_when_its_commit_is_on_main_and_it_is_clean(history):
-    """A row with no code tree: an off-main commit, or uncommitted changes, leaves it unplaced."""
+def test_a_history_row_is_placed_at_its_recorded_commit_on_main_or_not(history):
+    """A row with no code tree is shown at its recorded commit, as today's page shows it."""
     off_main = ledger_row(commit=BRANCH_COMMIT, measured_at='2026-12-04T10:00:00+00:00')
+    write_text(
+        path=history.clone / LEDGER_DIRECTORY / 'zz-history.json', text=ledger_text(rows=[off_main])
+    )
+
+    by_key, _ = gathered_by_key(clone=history.clone)
+
+    assert by_key[history.history_row.key].main_commit == history.first_commit
+    assert by_key[off_main.key].main_commit == BRANCH_COMMIT
+
+
+def test_a_history_row_with_uncommitted_changes_or_no_commit_has_no_place(history):
+    """Today's page leaves a dirty row out and has no commit to show a commitless row at."""
     dirty = ledger_row(
         commit=history.first_commit, measured_at='2026-12-04T11:00:00+00:00'
     ).model_copy(update={'allowed_uncommitted_changes': True})
     no_commit = ledger_row(commit=None, measured_at='2026-12-04T12:00:00+00:00')
     write_text(
         path=history.clone / LEDGER_DIRECTORY / 'zz-history.json',
-        text=ledger_text(rows=[off_main, dirty, no_commit]),
+        text=ledger_text(rows=[dirty, no_commit]),
     )
 
     by_key, _ = gathered_by_key(clone=history.clone)
 
-    assert by_key[history.history_row.key].main_commit == history.first_commit
-    for unplaced in (off_main, dirty, no_commit):
+    for unplaced in (dirty, no_commit):
         assert unplaced.key in by_key
         assert by_key[unplaced.key].main_commit is None
 
 
-def test_the_manifest_places_each_row_where_todays_build_does(history, tmp_path):
-    """The manifest's commits are the ones today's build shows, row for row.
+def test_a_row_only_on_gh_pages_is_placed_at_its_published_commit_on_main_or_not(history):
+    """Today's page shows a published row at its commit even when that is no main commit."""
+    off_main = ledger_row(commit=BRANCH_COMMIT, measured_at='2026-12-05T10:00:00+00:00')
+    publish_ledger(origin=history.origin, rows=(history.gh_pages_only_row, off_main))
+    git(repository=history.clone, arguments=['fetch', '--quiet', 'origin'])
 
-    A row file that did not land (untracked here) is in neither.
+    by_key, _ = gathered_by_key(clone=history.clone)
+
+    assert by_key[off_main.key].source == 'gh-pages'
+    assert by_key[off_main.key].main_commit == BRANCH_COMMIT
+
+
+def test_the_manifest_places_each_row_where_todays_build_does(history, tmp_path):
+    """The manifest's commits are the ones today's build shows, row for row, of every kind.
+
+    A landed row, a history row, a gh-pages-only row, a row file that did not land but is
+    published, and history rows off main; a row file that did not land and is not published, a
+    dirty history row and a commitless one are in neither the build nor the manifest.
     """
-    unlanded = ledger_row(commit=BRANCH_COMMIT, measured_at='2026-12-02T11:00:00+00:00')
-    unlanded = unlanded.model_copy(update={'code_tree': 'c' * 40})
-    write_text(
-        path=history.clone / LEDGER_DIRECTORY / 'untracked.json', text=ledger_text(rows=[unlanded])
+    measured_at = '2026-12-02T11:00:00+00:00'
+    unlanded_published = ledger_row(commit=BRANCH_COMMIT, measured_at=measured_at).model_copy(
+        update={'code_tree': 'c' * 40}
     )
-    today = {
-        row_key(row=row): row.commit for row in todays_build(clone=history.clone, tmp_path=tmp_path)
-    }
+    published_copy = ledger_row(commit=history.first_commit, measured_at=measured_at).model_copy(
+        update={'code_tree': 'c' * 40}
+    )
+    off_main_gh_pages = ledger_row(commit=BRANCH_COMMIT, measured_at='2026-12-05T10:00:00+00:00')
+    publish_ledger(
+        origin=history.origin,
+        rows=(history.gh_pages_only_row, published_copy, off_main_gh_pages),
+    )
+    git(repository=history.clone, arguments=['fetch', '--quiet', 'origin'])
+    unlanded_hidden = ledger_row(commit=BRANCH_COMMIT, measured_at='2026-12-02T12:00:00+00:00')
+    unlanded_hidden = unlanded_hidden.model_copy(update={'code_tree': 'e' * 40})
+    off_main_history = ledger_row(commit=BRANCH_COMMIT, measured_at='2026-12-04T10:00:00+00:00')
+    dirty = ledger_row(
+        commit=history.first_commit, measured_at='2026-12-04T11:00:00+00:00'
+    ).model_copy(update={'allowed_uncommitted_changes': True})
+    no_commit = ledger_row(commit=None, measured_at='2026-12-04T12:00:00+00:00')
+    write_text(
+        path=history.clone / LEDGER_DIRECTORY / 'untracked.json',
+        text=ledger_text(
+            rows=[unlanded_published, unlanded_hidden, off_main_history, dirty, no_commit]
+        ),
+    )
+    build = todays_build(clone=history.clone, tmp_path=tmp_path)
+    today = {row_key(row=row): row.commit for row in build}
     _, gathered = gathered_by_key(clone=history.clone)
 
     manifest = dict(placements(rows=gathered.rows))
 
-    assert manifest == today
+    # The page shows a commitless row, but a manifest line needs a commit to name
+    assert manifest == {key: commit for key, commit in today.items() if commit is not None}
     assert manifest[row_key(row=history.landed_row)] == history.landing_commit
-    assert row_key(row=unlanded) not in manifest
-    assert len(manifest) == 3
+    assert manifest[row_key(row=unlanded_published)] == history.first_commit
+    assert manifest[row_key(row=off_main_gh_pages)] == BRANCH_COMMIT
+    assert manifest[row_key(row=off_main_history)] == BRANCH_COMMIT
+    for hidden in (unlanded_hidden, dirty, no_commit):
+        assert row_key(row=hidden) not in manifest
+    assert row_key(row=dirty) not in today
+    assert row_key(row=no_commit) in today
 
 
 def test_the_manifest_is_one_sorted_json_object_per_line():
@@ -681,7 +732,11 @@ def test_a_missing_object_fails_verification(history):
     assert any(
         row_key(row=history.history_row) in problem and 'missing' in problem for problem in problems
     )
-    assert any('holds 1 objects, sources 2' in problem for problem in problems)
+    assert any(
+        'holds 1 objects, sources 2' in problem
+        and f'missing from it: {row_key(row=history.history_row)}' in problem
+        for problem in problems
+    )
 
 
 def test_a_checksum_mismatch_fails_verification(history):
@@ -712,7 +767,33 @@ def test_an_object_the_sources_lack_fails_the_prefix_count(history):
     extra = row_key(row=history.history_row)
     bucket.objects[extra] = b'x\n'
     problems = verify(sources=sources, bucket=bucket)
-    assert any('holds 2 objects, sources 1' in problem for problem in problems)
+    assert any(
+        'holds 2 objects, sources 1' in problem
+        and f'extra in the bucket: {extra};' in problem
+        and 'missing from it: none' in problem
+        for problem in problems
+    )
+
+
+def test_many_stray_keys_are_named_up_to_a_limit(history):
+    """A message lists five stray keys and says how many more there are."""
+    sources = prefix_sources([history.landed_row])
+    bucket = RowBucketFake()
+    bucket.objects.update(sources)
+    prefix = row_key(row=history.landed_row).rpartition('/')[0].rpartition('/')[0]
+    strays = [f'{prefix}/stray-{number}/1.json' for number in range(8)]
+    bucket.objects.update(dict.fromkeys(strays, b'x\n'))
+
+    problems = verify(sources=sources, bucket=bucket)
+
+    assert [problem for problem in problems if strays[0] in problem and 'and 3 more' in problem]
+    assert not [problem for problem in problems if strays[7] in problem]
+
+
+def test_the_help_says_to_run_it_before_any_pi_uploads():
+    """The command's help carries the ordering the verification needs."""
+    description = migrate_performance_rows.build_parser().description or ''
+    assert 'before any Raspberry Pi uploads' in description
 
 
 @pytest.fixture

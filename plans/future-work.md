@@ -1929,11 +1929,6 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
   owner's run** (2026-12-27, branch `feature/performance-data-in-s3-4-migration`;
   `plans/2026-12-12-performance-data-in-s3-4-migration.md`). Waiting items:
   - The owner's run (Task 5), after the stack is deployed: it needs the `--worktree` list.
-  - Three placement rules where the plan and today's page differ (a row file that did not land
-    but is published takes the published commit; a row only on gh-pages takes its published
-    commit even when that is not on main, 7 of 23; a history row off main or with no commit, 12
-    rows, goes unplaced where today's page shows it): decide before the run, because the manifest
-    is written once.
   - The script and its tests use `landed_row_files`, `landed_rows` and `merged_ledger`'s git
     path, which sub-plan 2b retires: run the migration (and keep the tests' pre-cutover
     commit) before 2b lands.

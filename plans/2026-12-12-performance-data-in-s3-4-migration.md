@@ -37,17 +37,34 @@ sub-plan 3 merged.
 - Manifest: `history/v1/placements.jsonl`, one JSON object per line, keys sorted:
   `{"commit": "<40 hex>", "key": "<object key>"}`; one line per placed row, sorted by key; written
   once with `If-None-Match: *` (a rerun finds it and requires it byte-equal to what it would
-  write, else refuses naming the first differing line). Rows today's rule does not place are not
-  in it.
-- A row's placement: a row file's rows by `landed_row_files` and `landed_rows` (the landing
-  commit when its tree matches); a row only on gh-pages by its published `commit` (the published
-  ledger already holds landed commits: Task 1 proves it); a row with no code tree (history) by its
-  recorded commit when on `origin/main` and clean.
+  write, else refuses naming the first differing line). Rows the page built today does not show
+  at a commit are not in it.
+- A row's placement is where the page built today shows it (the owner, 2026-12-28; see "Decided
+  2026-12-28"): a row file's rows by `landed_row_files` and `landed_rows` (the landing commit when
+  its tree matches); a row of a file that did not land but is published, and a row only on
+  gh-pages, by its published `commit` (on main or not: the published ledger already holds landed
+  commits, Task 1 proves it); a row with no code tree (history) by its recorded commit, on main or
+  not. A row with uncommitted changes is not shown today, so it is not placed; a row with no
+  commit has none to name (6 on the real history). The stricter rule (a recorded commit on main,
+  clean) applies only to rows measured from now on.
 - Verification: for each prefix (`replay-rows/v1/<platform>/<machine-slug>/`, `archive/`,
-  `history/`) the object count equals the source count; each object's SHA-256 equals its source
-  bytes'; any mismatch exits non-zero naming it, and the script prints "not verified".
+  `history/`) the object count equals the source count (so the migration runs before any Pi
+  uploads a row; the message names the extra and missing keys); each object's SHA-256 equals its
+  source bytes'; any mismatch exits non-zero naming it, and the script prints "not verified".
 - The script never deletes anything, local or remote. Deleting the row files is sub-plan 5's
   cutover commit, after the owner reports a verified run.
+
+## Decided 2026-12-28 (the owner, question prompt)
+
+1. **Placement matches today's page.** Every row is placed where the published page shows it now,
+   at the commit it shows: the 34 rows of a file that did not land but are published, the 23 only
+   on gh-pages (7 off main) and the clean history rows (6 off main). The dirty history row is
+   hidden today and stays unplaced; the 6 rows with no commit are shown today but have no commit
+   for a manifest line. The "on main and clean" rule is for new rows only.
+2. **Verification keeps equal counts per prefix**; run the migration before any Pi uploads, and an
+   unequal count names the extra or missing keys. Said in the script's help and in
+   `docs/quality/performance.md`.
+3. **`tests/test_migrate_performance_rows.py` is registered** in `SCRIPT_TEST_FILES`.
 
 ## Review Focus
 
