@@ -82,7 +82,10 @@ numpy, pydantic, pygame-ce and tenacity (`src/apps/bitmappy/pyproject.toml`).
   refused with its reason, or not mine (the pointer is elsewhere). Only "not mine" passes the drop
   on; a refusal is shown in the same box ("Drop not taken: a film strip takes pictures (.png, ...),
   not NAME (PATH)", likewise for the canvas, or the failed load's own "Error loading sprite"
-  message) and no second target handles the file. A drop on no target says nothing
+  message) and no second target handles the file. The film strips and the canvas take the same
+  picture formats (.png, .jpg, .jpeg, .bmp, .gif: the one list `PICTURE_EXTENSIONS` in
+  `drop_answer.py`, read by both and by the refusals), the canvas also sprite files (.toml); every
+  picture is converted in memory as a .png is. A drop on no target says nothing
   (bugs/2026-12-27-bitmappy-drops-that-are-not-taken-say-why.md). In a
   browser a Save whose download the page cannot start is shown like a failed save ("Error saving
   NAME: why") and does not count as saved.
@@ -731,7 +734,7 @@ flowchart TD
         DROP_FILE["Dropped file"] --> WHERE{"Where?"}
         WHERE -->|"Film strip: image file"| FS_DROP["FilmStripSprite.on_drop_file_event()\non a frame: replace it\nelsewhere: insert a new frame"]
         WHERE -->|"Film strip: any other file"| REFUSED["Refused: the notice says what\nthe target takes (nothing else is asked)"]
-        WHERE -->|"Canvas: .toml or .png"| CLOAD
+        WHERE -->|"Canvas: .toml or a picture"| CLOAD
         WHERE -->|"Canvas: any other file"| REFUSED
     end
 

@@ -2134,6 +2134,29 @@ class TestEveryDropIsTakenRefusedOrNotMine:
         assert shown.endswith(f'({dropped})')
 
     @pytest.mark.draws_frames
+    @pytest.mark.parametrize('extension', ['.png', '.jpg', '.jpeg', '.bmp', '.gif'])
+    def test_the_canvas_takes_every_picture_format_a_film_strip_takes(
+        self, extension, tmp_path, mocker
+    ):
+        """A picture of any format the strips take loads on the canvas, as a .png does."""
+        picture = tmp_path / f'picture{extension}'
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            canvas_sprite = _WatchedCanvas(editor, mocker)
+            if extension == '.gif':
+                # pygame cannot save a GIF: the smallest valid one, a single red pixel
+                picture.write_bytes(_ONE_PIXEL_GIF)
+            else:
+                editor.write_picture(picture, color=(200, 20, 30))
+            sprite_before = editor.scene.canvas.animated_sprite
+
+            _drop_on_the_canvas(editor, picture)
+
+            assert canvas_sprite.loaded_paths() == [str(picture)]
+            assert editor.scene.canvas.animated_sprite is not sprite_before
+            assert editor.scene.canvas.animated_sprite.name == 'imported_from_picture'
+            assert not _notice(editor).startswith(('Drop not taken', 'Error'))
+
+    @pytest.mark.draws_frames
     def test_a_drop_on_nothing_is_not_anyones_and_says_nothing(self, tmp_path, mocker):
         """A file dropped where no target is: every target says not mine, and no notice shows."""
         dropped = tmp_path / 'notes.txt'
@@ -2173,6 +2196,11 @@ class TestEveryDropIsTakenRefusedOrNotMine:
             shown = _notice(editor)
         assert shown.startswith('Error loading sprite: ')
 
+
+# The smallest valid GIF: one red pixel
+_ONE_PIXEL_GIF = bytes.fromhex(
+    '47494638396101000100800000ff00000000002c00000000010001000002024401003b'
+)
 
 _DROPPED_FILES = {
     'text file': ('notes.txt', b'hello'),

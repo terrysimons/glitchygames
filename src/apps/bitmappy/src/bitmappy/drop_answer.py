@@ -24,9 +24,11 @@ from pathlib import Path
 
 from pydantic import BaseModel, ConfigDict
 
-# What each target takes, in the words of its refusal
+# What each target takes, in the words of its refusal. The one list of picture formats of the
+# whole editor: the film strips, the canvas (a drop, Load, --file) and the refusals read it, and
+# every picture is read by pygame's image loader.
 PICTURE_EXTENSIONS = ('.png', '.jpg', '.jpeg', '.bmp', '.gif')
-CANVAS_EXTENSIONS = ('.toml', '.png')
+CANVAS_EXTENSIONS = ('.toml', *PICTURE_EXTENSIONS)
 
 
 class DropOutcome(Enum):

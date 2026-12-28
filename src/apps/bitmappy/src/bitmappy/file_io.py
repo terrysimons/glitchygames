@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING
 
 import pygame
 
+from glitchygames.checks import required
 from glitchygames.input.state import current_input
 from glitchygames.sprites.sprite_text import surface_rgba_pixels
 
@@ -190,9 +191,8 @@ class FileIOManager:
         if answer.error is not None:
             self._report_load_failure(file_name=file_name, error=answer.error)
             return
-        canvas = self._canvas()
-        if canvas is None:  # pragma: no cover - no drop reaches an editor without its canvas
-            return
+        # The editor makes its canvas in its __init__, before any event can reach it
+        canvas = required(self._canvas(), what="the editor's canvas")
         canvas.report_refused_drop(file_name=file_name, reason=answer.reason)
 
     # ──────────────────────────────────────────────────────────────────────
