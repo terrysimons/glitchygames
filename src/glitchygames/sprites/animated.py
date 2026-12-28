@@ -30,6 +30,7 @@ from glitchygames.color import (
 )
 from glitchygames.dirty_marks import mark_dirty_for_redraw
 from glitchygames.file_header import HEADER_TABLE, make_header
+from glitchygames.hit_test_rects import note_rect_replaced
 from glitchygames.output_files import write_text_whole
 from glitchygames.removed_names import RemovedName
 
@@ -285,6 +286,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
     @rect.setter
     def rect(self, value: pygame.FRect | pygame.Rect | None) -> None:
         self._gg_rect = cast('pygame.FRect | pygame.Rect', value)
+        note_rect_replaced()
 
     @property
     def default_hitbox(self) -> pygame.Rect | None:

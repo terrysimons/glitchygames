@@ -14,6 +14,7 @@ import pygame
 
 from glitchygames.ai_introspection import ReadOptions, plain_value, read_object
 from glitchygames.camera import Camera2D
+from glitchygames.events.mouse import MousePointer, sprites_under_pointer
 from glitchygames.game_objects.ball import (
     BallSprite,
     SpeedUpAxes,
@@ -40,7 +41,7 @@ from glitchygames.lighting.pipeline import (
 )
 from glitchygames.lighting.shape import DEFAULT_SHAPE_STRATEGY, DistanceBevelParameters
 from glitchygames.recording_history import frame_content_hash
-from glitchygames.sprites import SpriteFactory
+from glitchygames.sprites import Sprite, SpriteFactory
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 from glitchygames.tracing import read_trace_result
 from glitchygames.world import CoordinateSpace, position_world_sprites
@@ -422,3 +423,34 @@ def test_benchmark_the_path_rule_on_strings_that_are_not_paths(benchmark):
         return [plain_value(value=text, depth=1, sprite_ids=None) for text in strings]
 
     assert benchmark(send_each) == strings
+
+
+# ---------------------------------------------------------------------------
+# Mouse hit test (bugs/2026-12-28-the-mouse-hit-test-looped-over-every-sprite-per-event.md)
+# ---------------------------------------------------------------------------
+MOUSE_HIT_TEST_SPRITE_COUNT = 1000
+
+
+def _mouse_hit_test_group() -> pygame.sprite.LayeredDirty:
+    group = pygame.sprite.LayeredDirty()
+    for index in range(MOUSE_HIT_TEST_SPRITE_COUNT):
+        Sprite(x=(index * 37) % 2400, y=(index * 53) % 560, width=16, height=16, groups=group)
+    return group
+
+
+def test_benchmark_mouse_hit_test_cached_rect_list_for_one_thousand_sprites(benchmark):
+    """One mouse event's hit test through the group's rect list (a fifth of the old loop)."""
+    group = _mouse_hit_test_group()
+    sprites_under_pointer(group=group, pos=(100, 100))
+    benchmark(sprites_under_pointer, group=group, pos=(100, 100))
+
+
+def test_benchmark_mouse_hit_test_spritecollide_for_one_thousand_sprites(benchmark):
+    """The hit test before the rect list, for comparison: pygame's spritecollide loop."""
+    group = _mouse_hit_test_group()
+    benchmark(
+        pygame.sprite.spritecollide,
+        sprite=MousePointer(pos=(100, 100)),
+        group=group,
+        dokill=False,
+    )
