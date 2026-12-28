@@ -41,9 +41,12 @@ Rules (the power-on's, extended to sound):
   SDL_mixer steps that fade once per mixer chunk (512 frames), so it is about two plateaus and
   a halt, not a ramp: whether that is heard is AUD-CRT-003's open question (ruling R41; the
   fallback is engine-rendered fade tails, impl spec risk R5).
-- The tail (the bars tone or the hiss) loops and persists into the game:
-  ``carry_tail_into_the_game`` asks the audio engine to fade it over ``TAIL_FADE_MILLISECONDS``
-  from its next update, which is frame 0's (``AudioEngine.fade_out_at_next_update``).
+- The tail (the bars tone or the hiss) loops while the picture settles, then plays out on the
+  intro screen (the owner, 2026-12-28): ``finish`` fades it over ``TAIL_FADE_MILLISECONDS`` and the
+  power-on keeps running its own frames (``frame``) until ``is_sounding`` is False, so nothing
+  the power-on started is still sounding when the font prompt, the consent screen or the game
+  build begins. A tail bridged into frame 0 (the earlier design) was a steady tone for as long
+  as a font prompt waited (bugs/2026-12-28-power-on-tone-outlasts-the-intro.md).
 """
 
 from __future__ import annotations
@@ -92,7 +95,7 @@ POWER_CLICK_SEED: Final[int] = 1938
 CHANNEL_THREE_HISS_SEED: Final[int] = 3
 
 # A skip fades everything in 20 ms with no click (AUD-CRT-003); the tail fades over 500 ms once
-# the game's first frame runs (feature spec 12.1)
+# the picture has settled, on the intro screen (feature spec 12.1)
 SKIP_FADE_MILLISECONDS: Final[int] = 20
 TAIL_FADE_MILLISECONDS: Final[int] = 500
 MILLISECONDS_PER_SECOND: Final[float] = 1000.0
@@ -161,7 +164,7 @@ class CrtSound:
         pitch: Its pitch in hertz, or None for a noise.
         length: Seconds it is held before its release.
         volume: The play's volume, 0-1.
-        is_tail: Whether it is the tail carried into the game (it loops and persists).
+        is_tail: Whether it is the tail (it loops and persists until the power-on fades it).
     """
 
     name: str
@@ -327,6 +330,8 @@ class CrtPowerOnSound:
         self._previous_progress: float | None = None
         self._handles: list[SoundHandle] = []
         self._skipped = False
+        # Seconds of the tail's fade the power-on's frames have yet to serve; None until it began
+        self._tail_fade_seconds_left: float | None = None
 
     def at_progress(self, progress: float) -> None:
         """Start, in order, every sound not started yet whose cue is nearest this frame (R42).
@@ -367,6 +372,8 @@ class CrtPowerOnSound:
             dt=dt, active_scene=None, previous_scene=None, active_transitions=(), paused_owners=()
         )
         self.audio.take_frame_account()
+        if self._tail_fade_seconds_left is not None:
+            self._tail_fade_seconds_left = max(0.0, self._tail_fade_seconds_left - dt)
 
     def skip(self) -> None:
         """Fade every voice the power-on started over 20 ms; cue nothing more."""
@@ -374,16 +381,24 @@ class CrtPowerOnSound:
         for handle in self._handles:
             handle.stop(fade=SKIP_FADE_MILLISECONDS / MILLISECONDS_PER_SECOND)
 
-    def carry_tail_into_the_game(self) -> None:
-        """Fade the tail over 500 ms from the audio engine's next update (frame 0's).
+    def finish(self) -> None:
+        """Begin fading the tail over 500 ms: the picture has settled (the sequence ran out).
 
         After a skip (everything already fading) or before the tail started, nothing.
         """
-        if self._skipped or self.tail_handle is None:
+        if self._skipped or self.tail_handle is None or self._tail_fade_seconds_left is not None:
             return
-        self.audio.fade_out_at_next_update(
-            self.tail_handle, fade=TAIL_FADE_MILLISECONDS / MILLISECONDS_PER_SECOND
-        )
+        fade_seconds = TAIL_FADE_MILLISECONDS / MILLISECONDS_PER_SECOND
+        self.tail_handle.stop(fade=fade_seconds)
+        self._tail_fade_seconds_left = fade_seconds
+
+    def is_sounding(self) -> bool:
+        """Whether the tail's fade still has frames to run (False after a skip or before it began).
+
+        Returns:
+            True while the power-on must keep running frames for its sound to end.
+        """
+        return self._tail_fade_seconds_left is not None and self._tail_fade_seconds_left > 0.0
 
     def _start(self, crt_sound: CrtSound) -> None:
         """Play one sound: the tail looping and persisting, the rest once."""

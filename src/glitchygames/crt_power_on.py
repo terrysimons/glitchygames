@@ -27,7 +27,9 @@ Sound (feature spec 12.1, impl spec 10.1): the players take ``sound_cues``, a
 ``PowerOnSoundCues`` (glitchygames/crt_power_on_sound.py's ``CrtPowerOnSound``; None plays
 silently). This module stays a leaf with no audio import: each frame tells the cues the progress
 it draws (``at_progress``), then its measured time (``frame``); a frame that ends the sequence
-with a press or a QUIT calls ``skip`` instead of ``at_progress``.
+with a press or a QUIT calls ``skip`` instead of ``at_progress``. A sequence that ran its length
+then plays its sound out on the settled picture (``finish``, then frames until ``is_sounding`` is
+False; the owner, 2026-12-28), so the players return only when nothing they started is sounding.
 """
 
 from __future__ import annotations
@@ -40,6 +42,7 @@ import pygame
 
 from glitchygames import clock
 from glitchygames.backgrounds import active_default_background_pattern, background_pattern_surface
+from glitchygames.checks import required
 from glitchygames.opacity import make_opaque
 
 if TYPE_CHECKING:
@@ -339,6 +342,14 @@ class PowerOnSoundCues(Protocol):
         """Fade every sound the power-on started: a press (or a QUIT) ended the sequence."""
         ...
 
+    def finish(self) -> None:
+        """Fade the sound's tail: the sequence ran its length (a no-op after a skip)."""
+        ...
+
+    def is_sounding(self) -> bool:
+        """Whether the sound still needs frames to play out (its tail is fading)."""
+        ...
+
 
 class _PowerOnFrames:
     """The frames of one play: what to draw and cue now, and when it is over."""
@@ -388,6 +399,45 @@ class _PowerOnFrames:
         self.sound_cues.frame(elapsed - self.cued_elapsed)
         self.cued_elapsed = elapsed
 
+    def play_out_frame(self) -> PowerOnOutcome | None:
+        """Run one frame of the sound's play-out on the settled picture.
+
+        Events are pumped and dropped, except that a QUIT ends the play-out (handed back to the
+        game, as during the sequence).
+
+        Returns:
+            QUIT when the window was closed (the sound skipped to silence), else None.
+
+        """
+        sound_cues = required(self.sound_cues, what='the sound to play out')
+        elapsed = clock.measured_seconds() - self.started
+        closed = _ending(events=self.sources.pump_events()) is PowerOnOutcome.QUIT
+        if closed:
+            sound_cues.skip()
+        sound_cues.frame(elapsed - self.cued_elapsed)
+        self.cued_elapsed = elapsed
+        return PowerOnOutcome.QUIT if closed else None
+
+    def begin_play_out(self, *, ending: PowerOnOutcome) -> bool:
+        """Start fading the tail when the sequence ran its length.
+
+        Returns:
+            True when frames must go on until the sound ends.
+
+        """
+        if self.sound_cues is not None and ending is PowerOnOutcome.FINISHED:
+            self.sound_cues.finish()
+        return self.is_sounding()
+
+    def is_sounding(self) -> bool:
+        """Whether the sound still needs frames to play out (never, without cues).
+
+        Returns:
+            True while the sound is sounding.
+
+        """
+        return self.sound_cues is not None and self.sound_cues.is_sounding()
+
 
 def play_power_on(
     *,
@@ -422,6 +472,12 @@ def play_power_on(
         work_started = clock.raw_counter_seconds()
         idle_work(IDLE_WORK_SECONDS)
         frame_sleep(max(0.0, FRAME_SECONDS - (clock.raw_counter_seconds() - work_started)))
+    # The sound plays out on the intro screen before the game (or its font prompt) begins
+    if frames.begin_play_out(ending=ending):
+        while (quit_outcome := frames.play_out_frame()) is None and frames.is_sounding():
+            frame_sleep(FRAME_SECONDS)
+        if quit_outcome is not None:
+            return quit_outcome
     return ending
 
 
@@ -451,4 +507,10 @@ async def play_power_on_async(
         if idle_work is not None:
             idle_work(IDLE_WORK_SECONDS)
         await wait_for_tick()
+    # The sound plays out on the intro screen before the game (or its font prompt) begins
+    if frames.begin_play_out(ending=ending):
+        while (quit_outcome := frames.play_out_frame()) is None and frames.is_sounding():
+            await wait_for_tick()
+        if quit_outcome is not None:
+            return quit_outcome
     return ending

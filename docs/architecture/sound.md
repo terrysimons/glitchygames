@@ -515,8 +515,10 @@ so at a steady 60 frames a second or more every onset is within 10 ms of its poi
 a hitch can delay a cue by a frame.
 
 A key or button skips the sequence and fades every CRT voice over 20 ms (on the device: a plateau
-or two and a halt, as measured above). Otherwise the tail loops into the game and fades over
-500 ms from frame 0's first audio update. `--crt-power-on-sound off` plays the picture silently;
+or two and a halt, as measured above). Otherwise the tail loops while the picture settles, then plays out on the intro screen: it fades over
+500 ms of the power-on's own frames, and the power-on hands back only when nothing it started is
+sounding (the font prompt, consent screen and game build run no audio update, so a tail carried into
+frame 0 sounded for as long as they waited). `--crt-power-on-sound off` plays the picture silently;
 the sound never plays where the picture does not (`--headless`, tests, replays, recordings).
 
 ## The instrument catalog

@@ -1238,7 +1238,7 @@ that drives the picture:
 | 0.00 | black | The mechanical click of the power switch, then the low *thoom* of the degauss coil: a 60 Hz hum with its harmonics, swelling and fading over ~0.5 s |
 | dot → line | the beam dot stretches | The flyback whine fades in: a thin, high tone, pitched lower than a real set's 15.7 kHz so more people hear it. A constant sets the pitch |
 | picture opens | the picture opens from the line | A burst of static crackle that thins out through the warm-up flicker |
-| background settles | test pattern or channel 3 | **Test pattern:** the classic 1 kHz bars tone. **Channel 3:** a soft hiss. Either is quiet, and fades out over 0.5 s once the game's first frame is shown |
+| background settles | test pattern or channel 3 | **Test pattern:** the classic 1 kHz bars tone. **Channel 3:** a soft hiss. Either is quiet, and plays out on the intro screen: it fades over 0.5 s, the power-on running its own frames, before the game, the font prompt or the consent screen begins (the owner, 2026-12-28) |
 | any key | the sequence skips | Everything fades out over 20 ms, with no click |
 
 Rules (the power-on's existing rules [Fact: module docstring], extended to sound):
