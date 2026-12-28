@@ -391,9 +391,11 @@ replay-local mode, a version folder per compile. Where it cannot:
    (`tests/test_repository_sprite_pixel_fingerprints.py`) and the conservation test of
    `TestSharedFrames` prove nothing changed; report the in-process gain (this step may merge
    alone and may be all some launches need).
-1b. Extract the shared kit (`disk_cache_files.py`, `cache_inventory_kinds.py`) from the sound cache,
-   behavior unchanged: its existing tests pass untouched, and a test pins that sounds and sprites
-   use the one implementation. Its own item, before any sprite file is written.
+1b. **Its own item and its own PR, shipped before any sprite-cache file is written** (the owner,
+   2026-12-28): extract the shared kit (`disk_cache_files.py`, `cache_inventory_kinds.py`) from the
+   sound cache, behavior unchanged. The sound cache's existing tests pass untouched, and a test
+   pins that sounds and sprites use the one implementation. It is independent of step 1 and may
+   go before or beside it.
 2. The disk layer and the file format (`sprites/disk_cache.py`) with its read and write tests,
    behind a call that nothing makes yet.
 3. `load_text` consults the disk layer between the memory cache and the compile; `--sprite-cache`,
@@ -447,3 +449,9 @@ The owner approved the plan as written, with these answers to its open questions
 4. **A new page, `docs/architecture/sprite_cache.md`**, like `sound.md` for the sound cache.
 5. **Its own variable, `GLITCHYGAMES_SPRITE_CACHE_ROOT`**; no shared cache root now.
 6. **zlib level 1** on the stored planes.
+7. **Bitmappy's library sprites follow the loading game**, not a folder of their own (a library
+   sprite opened from Zombies is stored in Zombies' folder, opened in Bitmappy in Bitmappy's).
+8. **`engine_owned=False` keyword** on `SpriteFactory.load_sprite` and `AnimatedSprite.load`, with a
+   test pinning which files may pass True (the engine's own assets only).
+9. **The shared-code refactor (step 1b) is its own item and PR, first**, proven by the sound
+   cache's tests passing unchanged.
