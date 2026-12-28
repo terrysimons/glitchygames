@@ -14,6 +14,7 @@ import pygame
 
 from glitchygames.ai_introspection import ReadOptions, plain_value, read_object
 from glitchygames.camera import Camera2D
+from glitchygames.collision import CollisionManager
 from glitchygames.game_objects.ball import (
     BallSprite,
     SpeedUpAxes,
@@ -422,3 +423,63 @@ def test_benchmark_the_path_rule_on_strings_that_are_not_paths(benchmark):
         return [plain_value(value=text, depth=1, sprite_ids=None) for text in strings]
 
     assert benchmark(send_each) == strings
+
+
+def _collision_sprites(*, positions):
+    """Real sprites in a pygame group, as a game's bullets and enemies are, at the positions."""
+    group = pygame.sprite.Group()
+    sprites = []
+    for x, y in positions:
+        sprite = pygame.sprite.Sprite()
+        image = pygame.Surface((4, 4))
+        sprite.image = image
+        sprite.rect = image.get_rect(topleft=(x, y))
+        sprites.append(sprite)
+    group.add(*sprites)
+    return group, sprites
+
+
+def test_benchmark_a_collision_pass_where_every_bullet_hits_every_enemy(benchmark):
+    """10 bullets on 300 enemies: 3000 callbacks, so a pass that rescans per callback is slow.
+
+    The audit measured 1.4 ms before Bundle 9's removed-sprite skip, 108 ms with its rescan after
+    every callback; the pass now walks the layers again only after a callback changed one.
+    """
+    manager = CollisionManager()
+    bullets = manager.add_layer('bullets')
+    enemies = manager.add_layer('enemies')
+    _bullet_group, bullet_sprites = _collision_sprites(positions=[(0, 0)] * 10)
+    _enemy_group, enemy_sprites = _collision_sprites(positions=[(0, 0)] * 300)
+    for sprite in bullet_sprites:
+        bullets.add(sprite)
+    for sprite in enemy_sprites:
+        enemies.add(sprite)
+    hits = []
+
+    def count_hit(_bullet, _enemy):
+        hits.append(1)
+
+    manager.check_overlap('bullets', 'enemies', count_hit)
+    assert len(hits) == 10 * 300
+
+    benchmark(manager.check_overlap, 'bullets', 'enemies', count_hit)
+
+
+def test_benchmark_a_collision_pass_inside_one_crowded_layer(benchmark):
+    """300 sprites in one layer, each overlapping its neighbors: the same-layer pairs."""
+    manager = CollisionManager()
+    crowd = manager.add_layer('crowd')
+    _group, sprites = _collision_sprites(
+        positions=[((index % 50) * 3, (index // 50) * 3) for index in range(300)]
+    )
+    for sprite in sprites:
+        crowd.add(sprite)
+    hits = []
+
+    def count_hit(_first, _second):
+        hits.append(1)
+
+    manager.check_overlap('crowd', 'crowd', count_hit)
+    assert hits
+
+    benchmark(manager.check_overlap, 'crowd', 'crowd', count_hit)
