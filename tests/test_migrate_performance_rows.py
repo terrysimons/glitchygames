@@ -7,10 +7,31 @@ origin that publishes a ledger on gh-pages and lands row files on main, and a cl
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
-from typing import NamedTuple
+from typing import TYPE_CHECKING, NamedTuple
+
+import pytest
+from scripts import migrate_performance_rows
+from scripts.migrate_performance_rows import (
+    ARCHIVE_DIRECTORY_KEY,
+    ManifestMismatchError,
+    NotACheckoutError,
+    gather_rows,
+    manifest_text,
+    migrate,
+    placements,
+    verify,
+)
+from scripts.performance_store import (
+    PLACEMENTS_KEY,
+    ROWS_PREFIX,
+    WrongAccountError,
+    row_key,
+)
 
 from glitchygames.code_tree import commit_code_tree, landed_row_files
+from glitchygames.exit_codes import ExitCode
 from glitchygames.recording_metrics import (
     LedgerRow,
     ledger_text,
@@ -20,7 +41,12 @@ from glitchygames.recording_metrics import (
 from glitchygames.replay.tools.performance_pages import LedgerInputs, merged_ledger
 from glitchygames.replay.tools.settings import load_project_settings
 from tests.ledger_repositories import OUR_PUBLISHED_LEDGER_PATH, git
+from tests.s3_bucket_fake import RowBucketFake
+from tests.test_performance_store import BUCKET_NAME, FAKE_ENVIRONMENT, STORE_ACCOUNT
 from tests.test_recording_metrics import ledger_row
+
+if TYPE_CHECKING:
+    from pytest_mock import MockerFixture
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # This repository's settings: where the row files are, what a code tree holds, what landed
@@ -192,3 +218,586 @@ def test_every_published_row_with_a_row_file_names_its_landing_commit(tmp_path):
     assert published[0].commit == landing[landed.file_name].commit
     # The assertion means something: the row recorded another commit
     assert row.commit == BRANCH_COMMIT != landed.landing_commit
+
+
+class MigrationFixture(NamedTuple):
+    """A clone whose history holds every kind of row the migration places.
+
+    Attributes:
+        clone: The checkout the migration runs in (``origin/main`` and ``origin/gh-pages`` set).
+        origin: The repository it was cloned from.
+        landed_row: A row of a row file a squash merge landed (published, relabelled, too).
+        history_row: A row with no code tree, recorded on a main commit (a landed row file).
+        gh_pages_only_row: A row with no row file, only in the published ledger.
+        landing_commit: The squash commit that landed ``landed_row``'s file.
+        first_commit: Main's first commit (``history_row``'s and ``gh_pages_only_row``'s).
+
+    """
+
+    clone: Path
+    origin: Path
+    landed_row: LedgerRow
+    history_row: LedgerRow
+    gh_pages_only_row: LedgerRow
+    landing_commit: str
+    first_commit: str
+
+
+@pytest.fixture
+def history(tmp_path: Path) -> MigrationFixture:
+    """Return a clone with a landed row, a history row and a row only on gh-pages.
+
+    Returns:
+        The clone and its rows.
+
+    """
+    origin = make_origin(tmp_path=tmp_path)
+    first_commit = git(repository=origin, arguments=['rev-parse', 'HEAD']).strip()
+    landed_row = row_measured_on_branch(origin=origin, measured_at='2026-12-01T10:00:00+00:00')
+    history_row = ledger_row(commit=first_commit, measured_at='2026-12-01T11:00:00+00:00')
+    landed = land_by_squash(
+        origin=origin,
+        file_name='landed.json',
+        rows_text=ledger_text(rows=[landed_row, history_row]),
+    )
+    gh_pages_only_row = ledger_row(commit=first_commit, measured_at='2026-12-01T12:00:00+00:00')
+    builder_clone = clone_of(tmp_path=tmp_path, origin=origin, name='builder')
+    publish_ledger(
+        origin=origin,
+        rows=(*todays_build(clone=builder_clone, tmp_path=tmp_path), gh_pages_only_row),
+    )
+    return MigrationFixture(
+        clone=clone_of(tmp_path=tmp_path, origin=origin),
+        origin=origin,
+        landed_row=landed_row,
+        history_row=history_row,
+        gh_pages_only_row=gh_pages_only_row,
+        landing_commit=landed.landing_commit,
+        first_commit=first_commit,
+    )
+
+
+def gathered_by_key(*, clone: Path, worktrees: tuple[Path, ...] = ()):
+    """Gather the clone's rows with its own settings.
+
+    Returns:
+        ``GatheredRows``' rows by ``LedgerRow.key``, and the whole result.
+
+    """
+    gathered = gather_rows(
+        repository=clone, worktrees=worktrees, settings=load_project_settings(project_root=clone)
+    )
+    return {item.row.key: item for item in gathered.rows}, gathered
+
+
+def test_a_row_in_a_row_file_and_on_gh_pages_is_gathered_once_from_the_file(history):
+    """The row file's bytes win over its relabelled gh-pages copy: never a conflict."""
+    by_key, gathered = gathered_by_key(clone=history.clone)
+    landed = by_key[history.landed_row.key]
+    assert landed.source.endswith('landed.json')
+    assert landed.body == ledger_text(rows=[history.landed_row]).encode('utf-8')
+    assert len(gathered.rows) == 3
+    assert not gathered.conflicts
+
+
+def test_a_row_only_on_gh_pages_is_gathered_with_its_published_commit(history):
+    """A row with no file is gathered from gh-pages, placed at the commit published for it."""
+    by_key, _ = gathered_by_key(clone=history.clone)
+    only = by_key[history.gh_pages_only_row.key]
+    assert only.source == 'gh-pages'
+    assert only.main_commit == history.first_commit
+
+
+def test_a_file_row_that_did_not_land_but_is_published_takes_the_published_commit(history):
+    """A row whose file did not land takes its gh-pages copy's commit, as today's build shows it."""
+    measured_at = '2026-12-02T10:00:00+00:00'
+    unlanded = ledger_row(commit=BRANCH_COMMIT, measured_at=measured_at).model_copy(
+        update={'code_tree': 'c' * 40}
+    )
+    published_copy = ledger_row(commit=history.first_commit, measured_at=measured_at).model_copy(
+        update={'code_tree': 'c' * 40}
+    )
+    publish_ledger(origin=history.origin, rows=(history.gh_pages_only_row, published_copy))
+    git(repository=history.clone, arguments=['fetch', '--quiet', 'origin'])
+    write_text(
+        path=history.clone / LEDGER_DIRECTORY / 'untracked.json', text=ledger_text(rows=[unlanded])
+    )
+
+    by_key, _ = gathered_by_key(clone=history.clone)
+
+    assert by_key[unlanded.key].source.endswith('untracked.json')
+    assert by_key[unlanded.key].body == ledger_text(rows=[unlanded]).encode('utf-8')
+    assert by_key[unlanded.key].main_commit == history.first_commit
+
+
+def test_a_row_file_that_did_not_land_and_is_not_published_is_gathered_unplaced(history):
+    """Its rows are uploaded (the data is kept) but have no place in the manifest."""
+    unlanded = ledger_row(commit=BRANCH_COMMIT, measured_at='2026-12-02T11:00:00+00:00')
+    unlanded = unlanded.model_copy(update={'code_tree': 'c' * 40})
+    write_text(
+        path=history.clone / LEDGER_DIRECTORY / 'untracked.json', text=ledger_text(rows=[unlanded])
+    )
+    by_key, _ = gathered_by_key(clone=history.clone)
+    assert by_key[unlanded.key].main_commit is None
+
+
+def test_uncommitted_row_files_of_named_worktrees_are_gathered(history, tmp_path):
+    """A row file only in another checkout's ledger directory is gathered (and not placed)."""
+    worktree = tmp_path / 'worktree'
+    git(
+        repository=history.clone,
+        arguments=['worktree', 'add', '--quiet', '--detach', str(worktree)],
+    )
+    extra = ledger_row(
+        commit=history.first_commit, measured_at='2026-12-03T10:00:00+00:00'
+    ).model_copy(update={'code_tree': 'd' * 40})
+    write_text(path=worktree / LEDGER_DIRECTORY / 'extra.json', text=ledger_text(rows=[extra]))
+
+    by_key, _ = gathered_by_key(clone=history.clone, worktrees=(worktree,))
+
+    assert by_key[extra.key].source == str(worktree / LEDGER_DIRECTORY / 'extra.json')
+    assert by_key[extra.key].main_commit is None
+
+
+def test_a_path_that_is_not_a_checkout_is_refused_by_name(history, tmp_path):
+    """Another repository, a plain folder, a missing path and a checkout with no ledger: refused."""
+    elsewhere = tmp_path / 'elsewhere'
+    elsewhere.mkdir()
+    other_repository = make_origin(tmp_path=elsewhere)
+    plain = tmp_path / 'plain'
+    plain.mkdir()
+    without_ledger = tmp_path / 'without-ledger'
+    # main's first commit predates the ledger directory
+    git(
+        repository=history.clone,
+        arguments=[
+            'worktree',
+            'add',
+            '--quiet',
+            '--detach',
+            str(without_ledger),
+            history.first_commit,
+        ],
+    )
+
+    for refused in (other_repository, plain, without_ledger, tmp_path / 'missing'):
+        with pytest.raises(NotACheckoutError, match=str(refused)):
+            gathered_by_key(clone=history.clone, worktrees=(refused,))
+
+
+def test_an_unreadable_row_file_is_skipped_and_named(history):
+    """A truncated row file is left out with its path; the other rows are still gathered."""
+    broken = history.clone / LEDGER_DIRECTORY / 'broken.json'
+    write_text(path=broken, text='{"recording": "trunc')
+    by_key, gathered = gathered_by_key(clone=history.clone)
+    assert [entry for entry in gathered.skipped if str(broken) in entry]
+    assert history.landed_row.key in by_key
+    assert len(gathered.rows) == 3
+
+
+def test_a_row_file_that_is_not_text_is_skipped_and_named(history):
+    """Bytes that are not UTF-8 are as unreadable as a truncated write."""
+    broken = history.clone / LEDGER_DIRECTORY / 'binary.json'
+    broken.write_bytes(b'\xff\xfe\x00')
+    by_key, gathered = gathered_by_key(clone=history.clone)
+    assert [entry for entry in gathered.skipped if str(broken) in entry]
+    assert len(by_key) == 3
+
+
+def test_a_history_row_is_placed_only_when_its_commit_is_on_main_and_it_is_clean(history):
+    """A row with no code tree: an off-main commit, or uncommitted changes, leaves it unplaced."""
+    off_main = ledger_row(commit=BRANCH_COMMIT, measured_at='2026-12-04T10:00:00+00:00')
+    dirty = ledger_row(
+        commit=history.first_commit, measured_at='2026-12-04T11:00:00+00:00'
+    ).model_copy(update={'allowed_uncommitted_changes': True})
+    no_commit = ledger_row(commit=None, measured_at='2026-12-04T12:00:00+00:00')
+    write_text(
+        path=history.clone / LEDGER_DIRECTORY / 'zz-history.json',
+        text=ledger_text(rows=[off_main, dirty, no_commit]),
+    )
+
+    by_key, _ = gathered_by_key(clone=history.clone)
+
+    assert by_key[history.history_row.key].main_commit == history.first_commit
+    for unplaced in (off_main, dirty, no_commit):
+        assert unplaced.key in by_key
+        assert by_key[unplaced.key].main_commit is None
+
+
+def test_the_manifest_places_each_row_where_todays_build_does(history, tmp_path):
+    """The manifest's commits are the ones today's build shows, row for row.
+
+    A row file that did not land (untracked here) is in neither.
+    """
+    unlanded = ledger_row(commit=BRANCH_COMMIT, measured_at='2026-12-02T11:00:00+00:00')
+    unlanded = unlanded.model_copy(update={'code_tree': 'c' * 40})
+    write_text(
+        path=history.clone / LEDGER_DIRECTORY / 'untracked.json', text=ledger_text(rows=[unlanded])
+    )
+    today = {
+        row_key(row=row): row.commit for row in todays_build(clone=history.clone, tmp_path=tmp_path)
+    }
+    _, gathered = gathered_by_key(clone=history.clone)
+
+    manifest = dict(placements(rows=gathered.rows))
+
+    assert manifest == today
+    assert manifest[row_key(row=history.landed_row)] == history.landing_commit
+    assert row_key(row=unlanded) not in manifest
+    assert len(manifest) == 3
+
+
+def test_the_manifest_is_one_sorted_json_object_per_line():
+    """Keys sorted inside each line, lines sorted by object key."""
+    text = manifest_text(placements=[('a/key', '1' * 40), ('b/key', '2' * 40)])
+    assert text == (
+        f'{{"commit":"{"1" * 40}","key":"a/key"}}\n{{"commit":"{"2" * 40}","key":"b/key"}}\n'
+    )
+
+
+def run_migration(
+    *,
+    history: MigrationFixture,
+    bucket: RowBucketFake,
+    benchmarks_directory: Path,
+    account_check=lambda: None,
+):
+    """Run ``migrate`` on the fixture's clone.
+
+    Returns:
+        The report.
+
+    """
+    return migrate(
+        repository=history.clone,
+        worktrees=(),
+        bucket=bucket,
+        benchmarks_directory=benchmarks_directory,
+        account_check=account_check,
+    )
+
+
+class FailingOnThirdRowBucket(RowBucketFake):
+    """A bucket whose third row put fails, as a dropped connection would."""
+
+    def put_if_absent(self, *, key: str, body: bytes) -> bool:
+        """Store the body, but fail the third row put.
+
+        Returns:
+            What ``RowBucketFake`` returns.
+
+        Raises:
+            ConnectionError: On the third put of a row.
+
+        """
+        if (
+            key.startswith(ROWS_PREFIX)
+            and sum(1 for name in self.objects if name.startswith(ROWS_PREFIX)) == 2
+        ):
+            message = 'connection dropped'
+            raise ConnectionError(message)
+        return super().put_if_absent(key=key, body=body)
+
+
+def test_a_complete_migration_verifies_and_a_rerun_uploads_nothing(history, tmp_path):
+    """Every row, the archive and the manifest are stored and verified; a second run is a no-op."""
+    benchmarks = tmp_path / 'benchmarks'
+    write_text(path=benchmarks / 'Darwin-CPython-3.13-64bit' / '0001_a.json', text='{"a": 1}\n')
+    bucket = RowBucketFake()
+
+    first = run_migration(history=history, bucket=bucket, benchmarks_directory=benchmarks)
+    second = run_migration(history=history, bucket=bucket, benchmarks_directory=benchmarks)
+
+    assert first.problems == ()
+    assert first.conflicts == ()
+    # Three rows, one archived benchmark, the manifest
+    assert len(bucket.objects) == 5
+    assert sum(first.uploaded.values()) == 5 - 1
+    assert second.uploaded == {}
+    assert sum(second.already_there.values()) == 4
+    assert second.problems == ()
+    assert (
+        first.origin_main
+        == git(repository=history.clone, arguments=['rev-parse', 'origin/main']).strip()
+    )
+    assert (
+        first.origin_gh_pages
+        == git(repository=history.clone, arguments=['rev-parse', 'origin/gh-pages']).strip()
+    )
+    assert first.placed == 3
+
+
+def test_a_rerun_uploads_only_what_is_missing(history, tmp_path):
+    """A stop part way leaves some rows up: the rerun puts the others and nothing twice."""
+    bucket = RowBucketFake()
+    run_migration(history=history, bucket=bucket, benchmarks_directory=tmp_path / 'none')
+    missing = row_key(row=history.history_row)
+    del bucket.objects[missing]
+    bucket.calls.clear()
+
+    report = run_migration(history=history, bucket=bucket, benchmarks_directory=tmp_path / 'none')
+
+    assert sum(report.uploaded.values()) == 1
+    stored_now = [call for call in bucket.calls if call[0] == 'put_if_absent']
+    assert missing in {call[1]['key'] for call in stored_now}
+    assert report.problems == ()
+
+
+def test_the_manifest_is_written_after_every_row(history, tmp_path):
+    """A put that fails part way leaves no manifest (a rerun writes it once all rows are up)."""
+    bucket = FailingOnThirdRowBucket()
+
+    with pytest.raises(ConnectionError):
+        run_migration(history=history, bucket=bucket, benchmarks_directory=tmp_path / 'none')
+
+    assert PLACEMENTS_KEY not in bucket.objects
+    assert len([key for key in bucket.objects if key.startswith(ROWS_PREFIX)]) == 2
+
+
+def test_a_different_existing_manifest_is_refused_naming_the_line(history, tmp_path):
+    """A stored manifest must be byte-equal to what this run would write."""
+    bucket = RowBucketFake()
+    run_migration(history=history, bucket=bucket, benchmarks_directory=tmp_path / 'none')
+    lines = bucket.objects[PLACEMENTS_KEY].decode('utf-8').splitlines()
+    lines[1] = json.dumps({'commit': 'f' * 40, 'key': json.loads(lines[1])['key']}, sort_keys=True)
+    bucket.objects[PLACEMENTS_KEY] = ('\n'.join(lines) + '\n').encode('utf-8')
+
+    with pytest.raises(ManifestMismatchError, match='line 2'):
+        run_migration(history=history, bucket=bucket, benchmarks_directory=tmp_path / 'none')
+
+
+def test_a_manifest_differing_only_in_a_missing_last_line_is_refused(history, tmp_path):
+    """A shorter stored manifest differs at the first line it lacks."""
+    bucket = RowBucketFake()
+    run_migration(history=history, bucket=bucket, benchmarks_directory=tmp_path / 'none')
+    lines = bucket.objects[PLACEMENTS_KEY].decode('utf-8').splitlines()
+    bucket.objects[PLACEMENTS_KEY] = ('\n'.join(lines[:-1]) + '\n').encode('utf-8')
+
+    with pytest.raises(ManifestMismatchError, match=f'line {len(lines)}'):
+        run_migration(history=history, bucket=bucket, benchmarks_directory=tmp_path / 'none')
+
+
+def test_benchmarks_are_archived_under_their_paths(history, tmp_path):
+    """Each benchmark file lands at ``archive/benchmarks-2026/<path below it>``, byte for byte."""
+    benchmarks = tmp_path / 'benchmarks'
+    write_text(path=benchmarks / 'Linux-CPython-3.14-64bit' / '0002_b.json', text='{"b": 2}\n')
+    write_text(path=benchmarks / '0003_c.json', text='{"c": 3}\n')
+    bucket = RowBucketFake()
+
+    report = run_migration(history=history, bucket=bucket, benchmarks_directory=benchmarks)
+
+    assert bucket.objects[f'{ARCHIVE_DIRECTORY_KEY}Linux-CPython-3.14-64bit/0002_b.json'] == (
+        b'{"b": 2}\n'
+    )
+    assert bucket.objects[f'{ARCHIVE_DIRECTORY_KEY}0003_c.json'] == b'{"c": 3}\n'
+    assert report.uploaded['archive/'] == 2
+
+
+def test_the_account_is_checked_before_anything(history, tmp_path):
+    """A refused account stops the run before git is fetched or the bucket is touched."""
+    git(repository=history.origin, arguments=['commit', '--quiet', '--allow-empty', '-m', 'later'])
+    before = git(repository=history.clone, arguments=['rev-parse', 'origin/main']).strip()
+    bucket = RowBucketFake()
+
+    def refuse() -> None:
+        message = 'the accounts differ'
+        raise WrongAccountError(message)
+
+    with pytest.raises(WrongAccountError):
+        run_migration(
+            history=history,
+            bucket=bucket,
+            benchmarks_directory=tmp_path / 'none',
+            account_check=refuse,
+        )
+
+    assert bucket.calls == []
+    assert git(repository=history.clone, arguments=['rev-parse', 'origin/main']).strip() == before
+
+
+def test_the_run_fetches_origin_first_so_a_new_main_commit_is_seen(history, tmp_path):
+    """The report names the commits fetched, not the clone's stale ones."""
+    git(repository=history.origin, arguments=['commit', '--quiet', '--allow-empty', '-m', 'later'])
+    newest = git(repository=history.origin, arguments=['rev-parse', 'main']).strip()
+
+    report = run_migration(
+        history=history, bucket=RowBucketFake(), benchmarks_directory=tmp_path / 'none'
+    )
+
+    assert report.origin_main == newest
+
+
+def test_a_different_row_already_stored_under_a_key_is_a_conflict_and_no_manifest(
+    history, tmp_path
+):
+    """Rows are never replaced: the conflict is reported, the manifest is not written."""
+    bucket = RowBucketFake()
+    bucket.objects[row_key(row=history.landed_row)] = b'something else\n'
+
+    report = run_migration(history=history, bucket=bucket, benchmarks_directory=tmp_path / 'none')
+
+    assert [entry for entry in report.conflicts if row_key(row=history.landed_row) in entry]
+    assert PLACEMENTS_KEY not in bucket.objects
+    assert report.placed == 0
+
+
+def test_two_rows_for_one_object_key_are_a_conflict_and_the_first_wins(history):
+    """Two row keys (differing in OS version) with one object key: the second is reported."""
+    other_os = history.history_row.model_copy(
+        update={
+            'run': history.history_row.run.model_copy(
+                update={'machine': 'macOS-27.1-arm64-arm-64bit'}
+            )
+        }
+    )
+    write_text(
+        path=history.clone / LEDGER_DIRECTORY / 'zzz.json', text=ledger_text(rows=[other_os])
+    )
+    assert other_os.key != history.history_row.key
+    assert row_key(row=other_os) == row_key(row=history.history_row)
+
+    by_key, gathered = gathered_by_key(clone=history.clone)
+
+    assert history.history_row.key in by_key
+    assert other_os.key not in by_key
+    assert [entry for entry in gathered.conflicts if row_key(row=other_os) in entry]
+
+
+def prefix_sources(rows):
+    """Return the objects a bucket must hold for rows (their keys and bytes)."""
+    return {row_key(row=row): ledger_text(rows=[row]).encode('utf-8') for row in rows}
+
+
+def test_a_missing_object_fails_verification(history):
+    """A planted missing key: named, and the prefix count differs."""
+    sources = prefix_sources([history.landed_row, history.history_row])
+    bucket = RowBucketFake()
+    for key, body in sources.items():
+        bucket.objects[key] = body
+    del bucket.objects[row_key(row=history.history_row)]
+
+    problems = verify(sources=sources, bucket=bucket)
+
+    assert any(
+        row_key(row=history.history_row) in problem and 'missing' in problem for problem in problems
+    )
+    assert any('holds 1 objects, sources 2' in problem for problem in problems)
+
+
+def test_a_checksum_mismatch_fails_verification(history):
+    """A planted changed body: named."""
+    sources = prefix_sources([history.landed_row])
+    bucket = RowBucketFake()
+    key = row_key(row=history.landed_row)
+    bucket.objects[key] = b'changed\n'
+
+    problems = verify(sources=sources, bucket=bucket)
+
+    assert [problem for problem in problems if key in problem and 'SHA-256' in problem]
+
+
+def test_a_complete_set_verifies_even_without_stored_checksums(history):
+    """A bucket whose objects hold no checksum is compared by bytes."""
+    sources = prefix_sources([history.landed_row, history.history_row])
+    bucket = RowBucketFake(without_checksum=True)
+    bucket.objects.update(sources)
+    assert verify(sources=sources, bucket=bucket) == []
+
+
+def test_an_object_the_sources_lack_fails_the_prefix_count(history):
+    """The bucket holding more than the sources is not verified (the count must be equal)."""
+    sources = prefix_sources([history.landed_row])
+    bucket = RowBucketFake()
+    bucket.objects.update(sources)
+    extra = row_key(row=history.history_row)
+    bucket.objects[extra] = b'x\n'
+    problems = verify(sources=sources, bucket=bucket)
+    assert any('holds 2 objects, sources 1' in problem for problem in problems)
+
+
+@pytest.fixture
+def command_environment(monkeypatch: pytest.MonkeyPatch, history: MigrationFixture) -> None:
+    """Point the process at the fake target and the command at the fixture's clone."""
+    for name, value in FAKE_ENVIRONMENT.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(migrate_performance_rows, 'PROJECT_ROOT', history.clone)
+
+
+def test_the_command_exits_zero_and_prints_verified(
+    mocker: MockerFixture, command_environment, capsys
+):
+    """A complete migration exits 0 and prints "verified"; no account or bucket is named."""
+    del command_environment
+    bucket = RowBucketFake()
+    mocker.patch('scripts.migrate_performance_rows.open_bucket', return_value=bucket)
+    mocker.patch('scripts.migrate_performance_rows.check_account')
+
+    status = migrate_performance_rows.main([])
+
+    shown = capsys.readouterr()
+    assert status == ExitCode.SUCCESS
+    assert shown.out.rstrip().endswith('verified')
+    assert 'not verified' not in shown.out
+    assert 'placements in the manifest: 3' in shown.out
+    assert BUCKET_NAME not in shown.out + shown.err
+    assert STORE_ACCOUNT not in shown.out + shown.err
+
+
+def test_the_command_exits_non_zero_and_says_not_verified_on_a_mismatch(
+    history, mocker: MockerFixture, command_environment, capsys
+):
+    """A stored body that differs is not verified: non-zero exit and the words on output."""
+    del command_environment
+    bucket = RowBucketFake()
+    bucket.objects[row_key(row=history.landed_row)] = b'something else\n'
+    mocker.patch('scripts.migrate_performance_rows.open_bucket', return_value=bucket)
+    mocker.patch('scripts.migrate_performance_rows.check_account')
+
+    status = migrate_performance_rows.main([])
+
+    shown = capsys.readouterr()
+    assert status != ExitCode.SUCCESS
+    assert 'not verified' in shown.out
+
+
+def test_the_command_refuses_a_wrong_account_and_a_bad_worktree(
+    tmp_path, mocker: MockerFixture, command_environment, capsys
+):
+    """Both stop the run with a non-zero exit, "not verified" and the reason on standard error."""
+    del command_environment
+    mocker.patch('scripts.migrate_performance_rows.open_bucket', return_value=RowBucketFake())
+    mocker.patch(
+        'scripts.migrate_performance_rows.check_account',
+        side_effect=WrongAccountError('the accounts differ'),
+    )
+    assert migrate_performance_rows.main([]) == ExitCode.UNUSABLE_INPUT
+    assert 'the accounts differ' in capsys.readouterr().err
+
+    mocker.patch('scripts.migrate_performance_rows.check_account')
+    assert (
+        migrate_performance_rows.main(['--worktree', str(tmp_path / 'missing')])
+        == ExitCode.UNUSABLE_INPUT
+    )
+    assert 'not verified' in capsys.readouterr().err
+
+
+def test_the_command_without_its_settings_is_refused(monkeypatch, capsys):
+    """No target settings: refused naming them, before anything else."""
+    for name in FAKE_ENVIRONMENT:
+        monkeypatch.delenv(name, raising=False)
+    assert migrate_performance_rows.main([]) == ExitCode.OPTIONS_REFUSED
+    assert 'GLITCHYGAMES' in capsys.readouterr().err
+
+
+def test_a_failing_request_stops_the_command(mocker: MockerFixture, command_environment, capsys):
+    """A failing request is the service's: a distinct non-zero exit with "not verified"."""
+    del command_environment
+    mocker.patch(
+        'scripts.migrate_performance_rows.open_bucket',
+        side_effect=migrate_performance_rows.StoreRequestError(
+            operation='put', subject='key', reason='boom'
+        ),
+    )
+    mocker.patch('scripts.migrate_performance_rows.check_account')
+    assert migrate_performance_rows.main([]) == ExitCode.SERVICE_UNAVAILABLE
+    assert 'not verified' in capsys.readouterr().err
