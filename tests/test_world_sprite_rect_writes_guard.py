@@ -177,7 +177,6 @@ class _WorldNames:
                 if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     self.functions.setdefault(node.name, node)
                     self.function_scope.setdefault(node.name, scope_index)
-        self._scope_by_node = self._scope_of_every_node(tree=tree)
         grew = True
         while grew:
             before = (len(self.sprites), len(self.collections))
@@ -202,16 +201,6 @@ class _WorldNames:
             case _:
                 return
 
-    @staticmethod
-    def _scope_of_every_node(*, tree: ast.Module) -> dict[int, int]:
-        scope_by_node: dict[int, int] = {}
-        for scope_index, members in _scopes(tree=tree):
-            for member in members:
-                for node in ast.walk(member):
-                    # Scope 0 comes first and holds the classes: a method's own scope overwrites it
-                    scope_by_node[id(node)] = scope_index
-        return scope_by_node
-
     def _key(self, *, node: ast.expr, scope: int) -> Key | None:
         if isinstance(node, ast.Name):
             return (scope, node.id)
@@ -220,7 +209,7 @@ class _WorldNames:
         return None
 
     def _scope(self, *, node: ast.AST) -> int:
-        return self._scope_by_node.get(id(node), 0)
+        return self.scope_of.get(id(node), 0)
 
     def is_sprite(self, *, node: ast.expr, scope: int | None = None) -> bool:
         """Return whether an expression is a world sprite."""
