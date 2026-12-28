@@ -256,9 +256,9 @@ class SpriteHandlerPlans:
     def call_on_each_present(
         self,
         *,
-        sprites: Iterable[object],
         present: Container[Any],
         handler_name: str,
+        sprites: Iterable[object] | None = None,
         arguments: tuple[object, ...] = (),
     ) -> None:
         """Call a handler on each sprite that has it and is still present when its turn comes.
@@ -270,22 +270,34 @@ class SpriteHandlerPlans:
         earlier call is passed over; one removed and added back is called.
 
         Args:
-            sprites: What to walk (the caller's snapshot of its group).
             present: Whether a sprite is still present, asked with ``in`` as each is reached: a
                 container, or a pygame group (asked through its ``spritedict``). The engine's
-                ``RemovalNotingGroup`` asks nothing while no sprite has left it during the walk;
-                then ``sprites`` must be the group's own snapshot (``group.sprites()``).
+                ``RemovalNotingGroup`` asks nothing while no sprite has left it during the walk,
+                and then the walk is of the group's own snapshot, taken here.
             handler_name: The handler or hook (``dt_tick``).
+            sprites: What to walk (the caller's snapshot); a pygame group's own snapshot when
+                not given. Refused with a ``RemovalNotingGroup``: its walk trusts that every sprite
+                walked is in the group, which only the group's own snapshot guarantees.
             arguments: What it takes.
+
+        Raises:
+            ValueError: ``sprites`` is given with a ``RemovalNotingGroup``, or is missing with
+                a container that is not a pygame group.
 
         """
         if isinstance(present, RemovalNotingGroup):
+            if sprites is not None:
+                message = (
+                    "call_on_each_present walks a RemovalNotingGroup's own snapshot: "
+                    'give no sprites'
+                )
+                raise ValueError(message)
             # The engine's group notes who leaves: while nothing has, `left` is empty and no
-            # sprite is asked about. The snapshot is the group's own (every sprite in it).
+            # sprite is asked about
             left = present.begin_walk()
             try:
-                self._call_each(
-                    sprites=sprites,
+                self._call_each_noting(
+                    sprites=present.sprites(),
                     present=present.spritedict,
                     left=left,
                     handler_name=handler_name,
@@ -295,22 +307,29 @@ class SpriteHandlerPlans:
                 present.end_walk(left)
             return
         if isinstance(present, pygame.sprite.AbstractGroup):
+            group = cast('pygame.sprite.AbstractGroup[Any]', present)
             # Any other pygame group: its table answers without ``has()`` and ``has_internal()``
-            present = cast('pygame.sprite.AbstractGroup[Any]', present).spritedict
-        self._call_each(
-            sprites=sprites,
-            present=present,
-            left=None,
-            handler_name=handler_name,
-            arguments=arguments,
+            present = group.spritedict
+            if sprites is None:
+                sprites = group.sprites()
+        elif sprites is None:
+            message = 'call_on_each_present needs the sprites to walk, unless present is a group'
+            raise ValueError(message)
+        self._call_each_asking(
+            sprites=sprites, present=present, handler_name=handler_name, arguments=arguments
         )
 
-    def _call_each(
+    # The two walks below repeat the loop on purpose: one check fewer per sprite on the
+    # asking path (a shared loop made it 6-7% slower than the base), and a call per sprite
+    # into a shared body costs more than the loop (see
+    # bugs/2026-12-28-tick-pass-asked-every-sprite-every-frame.md).
+    # tests/test_sprite_calls.py holds both to the same results.
+
+    def _call_each_asking(
         self,
         *,
         sprites: Iterable[object],
         present: Container[Any],
-        left: list[tuple[Any, bool]] | None,
         handler_name: str,
         arguments: tuple[object, ...],
     ) -> None:
@@ -318,9 +337,7 @@ class SpriteHandlerPlans:
 
         Args:
             sprites: What to walk.
-            present: What to ask whether a sprite is present.
-            left: The walk's log of a ``RemovalNotingGroup``: while it is empty, nothing is asked
-                (None: ask for every sprite).
+            present: What to ask whether a sprite is present, for every sprite.
             handler_name: The handler or hook.
             arguments: What it takes.
 
@@ -329,10 +346,41 @@ class SpriteHandlerPlans:
         # One C-level call per sprite: look the handler up on it and call it with the arguments
         call_handler = methodcaller(handler_name, *arguments)
         defined = _Reach.DEFINED
-        # A walk with no log asks about every sprite: a log that is never empty says so
-        noted: list[tuple[Any, bool]] = [(None, True)] if left is None else left
         for sprite in sprites:
-            if noted and sprite not in present:
+            if sprite not in present:
+                continue
+            if reach_by_class.get(type(sprite)) is defined:
+                call_handler(sprite)
+                continue
+            handler = self.handler_for_sprite(sprite, handler_name)
+            if handler is not None:
+                handler(*arguments)
+
+    def _call_each_noting(
+        self,
+        *,
+        sprites: Iterable[object],
+        present: Container[Any],
+        left: list[tuple[Any, bool]],
+        handler_name: str,
+        arguments: tuple[object, ...],
+    ) -> None:
+        """Walk the group's own snapshot, asking about a sprite only once something has left.
+
+        Args:
+            sprites: The group's own snapshot (every sprite in it when the walk began).
+            present: The group's sprite table.
+            left: The walk's log (``RemovalNotingGroup.begin_walk``): while it is empty, nothing
+                has left or joined, so nothing is asked.
+            handler_name: The handler or hook.
+            arguments: What it takes.
+
+        """
+        reach_by_class = self._reach_by_handler.setdefault(handler_name, {})
+        call_handler = methodcaller(handler_name, *arguments)
+        defined = _Reach.DEFINED
+        for sprite in sprites:
+            if left and sprite not in present:
                 continue
             if reach_by_class.get(type(sprite)) is defined:
                 call_handler(sprite)
@@ -411,7 +459,7 @@ def skipping_removed[Item](
 def skipping_removed_from_group[Item](
     items: Iterable[Item], *, group: Container[Any]
 ) -> Iterator[Item]:
-    """Walk a snapshot of items, skipping each one the group lost since the walk began.
+    """Return a walk of a snapshot of items, skipping each one the group lost since the walk began.
 
     ``skipping_removed`` with the group asked in the fastest way it can answer: the engine's
     ``RemovalNotingGroup`` notes who left and joined, so a walk in which nothing did asks nothing
@@ -424,13 +472,24 @@ def skipping_removed_from_group[Item](
         items: What to walk: a snapshot is taken when the walk starts (its first item).
         group: The scene's group, or any container.
 
+    Returns:
+        An iterator of each item of the snapshot not removed since the walk began.
+
+    """
+    if not isinstance(group, RemovalNotingGroup):
+        return skipping_removed(items, still_present=membership_check(group))
+    return _skipping_removed_from_noting_group(items, group=group)
+
+
+def _skipping_removed_from_noting_group[Item](
+    items: Iterable[Item], *, group: RemovalNotingGroup
+) -> Iterator[Item]:
+    """Walk a snapshot of items, asking the engine's group about one only once something left.
+
     Yields:
         Each item of the snapshot not removed since the walk began.
 
     """
-    if not isinstance(group, RemovalNotingGroup):
-        yield from skipping_removed(items, still_present=membership_check(group))
-        return
     snapshot = list(items)
     present_table = group.spritedict
     log = group.begin_walk()

@@ -5026,7 +5026,6 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         """
         group = self.all_sprites
         self._sprite_handler_plans.call_on_each_present(
-            sprites=group.sprites(),
             present=group,
             handler_name='dt_tick',
             arguments=(dt,),

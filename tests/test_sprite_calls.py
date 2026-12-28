@@ -4,6 +4,8 @@ bugs/2026-12-18-a-plain-pygame-sprite-in-a-running-scene-crashes-the-frame.md: a
 hold pygame's own sprites, which have none of the engine's methods, so the engine asks first.
 """
 
+from typing import Any
+
 import pygame
 import pytest
 
@@ -630,6 +632,13 @@ class TestSkippingRemovedFromGroup:
         assert group._walk_logs == []  # the proof that no walk is left open
 
 
+def _walk_of(group: pygame.sprite.AbstractGroup[Any]) -> dict[str, Any]:
+    """Return the ``sprites`` a walk of the group is given (none for the engine's group)."""
+    if isinstance(group, RemovalNotingGroup):
+        return {}
+    return {'sprites': group.sprites()}
+
+
 class TestCallOnEachPresentOnAGroup:
     """``call_on_each_present`` on a scene's group: the same rule for each kind of group."""
 
@@ -643,7 +652,6 @@ class TestCallOnEachPresentOnAGroup:
         victim = _RecordingSprite(log=log)
         mover = _RecordingSprite(log=log)
         late = _RecordingSprite(log=log)
-        group.add(remover, victim, mover)
 
         class Removing(_RecordingSprite):
             def tick(self, amount):
@@ -654,14 +662,13 @@ class TestCallOnEachPresentOnAGroup:
                 group.add(late)
 
         acting = Removing(log=log)
-        group.add(acting)
-        snapshot = [acting, victim, mover, remover]
+        group.add(acting, remover, victim, mover)
 
         _plans().call_on_each_present(
-            sprites=snapshot, present=group, handler_name='tick', arguments=(1,)
+            present=group, handler_name='tick', arguments=(1,), **_walk_of(group)
         )
 
-        assert log == [f'{id(acting)}:1', f'{id(mover)}:1', f'{id(remover)}:1']
+        assert log == [f'{id(acting)}:1', f'{id(remover)}:1', f'{id(mover)}:1']
 
     @pytest.mark.parametrize('group_class', GROUP_KINDS)
     def test_the_whole_group_is_called_in_the_groups_order_when_nothing_leaves(self, group_class):
@@ -671,7 +678,7 @@ class TestCallOnEachPresentOnAGroup:
         group.add(*sprites)
 
         _plans().call_on_each_present(
-            sprites=group.sprites(), present=group, handler_name='tick', arguments=(2,)
+            present=group, handler_name='tick', arguments=(2,), **_walk_of(group)
         )
 
         assert log == [f'{id(sprite)}:2' for sprite in group.sprites()]
@@ -680,11 +687,10 @@ class TestCallOnEachPresentOnAGroup:
         group = RemovalNotingGroup()
         sprites = _question_counting_sprites(5)
         group.add(*sprites)
-        snapshot = group.sprites()
         _questions(sprites)
 
         _plans().call_on_each_present(
-            sprites=snapshot, present=group, handler_name='dt_tick', arguments=(1,)
+            present=group, handler_name='dt_tick', arguments=(1,), **_walk_of(group)
         )
 
         assert _questions(sprites) == 0
@@ -693,11 +699,10 @@ class TestCallOnEachPresentOnAGroup:
         group = pygame.sprite.LayeredDirty()
         sprites = _question_counting_sprites(5)
         group.add(*sprites)
-        snapshot = group.sprites()
         _questions(sprites)
 
         _plans().call_on_each_present(
-            sprites=snapshot, present=group, handler_name='dt_tick', arguments=(1,)
+            present=group, handler_name='dt_tick', arguments=(1,), **_walk_of(group)
         )
 
         assert _questions(sprites) == len(sprites)
@@ -713,8 +718,51 @@ class TestCallOnEachPresentOnAGroup:
         group.add(Failing(log=[]))
 
         with pytest.raises(RuntimeError, match='the tick failed'):
-            _plans().call_on_each_present(
-                sprites=group.sprites(), present=group, handler_name='tick', arguments=(1,)
-            )
+            _plans().call_on_each_present(present=group, handler_name='tick', arguments=(1,))
 
         assert group._walk_logs == []  # the proof that no walk is left open
+
+    def test_a_foreign_sprite_cannot_be_handed_to_the_engines_group_walk(self):
+        """The engine group's walk takes its own snapshot: a sprites list is refused, none called.
+
+        Its fast path asks nothing while nothing has left, so a sprite that is not in the group
+        would be called; the way in is closed instead of documented.
+        """
+        log: list[str] = []
+        group = RemovalNotingGroup()
+        member, foreign = _RecordingSprite(log=log), _RecordingSprite(log=log)
+        group.add(member)
+
+        with pytest.raises(ValueError, match='own snapshot'):
+            _plans().call_on_each_present(
+                sprites=[member, foreign], present=group, handler_name='tick', arguments=(1,)
+            )
+
+        assert log == []
+
+    def test_a_walk_of_a_container_that_is_no_group_needs_its_sprites(self):
+        with pytest.raises(ValueError, match='needs the sprites'):
+            _plans().call_on_each_present(present=set(), handler_name='tick')
+
+    def test_a_foreign_sprite_handed_to_a_plain_group_walk_is_not_called(self):
+        """As before: a sprite that is not present is passed over."""
+        log: list[str] = []
+        group = pygame.sprite.LayeredDirty()
+        member, foreign = _RecordingSprite(log=log), _RecordingSprite(log=log)
+        group.add(member)
+
+        _plans().call_on_each_present(
+            sprites=[member, foreign], present=group, handler_name='tick', arguments=(1,)
+        )
+
+        assert log == [f'{id(member)}:1']
+
+    def test_a_plain_pygame_group_walk_takes_the_groups_snapshot_when_given_none(self):
+        log: list[str] = []
+        group = pygame.sprite.LayeredDirty()
+        sprites = [_RecordingSprite(log=log) for _ in range(3)]
+        group.add(*sprites)
+
+        _plans().call_on_each_present(present=group, handler_name='tick', arguments=(1,))
+
+        assert log == [f'{id(sprite)}:1' for sprite in group.sprites()]

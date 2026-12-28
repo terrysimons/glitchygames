@@ -30,14 +30,16 @@
   demos' scene constructors (which made their own `LayeredDirty` when given none) make the
   engine's. `skipping_removed` itself is unchanged (still used with a callback by
   `SceneManager.record_control_event`).
-- **Limit**: the fast path of `call_on_each_present` trusts that `sprites` is the group's own
-  snapshot (`group.sprites()`), as `tick_sprites` passes: a sprite handed to it that is not in the
-  group is called while nothing has left (the old walk passed it over). A game that hands a scene
-  a plain `LayeredDirty` keeps the old speed (and, measured below, 6% slower walks from the extra
-  type check).
+- **Limit**: none that a caller can break: `call_on_each_present` takes the group's own snapshot
+  for any pygame group (`sprites=` is optional for one) and refuses a `sprites` with a
+  `RemovalNotingGroup` (`ValueError`), so a foreign sprite cannot be walked by the fast path (the
+  Ledger's review, 2026-12-28; first version trusted the caller's list). A container that is no
+  group still needs `sprites=`. The asking and the noting walks are two loops on purpose (a
+  shared loop with one more check per sprite was 6-7% slower than the base on a plain group);
+  `skipping_removed_from_group` returns the old walk itself for a plain group.
 - **Test gap**: no test said how a walk decides; they checked what was skipped. New:
   `TestRemovalNotingGroup`, `TestSkippingRemovedFromGroup`, `TestCallOnEachPresentOnAGroup`
-  (tests/test_sprite_calls.py: each rule on the engine's group, a plain `LayeredDirty` and a
+  (tests/test_sprite_calls.py, with a foreign sprite refused by the engine group's walk and not called by a plain group's: each rule on the engine's group, a plain `LayeredDirty` and a
   plain `Group`, the question counts for both kinds, a walk closed after an early exit or a
   failing handler), `test_the_walk_keeps_its_semantics_on_the_engines_group_and_on_a_plain_one`
   and `test_the_scenes_default_group_is_the_engines_and_a_given_one_is_kept`
@@ -71,9 +73,10 @@ side of 300 calls on 255 sprites with an empty `dt_tick`, A/B order rotated, 4 d
 end by a rule fixed beforehand, median and range; the old bodies copied from the base). Load
 average on the machine around the run: 14.8 / 17.3 / 20.7 (1, 5, 15 min, measured shortly after).
 
-Indicative only (loaded machine, not the owner's quiet-machine method):
+Indicative only (loaded machine, load average 30.6 / 22.7 / 21.3 at the end; not the owner's
+quiet-machine method), final code:
 
 | Walk (255 sprites) | Old | New, engine group | New, plain pygame group |
 |---|---|---|---|
-| Tick pass (`call_on_each_present`) | 15.32 us (14.68-15.97) | 13.81 us (13.26-14.47), 0.90x | 16.20 us (15.52-16.99), 1.06x |
-| Dispatch walk (`skipping_removed*`) | 25.71 us (24.80-26.62) | 3.84 us (3.69-3.97), 0.15x | 27.40 us (26.72-28.53), 1.07x |
+| Tick pass (`call_on_each_present`) | 14.91 us (14.23-15.31) | 12.96 us (12.35-13.29), 0.87x | 15.08 us (14.30-15.51), 1.01x |
+| Dispatch walk (`skipping_removed*`) | 25.02 us (24.82-25.43) | 3.76 us (3.72-3.83), 0.15x | 25.13 us (24.93-25.71), 1.00x |
