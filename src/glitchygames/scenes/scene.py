@@ -8,7 +8,7 @@ import math
 import operator
 import weakref
 from enum import IntEnum
-from typing import TYPE_CHECKING, Any, ClassVar, Self, cast, override
+from typing import TYPE_CHECKING, Any, ClassVar, Protocol, Self, cast, override
 
 import pygame
 
@@ -4452,6 +4452,16 @@ def pin_dirty_rect_drawing(group: object) -> None:
 _NESTED_SPRITES_NAME = 'update_nested_sprites'
 
 
+class _SpriteToUpdate(Protocol):
+    """What ``Scene.update``'s update pass uses of a sprite of its group."""
+
+    dirty: int
+    is_playing: bool
+
+    def update(self, *arguments: float) -> None:
+        """Update the sprite (an AnimatedSprite is given the frame's dt)."""
+
+
 class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
     """Scene object base class.
 
@@ -5061,9 +5071,12 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         # AnimatedSprite updates even when clean: drawing resets dirty 1 to 0, so gating it on
         # dirty froze every animation not pinned at dirty 2 after its first frame change
         animated_classes = plans.kind_answers(AnimatedSprite)
-        sprite: Any
-        for sprite in self.all_sprites.sprites():
-            animated = animated_classes.get(sprite.__class__)
+        # The group is typed LayeredDirty[Any], so its sprites are Any and type(sprite) reads as
+        # type[Unknown] to the checker, which refuses it as a key: name what this pass uses of
+        # a sprite instead (the cast is one call per frame; type(), never __class__, is the key,
+        # as a test double may claim another class than its own)
+        for sprite in cast('list[_SpriteToUpdate]', self.all_sprites.sprites()):
+            animated = animated_classes.get(type(sprite))
             if animated is None:
                 animated = plans.is_kind_of(sprite, AnimatedSprite)
             if animated:

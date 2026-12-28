@@ -1363,6 +1363,11 @@ sprite's tick removed (a ball that breaks a brick) gets no tick that frame; one 
 back is ticked; one added by a tick waits for the next frame. PaddleSlap, Brave Adventurer and
 Clockwork Keep call it.
 
+`Scene.update`'s first pass, `update_nested_sprites` on each sprite, is the same rule (the owner,
+2026-12-28): a sprite an earlier sprite's hook removed from the group gets no call that frame (it
+was called anyway before). It is `SpriteHandlerPlans.call_on_each_present` too
+(bugs/2026-12-28-scene-update-asked-every-sprite-every-frame.md).
+
 The presence question for a group is `glitchygames.sprite_calls.membership_check(group)`: a pygame
 group's own `spritedict.__contains__` (half the cost of `sprite in group`, which runs `has()` in
 Python for every sprite), `in` for any other container. A walk over a group that is not the
@@ -1378,7 +1383,8 @@ until something has left or joined, and then asks as before, so the three rules 
 A group a game hands a scene that is not this class is still asked per sprite
 (bugs/2026-12-28-removal-hook-marks-who-left-during-a-walk.md).
 
-`tick_sprites` and `Scene.update` ask what a sprite's class needs once per class, not each sprite
+`tick_sprites` and `Scene.update` (its nested-sprites pass, and its animated-or-not check, read from
+the plans' per-class table) ask what a sprite's class needs once per class, not each sprite
 each frame: `SpriteHandlerPlans` (`sprite_calls.py`, one per scene). `tick_sprites` is
 `SpriteHandlerPlans.call_on_each_present`, the walk and the ask-first rule in one place; a class
 that defines `dt_tick` is called with no per-sprite lookup by name

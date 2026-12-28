@@ -24,6 +24,16 @@
   `sprite.update_nested_sprites()` beside it is still found (self-test). The three passes and
   their order are unchanged (not fused); `call_sprite_handler`'s contract is unchanged. The same
   helper suits `Scene.dt_tick`'s pass (the sibling, its own item).
+- **Behavior change** (accepted by the owner's Ledger, 2026-12-28): the nested-sprites pass now
+  follows "removed means skipped", like the dispatch and tick walks: a hook that removes a later
+  sprite from the group means that sprite's hook is not called that frame
+  (`test_a_sprite_removed_by_an_earlier_hook_is_not_reached`). Stated in
+  docs/architecture/event_system.md beside the other walks.
+- **Typing**: the group is `LayeredDirty[Any]`, so its sprites are `Any`, and basedpyright types
+  `type(x)` of an `Any` as `type[Unknown]` (confirmed with `reveal_type` on a probe), which it
+  refuses as a dict key (`reportUnknownArgumentType`). `__class__` passes but is not the same
+  thing (a test double may claim another class), so the animated pass names what it uses of a
+  sprite (`_SpriteToUpdate`, a Protocol, one `cast` per frame) and keys on `type()`.
 - **Limit**: a method assigned to a class after a scene has already decided it is not seen by
   that scene (an instance's own is). Nothing in the engine does it; a test patching a class
   does so before making its scene.
