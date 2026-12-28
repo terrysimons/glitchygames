@@ -242,11 +242,22 @@ back open with its voices going on by frame time but unheard (the one change to 
 it keeps); its next plays are heard. A window that opens within the 50 ms fade (headless) still
 meets a sounding channel, as it did before this change: a to-do.
 
-What a failed build changes outside the context (SDL's driver variables,
-`pygame.register_quit`, the environment hints, the GIL switch interval, the custom events the
-build discards from SDL's queue, a failed live build's devices and AI link) is not put back.
-The one process-wide effect that is: SDL's blocked event types, which the build resets (`pygame.init()` or the display start; not isolated)
-resets, are blocked again by the earlier replay (below).
+What a failed build changes outside the context's slots is put back in three cases
+(`_undo_a_failed_build`, after the slots' restore; the engine's own `undo_if_the_build_fails`
+lists what its build registered): the custom events it discarded from SDL's queue
+(`discard_custom_events_queued_before_the_run` returns them, `put_back_custom_events` queues them
+again: events of one type keep their order, and SDL hands several types over type by type); the
+failed engine's own live doors, which belong to no run (its AI link is stopped, its device
+registry's MIDI ports closed); and the display's size (the display surface is the process's, one
+object, so an engine built inside a failed build, or a game-flag tool's, that reopens the window
+at its own size changes the earlier run's screen and scene images with it: the earlier size and
+mode flags are opened again and the default background painted, as a new display's, since the
+pixels are gone). Not put back, as the sweep of
+`bugs/2026-12-28-failed-build-left-the-rest-of-the-earlier-run-changed.md` lists: SDL's driver
+variables, `pygame.register_quit`, the environment hints, the GIL switch interval, faulthandler
+and `pygame.init()` (to-dos in `plans/future-work.md`). The process-wide effect that is put back
+by the doors: SDL's blocked event types, which the build resets (`pygame.init()` or the display
+start; not isolated), are blocked again by the earlier replay (below).
 
 The earlier run's doors are detached as the journal is: `reset_sources` is given
 `leave_uninstalling_to`, so the build never calls their `lifecycle.uninstalled`. Each door has a
@@ -274,9 +285,12 @@ forgetting earlier claims (`begin_tracking_internal_posts_for_a_run`), and the e
 late release leaves the new run's claim and posts untouched. The earlier engine's claim is
 released as the build stands, or at its shutdown. The invariant is
 `tests/engine/test_failed_engine_build.py` (it also watches every earlier door's
-`lifecycle.uninstalled` and `lifecycle.retired_after_a_build`); the bugs it closed are
-`bugs/2026-12-21-failed-engine-build-left-its-writes-in-the-context.md` and
-`bugs/2026-12-27-failed-build-uninstalled-the-earlier-runs-doors.md`.
+`lifecycle.uninstalled` and `lifecycle.retired_after_a_build`, and compares what lives outside
+the slots: the queued custom events, the display's size, and that no door of the failed build is
+left open); the bugs it closed are
+`bugs/2026-12-21-failed-engine-build-left-its-writes-in-the-context.md`,
+`bugs/2026-12-27-failed-build-uninstalled-the-earlier-runs-doors.md` and
+`bugs/2026-12-28-failed-build-left-the-rest-of-the-earlier-run-changed.md`.
 
 ## Read-only views
 

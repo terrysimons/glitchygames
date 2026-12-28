@@ -137,6 +137,7 @@ from glitchygames.recording import (
     pending_internal_posts,
     post_event,
     post_input_event,
+    put_back_custom_events,
     stop_tracking_internal_posts,
 )
 from glitchygames.recording_history import (
@@ -1110,6 +1111,107 @@ def _running_engine_attribute[T](*, read: Callable[[GameEngine], T]) -> T | None
     return read(engine)
 
 
+def _close_the_midi_ports_of(*, live_sources: LiveSources | None) -> None:
+    """Close the MIDI ports a run's live doors opened and shut PortMidi down (stand-ins hold none).
+
+    Args:
+        live_sources: The run's live doors, or None for a replay (nothing to close).
+
+    """
+    if live_sources is None:
+        return
+    devices = live_sources.devices()
+    # Stand-in devices (the tests', the golden-trace harness's) hold no PortMidi port
+    if isinstance(devices, LiveDeviceRegistry):
+        devices.close_midi_ports()
+
+
+# The display flags a window's own mode carries and ``set_mode`` takes again; the surface's other
+# flags (its pixel format's, SRCALPHA) are not a mode to ask for
+_DISPLAY_MODE_FLAGS = (
+    pygame.FULLSCREEN
+    | pygame.RESIZABLE
+    | pygame.NOFRAME
+    | pygame.SCALED
+    | pygame.OPENGL
+    | pygame.SHOWN
+    | pygame.HIDDEN
+)
+
+
+class _DisplayMode(BaseModel):
+    """The display's size and mode flags as a build found them."""
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    size: tuple[int, int]
+    flags: int
+
+
+def _display_mode_now() -> _DisplayMode | None:
+    """Read the process's display mode, or None when there is none to put back.
+
+    An inner game's context (a render target) never opens or resizes the window, and with no
+    display there is nothing to read.
+
+    Returns:
+        The display's size and mode flags, or None.
+
+    """
+    if render_target() is not None or not pygame.display.get_init():
+        return None
+    surface = pygame.display.get_surface()
+    if surface is None:
+        return None
+    width, height = surface.get_size()
+    return _DisplayMode(size=(width, height), flags=surface.get_flags() & _DISPLAY_MODE_FLAGS)
+
+
+def _put_the_display_mode_back(*, mode: _DisplayMode | None) -> None:
+    """Open the display at ``mode`` again when a failed build left it at another size or mode.
+
+    The display surface is the process's, one object: a build's engine (or a game flag tool's
+    engine built inside it) reopening it at its own size changes the earlier run's screen and
+    scene images with it, as does a window mode (fullscreen, scaled) it sets at the same size.
+    Nothing happens when the display is as it was, or is gone.
+
+    Args:
+        mode: What ``_display_mode_now`` read before the build, or None.
+
+    """
+    now = _display_mode_now()
+    if mode is None or now is None or now == mode:
+        return
+    surface = set_display_mode(size=mode.size, flags=mode.flags)
+    # A reopened display is black, which cannot be told from "nothing rendered": it shows the
+    # default background until the earlier run's next frame draws (glitchygames/backgrounds.py)
+    paint_default_background(surface=surface)
+
+
+def _undo_a_failed_build(*, engine: GameEngine, display_mode: _DisplayMode | None) -> None:
+    """Undo what the failed build did outside the context's slots (after their restore).
+
+    The display's size, then each step the build registered
+    (``GameEngine.undo_if_the_build_fails``: the custom events it dropped, its own live doors).
+    Every one runs; one that raises an ``Exception`` is logged and the build's own failure goes
+    on.
+
+    Args:
+        engine: The engine whose ``__init__`` failed.
+        display_mode: The display's mode before the build.
+
+    """
+    steps: list[tuple[str, Callable[[], None]]] = [
+        ('display size', functools.partial(_put_the_display_mode_back, mode=display_mode)),
+        *engine.undo_if_the_build_fails,
+    ]
+    for what, undo in steps:
+        try:
+            undo()
+        except Exception:
+            LOG.exception('Undoing the failed build (%s) failed', what)
+
+
 def _clear_a_half_made_engine[EngineT: GameEngine, **InitParameters](
     initialize: Callable[Concatenate[EngineT, InitParameters], None],
 ) -> Callable[Concatenate[EngineT, InitParameters], None]:
@@ -1128,7 +1230,10 @@ def _clear_a_half_made_engine[EngineT: GameEngine, **InitParameters](
     tool's own engine, built inside this one, leaves its closes to it), by
     ``_close_the_earlier_runs_resources``; a failed build puts them back still open. The doors it
     detached are told they are back (``lifecycle.returned_after_a_failed_build``: a replay blocks
-    real input at SDL again, as the build reset SDL's flags). A decorator,
+    real input at SDL again, as the build reset SDL's flags). What the build changed outside the
+    slots is undone too (``_undo_a_failed_build``): the display's size, the custom events it
+    dropped from SDL's queue, and the failed engine's own live doors (its AI link, its device
+    registry's MIDI ports), which nothing else would close. A decorator,
     not a ``try`` in ``__init__``: basedpyright then still sees the instance variables the methods
     ``__init__`` calls set.
 
@@ -1155,6 +1260,7 @@ def _clear_a_half_made_engine[EngineT: GameEngine, **InitParameters](
                 functools.partial(stop_tracking_internal_posts, owner=current.engine),
             ))
         doors_detached_before = len(current.detached_doors)
+        display_mode = _display_mode_now()
         current.build_depth += 1
         try:
             initialize(engine, *args, **kwargs)
@@ -1162,7 +1268,11 @@ def _clear_a_half_made_engine[EngineT: GameEngine, **InitParameters](
             doors_this_build_detached = current.detached_doors[doors_detached_before:]
             context.restore_slots(captured=captured)
             _return_the_doors_after_a_failed_build(doors=doors_this_build_detached)
+            _undo_a_failed_build(engine=engine, display_mode=display_mode)
             raise
+        # The build stands: nothing of it is to be undone, and the steps (the events it dropped,
+        # its doors) must not outlive it in the engine
+        engine.undo_if_the_build_fails.clear()
         current.build_depth -= 1
         if current.build_depth > 0:
             # An inner build (a game flag tool's own engine): the outermost build closes
@@ -1894,6 +2004,11 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             icon: The game icon.
 
         """
+        # What undoes this engine's own build if the rest of ``__init__`` fails, each with what it
+        # is (``_clear_a_half_made_engine`` runs it): filled as the build does what a restore of
+        # the context's slots cannot undo (the custom events it dropped, its live doors). First,
+        # so a build that fails at once still has it
+        self.undo_if_the_build_fails: list[tuple[str, Callable[[], None]]] = []
         super().__init__()
         # The game's scene class, before and after start() (audit C9: this engine's own;
         # GameEngine.game is a class-only view of it), set first so no view finds the engine
@@ -2087,7 +2202,11 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         begin_tracking_internal_posts_for_a_run(owner=self)
         # No custom event queued now is this run's: an earlier run in this process left it,
         # and a recording or replay would take it for the run's own post (BUGS.md #276)
-        discard_custom_events_queued_before_the_run()
+        events_discarded = discard_custom_events_queued_before_the_run()
+        self.undo_if_the_build_fails.append((
+            'queued custom events',
+            functools.partial(put_back_custom_events, events=events_discarded),
+        ))
         # A live run is hosted: the outer game (glitchygames/host.py) reads through the live
         # doors and drives the frames. A replay has no host (its viewer is its outer game)
         self.host: GameHost | None = None
@@ -2102,9 +2221,16 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
                 # is built before recording starts (glitchygames/scene_start.py)
                 captures_scene_starts=options.get('record_trace') is not None,
             )
+            # The live doors belong to no run until the build stands: a failed build closes
+            # their MIDI ports (and, below, stops the AI link), which nothing else would
+            self.undo_if_the_build_fails.append((
+                'MIDI ports',
+                functools.partial(_close_the_midi_ports_of, live_sources=live_sources),
+            ))
             # On Linux the AI's doors pin the game to its cores once the service has started, as
             # glitchygames/cpu_placement.py says
             self.ai_link = create_link(options=options)
+            self._stop_the_ai_link_if_the_build_fails()
             self.host = GameHost(
                 # Live play against OLD draws OLD over each presented frame
                 sources=self._host_sources(inner=live_sources, overlay=self.onion_skin)
@@ -4311,12 +4437,12 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         needs the ownership question settled first: plans/future-work.md, "MIDI ports across
         live engine contexts".
         """
-        if self.live_sources is None:
-            return
-        devices = self.live_sources.devices()
-        # Stand-in devices (the tests', the golden-trace harness's) hold no PortMidi port
-        if isinstance(devices, LiveDeviceRegistry):
-            devices.close_midi_ports()
+        _close_the_midi_ports_of(live_sources=self.live_sources)
+
+    def _stop_the_ai_link_if_the_build_fails(self: Self) -> None:
+        """Register stopping this build's AI link (made, not started) in case the build fails."""
+        if self.ai_link is not None:
+            self.undo_if_the_build_fails.append(('AI link', self.ai_link.stop))
 
     def _finish_the_teardown(self: Self) -> None:
         """Print the end-of-run reports (unless the replay restarts) and shut down pygame."""
