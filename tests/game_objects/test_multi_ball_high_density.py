@@ -1,163 +1,59 @@
-#!/usr/bin/env python3
-"""High-density multi-ball test with many balls."""
+"""High-density multi-ball tests.
 
-import logging
-import time
+Claim (from the script this file replaces): with many balls (10 to 200) at 60 FPS every ball
+survives the wall, bouncing-collision and clipping-collision scenarios with total energy
+conserved, and balls do meet when there are many of them. The normal suite simulates
+``DURATION_SECONDS`` of ``BALL_COUNTS``; the script's 30-second sweep up to 200 balls is the
+benchmark in tests/benchmarks/test_multi_ball_benchmarks.py.
+"""
 
-from tests.game_objects.test_multi_ball_base import MultiBallTestBase
+import pytest
 
-LOG = logging.getLogger(__name__)
+from glitchygames.testing import regressed_seeds
+from tests.game_objects.test_multi_ball_base import (
+    COLLISION_BOUNCE,
+    COLLISION_CLIP,
+    SCENARIOS,
+    run_scenario,
+)
 
+# The seeds that once failed a test here, oldest first (testing.md, "Seeded tests")
+SAVED_SEEDS: list[int] = []
 
-def run_high_density_tests():
-    """Run multi-ball tests with high ball density.
-
-    Returns:
-        object: The result.
-
-    """
-    LOG.debug('=== HIGH-DENSITY MULTI-BALL TESTS ===')
-    LOG.debug('Testing with many balls to stress test the system...')
-
-    # High-density test configurations
-    test_configs = [
-        # Format: num_balls, fps, duration_seconds, test_name
-        (10, 60, 30, '10 balls @ 60 FPS for 30 seconds'),
-        (25, 60, 30, '25 balls @ 60 FPS for 30 seconds'),
-        (50, 60, 30, '50 balls @ 60 FPS for 30 seconds'),
-        (100, 60, 30, '100 balls @ 60 FPS for 30 seconds'),
-        (200, 60, 30, '200 balls @ 60 FPS for 30 seconds'),
-    ]
-
-    # Test scenarios
-    scenarios = [
-        ('Wall Bounce Only', False, False),
-        ('Wall Bounce + Ball Collision Bounce', True, True),
-        ('Wall Bounce + Ball Collision Clip', True, False),
-    ]
-
-    all_results = []
-
-    for scenario_name, enable_collisions, enable_bouncing in scenarios:
-        LOG.debug('\n%s', '=' * 80)
-        LOG.debug('SCENARIO: %s', scenario_name)
-        LOG.debug('%s', '=' * 80)
-
-        scenario_results = []
-
-        for num_balls, fps, duration, test_name in test_configs:
-            LOG.debug('\n--- %s ---', test_name)
-
-            # Create test instance
-            test = MultiBallTestBase(
-                test_name=f'{scenario_name} - {test_name}',
-                num_balls=num_balls,
-                enable_ball_collisions=enable_collisions,
-                enable_ball_bouncing=enable_bouncing,
-            )
-
-            # Run test
-            start_time = time.time()
-            alive, wall_bounces, ball_collisions = test.run_test(fps, duration)
-            test_time = time.time() - start_time
-
-            # Store results
-            result = {
-                'scenario': scenario_name,
-                'num_balls': num_balls,
-                'fps': fps,
-                'duration': duration,
-                'alive': alive,
-                'wall_bounces': wall_bounces,
-                'ball_collisions': ball_collisions,
-                'test_time': test_time,
-            }
-            scenario_results.append(result)
-            all_results.append(result)
-
-            # Print summary
-            LOG.debug(
-                '\n📊 SUMMARY: %s/%s balls alive, %s wall bounces, %s ball collisions',
-                alive,
-                num_balls,
-                wall_bounces,
-                ball_collisions,
-            )
-            LOG.debug('⏱️  Test completed in %.2f seconds', test_time)
-            LOG.debug('🎯 Performance: %.1f balls/second', num_balls / test_time)
-
-        # Print scenario summary
-        LOG.debug('\n📈 %s Results Summary:', scenario_name)
-        for result in scenario_results:
-            LOG.debug(
-                '  %s balls: %s/%s alive, %s wall bounces, %s ball collisions',
-                result['num_balls'],
-                result['alive'],
-                result['num_balls'],
-                result['wall_bounces'],
-                result['ball_collisions'],
-            )
-
-    # Print overall summary
-    LOG.debug('\n%s', '=' * 80)
-    LOG.debug('OVERALL HIGH-DENSITY RESULTS SUMMARY')
-    LOG.debug('%s', '=' * 80)
-
-    for scenario_name, _, _ in scenarios:
-        LOG.debug('\n%s:', scenario_name)
-        scenario_data = [r for r in all_results if r['scenario'] == scenario_name]
-
-        for result in scenario_data:
-            LOG.debug(
-                '  %s balls: %s/%s alive, %s wall bounces, %s ball collisions',
-                result['num_balls'],
-                result['alive'],
-                result['num_balls'],
-                result['wall_bounces'],
-                result['ball_collisions'],
-            )
-
-    return all_results
+BALL_COUNTS = (10, 50)
+DURATION_SECONDS = 3
+FPS = 60
 
 
-if __name__ == '__main__':
-    results = run_high_density_tests()
+@pytest.mark.parametrize('seed_case', regressed_seeds.seed_cases(saved=SAVED_SEEDS))
+@pytest.mark.parametrize('scenario', SCENARIOS, ids=[scenario[0] for scenario in SCENARIOS])
+@pytest.mark.parametrize('num_balls', BALL_COUNTS)
+def test_every_ball_survives_a_crowd(num_balls, scenario, seed_case, request):
+    """Every ball survives each scenario at each density, and the energy is conserved."""
+    seed = regressed_seeds.resolve_seed(
+        seed_case, node=request.node, saved_in='SAVED_SEEDS in this file'
+    )
 
-    # Final analysis
-    LOG.debug('\n🎯 FINAL HIGH-DENSITY ANALYSIS:')
-    LOG.debug('Total tests run: %s', len(results))
+    run_scenario(
+        scenario=scenario,
+        num_balls=num_balls,
+        fps=FPS,
+        duration_seconds=DURATION_SECONDS,
+        seed=seed,
+    )
 
-    # Check for any failures
-    failures = [r for r in results if r['alive'] < r['num_balls']]
-    if failures:
-        LOG.debug('⚠️  %s tests had ball deaths', len(failures))
-        for failure in failures:
-            LOG.debug(
-                '  - %s with %s balls: %s/%s balls alive',
-                failure['scenario'],
-                failure['num_balls'],
-                failure['alive'],
-                failure['num_balls'],
-            )
-    else:
-        LOG.info('✅ All tests passed - all balls survived in all scenarios!')
 
-    # Performance analysis
-    LOG.debug('\n🚀 PERFORMANCE ANALYSIS:')
-    scenarios = [
-        ('Wall Bounce Only', False, False),
-        ('Wall Bounce + Ball Collision Bounce', True, True),
-        ('Wall Bounce + Ball Collision Clip', True, False),
-    ]
-    for scenario_name, _, _ in scenarios:
-        scenario_data = [r for r in results if r['scenario'] == scenario_name]
-        LOG.debug('\n%s:', scenario_name)
-        for result in scenario_data:
-            balls_per_second = result['num_balls'] / result['test_time']
-            LOG.debug(
-                '  %s balls: %.1f balls/second processing',
-                result['num_balls'],
-                balls_per_second,
-            )
+@pytest.mark.parametrize('seed_case', regressed_seeds.seed_cases(saved=SAVED_SEEDS))
+@pytest.mark.parametrize('scenario', [COLLISION_BOUNCE, COLLISION_CLIP], ids=['bounce', 'clip'])
+def test_a_crowd_of_balls_meets_and_bounces_off_the_walls(scenario, seed_case, request):
+    """Fifty balls for three seconds hit the walls and each other (collisions switched on)."""
+    seed = regressed_seeds.resolve_seed(
+        seed_case, node=request.node, saved_in='SAVED_SEEDS in this file'
+    )
 
-    LOG.info('\n🏁 High-density testing completed!')
+    _test, (_alive, wall_bounces, ball_collisions) = run_scenario(
+        scenario=scenario, num_balls=50, fps=FPS, duration_seconds=DURATION_SECONDS, seed=seed
+    )
+
+    assert wall_bounces > 0, f'no ball reached a wall (seed {seed})'
+    assert ball_collisions > 0, f'no two balls met (seed {seed})'

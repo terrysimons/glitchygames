@@ -30,6 +30,13 @@
   the rect of a world sprite, found from the source: world classes under `src/`, then the names,
   lists, loops, parameters and factories that hold one). Not covered: a world sprite reached only
   at run time, and a sprite whose class the file never names; the guard's docstring lists them.
-- **Also found**: `test_multi_ball_extreme.py`, `_frame_rates.py` and `_high_density.py` are
-  scripts (`run_*_tests()` under `__main__`), not pytest tests: nothing in the suite runs them.
-  The base class they share is covered only by the new placement test.
+- **Also found, then fixed**: `test_multi_ball_extreme.py`, `_frame_rates.py` and
+  `_high_density.py` were scripts (`run_*_tests()` under `__main__`), not pytest tests: nothing in
+  the suite ran them, and the base class they share was covered only by the placement test. They
+  are collected tests now (the owner, 2026-12-28): each runs a short, seeded case of what its
+  script claimed (every ball survives, total energy conserved, balls meet in a crowd) through
+  `run_scenario` in `test_multi_ball_base.py`, with the seeds from `regressed_seeds`; no wall-clock
+  assertion. The scripts' long sweeps are benchmarks
+  (`tests/benchmarks/test_multi_ball_benchmarks.py`, `nox -s performance-test`), and the `__main__` blocks are gone. Every claim holds with balls
+  where they are drawn. The 2000- and 5000-ball sizes of the extreme sweep are not in the
+  benchmark (the all-pairs collision pass makes them hours long; the file's docstring says so).
