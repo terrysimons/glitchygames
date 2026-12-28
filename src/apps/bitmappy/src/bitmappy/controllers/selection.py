@@ -13,6 +13,7 @@ Features:
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -418,6 +419,41 @@ class ControllerSelection:  # ruff: ignore[too-many-public-methods]
             else 0,
             'creation_time': self.creation_time,
         }
+
+    def copy_state(self) -> tuple[ControllerSelectionState, object | None]:
+        """Copy this selection's state and the frame it follows (a history step puts it back).
+
+        The navigation history's entries are copied, the frames they point at are not.
+
+        Returns:
+            tuple: The state's copy and the selected frame object.
+
+        """
+        history = self.state.navigation_history
+        state = dataclasses.replace(
+            self.state,
+            navigation_history=None if history is None else [entry.copy() for entry in history],
+        )
+        return state, self._selected_frame_object
+
+    def put_state_back(self, saved: tuple[ControllerSelectionState, object | None]) -> None:
+        """Put the state ``copy_state`` copied back, in the state object there now.
+
+        Args:
+            saved: What ``copy_state`` returned.
+
+        """
+        saved_state, selected_frame_object = saved
+        history = saved_state.navigation_history
+        self.state.selected_animation = saved_state.selected_animation
+        self.state.selected_frame = saved_state.selected_frame
+        self.state.controller_fill_direction = saved_state.controller_fill_direction
+        self.state.is_active = saved_state.is_active
+        self.state.last_update_time = saved_state.last_update_time
+        self.state.navigation_history = (
+            None if history is None else [entry.copy() for entry in history]
+        )
+        self._selected_frame_object = selected_frame_object
 
     def reset_to_default(self) -> None:
         """Reset controller selection to default state."""
