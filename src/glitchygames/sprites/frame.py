@@ -325,7 +325,9 @@ class SpriteFrame:
     def opaque_bounds(self) -> pygame.Rect:
         """Return the visible-pixel bounds of this frame's image, measured once per surface.
 
-        Animation frame images are treated as immutable, so the bounds are cached. The
+        Animation frame images are treated as immutable, so the bounds are cached (a frame
+        still sharing a compile's surface keeps them with the compile: one measure for every
+        sprite sharing it). The
         cached value is tied to the surface it was measured from: assigning a new ``image``
         (as Papyrus's prepare_papyrus_sprite does after loading) measures the new surface.
         Drawing into a frame's surface in place is not detected: change a frame's pixels with
@@ -335,11 +337,20 @@ class SpriteFrame:
             pygame.Rect: A new rect (see glitchygames.collision.bounds.opaque_bounds).
 
         """
-        cached_entry = self._opaque_bounds_cache
+        shared_surfaces = self._shared_surfaces if self._image_is_shared else None
+        if shared_surfaces is not None:
+            # Still the compile's surface, which no sprite changes in place: the first sprite
+            # to ask measures it for every sprite sharing the frame
+            cached_entry = shared_surfaces.opaque_bounds_cache
+        else:
+            cached_entry = self._opaque_bounds_cache
         if cached_entry is not None and cached_entry[0] is self._image:
             return cached_entry[1].copy()
         visible_bounds = measure_opaque_bounds(self._image)
-        self._opaque_bounds_cache = (self._image, visible_bounds)
+        if shared_surfaces is not None:
+            shared_surfaces.opaque_bounds_cache = (self._image, visible_bounds)
+        else:
+            self._opaque_bounds_cache = (self._image, visible_bounds)
         return visible_bounds.copy()
 
     @property
@@ -471,6 +482,9 @@ class SharedFrameSurfaces:
         self.drawn_surface = drawn_surface
         self.fingerprint = fingerprint
         self._mirrored_drawn_surface: pygame.Surface | None = None
+        # (the compile frame's surface, its visible-pixel bounds): measured by the first frame
+        # sharing it, read by every other (never changed in place, like the surface itself)
+        self.opaque_bounds_cache: tuple[pygame.Surface, pygame.Rect] | None = None
 
     def mirrored_drawn_surface(self) -> pygame.Surface | None:
         """Return the drawn surface mirrored left to right, made once, or None without one.

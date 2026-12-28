@@ -13,6 +13,8 @@ import pygame
 from brave_adventurer.constants import GOLD_SCARAB_SIZE
 from brave_adventurer.drawing import draw_gold_scarab
 from brave_adventurer_core.constants import LAYER_COLLECTIBLES
+from glitchygames.collision.bounds import opaque_bounds
+from glitchygames.collision.detection import snapped_world_position
 from glitchygames.sprites import Sprite
 from glitchygames.world import CoordinateSpace
 
@@ -53,12 +55,31 @@ class GoldScarab(Sprite):
 
         self.image = pygame.Surface((GOLD_SCARAB_SIZE, GOLD_SCARAB_SIZE), pygame.SRCALPHA)
         draw_gold_scarab(self.image)
+        # The image is drawn here and never again, so its visible pixels are measured once
+        self._visible_bounds: pygame.Rect = opaque_bounds(self.image)
 
         self.world_x: float = world_x
         self.world_y: float = world_y
         self.base_world_y: float = world_y
         self.bob_timer: float = 0.0
         self.dirty = 2  # Always redraw (bobbing animation)
+
+    def get_hitbox_world_rect(self: Self, world_x: float, world_y: float) -> pygame.Rect:
+        """Return the collision rect at a world position: the drawn pixels, as measured once.
+
+        The same rect the engine's default makes from the image (``get_collision_rect``), without
+        measuring a picture that never changes on every call.
+
+        Args:
+            world_x: X position in world space.
+            world_y: Y position in world space.
+
+        Returns:
+            pygame.Rect: A new rect in world coordinates.
+
+        """
+        snapped_x, snapped_y = snapped_world_position(self, world_x, world_y)
+        return self._visible_bounds.move(snapped_x, snapped_y)
 
     @override
     def dt_tick(self: Self, dt: float) -> None:

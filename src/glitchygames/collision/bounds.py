@@ -8,7 +8,10 @@ or instance.
 Bounds are measured on every call, never cached per surface: several games (Brave Adventurer,
 Clockwork Keep) create a blank image and redraw each frame's pose into that same surface, so
 a per-surface cache would keep the blank or first pose. AnimatedSprite frames, whose surfaces
-do not change, cache their bounds per frame (see SpriteFrame.opaque_bounds).
+do not change, cache their bounds per frame, and a frame still sharing a compile's surface
+keeps them with the compile (see SpriteFrame.opaque_bounds). A sprite whose one image is drawn
+once and never again (Brave Adventurer's gold scarab) measures it once itself and places its
+own collision rect (``get_hitbox_world_rect``).
 """
 
 from __future__ import annotations
