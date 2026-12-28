@@ -539,7 +539,13 @@ class TestSetup:
         assert _fake_process(manager).started is True
         assert _fake_process(manager).daemon is True
         assert _fake_process(manager).target is run_ai_worker_process
-        assert _fake_process(manager).args == (manager.ai_request_queue, manager.ai_response_queue)
+        assert manager.worker_log_relay is not None
+        assert _fake_process(manager).args == (
+            manager.ai_request_queue,
+            manager.ai_response_queue,
+            manager.worker_log_relay.log_queue,
+            manager.worker_log_relay.worker_level,
+        )
         assert manager in ai_manager_module._RUNNING_AI_MANAGERS
         manager.cleanup()
 
@@ -3447,6 +3453,47 @@ REAL_RUN_PROGRAM = textwrap.dedent("""
         print(json.dumps(result))
 """)
 
+# One run with the game's logging in a file, as game_engine.py's basicConfig makes it, whose real
+# worker is started and shut down: what the file holds, and the threads left at the end
+LOGGING_RUN_PROGRAM = textwrap.dedent("""
+    import json
+    import logging
+    import multiprocessing
+    import sys
+    import threading
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    arguments = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
+    sys.argv = ['bitmappy', '--no-unhandled-events', *arguments['command_line']]
+
+    if __name__ == '__main__':
+        from bitmappy.ai_manager import AIManager
+        from bitmappy.editor import BitmapEditorScene
+        from glitchygames.engine import GameEngine
+
+        multiprocessing.set_start_method('spawn')
+        GameEngine(game=BitmapEditorScene)
+        log_path = Path(arguments['log_path'])
+        logging.basicConfig(
+            filename=log_path, level=arguments['level'],
+            format='%(name)s %(levelname)s %(message)s', force=True,
+        )
+        editor = SimpleNamespace(canvas=None, debug_text=SimpleNamespace(text=''), all_sprites=[])
+        manager = AIManager(editor)
+        manager.setup()
+        relay_threads_running = sum(t.name == 'worker-log-relay' for t in threading.enumerate())
+        manager.cleanup()
+        logging.shutdown()
+        print(json.dumps({
+            'log': log_path.read_text(encoding='utf-8').splitlines(),
+            'relay_threads_running': relay_threads_running,
+            'relay_threads_left': sum(t.name == 'worker-log-relay' for t in threading.enumerate()),
+            'children_left': len(multiprocessing.active_children()),
+        }))
+""")
+
+
 # The bug's reproduction: the whole command, with each real process start counted
 WHOLE_COMMAND_PROGRAM = textwrap.dedent("""
     import json
@@ -4176,6 +4223,35 @@ class TestRealWorker:
         assert result['queues'] is True
         assert str(result['shown']).startswith('Processing AI request')
         assert result['children_after_cleanup'] == 0
+
+    @pytest.mark.parametrize('level', ['INFO', 'ERROR'])
+    def test_the_workers_lines_reach_the_games_log_file(self, tmp_path, level):
+        """The real spawned worker's lines are in the file the game logs to, at the game's level.
+
+        bugs/2026-12-28-ai-worker-logs-did-not-reach-the-game-log.md.
+        """
+        log_path = tmp_path / 'game.log'
+
+        exit_code, result = run_in_a_child(
+            program=LOGGING_RUN_PROGRAM,
+            argument={
+                'command_line': WINDOWED_ARGUMENTS,
+                'log_path': str(log_path),
+                'level': level,
+            },
+        )
+
+        assert exit_code == ExitCode.SUCCESS
+        worker_lines = [line for line in result['log'] if line.startswith('game.ai ')]
+        if level == 'INFO':
+            assert worker_lines[0] == 'game.ai INFO AI worker process initializing...'
+            assert worker_lines[-1] == 'game.ai INFO Received shutdown signal, closing AI worker'
+        else:
+            # The editor's level decides: the worker's INFO lines are not written
+            assert [line for line in worker_lines if line.split()[1] != 'ERROR'] == []
+        assert result['relay_threads_running'] == 1
+        assert result['relay_threads_left'] == 0
+        assert result['children_left'] == 0
 
     @pytest.mark.parametrize(
         ('prompts', 'quits_once_written_to'),

@@ -32,11 +32,15 @@ from __future__ import annotations
 import ast
 import os
 from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING
 
 import pytest
 
 from glitchygames.process import OutputCapture, run_command
 from tests.ast_scanning import PROJECT_ROOT, import_bindings, qualified_name
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
@@ -95,6 +99,8 @@ LAUNCHING_CALLS = frozenset({
 WORKER_MODULES = ('multiprocessing.', 'concurrent.futures.')
 # What such a worker's target calls before anything else (glitchygames.process)
 ENDS_WITH_ITS_PARENT = 'end_with_the_parent'
+# What it calls next, so its log lines reach the parent's handlers (glitchygames.worker_log_relay)
+SENDS_LOGS_TO_ITS_PARENT = 'send_logs_to_parent'
 # Where tracked Python files may start processes their own way: the tests, and the AI service
 UNSCANNED_GLOBS = ('tests/**', 'src/*/*/tests/**', 'services/**')
 # Each launch allowed outside process.py, by file: the calls, and why it is not process.py's
@@ -322,8 +328,8 @@ def ends_with_its_parent(*, function: ast.FunctionDef) -> bool:
     return bool(statements) and ast.unparse(statements[0]) == f'{ENDS_WITH_ITS_PARENT}()'
 
 
-def workers_that_may_outlive_their_parent(*, module: Path) -> list[str]:
-    """Find the workers a module starts whose target does not first call the helper.
+def workers_failing(*, module: Path, check: Callable[[ast.FunctionDef], bool]) -> list[str]:
+    """Find the workers a module starts whose target does not pass ``check``.
 
     Returns:
         Each one as "line: the call's name", one whose target cannot be read included.
@@ -339,9 +345,49 @@ def workers_that_may_outlive_their_parent(*, module: Path) -> list[str]:
             if name == 'multiprocessing.Process' and targets and isinstance(targets[0], ast.Name)
             else None
         )
-        if function is None or not ends_with_its_parent(function=function):
+        if function is None or not check(function):
             found.append(f'{call.lineno}: {name}')
     return found
+
+
+def workers_that_may_outlive_their_parent(*, module: Path) -> list[str]:
+    """Find the workers a module starts whose target does not first call the helper.
+
+    Returns:
+        Each one as "line: the call's name", one whose target cannot be read included.
+
+    """
+    return workers_failing(
+        module=module, check=lambda function: ends_with_its_parent(function=function)
+    )
+
+
+def sends_its_logs_to_its_parent(*, function: ast.FunctionDef) -> bool:
+    """Tell whether a function's statement after ``end_with_the_parent()`` sends its logs up.
+
+    Returns:
+        True when it is ``send_logs_to_parent(...)``.
+
+    """
+    statements = function.body[1:] if ast.get_docstring(function) is not None else function.body
+    return (
+        len(statements) > 1
+        and isinstance(statements[1], ast.Expr)
+        and isinstance(statements[1].value, ast.Call)
+        and ast.unparse(statements[1].value.func) == SENDS_LOGS_TO_ITS_PARENT
+    )
+
+
+def workers_whose_logs_stay_in_the_worker(*, module: Path) -> list[str]:
+    """Find the workers a module starts whose target does not send its logs to the parent.
+
+    Returns:
+        Each one as "line: the call's name".
+
+    """
+    return workers_failing(
+        module=module, check=lambda function: sends_its_logs_to_its_parent(function=function)
+    )
 
 
 def scanned_files(*, project_root: Path) -> list[str]:
@@ -403,6 +449,43 @@ def test_every_worker_ends_with_its_parent():
     }
 
     assert found == {}, f'these workers may outlive a killed parent (file: line: call): {found}'
+
+
+def test_every_worker_sends_its_logs_to_its_parent():
+    """Make ``send_logs_to_parent(...)`` the statement after ``end_with_the_parent()``.
+
+    A spawned worker inherits none of its parent's logging handlers, so what it logs would reach
+    only its own standard error (bugs/2026-12-28-ai-worker-logs-did-not-reach-the-game-log.md).
+    """
+    found = {
+        name: workers
+        for name in scanned_files(project_root=PROJECT_ROOT)
+        if (workers := workers_whose_logs_stay_in_the_worker(module=PROJECT_ROOT / name))
+    }
+
+    assert found == {}, f'these workers log only to themselves (file: line: call): {found}'
+
+
+@pytest.mark.parametrize(
+    ('body', 'sends'),
+    [
+        pytest.param('end_with_the_parent()\n    send_logs_to_parent(queue)', True, id='sends'),
+        pytest.param('end_with_the_parent()\n    print()', False, id='another-call'),
+        pytest.param('end_with_the_parent()', False, id='nothing-after'),
+        pytest.param('end_with_the_parent()\n    x = 1', False, id='not-a-call'),
+    ],
+)
+def test_a_worker_that_keeps_its_logs_is_found(tmp_path, body, sends):
+    """Only a ``Process`` whose named target sends its logs right after ending with its parent."""
+    module = tmp_path / 'manager.py'
+    module.write_text(
+        'import multiprocessing\n'
+        f'def target(queue):\n    """Work."""\n    {body}\n'
+        'multiprocessing.Process(target=target)\n',
+        encoding='utf-8',
+    )
+
+    assert (workers_whose_logs_stay_in_the_worker(module=module) == []) is sends
 
 
 def test_every_long_lived_child_ends_with_its_starter():

@@ -148,6 +148,15 @@ AI request at a time from a queue. It ends in one of two ways:
   to end and then ends the worker at once, whatever it is doing. An editor that is only suspended
   keeps its worker.
 
+The worker is a `spawn` child, so it inherits none of the editor's logging handlers. Its log lines
+reach the game's log through a queue (`src/glitchygames/worker_log_relay.py`): the worker puts every
+record on it (`send_logs_to_parent`: one `QueueHandler` on its root logger, nothing on its own
+standard error), and `AIManager.setup()` starts a `WorkerLogRelay` thread, before the worker, that
+hands each record to the logger of the same name in the editor, so the editor's handlers write it
+and the editor's levels (`--log-level`) decide which are written. `AIManager.cleanup()` stops the
+thread after the worker has ended, also when the worker was killed. The AI is off in the browser, so
+nothing starts there.
+
 ### AI requests: seeds and failure logs
 
 Every AI sprite request has a seed, and every failed attempt logs what it asked and what came back
