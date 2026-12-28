@@ -11,11 +11,8 @@ processed multiple times while balls are still overlapping.
 import logging
 import math
 import random
-import time
 
-import pygame
-
-from glitchygames.display_mode import set_display_mode
+from glitchygames import clock
 from glitchygames.game_objects.ball import BallSprite
 from tests.game_objects.ball_helpers import drawn_position, place_ball, separate_balls
 
@@ -299,10 +296,9 @@ class MultiBallTestBase:
         LOG.debug('=== %s ===', self.test_name)
         LOG.debug('Testing at %s FPS for %s seconds...', fps, duration_seconds)
 
-        # Initialize pygame
-        pygame.init()
-        set_display_mode(size=(800, 600))
-
+        # The harness already gives every test an 800x600 display showing the canvas pattern: a
+        # new mode here would blank it (and pygame.quit() at the end hid that from the black-frame
+        # check)
         # Set up balls
         self.setup_balls()
         self.print_initial_state()
@@ -320,7 +316,7 @@ class MultiBallTestBase:
         )
 
         # Track statistics
-        start_time = time.time()
+        start_time = clock.measured_seconds()
         total_wall_bounces = 0
         total_ball_collisions = 0
         frame_count = 0
@@ -352,7 +348,7 @@ class MultiBallTestBase:
                     total_ball_collisions,
                 )
 
-        total_time = time.time() - start_time
+        total_time = clock.measured_seconds() - start_time
         final_alive = sum(1 for ball in self.balls if ball.alive())
 
         self.print_results(
@@ -362,8 +358,6 @@ class MultiBallTestBase:
             total_wall_bounces,
             total_ball_collisions,
         )
-
-        pygame.quit()
 
         return final_alive, total_wall_bounces, total_ball_collisions
 
@@ -457,8 +451,6 @@ def test_setup_balls_puts_each_ball_where_the_test_drew_it():
     from them, so a start position written to rect never took effect and every ball started
     where reset() served it (plans/future-work.md, the multi-ball tests' row).
     """
-    pygame.init()
-    set_display_mode(size=(800, 600))
     seed = 20261228
     test = MultiBallTestBase('placement', num_balls=5, seed=seed)
     test.setup_balls()
@@ -471,4 +463,3 @@ def test_setup_balls_puts_each_ball_where_the_test_drew_it():
         expected_draws.uniform(-150, 150)
         assert (ball.world_x, ball.world_y) == (drawn_x, drawn_y)
         assert drawn_position(ball) == (drawn_x, drawn_y)
-    pygame.quit()
