@@ -61,6 +61,7 @@ from scripts.performance_store import (
 
 from glitchygames.exit_codes import ExitCode
 from glitchygames.recording_metrics import ledger_text, write_row_files
+from glitchygames.replay.tools.settings import load_project_settings
 from tests.ledger_repositories import git
 from tests.s3_bucket_fake import LIST_PAGE_SIZE, RowBucketFake
 from tests.test_recording_metrics import ledger_row
@@ -1639,8 +1640,8 @@ def test_a_missing_machine_and_recording_stops_the_deploy(
 
     assert status != ExitCode.SUCCESS
     shown = capsys.readouterr()
-    assert 'fewer than the' not in shown.err
-    assert f'{RECORDING}: no synced row for Raspberry Pi 5 Model B Rev 1.1' in shown.err
+    assert 'the published ledger holds 1 rows the synced copy lacks' in shown.err
+    assert pi_row().key in shown.err
 
 
 def test_a_lower_count_stops_the_deploy(
@@ -1658,8 +1659,8 @@ def test_a_lower_count_stops_the_deploy(
 
     assert status == ExitCode.UNUSABLE_INPUT
     shown = capsys.readouterr()
-    assert 'the synced copy holds 1 rows, fewer than the 2 the published ledger holds' in shown.err
-    assert 'no synced row' not in shown.err
+    assert 'the published ledger holds 1 rows the synced copy lacks' in shown.err
+    assert timed_row(minute=1).key in shown.err
     assert not shown.out
 
 
@@ -1679,8 +1680,8 @@ def test_allow_fewer_rows_passes_it_and_says_why(
     assert status == ExitCode.SUCCESS
     shown = capsys.readouterr()
     assert 'warning: --allow-fewer-rows' in shown.err
-    assert 'fewer than the 2' in shown.err
-    assert 'Raspberry Pi 5 Model B Rev 1.1' in shown.err
+    assert 'the published ledger holds 1 rows the synced copy lacks' in shown.err
+    assert pi_row().key in shown.err
 
 
 def test_a_relabelled_published_row_counts_as_its_synced_row(
@@ -1699,9 +1700,93 @@ def test_a_relabelled_published_row_counts_as_its_synced_row(
     assert not capsys.readouterr().err
 
 
-def test_nothing_published_loses_nothing(tmp_path: Path, mocker: MockerFixture) -> None:
-    """No published ledger (gh-pages never held one) and an empty mirror: nothing to lose."""
-    assert check_published(mirror=tmp_path, published=[], mocker=mocker, arguments=None) == 0
+def test_a_lost_row_is_not_hidden_by_a_newer_one(
+    tmp_path: Path, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Published minutes 0 and 1, synced 0 and 2: the count and the pairs match, a row is lost.
+
+    A Pi uploading during a deploy adds a newer row to the synced copy while a sync that stopped
+    early lacks an older one (review of 2026-12-28).
+    """
+    mirror_rows(mirror=tmp_path, rows=[timed_row(minute=0), timed_row(minute=2)])
+
+    status = check_published(
+        mirror=tmp_path,
+        published=[timed_row(minute=0), timed_row(minute=1)],
+        mocker=mocker,
+        arguments=None,
+    )
+
+    assert status == ExitCode.UNUSABLE_INPUT
+    shown = capsys.readouterr()
+    assert timed_row(minute=1).key in shown.err
+    assert timed_row(minute=2).key not in shown.err
+
+
+def test_many_lost_rows_are_named_up_to_a_limit(
+    tmp_path: Path, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The problem counts every lost row and names the first few."""
+    lost = [timed_row(minute=minute) for minute in range(1, 9)]
+    mirror_rows(mirror=tmp_path, rows=[timed_row(minute=0)])
+
+    status = check_published(
+        mirror=tmp_path,
+        published=[timed_row(minute=0), *lost],
+        mocker=mocker,
+        arguments=None,
+    )
+
+    assert status == ExitCode.UNUSABLE_INPUT
+    shown = capsys.readouterr().err
+    assert 'the published ledger holds 8 rows the synced copy lacks' in shown
+    assert 'and 3 more' in shown
+
+
+def test_a_moved_recording_is_not_a_lost_row(
+    tmp_path: Path, mocker: MockerFixture, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The synced row is at the recording's new path, the published at its old: not a loss."""
+    synced = timed_row(minute=0)
+    old_path = 'old/place/golden.jsonl.gz'
+    published = synced.model_copy(update={'recording': old_path})
+    mirror_rows(mirror=tmp_path, rows=[synced])
+    settings = load_project_settings(project_root=performance_store.PROJECT_ROOT)
+    mocker.patch(
+        'scripts.performance_store.load_project_settings',
+        return_value=settings.model_copy(
+            update={'recording_renames': {old_path: synced.recording}}
+        ),
+    )
+
+    assert (
+        check_published(mirror=tmp_path, published=[published], mocker=mocker, arguments=None) == 0
+    )
+    assert not capsys.readouterr().err
+    # Without the rename the same rows are a loss: the test holds the rename's effect
+    mocker.patch('scripts.performance_store.load_project_settings', return_value=settings)
+    assert (
+        check_published(mirror=tmp_path, published=[published], mocker=mocker, arguments=None)
+        == ExitCode.UNUSABLE_INPUT
+    )
+
+
+@pytest.mark.parametrize('arguments', [None, ['--allow-fewer-rows']])
+def test_a_missing_published_ledger_is_refused_not_passed(
+    tmp_path: Path,
+    mocker: MockerFixture,
+    capsys: pytest.CaptureFixture[str],
+    arguments: list[str] | None,
+) -> None:
+    """With no gh-pages ledger here, nothing can be compared: say so, never pass vacuously."""
+    mirror_rows(mirror=tmp_path, rows=[timed_row(minute=0)])
+
+    status = check_published(mirror=tmp_path, published=[], mocker=mocker, arguments=arguments)
+
+    assert status == ExitCode.UNUSABLE_INPUT
+    shown = capsys.readouterr().err
+    assert 'missing or empty' in shown
+    assert 'git fetch origin gh-pages' in shown
 
 
 def test_check_published_calls_no_aws(
@@ -1714,7 +1799,14 @@ def test_check_published_calls_no_aws(
     monkeypatch.delenv(BUCKET_VARIABLE, raising=False)
     open_bucket_call = mocker.patch('scripts.performance_store.open_bucket')
 
-    assert check_published(mirror=tmp_path, published=[], mocker=mocker, arguments=None) == 0
+    mirror_rows(mirror=tmp_path, rows=[timed_row(minute=0)])
+
+    assert (
+        check_published(
+            mirror=tmp_path, published=[timed_row(minute=0)], mocker=mocker, arguments=None
+        )
+        == 0
+    )
     open_bucket_call.assert_not_called()
 
 

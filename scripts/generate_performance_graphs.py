@@ -336,18 +336,30 @@ def _placement_manifest_module() -> ModuleType:
     return module
 
 
+class PlacementManifestError(ValueError):
+    """The placements manifest is missing, or holds a line that is not one, or a key twice.
+
+    A page built from the bucket refuses to go on: without the manifest every off-main and
+    no-commit row would silently drop (review of 2026-12-28), and a bad line would place its row
+    by luck.
+    """
+
+
 def read_manifest(*, mirror: Path) -> dict[str, str]:
     """Read the placements manifest the sync mirrored: object key -> main commit.
 
     One ``placement_manifest.PlacementLine`` per line (sub-plan 4's migration writes it once): the
-    commit is a full commit hash, or ``NO_COMMIT``. A line that is not one is skipped and counted
-    in a warning.
+    commit is a full commit hash, or ``NO_COMMIT``.
 
     Args:
         mirror: The mirror's root.
 
     Returns:
-        The placements (empty when the mirror holds no manifest).
+        The placements (empty when the mirror holds no manifest: ``bucket_placed_rows`` decides
+        whether that is allowed).
+
+    Raises:
+        PlacementManifestError: A line is not a placement line, or a key is named twice.
 
     """
     path = mirror / MIRROR_MANIFEST_KEY
@@ -355,19 +367,25 @@ def read_manifest(*, mirror: Path) -> dict[str, str]:
         return {}
     manifest_module = _placement_manifest_module()
     manifest: dict[str, str] = {}
-    unreadable_lines = 0
-    for line in path.read_text(encoding='utf-8').splitlines():
+    for number, line in enumerate(path.read_text(encoding='utf-8').splitlines(), start=1):
         if not line.strip():
             continue
         try:
             placement = manifest_module.parse_placement_line(line=line)
-        except ValidationError:
+        except ValidationError as error:
             # Not JSON, or not a line of the format (a commit that is neither a hash nor NO_COMMIT)
-            unreadable_lines += 1
-            continue
+            message = (
+                f'line {number} of the placements manifest ({MIRROR_MANIFEST_KEY}) is not a '
+                f'placement line: {error.error_count()} problems'
+            )
+            raise PlacementManifestError(message) from error
+        if placement.key in manifest:
+            message = (
+                f'line {number} of the placements manifest ({MIRROR_MANIFEST_KEY}) names '
+                f'{placement.key} a second time'
+            )
+            raise PlacementManifestError(message)
         manifest[placement.key] = placement.commit
-    if unreadable_lines:
-        LOG.warning('Skipped %d unreadable lines of the placements manifest', unreadable_lines)
     return manifest
 
 
@@ -415,12 +433,23 @@ def bucket_placed_rows(*, mirror: Path, main_commits: Mapping[str, str]) -> Buck
     Returns:
         The placed rows and how they were placed.
 
+    Raises:
+        PlacementManifestError: Row objects with no manifest, a manifest line that is not one, or
+            a key named twice: the page is not built.
+
     A row object that can't be read raises ``UnreadableLedgerError`` (see ``_mirrored_rows``).
 
     """
     manifest_module = _placement_manifest_module()
     manifest = read_manifest(mirror=mirror)
     keyed = _mirrored_rows(mirror=mirror)
+    if keyed and not (mirror / MIRROR_MANIFEST_KEY).is_file():
+        message = (
+            f'the synced copy holds {len(keyed)} row objects but no placements manifest '
+            f'({MIRROR_MANIFEST_KEY}): without it every row that is off main or names no commit '
+            'would drop. Sync with --include-placements (the migration writes the manifest once).'
+        )
+        raise PlacementManifestError(message)
     manifest_rows: list[PlacedRow] = []
     unmanifested: list[LedgerRow] = []
     for key, rows in keyed.items():

@@ -334,7 +334,7 @@ def generate_performance_graphs() -> None:
             pending_path=performance_script.PENDING_LEDGER_PATH,
             include_uncommitted_changes=BUILD_STATE.command in LOCAL_BUILD_COMMANDS,
         )
-    except (OSError, UnreadableLedgerError) as error:
+    except (OSError, UnreadableLedgerError, performance_script.PlacementManifestError) as error:
         message = f'Could not generate the performance graphs: {error}'
         raise PluginError(message) from error
 

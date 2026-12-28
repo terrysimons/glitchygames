@@ -115,8 +115,13 @@ Needs sub-plans 2 and 3; Task 6 needs sub-plan 4's verified run.
 - Test: `tests/test_performance_store.py`
 
 **Interfaces:**
-- Produces: `rows_lost(*, mirror: Path, published_text: str) -> list[str]` (problems: the count
-  shortfall, each missing (machine, recording)); subcommand `check-published [--mirror PATH]
+- Produces: `rows_lost(*, mirror: Path, published_text: str, recording_renames: Mapping[str,
+  str]) -> list[str]` (one problem naming how many published rows the synced copy lacks and the
+  first five: `published_keys - synced_keys` by `LedgerRow.held_key`, so a renamed recording is no
+  loss; changed 2026-12-28 after review: the first design compared a count and (machine,
+  recording) pairs, and a newer synced row hid a lost older one, such as a Pi uploading during a
+  deploy); a published ledger that is missing or empty here (gh-pages not fetched) is a refusal,
+  not an empty set that passes; subcommand `check-published [--mirror PATH]
   [--allow-fewer-rows]`, which reads `published-ledger` through
   `recording_metrics.published_ledger_text` and exits non-zero on any problem unless allowed (it
   then prints them as a warning).
@@ -213,7 +218,9 @@ Needs sub-plans 2 and 3; Task 6 needs sub-plan 4's verified run.
   `glitchygames-performance` context and the `.cache/performance-rows` `restore_cache` /
   `save_cache` move to Task 6, owner 2026-12-28: the context does not exist yet; the session
   signs in itself from `PERFORMANCE_READ_ROLE_ARN` and refuses when unset, only if the source is
-  `BUCKET`; no step echoes the account, the bucket or the ARN), `CLAUDE.md` (docs-deploy line)
+  `BUCKET`; no step echoes the account, the bucket or the ARN), `docs/quality/performance.md` (a section
+  marked "after the cutover (Task 6)"). `CLAUDE.md`'s docs-deploy line is left to Task 6: the file
+  is at its 360-line limit (`tests/test_claude_md.py`), so the change must trade lines there
 - Test: `tests/test_performance_store.py` (`check-no-account`)
 - Test: `tests/test_ci_config.py`
 

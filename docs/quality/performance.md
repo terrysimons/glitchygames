@@ -215,6 +215,34 @@ env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_DEFAULT_REGION direnv e
 - Verification checks only the prefixes this run had sources for: a machine prefix the bucket
   holds but this run has no rows for is not looked at.
 
+### Deploying and serving the docs from the bucket (after the cutover, Task 6)
+
+Until the cutover the docs build reads rows from git history, as before, and none of this runs.
+Once `ROW_SOURCE` in `scripts/generate_performance_graphs.py` is `RowSource.BUCKET`:
+
+- `nox -s docs-deploy` measures nothing and clears nothing (the rows are already in the bucket).
+  It fetches `gh-pages`, syncs the rows and the placements manifest into `.cache/performance-rows/`,
+  runs `performance_store check-published`, builds, runs `performance_store check-no-account`
+  over the built site, and only then pushes.
+- `check-published` is the data-loss check: every row of the ledger published on `gh-pages` must
+  be in the synced copy (compared by the row's identity, with moved recordings at their new
+  path), or the deploy stops and names how many are missing and the first few. A published ledger
+  that is missing or empty is refused too (`git fetch origin gh-pages`). Only a hand-run deploy
+  that removed rows on purpose passes `nox -s docs-deploy -- --allow-fewer-rows`, which turns the
+  problems into a warning (never the missing ledger).
+- `check-no-account` searches tracked files and the built site for the AWS account number and
+  prints file names only, never the number.
+- On CircleCI the sync signs in as the read role by OIDC: the job needs `PERFORMANCE_READ_ROLE_ARN`
+  (and CircleCI's own `CIRCLE_OIDC_TOKEN_V2`); a deploy with it unset stops and says so. Locally it
+  uses the `glitchygames` AWS profile (`aws login --region us-east-1 --profile glitchygames`).
+- A page built from the bucket refuses to go on when the synced copy holds rows but no
+  placements manifest, or when the manifest has a line that is not a placement line or names a key
+  twice (a missing manifest would silently drop every row that is off main or names no commit).
+- `nox -s docs-serve` tries the sync, never fails on it, and logs the age of the synced copy, or
+  "no synced copy" when it serves the placeholder (the explorer shows that nothing was synced).
+- Each page says what it was built from (how many measurements, when the newest was measured)
+  and names each machine that lacks measurements for main's tip.
+
 ## What logging costs
 
 A benchmark rebaselines every golden replay and bundled demo headless three times, through the

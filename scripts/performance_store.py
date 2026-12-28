@@ -1147,43 +1147,49 @@ def upload_and_report(
     return ExitCode.UNUSABLE_INPUT
 
 
-def rows_lost(*, mirror: Path, published_text: str) -> list[str]:
-    """Return what the synced rows lack that the published ledger holds (the data-loss check).
+def rows_lost(
+    *, mirror: Path, published_text: str, recording_renames: Mapping[str, str]
+) -> list[str]:
+    """Return the published rows the synced rows lack (the data-loss check).
 
     Decision 7 of plans/2026-12-12-performance-data-in-s3-design.md: a deploy publishes the
     synced rows, so a sync that stopped halfway (the network dropped) would republish a shorter
-    site. Rows are compared by ``LedgerRow.key``, never by bytes: the published ledger holds each
-    row relabelled with the main commit it is shown at. A problem for the synced rows holding
-    fewer distinct rows than the published ledger, and one for each (machine, recording) the
-    published ledger holds with no synced row.
+    site. Each published row must be in the synced copy, compared by ``LedgerRow.held_key``, never
+    by bytes (the published ledger holds each row relabelled with the main commit it is shown at)
+    and with a recording that moved at its current path (a rename is not a loss). Reviewed
+    2026-12-28: a count and (machine, recording) pairs let a newer synced row hide a lost one (a
+    Pi uploading during a deploy).
 
     Args:
         mirror: The mirror's root (``sync_down``'s destination).
         published_text: The published ledger's text (``published_ledger_text``).
+        recording_renames: Recordings that moved, old path -> new (``[tool.glitchygames]``).
 
     Returns:
-        The problems; empty when nothing was lost.
+        One problem naming how many published rows are missing and the first few (empty when
+        nothing was lost).
 
     A row object that can't be read raises ``UnreadableRowFileError``.
 
     """
-    synced = read_row_files_recursively(directory=mirror / ROWS_PREFIX)
-    published = parse_ledger(text=published_text).rows
-    synced_keys = {row.key for row in synced}
-    published_by_key = {row.key: row for row in published}
-    problems: list[str] = []
-    if len(synced_keys) < len(published_by_key):
-        problems.append(
-            f'the synced copy holds {len(synced_keys)} rows, fewer than the '
-            f'{len(published_by_key)} the published ledger holds'
-        )
-    synced_pairs = {(row.machine, row.recording) for row in synced}
-    published_pairs = {(row.machine, row.recording) for row in published_by_key.values()}
-    problems.extend(
-        f'{recording}: no synced row for {machine}'
-        for machine, recording in sorted(published_pairs - synced_pairs)
-    )
-    return problems
+    synced_keys = {
+        row.held_key(recording_renames=recording_renames)
+        for row in read_row_files_recursively(directory=mirror / ROWS_PREFIX)
+    }
+    published_keys = {
+        row.held_key(recording_renames=recording_renames)
+        for row in parse_ledger(text=published_text).rows
+    }
+    lost = sorted(published_keys - synced_keys)
+    if not lost:
+        return []
+    named = ', '.join(lost[:LOST_ROWS_NAMED])
+    more = len(lost) - LOST_ROWS_NAMED
+    names = f'{named} and {more} more' if more > 0 else named
+    return [f'the published ledger holds {len(lost)} rows the synced copy lacks: {names}']
+
+
+LOST_ROWS_NAMED: Final = 5
 
 
 def check_published(*, mirror: Path, allow_fewer_rows: bool) -> int:
@@ -1195,15 +1201,25 @@ def check_published(*, mirror: Path, allow_fewer_rows: bool) -> int:
 
     Returns:
         0 when nothing was lost, or the problems are allowed; else ``UNUSABLE_INPUT``, the
-        problems on standard error.
+        problems on standard error. A published ledger that is missing or empty is refused
+        outright (nothing to compare), even with ``allow_fewer_rows``.
 
     """
     settings = load_project_settings(project_root=PROJECT_ROOT)
+    published_text = published_ledger_text(
+        project_root=PROJECT_ROOT, published_ledger=settings.published_ledger
+    )
+    if not published_text.strip():
+        # Missing is not empty: with no published ledger the check would pass whatever was lost
+        sys.stderr.write(
+            f'the published ledger ({settings.published_ledger}) is missing or empty here, so '
+            'nothing can be compared: fetch it first (git fetch origin gh-pages)\n'
+        )
+        return ExitCode.UNUSABLE_INPUT
     problems = rows_lost(
         mirror=mirror,
-        published_text=published_ledger_text(
-            project_root=PROJECT_ROOT, published_ledger=settings.published_ledger
-        ),
+        published_text=published_text,
+        recording_renames=settings.recording_renames,
     )
     if not problems:
         return ExitCode.SUCCESS

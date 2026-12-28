@@ -846,6 +846,21 @@ def test_docs_deploy_passes_allow_fewer_rows_through(from_the_bucket, posargs):
     assert (*PERFORMANCE_STORE, 'check-published') not in session.commands
 
 
+def test_docs_deploy_says_allow_fewer_rows_has_no_effect_before_the_cutover(mocker, tmp_path):
+    """From git history no data-loss check runs: the flag is logged as having no effect."""
+    import noxfile
+
+    pending_ledger(mocker=mocker, tmp_path=tmp_path, text=None)
+    session = RecordingSession(posargs=['--no-measure', '--allow-fewer-rows'])
+    noxfile.docs_deploy(session)
+
+    assert [log for log in session.logs if '--allow-fewer-rows has no effect' in log]
+    assert not any('check-published' in command for command in session.commands)
+    quiet = RecordingSession(posargs=['--no-measure'])
+    noxfile.docs_deploy(quiet)
+    assert not [log for log in quiet.logs if 'no effect' in log]
+
+
 def test_docs_deploy_does_not_allow_fewer_rows_unasked(from_the_bucket):
     """Without the flag the check runs as a plain one."""
     import noxfile

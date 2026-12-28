@@ -1032,6 +1032,11 @@ def docs_deploy(session: nox.Session) -> None:
     _install_from_lockfile(session)
     build_only = '--build-only' in session.posargs
     from_the_bucket = _performance_row_source() == _BUCKET_ROW_SOURCE
+    if '--allow-fewer-rows' in session.posargs and not from_the_bucket:
+        session.log(
+            '--allow-fewer-rows has no effect until the cutover: the performance rows are '
+            'still read from git history, and no data-loss check runs.'
+        )
     # From the bucket the rows are already stored: nothing is measured or cleared here
     measure = '--no-measure' not in session.posargs and not from_the_bucket
     if not build_only:
