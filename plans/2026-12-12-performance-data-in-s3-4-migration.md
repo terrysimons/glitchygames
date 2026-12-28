@@ -1,6 +1,10 @@
 # Performance data in S3, sub-plan 4: the migration: Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [x]`) syntax for tracking.
+
+Status: built 2026-12-27 on `feature/performance-data-in-s3-4-migration` (Tasks 1 to 4, tested
+against the fake bucket and rehearsed read-only on this repository's real history); Task 5, the
+owner's run, is waiting. Not pushed.
 
 **Goal:** A re-runnable script, kept as a record, that copies every existing row (committed,
 uncommitted in named checkouts, only on gh-pages) and `.benchmarks/` into the bucket, writes the
@@ -68,17 +72,17 @@ sub-plan 3 merged.
 **Files:**
 - Create: `tests/test_migrate_performance_rows.py` (this task's check is its first test)
 
-- [ ] **Step 1: Write the test** `test_every_published_row_with_a_row_file_names_its_landing_commit`:
+- [x] **Step 1: Write the test** `test_every_published_row_with_a_row_file_names_its_landing_commit`:
   in a repository built with `tests/ledger_repositories.py` (a row file landed by a squash commit,
   published by today's build), the published row's `commit` equals `landed_row_files`' commit for
   its file. Then run the same comparison once over the real repository by hand (`uv run python -c`
   or a scratch script outside the tree) and record the counts (rows compared, equal, different) in
   the master plan's assumption table.
-- [ ] **Step 2: Run** `uv run pytest tests/test_migrate_performance_rows.py -q --no-cov`.
+- [x] **Step 2: Run** `uv run pytest tests/test_migrate_performance_rows.py -q --no-cov`.
   Expected: PASS (it pins today's behavior).
-- [ ] **Step 3:** If any real row differs, stop and report to the owner: the gh-pages-only rows'
+- [x] **Step 3:** If any real row differs, stop and report to the owner: the gh-pages-only rows'
   placement then needs a decision (the design says "says so if not").
-- [ ] **Step 4: Commit.**
+- [x] **Step 4: Commit.**
 
 ### Task 2: Gathering and placing the rows
 
@@ -97,7 +101,7 @@ sub-plan 3 merged.
     sorted by key, for rows with a `main_commit`.
   - `manifest_text(*, placements: Sequence[tuple[str, str]]) -> str`.
 
-- [ ] **Step 1: Write the failing tests:**
+- [x] **Step 1: Write the failing tests:**
   - `test_a_row_in_a_row_file_and_on_gh_pages_is_gathered_once_from_the_file`.
   - `test_a_row_only_on_gh_pages_is_gathered_with_its_published_commit`.
   - `test_uncommitted_row_files_of_named_worktrees_are_gathered`.
@@ -107,10 +111,10 @@ sub-plan 3 merged.
     row, an unlanded branch row and a history row, the manifest's commits equal the commits
     `merged_ledger(ledger=LedgerInputs(...), include_uncommitted_changes=False)` shows, and the
     unlanded row is absent.
-- [ ] **Step 2: Run.** Expected: FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run.** Expected: PASS.
-- [ ] **Step 5: Commit.**
+- [x] **Step 2: Run.** Expected: FAIL.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run.** Expected: PASS.
+- [x] **Step 5: Commit.**
 
 ### Task 3: Upload, manifest and archive
 
@@ -126,14 +130,14 @@ sub-plan 3 merged.
   with `--worktree PATH` (repeatable). Order: account check, `git fetch origin main gh-pages`,
   rows, archive, manifest last.
 
-- [ ] **Step 1: Write the failing tests** (fake bucket):
+- [x] **Step 1: Write the failing tests** (fake bucket):
   `test_a_rerun_uploads_only_what_is_missing`; `test_the_manifest_is_written_after_every_row`
   (a fake failing on the 3rd row put: no manifest key); `test_a_different_existing_manifest_is_refused`;
   `test_benchmarks_are_archived_under_their_paths`; `test_the_account_is_checked_before_anything`.
-- [ ] **Step 2: Run.** Expected: FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run.** Expected: PASS.
-- [ ] **Step 5: Commit.**
+- [x] **Step 2: Run.** Expected: FAIL.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run.** Expected: PASS.
+- [x] **Step 5: Commit.**
 
 ### Task 4: Verification
 
@@ -145,13 +149,13 @@ sub-plan 3 merged.
 - Produces: `verify(*, sources: Mapping[str, bytes], bucket: RowBucket) -> list[str]` (problems,
   empty when verified); `main` runs it last and exits non-zero with "not verified" on any problem.
 
-- [ ] **Step 1: Write the failing tests:** `test_a_missing_object_fails_verification` (planted:
+- [x] **Step 1: Write the failing tests:** `test_a_missing_object_fails_verification` (planted:
   delete one key from the fake); `test_a_checksum_mismatch_fails_verification` (planted: change
   one stored body); `test_a_complete_migration_verifies` (exit 0, report counts equal sources).
-- [ ] **Step 2: Run.** Expected: FAIL.
-- [ ] **Step 3: Implement.**
-- [ ] **Step 4: Run** the file, `ruff check`, `nox -s static-analysis`. Expected: PASS.
-- [ ] **Step 5: Commit.** Open the pull request.
+- [x] **Step 2: Run.** Expected: FAIL.
+- [x] **Step 3: Implement.**
+- [x] **Step 4: Run** the file, `ruff check`, `nox -s static-analysis`. Expected: PASS.
+- [x] **Step 5: Commit.** Open the pull request.
 
 ### Task 5: The owner's run
 

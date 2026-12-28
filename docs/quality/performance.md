@@ -169,6 +169,30 @@ nox -s performance-upload                              # upload what an earlier 
   `nox -s performance-upload` in the worktree, and see it report nothing refused, before you
   remove it.
 
+### Moving the old rows into the bucket (once, the owner)
+
+`scripts/migrate_performance_rows.py` copies every row already measured into the bucket and
+verifies it; it is kept as a record and can be run again (what is stored is skipped). It reads the
+rows of `quality/replay-ledger/`, the row files of other checkouts you name, the rows only on
+gh-pages, and the old `.benchmarks/` files (archived under `archive/benchmarks-2026/`), and writes
+`history/v1/placements.jsonl` last: the main commit each row is shown at, as today's build
+computes it. It never deletes anything.
+
+```bash
+aws login --region us-east-1 --profile glitchygames
+env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_DEFAULT_REGION direnv exec . \
+  uv run python -m scripts.migrate_performance_rows --worktree PATH [--worktree PATH ...]
+```
+
+- It checks the account first, then fetches `origin/main` and `origin/gh-pages` and prints their
+  commits. A `--worktree` that is not a checkout of this repository with a ledger directory is
+  refused by name before anything is uploaded.
+- It ends with `verified` and exits 0, or with `not verified` and a non-zero exit: every object's
+  SHA-256 must equal its source's and each prefix's object count its source count (so a bucket
+  that already holds other rows under a prefix is "not verified": run the migration before the
+  Pis upload).
+- A row file that cannot be read is listed as skipped with its path and is not counted as expected.
+
 ## What logging costs
 
 A benchmark rebaselines every golden replay and bundled demo headless three times, through the

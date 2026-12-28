@@ -1925,6 +1925,18 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
   origin until its draft PR; the merge of main into it conflicts in 9 files. Still waiting with
   it: #382's infra deploy and the S3 sync exit code. Master plan:
   `plans/2026-12-12-performance-data-in-s3.md`.
+- **Performance data in S3, sub-plan 4 (the migration script): built, not pushed, waiting for the
+  owner's run** (2026-12-27, branch `feature/performance-data-in-s3-4-migration`;
+  `plans/2026-12-12-performance-data-in-s3-4-migration.md`). Waiting items:
+  - The owner's run (Task 5), after the stack is deployed: it needs the `--worktree` list.
+  - Three placement rules where the plan and today's page differ (a row file that did not land
+    but is published takes the published commit; a row only on gh-pages takes its published
+    commit even when that is not on main, 7 of 23; a history row off main or with no commit, 12
+    rows, goes unplaced where today's page shows it): decide before the run, because the manifest
+    is written once.
+  - The script and its tests use `landed_row_files`, `landed_rows` and `merged_ledger`'s git
+    path, which sub-plan 2b retires: run the migration (and keep the tests' pre-cutover
+    commit) before 2b lands.
 - **The performance store's waiting items** (sub-plan 3's final review, 2026-12-13;
   `plans/2026-12-12-performance-data-in-s3-3-store.md`):
   - `measure-on-raspberry-pi` sends each Pi's `history-*` rows again on every run. The store
