@@ -501,6 +501,11 @@ replay-local mode, a version folder per compile. Where it cannot:
    sound cache, behavior unchanged. The sound cache's existing tests pass untouched, and a test
    pins that sounds and sprites use the one implementation. It is independent of step 1 and may
    go before or beside it.
+   Built (branch `fix/disk-cache-code-shared-out-of-audio`): the sound cache's public names and
+   report models (`sound_count`, `removed_sounds`, `SOUND_CACHE_ROOT_VARIABLE`) are unchanged, as its
+   tests are, so the sound reports stay sound-named and wrap the shared walk's generic
+   `FoundFolder`/`RemovedTotals`; each cache keeps its own write-observer list (module state, one
+   audited row each) and the shared functions act on it; the file read stays with each cache.
 2. The disk layer and the file format (`sprites/disk_cache.py`) with its read and write tests,
    behind a call that nothing makes yet.
 3. `load_text` consults the disk layer between the memory cache and the compile; `--sprite-cache`,
