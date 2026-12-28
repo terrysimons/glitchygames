@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     import logging
     import multiprocessing
     from io import TextIOWrapper
+    from multiprocessing.connection import Connection
     from multiprocessing.process import BaseProcess
 
     from bitmappy.models import AIRequest, AIResponse
@@ -38,7 +39,7 @@ STACKS_LOGGED_EVERY_SECONDS = 20
 
 
 def read_nothing(
-    _request_queue: object, _response_queue: object, _log_queue: object, _log_level: int
+    _request_queue: object, _response_queue: object, _log_connection: object, _log_level: int
 ) -> None:
     """Leave every request unread until the process is stopped.
 
@@ -48,7 +49,7 @@ def read_nothing(
 
 
 def never_connect(
-    _request_queue: object, _response_queue: object, _log_queue: object, _log_level: int
+    _request_queue: object, _response_queue: object, _log_connection: object, _log_level: int
 ) -> None:
     """Do nothing for as long as the editor runs: a worker its test waits for in vain.
 
@@ -137,7 +138,7 @@ class StandInServiceClient:
 def run_with_the_test_as_its_service(
     request_queue: multiprocessing.Queue[AIRequest | None],
     response_queue: multiprocessing.Queue[tuple[str, AIResponse]],
-    log_queue: multiprocessing.Queue[logging.LogRecord],
+    log_connection: Connection,
     log_level: int,
 ) -> None:
     """Run the real worker, whose AI client asks the test (StandInServiceClient)."""
@@ -151,4 +152,4 @@ def run_with_the_test_as_its_service(
 
     with pytest.MonkeyPatch.context() as patches:
         patches.setattr(ai_worker, '_initialize_ai_client', ask_the_test)
-        ai_worker.run_ai_worker_process(request_queue, response_queue, log_queue, log_level)
+        ai_worker.run_ai_worker_process(request_queue, response_queue, log_connection, log_level)

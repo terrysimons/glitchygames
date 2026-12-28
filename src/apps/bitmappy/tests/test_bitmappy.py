@@ -1003,15 +1003,15 @@ class TestAiWorkerShutdown:
         worker = mocker.patch.object(ai_worker, 'run_ai_worker')
         request_queue = mocker.Mock()
         response_queue = mocker.Mock()
-        log_queue = mocker.Mock()
+        log_connection = mocker.Mock()
         log_level = logging.INFO
         send_logs = mocker.patch.object(ai_worker, 'send_logs_to_parent')
 
-        ai_worker.run_ai_worker_process(request_queue, response_queue, log_queue, log_level)
+        ai_worker.run_ai_worker_process(request_queue, response_queue, log_connection, log_level)
 
         set_handler.assert_called_once_with(signal.SIGINT, signal.SIG_IGN)
         worker.assert_called_once_with(request_queue, response_queue)
-        send_logs.assert_called_once_with(log_queue, level=log_level)
+        send_logs.assert_called_once_with(log_connection, level=log_level)
 
     def test_worker_process_watches_the_editor_before_anything_else(self, mocker):
         """An editor killed while its worker still starts must not leave it either."""

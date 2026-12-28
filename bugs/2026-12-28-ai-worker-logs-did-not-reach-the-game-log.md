@@ -11,19 +11,37 @@
 - **Reproduced on the base**: `test_the_workers_lines_reach_the_games_log_file[INFO]` (a real run
   with the game's logging in a file, a real spawned worker started and shut down by
   `AIManager`) failed with the file holding no `game.ai` line at all.
-- **Fix**: `src/glitchygames/worker_log_relay.py`. The worker puts every record on a multiprocessing
-  queue (`send_logs_to_parent`: one `QueueHandler` on the root logger, which also replaces handlers
-  a `fork` child would inherit, so no line is written twice); `AIManager` starts a `WorkerLogRelay`
-  before the worker and stops it after the worker has ended (also when the worker was killed). The
-  relay's thread hands each record to the logger of the same name in the editor, if that logger
-  would emit it, so the editor's handlers and levels decide. The relay's thread polls the queue
-  and stops without sending a sentinel: `QueueListener.stop` writes one, which blocks for good
-  when a killed worker died holding the queue's write lock, so the standard `QueueListener` is
-  deliberately not used (accepted by the owner's coordinator, 2026-12-28). Records a killed worker
-  never wrote to the queue are lost with it; what was already queued is delivered first.
+- **Fix**: `src/glitchygames/worker_log_relay.py`. The worker sends every record (at or above the
+  level it is told) through a one-way pipe: one `PipeHandler` on its root logger, which also
+  replaces handlers a `fork` child would inherit, so no line is written twice. `AIManager` starts a
+  `WorkerLogRelay` before the worker, closes its own copy of the pipe's write end once the worker
+  has started (`worker_started`), and stops the relay after the worker has ended. The relay's
+  thread hands each record to the logger of the same name in the editor, if that logger would emit
+  it, so the editor's handlers and levels decide.
   The worker is told the lowest level any logger has in the editor when the relay is made
   (`lowest_level_in_use`) and sends nothing below it, so no DEBUG record is pickled to be dropped;
-  the editor's own logger levels then filter again as the second check.
+  the editor's own logger levels filter again as the second check. The cap is fixed at that
+  moment: a logger lowered later gets no worker records below the start level.
+- **Why a pipe, not the standard `QueueHandler`/`QueueListener`** (the first version used a
+  `multiprocessing.Queue`; an independent review found the first problem, the measurements are
+  mine): (1) `QueueListener.stop` writes a sentinel through the queue, which blocks for good when a
+  killed worker died holding the queue's write lock. (2) A `Queue` read blocks for good in the
+  middle of a record a killed worker had half written, because the editor still holds the write
+  end: killing a worker that logs 1 MB records in a loop left the relay thread blocked and made
+  `stop` take its whole 5 s limit in 6 of 8 runs (macOS). With the pipe, the editor's copy of the
+  write end is closed after the worker starts, so the worker's death, whole or mid-record, is an
+  end of file and the thread ends by itself (3 kills in `tests/test_worker_log_relay.py` and a
+  planted regression: not closing the editor's copy fails them). Records a killed worker had not
+  fully written are lost with it. (3) A `Queue` is bounded by a semaphore: a worker logging
+  faster than the editor read got `queue.Full` as a "Logging error" after 32767 records; a pipe
+  waits instead. (4) Each `Queue` holds three semaphores, and the relay's queue added three to the
+  `resource_tracker` "leaked semaphore objects" warning at shutdown (9 with it, 6 without: the
+  other six are the request and response queues of the tests that end an editor without cleanup,
+  not from this change).
+- **A record the worker cannot pickle** (an `extra` that is a lock, a lambda): nothing is written,
+  the worker logs an ERROR of its own (logger `game.worker_log_relay`, with the traceback) naming
+  the lost record's logger and message, which reaches the game's log, and goes on; the relay is
+  not affected.
 - **Test gap**: nothing started a real spawned worker with the parent's logging configured and
   looked at where its lines went; the worker's tests ran `run_ai_worker` in the test's own
   process, where its handler was the test's.

@@ -220,13 +220,14 @@ class AIManager:
                     args=(
                         self.ai_request_queue,
                         self.ai_response_queue,
-                        relay.log_queue,
+                        relay.log_connection,
                         relay.worker_level,
                     ),
                     daemon=True,
                 )
 
                 self.ai_process.start()
+                relay.worker_started()
             except OSError, RuntimeError:
                 self.log.exception('Error initializing AI worker process')
                 # Close the queues before dropping them: each holds a pipe (BUGS.md #178 item 10)
@@ -1727,7 +1728,7 @@ class AIManager:
         self.log.info('AI process cleanup completed')
 
     def _create_worker_channels(self) -> None:
-        """Create the worker's three queues and start delivering its log lines.
+        """Create the worker's two queues and its log pipe, and start delivering its log lines.
 
         The log relay starts first: the worker logs from its first line.
         """

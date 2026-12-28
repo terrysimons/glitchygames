@@ -45,6 +45,7 @@ from .training_library import ai_training_library
 if TYPE_CHECKING:
     import multiprocessing
     from collections.abc import Callable
+    from multiprocessing.connection import Connection
 
     import tenacity
 
@@ -613,7 +614,7 @@ def _extract_response_content(response: ChatResponse, log: logging.Logger) -> AI
 def run_ai_worker_process(
     request_queue: multiprocessing.Queue[AIRequest | None],
     response_queue: multiprocessing.Queue[tuple[str, AIResponse]],
-    log_queue: multiprocessing.Queue[logging.LogRecord],
+    log_connection: Connection,
     log_level: int,
 ) -> None:
     """Run the AI worker as the editor's background process (AIManager's Process target).
@@ -625,18 +626,18 @@ def run_ai_worker_process(
     An editor that was killed sends no message, so the worker also ends as soon as the editor
     has, whatever it is doing (``end_with_the_parent``).
 
-    Everything the worker logs goes to the editor's logging through ``log_queue``
+    Everything the worker logs goes to the editor's logging through ``log_connection``
     (glitchygames/worker_log_relay.py), not to the worker's own standard error.
 
     Args:
         request_queue: Queue to receive requests from (None asks the worker to exit).
         response_queue: Queue to send responses to.
-        log_queue: The editor's ``WorkerLogRelay`` queue, which the worker's records go into.
+        log_connection: The editor's ``WorkerLogRelay`` pipe, which the worker's records go into.
         log_level: The relay's ``worker_level``: the worker sends nothing below it.
 
     """
     end_with_the_parent()
-    send_logs_to_parent(log_queue, level=log_level)
+    send_logs_to_parent(log_connection, level=log_level)
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     run_ai_worker(request_queue, response_queue)
 

@@ -543,7 +543,7 @@ class TestSetup:
         assert _fake_process(manager).args == (
             manager.ai_request_queue,
             manager.ai_response_queue,
-            manager.worker_log_relay.log_queue,
+            manager.worker_log_relay.log_connection,
             manager.worker_log_relay.worker_level,
         )
         assert manager in ai_manager_module._RUNNING_AI_MANAGERS
