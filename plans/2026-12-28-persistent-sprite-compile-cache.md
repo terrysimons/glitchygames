@@ -103,15 +103,42 @@ browser's first visit, costs no disk, and the cache needs the same builder for d
    `GLITCHYGAMES_SOUND_CACHE_ROOT` and `GLITCHYGAMES_FONT_CACHE_ROOT`, as the font cache did):
    unset is the platform cache folder (`state.paths.get_cache_directory(CACHE_APP_NAME)`), a path
    is that folder, empty means no disk layer, read at call time, never at import. An environment
-   variable, not an option, so golden replays and demos run as child processes inherit it. Files
-   live in `<root>/sprites/<compile version>/<key[:2]>/<key>.gsc` (decision 3 for the key).
-   **One content-addressed pool, not a folder per game** (open question 1): the key is a hash of
-   the sprite's text, so two games loading the same text share one file (the engine's own sprites,
-   Bitmappy's library) and a game's sprites need no game name, which `AnimatedSprite.load_text`
-   does not know. The pool's limit is 64 MB, the oldest written files pruned at startup, as sounds
-   (the measured whole library is about 5 MB compressed). Stale compile versions are removed by
-   `sprite-cache-clear --stale-only`, and a launch keeps its own version plus the newest other, as
-   the engine sound folder does.
+   variable, not an option, so golden replays and demos run as child processes inherit it. **A
+   folder per game, as the sound cache has**: `<root>/<game package>/sprites/<compile version>/
+   <key[:2]>/<key>.gsc` (`sprites_directory(root, game, compile_version)`, the same one-plain-name
+   rule for the game and the same refusal of `engine` as `audio.disk_cache.sounds_directory`;
+   decision 3 for the key). A game's folder can be listed, sized, verified and cleared alone, and
+   a sprite two games load is stored twice. Each game's folder is limited to 64 MB, the oldest
+   written files pruned at startup, as sounds are (the measured whole library is about 5 MB
+   compressed; mascot-demo's 43 sprites, the largest, are 4.4 MB). A launch sweeps its own game's
+   older compile versions (`audio.engine._disk_layers` does the same for sounds); the engine
+   folder keeps its own version and the newest other.
+
+   **Which folder a load uses** (`AnimatedSprite.load_text` is not told the game, so it is made to
+   find it as the sound cache does; `scenes/scene.py`'s audio engine is the model: it takes
+   `game_package(game=game_engine.game)` when the engine is made, or `no-game` with none):
+   - A `ContextSlot`, `SPRITE_CACHE_GAME_SLOT`, declared in `sprites/disk_cache.py` and set by
+     `GameEngine` as it is built, from the same value the audio engine gets
+     (`replay.tools.identity.game_package` of the running game's scene class: `zombies_aint_my_neighbors`,
+     `bitmappy`). `load_text` reads it at call time, `current_context().value(slot=...)`, never at
+     import, so every context has its own game and an Arcade tile's sprites go to its own game's
+     folder. The slot's isolation check joins `tests/test_engine_context.py`, as the engine-context
+     rule requires; no module-level mutable state.
+   - **The engine's own sprites** (`glitchygames/assets/`: the raspberry, the eraser, the
+     Christmas tree; later UI art) go to `<root>/engine/sprites/<compile version>/`, once for every
+     game, with its own limit (8 MB, as the engine sound folder), as `engine_sound` does for
+     sounds. The decision is made from the source file: a text read from a file under the
+     installed engine package's directory is the engine's; a text with no file (a console, a
+     string) is the running game's. One function, `sprite_owner_folder(source_path=...)`, makes it
+     and a test covers both branches; no sprite file is moved.
+   - **Bitmappy's library sprites** are loaded by a running game, Bitmappy, so they go to
+     `<root>/bitmappy/sprites/...`; the library's files are package data of the app, and a
+     sprite a user opens from any path is cached by its text there too.
+   - **No running game** (a tool, a test, a script, a QuickLook, the `no-game` case): the slot's
+     default is `no-game`, `<root>/no-game/sprites/...`, as the sound cache's. The test harness
+     sets the root empty, so tests have no disk layer anyway; the cache tools that name no game
+     act on every folder under the root.
+   - Stale compile versions are removed by `sprite-cache-clear --stale-only`.
 
 3. **The key.** `sha256(UTF-8 text)` joined with the loading class's qualified name
    (`compiled_sprites.sprite_key` without its `source_name`: a compile that logged a warning is
@@ -259,6 +286,11 @@ browser's first visit, costs no disk, and the cache needs the same builder for d
       leaves no file a reader accepts and a prune removes its temporary file.
     - The root: unset is the platform folder, a path is used, empty means no disk layer and
       `--sprite-cache disk` runs as `ram`; read at call time, never at import.
+    - A load writes to the running game's folder: two games in one process (two engine contexts)
+      each write only under their own `<root>/<game>/sprites/`; an engine asset's load writes to
+      `engine/`, a text with no file to the game's, a load with no running game to `no-game`; the
+      same text loaded by two games is two files; a game named `engine` is refused; one game's
+      `clear`, limit prune and stale sweep never touch another's files or the engine's.
     - Every golden replay and bundled demo replays under `disk` twice, cold then warm, with equal
       frame digests (as `tests/audio/test_audio_engine_goldens.py` does for sounds): this is the
       proof that no recording moved. Golden traces are not re-recorded.
@@ -277,12 +309,16 @@ browser's first visit, costs no disk, and the cache needs the same builder for d
       branch's report.
 
 13. **The cache tools** (one API, thin wrappers, like the sound ones; each is a flag on every game
-    acting on the pool and a `glitchygames` subcommand): `sprite-cache-list` (one line per compile
-    version: files, size, stale or not, then the total), `sprite-cache-size`, `sprite-cache-verify`
-    (exit 65 when damaged), `sprite-cache-clear [--stale-only]`, `sprite-cache-fill` (compiles each
-    game's sprite files, found by content under its package's sprite folders, and the engine's own,
-    into the pool, so even a first launch reads them; running it twice writes nothing more). With
-    the root empty each says so and exits `ExitCode.OPTIONS_REFUSED`. Each is added once to
+    acting on that game's own folder and a `glitchygames` subcommand: `--game GAME` runs each named
+    game as a child, one per game, and with no game `list`, `size`, `verify` and `clear` work on
+    the whole root, the engine folder and `no-game` included, and `fill` runs the project's
+    `[tool.glitchygames] games`): `sprite-cache-list` (one line per game and compile version:
+    files, size, stale or not, then the total), `sprite-cache-size`, `sprite-cache-verify` (exit 65
+    when damaged), `sprite-cache-clear [--stale-only]` (a game's clear leaves the engine folder),
+    `sprite-cache-fill` (compiles the game's sprite files, found by content under its package's
+    sprite folders, into its folder, and the engine's own once into the engine folder, so even a
+    first launch reads them; running it twice writes nothing more). With the root empty each says
+    so and exits `ExitCode.OPTIONS_REFUSED`. Each is added once to
     `replay/tools/registry.py`, and the docs go in the same branch.
 
 14. **Documentation, in the same branch** (the owner's rule for new variables and tools): a
@@ -318,9 +354,12 @@ browser's first visit, costs no disk, and the cache needs the same builder for d
 
 ## Risks
 
-- Disk size for large sprite sets (mascot-demo is 71 MB raw): compression is the answer, and the
-  pool's limit prunes; a game that outgrows 64 MB would thrash, so the limit is a constant in one
-  place and `list` shows it.
+- Disk size for large sprite sets (mascot-demo is 71 MB raw): compression is the answer, and each
+  game's 64 MB limit prunes its own folder only; a game that outgrows it would thrash, so the
+  limit is a constant in one place and `list` shows it. A sprite two games load is stored twice
+  (the owner's choice); the engine's own sprites are the exception, stored once in `engine/`.
+- A load made where the slot was never set (a library caller in a thread or context the engine did
+  not build) would write to `no-game`: harmless, and `list` shows it.
 - A silent mismatch between the file and the compile: the equality test over every sprite in the
   repository and the end-of-file digest are the guards; `verify` can also recompile and compare
   (an option on the verify tool, not the default: it is as slow as no cache).
@@ -337,7 +376,14 @@ browser's first visit, costs no disk, and the cache needs the same builder for d
 
 The owner approved the plan as written, with these answers to its open questions:
 
-1. **One content-addressed pool**, not a folder per game.
+1. **A directory per game** (the owner, by voice, 2026-12-28: "I still want a directory per game
+   that has the source of truth files in it, and the first time they load will take the hit, but
+   then after that it should load from the cache"; confirmed through the question prompt: per-game
+   cache folders). The sprite files stay in each game's package as the only truth and are never
+   changed; the first load of each compiles and writes its built copy to
+   `<cache root>/<game>/sprites/<compile version>/`, every later launch reads it, and it rebuilds
+   itself when the text changes. A game's cache is cleared or sized alone; a sprite two games load
+   is stored twice. This replaces an earlier answer of one shared pool.
 2. **Step 1 (the compile split and the array builder, no cache) first and alone**, as its own item,
    proven byte-identical on every shipped sprite; the disk cache (steps 2-6) follows one item at a
    time.
