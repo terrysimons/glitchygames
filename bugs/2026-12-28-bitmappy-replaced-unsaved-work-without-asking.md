@@ -19,14 +19,15 @@
 - **Fix**: One guard, `BitmapEditorScene.replace_content_after_asking`. With unsaved changes it
   shows the replace prompt (Save... / Discard changes / Cancel, the quit prompt's kind);
   Cancel leaves everything as it was, Save replaces only after a successful save. An AI answer
-  that arrives while the prompt is up waits in the queue and is offered after. See
+  that arrives while the prompt is up waits in the queue and is offered after. The owner's
+  follow-ups: a file is read and checked before the prompt (a refused file gets only its error,
+  a good one is parsed once), and an AI answer over the untouched previous AI result asks nothing. See
   docs/architecture/bitmappy.md, "Replacing the sprite asks first with unsaved changes".
 - **Defect class**: a content-replacing path that does not go through the one guard.
 - **Sweep**: every caller of `on_load_file_event` and of the new-canvas code, listed in
   `TestNoPathReplacesWithoutAsking` (covered: Load dialog, browser picker, drop, New, AI;
   `--file` at start-up has nothing to lose). Not covered: a film strip drop (replaces a frame,
-  undoable, not the canvas's sprite); an AI refinement of the player's own sprite prompts each
-  time the AI's earlier answer is still counted unsaved (see the report's question).
+  undoable, not the canvas's sprite).
 - **Tests**: `src/apps/bitmappy/tests/test_bitmappy_replace_prompt.py` (every path, each choice,
   nothing-unsaved, failed save, queued AI answers, the invariant). They failed on the base:
   40 failed and 5 errored of 51.

@@ -198,6 +198,7 @@ class StandInCanvas:
         self.animated_sprite: FakeAnimatedSprite | None = None
         self.mini_view = mini_view
         self.loaded_paths: list[str] = []
+        self.read_paths: list[str] = []
         self.pixels: list[tuple[int, ...]] = []
         self.dirty = 0
         self.redraw_count = 0
@@ -205,7 +206,19 @@ class StandInCanvas:
         self.reported_failures: list[tuple[str, Exception]] = []
         self.reported_refusals: list[tuple[str, str]] = []
 
-    def on_load_file_event(self, event: events.HashableEvent | str) -> bool:
+    def read_file_for_loading(self, event: events.HashableEvent | str) -> object | None:
+        """Read the file: the configured sprite (an empty one when it has none to load).
+
+        Returns:
+            FakeAnimatedSprite: What the file holds.
+
+        """
+        self.read_paths.append(str(event))
+        return self._sprite_to_load if self._sprite_to_load is not None else FakeAnimatedSprite({})
+
+    def on_load_file_event(
+        self, event: events.HashableEvent | str, *, read_sprite: object | None = None
+    ) -> bool:
         """Load the configured sprite, remembering the requested file.
 
         Returns:
@@ -739,7 +752,9 @@ class TestLoadDroppedFile:
         """
 
         class RefusingCanvas(StandInCanvas):
-            def on_load_file_event(self, event: events.HashableEvent | str) -> bool:
+            def on_load_file_event(
+                self, event: events.HashableEvent | str, *, read_sprite=None
+            ) -> bool:
                 self.loaded_paths.append(str(event))
                 return False
 
@@ -767,7 +782,9 @@ class TestLoadDroppedFile:
         """An error inside the canvas load is caught and logged."""
 
         class BrokenCanvas(StandInCanvas):
-            def on_load_file_event(self, event: events.HashableEvent | str) -> bool:
+            def on_load_file_event(
+                self, event: events.HashableEvent | str, *, read_sprite=None
+            ) -> bool:
                 msg = 'cannot read'
                 raise OSError(msg)
 
@@ -783,6 +800,31 @@ class TestLoadDroppedFile:
         ((file_name, error),) = canvas_sprite.reported_failures
         assert file_name == 'picture.png'
         assert str(error) == 'cannot read'
+
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.file_io', 'Error reading dropped file for the editor'
+    )
+    def test_a_read_error_is_logged_shown_and_answers_nothing(self):
+        """The check before the question: an error the canvas does not catch is shown as a load's.
+
+        The canvas shows its own load errors; any other (a stand-in canvas here) is logged and
+        shown under the file's name, and the drop goes no further (no question, no load).
+        """
+
+        class BrokenReader(StandInCanvas):
+            def read_file_for_loading(self, event: events.HashableEvent | str):
+                msg = 'cannot read'
+                raise OSError(msg)
+
+        canvas_sprite = BrokenReader()
+        editor = StandInEditor(canvas=canvas_sprite)
+
+        read = FileIOManager(editor)._read_dropped_file(canvas_sprite, 'picture.png')
+
+        assert read is None
+        ((file_name, error),) = canvas_sprite.reported_failures
+        assert (file_name, str(error)) == ('picture.png', 'cannot read')
+        assert canvas_sprite.loaded_paths == []
 
 
 class TestAFailedDropIsShownInTheRealEditor:

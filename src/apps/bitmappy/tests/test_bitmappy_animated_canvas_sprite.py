@@ -3116,6 +3116,43 @@ class TestLoading:
         assert canvas.pixels == animated_sprite.animation_data['idle'][0].get_pixel_data()
 
 
+class TestReadingAFileBeforeLoadingIt:
+    """The editor reads a file before it asks about unsaved changes, then loads what it read."""
+
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy', 'Error in on_load_file_event for animated sprite'
+    )
+    def test_a_read_result_that_is_not_a_sprite_is_a_load_error(self, tmp_path):
+        """What ``read_file_for_loading`` answered must be a sprite: anything else is refused."""
+        canvas, _ = _make_real_canvas()
+        parent_scene = ParentSceneStandIn()
+        canvas.parent_scene = parent_scene
+        before = canvas.animated_sprite
+
+        loaded = canvas.on_load_file_event(str(tmp_path / 'x.toml'), read_sprite='not a sprite')
+
+        assert loaded is False
+        assert canvas.animated_sprite is before
+        assert 'not a sprite' in parent_scene.debug_text.text
+
+    def test_a_file_read_ahead_is_taken_without_reading_it_again(self, tmp_path, mocker):
+        """``read_file_for_loading`` reads once; the load given its result takes it."""
+        canvas, _ = _make_real_canvas()
+        canvas.pixels_across = 2
+        canvas.pixels_tall = 2
+        canvas.parent_scene = ParentSceneStandIn()
+        sprite_path = tmp_path / 'dot.toml'
+        sprite_path.write_text(STATIC_SPRITE_TOML)
+        read_file = mocker.spy(canvas, '_load_sprite_from_file')
+
+        read_sprite = canvas.read_file_for_loading(str(sprite_path))
+        assert read_sprite is not None
+        assert canvas.on_load_file_event(str(sprite_path), read_sprite=read_sprite) is True
+
+        assert read_file.call_count == 1
+        assert canvas.animated_sprite is read_sprite
+
+
 class TestCurrentFramePixels:
     """Test _get_current_frame_pixels fallbacks."""
 

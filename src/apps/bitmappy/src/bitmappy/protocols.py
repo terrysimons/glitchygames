@@ -335,8 +335,13 @@ class ReplacesContentAfterAsking(Protocol):
         what: str,
         proceed: Callable[[], object],
         declined: Callable[[], object] | None = None,
+        replaces_ai_result: bool = False,
     ) -> None:
         """Run ``proceed`` (which replaces the sprite) once unsaved changes are dealt with."""
+        ...
+
+    def remember_content_as_ai_result(self) -> None:
+        """Note the sprite as it is now as the AI's latest result (an untouched one is replaced)."""
         ...
 
 
@@ -518,10 +523,22 @@ class LoadingCanvas(Protocol):
         """The canvas's mini view, when it has one."""
         ...
 
-    def on_load_file_event(self, event: HashableEvent | str) -> bool:
+    def on_load_file_event(
+        self, event: HashableEvent | str, *, read_sprite: object | None = None
+    ) -> bool:
         """Load a sprite file (an event whose text is the file, or the file) into the canvas.
 
+        ``read_sprite`` is what ``read_file_for_loading`` answered for the file, handed back
+        unopened (the manager never looks inside it): taken, not read again.
         True when it loaded; False when it failed, and the canvas has shown why.
+        """
+        ...
+
+    def read_file_for_loading(self, event: HashableEvent | str) -> object | None:
+        """Read and check a sprite file or picture, touching nothing.
+
+        The sprite it holds (opaque to the caller); None when it was refused, and the canvas has
+        shown why.
         """
         ...
 

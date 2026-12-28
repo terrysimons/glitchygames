@@ -25,6 +25,10 @@ class EditorWithNothingUnsaved:
         what: str,
         proceed: Callable[[], object],
         declined: Callable[[], object] | None = None,
+        replaces_ai_result: bool = False,
     ) -> None:
         """Run ``proceed``: there is nothing to ask about."""
         proceed()
+
+    def remember_content_as_ai_result(self) -> None:
+        """Note nothing: this editor never asks, so it has no use for the AI's last result."""

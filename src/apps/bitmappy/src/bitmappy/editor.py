@@ -122,6 +122,9 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
     _waiting_replacement: _WaitingReplacement | None = None
     # The one whose prompt is up: until the player answers, later answers wait their turn
     _replacement_being_asked: _WaitingReplacement | None = None
+    # The content fingerprint right after the last AI sprite loaded (None before one): an AI
+    # answer replaces that sprite without asking while it is untouched
+    _last_ai_result_fingerprint: str | None = None
 
     # Slider/color well attributes (created by SliderManager.setup_sliders_and_color_well)
     red_slider: SliderSprite
@@ -542,9 +545,26 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
             file_name: The file's path.
 
         """
+        self._load_file_after_asking(file_name=file_name, what=f'Loading {file_name}')
+
+    def _load_file_after_asking(self, *, file_name: str, what: str) -> None:
+        """Read a file first, then ask about unsaved changes, then load what was read.
+
+        A file the canvas refuses (unreadable, an unknown version, nothing to draw, too large, a
+        picture that cannot be converted) shows only its error, never the replace prompt. A good
+        one over unsaved work asks, and the load takes the sprite already read: no second parse.
+
+        Args:
+            file_name: The file's path.
+            what: What would replace the sprite, as the prompt says it.
+
+        """
+        read_sprite = self.canvas.read_file_for_loading(file_name)
+        if read_sprite is None:
+            return
         self.replace_content_after_asking(
-            what=f'Loading {file_name}',
-            proceed=lambda: self.canvas.on_load_file_event(file_name),
+            what=what,
+            proceed=lambda: self.canvas.on_load_file_event(file_name, read_sprite=read_sprite),
         )
 
     def save_to_named_file(self: Self, file_name: str) -> None:
@@ -572,10 +592,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
             path: The file's copy in the game's file system.
 
         """
-        self.replace_content_after_asking(
-            what=f'Opening {Path(path).name}',
-            proceed=lambda: self.canvas.on_load_file_event(str(path)),
-        )
+        self._load_file_after_asking(file_name=str(path), what=f'Opening {Path(path).name}')
 
     def show_open_failure(self: Self, file_name: str, error: Exception) -> None:
         """Tell the player the file they chose could not be opened; the drawing is kept.
@@ -1352,6 +1369,15 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         """
         self._saved_content_fingerprint = self.canvas.content_fingerprint()
 
+    def remember_content_as_ai_result(self) -> None:
+        """Note the sprite as it is now as the AI's latest result, for the next answer.
+
+        The AI manager calls it once an answer has loaded and been described. While the canvas
+        still has exactly this content (``content_fingerprint``, the one path), a refinement
+        replaces it without asking: nothing of the player's is in it.
+        """
+        self._last_ai_result_fingerprint = self.canvas.content_fingerprint()
+
     def has_unsaved_changes(self) -> bool:
         """Say whether Save would write something other than what was last saved or loaded.
 
@@ -1447,6 +1473,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         what: str,
         proceed: Callable[[], object],
         declined: Callable[[], object] | None = None,
+        replaces_ai_result: bool = False,
     ) -> None:
         """Run ``proceed``, which replaces the sprite, once unsaved changes are dealt with.
 
@@ -1468,9 +1495,17 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
             what: What would replace the sprite, as the prompt says it ("Loading face.toml").
             proceed: Replaces the sprite.
             declined: Runs when the sprite is kept (Cancel, or replaced by a newer request).
+            replaces_ai_result: True for the AI's next answer: while the canvas still equals the
+                AI's last result (``remember_content_as_ai_result``), asking is skipped, as
+                nothing of the player's is in it. Any edit makes it ask.
 
         """
-        if not self.has_unsaved_changes():
+        untouched_ai_result = (
+            replaces_ai_result
+            and self._last_ai_result_fingerprint is not None
+            and self.canvas.content_fingerprint() == self._last_ai_result_fingerprint
+        )
+        if untouched_ai_result or not self.has_unsaved_changes():
             proceed()
             return
         if self._waiting_replacement is not None:

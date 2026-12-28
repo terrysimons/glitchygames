@@ -651,6 +651,7 @@ class AIManager:
             what='The AI sprite',
             proceed=lambda: self._load_ai_sprite_and_forget_request(request_id, content),
             declined=lambda: self._keep_the_drawing_instead_of_the_ai_sprite(request_id),
+            replaces_ai_result=True,
         )
 
     def _load_ai_sprite_and_forget_request(self, request_id: str, content: str) -> None:
@@ -1614,6 +1615,9 @@ class AIManager:
             # An answer of several frames that repeats its loop = false would play once
             required(self._canvas_sprite(), what="the canvas's sprite").was_one_frame = True
         self._update_sprite_description(original_prompt)
+        # What the canvas holds now is the AI's result: the next answer replaces it unasked
+        # while no edit has touched it
+        self.editor.remember_content_as_ai_result()
 
         # Loaded: the canvas has the sprite, and the content is kept below, so the file goes
         # (each response used to leave one in the temp directory: BUGS.md #178 item 9)

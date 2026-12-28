@@ -1539,6 +1539,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         _trigger: object = None,
         *,
         counts_as_saved: bool = True,
+        read_sprite: object | None = None,
     ) -> bool:
         """Handle load file event for animated sprites (its ``text`` is the file, or the file).
 
@@ -1556,6 +1557,10 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             counts_as_saved: Whether the loaded sprite is what a file of the user's holds (a
                 file opened, dropped or named with --file), so quitting needs no prompt. An AI
                 answer passes False: its temp file is deleted, so the sprite is unsaved.
+            read_sprite: What ``read_file_for_loading`` answered for the file (the editor reads a
+                file before asking about unsaved changes): the canvas takes it and reads nothing
+                again. None reads the file here. Anything but an ``AnimatedSprite`` is a
+                ``TypeError``, shown as a load error.
 
         Returns:
             bool: True once the file's sprite is the canvas's, wholly set up; False when the load
@@ -1567,10 +1572,51 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         """
         self.log.debug('=== Starting on_load_file_event for animated sprite ===')
         LOG.debug(f'DEBUG: Canvas on_load_file_event called with event: {event}')
-        # A load is a file boundary: any failure is shown to the user instead of crashing. The
-        # file's name is read only here, so an event naming none is a load error too
+        return (
+            self._reporting_load_failures(
+                event,
+                lambda: self._load_file_into_canvas(
+                    event, counts_as_saved=counts_as_saved, read_sprite=read_sprite
+                ),
+            )
+            is not None
+        )
+
+    def read_file_for_loading(self, event: events.HashableEvent | str) -> AnimatedSprite | None:
+        """Read and check a sprite file or picture without touching the canvas.
+
+        The editor reads a file before it asks about unsaved changes, so a file the canvas would
+        refuse (unreadable, an unknown format version, nothing to draw, too large for the canvas
+        area, a picture that cannot be converted) shows only its error, as a load shows it, and
+        never a question. The result goes back to ``on_load_file_event(read_sprite=...)``, which
+        takes it without reading the file again.
+
+        Args:
+            event: The load event (its ``text`` is the filename), or the filename itself.
+
+        Returns:
+            AnimatedSprite | None: The sprite the file holds; None when it was refused, and the
+            user was shown why (the canvas is untouched either way).
+
+        """
+        filename = event if isinstance(event, str) else event.text
+        return self._reporting_load_failures(event, lambda: self._read_checked_sprite(filename))
+
+    def _reporting_load_failures[ResultT](
+        self, event: events.HashableEvent | str, action: Callable[[], ResultT]
+    ) -> ResultT | None:
+        """Run a step of a load, showing the user any load error instead of raising it.
+
+        A load is a file boundary: any failure is shown to the user instead of crashing. The
+        file's name is read only here, so an event naming none is a load error too.
+
+        Returns:
+            ResultT | None: The step's result, or None when it failed (a step answers something
+            else than None when it worked).
+
+        """
         try:
-            self._load_file_into_canvas(event, counts_as_saved=counts_as_saved)
+            return action()
         except FileNotFoundError as e:
             self.log.exception('File not found')
             self.report_load_failure(file_name=_named_file(event), error=e)
@@ -1578,9 +1624,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             # One record: log.exception already carries the type and traceback (BUGS.md #178 item 5)
             self.log.exception('Error in on_load_file_event for animated sprite')
             self.report_load_failure(file_name=_named_file(event), error=e)
-        else:
-            return True
-        return False
+        return None
 
     def report_load_failure(self, *, file_name: str, error: Exception) -> None:
         """Tell the player a sprite file could not be loaded; the canvas keeps its sprite.
@@ -1621,25 +1665,55 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         """
         self._show_load_message(f'Drop not taken: {reason} ({file_name})')
 
-    def _load_file_into_canvas(
-        self, event: events.HashableEvent | str, *, counts_as_saved: bool
-    ) -> None:
-        """Load a sprite file and make it the canvas's animated sprite.
+    def _read_checked_sprite(self, filename: str) -> AnimatedSprite:
+        """Read a sprite file and refuse one the canvas area cannot hold.
 
         Args:
-            event: The load event (its ``text`` is the filename), or the filename itself.
-            counts_as_saved: Whether the editor notes the loaded sprite as saved.
+            filename: The file.
+
+        Returns:
+            AnimatedSprite: The sprite the file holds.
 
         """
-        filename = event if isinstance(event, str) else event.text
-        LOG.debug(f'DEBUG: Loading sprite from filename: {filename}')
-
-        # Load the sprite from file
         loaded_sprite = self._load_sprite_from_file(filename)
         # A sprite too large for the canvas area is refused here, before the canvas takes it: the
         # New dialog's rule
         # (bugs/2026-12-17-a-load-did-not-refuse-a-sprite-too-large-for-the-canvas-area.md)
         self._refuse_a_sprite_too_large_for_the_canvas_area(loaded_sprite)
+        return loaded_sprite
+
+    def _load_file_into_canvas(
+        self,
+        event: events.HashableEvent | str,
+        *,
+        counts_as_saved: bool,
+        read_sprite: object | None = None,
+    ) -> bool:
+        """Load a sprite file and make it the canvas's animated sprite.
+
+        Args:
+            event: The load event (its ``text`` is the filename), or the filename itself.
+            counts_as_saved: Whether the editor notes the loaded sprite as saved.
+            read_sprite: The file already read and checked (``read_file_for_loading``), or None.
+
+        Returns:
+            bool: Always True (a step's answer, so a failure is told from it: None).
+
+        Raises:
+            TypeError: ``read_sprite`` is not a sprite (shown as a load error by the caller).
+
+        """
+        filename = event if isinstance(event, str) else event.text
+        LOG.debug(f'DEBUG: Loading sprite from filename: {filename}')
+
+        # Load the sprite from file, unless the editor read it before asking about unsaved changes
+        if read_sprite is None:
+            loaded_sprite = self._read_checked_sprite(filename)
+        elif isinstance(read_sprite, AnimatedSprite):
+            loaded_sprite = read_sprite
+        else:
+            msg = f'{filename}: the read result is a {type(read_sprite).__name__}, not a sprite'
+            raise TypeError(msg)
 
         # Set the loaded sprite as the current animated sprite. A pan gesture or a stroke of
         # the previous sprite must not carry over: its frames are gone. The stroke is dropped
@@ -1678,6 +1752,7 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
                 # bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md records
                 if counts_as_saved and finished:
                     self.parent_scene.remember_content_as_saved()
+        return True
 
     def _refuse_a_sprite_too_large_for_the_canvas_area(self, loaded_sprite: AnimatedSprite) -> None:
         """Refuse a loaded sprite with a frame too large to fit the canvas area.

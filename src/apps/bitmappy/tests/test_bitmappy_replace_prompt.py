@@ -46,6 +46,7 @@ from src.apps.bitmappy.tests.test_bitmappy_quit_prompt import (
 )
 from src.apps.bitmappy.tests.training_library_support import use_training_library
 
+from bitmappy.animated_canvas import AnimatedCanvasSprite
 from bitmappy.models import AIRequestState, AIResponse
 from glitchygames.ui.dialogs import ConfirmationDialogScene, LoadDialogScene, NewCanvasDialogScene
 from glitchygames.user_files import install_user_files
@@ -101,13 +102,15 @@ class ReplacingPath:
     """One way to replace the canvas's content, and how to see that it did."""
 
     name: str
-    start: Callable[[RunningEditor, Path], None]
+    start: Callable[..., None]
     replaced: Callable[[RunningEditor], bool]
 
 
-def _start_the_load_dialog(editor: RunningEditor, folder: Path) -> None:
+def _start_the_load_dialog(
+    editor: RunningEditor, folder: Path, content: str = SMALL_SPRITE_TOML
+) -> None:
     """Open the Load dialog from the menu, name the sprite file, and click Load."""
-    (folder / 'ball.toml').write_text(SMALL_SPRITE_TOML, encoding='utf-8')
+    (folder / 'ball.toml').write_text(content, encoding='utf-8')
     editor.scene.on_load_dialog_event(pygame.event.Event(pygame.USEREVENT))
     editor.settle()
     load_dialog = editor.manager.active_scene
@@ -117,16 +120,20 @@ def _start_the_load_dialog(editor: RunningEditor, folder: Path) -> None:
     editor.settle(SETTLE_FRAMES)
 
 
-def _start_the_browser_picker(editor: RunningEditor, folder: Path) -> None:
+def _start_the_browser_picker(
+    editor: RunningEditor, folder: Path, content: str = SMALL_SPRITE_TOML
+) -> None:
     """Choose the file in a browser's file picker."""
     chosen = folder / 'ball.toml'
-    chosen.write_text(SMALL_SPRITE_TOML, encoding='utf-8')
+    chosen.write_text(content, encoding='utf-8')
     install_user_files(user_files=_PickingUserFiles(chosen=chosen))
     editor.scene.on_load_dialog_event(pygame.event.Event(pygame.USEREVENT))
     editor.settle(SETTLE_FRAMES)
 
 
-def _start_a_new_canvas(editor: RunningEditor, folder: Path) -> None:
+def _start_a_new_canvas(
+    editor: RunningEditor, folder: Path, content: str = SMALL_SPRITE_TOML
+) -> None:
     """Open the New dialog from the menu, type a size, and click New."""
     editor.scene.on_new_canvas_dialog_event(pygame.event.Event(pygame.USEREVENT))
     editor.settle()
@@ -137,15 +144,17 @@ def _start_a_new_canvas(editor: RunningEditor, folder: Path) -> None:
     editor.settle(SETTLE_FRAMES)
 
 
-def _start_a_drop(editor: RunningEditor, folder: Path) -> None:
+def _start_a_drop(editor: RunningEditor, folder: Path, content: str = SMALL_SPRITE_TOML) -> None:
     """Drop a sprite file on the canvas."""
     dropped = folder / 'ball.toml'
-    dropped.write_text(SMALL_SPRITE_TOML, encoding='utf-8')
+    dropped.write_text(content, encoding='utf-8')
     editor.drop_file_at(dropped, position=editor.scene.canvas.rect.center)
     editor.settle(SETTLE_FRAMES)
 
 
-def _queue_answers(editor: RunningEditor, *request_ids: str) -> _AnswerQueue:
+def _queue_answers(
+    editor: RunningEditor, *request_ids: str, content: str = SMALL_SPRITE_TOML
+) -> _AnswerQueue:
     """Make requests pending, as a submit does, and queue the worker's answer to each.
 
     Returns:
@@ -156,14 +165,16 @@ def _queue_answers(editor: RunningEditor, *request_ids: str) -> _AnswerQueue:
     ai_manager = editor.scene._ai_integration
     for request_id in request_ids:
         ai_manager.pending_ai_requests[request_id] = AIRequestState(original_prompt='a ball')
-        answers.put((request_id, AIResponse(content=SMALL_SPRITE_TOML)))
+        answers.put((request_id, AIResponse(content=content)))
     ai_manager.ai_response_queue = answers
     return answers
 
 
-def _start_an_ai_answer(editor: RunningEditor, folder: Path) -> None:
+def _start_an_ai_answer(
+    editor: RunningEditor, folder: Path, content: str = SMALL_SPRITE_TOML
+) -> None:
     """The AI worker's answer arrives."""
-    _queue_answers(editor, 'request-1')
+    _queue_answers(editor, 'request-1', content=content)
     editor.settle(SETTLE_FRAMES)
 
 
@@ -182,6 +193,8 @@ PATHS = (
     ReplacingPath('canvas drop', _start_a_drop, _loaded_the_small_sprite),
     ReplacingPath('ai answer', _start_an_ai_answer, _loaded_the_small_sprite),
 )
+# The ways a file reaches the canvas
+LOAD_PATH_NAMES = ('load dialog', 'browser picker', 'canvas drop')
 EVERY_PATH = pytest.mark.parametrize('path', PATHS, ids=[path.name for path in PATHS])
 
 
@@ -418,11 +431,144 @@ class TestARequestThatIsReplacedWhileWaiting:
             assert _replace_prompt(editor) is not None
 
 
+# The same sprite in another color, as the AI's next answer
+GREEN_SPRITE_TOML = SMALL_SPRITE_TOML.replace(
+    'red = 255\ngreen = 0\nblue = 0', 'red = 0\ngreen = 255\nblue = 0'
+)
+GREEN_SPRITE_COLOR = (0, 255, 0)
+# A file the canvas refuses: not TOML
+REFUSED_FILE_TEXT = 'this is not a sprite file ['
+REFUSED_LOAD_LOG = (
+    'ERROR',
+    'game.tools.bitmappy',
+    'Error in on_load_file_event for animated sprite',
+)
+
+
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
+class TestAnUntouchedAiResultIsReplacedWithoutAsking:
+    """An AI answer counts as unsaved, but refining it while it is untouched loses nothing.
+
+    The editor remembers the content fingerprint right after the last AI result loaded
+    (``remember_content_as_ai_result``); an answer replaces a canvas still equal to it unasked.
+    Any edit makes it ask.
+    """
+
+    @pytest.mark.draws_frames
+    def test_refining_twice_with_no_edit_asks_nothing(self, tmp_path):
+        """Answer, answer again with the sprite untouched: no prompt, the second is loaded."""
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            editor.settle()
+            _start_an_ai_answer(editor, tmp_path)
+            assert _pixel_at(editor, x=0, y=0) == SMALL_SPRITE_COLOR
+            assert editor.scene.has_unsaved_changes()
+
+            _start_an_ai_answer(editor, tmp_path, GREEN_SPRITE_TOML)
+
+            assert _replace_prompt(editor) is None
+            assert _pixel_at(editor, x=0, y=0) == GREEN_SPRITE_COLOR
+
+    @pytest.mark.draws_frames
+    def test_an_edit_after_the_answer_makes_the_next_one_ask(self, tmp_path):
+        """Answer, paint a pixel, answer again: the prompt shows and nothing is replaced yet."""
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            editor.settle()
+            _start_an_ai_answer(editor, tmp_path)
+            editor.paint(x=1, y=1, color=PAINT_COLOR)
+
+            _start_an_ai_answer(editor, tmp_path, GREEN_SPRITE_TOML)
+
+            assert _replace_prompt(editor) is not None
+            assert _pixel_at(editor, x=0, y=0) == SMALL_SPRITE_COLOR
+            assert _pixel_at(editor, x=1, y=1) == PAINT_COLOR
+
+    @pytest.mark.draws_frames
+    def test_saving_between_answers_asks_nothing(self, tmp_path):
+        """Answer, save, answer, answer: the saved sprite is replaced, then the untouched result."""
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            editor.settle()
+            _start_an_ai_answer(editor, tmp_path)
+            editor.scene.canvas.on_save_file_event(str(tmp_path / 'mine.toml'))
+            editor.scene.remember_content_as_saved()
+
+            _start_an_ai_answer(editor, tmp_path, GREEN_SPRITE_TOML)
+            assert _replace_prompt(editor) is None
+            _start_an_ai_answer(editor, tmp_path)
+
+            assert _replace_prompt(editor) is None
+            assert _pixel_at(editor, x=0, y=0) == SMALL_SPRITE_COLOR
+
+    @pytest.mark.draws_frames
+    def test_work_that_is_not_an_ai_result_still_asks(self, tmp_path):
+        """Painted by hand, never an AI result: the answer asks, as before."""
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            _painted(editor)
+
+            _start_an_ai_answer(editor, tmp_path)
+
+            assert _replace_prompt(editor) is not None
+
+    @pytest.mark.draws_frames
+    def test_a_load_over_an_untouched_ai_result_still_asks(self, tmp_path):
+        """Only an AI answer is let through: Load over the AI's untouched result asks."""
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            editor.settle()
+            _start_an_ai_answer(editor, tmp_path)
+
+            _start_the_load_dialog(editor, tmp_path, GREEN_SPRITE_TOML)
+
+            assert _replace_prompt(editor) is not None
+
+
+PATHS_THAT_LOAD_A_FILE = tuple(path for path in PATHS if path.name in LOAD_PATH_NAMES)
+FILE_PATH = pytest.mark.parametrize(
+    'path', PATHS_THAT_LOAD_A_FILE, ids=[path.name for path in PATHS_THAT_LOAD_A_FILE]
+)
+
+
+@pytest.mark.usefixtures('widgets_let_go_of_the_focus')
+class TestAFileIsCheckedBeforeAsking:
+    """A file the canvas refuses shows only its error; a good one asks, then loads what was read."""
+
+    @pytest.mark.draws_frames
+    @FILE_PATH
+    @pytest.mark.expected_log(*REFUSED_LOAD_LOG)
+    def test_a_refused_file_gets_its_error_and_no_prompt(self, path, tmp_path):
+        """Over unsaved work a corrupt file is refused with its notice: no question, no change."""
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            _painted(editor)
+            undo_steps = editor.undo_steps()
+
+            path.start(editor, tmp_path, REFUSED_FILE_TEXT)
+
+            assert _replace_prompt(editor) is None
+            assert editor.scene.debug_text.text.startswith('Error loading sprite')
+            assert _kept_everything(editor, undo_steps=undo_steps)
+
+    @pytest.mark.draws_frames
+    @FILE_PATH
+    def test_a_good_file_asks_then_loads_without_parsing_again(self, path, tmp_path, mocker):
+        """The file is read once, before the question; Discard loads that result."""
+        read_file = mocker.spy(AnimatedCanvasSprite, '_load_sprite_from_file')
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            _painted(editor)
+
+            path.start(editor, tmp_path)
+
+            assert _replace_prompt(editor) is not None
+            assert read_file.call_count == 1
+            assert not path.replaced(editor)
+
+            _choose(editor, keys=[pygame.K_RIGHT, pygame.K_RETURN])
+
+            assert path.replaced(editor)
+            assert read_file.call_count == 1
+
+
 # Every call of ``on_load_file_event`` in the editor's sources, by the function it is in
 LOADERS = {
     ('editor.py', 'setup'): 'startup --file: nothing is open yet, so nothing to lose',
-    ('editor.py', 'load_named_file'): 'Load dialog: inside the guard',
-    ('editor.py', 'load_opened_file'): 'browser picker: inside the guard',
+    ('editor.py', '_load_file_after_asking'): 'Load dialog and browser picker: inside the guard',
     ('file_io.py', '_load_sprite_into_canvas'): 'canvas drop: reached only through the guard',
     ('ai_manager.py', '_load_animated_ai_sprite'): 'AI: reached only through the guard',
     ('ai_manager.py', '_load_static_ai_sprite'): 'AI: reached only through the guard',
@@ -513,8 +659,7 @@ class TestNoPathReplacesWithoutAsking:
         }
 
         assert guard_callers >= {
-            ('editor.py', 'load_named_file'),
-            ('editor.py', 'load_opened_file'),
+            ('editor.py', '_load_file_after_asking'),
             ('editor.py', 'on_new_file_event'),
             ('file_io.py', '_try_canvas_drop'),
             ('ai_manager.py', '_load_ai_sprite_after_asking'),

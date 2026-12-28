@@ -472,6 +472,17 @@ the one replacement outside it: nothing is open yet, so nothing can be lost.
   silently. Cancel on an answer says so in the AI text box and drops that request.
 - A newer request replaces a waiting one that has not been shown yet; the older counts as
   declined.
+- A file is read before it asks. Load, the picker and a drop call
+  `AnimatedCanvasSprite.read_file_for_loading`, which reads and checks the file (the Load rules:
+  unreadable, unknown version, nothing to draw, too large for the canvas area, a picture that
+  cannot be converted) without touching the canvas. A refused file shows only its error notice,
+  no prompt. A good file over unsaved work asks, and `proceed` hands the sprite already read to
+  `on_load_file_event(read_sprite=...)`, so the file is parsed once.
+- An AI answer replaces an untouched AI result without asking. After an answer loads, the AI
+  manager calls `remember_content_as_ai_result`, which keeps the canvas's `content_fingerprint`
+  (the one path the quit prompt uses). The next answer passes `replaces_ai_result=True`: while the
+  canvas still equals that fingerprint nothing of the player's is in it, so no prompt; any edit
+  makes it ask. Load, New and a drop still ask over an untouched AI result.
 
 `tests/test_bitmappy_replace_prompt.py` drives every path with posted input through each choice,
 and an invariant test lists every caller of the canvas's `on_load_file_event` and fails on a new
