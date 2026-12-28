@@ -1,0 +1,39 @@
+# Scene.update Asked Every Sprite the Same Class Questions Every Frame
+
+- **Description**: `Scene.update` made three passes over `all_sprites`. The first asked each
+  sprite for `update_nested_sprites` by name (`call_sprite_handler`: `getattr`, `callable`, call)
+  and the second ran an ABC `isinstance(sprite, AnimatedSprite)` per sprite, every frame. Both
+  answers depend only on the sprite's class.
+- **What was seen**: the owner's inter-frame tick audit (2026-12-28, item 6): about 0.17 us per
+  sprite, 19% of a Mr. Muncher frame (255 sprites).
+- **Status**: Fixed (a performance fix: results unchanged).
+- **Root Cause**: no per-class decision. Confirmed on the base by counting: 5 sprites with
+  `SpriteInterface`'s empty `update_nested_sprites`, 3 updates, `call_sprite_handler` called 15
+  times (`test_sprites_with_the_empty_default_are_not_asked_each_frame`).
+- **Fix**: `Scene._sprite_class_plans` (per scene, not module state, so the process-state guard
+  and several games in one process are untouched; a new scene re-decides, so a class patched
+  between tests is seen) holds, per class, a `_SpriteClassPlan`: the nested-sprites hook is
+  called directly (the class defines one), skipped (none, or `SpriteInterface`'s empty one; an
+  instance given its own is still found in the instance's `__dict__`) or asked by name (a class
+  that answers lookups itself with `__getattr__` or `__getattribute__`), and whether the class is
+  an `AnimatedSprite`. A class is decided when first seen, so classes made at run time work.
+  The three passes and their order are unchanged (not fused). `call_sprite_handler`'s contract
+  is unchanged and still used by every other path.
+- **Limit**: a method assigned to a class after a scene has already decided it is not seen by
+  that scene (an instance's own is). Nothing in the engine does it; a test patching a class
+  does so before making its scene.
+- **Test gap**: tests checked what `update` ended up calling, never what it asked. The new
+  `TestSceneUpdateDecidesOncePerClass` (tests/scenes/test_scene_rendering.py) counts the asks
+  (failed first), and holds order, run-time classes, instance methods, patched classes,
+  `__getattr__` sprites and plain pygame sprites.
+- **Defect class**: a per-sprite, per-frame lookup whose answer is a property of the class.
+  Sweep: `Scene.dt_tick`'s pass (`call_sprite_handler(sprite, 'dt_tick', dt)`) asks every sprite
+  every frame the same way: uncovered here, left for its own item. The lighting module's
+  `isinstance(sprite, AnimatedSprite)` calls (lighting/ambient.py, materials.py, scene.py) run per
+  lit sprite: uncovered.
+- **Benchmark**: `test_benchmark_scene_update_over_two_hundred_fifty_five_sprites`
+  (tests/benchmarks/test_benchmarks.py).
+
+## Timing (alternating runs through the shared queue)
+
+PENDING: the timing run (`~/.claude/tools/gate_queue.py`, label "glitchygames scene-update-caches timing", script `scene-update-caches/timing.py` in the builder's scratchpad: 40 alternating runs of 300 `update()` calls on 255 sprites, 10% dropped each end, median and range) waited 45+ minutes behind another project's pass without starting. The owner's audit prototype measured 0.34-0.37x. Fill the table here when the run completes.
