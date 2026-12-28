@@ -464,6 +464,7 @@ class _Walk:
                 )
             self.editor.scene.canvas.on_save_file_event(str(self.saved))
             self.editor.scene.load_opened_file(self.saved)
+            self.editor.discard_changes_if_asked()
             self.editor.settle()
         (frames,) = self.model.animations.values()
         self.model = _SpriteModel(

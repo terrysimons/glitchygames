@@ -24,6 +24,7 @@ import pygame
 import pytest
 from _pytest.assertion import rewrite
 from src.apps.bitmappy.tests.real_editor_support import write_sprite_of_colored_animations
+from src.apps.bitmappy.tests.replacement_guard_support import EditorWithNothingUnsaved
 from src.apps.bitmappy.tests.running_editor_support import (
     RunningEditor,
     UndoingEditor,
@@ -38,6 +39,7 @@ from bitmappy.onion_skinning import get_onion_skinning_manager
 from glitchygames import events
 from glitchygames.checks import required
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
+from glitchygames.sprites.animated import AnimatedSprite
 from glitchygames.sprites.frame import SpriteFrame
 from glitchygames.ui.dialogs import (
     ConfirmationDialogScene,
@@ -119,7 +121,7 @@ class StandInStrip:
         return self.handler(event)
 
 
-class StandInEditor:
+class StandInEditor(EditorWithNothingUnsaved):
     """An editor with only what FileIOManager reads (``protocols.FileIOEditorContext``).
 
     No canvas is None, as an editor still being built has none.
@@ -197,6 +199,7 @@ class StandInCanvas:
         self.animated_sprite: FakeAnimatedSprite | None = None
         self.mini_view = mini_view
         self.loaded_paths: list[str] = []
+        self.read_paths: list[str] = []
         self.pixels: list[tuple[int, ...]] = []
         self.dirty = 0
         self.redraw_count = 0
@@ -204,7 +207,19 @@ class StandInCanvas:
         self.reported_failures: list[tuple[str, Exception]] = []
         self.reported_refusals: list[tuple[str, str]] = []
 
-    def on_load_file_event(self, event: events.HashableEvent | str) -> bool:
+    def read_file_for_loading(self, event: events.HashableEvent | str) -> AnimatedSprite | None:
+        """Read the file: a sprite the load is then given back (this stand-in loads its own).
+
+        Returns:
+            AnimatedSprite: What the file holds.
+
+        """
+        self.read_paths.append(str(event))
+        return AnimatedSprite()
+
+    def on_load_file_event(
+        self, event: events.HashableEvent | str, *, read_sprite: AnimatedSprite | None = None
+    ) -> bool:
         """Load the configured sprite, remembering the requested file.
 
         Returns:
@@ -738,7 +753,9 @@ class TestLoadDroppedFile:
         """
 
         class RefusingCanvas(StandInCanvas):
-            def on_load_file_event(self, event: events.HashableEvent | str) -> bool:
+            def on_load_file_event(
+                self, event: events.HashableEvent | str, *, read_sprite=None
+            ) -> bool:
                 self.loaded_paths.append(str(event))
                 return False
 
@@ -766,7 +783,9 @@ class TestLoadDroppedFile:
         """An error inside the canvas load is caught and logged."""
 
         class BrokenCanvas(StandInCanvas):
-            def on_load_file_event(self, event: events.HashableEvent | str) -> bool:
+            def on_load_file_event(
+                self, event: events.HashableEvent | str, *, read_sprite=None
+            ) -> bool:
                 msg = 'cannot read'
                 raise OSError(msg)
 
@@ -782,6 +801,31 @@ class TestLoadDroppedFile:
         ((file_name, error),) = canvas_sprite.reported_failures
         assert file_name == 'picture.png'
         assert str(error) == 'cannot read'
+
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.file_io', 'Error reading dropped file for the editor'
+    )
+    def test_a_read_error_is_logged_shown_and_answers_nothing(self):
+        """The check before the question: an error the canvas does not catch is shown as a load's.
+
+        The canvas shows its own load errors; any other (a stand-in canvas here) is logged and
+        shown under the file's name, and the drop goes no further (no question, no load).
+        """
+
+        class BrokenReader(StandInCanvas):
+            def read_file_for_loading(self, event: events.HashableEvent | str):
+                msg = 'cannot read'
+                raise OSError(msg)
+
+        canvas_sprite = BrokenReader()
+        editor = StandInEditor(canvas=canvas_sprite)
+
+        read = FileIOManager(editor)._read_dropped_file(canvas_sprite, 'picture.png')
+
+        assert read is None
+        ((file_name, error),) = canvas_sprite.reported_failures
+        assert (file_name, str(error)) == ('picture.png', 'cannot read')
+        assert canvas_sprite.loaded_paths == []
 
 
 class TestAFailedDropIsShownInTheRealEditor:
@@ -953,7 +997,10 @@ def _open_with_the_load_dialog(editor: UndoingEditor, path: Path) -> str:
             )
     assert dialog_scene.dialog.input_box.text == typed
     editor.click(dialog_scene.dialog.confirm_button.rect.center)
-    assert editor.manager.active_scene is editor.scene
+    # Over unsaved changes the editor asks next (the replace prompt: the caller answers it)
+    assert editor.manager.active_scene is editor.scene or isinstance(
+        editor.manager.active_scene, ConfirmationDialogScene
+    )
     editor.settle()
     return typed
 
@@ -1119,6 +1166,8 @@ class TestARefusedFileChangesNothing:
             editor.settle()
             editor.click_tab(animation='strip_1', tab_class_name='FilmTabWidget')
             editor.scene.canvas.on_save_file_event(str(saved))
+            # What the file holds is what the editor has saved: nothing to ask about
+            editor.scene.remember_content_as_saved()
             editor.scene.load_opened_file(saved)
             editor.settle()
             editor.click_frame(animation='strip_1', frame=1)
@@ -1133,7 +1182,16 @@ class TestARefusedFileChangesNothing:
                 # The player types the bare name in the file's own folder (the way's docstring)
                 monkeypatch.chdir(tmp_path)
 
+            pointer = editor.mouse_position
             named = way(editor, refused)
+            if isinstance(editor.manager.active_scene, ConfirmationDialogScene):
+                # A load over unsaved changes asks first (the prompt's own tests are in
+                # test_bitmappy_replace_prompt.py): let it go ahead; the canvas refuses the file
+                editor.discard_changes_if_asked()
+                # The prompt took the pointer's motion off the canvas (a drop moves it over the
+                # canvas and back): the player's hand moves off again, as the other ways leave it
+                editor.run_frame(editor.motion_to(pointer))
+                editor.settle()
 
             after = _what_the_editor_holds(editor, saved=saved)
             shown = ' '.join(editor.scene.debug_text.text.split())
@@ -1260,7 +1318,10 @@ def _make_a_new_canvas_with_the_dialog(editor: UndoingEditor, size: str) -> None
     _type_in_the_dialog(editor, size)
     assert dialog_scene.dialog.input_box.text == size
     editor.click(dialog_scene.dialog.confirm_button.rect.center)
-    assert editor.manager.active_scene is editor.scene
+    # Over unsaved changes the editor asks next (the replace prompt: the caller answers it)
+    assert editor.manager.active_scene is editor.scene or isinstance(
+        editor.manager.active_scene, ConfirmationDialogScene
+    )
 
 
 class TestTheCanvasAreaLimit:

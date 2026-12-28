@@ -36,7 +36,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from glitchygames import events
-    from glitchygames.sprites.animated import SpriteFrame
+    from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 
     from .protocols import DropTarget, FileIOCanvas, FileIOEditorContext, LoadingCanvas
 
@@ -177,7 +177,16 @@ class FileIOManager:
         # The canvas opens it as Load does: a picture is converted there, in memory, and
         # opens with no file name (one path for every way a picture arrives)
         self.log.info('Sprite file or picture dropped - loading it')
-        self._load_dropped_file(file_path)
+        # The file is read first: one the canvas refuses shows only its error, never the replace
+        # prompt. A good one over unsaved changes asks (the editor's replace prompt), and the
+        # load runs once they say so with the sprite already read; a Cancel leaves the canvas as
+        # it was
+        read_sprite = self._read_dropped_file(canvas, file_path)
+        if read_sprite is not None:
+            self.editor.replace_content_after_asking(
+                what=f'Loading {Path(file_path).name}',
+                proceed=lambda: self._load_dropped_file(file_path, read_sprite=read_sprite),
+            )
         return taken()
 
     def _report_refused_drop(self, *, file_name: str, answer: DropAnswer) -> None:
@@ -347,17 +356,47 @@ class FileIOManager:
     # Sprite loading into canvas
     # ──────────────────────────────────────────────────────────────────────
 
-    def _load_dropped_file(self, file_path: str) -> None:
+    def _read_dropped_file(self, canvas: FileIOCanvas, file_path: str) -> AnimatedSprite | None:
+        """Read and check a dropped file without touching the canvas.
+
+        Args:
+            canvas: The editor's canvas.
+            file_path: The file the player dropped.
+
+        Returns:
+            AnimatedSprite | None: The sprite it holds; None when it was refused, and the player
+            was shown why (the canvas shows its own load errors; any other is shown here).
+
+        """
+        try:
+            return canvas.read_file_for_loading(file_path)
+        except (
+            OSError,
+            ValueError,
+            AttributeError,
+            TypeError,
+            KeyError,
+            pygame.error,
+        ) as error:
+            self.log.exception('Error reading dropped file for the editor')
+            self._report_load_failure(file_name=file_path, error=error)
+            return None
+
+    def _load_dropped_file(
+        self, file_path: str, *, read_sprite: AnimatedSprite | None = None
+    ) -> None:
         """Load a dropped sprite file or picture into the editor (the canvas converts a picture).
 
         Args:
             file_path: The file the player dropped: a sprite file, or a picture. It is named when
                 the load fails.
+            read_sprite: The file as the canvas read it before the editor asked about unsaved
+                changes; None reads it now.
 
         """
         # A dropped file is a load boundary: a failed load is logged and shown, never raised
         try:
-            self._load_into_canvas(file_path)
+            self._load_into_canvas(file_path, read_sprite=read_sprite)
         except (
             OSError,
             ValueError,
@@ -387,11 +426,12 @@ class FileIOManager:
             return
         canvas.report_load_failure(file_name=file_name, error=error)
 
-    def _load_into_canvas(self, file_path: str) -> None:
+    def _load_into_canvas(self, file_path: str, *, read_sprite: AnimatedSprite | None) -> None:
         """Load a sprite file or picture into the editor's canvas sprite, if there is one.
 
         Args:
             file_path: The sprite file or picture.
+            read_sprite: The file already read by the canvas, or None.
 
         """
         self.log.info('=== STARTING _load_dropped_file ===')
@@ -403,7 +443,7 @@ class FileIOManager:
             self.log.warning('Could not find canvas sprite to load the dropped file')
             return
 
-        if not self._load_sprite_into_canvas(canvas_sprite, file_path):
+        if not self._load_sprite_into_canvas(canvas_sprite, file_path, read_sprite=read_sprite):
             # The canvas has shown why, and a file it refused left it as it was: nothing more runs,
             # or the kept sprite's first frame would be copied into the canvas's pixel list,
             # whichever frame is shown, as
@@ -412,12 +452,19 @@ class FileIOManager:
         self._transfer_loaded_sprite_pixels(canvas_sprite)
         self._finalize_sprite_load(canvas_sprite)
 
-    def _load_sprite_into_canvas(self, canvas_sprite: LoadingCanvas, file_path: str) -> bool:
+    def _load_sprite_into_canvas(
+        self,
+        canvas_sprite: LoadingCanvas,
+        file_path: str,
+        *,
+        read_sprite: AnimatedSprite | None,
+    ) -> bool:
         """Load a sprite file or picture into the canvas sprite (the canvas converts a picture).
 
         Args:
             canvas_sprite: The canvas sprite to load into.
             file_path: The sprite file or picture.
+            read_sprite: The file already read by the canvas, or None.
 
         Returns:
             bool: True when the canvas loaded it; False when its load failed (shown by the canvas).
@@ -428,7 +475,7 @@ class FileIOManager:
 
         # The canvas's load handler takes the file itself, as it takes an event naming it
         self.log.info('Calling on_load_file_event...')
-        if not canvas_sprite.on_load_file_event(file_path):
+        if not canvas_sprite.on_load_file_event(file_path, read_sprite=read_sprite):
             self.log.info('The canvas did not load %s', file_path)
             return False
         self.log.info('on_load_file_event completed')

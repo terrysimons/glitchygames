@@ -20,6 +20,7 @@ from src.apps.bitmappy.tests.real_editor_support import (
 from src.apps.bitmappy.tests.running_editor_support import (
     RunningEditor,
     editor_sees_stand_in_pads,
+    load_sprite_into_open_canvas,
     running_editor_manager,
 )
 
@@ -76,7 +77,7 @@ def _open(editor: BitmapEditorScene, directory: Path, frame_counts: dict[str, in
     """Open a sprite with the given animations in the editor, as File > Load does."""
     sprite_file = directory / f'sprite_{len(frame_counts)}.toml'
     sprite_file.write_text(_sprite_text(frame_counts), encoding='utf-8')
-    editor.canvas.on_load_file_event(str(sprite_file))
+    load_sprite_into_open_canvas(editor.canvas, str(sprite_file))
 
 
 @pytest.fixture(autouse=True)

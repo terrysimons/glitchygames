@@ -424,8 +424,11 @@ edit), the window's close button, Cmd+Q on macOS
 (SDL sends the last two as QUIT), and a controller's Back (`on_controller_button_down_event` calls
 `scene_manager.quit()`).
 
-- Unsaved changes: `AnimatedCanvasSprite.content_fingerprint()` digests what Save would write
-  (each animation's name, and each frame's size, duration and pixels). The editor keeps the
+- Unsaved changes: `AnimatedCanvasSprite.content_fingerprint()` digests what Save would write: the
+  text the sprite's one writer (`AnimatedSprite.to_text()`) produces for a new file, so every field
+  the file holds counts (hitboxes, loop flags, frame intervals, animation order, the frame anchor,
+  transitions, tags, as well as names, durations and pixels), and a field the writer gains counts
+  with no change here. The editor keeps the
   fingerprint from the last save that worked, the last load of a file of the user's (`--file`,
   the Load dialog, a drop, the browser's opened file), or new canvas (`remember_content_as_saved`,
   called by the Save dialog's `on_saved` once the whole save worked, written and in a browser
@@ -444,6 +447,63 @@ edit), the window's close button, Cmd+Q on macOS
   editor says no without opening another prompt: the dialog stays until it is answered.
 - Every dialog (the prompt, Save, Load, New, Delete) pauses the editor, so returning from one
   never runs the editor's `setup()` again (which would reopen `--file` over the drawing).
+
+### Replacing the sprite asks first with unsaved changes
+
+Load (the dialog, and the browser's file picker), New, a file dropped on the canvas and an AI
+sprite all replace the canvas's content. They go through one guard,
+`BitmapEditorScene.replace_content_after_asking(what=..., proceed=..., declined=...)`
+(`protocols.ReplacesContentAfterAsking` is what the managers see of it). `--file` at start-up is
+the one replacement outside it: nothing is open yet, so nothing can be lost.
+
+- Nothing unsaved (`has_unsaved_changes()` false): `proceed` runs at once.
+- Unsaved changes: the editor shows the replace prompt, built as the quit prompt is (the engine's
+  `ConfirmationDialogScene`; the editor pauses beneath it): Save... (focused), Discard changes,
+  Cancel (Esc, B). Save... opens `SaveDialogScene`, and `proceed` runs only once the save worked
+  (a cancelled or failed save goes back to the editor with nothing replaced). Discard changes
+  runs `proceed`. Cancel runs nothing: the pixels, the undo history and the film strips are
+  untouched, the dropped file is not loaded; `declined` tells whoever asked.
+- The prompt shows when the editor is the active scene with nothing else queued. A Load or New
+  dialog closes first (its dismissal would clear a prompt queued by its own callback), so the
+  prompt appears a frame after the dialog.
+- An AI answer is held by the prompt like any other replacement. Answers that arrive meanwhile
+  stay in the response queue (`AIManager.check_responses` stops reading while
+  `replacement_is_waiting`) and are offered after the first is answered, so none is dropped
+  silently. Cancel on an answer says so in the AI text box and drops that request.
+- Every end of a request that is not `proceed` runs `declined`: Cancel, a cancelled Save dialog
+  and a failed save alike (the editor sees a request still awaiting its save once the Save
+  dialog is gone, `_decline_a_replacement_whose_save_did_not_work`). An AI answer is therefore
+  never lost silently: it says "your drawing was kept" and its request is cleaned up.
+- A newer request replaces a waiting one that has not been shown yet; the older counts as
+  declined, and the text box says "<what> was dropped: a newer request replaced it." (the AI's
+  own notice wins for an AI answer). When a waiting request finally shows, what is unsaved is
+  checked again: if nothing is left to lose, it proceeds without asking.
+- A window close while the prompt is up follows the quit prompt: the editor says no
+  (`ConfirmationDialogScene.agrees_to_quit` passes to the editor) and the prompt stays until it
+  is answered.
+- A file is read before it asks. Load, the picker and a drop call
+  `AnimatedCanvasSprite.read_file_for_loading`, which reads and checks the file (the Load rules:
+  unreadable, unknown version, nothing to draw, too large for the canvas area, a picture that
+  cannot be converted) without touching the canvas. A refused file shows only its error notice,
+  no prompt. A good file over unsaved work asks, and `proceed` hands the sprite already read to
+  `on_load_file_event(read_sprite=...)`, so the file is parsed once.
+- An AI answer replaces an untouched AI result without asking. After an answer loads, the AI
+  manager calls `remember_content_as_ai_result`, which keeps the canvas's `content_fingerprint`
+  (the one path the quit prompt uses). The next answer passes `replaces_ai_result=True`: while the
+  canvas still equals that fingerprint nothing of the player's is in it, so no prompt; any edit
+  makes it ask, except that undoing back to exactly the AI's result counts as untouched again.
+  Load, New and a drop still ask over an untouched AI result.
+- The guard is enforced at run time, not only by a source scan: `proceed` runs inside
+  `BitmapEditorScene.replacing_content()`, and the canvas's load (`on_load_file_event`) and the
+  new-canvas step raise `RuntimeError` unless it is open (`content_replacement_is_open`). A path
+  that goes around the guard (an alias, a `getattr`, a call of a private step) fails when it runs.
+  `--file` at start-up opens it itself. `read_file_for_loading` is not gated: it only reads, and
+  runs before the guard on purpose.
+
+`tests/test_bitmappy_replace_prompt.py` drives every path with posted input through each choice,
+and an invariant test lists every caller of the canvas's `on_load_file_event` and fails on a new
+one, so no path can replace the sprite without joining the guard; plants of an alias, a
+`getattr` and a private-step call assert the run-time refusal.
 
 Replays: the bundled demo (`src/apps/bitmappy/src/bitmappy/demos/drawing.jsonl.gz`) ends by
 frame count, the supervisor setting `quit_requested` with no QUIT event, so the prompt never

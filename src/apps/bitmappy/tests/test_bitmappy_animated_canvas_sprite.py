@@ -5,7 +5,8 @@ of testable methods including initialization, frame navigation, panning, pixel
 operations, and rendering state management.
 """
 
-from typing import TYPE_CHECKING, NamedTuple, cast
+import tomllib
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 import pygame
 import pytest
@@ -16,6 +17,7 @@ from src.apps.bitmappy.tests.real_editor_support import (
 from src.apps.bitmappy.tests.running_editor_support import (
     RunningEditor,
     UndoingEditor,
+    load_sprite_into_open_canvas,
     running_editor_manager,
     running_editor_with_posted_input,
 )
@@ -34,7 +36,13 @@ from glitchygames.checks import required
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.engine_context import EngineContext
 from glitchygames.render_target import set_render_target
-from glitchygames.sprites.animated import MIRRORED_CACHE_KEY, AnimatedSprite, SpriteFrame
+from glitchygames.sprites.animated import (
+    MIRRORED_CACHE_KEY,
+    AnimatedSprite,
+    FrameAnchor,
+    SpriteFrame,
+)
+from glitchygames.sprites.sprite_text import sprite_from_text
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -51,6 +59,227 @@ GREEN_RGBA = (0, 255, 0, 255)
 BLUE_RGBA = (0, 0, 255, 255)
 BLACK_RGBA = (0, 0, 0, 255)
 RED_RGB = (255, 0, 0)
+
+
+EVERY_FIELD_SPRITE_TEXT = '''[glitchygames]
+kind = "sprite"
+version = 2
+
+[sprite]
+name = "walker"
+description = "A walker"
+tags = ["player"]
+frame_anchor = "bottom"
+color_budget = "8-bit+"
+color_palette = "32-bit RGBA"
+
+[sprite.hitbox]
+offset_x = 0
+offset_y = 0
+width = 2
+height = 2
+
+[colors."█"]
+red = 255
+green = 0
+blue = 255
+alpha = 0
+
+[colors.R]
+red = 255
+green = 0
+blue = 0
+
+[[animation]]
+namespace = "walk"
+frame_interval = 0.5
+loop = true
+
+[[animation.frame]]
+namespace = "walk"
+frame_index = 0
+pixels = """
+RR
+RR
+"""
+
+[animation.frame.hitbox]
+offset_x = 0
+offset_y = 0
+width = 1
+height = 1
+
+[[animation.frame]]
+namespace = "walk"
+frame_index = 1
+frame_interval = 0.25
+pixels = """
+R█
+█R
+"""
+
+[[animation]]
+namespace = "jump"
+frame_interval = 0.5
+loop = false
+
+[[animation.frame]]
+namespace = "jump"
+frame_index = 0
+pixels = """
+██
+RR
+"""
+
+[[transition]]
+from = "walk"
+to = "jump"
+when = "timer > 2.0"
+
+[swatches.livery.helmet]
+colors = ["R"]
+role = "primary"
+'''
+
+
+def _canvas_over_a_sprite_with_every_field():
+    """A canvas over a loaded sprite that has every optional field a save can write.
+
+    Returns:
+        A tuple of (AnimatedCanvasSprite, AnimatedSprite).
+
+    """
+    animated_sprite = sprite_from_text(text=EVERY_FIELD_SPRITE_TEXT, source_name='every field')
+    canvas = AnimatedCanvasSprite(
+        animated_sprite=animated_sprite,
+        name='Every Field',
+        x=10,
+        y=20,
+        pixels_across=2,
+        pixels_tall=2,
+        pixel_width=PIXEL_WIDTH,
+        pixel_height=PIXEL_HEIGHT,
+    )
+    return canvas, animated_sprite
+
+
+def _key_paths_of(document: dict[str, Any], *, prefix: str = '') -> set[str]:
+    """The dotted path of every key of a document, a list of tables as its tables' keys.
+
+    Returns:
+        set[str]: The paths, such as ``sprite.hitbox.width`` or ``animation.frame.pixels``.
+
+    """
+    paths: set[str] = set()
+    for key, value in document.items():
+        path = f'{prefix}{key}'
+        tables = value if isinstance(value, list) else [value]
+        nested = [table for table in tables if isinstance(table, dict)]
+        if nested and key not in {'colors', 'swatches', 'tags'}:
+            for table in nested:
+                paths |= _key_paths_of(table, prefix=f'{path}.')
+        else:
+            paths.add(path)
+    return paths
+
+
+def _set_the_sprite_hitbox(sprite):
+    sprite.default_hitbox = pygame.Rect(1, 1, 1, 1)
+
+
+def _set_a_frame_hitbox(sprite):
+    sprite._animations['walk'][0].hitbox = pygame.Rect(1, 0, 1, 1)
+
+
+def _flip_a_loop_flag(sprite):
+    sprite._loop_flags['jump'] = True
+
+
+def _reverse_the_animation_order(sprite):
+    sprite._animations = dict(reversed(sprite._animations.items()))
+
+
+def _rename_the_sprite(sprite):
+    sprite.name = 'runner'
+
+
+def _describe_the_sprite(sprite):
+    sprite.description = 'A runner'
+
+
+def _retag_the_sprite(sprite):
+    sprite.tags = ['enemy']
+
+
+def _move_the_frame_anchor(sprite):
+    sprite.frame_anchor = FrameAnchor.TOP
+
+
+def _change_the_color_budget(sprite):
+    sprite.color_budget = 'Modern'
+
+
+def _change_the_color_palette(sprite):
+    sprite.color_palette = '8-bit'
+
+
+def _change_a_color(sprite):
+    sprite._animations['walk'][0].set_pixel_data([(0, 0, 255, 255)] * 4)
+
+
+def _change_a_frame_pixel(sprite):
+    sprite._animations['jump'][0].set_pixel_data([(0, 0, 255, 255)] * 4)
+
+
+def _change_the_frame_interval(sprite):
+    sprite._animation_frame_intervals['walk'] = 0.75
+
+
+def _change_a_frame_duration(sprite):
+    sprite._animations['walk'][1].duration = 0.4
+
+
+def _rename_an_animation(sprite):
+    sprite.rename_animation(old_name='jump', new_name='leap')
+
+
+def _change_a_transition(sprite):
+    sprite.transition_data[0]['when'] = 'timer > 3.0'
+
+
+def _change_a_game_table(sprite):
+    sprite._game_tables['swatches']['livery']['helmet']['role'] = 'secondary'
+
+
+# Every key path a save writes for EVERY_FIELD_SPRITE_TEXT, with a change that touches only it
+CHANGES_BY_WRITTEN_KEY_PATH = {
+    'sprite.name': _rename_the_sprite,
+    'sprite.description': _describe_the_sprite,
+    'sprite.tags': _retag_the_sprite,
+    'sprite.frame_anchor': _move_the_frame_anchor,
+    'sprite.color_budget': _change_the_color_budget,
+    'sprite.color_palette': _change_the_color_palette,
+    'sprite.hitbox.offset_x': _set_the_sprite_hitbox,
+    'sprite.hitbox.offset_y': _set_the_sprite_hitbox,
+    'sprite.hitbox.width': _set_the_sprite_hitbox,
+    'sprite.hitbox.height': _set_the_sprite_hitbox,
+    'colors': _change_a_color,
+    'animation.namespace': _rename_an_animation,
+    'animation.frame_interval': _change_the_frame_interval,
+    'animation.loop': _flip_a_loop_flag,
+    'animation.frame.namespace': _rename_an_animation,
+    'animation.frame.frame_index': _reverse_the_animation_order,
+    'animation.frame.frame_interval': _change_a_frame_duration,
+    'animation.frame.pixels': _change_a_frame_pixel,
+    'animation.frame.hitbox.offset_x': _set_a_frame_hitbox,
+    'animation.frame.hitbox.offset_y': _set_a_frame_hitbox,
+    'animation.frame.hitbox.width': _set_a_frame_hitbox,
+    'animation.frame.hitbox.height': _set_a_frame_hitbox,
+    'transition.from': _change_a_transition,
+    'transition.to': _change_a_transition,
+    'transition.when': _change_a_transition,
+    'swatches': _change_a_game_table,
+}
 
 
 class CanvasConfig(NamedTuple):
@@ -1102,6 +1331,9 @@ class ParentSceneStandIn:
         self.film_strip_operation_tracker = FrameSelectionRecorder()
         self.undo_redo_manager = UndoFrameRecorder()
         self.debug_text = type('DebugText', (), {'text': ''})()
+        # This stand-in is an editor whose replace guard is open (the canvas's own tests load
+        # freely); the refusal outside the guard is tested with the real editor
+        self.content_replacement_is_open = True
         self.ai_sprite_position_updates = 0
         self.new_undo_histories = 0
         # How many times the canvas said its sprite is now as saved (a save that worked, a load)
@@ -2254,6 +2486,7 @@ class TestSavingOneFrameInTheRunningEditor:
             editor.press_with_control(pygame.K_z)
             undone = self._save(editor, tmp_path / 'undone.toml')
             editor.scene.on_new_file_event('8x8')
+            editor.discard_changes_if_asked()
             new_canvas = self._save(editor, tmp_path / 'new.toml')
 
         assert at_start == (True, {'animated_sprite': [0.5]})
@@ -2269,6 +2502,7 @@ class TestSavingOneFrameInTheRunningEditor:
             editor.settle()
             self._save(editor, still_file)
             editor.scene.load_opened_file(still_file)
+            editor.discard_changes_if_asked()
             editor.settle()
             previewed_looping = editor.scene.canvas.animated_sprite.is_looping
             editor.scene.film_strip_coordinator.on_animation_rename('animated_sprite', 'idle')
@@ -2288,8 +2522,10 @@ class TestSavingOneFrameInTheRunningEditor:
         if source == 'file':
             self._save(editor, path)
             editor.scene.load_opened_file(path)
+            editor.discard_changes_if_asked()
         else:
             editor.scene.on_new_file_event('32x32')
+            editor.discard_changes_if_asked()
         editor.settle()
         (unchosen_name,) = editor.scene.canvas.animated_sprite.animations
         editor.scene.film_strip_coordinator.on_animation_rename(unchosen_name, 'idle')
@@ -2298,6 +2534,7 @@ class TestSavingOneFrameInTheRunningEditor:
         assert self._looping(path) == {'idle': (1, False)}
         if reopened:
             editor.scene.load_opened_file(path)
+            editor.discard_changes_if_asked()
             editor.settle()
 
     @staticmethod
@@ -2355,6 +2592,7 @@ class TestSavingOneFrameInTheRunningEditor:
                 encoding='utf-8',
             )
             editor.scene.load_opened_file(path)
+            editor.discard_changes_if_asked()
             editor.settle()
             found = []
             self._save(editor, path)
@@ -2386,6 +2624,7 @@ class TestSavingOneFrameInTheRunningEditor:
             editor.settle()
             self._save(editor, path)
             editor.scene.load_opened_file(path)
+            editor.discard_changes_if_asked()
             editor.settle()
             if renamed:
                 self._open_one_frame_that_stops(editor, source='file', reopened=True, path=path)
@@ -2401,7 +2640,8 @@ class TestSavingOneFrameInTheRunningEditor:
             answered.add_animation('blink', [frame] * frame_count)
             answered.set_animation_metadata('blink', {'is_looping': False})
             answered.save(str(answer))
-            ai_manager._load_ai_sprite('request-1', answer.read_text(encoding='utf-8'))
+            with editor.scene.replacing_content():
+                ai_manager._load_ai_sprite('request-1', answer.read_text(encoding='utf-8'))
             editor.settle()
             self._save(editor, path)
 
@@ -2461,6 +2701,89 @@ class TestContentFingerprint:
         fingerprints.add(longer_canvas.content_fingerprint())
 
         assert len(fingerprints) == 4
+
+    def test_a_hitbox_a_loop_flag_or_the_animation_order_changes_it(self):
+        """What the owner reported lost: a change to only these must show as unsaved."""
+        for change in (
+            _set_the_sprite_hitbox,
+            _set_a_frame_hitbox,
+            _flip_a_loop_flag,
+            _reverse_the_animation_order,
+        ):
+            canvas, animated_sprite = _canvas_over_a_sprite_with_every_field()
+            before = canvas.content_fingerprint()
+
+            change(animated_sprite)
+
+            assert canvas.content_fingerprint() != before, change.__name__
+
+    def test_every_field_a_save_writes_changes_the_fingerprint(self):
+        """Conservation: walk the key paths the writer emits; each one's change shows.
+
+        The key paths are read from the text a save writes, so a field the writer gains later
+        fails here until a change for it is listed: the fingerprint cannot miss it unseen.
+        """
+        canvas, animated_sprite = _canvas_over_a_sprite_with_every_field()
+        written_document = tomllib.loads(animated_sprite.to_text())
+        # The header is the same for every save: no edit can change it
+        del written_document['glitchygames']
+        written_key_paths = _key_paths_of(written_document)
+
+        assert written_key_paths == set(CHANGES_BY_WRITTEN_KEY_PATH)
+        for key_path, change in CHANGES_BY_WRITTEN_KEY_PATH.items():
+            canvas, animated_sprite = _canvas_over_a_sprite_with_every_field()
+            before = canvas.content_fingerprint()
+
+            change(animated_sprite)
+
+            assert canvas.content_fingerprint() != before, key_path
+
+    def test_asking_for_the_fingerprint_changes_nothing(self):
+        """No frame's surface, pixels or sharing change: it runs at every quit request."""
+        canvas, animated_sprite = _canvas_over_a_sprite_with_every_field()
+        frames = [frame for frames in animated_sprite._animations.values() for frame in frames]
+
+        def seen() -> list[tuple[object, bytes, list[tuple[int, ...]], int | None, int]]:
+            return [
+                (
+                    frame.read_only_image,
+                    pygame.image.tobytes(frame.read_only_image, 'RGBA'),
+                    list(frame.read_only_pixels),
+                    frame.read_only_image.get_alpha(),
+                    frame.read_only_image.get_flags(),
+                )
+                for frame in frames
+            ]
+
+        before = seen()
+        shared_before = [frame.shared_surfaces for frame in frames]
+
+        canvas.content_fingerprint()
+        canvas.content_fingerprint()
+
+        after = seen()
+        assert [entry[0] for entry in after] == [entry[0] for entry in before]
+        assert [entry[1:] for entry in after] == [entry[1:] for entry in before]
+        assert [frame.shared_surfaces for frame in frames] == shared_before
+
+    def test_the_fingerprint_hashes_the_text_a_save_writes_with_or_without_the_sync(self, tmp_path):
+        """The save's pixel-to-surface sync leaves the text as it was: nothing to sync here.
+
+        A frame's pixels dragged in place are what the writer reads, so the digest taken without
+        the sync is the digest of the text a save writes, and the saved file holds the same
+        document.
+        """
+        canvas, animated_sprite = _canvas_over_a_sprite_with_every_field()
+        animated_sprite._animations['jump'][0].pixels[0] = (0, 0, 255, 255)
+        before_text = animated_sprite.to_text()
+        fingerprint = canvas.content_fingerprint()
+
+        saved_path = tmp_path / 'saved.toml'
+        canvas.on_save_file_event(str(saved_path))
+
+        assert animated_sprite.to_text() == before_text
+        assert fingerprint == canvas.content_fingerprint()
+        assert tomllib.loads(saved_path.read_text()) == tomllib.loads(before_text)
 
     def test_sync_tolerates_frames_that_refuse_pixels(self):
         """Frames that cannot take their pixels back are skipped during the save sync."""
@@ -2753,7 +3076,7 @@ class TestLoading:
         image_path = tmp_path / 'red.png'
         pygame.image.save(image, str(image_path))
 
-        canvas.on_load_file_event(str(image_path))
+        load_sprite_into_open_canvas(canvas, str(image_path))
 
         assert not bitmap_editor.debug_text.text.startswith('Error')
         assert canvas.pixels[0][:3] == RED_RGB
@@ -2796,6 +3119,27 @@ class TestLoading:
         canvas._finalize_sprite_loading(animated_sprite, 'sprite.toml')
 
         assert canvas.pixels == animated_sprite.animation_data['idle'][0].get_pixel_data()
+
+
+class TestReadingAFileBeforeLoadingIt:
+    """The editor reads a file before it asks about unsaved changes, then loads what it read."""
+
+    def test_a_file_read_ahead_is_taken_without_reading_it_again(self, tmp_path, mocker):
+        """``read_file_for_loading`` reads once; the load given its result takes it."""
+        canvas, _ = _make_real_canvas()
+        canvas.pixels_across = 2
+        canvas.pixels_tall = 2
+        canvas.parent_scene = ParentSceneStandIn()
+        sprite_path = tmp_path / 'dot.toml'
+        sprite_path.write_text(STATIC_SPRITE_TOML)
+        read_file = mocker.spy(canvas, '_load_sprite_from_file')
+
+        read_sprite = canvas.read_file_for_loading(str(sprite_path))
+        assert read_sprite is not None
+        assert canvas.on_load_file_event(str(sprite_path), read_sprite=read_sprite) is True
+
+        assert read_file.call_count == 1
+        assert canvas.animated_sprite is read_sprite
 
 
 class TestCurrentFramePixels:
