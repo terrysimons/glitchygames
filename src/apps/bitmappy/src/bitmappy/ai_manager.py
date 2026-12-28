@@ -57,6 +57,7 @@ from glitchygames.sprites.sprite_toml import (
     write_sprite_toml,
 )
 from glitchygames.sprites.tags import TAGS_KEY, normalize_sprite_tags
+from glitchygames.worker_log_relay import WorkerLogRelay
 
 from .ai_worker import (
     ai_call_parameters,
@@ -192,6 +193,8 @@ class AIManager:
         self.ai_request_queue: WorkerQueue[AIRequest | None] | None = None
         self.ai_response_queue: WorkerQueue[tuple[str, AIResponse]] | None = None
         self.ai_process: WorkerProcess | None = None
+        # Delivers the worker's log lines to this process's logging (None while no worker runs)
+        self.worker_log_relay: WorkerLogRelay | None = None
         self.last_successful_sprite_content: str | None = None
         self.last_conversation_history: list[dict[str, str]] | None = None
 
@@ -206,34 +209,38 @@ class AIManager:
             return
         # Check if we are in the main process
         if multiprocessing.current_process().name == 'MainProcess':
+            if self.ai_process is not None:
+                # A second worker would overwrite the first with its queues and log relay, which
+                # would go on running unreachable: cleanup() first
+                self.log.warning('The AI worker process is already running, setup() skipped')
+                return
             self.log.info('Initializing AI worker process...')
 
             try:
-                self.ai_request_queue = multiprocessing.Queue()
-                # Python's exit waits, with no limit, until all that was put on a queue is written,
-                # which never happens once the worker is gone and the pipe is full: the quit hung.
-                # Not waiting loses nothing the worker would read, as the writing goes on while
-                # cleanup waits for it. Here, not in cleanup, which a signal can end or prevent
-                # (bugs/2026-12-15-bitmappy-quit-hangs-with-ai-requests-unread.md)
-                self.ai_request_queue.cancel_join_thread()
-                self.ai_response_queue = multiprocessing.Queue()
+                self._create_worker_channels()
+                relay = required(self.worker_log_relay, what='the worker log relay')
 
                 self.ai_process = multiprocessing.Process(
                     target=run_ai_worker_process,
-                    args=(self.ai_request_queue, self.ai_response_queue),
+                    args=(
+                        self.ai_request_queue,
+                        self.ai_response_queue,
+                        relay.log_connection,
+                        relay.worker_level,
+                    ),
                     daemon=True,
                 )
 
                 self.ai_process.start()
+                relay.worker_started()
             except OSError, RuntimeError:
                 self.log.exception('Error initializing AI worker process')
-                # Close the queues before dropping them: each holds a pipe (BUGS.md #178 item 10)
-                for unused_queue in (self.ai_request_queue, self.ai_response_queue):
-                    if unused_queue is not None:
-                        unused_queue.close()
-                self.ai_request_queue = None
-                self.ai_response_queue = None
-                self.ai_process = None
+                self._abandon_worker_setup()
+            except BaseException:
+                # Any other failure (a queue that cannot be pickled to the new process...) also
+                # leaves no thread, queue or pipe behind, and goes on to the caller
+                self._abandon_worker_setup()
+                raise
             else:
                 self.log.info('AI worker process started with PID: %s', self.ai_process.pid)
                 _RUNNING_AI_MANAGERS.add(self)
@@ -269,6 +276,8 @@ class AIManager:
         self._shutdown_ai_worker()
         self._cleanup_ai_process()
         self._cleanup_queues()
+        # After the worker has ended, so its last lines (its shutdown) are delivered
+        self._stop_worker_log_relay()
         self.ai_process = None
         self.ai_request_queue = None
         self.ai_response_queue = None
@@ -1751,6 +1760,50 @@ class AIManager:
             )
             return
         self.log.info('AI process cleanup completed')
+
+    def _abandon_worker_setup(self) -> None:
+        """Drop what a failed ``setup`` made: close the queues, stop the log relay, forget all."""
+        # Close the queues before dropping them: each holds a pipe (BUGS.md #178 item 10)
+        for unused_queue in (self.ai_request_queue, self.ai_response_queue):
+            if unused_queue is not None:
+                unused_queue.close()
+        self._stop_worker_log_relay()
+        self.ai_request_queue = None
+        self.ai_response_queue = None
+        self.ai_process = None
+
+    def _create_worker_channels(self) -> None:
+        """Create the worker's two queues and its log pipe, and start delivering its log lines.
+
+        The log relay starts first: the worker logs from its first line.
+        """
+        self.worker_log_relay = self._start_worker_log_relay()
+        self.ai_request_queue = multiprocessing.Queue()
+        # Python's exit waits, with no limit, until all that was put on a queue is written,
+        # which never happens once the worker is gone and the pipe is full: the quit hung.
+        # Not waiting loses nothing the worker would read, as the writing goes on while
+        # cleanup waits for it. Here, not in cleanup, which a signal can end or prevent
+        # (bugs/2026-12-15-bitmappy-quit-hangs-with-ai-requests-unread.md)
+        self.ai_request_queue.cancel_join_thread()
+        self.ai_response_queue = multiprocessing.Queue()
+
+    @staticmethod
+    def _start_worker_log_relay() -> WorkerLogRelay:
+        """Start delivering the worker's log lines (before the worker, which logs at once).
+
+        Returns:
+            The running relay.
+
+        """
+        relay = WorkerLogRelay()
+        relay.start()
+        return relay
+
+    def _stop_worker_log_relay(self) -> None:
+        """Deliver what the worker logged, and end the thread that does (a no-op with none)."""
+        if self.worker_log_relay is not None:
+            self.worker_log_relay.stop()
+            self.worker_log_relay = None
 
     def _cleanup_queues(self) -> None:
         """Clean up AI queues."""
