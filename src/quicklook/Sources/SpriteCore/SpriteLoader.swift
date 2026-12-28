@@ -47,7 +47,7 @@ public enum SpriteLoader {
         !(document.animation ?? []).isEmpty || document.sprite?.pixels != nil
     }
 
-    // The engine's defaults (AnimatedSprite._load_toml and _process_toml_animation)
+    // The engine's defaults (AnimatedSprite._load_toml and _process_toml_animation_in_slices)
     private static let defaultFrameInterval = 0.5
     private static let defaultSpriteName = "animated_sprite"
     private static let defaultStaticAnimationName = "idle"

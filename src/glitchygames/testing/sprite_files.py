@@ -162,7 +162,7 @@ def _pixel_blocks(*, sprite_data: SpriteData) -> list[tuple[str, str]]:
 def _frames_in_load_order(*, animation: SpriteData) -> list[SpriteData]:
     """Return an animation's frames in the order the loader gives them.
 
-    The loader (AnimatedSprite._process_toml_animation) orders them with
+    The loader (AnimatedSprite._process_toml_animation_in_slices) orders them with
     frame_tables_in_load_order (by ``frame_index``, a table without one at its file position),
     so the checks compare each frame with the one the loader made from it.
 
