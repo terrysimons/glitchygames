@@ -70,8 +70,9 @@ repos:
 
     # bandit, then the syft SBOM (docs/sbom.cyclonedx.json; a regenerated SBOM that differs from
     # the committed one fails), grype's CVE scan and the license check (of every lock file git
-    # tracks: scripts/lock_files.py). syft and grype come from .envrc (Homebrew); without them
-    # the session warns and runs bandit alone
+    # tracks: scripts/lock_files.py). syft and grype come from .envrc (CircleCI's pinned
+    # versions; the session refuses any other); without them the session warns and runs bandit
+    # alone
     - id: security-scan
       name: security-scan (bandit, syft SBOM, grype CVEs, licenses)
       exclude: *markdown

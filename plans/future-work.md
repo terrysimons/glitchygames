@@ -664,7 +664,6 @@ local branches are deleted. The decisions made on the way, for the record:
 | A copied frame remembers the animation it came from (`FrameOperationManager._frame_clipboard['animation']`, `['frame']`) by its name at copy time; a rename does not move it, and nothing reads the field (a paste uses pixels, size and duration only; an existing test asserts the stored values) | `src/apps/bitmappy/src/bitmappy/frame_operations.py` (`handle_copy_frame`) | Left out of the rename's one place (`FilmStripCoordinator._move_name_keyed_state`) because `EditorContext` is at ruff's limit of 20 public methods and the field is unread. Remove the two unread keys (and the assertions on them) or start reading them. |
 | ~~A sprite of one animation with one frame is saved as a still picture, so its animation's name and its frame's duration are lost~~ | `src/glitchygames/sprites/animated.py` (`_still_form_gives_this_sprite_back`) | **Done** 2026-12-16 (bugs/2026-12-16-a-one-frame-sprite-lost-its-name-and-duration-on-save.md): the still form is written only when loading it gives the sprite back. Left: `AnimatedCanvasSprite._is_single_frame_animation` and `_save_as_static_sprite` have no caller but their tests, and nor does `AnimatedSprite.copy_sprite_metadata_from`; remove them with those tests. ~~The shared hitbox check (`testing/sprite_files.py`, `check_hitboxes_survive_a_save_round_trip_unchanged`) still skips one-frame animations~~ (done 2026-12-16: it checks them). |
 | `_frame_rebuilt_from` (`history/commands.py`) and the `frame_data` pixel captures of the frame-add and animation-add commands are a fallback for a command with no frame object; it is reachable only by a redo before any undo, which the undo triage (2026-12-16) did not find reachable (a probe of 100 random walks never ran it) | `src/apps/bitmappy/src/bitmappy/history/commands.py` | Code-only; remove when a refactor of the commands makes it certain. |
-| An undo or redo step that fails stays the latest step for good: `UndoRedoManager.undo_latest_step` puts its timeline entry back, so every later Ctrl+Z retries the same failing step and the history behind it cannot be reached. Today only a defect makes a step fail (the new-animation frame list one did: bugs/2026-12-16-a-new-animations-added-frames-were-only-in-its-film-strip.md). Options: keep (history is never lost, the owner's earlier choice), or drop the failed step, with its redo, and tell the player | `src/apps/bitmappy/src/bitmappy/history/undo_redo.py` (`undo_latest_step`, `redo_latest_step`) | Found by the undo triage (2026-12-16); not changed: it reverses a documented choice ("history is never lost"). The owner decides. |
 | PaddleSlap's `_separate_overlapping_balls` runs after wall and paddle handling, so a ball can sit 1–3 px inside a paddle or past a wall for one frame | `src/games/paddleslap/src/paddleslap/__init__.py` | Pre-existing, self-correcting next frame. |
 | ~~Papyrus sprites keep their unscaled native rect size~~ | BUGS.md #59 | Latent; fixing it needs its own golden expected-difference class. **Done** 2026-10-31 (bug sweep, golden changers): rects sized to the scaled image, a new `ExpectedDifference`, golden-papyrus rebaselined. |
 | ~~Brave Adventurer's ground and walls stay drawn only because the parallax layers dirty the whole screen~~ | BUGS.md #60 | Fragile; make the terrain `dirty = 2` or document the dependency. **Done** 2026-10-31 (bug sweep 2): the terrain is `dirty = 2`. |
@@ -687,8 +686,6 @@ local branches are deleted. The decisions made on the way, for the record:
 | `TextSprite.update_text` renders with `FontManager.get_font()` and ignores `self.font`, so the `.font` Bitmappy sets on its slider labels does nothing | `src/glitchygames/ui/text_widgets.py` (`TextSprite.update_text`), Bitmappy's slider labels | Found in Arcade sub-plan 2 (Task 6, Bitmappy's demo). Use `self.font` when set, or stop setting it. |
 | ~~The New Canvas, Load and Save dialogs call `on_new_file_event`, `canvas.on_load_file_event` and `canvas.on_save_file_event` on an untyped `previous_scene`, and Save looks up `debug_text` on it by name~~ | `src/glitchygames/ui/dialogs.py` (`previous_scene: Any`) | Give each dialog a typed callback for its confirmed value (Save has `on_saved` already), as the sliders, the tab control and `MultiLineTextBox` have, and type `previous_scene` as `Scene`. Over any other scene they raise: bugs/2026-12-15-file-dialogs-raise-over-a-scene-without-a-canvas.md. Found 2026-12-15 in the widget callbacks review. **Done** 2026-12-16: typed callbacks (`on_new_canvas`, `on_load`, `on_save`, `on_error`). |
 | `sprite.callbacks` is an untyped dict keyed by handler names: a misspelled key is never called and nothing says so, and a dict with any key also stops the sprite's default handling of the mouse buttons it does not name | `src/glitchygames/sprites/sprite.py` (`callbacks: dict[str, Any]`), read there for four mouse events, in `ui/menus.py` (`on_menu_item_event`) and in Bitmappy's `pixel_sprite.py` (`on_pixel_update_event`); the dialogs' buttons are wired with it | Replace it with typed, keyword-only callbacks on the widgets that use it (`ButtonSprite` first). Found 2026-12-15 in the widget callbacks review. |
-| `MultiLineTextBox` never draws its selection and keeps it after typing, pasting, Backspace, a click or a new text, so a later Delete, Cut or Copy takes the wrong text | `src/glitchygames/ui/text_widgets.py` (`MultiLineTextBox`) | Draw the selection, replace it when typing or pasting, and clear it when the cursor moves or the text is assigned: bugs/2026-12-15-multi-line-text-box-keeps-a-stale-selection-it-never-draws.md. Found 2026-12-15 in the widget callbacks review. |
-| A click in a scrolled `MultiLineTextBox` puts the cursor too high by the lines scrolled | `src/glitchygames/ui/text_widgets.py` (`on_left_mouse_button_down_event`) | Add `scroll_offset` to the clicked line: bugs/2026-12-15-a-click-in-a-scrolled-multi-line-text-box-lands-on-the-wrong-line.md. Found 2026-12-15 in the widget callbacks review. |
 | The dt demo's square keeps moving off screen after it crosses: nothing clamps or wraps it | `src/demos/dt-demo/src/dt_demo/__init__.py` | Found in Arcade sub-plan 2 (Tasks 4-5). Clamp or wrap it, then re-record `timing.jsonl.gz` (a reviewed step). |
 | Stand-in pads log a misleading WARNING "Device enumeration ... is not in the recording" on a second `joystick_count` or on `name_for_index` | `src/glitchygames/input/stand_in_devices.py`, `src/glitchygames/input/devices.py` (~1371) | Found in Arcade sub-plan 2 (Task 7, the joystick demo's `pad`). The answer is right; the warning is noise. A stand-in registry should answer repeated enumerations without falling to the "not recorded" path. |
 | The joystick demo would raise if a device connected while another scene was active | `src/demos/joystick-demo/src/joystick_demo/__init__.py` | Found in Arcade sub-plan 2. Matters once the Arcade hosts the demo beside other scenes. |
@@ -790,13 +787,9 @@ arc was lost. What follows is left.
     engine's 320x240 window came back 800x480). The display surface is the process's, the same
     object, so the earlier run's screen and scene images change size with it; the failed-build
     invariant compares the display surface by identity only.
-  - The earlier run's doors (review of 2026-12-21, M4): `reset_sources` calls their
-    `on_uninstalled` during the build (a replay's real-input block lifted, its rebuild's music
-    no longer followed, a playback scope's fast-forward silence ended), and a failed build puts
-    the same objects back without undoing it. `on_installed` is not the inverse (a playback
-    scope's restarts its pump state; a replay's takes another internal-post owner), so the fix
-    is to detach them as the journal is: `reset_sources` leaves the `on_uninstalled` calls on
-    the pending list, run once the outermost build has succeeded.
+  - The custom events a build discards from SDL's queue (`discard_custom_events_queued_before_the_run`)
+    stay dropped when the build then fails (found 2026-12-27 sweeping for siblings of the doors'
+    `on_uninstalled`): the earlier run's queued posts are lost; not restored, outside the context.
   - A host built right after an engine whose sound plays (review of 2026-12-21, M5): the earlier
     voices fade over 50 ms as the build begins, so a window that opens faster (headless) meets a
     sounding channel at the host's partition and the build fails with `MixerBusyError` (as
@@ -1914,6 +1907,15 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
 
 ## Performance and pacing
 
+- **Performance data in S3, sub-plan 2b (tool placement): in progress on its own branch, draft PR
+  to come** (the owner deferred it on 2026-12-15 and resumed it on 2026-12-27, merging main into
+  the branch first). Branch `feature/performance-data-in-s3-2b-tool-placement` (tip `02deddae6`
+  before that merge, 18 commits from 2026-12-13, 25 files, +1629/-559): it removes the
+  git-history placement code (`landed_row_files`, `landed_rows`) and adds `LandedHistoryError` for
+  a shallow clone or a missing landed ref, with plan alignments for sub-plans 2, 4 and 5. Not on
+  origin until its draft PR; the merge of main into it conflicts in 9 files. Still waiting with
+  it: #382's infra deploy and the S3 sync exit code. Master plan:
+  `plans/2026-12-12-performance-data-in-s3.md`.
 - **The performance store's waiting items** (sub-plan 3's final review, 2026-12-13;
   `plans/2026-12-12-performance-data-in-s3-3-store.md`):
   - `measure-on-raspberry-pi` sends each Pi's `history-*` rows again on every run. The store
@@ -2290,6 +2292,10 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
   (`xattr -w com.dropbox.ignored 1 <path>`).
 - Optional: lazy-import `speech_recognition` so the audio import chain doesn't load `aifc` (its
   deprecation warning is already filtered in `pyproject.toml`).
+- [ ] An `aifc` `DeprecationWarning` was seen once under `-W error` while the `standard-aifc`
+  package was installed (2026-12-27, while testing `tests/audio/test_live.py`; not reproduced
+  since). Investigate: which import reached `aifc` (`speech_recognition`, as above?), why the
+  `pyproject.toml` filter did not catch it, and whether `standard-aifc` should be a dependency.
 - **Bundle the dependencies' license texts into the Bitmappy binary** (found 2026-10-28 writing
   README.md's license obligations). `bitmappy.spec` freezes one executable and collects no
   license files, so a distributed build does not carry pygame-ce's LGPL-2.1, the MPL-2.0 and

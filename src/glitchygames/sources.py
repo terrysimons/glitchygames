@@ -36,7 +36,7 @@ from glitchygames.engine_context import (
 from glitchygames.randomness import engine_random_seed
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
     from datetime import datetime
 
     import pygame
@@ -72,14 +72,64 @@ class SourcesAlreadyRunningError(RuntimeError):
 class SourcesAlreadyInstalledError(RuntimeError):
     """install_sources() or push_scoped_sources() was given sources already in use.
 
-    Installed, or pushed as scoped sources: using them again would tell them ``on_installed``
-    twice without an ``on_uninstalled`` between (and ``reset_sources`` would uninstall them
+    Installed, or pushed as scoped sources: using them again would tell them ``lifecycle.installed``
+    twice without a ``lifecycle.uninstalled`` between (and ``reset_sources`` would uninstall them
     twice).
     """
 
 
 class NoScopedSourcesError(RuntimeError):
     """pop_scoped_sources() was called with no scoped sources pushed."""
+
+
+class SourcesLifecycle(Protocol):
+    """What the engine tells sources as they become, stop being and come back as the run's doors.
+
+    One object per sources (``EngineSources.lifecycle``), kept apart from the doors themselves
+    so a door's public surface is the doors.
+    """
+
+    def installed(self) -> None:
+        """Called by install_sources() or push_scoped_sources() when the sources become doors."""
+        ...
+
+    def uninstalled(self) -> None:
+        """Called by reset_sources() when the sources stop being the run's doors."""
+        ...
+
+    def retired_after_a_build(self) -> None:
+        """Called once a new run's engine build stands, for the doors that build detached.
+
+        Their ``uninstalled`` told late: drop only what is the sources' own (their claim on
+        the post tracker, the music they follow), and touch nothing the process shares (SDL's
+        blocked event types, the mixer, a paused music): the new run's build has set those, and
+        a late reset would undo its choices.
+        """
+        ...
+
+    def returned_after_a_failed_build(self) -> None:
+        """Called when a build that detached these doors failed and the restore put them back.
+
+        Apply again to the process what the build reset under them (SDL's blocked event types):
+        their own state came back with the restore.
+        """
+        ...
+
+
+class NoSourcesLifecycle:
+    """A lifecycle with nothing to do: live play has no state of its own to start or stop."""
+
+    def installed(self) -> None:
+        """Nothing to start."""
+
+    def uninstalled(self) -> None:
+        """Nothing to stop."""
+
+    def retired_after_a_build(self) -> None:
+        """Nothing of its own to drop."""
+
+    def returned_after_a_failed_build(self) -> None:
+        """Nothing to apply again."""
 
 
 class EngineSources(Protocol):
@@ -108,12 +158,9 @@ class EngineSources(Protocol):
         """True when the sources want the run to end (a replay reached its end)."""
         ...
 
-    def on_installed(self) -> None:
-        """Called by install_sources() when these sources become the run's doors."""
-        ...
-
-    def on_uninstalled(self) -> None:
-        """Called by reset_sources() when these sources stop being the run's doors."""
+    @property
+    def lifecycle(self) -> SourcesLifecycle:
+        """What happens to these sources as the run's doors come and go (``SourcesLifecycle``)."""
         ...
 
     def pump_events(self) -> list[pygame.event.Event]:
@@ -369,10 +416,10 @@ def active_sources() -> EngineSources:
 def install_sources(*, sources: EngineSources) -> None:
     """Make ``sources`` the run's doors; allowed only before the first frame.
 
-    Sources installed earlier are told they are replaced (``on_uninstalled``) before the new ones
-    are told they are installed (``on_installed``). Installing the sources that are already
-    installed is refused rather than ignored, so ``on_installed`` never runs twice without an
-    ``on_uninstalled`` between.
+    Sources installed earlier are told they are replaced (``lifecycle.uninstalled``) before the
+    new ones are told they are installed (``lifecycle.installed``). Installing the sources that
+    are already installed is refused rather than ignored, so ``lifecycle.installed`` never
+    runs twice without a ``lifecycle.uninstalled`` between.
 
     Args:
         sources: The doors to read from.
@@ -390,9 +437,9 @@ def install_sources(*, sources: EngineSources) -> None:
         message = 'install_sources() was given the sources that are already installed'
         raise SourcesAlreadyInstalledError(message)
     if registry.installed is not None:
-        registry.installed.on_uninstalled()
+        registry.installed.lifecycle.uninstalled()
     registry.installed = sources
-    sources.on_installed()
+    sources.lifecycle.installed()
 
 
 def push_scoped_sources(*, sources: EngineSources) -> None:
@@ -401,7 +448,7 @@ def push_scoped_sources(*, sources: EngineSources) -> None:
     Allowed at any time, frames started or not: a playback scope (glitchygames/replay/
     playback.py) serves a recording to a rebuilt scene while the run's doors stay installed
     underneath, and ``pop_scoped_sources`` ends it. ``sources`` are told they are installed
-    (``on_installed``) before they become active.
+    (``lifecycle.installed``) before they become active.
 
     Args:
         sources: The scoped doors.
@@ -417,7 +464,7 @@ def push_scoped_sources(*, sources: EngineSources) -> None:
     ):
         message = 'push_scoped_sources() was given sources that are already in use'
         raise SourcesAlreadyInstalledError(message)
-    sources.on_installed()
+    sources.lifecycle.installed()
     registry.scoped.append(sources)
 
 
@@ -436,7 +483,7 @@ def pop_scoped_sources() -> EngineSources:
         message = 'pop_scoped_sources() was called with no scoped sources pushed'
         raise NoScopedSourcesError(message)
     sources = registry.scoped.pop()
-    sources.on_uninstalled()
+    sources.lifecycle.uninstalled()
     return sources
 
 
@@ -662,7 +709,7 @@ def frame_clock_seconds() -> float:
     return _registry().frame_clock_seconds
 
 
-def reset_sources() -> None:
+def reset_sources(*, leave_uninstalling_to: Callable[[EngineSources], None] | None = None) -> None:
     """Forget the current engine context's sources, frame clock and observers (a new run, a test).
 
     The installed and scoped sources are uninstalled, and the frame clock, the held events and
@@ -671,11 +718,23 @@ def reset_sources() -> None:
     The frame's polled input is not reset here (this leaf may not import glitchygames.input):
     callers also call glitchygames.input.state.reset_current_input(), which likewise resets the
     current engine context's input only.
+
+    Args:
+        leave_uninstalling_to: Called with each of the sources, scoped ones first, in place of
+            their ``lifecycle.uninstalled``, which its caller then owns: an engine build leaves it
+            until the build has succeeded, because a failed build puts the same sources back
+            and ``installed`` is not the inverse of ``uninstalled``
+            (``GameEngine.__init__``). None (a new run outside a build, a test): they are told
+            now.
     """
     registry = _registry()
     for sources in [*registry.scoped, registry.installed]:
-        if sources is not None:
-            sources.on_uninstalled()
+        if sources is None:
+            continue
+        if leave_uninstalling_to is None:
+            sources.lifecycle.uninstalled()
+        else:
+            leave_uninstalling_to(sources)
     registry.installed = None
     registry.scoped.clear()
     registry.frames_started = False

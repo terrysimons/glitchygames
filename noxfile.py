@@ -3770,6 +3770,9 @@ def performance_test(session: nox.Session) -> None:
         '-p',
         'no:xdist',
         '--benchmark-only',
+        # addopts' --log-cli-level=WARNING is cleared above: ask for ERROR records live, so a
+        # passing benchmark's ERROR (the steal-immediate benchmark's late stealers) shows in CI
+        '--log-cli-level=ERROR',
         *_BENCHMARK_PATHS,
     )
 
@@ -3839,12 +3842,40 @@ def _running_in_ci() -> bool:
     return bool(os.environ.get('CI') or os.environ.get('CIRCLECI'))
 
 
+def _refuse_unpinned_supply_chain_tools(session: nox.Session) -> None:
+    """Fail unless syft and grype on PATH are the versions CircleCI pins.
+
+    Runs before the SBOM is written: another syft writes another SBOM (its version is in the
+    SBOM's metadata), so a wrong one must never rewrite docs/sbom.cyclonedx.json. The pins are
+    read by scripts/supply_chain_tools.py from .circleci/continue_config.yml, the one source.
+
+    Args:
+        session: The nox session scanning.
+
+    """
+    for tool in _SUPPLY_CHAIN_TOOLS:
+        pinned = str(
+            session.run('python', '-m', 'scripts.supply_chain_tools', 'pinned', tool, silent=True)
+            or ''
+        ).strip()
+        report = str(session.run(tool, 'version', external=True, silent=True) or '')
+        version_line = re.search(r'^Version:\s+(\S+)$', report, flags=re.MULTILINE)
+        found = version_line[1] if version_line else 'of no version I can read'
+        if found != pinned:
+            session.error(
+                f'{tool} on PATH is {found} but CircleCI pins {pinned}: run `direnv allow` '
+                f'(or `direnv reload`) so .envrc puts the pinned {tool} first on PATH'
+            )
+
+
 def _supply_chain_scan(session: nox.Session) -> None:
     """Write the SBOM with syft, scan it with grype, check its licenses, then check its drift.
 
     Adapted from exoneris noxfile.py's ``security-scan`` (the owner, 2026-10-28: swap safety and
-    pip-audit for syft and grype). syft and grype are system binaries (Homebrew through .envrc
-    locally; CircleCI installs pinned, checksummed releases), not Python packages. Missing
+    pip-audit for syft and grype). syft and grype are system binaries (.envrc installs CircleCI's
+    pinned versions locally, scripts/supply_chain_tools.py; CircleCI installs the same pinned,
+    checksummed releases), not Python packages. Another version of either is refused before the
+    SBOM is written (``_refuse_unpinned_supply_chain_tools``). Missing
     locally, the scan warns and is skipped, so bandit still runs for a contributor without them;
     missing in CI, the session fails, so CI never passes a scan that did not happen.
 
@@ -3867,12 +3898,13 @@ def _supply_chain_scan(session: nox.Session) -> None:
     if missing_tools:
         message = (
             f'{" and ".join(missing_tools)} not found on PATH: install with '
-            f'`brew install {" ".join(missing_tools)}` (or `direnv allow`)'
+            '`direnv allow` (.envrc installs the versions .circleci/continue_config.yml pins)'
         )
         if _running_in_ci():
             session.error(f'{message}; CI must run the SBOM, CVE and license scan')
         session.warn(f'{message}; skipping the SBOM, CVE and license scan')
         return
+    _refuse_unpinned_supply_chain_tools(session)
     session.run(
         'python', '-m', 'scripts.generate_sbom', '--lock', 'uv.lock', '--output', _SBOM_PATH
     )

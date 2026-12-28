@@ -545,7 +545,9 @@ Allocation for a library play on bus *b* with priority *p*:
    on SDL's disk driver; pygame-ce 2.5.8, SDL 2.32.10, SDL_mixer 2.8.2): `Channel.play` straight
    after `Channel.fadeout(10)` on the same channel replaces the fading sound at the next mixer
    chunk, so the fade is never heard (worst step 10.3 times a 440 Hz tone's own largest, over
-   six steals), and the delay is kept. **[Open]** The delay does not make a steal smooth either:
+   six steals), and the delay is kept. Re-measured 2026-12-27 without the stop #422 added (a bare
+   `Channel.play` after `Channel.fadeout(10)`, the `steal-bare-play` case): it still replaces the
+   fading sound at the next chunk in 30 of 30 trials. **[Open]** The delay does not make a steal smooth either:
    SDL_mixer sets a fading channel's volume once per chunk (512 frames, 11.6 ms), so a 10 ms
    fade is one plateau or an immediate halt (worst step 8.3 to 9.7 times the tone's own in two
    recordings of six steals). A smooth steal needs a fade of several chunks or an

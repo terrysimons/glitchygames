@@ -74,7 +74,9 @@ talking to, so a replay runs the real engine and the real game code again.
 The modules:
 
 - `src/glitchygames/sources.py`: the `EngineSources` protocol and the registry (`active_sources()`,
-  `install_sources(sources=...)`, `reset_sources()`) and the frame clock. It is a leaf module
+  `install_sources(sources=...)`, `reset_sources()`) and the frame clock; each door carries a
+  `lifecycle` (`SourcesLifecycle`: installed, uninstalled, retired after a build, returned after
+  a failed build). It is a leaf module
   with no engine imports, which avoids an import cycle between the engine and the scenes.
   `install_sources` is allowed only before the first frame, so a run never mixes live and
   recorded input.

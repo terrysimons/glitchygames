@@ -4373,6 +4373,24 @@ def test_the_performance_session_imports_tests_as_the_suite_does():
     assert import_modes[0] in pytest_command
 
 
+def test_the_performance_session_shows_error_log_records_live():
+    """The session clears ``addopts``, so it must ask for ERROR records itself.
+
+    ``--log-cli-level=WARNING`` comes from pyproject's addopts and is gone under ``-o addopts=``;
+    without a live log level a passing benchmark's records are captured and thrown away. The
+    steal-immediate benchmark logs an ERROR for each trial whose stealer came a chunk late, so
+    that CI's output shows how often the start mute window happens
+    (bugs/2026-12-22-the-steal-benchmark-met-the-start-mute-window.md).
+    """
+    import noxfile
+
+    session = RecordingSession(posargs=[])
+    noxfile.performance_test(session)
+
+    pytest_command = next(command for command in session.commands if command[0] == 'pytest')
+    assert '--log-cli-level=ERROR' in pytest_command
+
+
 def test_the_performance_session_saves_no_run_into_the_repository():
     """No benchmark run is saved: ``.benchmarks/`` is tracked, and nothing reads it.
 
@@ -5112,6 +5130,9 @@ LINUX_IMAGE = '    docker:\n      - image: cimg/python:<< pipeline.parameters.PY
 # The release architectures the Linux job's syft and grype are pinned for: CircleCI's Docker
 # executors (x86_64) and Linux on ARM
 SUPPLY_CHAIN_ARCHITECTURES = ('AMD64', 'ARM64')
+# The operating systems pinned too: Linux for CircleCI, Darwin for the Mac development installs
+# (scripts/supply_chain_tools.py), each checked against its pinned SHA-256
+SUPPLY_CHAIN_OPERATING_SYSTEMS = ('LINUX', 'DARWIN')
 
 
 def nox_steps_of(job: str) -> list[str]:
@@ -5242,13 +5263,19 @@ def test_ci_builds_the_docs_once_outside_their_deploy():
 
 @pytest.mark.parametrize('tool', ['SYFT', 'GRYPE'])
 def test_circleci_pins_syft_and_grype_with_checksums(tool):
-    """Each is pinned to an exact version and the SHA-256 of each Linux release tarball."""
+    """Each is pinned to an exact version and the SHA-256 of each Linux and Darwin tarball."""
     assert re.fullmatch(r'\d+\.\d+\.\d+', pipeline_parameter_default(name=f'{tool}_VERSION'))
-    for architecture in SUPPLY_CHAIN_ARCHITECTURES:
-        assert re.fullmatch(
-            r'[0-9a-f]{64}',
-            pipeline_parameter_default(name=f'{tool}_LINUX_{architecture}_SHA256'),
+    hashes = {
+        (operating_system, architecture): pipeline_parameter_default(
+            name=f'{tool}_{operating_system}_{architecture}_SHA256'
         )
+        for operating_system in SUPPLY_CHAIN_OPERATING_SYSTEMS
+        for architecture in SUPPLY_CHAIN_ARCHITECTURES
+    }
+    for pinned_hash in hashes.values():
+        assert re.fullmatch(r'[0-9a-f]{64}', pinned_hash)
+    # Four different tarballs: a hash copied from another platform's line would never match
+    assert len(set(hashes.values())) == len(hashes)
 
 
 def test_circleci_installs_syft_and_grype_checked_before_the_security_scan():
@@ -5264,7 +5291,13 @@ def test_circleci_installs_syft_and_grype_checked_before_the_security_scan():
             assert f'<< pipeline.parameters.{tool}_LINUX_{architecture}_SHA256 >>' in (
                 configuration
             )
-    assert 'DARWIN_ARM64' not in configuration
+    # The Linux install step uses the Linux hashes alone: the Darwin ones are for the Mac's .envrc
+    assert (
+        '_DARWIN_'
+        not in configuration[configuration.index('install-supply-chain-tools-linux:') :].split(
+            'nox-security-scan:'
+        )[0]
+    )
     # No other installer: never the newest release, never an unchecked script
     assert 'install.sh | sh -s' not in configuration
     assert 'raw.githubusercontent.com/anchore' not in configuration
@@ -5301,6 +5334,11 @@ class SecurityScanSession(LoggingRecordingSession):
         self.virtualenv = type(
             'Virtualenv', (), {'location': '/checkout/.nox/security-scan-3-15'}
         )()
+        # What `syft version` and `grype version` report: the pins unless a test says otherwise
+        self.reported_versions = {
+            tool: pipeline_parameter_default(name=f'{tool.upper()}_VERSION')
+            for tool in ('syft', 'grype')
+        }
 
     def warn(self, message: str) -> None:
         """Keep a warning."""
@@ -5315,6 +5353,11 @@ class SecurityScanSession(LoggingRecordingSession):
 
         """
         super().run(*command, **options)
+        if command[:4] == PINNED_VERSION_COMMAND:
+            return pipeline_parameter_default(name=f'{command[4].upper()}_VERSION') + '\n'
+        if command[1:] == ('version',) and command[0] in self.reported_versions:
+            version = self.reported_versions[command[0]]
+            return f'Application:   {command[0]}\nVersion:       {version}\n'
         if command == LOCK_FILES_COMMAND:
             # As nox does: a silent run captures standard error with standard output unless
             # it is given its own stderr (None: the terminal's)
@@ -5334,6 +5377,15 @@ def tools_on_path(*, mocker, present: set[str]) -> None:
     )
 
 
+# How security-scan reads a tool's pinned version (scripts/supply_chain_tools.py)
+PINNED_VERSION_COMMAND = ('python', '-m', 'scripts.supply_chain_tools', 'pinned')
+# What it runs first: each tool's pin, then the tool's own report, before the SBOM is written
+VERSION_CHECK_COMMANDS = [
+    (*PINNED_VERSION_COMMAND, 'syft'),
+    ('syft', 'version'),
+    (*PINNED_VERSION_COMMAND, 'grype'),
+    ('grype', 'version'),
+]
 # How security-scan lists every lock file git tracks (scripts/lock_files.py)
 LOCK_FILES_COMMAND = ('python', '-m', 'scripts.lock_files')
 # security-scan's bandit runs: every check at medium and up, then B101 (assert_used) alone
@@ -5388,7 +5440,7 @@ def test_the_security_scan_runs_bandit_then_the_sbom_grype_and_licenses(mocker, 
     assert asserts_only[:5] == ('bandit', '-c', 'pyproject.toml', '-t', 'B101')
     assert '-ll' not in asserts_only
     assert asserts_only[asserts_only.index('-r') + 1 :] == tuple(noxfile._SOURCE_PACKAGE_DIRS)
-    assert commands[BANDIT_RUNS:] == SECURITY_SCAN_COMMANDS
+    assert commands[BANDIT_RUNS:] == [*VERSION_CHECK_COMMANDS, *SECURITY_SCAN_COMMANDS]
     assert session.warnings == []
 
 
@@ -5404,10 +5456,54 @@ def test_sbom_drift_fails_the_scan_after_grype_and_the_license_check(mocker, mon
     with pytest.raises(AssertionError, match='differs from the committed one'):
         noxfile.security_scan(session)
 
-    assert [command for command in session.commands if command[0] != 'uv'][BANDIT_RUNS:] == (
-        SECURITY_SCAN_COMMANDS
-    )
+    assert [command for command in session.commands if command[0] != 'uv'][BANDIT_RUNS:] == [
+        *VERSION_CHECK_COMMANDS,
+        *SECURITY_SCAN_COMMANDS,
+    ]
     assert session.warnings == ['SBOM drift: M docs/sbom.cyclonedx.json']
+
+
+@pytest.mark.parametrize('tool', ['syft', 'grype'])
+def test_a_tool_that_is_not_the_pinned_version_refuses_before_the_sbom_is_written(
+    mocker, monkeypatch, tool
+):
+    """A syft or grype other than CircleCI's pin fails naming both versions, writing nothing.
+
+    The bug (2026-12-27): Homebrew's syft 1.58.0 rewrote docs/sbom.cyclonedx.json while CircleCI
+    pins 1.57.1, so the committed SBOM named a syft CI never runs.
+    """
+    import noxfile
+
+    tools_on_path(mocker=mocker, present={'syft', 'grype'})
+    monkeypatch.delenv('CI', raising=False)
+    monkeypatch.delenv('CIRCLECI', raising=False)
+    session = SecurityScanSession(git_status='')
+    pinned = session.reported_versions[tool]
+    session.reported_versions[tool] = '9.99.9'
+
+    with pytest.raises(AssertionError) as refusal:
+        noxfile.security_scan(session)
+
+    assert str(refusal.value).startswith(f'{tool} on PATH is 9.99.9 but CircleCI pins {pinned}')
+    assert 'direnv allow' in str(refusal.value)
+    commands = [command for command in session.commands if command[0] != 'uv']
+    # Nothing past bandit and the version checks ran: no SBOM was written, nothing scanned
+    assert not any('scripts.generate_sbom' in command for command in commands)
+    assert 'grype' not in [command[0] for command in commands if command[1:2] != ('version',)]
+
+
+def test_a_tool_that_reports_no_version_refuses(mocker, monkeypatch):
+    """A tool whose output holds no ``Version:`` line is no pinned version."""
+    import noxfile
+
+    tools_on_path(mocker=mocker, present={'syft', 'grype'})
+    monkeypatch.delenv('CI', raising=False)
+    monkeypatch.delenv('CIRCLECI', raising=False)
+    session = SecurityScanSession(git_status='')
+    session.reported_versions['syft'] = ''
+
+    with pytest.raises(AssertionError, match='syft on PATH is of no version I can read'):
+        noxfile.security_scan(session)
 
 
 def test_missing_syft_or_grype_is_skipped_locally(mocker, monkeypatch):
