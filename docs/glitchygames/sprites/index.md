@@ -97,6 +97,15 @@ own load then finds it. The loader is written once as slices and a plain load ru
 the two compiles are the same (`tests/sprites/test_animated_sprite.py`, `TestCompileFileInSlices`,
 for every shipped sprite). Costs are counts, never times, so a replay slices as the live game did.
 
+A frame loads in two steps inside one piece: *text to plan* (`AnimatedSprite._frame_plan`: the
+normalized rows, each pixel's color and the tuple shape the frame keeps, as a `FramePlan` in
+`sprites/frame_plan.py`) and *plan to frame* (`frame_from_plan`: the frame's image and its
+`SpriteFrame`). The image is written in one array write (`pixel_utils.create_indexed_surface`,
+`create_alpha_surface`): the palette is read once per distinct glyph, never once per pixel, and the
+result is byte for byte what the per-pixel loops built (checked on every repository sprite frame,
+`tests/test_workspace_sprite_files.py`). `scripts/benchmark_sprite_cache.py` times a cold load
+stage by stage.
+
 A frame's `image` and `pixels` copy the shared surface and pixels on their first read
 (copy-on-write), so whatever a game or the editor then does with them, drawing into the surface
 included, changes only that sprite. Engine code reads frames through `read_only_image` and

@@ -1891,8 +1891,11 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
   cold load (about 517 ms for 111 shipped game and app sprites, 4.4 s for mascot-demo's 43; one
   Zombies kid sprite 60 ms) becomes a read. Plan, with the measurements, decisions, tests and six
   open questions for the owner: plans/2026-12-28-persistent-sprite-compile-cache.md. Step 1b (the
-  shared `disk_cache_files.py` and `cache_inventory_kinds.py`, out of the sound cache) is done; the rest is
-  not started.
+  shared `disk_cache_files.py` and `cache_inventory_kinds.py`, out of the sound cache) and step 1 (the
+  frame images built in one array write, the load split into plan and frame; the cold load of the
+  shipped sprites about a third faster, bugs/2026-12-28-sprite-frame-images-were-built-pixel-by-pixel.md)
+  are done; the disk cache itself (steps 2-6) is not started. The plan stage (colors and pixel tuples
+  per pixel in Python) is now the biggest cold-load cost left.
 - **A faster ball-collision pass** (2026-12-28). The multi-ball tests' collision pass tests every
   pair of balls every frame (`MultiBallTestBase.handle_ball_collisions`), so its cost grows with
   the square of the ball count: about 3.4 seconds per simulated second at 500 balls. The extreme
