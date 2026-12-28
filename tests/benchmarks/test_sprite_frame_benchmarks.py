@@ -7,6 +7,11 @@ so these time sprite loading and Bitmappy's redraws, not gameplay.
 tests/test_workspace_sprite_files.py proves the two build identical surfaces for every repository
 sprite frame.
 
+The loaded frame's own image (``pixel_utils.create_indexed_surface`` and
+``create_alpha_surface``, the cold load's biggest step: 36-41% of it,
+plans/2026-12-28-persistent-sprite-compile-cache.md) is built the same way, from glyph rows;
+``indexed_surface_pixel_by_pixel`` and ``alpha_surface_pixel_by_pixel`` are the loops it replaced.
+
 Run:
     pytest tests/benchmarks/test_sprite_frame_benchmarks.py --benchmark-only -n 0
 """
@@ -17,7 +22,12 @@ import pytest
 
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites.frame_surface import build_frame_surface
-from tests.sprites.frame_surface_reference import frame_surface_pixel_by_pixel
+from glitchygames.sprites.pixel_utils import create_alpha_surface, create_indexed_surface
+from tests.sprites.frame_surface_reference import (
+    alpha_surface_pixel_by_pixel,
+    frame_surface_pixel_by_pixel,
+    indexed_surface_pixel_by_pixel,
+)
 
 
 def _figure_frame(*, width: int, height: int, translucent: bool) -> list[tuple[int, ...]]:
@@ -58,3 +68,58 @@ def test_building_a_frame_pixel_by_pixel(benchmark, frame_name):
     width, height, pixels = FRAMES[frame_name]
 
     benchmark(frame_surface_pixel_by_pixel, width, height, pixels)
+
+
+def _glyph_frame(*, width: int, height: int) -> tuple[list[str], dict[str, tuple[int, ...]]]:
+    """Return a frame's rows and palette: eight glyphs, one color each.
+
+    Returns:
+        The rows and the glyph-to-color map.
+
+    """
+    glyphs = 'abcdefgh'
+    colors: dict[str, tuple[int, ...]] = {
+        glyph: (index * 30, 200 - index * 20, 40 + index * 25) for index, glyph in enumerate(glyphs)
+    }
+    rows: list[str] = [
+        ''.join(glyphs[(x + y) % len(glyphs)] for x in range(width)) for y in range(height)
+    ]
+    return rows, colors
+
+
+LOADED_IMAGES = {
+    'owl-32x32': (32, 32),
+    'backdrop-320x180': (320, 180),
+}
+
+
+@pytest.mark.parametrize('frame_name', list(LOADED_IMAGES))
+def test_building_a_loaded_image_in_one_array_write(benchmark, frame_name):
+    """The loader's frame image: one array write from the glyph rows (opaque, then alpha)."""
+    width, height = LOADED_IMAGES[frame_name]
+    rows, colors = _glyph_frame(width=width, height=height)
+    translucent: dict[str, tuple[int, ...]] = {
+        glyph: (*color, 128) for glyph, color in colors.items()
+    }
+
+    def build() -> None:
+        create_indexed_surface(width, height, rows, colors)
+        create_alpha_surface(width, height, rows, translucent)
+
+    benchmark(build)
+
+
+@pytest.mark.parametrize('frame_name', list(LOADED_IMAGES))
+def test_building_a_loaded_image_pixel_by_pixel(benchmark, frame_name):
+    """The loops it replaced: one set_at per pixel (opaque, then alpha)."""
+    width, height = LOADED_IMAGES[frame_name]
+    rows, colors = _glyph_frame(width=width, height=height)
+    translucent: dict[str, tuple[int, ...]] = {
+        glyph: (*color, 128) for glyph, color in colors.items()
+    }
+
+    def build() -> None:
+        indexed_surface_pixel_by_pixel(width, height, rows, colors)
+        alpha_surface_pixel_by_pixel(width, height, rows, translucent)
+
+    benchmark(build)

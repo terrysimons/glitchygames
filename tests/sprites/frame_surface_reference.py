@@ -15,12 +15,22 @@ from typing import TYPE_CHECKING
 import numpy as np
 import pygame
 
-from glitchygames.color import MAX_COLOR_CHANNEL_VALUE, RGBA_COMPONENT_COUNT, TRANSPARENCY_KEY_COLOR
+from glitchygames.color import (
+    MAGENTA_TRANSPARENCY_KEY,
+    MAX_COLOR_CHANNEL_VALUE,
+    RGBA_COMPONENT_COUNT,
+    TRANSPARENCY_KEY_COLOR,
+)
 from glitchygames.sprites.frame_surface import colorkey_for
-from glitchygames.sprites.pixel_utils import is_color_transparent, opaque_surface
+from glitchygames.sprites.pixel_utils import (
+    _with_alpha,
+    is_color_transparent,
+    needs_alpha_channel,
+    opaque_surface,
+)
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
 
 def frame_surface_pixel_by_pixel(
@@ -54,6 +64,84 @@ def frame_surface_pixel_by_pixel(
         position = (pixel_index % width, pixel_index // width)
         surface.set_at(position, transparent_color if is_color_transparent(pixel) else pixel)
     return surface
+
+
+def alpha_surface_pixel_by_pixel(
+    width: int,
+    height: int,
+    pixel_lines: Sequence[str],
+    color_map: Mapping[str, tuple[int, ...]],
+) -> pygame.Surface:
+    """Build a loaded frame's image with per-pixel alpha, one ``set_at`` per pixel.
+
+    This is ``pixel_utils.create_alpha_surface`` as it was before its array write.
+
+    Returns:
+        pygame.Surface: The surface.
+
+    """
+    surface = pygame.Surface((width, height), pygame.SRCALPHA)
+    surface.fill(TRANSPARENCY_KEY_COLOR)
+    for y, row in enumerate(pixel_lines):
+        for x, char in enumerate(row):
+            if x < width and y < height:
+                surface.set_at((x, y), _with_alpha(color_map.get(char, TRANSPARENCY_KEY_COLOR)))
+    return surface
+
+
+def indexed_surface_pixel_by_pixel(
+    width: int,
+    height: int,
+    pixel_lines: Sequence[str],
+    color_map: Mapping[str, tuple[int, ...]],
+) -> pygame.Surface:
+    """Build a loaded frame's opaque image, one ``set_at`` per pixel.
+
+    This is ``pixel_utils.create_indexed_surface`` as it was before its array write.
+
+    Returns:
+        pygame.Surface: The surface.
+
+    """
+    surface = opaque_surface(width, height)
+    surface.fill(MAGENTA_TRANSPARENCY_KEY)
+    for y, row in enumerate(pixel_lines):
+        for x, char in enumerate(row):
+            if x < width and y < height:
+                color = color_map.get(char, TRANSPARENCY_KEY_COLOR)
+                if len(color) == RGBA_COMPONENT_COUNT:
+                    red, green, blue, alpha = color
+                    if alpha == MAX_COLOR_CHANNEL_VALUE:
+                        surface.set_at((x, y), (red, green, blue))
+                    else:
+                        surface.set_at((x, y), (255, 0, 255))
+                else:
+                    surface.set_at((x, y), color)
+    return surface
+
+
+def loaded_image_pixel_by_pixel(
+    width: int, height: int, pixels: Sequence[tuple[int, ...]]
+) -> pygame.Surface:
+    """Build a loaded frame's image from its pixels with the per-pixel loops the loader had.
+
+    The loader built the image from the rows and the color map, one ``set_at`` per pixel; a
+    frame's pixels are those same colors, so each distinct color gets a glyph of its own here
+    and the old builders run on those rows.
+
+    Returns:
+        pygame.Surface: The frame's image, per-pixel alpha when a pixel has an alpha below 255.
+
+    """
+    glyph_of_color: dict[tuple[int, ...], str] = {}
+    glyphs = [
+        glyph_of_color.setdefault(pixel, chr(0x100 + len(glyph_of_color))) for pixel in pixels
+    ]
+    color_map = {glyph: color for color, glyph in glyph_of_color.items()}
+    rows = [''.join(glyphs[row * width : (row + 1) * width]) for row in range(height)]
+    if needs_alpha_channel(pixels):
+        return alpha_surface_pixel_by_pixel(width, height, rows, color_map)
+    return indexed_surface_pixel_by_pixel(width, height, rows, color_map)
 
 
 def surface_identity(surface: pygame.Surface) -> tuple[object, ...]:

@@ -4,6 +4,9 @@ Tests bounding box computation, pixel transparency detection,
 envelope bounding box calculation, and the pixel-row rule (normalize_pixel_rows).
 """
 
+from collections import UserDict
+
+import pygame
 import pytest
 
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
@@ -22,6 +25,11 @@ from glitchygames.sprites.pixel_utils import (
     needs_alpha_channel,
     normalize_pixel_rows,
     palette_key_problems,
+)
+from tests.sprites.frame_surface_reference import (
+    alpha_surface_pixel_by_pixel,
+    indexed_surface_pixel_by_pixel,
+    surface_identity,
 )
 
 
@@ -495,6 +503,113 @@ class TestSurfaceCreationClipsToTheFrame:
 
         assert surface.get_size() == (1, 1)
         assert tuple(surface.get_at((0, 0)))[:3] == (10, 20, 30)
+
+
+class CountingColorMap(UserDict):
+    """A color map that counts how many times it is asked for a glyph."""
+
+    lookups = 0
+
+    def __getitem__(self, key):
+        """Count the lookup, then answer it.
+
+        Returns:
+            The glyph's color.
+
+        """
+        self.lookups += 1
+        return super().__getitem__(key)
+
+
+# Frames the two builders must agree on: (width, height, rows). The rows may be ragged, shorter
+# or longer than the frame, empty, or hold glyphs the palette lacks (the spec of the builders:
+# a pixel no row reaches keeps the fill, a glyph without a color is the key, characters outside
+# width x height are dropped)
+BUILDER_CASES = {
+    'rectangle': (3, 2, ['#.@', '@.#']),
+    'one-pixel': (1, 1, ['#']),
+    'wide': (9, 1, ['#.@#.@#.@']),
+    'tall': (1, 5, ['#', '.', '@', '.', '#']),
+    'missing-glyph': (2, 2, ['#?', '?.']),
+    'short-row': (3, 2, ['#.@', '#']),
+    'short-rows-all': (4, 3, ['#', '', '.']),
+    'fewer-rows-than-height': (2, 3, ['#.']),
+    'long-row': (2, 2, ['#.@@@', '.#@@@']),
+    'more-rows-than-height': (2, 1, ['#.', '.#', '@@']),
+    'padding-glyph': (2, 1, ['#\x00']),
+    'non-ascii-glyph': (2, 1, ['\u2588\u00e9']),
+    'empty-rows': (2, 2, []),
+}
+BUILDER_COLORS = {
+    '#': (10, 20, 30),
+    '.': (200, 100, 50, 255),
+    '@': (255, 0, 255),
+    '\u2588': TRANSPARENCY_KEY_COLOR,
+    '\u00e9': (1, 2, 3),
+}
+TRANSLUCENT_COLORS = {**BUILDER_COLORS, '.': (200, 100, 50, 77), '@': (255, 0, 255, 255)}
+
+
+@pytest.mark.parametrize('case_name', list(BUILDER_CASES))
+class TestArrayBuildersMatchThePerPixelOnes:
+    """create_alpha_surface and create_indexed_surface build what their set_at loops built."""
+
+    def test_alpha_surface_is_the_per_pixel_surface(self, case_name):
+        """The same pixels, alpha, flags and size, whatever the rows hold."""
+        width, height, rows = BUILDER_CASES[case_name]
+
+        built = create_alpha_surface(width, height, rows, dict(TRANSLUCENT_COLORS))
+        reference = alpha_surface_pixel_by_pixel(width, height, rows, TRANSLUCENT_COLORS)
+
+        assert surface_identity(built) == surface_identity(reference)
+        assert pygame.image.tobytes(built, 'RGBA') == pygame.image.tobytes(reference, 'RGBA')
+
+    def test_indexed_surface_is_the_per_pixel_surface(self, case_name):
+        """The same pixels, flags and size, whatever the rows hold."""
+        width, height, rows = BUILDER_CASES[case_name]
+
+        built = create_indexed_surface(width, height, rows, dict(BUILDER_COLORS))
+        reference = indexed_surface_pixel_by_pixel(width, height, rows, BUILDER_COLORS)
+
+        assert surface_identity(built) == surface_identity(reference)
+        assert pygame.image.tobytes(built, 'RGB') == pygame.image.tobytes(reference, 'RGB')
+
+
+class TestSurfaceBuildersLookUpEachGlyphOnce:
+    """The cost of a frame's image follows its glyphs, never its pixels (the cold-load cost).
+
+    The loops these builders replaced asked the color map once per pixel and wrote each pixel
+    with its own call; a 48 x 48 frame of three glyphs took 2,304 lookups and writes.
+    """
+
+    ROWS = ['#.@' * 16] * 48
+
+    def test_alpha_surface_asks_the_palette_once_per_distinct_glyph(self):
+        """Three glyphs in 2,304 pixels: three lookups."""
+        color_map = CountingColorMap(TRANSLUCENT_COLORS)
+
+        create_alpha_surface(48, 48, self.ROWS, color_map)
+
+        assert color_map.lookups == 3
+
+    def test_indexed_surface_asks_the_palette_once_per_distinct_glyph(self):
+        """Three glyphs in 2,304 pixels: three lookups."""
+        color_map = CountingColorMap(BUILDER_COLORS)
+
+        create_indexed_surface(48, 48, self.ROWS, color_map)
+
+        assert color_map.lookups == 3
+
+    def test_an_empty_frame_asks_nothing(self):
+        """A frame of no pixels builds an empty surface and reads no palette."""
+        color_map = CountingColorMap(BUILDER_COLORS)
+
+        alpha = create_alpha_surface(0, 0, [], color_map)
+        indexed = create_indexed_surface(0, 4, ['#'], color_map)
+
+        assert alpha.get_size() == (0, 0)
+        assert indexed.get_size() == (0, 4)
+        assert color_map.lookups == 0
 
 
 class TestNormalizePixelRows:

@@ -39,6 +39,7 @@ from .animated_interface import AnimatedSpriteInterface
 from .constants import DEFAULT_FILE_FORMAT
 from .file_format import detect_file_format
 from .frame import FrameManager, SharedFrameSurfaces, SpriteFrame
+from .frame_plan import FramePlan, frame_from_plan
 from .frame_surface import build_frame_surface
 from .glyphs import sprite_glyphs
 from .pixel_utils import (
@@ -46,8 +47,6 @@ from .pixel_utils import (
     NormalizedPixelRows,
     convert_pixels_to_rgb_if_possible,
     convert_pixels_to_rgba_if_needed,
-    create_alpha_surface,
-    create_indexed_surface,
     extract_pixel_colors,
     is_transparency_key_form,
     lookup_pixel_char,
@@ -2337,7 +2336,9 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
 
         self.log.debug('Found %s animation(s) in TOML file', len(animations))
 
-        self._load_toml_animations(data, color_map, animations)
+        # Text to plan (every block's rows and pixels), then plan to frames (their images)
+        frame_plans = self._plan_toml_animations(data, color_map, animations)
+        self._frames_from_plans(frame_plans, color_map)
         self._finish_load(
             transitions=data.get('transition', []),
             log_missing_animations=not animations,
@@ -2394,37 +2395,55 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             self._last_drawn_frame = None  # Force update regardless of previous state
             self._update_surface_and_mark_dirty()
 
-    def _load_toml_animations(
+    def _plan_toml_animations(
         self: Self,
         data: dict[str, Any],
         color_map: dict[str, tuple[int, ...]],
         animations: list[dict[str, Any]],
-    ) -> None:
-        """Load the [[animation]] tables, or the static sprite as a one-frame animation.
+    ) -> dict[str, list[FramePlan]]:
+        """Plan the [[animation]] tables, or the static sprite as a one-frame animation.
 
         An animation (or static sprite) with nothing to draw is left out. The animations are
-        added in file order, which is the sprite's animation order (``animation_order``).
+        planned in file order, which is the sprite's animation order (``animation_order``).
+
+        Returns:
+            Each animation's name and its frames' plans, in file order.
         """
         # Check if this is a static sprite (has sprite.pixels but no animations)
         if not animations and 'sprite' in data and 'pixels' in data['sprite']:
             self.log.debug('Detected static sprite, converting to single-frame animation')
-            self._convert_static_sprite(data, color_map)
-            return
+            return self._plan_static_sprite(data, color_map)
         # Process normal animated sprite
+        plans: dict[str, list[FramePlan]] = {}
         for anim_data in animations:
             anim_name = anim_data.get('namespace', 'default')
-            frames = self._process_toml_animation(anim_data, color_map)
-            if frames:
-                self._animations[anim_name] = frames
+            frame_plans = self._plan_toml_animation(anim_data, color_map)
+            if frame_plans:
+                plans[anim_name] = frame_plans
+        return plans
 
-    def _convert_static_sprite(
+    def _frames_from_plans(
+        self: Self,
+        plans: dict[str, list[FramePlan]],
+        color_map: dict[str, tuple[int, ...]],
+    ) -> None:
+        """Build every planned frame (``frame_from_plan``) into the sprite's animations."""
+        for anim_name, frame_plans in plans.items():
+            self._animations[anim_name] = [
+                frame_from_plan(plan=frame_plan, color_map=color_map) for frame_plan in frame_plans
+            ]
+
+    def _plan_static_sprite(
         self: Self,
         data: dict[str, Any],
         color_map: dict[str, tuple[int, ...]],
-    ) -> None:
-        """Convert a static sprite to a single-frame animation.
+    ) -> dict[str, list[FramePlan]]:
+        """Plan a static sprite as a single-frame animation.
 
-        Nothing is added when the pixels are blank and there is nothing to draw.
+        Nothing is planned when the pixels are blank and there is nothing to draw.
+
+        Returns:
+            The one animation's name and its one frame's plan, or nothing.
         """
         sprite_data = data['sprite']
         pixels = sprite_data['pixels']
@@ -2434,40 +2453,25 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         if not normalized.rows:
             # Nothing to draw: no animation, as a blank animation frame is skipped
             self.log.debug('Skipping empty static sprite')
-            return
+            return {}
         self._record_pixel_row_repairs('sprite', normalized.repairs)
-        pixel_rows = normalized.rows
         width, height = normalized.width, normalized.height
-
-        # The frame's colors, once: they decide the surface type and are the frame's pixel data
-        raw_pixels = extract_pixel_colors(list(pixel_rows), width, height, color_map)
-        needs_alpha = needs_alpha_channel(raw_pixels)
-
-        # The frame's own surface, built as an animation frame's is (_create_toml_frame), so its
-        # key pixels are transparent and the default hitbox fits the visible pixels (sprite
-        # clean-up Task 5b, the owner's yes of 2026-11-26)
-        surface = AnimatedSprite._create_toml_surface(
-            width, height, list(pixel_rows), color_map, needs_alpha=needs_alpha
-        )
 
         # Parse hitbox for static sprite from [sprite.hitbox]
         static_hitbox = AnimatedSprite._parse_hitbox_data(sprite_data.get('hitbox'))
 
-        # Create a single frame from the surface
-        frame = SpriteFrame(surface, duration=STILL_PICTURE_DURATION, hitbox=static_hitbox)
-        frame.pixels = []
-        frame.loaded_pixel_rows = AnimatedSprite._rows_to_keep(normalized=normalized)
-
-        # One tuple shape per frame, as an animation frame stores it (_create_toml_frame): RGBA
-        # when a pixel has an alpha below 255 (the key's alpha 0 included), else RGB
-        if needs_alpha:
-            frame.pixels = convert_pixels_to_rgba_if_needed(raw_pixels)
-        else:
-            frame.pixels = convert_pixels_to_rgb_if_possible(raw_pixels)
+        # The frame is planned as an animation frame's is (_plan_toml_frame), so its key pixels
+        # are transparent and the default hitbox fits the visible pixels (sprite clean-up Task
+        # 5b, the owner's yes of 2026-11-26)
+        plan = AnimatedSprite._frame_plan(
+            normalized=normalized,
+            color_map=color_map,
+            duration=STILL_PICTURE_DURATION,
+            hitbox=static_hitbox,
+        )
 
         # Create a single animation with one frame
         animation_name = sprite_data.get('name', 'idle')
-        self._animations[animation_name] = [frame]
         self.unchosen_animation_name = animation_name
 
         self.log.debug(
@@ -2475,6 +2479,42 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             animation_name,
             width,
             height,
+        )
+        return {animation_name: [plan]}
+
+    @staticmethod
+    def _frame_plan(
+        *,
+        normalized: NormalizedPixelRows,
+        color_map: dict[str, tuple[int, ...]],
+        duration: float,
+        hitbox: pygame.Rect | None,
+    ) -> FramePlan:
+        """Plan a frame from its normalized rows: its colors once, then their stored shape.
+
+        The colors decide the image's kind (per-pixel alpha or opaque) and are the frame's pixel
+        data: RGBA when a pixel has an alpha below 255 (the key's alpha 0 included), else RGB.
+
+        Returns:
+            FramePlan: The plan.
+
+        """
+        width, height = normalized.width, normalized.height
+        raw_pixels = extract_pixel_colors(list(normalized.rows), width, height, color_map)
+        needs_alpha = needs_alpha_channel(raw_pixels)
+        if needs_alpha:
+            pixels = convert_pixels_to_rgba_if_needed(raw_pixels)
+        else:
+            pixels = convert_pixels_to_rgb_if_possible(raw_pixels)
+        return FramePlan(
+            rows=normalized.rows,
+            kept_rows=AnimatedSprite._rows_to_keep(normalized=normalized),
+            width=width,
+            height=height,
+            needs_alpha=needs_alpha,
+            pixels=pixels,
+            duration=duration,
+            hitbox=hitbox,
         )
 
     @staticmethod
@@ -2526,15 +2566,15 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             color_order.append(char)  # Preserve order
         return color_map, color_order, original_alpha_values
 
-    def _process_toml_animation(
+    def _plan_toml_animation(
         self: Self,
         anim_data: dict[str, Any],
         color_map: dict[str, tuple[int, ...]],
-    ) -> list[SpriteFrame]:
-        """Process a single animation from TOML data.
+    ) -> list[FramePlan]:
+        """Plan a single animation from TOML data.
 
         Returns:
-            list: The result.
+            list: The frames' plans, in load order.
 
         """
         anim_name = anim_data.get('namespace', 'default')
@@ -2555,20 +2595,20 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         self.log.debug("Processing animation '%s' with %s frame(s)", anim_name, len(frames_data))
         self._log_animation_metadata(anim_data, anim_name)
 
-        frames: list[SpriteFrame] = []
+        frame_plans: list[FramePlan] = []
         for frame_idx, frame_data in enumerate(frame_tables_in_load_order(frames_data)):
-            frame = self._create_toml_frame(
+            frame_plan = self._plan_toml_frame(
                 frame_data, frame_idx, color_map, frame_interval, animation_name=anim_name
             )
-            if frame:
-                frames.append(frame)
+            if frame_plan:
+                frame_plans.append(frame_plan)
 
-        if frames:
-            self.log.debug("Animation '%s' loaded with %s frame(s)", anim_name, len(frames))
+        if frame_plans:
+            self.log.debug("Animation '%s' loaded with %s frame(s)", anim_name, len(frame_plans))
         else:
             self.log.debug("Animation '%s' has no valid frames", anim_name)
 
-        return frames
+        return frame_plans
 
     def _log_animation_metadata(self: Self, anim_data: dict[str, Any], anim_name: str) -> None:
         """Log animation metadata for debugging."""
@@ -2577,20 +2617,20 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             if key != 'frame':  # Don't show the frame array
                 self.log.debug('    %s: %s', key, value)
 
-    def _create_toml_frame(
+    def _plan_toml_frame(
         self: Self,
         frame_data: dict[str, Any],
         frame_idx: int,
         color_map: dict[str, tuple[int, ...]],
         frame_interval: float = 0.5,
         animation_name: str = 'default',
-    ) -> SpriteFrame | None:
-        """Create a SpriteFrame from TOML frame data.
+    ) -> FramePlan | None:
+        """Plan a frame from TOML frame data.
 
         animation_name names the frame in pixel-row repair reports.
 
         Returns:
-            SpriteFrame: The result.
+            FramePlan: The plan, or None for a frame with nothing to draw.
 
         """
         frame_index = frame_data.get('frame_index', frame_idx)
@@ -2603,19 +2643,6 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             self.log.debug('    Skipping empty frame %s', frame_index)
             return None
         self._record_pixel_row_repairs(f'{animation_name} frame {frame_index}', normalized.repairs)
-        width, height = normalized.width, normalized.height
-        normalized_lines = list(normalized.rows)
-        # Extract the frame's colors once: they decide the surface type and are the frame's
-        # pixel data
-        raw_pixels = extract_pixel_colors(normalized_lines, width, height, color_map)
-        needs_alpha = needs_alpha_channel(raw_pixels)
-        surface = AnimatedSprite._create_toml_surface(
-            width,
-            height,
-            normalized_lines,
-            color_map,
-            needs_alpha=needs_alpha,
-        )
 
         # Check for per-frame frame_interval, otherwise use global frame_interval
         frame_duration = frame_data.get('frame_interval', frame_interval)
@@ -2627,16 +2654,14 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         # Parse optional per-frame hitbox from [animation.frame.hitbox]
         frame_hitbox = AnimatedSprite._parse_hitbox_data(frame_data.get('hitbox'))
 
-        frame = SpriteFrame(surface, duration=frame_duration, hitbox=frame_hitbox)
-        frame.loaded_pixel_rows = AnimatedSprite._rows_to_keep(normalized=normalized)
-        # Store RGBA only when a pixel needs alpha; otherwise RGB (more efficient)
-        if needs_alpha:
-            frame.pixels = convert_pixels_to_rgba_if_needed(raw_pixels)
-        else:
-            frame.pixels = convert_pixels_to_rgb_if_possible(raw_pixels)
-
-        self._log_frame_debug_info(frame_index, normalized_lines, frame_data)
-        return frame
+        plan = AnimatedSprite._frame_plan(
+            normalized=normalized,
+            color_map=color_map,
+            duration=frame_duration,
+            hitbox=frame_hitbox,
+        )
+        self._log_frame_debug_info(frame_index, list(normalized.rows), frame_data)
+        return plan
 
     @staticmethod
     def _rows_to_keep(*, normalized: NormalizedPixelRows) -> tuple[str, ...] | None:
@@ -2693,35 +2718,6 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             hitbox_data.get('width', 0),
             hitbox_data.get('height', 0),
         )
-
-    @staticmethod
-    def _create_toml_surface(
-        width: int,
-        height: int,
-        pixel_lines: list[str],
-        color_map: dict[str, tuple[int, ...]],
-        *,
-        needs_alpha: bool,
-    ) -> pygame.Surface:
-        """Create pygame surface from TOML pixel data.
-
-        Args:
-            width: The frame width in pixels.
-            height: The frame height in pixels.
-            pixel_lines: The frame's pixel rows, one glyph per pixel.
-            color_map: Glyph to color mapping.
-            needs_alpha: True when a pixel has alpha below 255 (needs_alpha_channel).
-
-        Returns:
-            pygame.Surface: The result.
-
-        """
-        if needs_alpha:
-            surface = create_alpha_surface(width, height, pixel_lines, color_map)
-        else:
-            surface = create_indexed_surface(width, height, pixel_lines, color_map)
-
-        return surface
 
     def _log_frame_debug_info(
         self: Self,

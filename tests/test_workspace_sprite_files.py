@@ -73,6 +73,7 @@ from tests.repository_sprite_files import (
 )
 from tests.sprites.frame_surface_reference import (
     frame_surface_pixel_by_pixel,
+    loaded_image_pixel_by_pixel,
     surface_identity,
 )
 from tests.workspace_sprite_files import (
@@ -721,5 +722,25 @@ def test_every_frame_builds_the_same_surface_as_pixel_by_pixel(sprite_file):
             built = build_frame_surface(width=width, height=height, pixels=pixels)
             reference = frame_surface_pixel_by_pixel(width, height, pixels)
             assert surface_identity(built) == surface_identity(reference), (
+                f'{repository_sprite_file_id(sprite_file)} {animation_name}[{frame_index}]'
+            )
+
+
+@pytest.mark.usefixtures('display')
+@pytest.mark.parametrize('sprite_file', ACTUAL_SPRITE_FILES, ids=repository_sprite_file_id)
+def test_every_loaded_frame_image_is_the_per_pixel_image(sprite_file):
+    """A loaded frame's own image is built in one array write, byte for byte as set_at built it.
+
+    The compile cache plan's build step 1 (plans/2026-12-28-persistent-sprite-compile-cache.md):
+    ``create_alpha_surface`` and ``create_indexed_surface`` no longer loop per pixel. The
+    sprite pixel fingerprints see the drawn surface, never this image, so this compares the
+    image of every frame of every repository sprite: size, kind, colorkey and every pixel.
+    """
+    sprite = AnimatedSprite(str(sprite_file))
+    for animation_name, frames in sprite.animations.items():
+        for frame_index, frame in enumerate(frames):
+            width, height = frame.get_size()
+            reference = loaded_image_pixel_by_pixel(width, height, frame.read_only_pixels)
+            assert surface_identity(frame.read_only_image) == surface_identity(reference), (
                 f'{repository_sprite_file_id(sprite_file)} {animation_name}[{frame_index}]'
             )
