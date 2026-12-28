@@ -22,6 +22,7 @@ from glitchygames.checks import required
 from glitchygames.opacity import OPAQUE, has_per_pixel_alpha
 from glitchygames.scenes import Scene, SceneManager
 from glitchygames.scenes import scene as scene_module
+from glitchygames.sprite_calls import SpriteHandlerPlans
 from glitchygames.sprites.root_sprite import RootSprite
 from glitchygames.testing.full_repaint import differing_area
 
@@ -700,6 +701,19 @@ class TestSceneUpdateDecidesOncePerClass:
 
         assert asked.call_count == 0
 
+    def test_a_frame_makes_no_call_into_the_plans_per_sprite(self, mocker):
+        scene = _scene_with_background(BACKGROUND)
+        for _ in range(5):
+            _engine_sprite(_DefaultSprite, scene=scene)
+        asked = mocker.spy(SpriteHandlerPlans, 'handler_for_sprite')
+
+        for _ in range(3):
+            scene.update()
+
+        # one class: decided on its first sprite, never again (15 calls, one per sprite per
+        # frame, when the pass called the plans for each)
+        assert asked.call_count <= 1
+
     def test_an_overriding_class_is_called_each_frame_before_the_update_pass(self):
         scene = _scene_with_background(BACKGROUND)
         _engine_sprite(_NestingSprite, scene=scene)
@@ -708,6 +722,26 @@ class TestSceneUpdateDecidesOncePerClass:
         scene.update()
 
         assert _NestingSprite.calls == ['nested', 'update', 'nested', 'update']
+
+    def test_a_sprite_removed_by_an_earlier_hook_is_not_reached(self):
+        scene = _scene_with_background(BACKGROUND)
+        reached: list[str] = []
+
+        class Remover(RootSprite):
+            def update_nested_sprites(self):
+                reached.append('remover')
+                scene.all_sprites.remove(victim)
+
+        class Victim(RootSprite):
+            def update_nested_sprites(self):
+                reached.append('victim')
+
+        _engine_sprite(Remover, scene=scene)
+        victim = _engine_sprite(Victim, scene=scene)
+
+        scene.update()
+
+        assert reached == ['remover']
 
     def test_a_class_made_while_the_game_runs_is_decided_when_first_seen(self):
         scene = _scene_with_background(BACKGROUND)

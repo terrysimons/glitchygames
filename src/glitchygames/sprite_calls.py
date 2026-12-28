@@ -219,6 +219,8 @@ class _Reach(Enum):
     # The class has none, or only the engine's empty default: nothing to call unless the instance
     # was given one of its own (read from the instance's __dict__ each time)
     NONE_UNLESS_INSTANCE_HAS_ONE = 'none unless the instance has one'
+    # The same, and its sprites have no instance __dict__ (__slots__): nothing, ever
+    NONE = 'none'
     # The class answers attribute lookups itself (__getattr__): ask by name, as ``sprite_method``
     ASK_BY_NAME = 'ask by name'
 
@@ -253,7 +255,7 @@ class SpriteHandlerPlans:
         """
         self._empty_defaults = dict(empty_defaults or {})
         self._reach_by_handler: dict[str, dict[type, _Reach]] = {}
-        self._kind_by_class: dict[type, dict[type, bool]] = {}
+        self._answers_by_kind: dict[type, dict[type, bool]] = {}
 
     def handler_for_sprite(self, sprite: object, handler_name: str) -> Callable[..., object] | None:
         """Return the sprite's handler to call now, or None when there is nothing to call.
@@ -277,6 +279,8 @@ class SpriteHandlerPlans:
             )
         if reach is _Reach.DEFINED:
             return getattr(sprite, handler_name)
+        if reach is _Reach.NONE:
+            return None
         if reach is _Reach.NONE_UNLESS_INSTANCE_HAS_ONE:
             own_attributes: dict[str, Any] = getattr(sprite, '__dict__', {})
             return sprite_method(sprite, handler_name) if handler_name in own_attributes else None
@@ -375,15 +379,22 @@ class SpriteHandlerPlans:
         # One C-level call per sprite: look the handler up on it and call it with the arguments
         call_handler = methodcaller(handler_name, *arguments)
         defined = _Reach.DEFINED
+        none = _Reach.NONE
+        none_unless_own = _Reach.NONE_UNLESS_INSTANCE_HAS_ONE
         for sprite in sprites:
             if sprite not in present:
                 continue
-            if reach_by_class.get(type(sprite)) is defined:
+            reach = reach_by_class.get(type(sprite))
+            if reach is defined:
                 call_handler(sprite)
+            elif reach is none or (
+                reach is none_unless_own and handler_name not in sprite.__dict__
+            ):
                 continue
-            handler = self.handler_for_sprite(sprite, handler_name)
-            if handler is not None:
-                handler(*arguments)
+            else:
+                handler = self.handler_for_sprite(sprite, handler_name)
+                if handler is not None:
+                    handler(*arguments)
 
     def _call_each_noting(
         self,
@@ -408,15 +419,22 @@ class SpriteHandlerPlans:
         reach_by_class = self._reach_by_handler.setdefault(handler_name, {})
         call_handler = methodcaller(handler_name, *arguments)
         defined = _Reach.DEFINED
+        none = _Reach.NONE
+        none_unless_own = _Reach.NONE_UNLESS_INSTANCE_HAS_ONE
         for sprite in sprites:
             if left and sprite not in present:
                 continue
-            if reach_by_class.get(type(sprite)) is defined:
+            reach = reach_by_class.get(type(sprite))
+            if reach is defined:
                 call_handler(sprite)
+            elif reach is none or (
+                reach is none_unless_own and handler_name not in sprite.__dict__
+            ):
                 continue
-            handler = self.handler_for_sprite(sprite, handler_name)
-            if handler is not None:
-                handler(*arguments)
+            else:
+                handler = self.handler_for_sprite(sprite, handler_name)
+                if handler is not None:
+                    handler(*arguments)
 
     def is_kind_of[Kind](self, sprite: object, kind: type[Kind]) -> TypeIs[Kind]:
         """Return whether the sprite is of the kind (``isinstance``), decided once per class.
@@ -430,11 +448,26 @@ class SpriteHandlerPlans:
 
         """
         sprite_class = type(sprite)
-        answers = self._kind_by_class.setdefault(sprite_class, {})
-        answer = answers.get(kind)
+        answers = self.kind_answers(kind)
+        answer = answers.get(sprite_class)
         if answer is None:
-            answer = answers[kind] = issubclass(sprite_class, kind)
+            answer = answers[sprite_class] = issubclass(sprite_class, kind)
         return answer
+
+    def kind_answers(self, kind: type) -> dict[type, bool]:
+        """Return the per-class answers ``is_kind_of`` keeps for one kind, to read in a hot loop.
+
+        A pass over a whole group reads it inline (``answers.get(type(sprite))``, a miss asks
+        ``is_kind_of``, which fills it), a call per sprite cheaper than calling ``is_kind_of``.
+
+        Args:
+            kind: The class asked about.
+
+        Returns:
+            A live view: class to whether it is a subclass of the kind, for the classes met.
+
+        """
+        return self._answers_by_kind.setdefault(kind, {})
 
     def _decide(self, *, sprite_class: type, handler_name: str) -> _Reach:
         """Decide how a class's sprites reach a handler.
@@ -451,7 +484,10 @@ class SpriteHandlerPlans:
         if answers_itself or (method is not None and not callable(method)):
             return _Reach.ASK_BY_NAME
         if method is None or method is self._empty_defaults.get(handler_name):
-            return _Reach.NONE_UNLESS_INSTANCE_HAS_ONE
+            # A class whose sprites have no __dict__ (__slots__) can never be given a handler
+            return (
+                _Reach.NONE_UNLESS_INSTANCE_HAS_ONE if sprite_class.__dictoffset__ else _Reach.NONE
+            )
         return _Reach.DEFINED
 
 

@@ -24,6 +24,16 @@
   `sprite.update_nested_sprites()` beside it is still found (self-test). The three passes and
   their order are unchanged (not fused); `call_sprite_handler`'s contract is unchanged. The same
   helper suits `Scene.dt_tick`'s pass (the sibling, its own item).
+- **Behavior change** (accepted by the owner's Ledger, 2026-12-28): the nested-sprites pass now
+  follows "removed means skipped", like the dispatch and tick walks: a hook that removes a later
+  sprite from the group means that sprite's hook is not called that frame
+  (`test_a_sprite_removed_by_an_earlier_hook_is_not_reached`). Stated in
+  docs/architecture/event_system.md beside the other walks.
+- **Typing**: the group is `LayeredDirty[Any]`, so its sprites are `Any`, and basedpyright types
+  `type(x)` of an `Any` as `type[Unknown]` (confirmed with `reveal_type` on a probe), which it
+  refuses as a dict key (`reportUnknownArgumentType`). `__class__` passes but is not the same
+  thing (a test double may claim another class), so the animated pass names what it uses of a
+  sprite (`_SpriteToUpdate`, a Protocol, one `cast` per frame) and keys on `type()`.
 - **Limit**: a method assigned to a class after a scene has already decided it is not seen by
   that scene (an instance's own is). Nothing in the engine does it; a test patching a class
   does so before making its scene.
@@ -41,4 +51,21 @@
 
 ## Timing (alternating runs through the shared queue)
 
-PENDING: the timing run (`~/.claude/tools/gate_queue.py`, label "glitchygames scene-update-caches timing", script `scene-update-caches/timing.py` in the builder's scratchpad: 40 alternating runs of 300 `update()` calls on 255 sprites, 10% dropped each end, median and range) waited 45+ minutes behind another project's pass without starting. The owner's audit prototype measured 0.34-0.37x. Fill the table here when the run completes.
+Method: `scene-update-caches/timing.py` (the builder's scratchpad), run through
+`~/.claude/tools/gate_queue.py`: 40 alternating runs of 300 `update()` calls on 255 sprites (240
+plain engine sprites, 15 with their own hook), the old `Scene.update` body (copied into the script)
+against the current one; the 10% lowest and highest runs dropped (rule fixed beforehand), median
+and range of the other 32.
+
+| Code | old median (range) | new median (range) | new / old |
+|---|---|---|---|
+| dc9ffaf71 + 9783a0d43: `handler_for_sprite` called per sprite in each pass | 47.3 us (46.1-49.6) | 50.6 us (48.8-52.3) | 1.070 (slower) |
+| 82b6db004 (code of a1878507f): the shared walk (`call_on_each_present`), inline per-class tables | 46.4 us (46.0-47.1) | 22.6 us (22.5-23.2) | 0.488 (2.05x faster) |
+
+The owner's audit prototype measured 0.34-0.37x; the first design lost to its own per-sprite call
+into the plans (a call and two dict lookups cost about what the `getattr` and `isinstance` did),
+which is what the tick pass found too (bugs/2026-12-28-tick-pass-asked-every-sprite-every-frame.md).
+The second design takes the walk the tick pass built (one `methodcaller` for classes that define
+the hook, an inline skip for classes with none, `kind_answers` read inline for the animated check).
+One behavior change: a hook that removes a later sprite now skips it ("removed means skipped"), as
+the tick pass does (`test_a_sprite_removed_by_an_earlier_hook_is_not_reached`).
