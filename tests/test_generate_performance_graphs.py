@@ -19,21 +19,30 @@ from typing import TYPE_CHECKING
 
 import pytest
 from mkdocs.exceptions import PluginError
-from scripts import mkdocs_hooks
+from scripts import mkdocs_hooks, performance_store
 from scripts.generate_performance_graphs import (
     EXPLORER_DATA_NAME,
     LEDGER_NAME,
+    MIRROR_DIRECTORY,
     PROJECT_ROOT,
     PROJECT_SETTINGS,
+    ROW_SOURCE,
     SNIPPET_NAME,
+    PageRequest,
+    RowLocation,
+    RowSource,
+    bucket_placed_rows,
     explorer_data,
     games_with_graphs,
+    generate_pages_from,
     generate_performance_page,
     latest_table,
+    machine_coverage,
     published_ledger_path,
+    read_manifest,
 )
 
-from glitchygames.code_tree import staged_code_tree
+from glitchygames.code_tree import commit_code_tree, staged_code_tree
 from glitchygames.exit_codes import ExitCode
 from glitchygames.recording_history import FrameTimeSummary
 from glitchygames.recording_metrics import (
@@ -41,13 +50,15 @@ from glitchygames.recording_metrics import (
     LedgerOrigin,
     LedgerRow,
     PerformanceSeries,
+    PlacedRow,
     ledger_text,
     parse_ledger,
     write_row_files,
 )
 from glitchygames.replay.tools import command
-from glitchygames.replay.tools.performance_pages import PLOTLY_JS_URL
+from glitchygames.replay.tools.performance_pages import PLOTLY_JS_URL, UnreadableLedgerError
 from glitchygames.replay.tools.settings import ProjectSettings
+from tests.explorer_site import make_explorer_site
 from tests.ledger_repositories import clone_with_published_ledger, git
 from tests.test_code_tree import LEDGER_DIRECTORY, PATHS
 from tests.test_recording_metrics import (
@@ -596,3 +607,422 @@ def test_a_live_run_without_a_mean_frame_time_has_an_empty_fps_cell():
     cell = latest_fps_cell(row=row.model_copy(update={'summary': without_frame_times}), paced=True)
 
     assert not cell
+
+
+MAIN_COMMITS = {
+    NEWER_COMMIT: '2026-10-23T12:00:00-07:00',
+    OLDER_COMMIT: OLDER_COMMITTED_AT,
+}
+
+
+def write_mirror(
+    *, mirror: Path, rows: list[LedgerRow], manifest: dict[str, str] | None = None
+) -> dict[str, LedgerRow]:
+    """Fill a mirror the way ``performance_store.sync_down`` does: each row at its key.
+
+    Args:
+        mirror: The mirror's root.
+        rows: The rows to hold, each under ``performance_store.row_key``.
+        manifest: Object key -> main commit lines of ``history/v1/placements.jsonl`` (none: no
+            manifest file).
+
+    Returns:
+        Each row, by its object key.
+
+    """
+    by_key = {performance_store.row_key(row=row): row for row in rows}
+    for key, row in by_key.items():
+        path = mirror / key
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(ledger_text(rows=[row]), encoding='utf-8')
+    if manifest is not None:
+        path = mirror / performance_store.PLACEMENTS_KEY
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            ''.join(
+                json.dumps({'commit': commit, 'key': key}, sort_keys=True) + '\n'
+                for key, commit in sorted(manifest.items())
+            ),
+            encoding='utf-8',
+        )
+    return by_key
+
+
+def test_the_mirror_layout_is_the_stores():
+    """The script can't import the store (mkdocs loads it by path): its copies must agree."""
+    assert MIRROR_DIRECTORY == PROJECT_ROOT / performance_store.DEFAULT_MIRROR
+    assert performance_store.PLACEMENTS_KEY.startswith('history/')
+
+
+def test_git_history_is_still_the_default_source():
+    """The cutover (sub-plan 5, Task 6) flips this, in its own pull request."""
+    assert ROW_SOURCE is RowSource.GIT_HISTORY
+
+
+def test_a_main_commits_row_is_shown_at_that_commit(tmp_path):
+    """A row recording a commit on main is placed at it, dated by main's history."""
+    row = ledger_row(commit=OLDER_COMMIT, committed_at='2020-01-01T00:00:00+00:00')
+    write_mirror(mirror=tmp_path, rows=[row])
+
+    placement = bucket_placed_rows(mirror=tmp_path, main_commits=MAIN_COMMITS)
+
+    (placed,) = placement.rows
+    assert (placed.commit, placed.committed_at) == (OLDER_COMMIT, OLDER_COMMITTED_AT)
+    assert placed.row.key == row.key
+    assert (placement.commit_placed, placement.manifest_placed) == (1, 0)
+
+
+def test_a_branch_commits_row_is_not_shown(tmp_path):
+    """A squash merge discards a branch's commits, so a row recording one has no place on main."""
+    write_mirror(mirror=tmp_path, rows=[ledger_row(commit='f' * 40)])
+
+    placement = bucket_placed_rows(mirror=tmp_path, main_commits=MAIN_COMMITS)
+
+    assert placement.rows == ()
+    assert placement.counts.dropped_off_main == 1
+
+
+def test_a_row_with_uncommitted_changes_is_not_shown(tmp_path):
+    """A trial on a main commit measured other code than that commit's."""
+    trial = ledger_row(commit=NEWER_COMMIT).model_copy(
+        update={'run': with_uncommitted_changes(run(commit=NEWER_COMMIT))}
+    )
+    write_mirror(mirror=tmp_path, rows=[trial])
+
+    placement = bucket_placed_rows(mirror=tmp_path, main_commits=MAIN_COMMITS)
+
+    assert placement.rows == ()
+    assert placement.counts.dropped_uncommitted == 1
+
+
+def test_a_historical_row_is_shown_at_its_manifest_commit_whatever_it_recorded(tmp_path):
+    """The manifest wins: a row recording a branch commit, and one marked uncommitted."""
+    on_a_branch = ledger_row(commit='f' * 40, measured_at='2026-10-22T08:00:00+00:00')
+    uncommitted = ledger_row(commit=NEWER_COMMIT, measured_at='2026-10-22T09:00:00+00:00')
+    uncommitted = uncommitted.model_copy(
+        update={'run': with_uncommitted_changes(run(commit=NEWER_COMMIT))}
+    )
+    keyed = write_mirror(mirror=tmp_path, rows=[on_a_branch, uncommitted])
+    by_row = {row.key: key for key, row in keyed.items()}
+    write_mirror(
+        mirror=tmp_path,
+        rows=[],
+        manifest={by_row[on_a_branch.key]: OLDER_COMMIT, by_row[uncommitted.key]: OLDER_COMMIT},
+    )
+
+    placement = bucket_placed_rows(mirror=tmp_path, main_commits=MAIN_COMMITS)
+
+    assert {(placed.row.key, placed.commit) for placed in placement.rows} == {
+        (on_a_branch.key, OLDER_COMMIT),
+        (uncommitted.key, OLDER_COMMIT),
+    }
+    assert {placed.committed_at for placed in placement.rows} == {OLDER_COMMITTED_AT}
+    assert (placement.manifest_placed, placement.commit_placed) == (2, 0)
+
+
+def test_a_manifest_commit_not_on_main_drops_the_row_counted(tmp_path):
+    """A manifest naming a commit main's history lacks (a stale ref): dropped and counted."""
+    row = ledger_row(commit=NEWER_COMMIT)
+    keyed = write_mirror(mirror=tmp_path, rows=[row])
+    (key,) = keyed
+    write_mirror(mirror=tmp_path, rows=[], manifest={key: 'e' * 40})
+
+    placement = bucket_placed_rows(mirror=tmp_path, main_commits=MAIN_COMMITS)
+
+    assert placement.rows == ()
+    assert placement.counts.dropped_off_main == 1
+    assert placement.manifest_placed == 0
+
+
+@pytest.mark.expected_log(
+    'WARNING', 'scripts.generate_performance_graphs', 'placements manifest names'
+)
+def test_a_manifest_key_the_mirror_lacks_is_counted_not_shown(tmp_path):
+    """A line naming a key the sync did not bring: logged and counted, the build goes on."""
+    row = ledger_row(commit=NEWER_COMMIT)
+    write_mirror(mirror=tmp_path, rows=[row])
+    missing = f'{performance_store.ROWS_PREFIX}macos-arm64/apple-m4-max/{"a" * 40}/x/1.json'
+    write_mirror(mirror=tmp_path, rows=[], manifest={missing: OLDER_COMMIT})
+
+    placement = bucket_placed_rows(mirror=tmp_path, main_commits=MAIN_COMMITS)
+
+    assert placement.manifest_missing == 1
+    assert [placed.row.key for placed in placement.rows] == [row.key]
+
+
+def test_without_a_manifest_every_row_is_placed_by_its_commit(tmp_path):
+    """No manifest file (before the migration): the manifest is empty, not an error."""
+    write_mirror(mirror=tmp_path, rows=[ledger_row(commit=NEWER_COMMIT)])
+
+    assert read_manifest(mirror=tmp_path) == {}
+    assert len(bucket_placed_rows(mirror=tmp_path, main_commits=MAIN_COMMITS).rows) == 1
+
+
+@pytest.mark.expected_log('WARNING', 'scripts.generate_performance_graphs', 'placements manifest')
+def test_an_unreadable_manifest_line_is_skipped_and_counted(tmp_path):
+    """A line that is not a {commit, key} object is logged, never a crash."""
+    path = tmp_path / performance_store.PLACEMENTS_KEY
+    path.parent.mkdir(parents=True)
+    path.write_text('not json\n{"key": "a"}\n{"commit": "b", "key": "k"}\n', encoding='utf-8')
+
+    assert read_manifest(mirror=tmp_path) == {'k': 'b'}
+
+
+PI_CPU_MODEL = 'Raspberry Pi 4'
+
+
+class MainHistory:
+    """A clone whose ``origin/main`` holds a code commit, then a docs-only one (the tip).
+
+    Attributes:
+        clone: The repository.
+        code_commit: The commit that changed the code.
+        tip_commit: The docs-only commit after it: main's tip.
+        code_tree: The code tree of both (a docs-only commit leaves it alone).
+        earlier_code_tree: The code tree before the code commit.
+
+    """
+
+    def __init__(self, *, tmp_path: Path) -> None:
+        """Commit a code change, then a README change, and call that main."""
+        self.clone = clone_with_published_ledger(tmp_path=tmp_path, ledger='')
+        paths = PROJECT_SETTINGS.code_tree_paths
+        self.earlier_code_tree = commit_code_tree(
+            repository=self.clone, commit='origin/main', paths=paths
+        )
+        code = self.clone / 'src' / 'glitchygames' / 'world.py'
+        code.parent.mkdir(parents=True, exist_ok=True)
+        code.write_text('gravity = 9.8\n', encoding='utf-8')
+        git(repository=self.clone, arguments=['add', 'src/glitchygames/world.py'])
+        git(repository=self.clone, arguments=['commit', '--quiet', '-m', 'Gravity'])
+        self.code_commit = git(repository=self.clone, arguments=['rev-parse', 'HEAD']).strip()
+        (self.clone / 'README').write_text('docs only\n', encoding='utf-8')
+        git(repository=self.clone, arguments=['commit', '--quiet', '-am', 'Docs'])
+        self.tip_commit = git(repository=self.clone, arguments=['rev-parse', 'HEAD']).strip()
+        git(repository=self.clone, arguments=['update-ref', 'refs/remotes/origin/main', 'HEAD'])
+        self.code_tree = commit_code_tree(repository=self.clone, commit='HEAD', paths=paths)
+        assert self.code_tree != self.earlier_code_tree
+
+    def row(self, *, cpu_model: str, measured_at: str, code_tree: str | None = None) -> LedgerRow:
+        """Return a row of a machine measured clean at the code commit.
+
+        Returns:
+            The row, naming ``code_tree`` (this history's current one unless given).
+
+        """
+        row = ledger_row(commit=self.code_commit, measured_at=measured_at)
+        return row.model_copy(
+            update={
+                'run': run(commit=self.code_commit, measured_at=measured_at, cpu_model=cpu_model),
+                'code_tree': self.code_tree if code_tree is None else code_tree,
+            }
+        )
+
+    def request(self, *, tmp_path: Path, include_uncommitted_changes: bool = False) -> PageRequest:
+        """Return a build of this clone into tmp_path.
+
+        Returns:
+            The request.
+
+        """
+        return PageRequest(
+            project_root=self.clone,
+            settings=PROJECT_SETTINGS,
+            metrics_directory=tmp_path / 'metrics',
+            pending_path=tmp_path / 'no-pending.jsonl',
+            include_uncommitted_changes=include_uncommitted_changes,
+        )
+
+
+def test_the_pull_request_placeholder_passes_the_explorer_check(tmp_path):
+    """A bucket build with no synced copy writes no AWS-backed page, and the hook accepts it."""
+    metrics = tmp_path / 'metrics'
+    metrics.mkdir()
+    (metrics / 'gone-golden.html').write_text('old', encoding='utf-8')
+    request = PageRequest(
+        project_root=tmp_path,
+        settings=PROJECT_SETTINGS,
+        metrics_directory=metrics,
+        pending_path=tmp_path / 'no-pending.jsonl',
+        include_uncommitted_changes=False,
+    )
+
+    page = generate_pages_from(
+        request=request,
+        rows_from=RowLocation(source=RowSource.BUCKET, mirror=tmp_path / 'never-synced'),
+    )
+
+    assert (page.synced, page.rows) == (False, 0)
+    assert page.removed == ('gone-golden.html',)
+    snippet = (metrics / SNIPPET_NAME).read_text(encoding='utf-8')
+    assert 'not in this build' in snippet
+    data = json.loads((metrics / EXPLORER_DATA_NAME).read_text(encoding='utf-8'))
+    assert data['recordings'] == []
+    assert 'No synced measurements' in data['placeholder']
+    site = make_explorer_site(tmp_path / 'site')
+    (site / 'quality' / 'performance' / 'index.html').write_text(
+        f'<div class="md-content">{snippet}</div>', encoding='utf-8'
+    )
+    (site / 'quality' / 'metrics' / EXPLORER_DATA_NAME).write_bytes(
+        (metrics / EXPLORER_DATA_NAME).read_bytes()
+    )
+    assert mkdocs_hooks.missing_explorer_files(site_directory=site) == []
+
+
+def test_the_script_shows_a_placeholders_notice_in_the_explorers_place():
+    """Without this the explorer would say "No measurements yet." for a build that read none."""
+    script = (PROJECT_ROOT / 'docs' / 'js' / 'performance.js').read_text(encoding='utf-8')
+
+    assert 'data.placeholder' in script
+
+
+def test_the_page_says_what_it_was_built_from(tmp_path, monkeypatch):
+    """The row count and the newest row's time; never the bucket's name or the account."""
+    monkeypatch.setenv(performance_store.ACCOUNT_VARIABLE, '123456789012')
+    monkeypatch.setenv(performance_store.BUCKET_VARIABLE, 'a-stand-in-bucket-name')
+    history = MainHistory(tmp_path=tmp_path)
+    mirror = tmp_path / 'mirror'
+    write_mirror(
+        mirror=mirror,
+        rows=[
+            history.row(cpu_model='Apple M4 Max', measured_at='2026-10-23T20:00:00+00:00'),
+            history.row(cpu_model=PI_CPU_MODEL, measured_at='2026-10-24T01:30:00+00:00'),
+        ],
+    )
+
+    page = generate_pages_from(
+        request=history.request(tmp_path=tmp_path),
+        rows_from=RowLocation(source=RowSource.BUCKET, mirror=mirror),
+    )
+
+    assert (page.source, page.rows, page.placed_rows) == (RowSource.BUCKET, 2, 2)
+    assert page.newest_measured_at == '2026-10-24T01:30:00+00:00'
+    metrics = tmp_path / 'metrics'
+    snippet = (metrics / SNIPPET_NAME).read_text(encoding='utf-8')
+    assert (
+        'Built from 2 measurements in the performance store, the newest measured at '
+        '2026-10-24T01:30:00+00:00.'
+    ) in snippet
+    for path in metrics.iterdir():
+        text = path.read_text(encoding='utf-8')
+        assert '123456789012' not in text, path.name
+        assert 'a-stand-in-bucket-name' not in text, path.name
+
+
+def test_a_machine_without_the_tips_rows_is_named_behind_main(tmp_path):
+    """The Pi measured before the code changed: "no measurement for <tip> yet", and its newest."""
+    history = MainHistory(tmp_path=tmp_path)
+    mirror = tmp_path / 'mirror'
+    write_mirror(
+        mirror=mirror,
+        rows=[
+            history.row(cpu_model='Apple M4 Max', measured_at='2026-10-23T20:00:00+00:00'),
+            history.row(
+                cpu_model=PI_CPU_MODEL,
+                measured_at='2026-10-23T21:00:00+00:00',
+                code_tree=history.earlier_code_tree,
+            ),
+        ],
+    )
+
+    page = generate_pages_from(
+        request=history.request(tmp_path=tmp_path),
+        rows_from=RowLocation(source=RowSource.BUCKET, mirror=mirror),
+    )
+
+    assert [(machine.machine, machine.has_tip_code_tree) for machine in page.behind_main] == [
+        (PI_CPU_MODEL, False)
+    ]
+    snippet = (tmp_path / 'metrics' / SNIPPET_NAME).read_text(encoding='utf-8')
+    assert (
+        f'- {PI_CPU_MODEL}: no measurement for `{history.tip_commit[:7]}` yet '
+        f'(newest: `{history.code_commit[:7]}`)'
+    ) in snippet
+    assert 'Apple M4 Max: no measurement' not in snippet
+
+
+def test_a_machine_with_the_tips_code_tree_is_not_behind_after_a_docs_only_merge(tmp_path):
+    """Its rows are at the code commit; the tip only changed the README: same tree, current."""
+    history = MainHistory(tmp_path=tmp_path)
+    mirror = tmp_path / 'mirror'
+    write_mirror(
+        mirror=mirror,
+        rows=[history.row(cpu_model=PI_CPU_MODEL, measured_at='2026-10-23T21:00:00+00:00')],
+    )
+
+    page = generate_pages_from(
+        request=history.request(tmp_path=tmp_path),
+        rows_from=RowLocation(source=RowSource.BUCKET, mirror=mirror),
+    )
+
+    assert page.behind_main == ()
+    assert 'no measurement for' not in (tmp_path / 'metrics' / SNIPPET_NAME).read_text(
+        encoding='utf-8'
+    )
+
+
+def place_one(*, row: LedgerRow, commit: str) -> PlacedRow:
+    """Return the row placed at a commit dated 2026-10-24.
+
+    Returns:
+        The placed row.
+
+    """
+    return PlacedRow(row=row, commit=commit, committed_at='2026-10-24T00:00:00+00:00')
+
+
+def test_a_machine_with_rows_at_the_tip_commit_itself_is_not_behind():
+    """Placed at the tip: current, whatever code tree its row names."""
+    tip = 'c' * 40
+    row = ledger_row(commit=tip).model_copy(update={'code_tree': '4' * 40})
+
+    (coverage,) = machine_coverage(
+        rows=[place_one(row=row, commit=tip)], tip_commit=tip, tip_code_tree='5' * 40
+    )
+
+    assert coverage.has_tip_code_tree
+    assert coverage.newest_commit == tip
+
+
+def test_the_newest_commit_of_a_machine_is_the_latest_by_date_not_by_order():
+    """Rows come in any order, and dates carry offsets: the newest instant wins."""
+    row = ledger_row(commit=NEWER_COMMIT)
+    earlier = place_one(row=row, commit=OLDER_COMMIT)
+    later = earlier.model_copy(
+        update={'commit': NEWER_COMMIT, 'committed_at': '2026-10-24T00:00:00+08:00'}
+    )
+    # 2026-10-24T00:00+08:00 is 2026-10-23T16:00Z: before the earlier row's 2026-10-24T00:00Z
+    (coverage,) = machine_coverage(
+        rows=[earlier, later], tip_commit='9' * 40, tip_code_tree='8' * 40
+    )
+
+    assert coverage.newest_commit == OLDER_COMMIT
+
+
+def test_the_git_history_source_places_no_rows_and_notes_no_machine(tmp_path):
+    """The two sources share the engine's pages; only the bucket's counts say placed rows."""
+    history = MainHistory(tmp_path=tmp_path)
+    git_page = generate_pages_from(
+        request=history.request(tmp_path=tmp_path),
+        rows_from=RowLocation(source=RowSource.GIT_HISTORY, mirror=tmp_path / 'ignored'),
+    )
+
+    assert (git_page.source, git_page.placed_rows, git_page.behind_main) == (
+        RowSource.GIT_HISTORY,
+        0,
+        (),
+    )
+    assert 'Generated from 0 ledger rows' in (tmp_path / 'metrics' / SNIPPET_NAME).read_text(
+        encoding='utf-8'
+    )
+
+
+def test_a_row_object_that_cannot_be_read_stops_the_build(tmp_path):
+    """A skipped object would read as a measurement that never happened."""
+    mirror = tmp_path / 'mirror'
+    object_path = mirror / performance_store.ROWS_PREFIX / 'macos-arm64' / 'm' / 'history' / 'r'
+    object_path.mkdir(parents=True)
+    (object_path / '1.json').write_bytes(b'\xff\xfe')
+
+    with pytest.raises(UnreadableLedgerError, match=r'1\.json'):
+        bucket_placed_rows(mirror=mirror, main_commits={})
