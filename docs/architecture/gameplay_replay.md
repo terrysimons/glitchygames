@@ -279,6 +279,14 @@ link included) and copies the file in: still never a replacement. A copy that fa
 name it claimed; only a kill during the copy itself can leave a half-written file there, and the
 finished `PATH.partial` is then still beside it.
 
+The same rules hold on every platform. A directory at the final name is refused with
+`IsADirectoryError` before the move. Windows will not rename over a read-only file, so there (and
+only for a regular file, never a link or a directory) a read-only file's bit is cleared and the
+move tried once more (put back if that fails too); a refusal on a writable file, or any other, is
+raised as itself. The exclusive create looks at the name
+first (`os.path.lexists`), because on Windows `O_EXCL` alone does not refuse a dangling symbolic
+link.
+
 The tools that re-record a file on purpose (`record-golden-trace`, `record-session`,
 `--replay-digest`, `scripts/record_golden_traces.py`, `scripts/record_scripted_session.py`) keep
 replacing it, but atomically (owner, 2026-12-27; `--rebaseline` already did): they write the side

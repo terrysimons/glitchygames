@@ -18,13 +18,15 @@
   recording (``TraceWriter``, which a rebaseline's recorder is too) streams into the same
   ``partial_path`` over the whole run and is moved by the same ``publish_aside`` once it closes.
 - ``publish_aside``: the one publish step. ``replace_existing=True`` renames the partial file
-  over the destination. ``False`` never replaces anything: the partial file is linked to the
-  destination name (``os.link``, which fails on any existing name, a dangling symbolic link
-  included) and the partial file removed, so a file that appears at any moment is never lost
-  (``FileExistsError``; sound-migrate). Where the file system cannot link (FAT, exFAT, some
-  network and cloud-sync mounts: ``LINK_UNSUPPORTED_ERRNOS``), the final name is claimed with an
-  exclusive create (``O_CREAT | O_EXCL``, which fails on a taken name and never follows a
-  dangling symbolic link) and the finished file copied into it; a failed copy removes the claimed
+  over the destination (a directory there is refused with ``IsADirectoryError``; on Windows a
+  read-only regular file is made writable and the rename tried once more). ``False`` never
+  replaces anything: the partial file is linked to the destination name (``os.link``, which fails
+  on any existing name, a dangling symbolic link included) and the partial file removed, so a
+  file that appears at any moment is never lost (``FileExistsError``; sound-migrate). Where the
+  file system cannot link (FAT, exFAT, some network and cloud-sync mounts:
+  ``LINK_UNSUPPORTED_ERRNOS``), a name already there (a dangling symbolic link included) is
+  refused, and the final name is claimed with an exclusive create (``O_CREAT | O_EXCL``, which
+  fails on a taken name) and the finished file copied into it; a failed copy removes the claimed
   name. Any other error from the link (a missing folder, a refused permission) is raised as
   itself.
 - ``write_text_whole``: writes a durable record (a file later runs read: a replay-ledger row file,
@@ -41,6 +43,7 @@ from __future__ import annotations
 import errno
 import os
 import shutil
+import stat
 import sys
 from typing import TYPE_CHECKING, Final
 
@@ -121,7 +124,9 @@ def publish_aside(*, aside: Path, destination: Path, replace_existing: bool) -> 
         aside: The finished partial file.
         destination: The output's file.
         replace_existing: True replaces whatever is at the destination (a rename, atomic: the old
-            file or the new is there, never half of either). False hard-links the partial file to
+            file or the new is there, never half of either). A directory there is refused on every
+            platform, and on Windows a read-only file there is made writable and the rename tried
+            once more (``_replace_destination``). False hard-links the partial file to
             the destination name, which fails when anything is there (a dangling symbolic link
             included), so a file that appears at any moment is never lost. Where the file system
             cannot link, the final name is claimed with an exclusive create and the file copied
@@ -129,12 +134,13 @@ def publish_aside(*, aside: Path, destination: Path, replace_existing: bool) -> 
 
     Raises:
         FileExistsError: ``replace_existing`` is False and the destination name is taken.
-        OSError: The move failed, or the link failed for a reason other than a file system
+        OSError: The move failed (a directory at the destination: ``IsADirectoryError``), or the
+            link failed for a reason other than a file system
             without hard links (a missing folder, a refused permission).
 
     """
     if replace_existing:
-        aside.replace(destination)
+        _replace_destination(aside=aside, destination=destination)
         return
     try:
         os.link(aside, destination)
@@ -147,6 +153,51 @@ def publish_aside(*, aside: Path, destination: Path, replace_existing: bool) -> 
         _publish_by_exclusive_copy(aside=aside, destination=destination)
         return
     aside.unlink(missing_ok=True)
+
+
+def _replace_destination(*, aside: Path, destination: Path) -> None:
+    """Rename the finished partial file over the destination, the same on every platform.
+
+    A directory at the destination is refused with ``IsADirectoryError`` before the rename
+    (POSIX says so by itself; Windows only says "Access is denied"). Windows also refuses to
+    replace a read-only file, where POSIX needs only the folder's permission: when the
+    destination is a read-only regular file (not a link, not a directory) and the rename fails
+    with ``PermissionError`` on Windows, its read-only bit is cleared and the rename tried once
+    more; if that fails too the bit is put back. A ``PermissionError`` on a writable file (another
+    process holds it) is raised at once, with nothing changed. Any other failure is raised as
+    itself, and nothing but that one read-only regular file is ever changed.
+
+    Args:
+        aside: The finished partial file.
+        destination: The output's file.
+
+    Raises:
+        IsADirectoryError: The destination is a directory.
+        PermissionError: The rename was refused and the destination is not a read-only regular
+            file, the platform is not Windows, or the second try was refused too.
+        OSError: The second try failed (the read-only bit is put back first).
+
+    """
+    if destination.is_dir() and not destination.is_symlink():
+        raise IsADirectoryError(errno.EISDIR, os.strerror(errno.EISDIR), str(destination))
+    try:
+        aside.replace(destination)
+    except PermissionError:
+        if sys.platform != 'win32' or destination.is_symlink() or not destination.is_file():
+            raise
+        original_mode = destination.stat().st_mode
+        if original_mode & stat.S_IWRITE:
+            # Writable: something else holds it (a share violation); clearing nothing helps
+            raise
+        # Windows refuses to replace a read-only file (its mode has no write bit): clear only
+        # that bit, try once more, and put it back if the retry fails, so a failed publish
+        # leaves the destination exactly as it was
+        destination.chmod(stat.S_IMODE(original_mode) | stat.S_IWRITE)
+        try:
+            aside.replace(destination)
+        except OSError:
+            destination.chmod(stat.S_IMODE(original_mode))
+            raise
 
 
 def _is_a_file_system_without_hard_links(*, error: OSError) -> bool:
@@ -168,20 +219,28 @@ def _is_a_file_system_without_hard_links(*, error: OSError) -> bool:
 
 
 def _publish_by_exclusive_copy(*, aside: Path, destination: Path) -> None:
-    """Publish without a hard link: claim the final name exclusively, copy into it, drop the aside.
+    """Publish without a hard link: claim the final name exclusively, copy into it.
 
-    ``O_CREAT | O_EXCL`` fails when anything is at the name, a dangling symbolic link included
-    (it never follows one), so this never replaces. The one weakness a link does not have: while
-    the copy runs, a reader can see the final name partly written. A copy that fails (a full
-    disk, an interrupt) removes the name this call claimed before it re-raises, so no half-written
-    file is left there; only a kill that gives the process no chance to clean up (SIGKILL, power
-    loss) can leave one, and the finished partial file is then still beside it.
+    A name already there, a dangling symbolic link included, is refused first
+    (``os.path.lexists``: ``O_EXCL`` does not refuse a dangling link on Windows), and
+    ``O_CREAT | O_EXCL`` still guards the race between that check and the create, so this never
+    replaces. The one weakness a link does not have: while the copy runs, a reader can see the
+    final name partly written. A copy that fails (a full disk, an interrupt) removes the name this
+    call claimed before it re-raises, so no half-written file is left there; only a kill that
+    gives the process no chance to clean up (SIGKILL, power loss) can leave one, and the finished
+    partial file is then still beside it. On success the aside is dropped.
 
     Args:
         aside: The finished partial file.
         destination: The output's file (not there; ``FileExistsError`` when it is taken).
 
+    Raises:
+        FileExistsError: Anything, a dangling symbolic link included, is at the destination.
+
     """
+    if os.path.lexists(destination):
+        # O_EXCL alone does not refuse a dangling symbolic link on Windows
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(destination))
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, 'O_BINARY', 0)
     # 0o666: the process's umask narrows it, as it does for any file the process creates
     descriptor = os.open(destination, flags, 0o666)

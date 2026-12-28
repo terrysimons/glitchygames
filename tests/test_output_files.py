@@ -11,8 +11,9 @@ import contextlib
 import errno
 import os
 import shutil
+import stat
 import sys
-from typing import TYPE_CHECKING
+from pathlib import Path
 
 import pytest
 
@@ -25,10 +26,217 @@ from glitchygames.output_files import (
 )
 from tests.interrupted_writes import cut_writes_short
 
-if TYPE_CHECKING:
-    from pathlib import Path
-
 pytestmark = pytest.mark.usefixtures('declared_warnings_only')
+
+
+def _windows_access_denied() -> PermissionError:
+    """What Windows raises when a rename's target is read-only (ERROR_ACCESS_DENIED, 5)."""
+
+    class WindowsPermissionError(PermissionError):
+        winerror = 5
+
+    return WindowsPermissionError(errno.EACCES, 'Access is denied')
+
+
+class TestReplacingAReadOnlyFileOnWindows:
+    """Windows refuses to rename over a read-only file; POSIX does not (owner decision 2026-12-28).
+
+    macOS and Linux cannot run Windows, so ``Path.replace`` is faked from the Windows contract:
+    ``PermissionError`` ([WinError 5] Access is denied) while the target is read-only.
+    """
+
+    @staticmethod
+    def refuse_while_read_only(mocker):
+        """Fake ``Path.replace`` as Windows has it; return the mock to count calls."""
+        real_replace = Path.replace
+
+        def replace(self: Path, target: Path) -> Path:
+            if Path(target).exists() and not os.access(target, os.W_OK):
+                raise _windows_access_denied()
+            return real_replace(self, target)
+
+        return mocker.patch.object(Path, 'replace', autospec=True, side_effect=replace)
+
+    def test_a_read_only_file_is_made_writable_and_replaced_once_more(
+        self, mocker, tmp_path: Path
+    ) -> None:
+        destination = tmp_path / 'golden.jsonl.gz'
+        destination.write_bytes(b'the old NEW')
+        destination.chmod(0o444)
+        mocker.patch.object(sys, 'platform', 'win32')
+        replace = self.refuse_while_read_only(mocker)
+
+        write_aside_then_replace(
+            destination=destination,
+            write=lambda aside: aside.write_bytes(b'the new one'),
+            replace_existing=True,
+        )
+
+        assert destination.read_bytes() == b'the new one'
+        assert replace.call_count == 2
+        assert list(tmp_path.iterdir()) == [destination]
+
+    def test_a_read_only_file_that_is_also_locked_gets_its_bit_back_and_the_error(
+        self, mocker, tmp_path: Path
+    ) -> None:
+        """Read-only and held by another process: one retry, then the file is as it was."""
+        destination = tmp_path / 'golden.jsonl.gz'
+        destination.write_bytes(b'the old NEW')
+        destination.chmod(0o444)
+        mocker.patch.object(sys, 'platform', 'win32')
+        replace = mocker.patch.object(
+            Path, 'replace', autospec=True, side_effect=_windows_access_denied()
+        )
+
+        with pytest.raises(PermissionError, match='Access is denied'):
+            write_aside_then_replace(
+                destination=destination,
+                write=lambda aside: aside.write_bytes(b'the new one'),
+                replace_existing=True,
+            )
+
+        assert replace.call_count == 2
+        assert stat.S_IMODE(destination.stat().st_mode) == 0o444
+        assert destination.read_bytes() == b'the old NEW'
+        assert list(tmp_path.iterdir()) == [destination]
+
+    def test_a_writable_file_that_is_locked_is_raised_at_once_with_no_chmod(
+        self, mocker, tmp_path: Path
+    ) -> None:
+        """A share violation on a writable file: nothing to clear, one attempt, no chmod."""
+        destination = tmp_path / 'golden.jsonl.gz'
+        destination.write_bytes(b'the old NEW')
+        mocker.patch.object(sys, 'platform', 'win32')
+        replace = mocker.patch.object(
+            Path, 'replace', autospec=True, side_effect=_windows_access_denied()
+        )
+        chmod = mocker.patch.object(Path, 'chmod', autospec=True)
+
+        with pytest.raises(PermissionError, match='Access is denied'):
+            write_aside_then_replace(
+                destination=destination,
+                write=lambda aside: aside.write_bytes(b'the new one'),
+                replace_existing=True,
+            )
+
+        assert replace.call_count == 1
+        chmod.assert_not_called()
+        assert destination.read_bytes() == b'the old NEW'
+
+    def test_a_refusal_off_windows_is_raised_as_itself_and_nothing_is_changed(
+        self, mocker, tmp_path: Path
+    ) -> None:
+        destination = tmp_path / 'golden.jsonl.gz'
+        destination.write_bytes(b'the old NEW')
+        destination.chmod(0o444)
+        replace = mocker.patch.object(
+            Path, 'replace', autospec=True, side_effect=PermissionError(errno.EACCES, 'refused')
+        )
+
+        with pytest.raises(PermissionError, match='refused'):
+            write_aside_then_replace(
+                destination=destination,
+                write=lambda aside: aside.write_bytes(b'the new one'),
+                replace_existing=True,
+            )
+
+        assert replace.call_count == 1
+        assert stat.S_IMODE(destination.stat().st_mode) == 0o444
+
+    def test_a_symbolic_link_is_never_changed_and_its_refusal_is_raised(
+        self, mocker, tmp_path: Path
+    ) -> None:
+        """Only the one regular file is made writable, never a link's target."""
+        target = tmp_path / 'target.txt'
+        target.write_bytes(b'target')
+        target.chmod(0o444)
+        destination = tmp_path / 'link.txt'
+        destination.symlink_to(target)
+        mocker.patch.object(sys, 'platform', 'win32')
+        replace = mocker.patch.object(
+            Path, 'replace', autospec=True, side_effect=_windows_access_denied()
+        )
+
+        with pytest.raises(PermissionError, match='Access is denied'):
+            write_aside_then_replace(
+                destination=destination,
+                write=lambda aside: aside.write_bytes(b'new'),
+                replace_existing=True,
+            )
+
+        assert replace.call_count == 1
+        assert stat.S_IMODE(target.stat().st_mode) == 0o444
+
+    def test_a_refusal_with_nothing_at_the_destination_is_raised(
+        self, mocker, tmp_path: Path
+    ) -> None:
+        destination = tmp_path / 'absent.txt'
+        mocker.patch.object(sys, 'platform', 'win32')
+        replace = mocker.patch.object(
+            Path, 'replace', autospec=True, side_effect=_windows_access_denied()
+        )
+
+        with pytest.raises(PermissionError, match='Access is denied'):
+            write_aside_then_replace(
+                destination=destination,
+                write=lambda aside: aside.write_bytes(b'new'),
+                replace_existing=True,
+            )
+
+        assert replace.call_count == 1
+
+    def test_a_symbolic_link_to_a_directory_is_replaced_not_refused(self, tmp_path: Path) -> None:
+        """The rename replaces the link itself, as on every platform."""
+        folder = tmp_path / 'folder'
+        folder.mkdir()
+        destination = tmp_path / 'link'
+        destination.symlink_to(folder, target_is_directory=True)
+
+        write_aside_then_replace(
+            destination=destination,
+            write=lambda aside: aside.write_bytes(b'new'),
+            replace_existing=True,
+        )
+
+        assert not destination.is_symlink()
+        assert destination.read_bytes() == b'new'
+        assert folder.is_dir()
+
+
+class TestADirectoryDestinationIsRefusedTheSameEverywhere:
+    """Windows says only "Access is denied" for a directory: the check comes before the rename."""
+
+    def test_a_directory_raises_is_a_directory_error_before_any_rename(
+        self, mocker, tmp_path: Path
+    ) -> None:
+        destination = tmp_path / 'golden.jsonl.gz'
+        destination.mkdir()
+        mocker.patch.object(sys, 'platform', 'win32')
+        replace = mocker.patch.object(Path, 'replace', autospec=True)
+
+        with pytest.raises(IsADirectoryError, match=r'[Dd]irectory'):
+            write_aside_then_replace(
+                destination=destination,
+                write=lambda aside: aside.write_bytes(b'new'),
+                replace_existing=True,
+            )
+
+        replace.assert_not_called()
+        assert destination.is_dir()
+        assert list(tmp_path.iterdir()) == [destination]
+
+    def test_publish_aside_keeps_the_finished_partial_file_when_it_refuses(
+        self, tmp_path: Path
+    ) -> None:
+        destination = tmp_path / 'golden.jsonl.gz'
+        destination.mkdir()
+        aside = tmp_path / 'golden.jsonl.gz.partial'
+        aside.write_bytes(b'finished')
+
+        with pytest.raises(IsADirectoryError):
+            publish_aside(aside=aside, destination=destination, replace_existing=True)
+
+        assert aside.read_bytes() == b'finished'
 
 
 class TestDestinationRefusal:
@@ -270,6 +478,29 @@ class TestWriteAsideWithoutReplacing:
                 destination=destination, write=self.write_text('new\n'), replace_existing=False
             )
 
+        assert destination.is_symlink()
+        assert not target.exists()
+
+    @pytest.mark.parametrize('no_hard_links', [errno.EPERM], indirect=True)
+    def test_without_hard_links_a_dangling_link_is_refused_even_where_exclusive_create_follows_it(
+        self, no_hard_links, mocker, tmp_path: Path
+    ) -> None:
+        """Windows' ``O_EXCL`` follows a dangling symbolic link: the name is looked at first.
+
+        Faked from that contract: ``os.open`` on the dangling link succeeds (and would write
+        through it to the target). The refusal must come before it is ever called.
+        """
+        destination = tmp_path / 'link.txt'
+        target = tmp_path / 'nowhere.txt'
+        destination.symlink_to(target)
+        opened = mocker.patch.object(os, 'open', side_effect=AssertionError('opened the link'))
+
+        with pytest.raises(FileExistsError):
+            write_aside_then_replace(
+                destination=destination, write=self.write_text('new\n'), replace_existing=False
+            )
+
+        opened.assert_not_called()
         assert destination.is_symlink()
         assert not target.exists()
 
