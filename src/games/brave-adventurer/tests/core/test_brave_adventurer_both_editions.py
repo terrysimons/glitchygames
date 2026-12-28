@@ -8,6 +8,7 @@ hitboxes, world space, input, saves, the HUD, each game's main() and its level m
 import itertools
 import math
 import os
+import random
 import types
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
@@ -51,6 +52,7 @@ from brave_adventurer_papyrus.levels import PapyrusLevelManager
 from glitchygames.camera import FollowAxes
 from glitchygames.checks import required
 from glitchygames.collision.layers import collision_rect_offset, get_sprite_collision_rect
+from glitchygames.collision.solids import world_x_flush_left_of, world_x_flush_right_of
 from glitchygames.display_mode import set_display_mode
 from glitchygames.engine.game_engine import CURRENT_ENGINE_SLOT
 from glitchygames.engine_context import current_context
@@ -2191,3 +2193,155 @@ class TestSpritesWithoutEngineHooks:
             assert pair.remover.ticks >= 1
             assert pair.victim.ticks == 0
             assert not pair.victim.alive()
+
+
+def _reference_resolve_enemy_terrain_collisions(scene):
+    """The scarab-terrain pass as it was before the nearby-terrain change (the oracle).
+
+    Every scarab checks every ground segment and every wall, asking each one's snapped left edge
+    every time (bugs/2026-12-28-brave-enemies-check-only-nearby-terrain.md).
+    """
+    scarab_class = scene._scarab_class()
+    for enemy in scene.enemy_sprites:
+        if not isinstance(enemy, scarab_class):
+            continue
+        scarab_rect = get_sprite_collision_rect(enemy)
+        _, scarab_offset_y = collision_rect_offset(enemy)
+        scarab_feet = scarab_offset_y + scarab_rect.height
+        scarab_bottom = enemy.world_y + scarab_feet
+        landed = False
+        if scene.ground_sprites:
+            scarab_center_x = get_sprite_collision_rect(enemy).centerx
+            for ground_segment in scene.ground_sprites:
+                segment_left = scene._snapped_terrain_left(ground_segment)
+                segment_right = segment_left + ground_segment.segment_width
+                over_segment = scarab_center_x >= segment_left and scarab_center_x < segment_right
+                if over_segment and scarab_bottom >= GROUND_Y and enemy.velocity_y >= 0:
+                    enemy.world_y = float(GROUND_Y - scarab_feet)
+                    enemy.velocity_y = 0.0
+                    enemy.on_ground = True
+                    landed = True
+                    break
+        pit_floor_y = scene.screen_height - scarab_feet
+        if not landed and scarab_bottom >= scene.screen_height:
+            enemy.world_y = float(pit_floor_y)
+            enemy.velocity_y = 0.0
+            enemy.on_ground = True
+        for wall in scene.wall_sprites:
+            wall_left = scene._snapped_terrain_left(wall)
+            wall_right = wall_left + STONE_WALL_WIDTH
+            scarab_rect = get_sprite_collision_rect(enemy)
+            scarab_offset_x, _ = collision_rect_offset(enemy)
+            if scarab_rect.right > wall_left and scarab_rect.left < wall_right:
+                if enemy.roll_speed < 0:
+                    enemy.world_x = world_x_flush_right_of(
+                        solid_right=wall_right, collision_offset_x=scarab_offset_x
+                    )
+                else:
+                    enemy.world_x = world_x_flush_left_of(
+                        solid_left=wall_left,
+                        collision_offset_x=scarab_offset_x,
+                        collision_width=scarab_rect.width,
+                    )
+                enemy.roll_speed = -enemy.roll_speed
+
+
+def _scarab_state(scarab):
+    return (
+        scarab.world_x,
+        scarab.world_y,
+        scarab.velocity_y,
+        scarab.on_ground,
+        scarab.roll_speed,
+    )
+
+
+def _terrain_row(scene, *, ground_lefts, wall_lefts, scarab_xs, scarab_ys):
+    """Put terrain and scarabs in the scene; return the scarabs."""
+    group = pygame.sprite.LayeredDirty()
+    scene.ground_sprites[:] = [
+        GroundSegment(world_x=float(left), segment_width=width, groups=group)
+        for left, width in ground_lefts
+    ]
+    scene.wall_sprites[:] = [
+        StoneWall(world_x=float(left), wall_height=60, groups=group) for left in wall_lefts
+    ]
+    scarabs = []
+    for scarab_x, scarab_y in zip(scarab_xs, scarab_ys, strict=True):
+        scarab = _make_scarab(scene)
+        scarab.world_x = float(scarab_x)
+        scarab.world_y = float(scarab_y)
+        scarab.velocity_y = 100.0
+        scarab.roll_speed = -80.0 if scarab_x % 2 else 80.0
+        scarabs.append(scarab)
+    scene.enemy_sprites[:] = scarabs
+    return scarabs
+
+
+class TestEnemiesCheckOnlyNearbyTerrain:
+    """A scarab's terrain pass asks each piece's edge once a frame and reads only what is near."""
+
+    def test_every_pieces_left_edge_is_asked_once_however_many_scarabs_there_are(
+        self, adventurer_scene, mocker
+    ):
+        scene = adventurer_scene
+        ground = [(index * 100, 90) for index in range(12)]
+        _terrain_row(
+            scene,
+            ground_lefts=ground,
+            wall_lefts=[150 + index * 100 for index in range(8)],
+            scarab_xs=[40, 330, 560, 905],
+            scarab_ys=[GROUND_Y - 10] * 4,
+        )
+        asked = mocker.spy(scene, '_snapped_terrain_left')
+
+        scene._resolve_enemy_terrain_collisions()
+
+        assert asked.call_count == len(scene.ground_sprites) + len(scene.wall_sprites)
+
+    @pytest.mark.parametrize('seed', range(40))
+    def test_results_match_the_every_piece_check(self, adventurer_scene, seed):
+        """Property: any terrain (sorted or not, overlapping or not) gives the old results."""
+        generator = random.Random(seed)
+        scene = adventurer_scene
+        ground = [
+            (generator.randrange(0, 1500), generator.choice([30, 90, 200, 600]))
+            for _ in range(generator.randrange(0, 9))
+        ]
+        walls = [generator.randrange(0, 1500) for _ in range(generator.randrange(0, 9))]
+        if generator.random() < 0.5:
+            ground.sort()
+            walls.sort()
+        scarab_xs = [generator.randrange(0, 1500) for _ in range(6)]
+        scarab_ys = [generator.choice([GROUND_Y - 30, GROUND_Y - 4, 470]) for _ in range(6)]
+        scarabs = _terrain_row(
+            scene,
+            ground_lefts=ground,
+            wall_lefts=walls,
+            scarab_xs=scarab_xs,
+            scarab_ys=scarab_ys,
+        )
+        reference_scarabs = [_make_scarab(scene) for _ in scarabs]
+        for reference, scarab in zip(reference_scarabs, scarabs, strict=True):
+            reference.world_x = scarab.world_x
+            reference.world_y = scarab.world_y
+            reference.velocity_y = scarab.velocity_y
+            reference.roll_speed = scarab.roll_speed
+
+        scene._resolve_enemy_terrain_collisions()
+        scene.enemy_sprites[:] = reference_scarabs
+        _reference_resolve_enemy_terrain_collisions(scene)
+
+        assert [_scarab_state(scarab) for scarab in scarabs] == [
+            _scarab_state(scarab) for scarab in reference_scarabs
+        ]
+
+    @pytest.mark.parametrize('scene_class', GAME_SCENE_CLASSES, ids=lambda cls: cls.__name__)
+    def test_the_levels_lists_are_sorted_by_their_snapped_left_edge(self, scene_class):
+        """The levels build ground and walls left to right, so the pass may bisect them."""
+        _start_display()
+        scene = scene_class(options={'input_mode': 'joystick'})
+
+        for terrain in (scene.ground_sprites, scene.wall_sprites):
+            lefts = [scene._snapped_terrain_left(piece) for piece in terrain]
+            assert lefts == sorted(lefts)
