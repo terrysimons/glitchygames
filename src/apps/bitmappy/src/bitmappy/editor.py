@@ -576,7 +576,7 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         collided_sprites = self.sprites_at_position(pos=event.pos)
         # A sprite under the pointer may lack the handler (one with only other mouse handlers),
         # so each is asked first; a film strip's returns True when it took the release
-        for sprite in collided_sprites:
+        for sprite in self.sprites_not_removed(collided_sprites):
             release_handler = sprite_method(sprite, 'on_right_mouse_button_up_event')
             if release_handler is not None and release_handler(event):
                 return

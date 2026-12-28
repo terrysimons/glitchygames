@@ -6746,3 +6746,41 @@ def test_a_sprite_the_editor_removed_during_an_event_gets_no_more_of_it(handler_
         assert handler_name in remover.handed
         assert not victim.alive()
         assert handler_name not in victim.handed
+
+
+class _RightReleaseWatcher(pygame.sprite.DirtySprite):
+    """A pygame sprite taking only the right release, which it does not take (returns False)."""
+
+    def __init__(self, *, rect: pygame.Rect, layer: int) -> None:
+        super().__init__()
+        self.image = pygame.Surface(rect.size)
+        self.rect = rect
+        self._layer = layer
+        self.removes: _RightReleaseWatcher | None = None
+        self.released = 0
+
+    def on_right_mouse_button_up_event(self, event: object) -> bool:
+        """Note the release, remove the other sprite, and leave the release to the next."""
+        self.released += 1
+        if self.removes is not None:
+            self.removes.kill()
+        return False
+
+
+@pytest.mark.draws_frames
+def test_a_sprite_removed_by_an_earlier_right_release_handler_is_not_asked():
+    """The editor asks each sprite under a right release in turn; a removed one is skipped."""
+    with running_editor_with_posted_input(UndoingEditor) as editor:
+        place = editor.empty_place()
+        rect = pygame.Rect(place[0] - 3, place[1] - 3, 6, 6)
+        remover = _RightReleaseWatcher(rect=rect, layer=50)
+        victim = _RightReleaseWatcher(rect=rect.copy(), layer=51)
+        remover.removes = victim
+        editor.scene.all_sprites.add(remover, victim)
+        editor.run_frame()
+
+        editor.press_button(place, button=3)
+
+        assert remover.released >= 1
+        assert not victim.alive()
+        assert victim.released == 0

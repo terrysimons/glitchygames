@@ -79,7 +79,7 @@ def skipping_removed[Item](
     Presence is asked as each item is reached, so a callback's removal of a later item is seen.
 
     Args:
-        items: What to walk: a snapshot is taken at once.
+        items: What to walk: a snapshot is taken when the walk starts (its first item).
         still_present: Whether an item is still where it was (``sprite in group``).
 
     Yields:

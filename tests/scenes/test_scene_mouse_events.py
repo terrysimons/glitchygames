@@ -1452,3 +1452,40 @@ def test_a_sprite_removed_and_added_back_during_a_dispatch_still_gets_the_event(
         stage.mouse_down(OVER_THE_SPRITE, button=1)
 
         assert _calls(other, 'on_left_mouse_button_down_event') != []
+
+
+class FocusedSpriteThatRemovesAnother(MouseSprite):
+    """A focused sprite whose loss of focus removes another sprite (a text box closing a panel)."""
+
+    def __init__(self, *, rect: tuple[int, int, int, int], layer: int = 0):
+        """Make the sprite, focused; ``victim`` is set by the test."""
+        super().__init__(rect=rect, layer=layer)
+        self.is_active = True
+        self.victim: FocusedSpriteThatRemovesAnother | None = None
+        self.focus_losses = 0
+
+    def on_focus_lost(self):
+        """Note the loss and remove the victim."""
+        self.focus_losses += 1
+        if self.victim is not None:
+            self.victim.kill()
+
+
+@pytest.mark.draws_frames
+def test_a_focused_sprite_removed_while_the_focus_is_taken_is_not_told_it_lost_it():
+    """A press elsewhere takes the focus from each focused sprite in turn.
+
+    The first one's loss removes the second, which is then no longer in the scene and is told
+    nothing (removed means skipped, the owner, 2026-12-28).
+    """
+    with running_widgets() as stage:
+        first = FocusedSpriteThatRemovesAnother(rect=SPRITE_RECT, layer=0)
+        second = FocusedSpriteThatRemovesAnother(rect=SPRITE_RECT, layer=1)
+        first.victim = second
+        _add(stage, first, second)
+
+        stage.mouse_down(BESIDE_THE_SPRITE, button=1)
+
+        assert first.focus_losses == 1
+        assert not second.alive()
+        assert second.focus_losses == 0

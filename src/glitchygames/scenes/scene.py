@@ -5366,7 +5366,7 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
 
         """
         # Every focused sprite has is_active (_get_focused_sprites)
-        for sprite in focused_sprites:
+        for sprite in self.sprites_not_removed(focused_sprites):
             self.log.debug('Unfocusing %s', type(sprite).__name__)
             sprite.is_active = False
             call_sprite_handler(sprite, 'on_focus_lost')

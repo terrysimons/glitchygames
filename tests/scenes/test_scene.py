@@ -102,6 +102,12 @@ def _only_these_event_types_blocked(blocked_types: set[int]) -> Generator[None]:
                 pygame.event.set_allowed(event_type)
 
 
+class SpriteWithoutFocusLoss(pygame.sprite.DirtySprite):
+    """pygame's own sprite, focused, with no ``on_focus_lost`` handler."""
+
+    is_active: bool = True
+
+
 class RecordingSprite(pygame.sprite.DirtySprite):
     """A real 8x8 sprite for a real sprite group that notes what the scene asks of it."""
 
@@ -1167,27 +1173,25 @@ class TestSceneFocusManagement:
         result = scene._get_focused_sprites()
         assert result == []
 
-    def test_unfocus_sprites(self, mocker):
-        """Test _unfocus_sprites deactivates sprites."""
+    def test_unfocus_sprites(self):
+        """Test _unfocus_sprites deactivates sprites (real ones, in the scene's group)."""
         scene = Scene()
-
-        sprite = mocker.Mock()
-        sprite.is_active = True
-        sprite.on_focus_lost = mocker.Mock()
+        sprite = RecordingSprite(is_active=True)
+        scene.all_sprites.add(sprite)
 
         scene._unfocus_sprites([sprite])
 
         assert sprite.is_active is False
-        sprite.on_focus_lost.assert_called_once()
+        assert sprite.focus_lost_count == 1
 
-    def test_unfocus_sprites_without_on_focus_lost(self, mocker):
-        """Test _unfocus_sprites with sprite that lacks on_focus_lost."""
+    def test_unfocus_sprites_without_on_focus_lost(self):
+        """Test _unfocus_sprites with a pygame sprite that lacks on_focus_lost."""
         scene = Scene()
-
-        sprite = mocker.Mock(spec=['active'])
-        sprite.is_active = True
+        sprite = SpriteWithoutFocusLoss()
+        scene.all_sprites.add(sprite)
 
         scene._unfocus_sprites([sprite])
+
         assert sprite.is_active is False
 
     def test_handle_focus_management_unfocuses_when_no_focusable(self, mocker):

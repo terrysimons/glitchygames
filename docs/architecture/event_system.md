@@ -1341,8 +1341,9 @@ closes a dialog removes the dialog's buttons). The rule, the same as for collisi
   handed it, as before.
 
 `glitchygames.sprite_calls.skipping_removed` is the one walk; `Scene.sprites_not_removed` applies
-it to the scene's sprites (`hand_press_to_sprites`, every drag and drop handler, Bitmappy's own
-sprite loops), and `SceneManager.record_control_event` to the control event handlers. A release
+it to the scene's sprites (`hand_press_to_sprites`, every drag and drop handler, the focus loss in
+`_unfocus_sprites`, Bitmappy's own sprite loops); `ui/menus.py`'s loops over the sprites under the
+pointer use `skipping_removed` directly, and `SceneManager.record_control_event` to the control event handlers. A release
 already asked each sprite as it was reached (`hand_release_to_pressed_sprites`).
 
 ## A press takes the keyboard focus
