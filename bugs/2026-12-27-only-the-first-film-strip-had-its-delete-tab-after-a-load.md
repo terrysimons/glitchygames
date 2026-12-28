@@ -23,7 +23,7 @@
   only build step that reads `parent_scene` (`create_film_tabs`; the rendering and event reads
   happen after the strip exists), and `_create_single_film_strip` is the only place a strip widget
   is built (covered).
-- **Not fixed (own row in plans/future-work.md)**: a strip the editor is not on can still have no
+- **Not fixed here (fixed 2026-12-28: bugs/2026-12-28-a-strip-the-editor-is-not-on-lost-its-own-animation-and-tabs.md)**: a strip the editor is not on can still have no
   tabs at all after an add, a delete or an undo (`FilmStripWidget.current_animation == ''`); a test
   of "every strip has its delete tab after an animation is added" fails for that reason, and was
   left out.

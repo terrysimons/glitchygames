@@ -811,10 +811,10 @@ class TestAnUnselectedStripShowsItsOwnFrameCount:
             editor.scene.film_strip_coordinator.delete_animation('strip_4', confirmed=True)
 
             # strip_2 has two frames and is not the selected strip (strip_1 is): after the delete
-            # its widget has no current animation of its own
+            # its widget still names its own animation
             assert editor.scene.selected_animation == 'strip_1'
             strip = editor.strip_sprite('strip_2').film_strip_widget
-            assert not strip.current_animation
+            assert strip.current_animation == 'strip_2'
             frames = strip.animated_sprite.animation_data['strip_2']
             counters.clear()
             for index, frame in enumerate(frames):

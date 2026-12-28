@@ -1922,7 +1922,7 @@ class TestSwitchToFilmStrip:
         coordinator.switch_to_film_strip('walk', 2)
 
         assert idle_widget.is_selected is False
-        assert not idle_widget.current_animation
+        assert idle_widget.current_animation == 'idle'
         assert _sprite_of(bitmap_editor, 'idle').dirty == 1
         assert _strip_animated_sprite(idle_widget).dirty == 1
         assert walk_widget.is_selected is True
@@ -1997,7 +1997,7 @@ class TestScrollToCurrentAnimation:
         assert bitmap_editor.film_strip_scroll_offset == 0
         assert bitmap_editor.selected_animation == 'a'
         assert _widget(bitmap_editor, 'a').current_animation == 'a'
-        assert not _widget(bitmap_editor, 'b').current_animation
+        assert _widget(bitmap_editor, 'b').current_animation == 'b'
 
     def test_animation_below_the_view_scrolls_down(self, bitmap_editor, tmp_path):
         """An animation below the visible strips scrolls down to show it last."""
@@ -2286,15 +2286,16 @@ class TestUpdateFilmStripSelection:
     """_update_film_strip_selection needs a canvas."""
 
     def test_strips_of_other_animations_are_cleared(self, bitmap_editor, tmp_path):
-        """The canvas's strip keeps its animation; every other strip's is cleared."""
+        """Every strip keeps its own animation; the others' frame goes back to the first."""
         coordinator = _open(bitmap_editor, tmp_path, {'walk': 1, 'idle': 1})
         bitmap_editor.canvas.show_frame('walk', 0)
-        _widget(bitmap_editor, 'idle').current_animation = 'idle'
+        _widget(bitmap_editor, 'idle').current_frame = 1
 
         coordinator._update_film_strip_selection()
 
         assert _widget(bitmap_editor, 'walk').current_animation == 'walk'
-        assert not _widget(bitmap_editor, 'idle').current_animation
+        assert _widget(bitmap_editor, 'idle').current_animation == 'idle'
+        assert _widget(bitmap_editor, 'idle').current_frame == 0
 
 
 class TestClearFilmStripsForNewCanvas:
