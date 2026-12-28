@@ -445,3 +445,23 @@ def test_benchmark_the_path_rule_on_strings_that_are_not_paths(benchmark):
         return [plain_value(value=text, depth=1, sprite_ids=None) for text in strings]
 
     assert benchmark(send_each) == strings
+
+
+def test_benchmark_hitbox_bounds_of_sprites_sharing_one_compile(benchmark):
+    """What thirty-two sprites loaded from one file pay to read every frame's hitbox bounds.
+
+    The compile's frames are shared and never changed, so the bounds are measured once for all
+    of them (``SpriteFrame.opaque_bounds``), not once per sprite.
+    """
+    sprite_count = 32
+
+    def load_sprites():
+        return ([SpriteFactory.load_sprite() for _ in range(sprite_count)],), {}
+
+    def read_every_bounds(sprites):
+        for sprite in sprites:
+            for frames in sprite.animation_data.values():
+                for frame in frames:
+                    frame.opaque_bounds()
+
+    benchmark.pedantic(read_every_bounds, setup=load_sprites, rounds=50)

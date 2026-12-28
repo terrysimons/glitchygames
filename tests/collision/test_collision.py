@@ -597,6 +597,22 @@ class TestOpaqueBounds:
 class TestVisiblePixelCollisionRect:
     """Collision rects default to the visible pixels of the sprite's image."""
 
+    def test_a_sprite_redrawn_in_place_collides_where_it_is_drawn_now(self):
+        """Clockwork's Tinker redraws its pose into one surface every tick; the rect follows.
+
+        Only frames the engine never changes are measured once (SpriteFrame.opaque_bounds): a
+        cache keyed by the surface would keep the first pose's rect here.
+        """
+        sprite = ImageWorldSprite(image=pygame.Surface((20, 20), pygame.SRCALPHA))
+        sprite.image.fill((0, 255, 0, 255), pygame.Rect(2, 10, 6, 10))
+        assert get_collision_rect(sprite, 0, 0) == pygame.Rect(2, 10, 6, 10)
+
+        sprite.image.fill((0, 0, 0, 0))
+        sprite.image.fill((0, 255, 0, 255), pygame.Rect(2, 2, 16, 18))
+
+        assert get_collision_rect(sprite, 0, 0) == pygame.Rect(2, 2, 16, 18)
+        assert get_sprite_collision_rect(sprite) == pygame.Rect(2, 2, 16, 18)
+
     def test_world_sprite_rect_is_trimmed_to_visible_pixels(self):
         """A ball-like world sprite at (100, 50) collides as the 10x10 circle box."""
         sprite = ImageWorldSprite(image=_ball_like_image(), world_x=100.0, world_y=50.0)

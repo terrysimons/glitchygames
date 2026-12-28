@@ -8,9 +8,11 @@ import pygame
 import pytest
 
 from brave_adventurer.game import BraveAdventurerScene
+from brave_adventurer.terrain import GoldScarab
 from brave_adventurer_core.constants import GROUND_Y
 from brave_adventurer_core.terrain import GroundSegment, StoneWall
 from brave_adventurer_papyrus.game import PapyrusBraveAdventurerScene
+from glitchygames.collision.layers import get_sprite_collision_rect
 from glitchygames.display_mode import set_display_mode
 
 SCREEN_SIZE = (800, 480)
@@ -41,3 +43,16 @@ def test_benchmark_every_scarabs_terrain_pass_in_a_frame(benchmark, scene_class)
         scarab.world_x = float(index * 1500 + 40)
         scarab.world_y = float(GROUND_Y - 30)
     benchmark(scene._resolve_enemy_terrain_collisions)
+
+
+def test_benchmark_a_gold_scarabs_collision_rect(benchmark):
+    """Benchmark the collision rect of a gold scarab, asked for every frame it is near."""
+    if not pygame.get_init():
+        pygame.init()
+    if pygame.display.get_surface() is None:
+        set_display_mode(size=SCREEN_SIZE)
+    scarab = GoldScarab(500.0, 200.0, pygame.sprite.LayeredDirty())
+
+    rect = benchmark(get_sprite_collision_rect, scarab)
+
+    assert rect.size == scarab.image.get_bounding_rect().size

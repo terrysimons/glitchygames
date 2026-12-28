@@ -5432,6 +5432,34 @@ class TestSharedFrames:
         for sprite in sprites:
             assert all(frame.is_sharing for frame in self._frames(sprite))
 
+    def test_sprites_of_one_compile_measure_each_frame_once_between_them(self, tmp_path, mocker):
+        """Hitbox bounds are measured once per compiled frame, not once per sprite sharing it."""
+        sprites = [self._load(tmp_path) for _ in range(4)]
+        frame_count = sum(len(frames) for frames in sprites[0].animation_data.values())
+        measure_spy = mocker.spy(frame_module, 'measure_opaque_bounds')
+
+        for sprite in sprites:
+            for frames in sprite.animation_data.values():
+                for frame in frames:
+                    frame.opaque_bounds()
+
+        assert measure_spy.call_count == frame_count
+        for sprite in sprites:
+            assert all(frame.is_sharing for frame in self._frames(sprite))
+
+    def test_a_frame_that_stops_sharing_measures_its_own_surface(self, tmp_path):
+        """Bounds shared by the compile never follow a frame that drew into its own copy."""
+        sprites = [self._load(tmp_path), self._load(tmp_path)]
+        mine, theirs = (next(iter(sprite.animation_data.values()))[0] for sprite in sprites)
+        shared_bounds = mine.opaque_bounds()
+
+        mine.image.fill((0, 0, 0, 0))
+        mine.image.fill((9, 9, 9, 255), pygame.Rect(1, 1, 1, 1))
+
+        assert not mine.is_sharing
+        assert mine.opaque_bounds() == pygame.Rect(1, 1, 1, 1)
+        assert theirs.opaque_bounds() == shared_bounds
+
     def test_each_sprite_keeps_its_own_playback(self, tmp_path):
         """Two sprites from one file show different frames when set to."""
         first = self._load(tmp_path)
