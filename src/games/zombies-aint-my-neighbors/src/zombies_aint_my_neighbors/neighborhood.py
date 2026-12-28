@@ -52,7 +52,7 @@ from typing import TYPE_CHECKING, Any, Final, override
 
 import pygame
 
-from glitchygames.camera import Camera2D
+from glitchygames.camera import Camera2D, TileAxes
 from glitchygames.effects.shake import Shake, ShakeStyle, ShakeTarget
 from glitchygames.input.state import current_input
 from glitchygames.randomness import random_stream
@@ -121,6 +121,8 @@ type Colour = tuple[int, int, int]
 # The yard: two screens by two (no tiles until the props BOM)
 YARD_WIDTH: Final = 1600
 YARD_HEIGHT: Final = 960
+# The memory the yard layer's reused tiles may hold (see NeighborhoodScene.setup)
+YARD_TILE_CACHE_BYTES: Final = 8 * 1024 * 1024
 # Kids walk this many pixels a second: two and a half kid heights
 WALK_SPEED: Final = 120.0
 # The group's span is kept inside the screen less this margin on every side
@@ -510,6 +512,12 @@ class NeighborhoodScene(RosterScene):
             draw_function=draw_yard,
             layer_depth=YARD_LAYER,
             groups=self.all_sprites,
+            # The lawn and hedges are fixed in the world, so the yard is a translation of itself
+            # along both axes: frames are composed from 800x480 tiles (half the redraw's cost,
+            # bugs/2026-12-28-parallax-layers-draw-less.md). A frame touches up to four tiles of
+            # 1.5 MiB; the cap holds five
+            reuse_tiles=TileAxes.BOTH,
+            tile_cache_bytes=YARD_TILE_CACHE_BYTES,
         )
         self._yard_drawn = True
 

@@ -10,6 +10,7 @@ engine so every game gets viewport support for free.
 
 from __future__ import annotations
 
+import collections
 import enum
 import logging
 import math
@@ -41,6 +42,29 @@ DEFAULT_VISIBILITY_MARGIN = 64.0
 REFERENCE_FPS = 60.0
 
 
+# The most memory one layer's reused tiles may hold (see ParallaxLayer's `reuse_tiles`)
+DEFAULT_TILE_CACHE_BYTES = 32 * 1024 * 1024
+
+# The fractional part of an offset where round() ties (half to even), so the parity of the whole
+# part decides the rounding
+ROUNDING_TIE_FRACTION = 0.5
+
+# A fractional part this close to (but not at) 0, 0.5 or 1 sits at a rounding threshold of
+# `world - offset`: whether it rounds up or down depends on the last bit of a sum, which differs
+# between a tile's coordinates and the screen's. Such an offset is redrawn directly
+THRESHOLD_GUARD = 1e-6
+
+
+class TileAxes(enum.Enum):
+    """The axes along which a layer's drawing is a translation of itself (`reuse_tiles`)."""
+
+    # The draw function's offset_x moves its drawing sideways; offset_y does not move it up or
+    # down (a horizontal scroller's layers)
+    X = enum.auto()
+    # Both offsets move the drawing (a layer scrolling in both directions, such as a lawn)
+    BOTH = enum.auto()
+
+
 class FollowAxes(enum.Flag):
     """Which camera axes follow the target; an unfollowed axis keeps the camera where it is."""
 
@@ -70,6 +94,18 @@ class ParallaxLayer(Sprite):
     stay transparent. `verify_band=True` checks that after every draw and raises ValueError
     when the draw function drew outside the band (the games turn it on in strict mode, which
     the tests run in); without it a draw outside the band is silently never shown.
+
+    A layer whose drawing is a pure translation may opt in to `reuse_tiles`: instead of calling
+    the draw function whenever the offset changes, it draws screen-sized tiles of the layer once
+    and composes each frame from them. The contract (the tests of each opted-in layer prove it
+    pixel for pixel against a direct redraw): drawing at offset + d, for a whole number d along
+    the tiled axes, shows the drawing at offset shifted by d, and `TileAxes.X` layers do not
+    move with offset_y. A tile is made by calling the draw function once at the tile's origin
+    plus the offset's fractional part, so every number the function computes is the same value
+    as in a direct redraw, and a tie in round() (a fractional part of exactly 0.5, which rounds
+    to even) is made at the same parity. Tiles are kept per layer, least recently used first
+    out, within `tile_cache_bytes`; `tile_hits` and `tile_misses` count how often a frame
+    found its tiles. Not for an `animated` layer.
     """
 
     def __init__(
@@ -84,6 +120,8 @@ class ParallaxLayer(Sprite):
         animated: bool = False,
         band: pygame.Rect | None = None,
         verify_band: bool = False,
+        reuse_tiles: TileAxes | None = None,
+        tile_cache_bytes: int = DEFAULT_TILE_CACHE_BYTES,
     ) -> None:
         """Initialize a parallax background layer.
 
@@ -101,10 +139,15 @@ class ParallaxLayer(Sprite):
                 or None (the default: the whole surface, as before).
             verify_band: True to check, after every draw, that nothing was drawn outside the
                 band (see the class docstring). Ignored without a band.
+            reuse_tiles: The axes along which the drawing is a translation of itself, to
+                compose frames from cached tiles (see the class docstring), or None (the
+                default: call the draw function whenever the offset changes).
+            tile_cache_bytes: The most memory the layer's tiles may hold.
 
         Raises:
             ValueError: If the band is not inside the surface, or (when verifying) the draw
-                function drew outside it.
+                function drew outside it, or tiles are asked for an animated layer or
+                (TileAxes.BOTH) with a band.
 
         """
         super().__init__(
@@ -130,6 +173,27 @@ class ParallaxLayer(Sprite):
             # LayeredDirty blits source_rect of the image at rect: just the band, in place
             self.rect = band.copy()
             self.source_rect = band.copy()
+        if reuse_tiles is not None and animated:
+            message = 'ParallaxLayer reuse_tiles needs a layer that draws only from its offset'
+            raise ValueError(message)
+        if reuse_tiles is TileAxes.BOTH and band is not None:
+            message = 'ParallaxLayer TileAxes.BOTH tiles are whole: a band needs TileAxes.X'
+            raise ValueError(message)
+        self.reuse_tiles = reuse_tiles
+        self.tile_cache_bytes = tile_cache_bytes
+        # Tiles are whole multiples of two pixels wide and high, so a tile's origin keeps the
+        # parity of the offset (see _tile_pieces)
+        self._tile_width = screen_width - screen_width % 2
+        self._tile_height = screen_height - screen_height % 2
+        # (tile column, tile row, parity x, parity y, fraction x, fraction y or offset y) -> tile
+        self._tiles: collections.OrderedDict[
+            tuple[int, int, int, int, float, float], pygame.Surface
+        ]
+        self._tiles = collections.OrderedDict()
+        self._tile_bytes = 0
+        self._tile_scratch: pygame.Surface | None = None
+        self.tile_hits = 0
+        self.tile_misses = 0
         self.scroll_factor = scroll_factor
         self.draw_function = draw_function
         self.animated = animated
@@ -147,7 +211,7 @@ class ParallaxLayer(Sprite):
             self.dirty = 2 if animated else 1
             self._drawn_offset = (0.0, 0.0)
             self.draw_function(self.image, 0.0, 0.0)
-            self._check_drawn_inside_band()
+            self._check_drawn_inside_band(surface=self.image)
         else:
             self.dirty = 2
 
@@ -171,11 +235,201 @@ class ParallaxLayer(Sprite):
 
         self._drawn_offset = offset
         self.image.fill((0, 0, 0, 0), self.band)
-        self.draw_function(self.image, *offset)
-        self._check_drawn_inside_band()
+        if self.reuse_tiles is None:
+            self._draw_directly(offset_x=offset[0], offset_y=offset[1])
+        else:
+            self._compose_from_tiles(offset_x=offset[0], offset_y=offset[1])
 
-    def _check_drawn_inside_band(self) -> None:
+    @staticmethod
+    def _tile_pieces(
+        *, whole: int, fraction: float, window: int, tile_size: int
+    ) -> list[tuple[int, int, int, int, int]]:
+        """Return the tiles one axis of the window is cut from.
+
+        The window starts at the whole part of the offset. A tile's origin is a multiple of the
+        tile size (even) plus, when the fraction is exactly 0.5, the parity of the window's
+        start: round() breaks that tie to even, so the draw function must see the parity it
+        would in a direct redraw.
+
+        Args:
+            whole: The floor of the offset.
+            fraction: The offset minus its floor (exact in floating point).
+            window: The layer's size along the axis.
+            tile_size: The tile's size along the axis (even).
+
+        Returns:
+            (tile index, tile origin, first tile pixel used, pixels used, first layer pixel
+            filled) for each tile the window touches, in order.
+
+        """
+        parity = whole % 2 if fraction == ROUNDING_TIE_FRACTION else 0
+        pieces: list[tuple[int, int, int, int, int]] = []
+        tile_index = (whole - parity) // tile_size
+        while True:
+            origin = tile_index * tile_size + parity
+            start = max(whole, origin)
+            stop = min(whole + window, origin + tile_size)
+            if start >= whole + window:
+                return pieces
+            pieces.append((tile_index, origin, start - origin, stop - start, start - whole))
+            tile_index += 1
+
+    def _compose_from_tiles(self, *, offset_x: float, offset_y: float) -> None:
+        """Fill the cleared band from the cached tiles the offset's window is cut from.
+
+        Each piece is added onto the cleared (all zero) surface: adding to zero copies the
+        tile's pixels exactly, alpha included, as a direct redraw leaves them.
+
+        Args:
+            offset_x: The offset passed to the draw function.
+            offset_y: The offset passed to the draw function.
+
+        """
+        if not self._offset_can_use_tiles(offset_x=offset_x, offset_y=offset_y):
+            self._draw_directly(offset_x=offset_x, offset_y=offset_y)
+            return
+        whole_x = math.floor(offset_x)
+        fraction_x = offset_x - whole_x
+        pieces_x = self._tile_pieces(
+            whole=whole_x,
+            fraction=fraction_x,
+            window=self.image.get_width(),
+            tile_size=self._tile_width,
+        )
+        if self.reuse_tiles is TileAxes.BOTH:
+            whole_y = math.floor(offset_y)
+            fraction_y = offset_y - whole_y
+            pieces_y = self._tile_pieces(
+                whole=whole_y,
+                fraction=fraction_y,
+                window=self.image.get_height(),
+                tile_size=self._tile_height,
+            )
+            origins_and_fractions = [(piece[1], fraction_x) for piece in pieces_x]
+            origins_and_fractions += [(piece[1], fraction_y) for piece in pieces_y]
+        else:
+            # offset_y does not move the drawing: one row of tiles, each as tall as the band
+            fraction_y = offset_y
+            band_rows = self.band or self.image.get_rect()
+            pieces_y = [(0, 0, 0, band_rows.height, band_rows.top)]
+            origins_and_fractions = [(piece[1], fraction_x) for piece in pieces_x]
+        # A tile is drawn at origin + fraction: only when that sum is exact is the draw
+        # function given the very numbers (shifted by whole pixels) a direct redraw gives it
+        if any(
+            (origin + fraction) - fraction != origin or (origin + fraction) - origin != fraction
+            for origin, fraction in origins_and_fractions
+        ):
+            self._draw_directly(offset_x=offset_x, offset_y=offset_y)
+            return
+        tiles_both_ways = self.reuse_tiles is TileAxes.BOTH
+        for column, origin_x, source_x, width, dest_x in pieces_x:
+            for row, origin_y, source_y, height, dest_y in pieces_y:
+                tile = self._tile(
+                    key=(
+                        column,
+                        row,
+                        origin_x - column * self._tile_width,
+                        origin_y - row * self._tile_height if tiles_both_ways else 0,
+                        fraction_x,
+                        fraction_y,
+                    ),
+                    draw_offset=(
+                        (origin_x + fraction_x, origin_y + fraction_y)
+                        if tiles_both_ways
+                        else (origin_x + fraction_x, offset_y)
+                    ),
+                )
+                self.image.blit(
+                    tile,
+                    (dest_x, dest_y),
+                    pygame.Rect(source_x, source_y, width, height),
+                    special_flags=pygame.BLEND_RGBA_ADD,
+                )
+
+    def _draw_directly(self, *, offset_x: float, offset_y: float) -> None:
+        """Draw the layer by calling the draw function on the (cleared) image.
+
+        Args:
+            offset_x: The offset passed to the draw function.
+            offset_y: The offset passed to the draw function.
+
+        """
+        self.draw_function(self.image, offset_x, offset_y)
+        self._check_drawn_inside_band(surface=self.image)
+
+    def _offset_can_use_tiles(self, *, offset_x: float, offset_y: float) -> bool:
+        """Say whether a tile can stand for a direct redraw at this offset, bit for bit.
+
+        Not for a negative offset (a tile's origin is then farther from zero than the offset,
+        and its sum with the fraction is not exact), nor for a fractional part at a rounding
+        threshold without being on it (``THRESHOLD_GUARD``); such an offset is drawn directly.
+
+        Args:
+            offset_x: The offset passed to the draw function.
+            offset_y: The offset passed to the draw function (tiled only for TileAxes.BOTH).
+
+        Returns:
+            True if the tiles may be used.
+
+        """
+        axes = [offset_x]
+        if self.reuse_tiles is TileAxes.BOTH:
+            axes.append(offset_y)
+        for offset in axes:
+            if offset < 0:
+                return False
+            fraction = offset - math.floor(offset)
+            for threshold in (0.0, ROUNDING_TIE_FRACTION, 1.0):
+                if 0 < abs(fraction - threshold) < THRESHOLD_GUARD:
+                    return False
+        return True
+
+    def _tile(
+        self,
+        *,
+        key: tuple[int, int, int, int, float, float],
+        draw_offset: tuple[float, float],
+    ) -> pygame.Surface:
+        """Return a tile from the cache, drawing it first if it is not there (a miss).
+
+        Args:
+            key: The tile's identity (the tile, its parities and the exact fractions).
+            draw_offset: The offset the draw function is called with to make the tile.
+
+        Returns:
+            The tile: the layer's tile-wide columns, the band's rows (every row without a band).
+
+        """
+        tile = self._tiles.get(key)
+        if tile is not None:
+            self.tile_hits += 1
+            self._tiles.move_to_end(key)
+            return tile
+        self.tile_misses += 1
+        if self._tile_scratch is None:
+            self._tile_scratch = pygame.Surface(self.image.get_size(), pygame.SRCALPHA)
+        scratch = self._tile_scratch
+        scratch.fill((0, 0, 0, 0), self.band)
+        self.draw_function(scratch, *draw_offset)
+        self._check_drawn_inside_band(surface=scratch)
+        rows = self.band or scratch.get_rect()
+        if self.reuse_tiles is TileAxes.BOTH:
+            tile_area = pygame.Rect(0, 0, self._tile_width, self._tile_height)
+        else:
+            tile_area = pygame.Rect(0, rows.top, self._tile_width, rows.height)
+        tile = scratch.subsurface(tile_area).copy()
+        self._tiles[key] = tile
+        self._tile_bytes += tile.get_width() * tile.get_height() * tile.get_bytesize()
+        while self._tile_bytes > self.tile_cache_bytes and len(self._tiles) > 1:
+            _evicted_key, evicted = self._tiles.popitem(last=False)
+            self._tile_bytes -= evicted.get_width() * evicted.get_height() * evicted.get_bytesize()
+        return tile
+
+    def _check_drawn_inside_band(self, *, surface: pygame.Surface) -> None:
         """Check that nothing is drawn outside the band (only when verifying).
+
+        Args:
+            surface: The surface the draw function drew on.
 
         Raises:
             ValueError: If any pixel outside the band is not transparent.
@@ -183,7 +437,7 @@ class ParallaxLayer(Sprite):
         """
         if self.band is None or not self.verify_band:
             return
-        for drawn in pygame.mask.from_surface(self.image, 0).get_bounding_rects():
+        for drawn in pygame.mask.from_surface(surface, 0).get_bounding_rects():
             if not self.band.contains(drawn):
                 message = (
                     f'{self.name} drew {drawn} outside its band {self.band}: widen the band '
@@ -663,6 +917,8 @@ class Camera2D:
         animated: bool = False,
         band: pygame.Rect | None = None,
         verify_band: bool = False,
+        reuse_tiles: TileAxes | None = None,
+        tile_cache_bytes: int = DEFAULT_TILE_CACHE_BYTES,
     ) -> ParallaxLayer:
         """Add a parallax background layer managed by this camera.
 
@@ -687,6 +943,9 @@ class Camera2D:
                 or None for the whole layer. Only the band is cleared and blitted.
             verify_band: Check after every draw that nothing is outside the band (the games
                 pass strict mode, which the tests run in).
+            reuse_tiles: Compose frames from cached tiles of the drawing along these axes
+                instead of redrawing (ParallaxLayer's class docstring has the contract), or None.
+            tile_cache_bytes: The most memory the layer's tiles may hold.
 
         Returns:
             The created ParallaxLayer.
@@ -702,6 +961,8 @@ class Camera2D:
             animated=animated,
             band=band,
             verify_band=verify_band,
+            reuse_tiles=reuse_tiles,
+            tile_cache_bytes=tile_cache_bytes,
         )
         self._parallax_layers.append(layer)
         return layer

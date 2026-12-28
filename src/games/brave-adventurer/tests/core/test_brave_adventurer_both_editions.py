@@ -8,6 +8,7 @@ hitboxes, world space, input, saves, the HUD, each game's main() and its level m
 import itertools
 import math
 import os
+import random
 import types
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
@@ -2265,7 +2266,7 @@ class TestParallaxLayerBands:
         there before the layers drew: the sky gradient
         (bugs/2026-12-28-parallax-layers-draw-less.md).
         """
-        screen = pygame.display.get_surface()
+        screen = required(pygame.display.get_surface(), what='the display')
         sky = pygame.Surface(screen.get_size(), pygame.SRCALPHA)
         draw_sky(sky, 0.0, 0.0)
         for camera_x in range(6):
@@ -2273,3 +2274,110 @@ class TestParallaxLayerBands:
             strict_scene.render(screen)
             for row in (60, 100, 170):
                 assert tuple(screen.get_at((100, row)))[:3] == tuple(sky.get_at((100, row)))[:3]
+
+
+class TestDunesReuseTiles:
+    """The dunes layer composes its frames from tiles, pixel for pixel what drawing them gives."""
+
+    @pytest.fixture(params=[BraveAdventurerScene, PapyrusBraveAdventurerScene])
+    def dunes_scene(self, request: pytest.FixtureRequest) -> BraveAdventurerSceneBase:
+        """Each game's scene in strict mode, so every tile drawn is checked against the band."""
+        if not pygame.get_init():
+            pygame.init()
+        if pygame.display.get_surface() is None:
+            set_display_mode(size=(800, 480))
+        return request.param(options={'input_mode': 'joystick', 'no_unhandled_events': True})
+
+    @staticmethod
+    def dunes_layer(scene: BraveAdventurerSceneBase):
+        return next(
+            layer
+            for layer in scene.camera._parallax_layers
+            if layer.draw_function is draw_dunes_and_oasis
+        )
+
+    @staticmethod
+    def positions_differing_from_a_redraw(*, scene, layer, camera_xs) -> list[int]:
+        """Return the camera positions where the layer's image is not a direct redraw."""
+        differing = []
+        for camera_x in camera_xs:
+            scene.camera.snap_to(target_x=float(camera_x), target_y=0.0)
+            direct = pygame.Surface(layer.image.get_size(), pygame.SRCALPHA)
+            layer.draw_function(direct, *required(layer._drawn_offset, what='the dunes offset'))
+            if pygame.image.tobytes(direct, 'RGBA') != pygame.image.tobytes(layer.image, 'RGBA'):
+                differing.append(camera_x)
+        return differing
+
+    def test_only_the_dunes_reuse_tiles(self, dunes_scene: BraveAdventurerSceneBase):
+        """Only the dunes: composed, the pyramids' wide band costs more than drawn.
+
+        The near ground's sixteen rows cost about the same either way
+        (bugs/2026-12-28-parallax-layers-draw-less.md).
+        """
+        reusing = [
+            layer.draw_function
+            for layer in dunes_scene.camera._parallax_layers
+            if layer.reuse_tiles is not None
+        ]
+
+        assert reusing == [draw_dunes_and_oasis]
+
+    def test_every_camera_position_of_the_level_equals_a_direct_redraw(
+        self, dunes_scene: BraveAdventurerSceneBase
+    ):
+        """Whole level (20 screens = 15200 px, past it too): each whole-pixel camera x, ties too.
+
+        The scroll factor 0.3 makes ten fractional phases, one a tie at 0.5 (round() to even).
+        """
+        layer = self.dunes_layer(dunes_scene)
+
+        assert (
+            self.positions_differing_from_a_redraw(
+                scene=dunes_scene, layer=layer, camera_xs=[*range(3200), *range(3200, 16100, 7)]
+            )
+            == []
+        )
+        assert layer.tile_hits > 4000
+
+    def test_a_planted_dunes_drawing_that_does_not_translate_is_caught(
+        self, dunes_scene: BraveAdventurerSceneBase
+    ):
+        """The comparison can fail: a marker that never scrolls is carried off by the tiles."""
+        layer = self.dunes_layer(dunes_scene)
+        scrolling_dunes = layer.draw_function
+
+        def dunes_with_a_fixed_marker(surface, offset_x, offset_y):
+            scrolling_dunes(surface, offset_x, offset_y)
+            surface.fill((255, 255, 255), (20, 400, 4, 4))
+
+        layer.draw_function = dunes_with_a_fixed_marker
+
+        assert (
+            self.positions_differing_from_a_redraw(
+                scene=dunes_scene, layer=layer, camera_xs=range(500, 1500)
+            )
+            != []
+        )
+
+    def test_a_walk_of_the_level_with_changing_speeds_hits_the_tiles_and_fits_the_cap(
+        self, dunes_scene: BraveAdventurerSceneBase
+    ):
+        """Count: jittered frame times and speeds; tiles are found 99% of the time within the cap.
+
+        The measured working set is 16 MiB (see DUNES_TILE_CACHE_BYTES); this walk covers the
+        level once.
+        """
+        layer = self.dunes_layer(dunes_scene)
+        sample = random.Random(20261228)
+        position, speed = 1000.0, 160.0
+        for _ in range(12000):
+            frame_seconds = sample.choice((1 / 60, 1 / 60, 1 / 55, 1 / 70, 1 / 30))
+            if sample.random() < 0.02:
+                speed = sample.choice((0, 80, 160, 240, 320, -120, 200))
+            position = max(0.0, min(15200.0, position + speed * frame_seconds))
+            dunes_scene.camera.snap_to(target_x=position, target_y=0.0)
+            assert layer._tile_bytes <= layer.tile_cache_bytes
+
+        lookups = layer.tile_hits + layer.tile_misses
+        assert lookups > 5000
+        assert layer.tile_hits / lookups > 0.99

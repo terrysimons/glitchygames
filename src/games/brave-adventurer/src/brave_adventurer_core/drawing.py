@@ -137,6 +137,11 @@ def _vertical_gradient(
 # The pyramids' apex is 380 - 200 = 180 and their sand plane runs to the bottom; the dunes'
 # highest sand row is 315 and the oasis palms' fronds reach 305; the near ground's grass tufts
 # reach 384 and its rocks end at 400.
+# The memory the dunes layer may hold in reused tiles: its working set, measured over a walk of the
+# whole level with changing speeds and jittered frame times, is 16 MiB (ten fractional phases of
+# the scroll factor 0.3, two 560 KB tiles each, plus the tiles the walk moves on from); at 16 MiB
+# the hit rate is 99.65%, at 8 MiB 66%, at 4 MiB 16%
+DUNES_TILE_CACHE_BYTES = 20 * 1024 * 1024
 PYRAMIDS_BAND_ROWS: tuple[int, int | None] = (180, None)
 DUNES_BAND_ROWS: tuple[int, int | None] = (305, None)
 NEAR_GROUND_BAND_ROWS: tuple[int, int | None] = (384, 400)

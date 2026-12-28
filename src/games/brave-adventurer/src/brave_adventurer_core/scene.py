@@ -51,6 +51,7 @@ from brave_adventurer_core.constants import (
 )
 from brave_adventurer_core.drawing import (
     DUNES_BAND_ROWS,
+    DUNES_TILE_CACHE_BYTES,
     NEAR_GROUND_BAND_ROWS,
     PYRAMIDS_BAND_ROWS,
     band_for_rows,
@@ -67,7 +68,7 @@ from brave_adventurer_core.fonts import (
 )
 from brave_adventurer_core.levels import LEVEL_1
 from brave_adventurer_core.sounds import EFFECTS, BraveAdventurerSounds, request_sounds
-from glitchygames.camera import Camera2D, FollowAxes
+from glitchygames.camera import Camera2D, FollowAxes, TileAxes
 from glitchygames.collision.detection import snapped_world_position
 from glitchygames.collision.layers import collision_rect_offset, get_sprite_collision_rect
 from glitchygames.collision.solids import (
@@ -189,6 +190,14 @@ class BraveAdventurerSceneBase(Scene):
                 screen_height=self.screen_height,
             ),
             verify_band=strict_layer_bands,
+            # The dunes are the one layer worth reusing tiles for (see
+            # bugs/2026-12-28-parallax-layers-draw-less.md): composing a frame from tiles costs a
+            # third of redrawing it, but the pyramids' wide band costs more composed than drawn,
+            # and the near ground's 16-row band is cheap either way. Its ten phases (the scroll
+            # factor 0.3) of two 560 KB tiles are the working set; DUNES_TILE_CACHE_BYTES holds
+            # them with room
+            reuse_tiles=TileAxes.X,
+            tile_cache_bytes=DUNES_TILE_CACHE_BYTES,
         )
         self.camera.add_background_layer(
             scroll_factor=PARALLAX_NEAR,
