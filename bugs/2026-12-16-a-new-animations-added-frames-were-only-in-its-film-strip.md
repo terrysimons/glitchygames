@@ -40,4 +40,4 @@
   and `_animation_order` kept apart from `animation_data`.
 - **Not changed**: a step that fails stays the latest, blocking the history behind it. Only a
   defect makes a step fail today; whether a failed step should be dropped is the owner's call
-  (to-do in plans/future-work.md).
+  (to-do in plans/future-work.md). Done 2026-12-27: bugs/2026-12-27-a-failed-undo-step-blocked-the-history-behind-it.md.

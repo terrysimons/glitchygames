@@ -13,6 +13,7 @@ Features:
 
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING
@@ -91,6 +92,24 @@ class ControllerModeState:
         }
         self.mode_history = [initial_mode]
         self.last_mode_switch_time = float('-inf')  # No switch yet
+
+    def copy_state(self) -> ControllerModeState:
+        """Copy this controller's mode, positions and history (a history step puts it back).
+
+        Returns:
+            ControllerModeState: The copy, independent of this one.
+
+        """
+        saved = ControllerModeState(self.controller_id, self.current_mode)
+        saved.restore_from(self)
+        return saved
+
+    def restore_from(self, saved: ControllerModeState) -> None:
+        """Take the mode, positions and history of a copy ``copy_state`` made (or any state)."""
+        self.current_mode = saved.current_mode
+        self.mode_positions = copy.deepcopy(saved.mode_positions)
+        self.mode_history = list(saved.mode_history)
+        self.last_mode_switch_time = saved.last_mode_switch_time
 
     def switch_to_mode(self, new_mode: ControllerMode, current_time: float) -> None:
         """Switch to a new mode, preserving current position."""
@@ -295,6 +314,31 @@ class ModeSwitcher:
     ) -> None:
         """Register a new controller with mode state."""
         self.controller_modes[controller_id] = ControllerModeState(controller_id, initial_mode)
+
+    def copy_controller_states(self) -> dict[int, ControllerModeState]:
+        """Copy every controller's mode state (a history step puts them back).
+
+        Returns:
+            dict[int, ControllerModeState]: The copies, by controller.
+
+        """
+        return {
+            controller_id: state.copy_state()
+            for controller_id, state in self.controller_modes.items()
+        }
+
+    def put_controller_states_back(self, saved: dict[int, ControllerModeState]) -> None:
+        """Put the copies ``copy_controller_states`` made back, in the state objects there now.
+
+        A controller registered since stays as it is; one unregistered since is registered
+        again with its copy.
+        """
+        for controller_id, saved_state in saved.items():
+            current_state = self.controller_modes.get(controller_id)
+            if current_state is None:
+                self.controller_modes[controller_id] = saved_state.copy_state()
+            else:
+                current_state.restore_from(saved_state)
 
     def unregister_controller(self, controller_id: int) -> None:
         """Unregister a controller: its mode state and its trigger history."""

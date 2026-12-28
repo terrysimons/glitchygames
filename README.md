@@ -399,7 +399,12 @@ nox -s test-ai-service
 # if it empties its type cache
 nox -s static-analysis
 
-# Security scanning (bandit; for every tracked lock file a syft SBOM, grype CVEs, license check)
+# Security scanning (bandit; for every tracked lock file a syft SBOM, grype CVEs, license check).
+# syft and grype must be the versions .circleci/continue_config.yml pins (SYFT_VERSION,
+# GRYPE_VERSION): `direnv allow` installs them, checked against pinned SHA-256s, into
+# <platform cache>/glitchygames/tools/<tool>/<version>/ (macOS: ~/Library/Caches/glitchygames/tools/)
+# and puts them first on PATH; the scan refuses any other version. Without direnv:
+# `uv run python -m scripts.supply_chain_tools install` prints the folders to add to PATH
 nox -s security-scan
 
 # Performance benchmarks

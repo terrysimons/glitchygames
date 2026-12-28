@@ -22,6 +22,7 @@ from glitchygames.replay.tools.golden_traces import (
 from glitchygames.scenes import Scene
 from glitchygames.sources import (
     NoScopedSourcesError,
+    NoSourcesLifecycle,
     SourcesAlreadyInstalledError,
     SourcesAlreadyRunningError,
     active_sources,
@@ -60,6 +61,35 @@ class KeyCountingScene(Scene):
         self.keys_seen.append(event.key)
 
 
+class CountingLifecycle(NoSourcesLifecycle):
+    """A lifecycle that counts how often the sources were installed and uninstalled."""
+
+    def __init__(self: Self) -> None:
+        """Create the lifecycle with nothing installed or uninstalled yet."""
+        self.installed_calls = 0
+        self.uninstalled_calls = 0
+
+    def installed(self: Self) -> None:
+        self.installed_calls += 1
+
+    def uninstalled(self: Self) -> None:
+        self.uninstalled_calls += 1
+
+
+class NamedLifecycle(CountingLifecycle):
+    """A counting lifecycle that notes its sources' name in a shared list when uninstalled."""
+
+    def __init__(self: Self, *, name: str, told: list[str]) -> None:
+        """Create the lifecycle, naming its sources in ``told`` when uninstalled."""
+        super().__init__()
+        self.name = name
+        self.told = told
+
+    def uninstalled(self: Self) -> None:
+        super().uninstalled()
+        self.told.append(self.name)
+
+
 class ScriptedSources(LiveSources):
     """Live sources whose pump returns one scripted key press on the first pump only."""
 
@@ -68,14 +98,7 @@ class ScriptedSources(LiveSources):
         super().__init__(random_seed=1)
         self.pump_count = 0
         self.ended_frames: list[int] = []
-        self.installed_calls = 0
-        self.uninstalled_calls = 0
-
-    def on_installed(self: Self) -> None:
-        self.installed_calls += 1
-
-    def on_uninstalled(self: Self) -> None:
-        self.uninstalled_calls += 1
+        self.lifecycle: CountingLifecycle = CountingLifecycle()
 
     def pump_events(self: Self) -> list[pygame.event.Event]:
         self.pump_count += 1
@@ -99,6 +122,15 @@ class ScriptedSources(LiveSources):
         audio_frame: AudioFrameAccount | None = None,
     ) -> None:
         self.ended_frames.append(frame_number)
+
+
+class NamedSources(ScriptedSources):
+    """Scripted sources that note their name in a shared list when they are uninstalled."""
+
+    def __init__(self: Self, *, name: str, told: list[str]) -> None:
+        """Create the sources, naming themselves in ``told`` when uninstalled."""
+        super().__init__()
+        self.lifecycle = NamedLifecycle(name=name, told=told)
 
 
 class FrameCountingSupervisor:
@@ -150,13 +182,13 @@ class TestRegistry:
         sources = ScriptedSources()
         install_sources(sources=sources)
         assert active_sources() is sources
-        assert sources.installed_calls == 1
+        assert sources.lifecycle.installed_calls == 1
 
     def test_reset_tells_the_installed_sources(self):
         sources = ScriptedSources()
         install_sources(sources=sources)
         reset_sources()
-        assert sources.uninstalled_calls == 1
+        assert sources.lifecycle.uninstalled_calls == 1
         assert active_sources() is not sources
 
     def test_install_after_the_first_frame_is_refused(self):
@@ -169,9 +201,9 @@ class TestRegistry:
         later_sources = ScriptedSources()
         install_sources(sources=earlier_sources)
         install_sources(sources=later_sources)
-        assert earlier_sources.uninstalled_calls == 1
-        assert later_sources.installed_calls == 1
-        assert later_sources.uninstalled_calls == 0
+        assert earlier_sources.lifecycle.uninstalled_calls == 1
+        assert later_sources.lifecycle.installed_calls == 1
+        assert later_sources.lifecycle.uninstalled_calls == 0
         assert active_sources() is later_sources
 
     def test_installing_the_same_sources_twice_is_refused(self):
@@ -180,8 +212,8 @@ class TestRegistry:
         with pytest.raises(SourcesAlreadyInstalledError):
             install_sources(sources=sources)
         # Refused before telling them anything: still installed once, never uninstalled
-        assert sources.installed_calls == 1
-        assert sources.uninstalled_calls == 0
+        assert sources.lifecycle.installed_calls == 1
+        assert sources.lifecycle.uninstalled_calls == 0
         assert active_sources() is sources
 
     def test_reset_tells_the_scoped_sources(self):
@@ -191,9 +223,48 @@ class TestRegistry:
         push_scoped_sources(sources=scoped_sources)
         assert active_sources() is scoped_sources
         reset_sources()
-        assert scoped_sources.uninstalled_calls == 1
-        assert installed_sources.uninstalled_calls == 1
+        assert scoped_sources.lifecycle.uninstalled_calls == 1
+        assert installed_sources.lifecycle.uninstalled_calls == 1
         assert active_sources() is not scoped_sources
+
+    def test_reset_with_no_callback_uninstalls_each_door_at_once_scoped_first(self):
+        told: list[str] = []
+        installed_sources = NamedSources(name='installed', told=told)
+        scoped_sources = NamedSources(name='scoped', told=told)
+        install_sources(sources=installed_sources)
+        push_scoped_sources(sources=scoped_sources)
+
+        reset_sources(leave_uninstalling_to=None)
+
+        assert told == ['scoped', 'installed']
+
+    def test_reset_hands_every_door_to_the_callback_scoped_first_and_tells_none(self):
+        installed_sources = ScriptedSources()
+        first_scoped = ScriptedSources()
+        second_scoped = ScriptedSources()
+        install_sources(sources=installed_sources)
+        push_scoped_sources(sources=first_scoped)
+        push_scoped_sources(sources=second_scoped)
+        handed: list[object] = []
+
+        reset_sources(leave_uninstalling_to=handed.append)
+
+        assert handed == [first_scoped, second_scoped, installed_sources]
+        assert [
+            installed_sources.lifecycle.uninstalled_calls,
+            first_scoped.lifecycle.uninstalled_calls,
+            second_scoped.lifecycle.uninstalled_calls,
+        ] == [0, 0, 0]
+        # The registry is still reset: the doors are no longer the run's
+        assert not has_scoped_sources()
+        assert active_sources() not in {installed_sources, first_scoped, second_scoped}
+
+    def test_reset_with_a_callback_and_no_doors_hands_nothing(self):
+        handed: list[object] = []
+
+        reset_sources(leave_uninstalling_to=handed.append)
+
+        assert handed == []
 
     def test_scoped_sources_are_active_until_popped_and_are_told(self):
         """Pushing is allowed after the first frame; popping returns to the installed doors."""
@@ -204,17 +275,17 @@ class TestRegistry:
         push_scoped_sources(sources=scoped_sources)
         assert active_sources() is scoped_sources
         assert has_scoped_sources()
-        assert scoped_sources.installed_calls == 1
+        assert scoped_sources.lifecycle.installed_calls == 1
         assert pop_scoped_sources() is scoped_sources
-        assert scoped_sources.uninstalled_calls == 1
+        assert scoped_sources.lifecycle.uninstalled_calls == 1
         assert active_sources() is installed_sources
         assert not has_scoped_sources()
         # The installed doors were never told anything by the scope
-        assert installed_sources.installed_calls == 1
-        assert installed_sources.uninstalled_calls == 0
+        assert installed_sources.lifecycle.installed_calls == 1
+        assert installed_sources.lifecycle.uninstalled_calls == 0
 
     def test_pushing_sources_already_in_use_is_refused(self):
-        """Installed or already scoped sources would be told on_installed twice."""
+        """Installed or already scoped sources would be told installed twice."""
         installed_sources = ScriptedSources()
         scoped_sources = ScriptedSources()
         install_sources(sources=installed_sources)
@@ -223,8 +294,8 @@ class TestRegistry:
             push_scoped_sources(sources=installed_sources)
         with pytest.raises(SourcesAlreadyInstalledError):
             push_scoped_sources(sources=scoped_sources)
-        assert installed_sources.installed_calls == 1
-        assert scoped_sources.installed_calls == 1
+        assert installed_sources.lifecycle.installed_calls == 1
+        assert scoped_sources.lifecycle.installed_calls == 1
         assert active_sources() is scoped_sources
 
     def test_popping_with_nothing_pushed_is_refused(self):

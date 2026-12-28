@@ -547,6 +547,26 @@ class TestRebuildSilence:
         progress.finish()
         assert pygame.mixer.music.get_busy()
 
+    def test_a_retired_silence_unpauses_no_music_and_stops_following_it(
+        self, dummy_mixer, tmp_path, mocker
+    ):
+        """A late end of the scope (after a new run's build) leaves the mixer to the new run."""
+        music_path = tmp_path / 'music.wav'
+        write_silent_wave(path=music_path)
+        pygame.mixer.music.load(str(music_path))
+        pygame.mixer.music.play(loops=-1)
+        progress = Rebuild(target_frame=10)
+        progress.silence_frame()
+        assert not pygame.mixer.music.get_busy()
+        unpause = mocker.spy(pygame.mixer.music, 'unpause')
+
+        progress.retire()
+
+        unpause.assert_not_called()
+        assert not pygame.mixer.music.get_busy()
+        assert not progress._is_following_music
+        assert not progress._paused_music
+
     def test_music_not_paused_by_the_rebuild_is_left_alone(self, dummy_mixer, mocker):
         unpause = mocker.spy(pygame.mixer.music, 'unpause')
         progress = Rebuild(target_frame=10)

@@ -81,7 +81,7 @@ scratch context for building a file's waves (`src/glitchygames/audio/assets.py`)
     | `'glitchygames.audio.waves.registry'` | `src/glitchygames/audio/waves.py` | `current_wave_registry` (the named waves a sound file or `Wave` registers; `AudioEngine.waves`) |
     | `'glitchygames.audio.engine.audio_engine'` | `src/glitchygames/audio/engine.py` | `SceneManager.audio`, `existing_audio_engine`, `install_audio_engine`, `discard_audio_engine` |
     | `'glitchygames.engine.game_engine.current_engine'` | `src/glitchygames/engine/game_engine.py` | `current_engine()` (the engine made last in the context; the `GameEngine` views read it) |
-    | `'glitchygames.recording.internal_posts'` | `src/glitchygames/recording.py` | `post_event`, `post_input_event`, `start_tracking_internal_posts`, `stop_tracking_internal_posts`, `reset_internal_post_tracking`, `forget_pending_posts`, `pending_internal_posts`, `live_game_posts`, `pending_code_post_count` |
+    | `'glitchygames.recording.internal_posts'` | `src/glitchygames/recording.py` | `post_event`, `post_input_event`, `start_tracking_internal_posts`, `stop_tracking_internal_posts`, `begin_tracking_internal_posts_for_a_run`, `reset_internal_post_tracking`, `forget_pending_posts`, `pending_internal_posts`, `live_game_posts`, `pending_code_post_count` |
     | `'glitchygames.performance.adaptive_clamping.managers'` | `src/glitchygames/performance/adaptive_clamping.py` | `AdaptiveClamping()` (the context's performance manager: its FPS statistics and shutdown report) |
     | `'glitchygames.events.base.shared_instances'` | `src/glitchygames/events/base.py` | `ResourceManager()` subclasses (the shared event managers and the `FontManager`: one per class per engine context), `ResourceManager.release_shared_instances`, `release_shared_instance` |
     | `'glitchygames.fonts.font_manager.options'` | `src/glitchygames/fonts/font_manager.py` | `FontManager.OPTIONS` (a view of it), `FontManager.set_font_system`, `get_font_system` |
@@ -243,17 +243,40 @@ it keeps); its next plays are heard. A window that opens within the 50 ms fade (
 meets a sounding channel, as it did before this change: a to-do.
 
 What a failed build changes outside the context (SDL's driver variables,
-`pygame.register_quit`, the environment hints, the GIL switch interval, a failed live build's
-devices and AI link) is not put back, nor are the earlier run's doors told they are the run's
-doors again: `reset_sources` already called their `on_uninstalled` (a replay's real-input block
-lifted, its rebuild's music no longer followed, a playback scope's fast-forward silence ended),
-and the restore puts the same objects back without undoing that. Calling `on_installed` again is
-not the inverse (a playback scope's restarts its pump state and notes the live posts anew, and a
-replay's takes another internal-post owner the restore already counted), so it is left as a
-to-do in `plans/future-work.md` ("Engine context"), with the design that would fix it:
-detach the doors like the journal and tell them only once the outermost build succeeds. The invariant is
-`tests/engine/test_failed_engine_build.py`; the bug it closed is
-`bugs/2026-12-21-failed-engine-build-left-its-writes-in-the-context.md`.
+`pygame.register_quit`, the environment hints, the GIL switch interval, the custom events the
+build discards from SDL's queue, a failed live build's devices and AI link) is not put back.
+The one process-wide effect that is: SDL's blocked event types, which the build resets (`pygame.init()` or the display start; not isolated)
+resets, are blocked again by the earlier replay (below).
+
+The earlier run's doors are detached as the journal is: `reset_sources` is given
+`leave_uninstalling_to`, so the build never calls their `lifecycle.uninstalled`. Each door has a
+`lifecycle` (`SourcesLifecycle`, kept apart from the doors so a door's public surface is the
+doors): `installed`, `uninstalled`, `retired_after_a_build` and `returned_after_a_failed_build`.
+Live doors have a lifecycle that does nothing (`NoSourcesLifecycle`), the host and recording
+doors hand on `inner`'s, a replay has `ReplayLifecycle` and a playback scope `PlaybackLifecycle`.
+Once the outermost build has succeeded each detached door's lifecycle is told
+`retired_after_a_build`, which drops only the door's own state and calls nothing the process
+shares: a replay gives up its own claim on the internal-post tracker, stops its rebuild
+following the music and drops its block of real input (`EventTypeBlock.retire`) without calling
+SDL, because the build set SDL's blocked types for the new run (`allow_every_event_type`); a
+playback scope's silencer stops following the music and unpauses none (`FrameSilencer.retire`).
+A failed build drops those calls; the restore puts the doors back, and each lifecycle is told
+`returned_after_a_failed_build`, which makes a replay block real input at SDL again
+(`EventTypeBlock.reassert`). `installed` is not the inverse of `uninstalled` (a playback scope's
+restarts its pump state), which is why neither is called.
+
+The internal-post tracker is keyed by owner (`InternalEventPosts.owners`): the engine for its
+run, each open recorder, a replay's sources while installed. A claim is released by its own
+owner only (`stop_tracking_internal_posts(owner=...)`; a release by a non-owner is a no-op, not
+an error, because a claim can be gone before its owner releases it and a release past the
+build's commit point must not fail the build), so a build begins its run's tracking without
+forgetting earlier claims (`begin_tracking_internal_posts_for_a_run`), and the earlier run's
+late release leaves the new run's claim and posts untouched. The earlier engine's claim is
+released as the build stands, or at its shutdown. The invariant is
+`tests/engine/test_failed_engine_build.py` (it also watches every earlier door's
+`lifecycle.uninstalled` and `lifecycle.retired_after_a_build`); the bugs it closed are
+`bugs/2026-12-21-failed-engine-build-left-its-writes-in-the-context.md` and
+`bugs/2026-12-27-failed-build-uninstalled-the-earlier-runs-doors.md`.
 
 ## Read-only views
 
