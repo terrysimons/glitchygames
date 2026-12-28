@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import sys
 import tarfile
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -164,12 +165,29 @@ def test_install_downloads_checks_and_extracts_only_the_executable(tmp_path, moc
 
     assert directory == tmp_path / 'cache' / 'tools' / 'syft' / '2.3.4'
     assert (directory / 'syft').read_bytes() == EXECUTABLE_CONTENT
-    assert (directory / 'syft').stat().st_mode & 0o111
     # Only the executable, and no staging folder left behind
     assert [entry.name for entry in directory.iterdir()] == ['syft']
     assert download.call_args.args == (
         'https://github.com/anchore/syft/releases/download/v2.3.4/syft_2.3.4_darwin_arm64.tar.gz',
     )
+
+
+@pytest.mark.skipif(sys.platform == 'win32', reason='Windows files have no executable bit')
+def test_the_installed_tool_is_executable(tmp_path, mocker):
+    """The installed tool can be run: its execute bits are set."""
+    tarball = release_tarball(tool='syft')
+    configuration = write_configuration(path=tmp_path / 'config.yml', tool='syft', tarball=tarball)
+    serve(mocker=mocker, content=tarball)
+
+    directory = supply_chain_tools.install_tool(
+        tool='syft',
+        configuration_path=configuration,
+        cache_root=tmp_path / 'cache',
+        system='darwin',
+        machine='arm64',
+    )
+
+    assert (directory / 'syft').stat().st_mode & 0o111
 
 
 def test_install_refuses_a_tarball_that_is_not_the_pinned_one_and_extracts_nothing(
