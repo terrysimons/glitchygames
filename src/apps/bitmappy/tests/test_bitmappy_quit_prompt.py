@@ -653,6 +653,56 @@ FILE_COLOR = (0, 0, 200)
 STARTING_CANVAS_SIZE = 32
 
 
+def _set_a_sprite_hitbox(sprite) -> None:
+    """Give the sprite a default hitbox, a field Save writes that no pixel shows."""
+    sprite.default_hitbox = pygame.Rect(0, 0, 1, 1)
+
+
+def _set_a_frame_hitbox(sprite) -> None:
+    """Give the first frame an explicit hitbox."""
+    next(iter(sprite._animations.values()))[0].hitbox = pygame.Rect(0, 0, 1, 1)
+
+
+def _flip_the_loop_flag(sprite) -> None:
+    """Flip the first animation's loop flag."""
+    name = next(iter(sprite._animations))
+    sprite._loop_flags[name] = not sprite._loop_flags.get(name, True)
+
+
+def _tag_the_sprite(sprite) -> None:
+    """Add a tag."""
+    sprite.tags = [*sprite.tags, 'edited']
+
+
+class TestAChangeThatNoPixelShowsStillAsks:
+    """Save writes more than pixels, so a change to any of it asks before the editor quits.
+
+    The unsaved check used to digest a hand-picked set (pixels, durations, animation names), so
+    an edit to a hitbox or a loop flag was lost with no prompt
+    (bugs/2026-12-28-the-unsaved-check-missed-what-a-save-writes.md).
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('route', QUIT_ROUTES)
+    @pytest.mark.parametrize(
+        'change',
+        [_set_a_sprite_hitbox, _set_a_frame_hitbox, _flip_the_loop_flag, _tag_the_sprite],
+        ids=lambda change: change.__name__,
+    )
+    def test_a_quit_asks(self, route, change):
+        """With only that field changed the editor has unsaved changes and the quit prompts."""
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            editor.settle()
+            assert not editor.scene.has_unsaved_changes()
+
+            change(editor.scene.canvas.animated_sprite)
+
+            assert editor.scene.has_unsaved_changes()
+            _request_quit(editor, route)
+            assert _quit_prompt(editor) is not None
+            assert editor.manager.quit_requested is False
+
+
 @contextlib.contextmanager
 def _editor_with_a_file_opened(tmp_path: Path) -> Generator[UndoingEditor]:
     """Run the editor on a picture opened with --file, painted once (so unsaved).

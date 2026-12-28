@@ -424,8 +424,11 @@ edit), the window's close button, Cmd+Q on macOS
 (SDL sends the last two as QUIT), and a controller's Back (`on_controller_button_down_event` calls
 `scene_manager.quit()`).
 
-- Unsaved changes: `AnimatedCanvasSprite.content_fingerprint()` digests what Save would write
-  (each animation's name, and each frame's size, duration and pixels). The editor keeps the
+- Unsaved changes: `AnimatedCanvasSprite.content_fingerprint()` digests what Save would write: the
+  text the sprite's one writer (`AnimatedSprite.to_text()`) produces for a new file, so every field
+  the file holds counts (hitboxes, loop flags, frame intervals, animation order, the frame anchor,
+  transitions, tags, as well as names, durations and pixels), and a field the writer gains counts
+  with no change here. The editor keeps the
   fingerprint from the last save that worked, the last load of a file of the user's (`--file`,
   the Load dialog, a drop, the browser's opened file), or new canvas (`remember_content_as_saved`,
   called by the Save dialog's `on_saved` once the whole save worked, written and in a browser

@@ -1459,25 +1459,23 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         # handed to the player. The Save dialog's on_saved notes it once the whole save worked
 
     def content_fingerprint(self) -> str:
-        """Return a digest of what Save would write: every animation's frames, in order.
+        """Return a digest of what Save would write: the text the engine's one writer produces.
 
-        Each animation's name, and each frame's size, duration and pixels, go into it, so two
-        sprites that would save the same have the same fingerprint: undoing back to the saved
-        picture gives the saved fingerprint again. The editor compares it with the one taken at
-        the last save, load or new canvas to tell whether there are unsaved changes.
+        It is the digest of ``AnimatedSprite.to_text()`` as a save to a new file writes it, so
+        every field the file holds counts (names, tags, hitboxes, loop flags, frame intervals,
+        animation order, frame anchor, transitions, the colors and every frame's pixels) and a
+        field the writer gains later counts with no change here. Two sprites that would save the
+        same have the same fingerprint: undoing back to the saved picture gives the saved
+        fingerprint again. The editor compares it with the one taken at the last save, load or
+        new canvas to tell whether there are unsaved changes.
 
         Returns:
             str: The SHA-256 hex digest.
 
         """
-        digest = hashlib.sha256()
-        for animation_name, frames in self.animated_sprite.animations.items():
-            digest.update(repr(animation_name).encode())
-            for frame in frames:
-                digest.update(
-                    repr((frame.get_size(), frame.duration, frame.get_pixel_data())).encode()
-                )
-        return digest.hexdigest()
+        # Frame pixels dragged in place reach the frame's surface first, as a save does it
+        self._sync_all_frames_pixel_data()
+        return hashlib.sha256(self.animated_sprite.to_text().encode()).hexdigest()
 
     def _save_to_file(self, filename: str) -> None:
         """Save the animated sprite to a file, through the engine's one save.
