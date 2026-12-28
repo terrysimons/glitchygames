@@ -1352,6 +1352,11 @@ sprite's tick removed (a ball that breaks a brick) gets no tick that frame; one 
 back is ticked; one added by a tick waits for the next frame. PaddleSlap, Brave Adventurer and
 Clockwork Keep call it.
 
+The presence question for a group is `glitchygames.sprite_calls.membership_check(group)`: a pygame
+group's own `spritedict.__contains__` (half the cost of `sprite in group`, which runs `has()` in
+Python for every sprite), `in` for any other container. Scene and menu walks all use it, and a new
+walk over a group does too; `tick_sprites`, the hottest walk, asks the same `spritedict` inline (measured in bugs/2026-12-28-a-sprite-removed-in-a-dispatch-still-got-the-event.md).
+
 ## A press takes the keyboard focus
 
 A sprite with `is_active` True has the keyboard focus: the keys go to it. Mouse focus, above, is

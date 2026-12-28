@@ -17,10 +17,12 @@ sprite of a group asks here too, and the same file scans the members' loops
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
+
+import pygame
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator
+    from collections.abc import Callable, Container, Iterable, Iterator
 
 
 def sprite_method(sprite: object, method_name: str) -> Callable[..., object] | None:
@@ -62,6 +64,33 @@ def call_sprite_handler(sprite: object, handler_name: str, *arguments: object) -
         return False
     handler(*arguments)
     return True
+
+
+def membership_check(
+    group: Container[Any],
+) -> Callable[[Any], bool]:
+    """Return the fastest "is this sprite still in the group" question the group can answer.
+
+    ``sprite in group`` runs ``Group.has()`` and ``has_internal()`` in Python for every question,
+    which made a dispatch walk with ``skipping_removed`` cost 3-4 times a plain loop (the owner's
+    audit, 2026-12-28). A pygame group keeps its members in the ``spritedict`` mapping, whose own
+    ``__contains__`` is the same answer without the Python calls (about half the overhead). A
+    group that is not a pygame group (a list, a set, any container) is asked with ``in``.
+
+    The mapping is the group's own, so a sprite added or removed later is seen: the check is a
+    view, not a snapshot.
+
+    Args:
+        group: The scene's group, or any container.
+
+    Returns:
+        A function taking a sprite and returning whether the group still holds it.
+
+    """
+    if isinstance(group, pygame.sprite.AbstractGroup):
+        pygame_group = cast('pygame.sprite.AbstractGroup[Any]', group)
+        return pygame_group.spritedict.__contains__
+    return group.__contains__
 
 
 def skipping_removed[Item](
