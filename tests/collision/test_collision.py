@@ -688,6 +688,94 @@ class TestSnappedCollisionPosition:
         assert snapped_world_position(sprite, world_x=10.5, world_y=20.5) == (10, 20)
 
 
+class TestCallbacksThatMoveSprites:
+    """A callback that moves a sprite changes which later pairs it is part of."""
+
+    def test_check_overlap_later_pairs_see_a_moved_sprite_a(self):
+        """After a callback moves sprite_a, the next sprite_b is tested at its new place."""
+        manager = CollisionManager()
+        manager.add_layer('player')
+        manager.add_layer('cogs')
+        player = FakeSprite(world_x=100.0, world_y=100.0)
+        near_cog = FakeSprite(world_x=110.0, world_y=110.0)
+        far_cog = FakeSprite(world_x=500.0, world_y=500.0)
+        manager.get_layer('player').add(player)
+        manager.get_layer('cogs').add(near_cog)
+        manager.get_layer('cogs').add(far_cog)
+        hits = []
+
+        def knock_player_onto_far_cog(hit_player, cog):
+            hits.append(cog)
+            hit_player.world_x = 500.0
+            hit_player.world_y = 500.0
+
+        manager.check_overlap('player', 'cogs', callback=knock_player_onto_far_cog)
+
+        assert hits == [near_cog, far_cog]
+
+    def test_check_overlap_later_pairs_do_not_see_sprite_a_where_it_was(self):
+        """A sprite_a moved away from the next sprite_b no longer collides with it."""
+        manager = CollisionManager()
+        manager.add_layer('player')
+        manager.add_layer('cogs')
+        player = FakeSprite(world_x=100.0, world_y=100.0)
+        first_cog = FakeSprite(world_x=110.0, world_y=110.0)
+        second_cog = FakeSprite(world_x=120.0, world_y=105.0)
+        manager.get_layer('player').add(player)
+        manager.get_layer('cogs').add(first_cog)
+        manager.get_layer('cogs').add(second_cog)
+        hits = []
+
+        def knock_player_away(hit_player, cog):
+            hits.append(cog)
+            hit_player.world_x = 900.0
+
+        manager.check_overlap('player', 'cogs', callback=knock_player_away)
+
+        assert hits == [first_cog]
+
+    def test_check_overlap_same_layer_pairs_see_a_moved_sprite(self):
+        """Within one layer, a sprite moved by a callback is tested at its new place."""
+        manager = CollisionManager()
+        manager.add_layer('balls')
+        mover = FakeSprite(world_x=0.0, world_y=0.0)
+        first = FakeSprite(world_x=10.0, world_y=10.0)
+        second = FakeSprite(world_x=700.0, world_y=700.0)
+        for sprite in (mover, first, second):
+            manager.get_layer('balls').add(sprite)
+        pairs = []
+
+        def jump(sprite_a, sprite_b):
+            pairs.append((sprite_a, sprite_b))
+            if sprite_b is first:
+                sprite_a.world_x = 700.0
+                sprite_a.world_y = 700.0
+
+        manager.check_overlap('balls', 'balls', callback=jump)
+
+        assert (mover, second) in pairs
+
+    def test_check_single_later_pairs_see_a_moved_sprite(self):
+        """check_single tests the next sprite against the moved sprite's new place."""
+        manager = CollisionManager()
+        manager.add_layer('cogs')
+        player = FakeSprite(world_x=100.0, world_y=100.0)
+        near_cog = FakeSprite(world_x=110.0, world_y=110.0)
+        far_cog = FakeSprite(world_x=500.0, world_y=500.0)
+        manager.get_layer('cogs').add(near_cog)
+        manager.get_layer('cogs').add(far_cog)
+        hits = []
+
+        def knock_player_onto_far_cog(hit_player, cog):
+            hits.append(cog)
+            hit_player.world_x = 500.0
+            hit_player.world_y = 500.0
+
+        manager.check_single(player, 'cogs', callback=knock_player_onto_far_cog)
+
+        assert hits == [near_cog, far_cog]
+
+
 class TestCallbacksThatRemoveSprites:
     """Callbacks may remove sprites from the layers being checked without skipping pairs."""
 

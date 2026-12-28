@@ -156,11 +156,13 @@ class CollisionManager:
         If layer_a and layer_b are the same, checks all unique pairs
         within the layer (no self-collision, no duplicate pairs).
 
-        Each sprite_a's rect is computed once, before its inner loop, so a callback
-        that moves sprite_a does not change which later sprite_b it is tested against
-        in this pass. Both layers are iterated as snapshots taken at the start, so a
-        callback may add or remove sprites (e.g. collect a pickup) without skipping
-        pairs; a sprite removed during the pass can still be paired later in it.
+        Every pair is tested against where both sprites are when it is tested: after a
+        callback runs, sprite_a's rect is computed again, so a callback that moves
+        sprite_a (a knock-back, a teleport) changes which later sprite_b it meets in
+        this pass, and sprite_b's rect is read fresh for each pair. Both layers are
+        iterated as snapshots taken at the start, so a callback may add or remove
+        sprites (e.g. collect a pickup) without skipping pairs; a sprite removed during
+        the pass can still be paired later in it.
 
         Args:
             layer_a_name: Name of the first layer.
@@ -185,6 +187,8 @@ class CollisionManager:
                 rect_b = get_sprite_collision_rect(sprite_b)
                 if check_aabb_overlap(rect_a, rect_b):
                     callback(sprite_a, sprite_b)
+                    # The callback may have moved sprite_a: later pairs see it there.
+                    rect_a = get_sprite_collision_rect(sprite_a)
 
     def check_single(
         self,
@@ -193,6 +197,9 @@ class CollisionManager:
         callback: Callable[[Any, Any], None],
     ) -> None:
         """Check one sprite against all sprites in a layer (iterating a snapshot of it).
+
+        After a callback runs, the sprite's rect is computed again, so a callback that
+        moves it changes which later sprites in the layer it meets.
 
         Args:
             sprite: The sprite to check.
@@ -210,6 +217,7 @@ class CollisionManager:
             other_rect = get_sprite_collision_rect(other)
             if check_aabb_overlap(rect, other_rect):
                 callback(sprite, other)
+                rect = get_sprite_collision_rect(sprite)
 
     @property
     def layer_names(self) -> list[str]:
