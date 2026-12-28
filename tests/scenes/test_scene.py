@@ -30,8 +30,10 @@ from glitchygames.performance import AdaptiveClamping
 from glitchygames.performance import adaptive_clamping as adaptive_clamping_module
 from glitchygames.recording import post_input_event
 from glitchygames.scenes import Scene, SceneManager
+from glitchygames.scenes import scene as scene_module
 from glitchygames.scenes.scene import ACTIVE_SCENE, JITTER_SAMPLE_BUFFER_MAX_SIZE
 from glitchygames.sources import advance_frame_clock
+from glitchygames.sprite_calls import SpriteHandlerPlans
 from glitchygames.sprites.animated import AnimatedSprite
 from glitchygames.sprites.frame import SpriteFrame
 from glitchygames.transitions.fade import FadeTransition
@@ -3835,3 +3837,63 @@ class TestTickSpritesSkipRemovedSprites:
         scene.tick_sprites(dt=0.1)
 
         assert log == ['ticking:0.1']
+
+    def test_the_tick_pass_does_not_ask_each_sprite_by_name_each_frame(self, mocker):
+        """The class decides once: no per-sprite, per-frame lookup of ``dt_tick`` by name.
+
+        The test gap (bugs/2026-12-28-tick-pass-asked-every-sprite-every-frame.md): tests checked
+        which ticks ran, never how the pass asked for them. On the base this made one
+        ``call_sprite_handler`` per sprite per frame (15 here).
+        """
+        log: list[str] = []
+        scene = self._scene_with(*(_TickingSprite(name=str(n), log=log) for n in range(5)))
+        asked = mocker.spy(scene_module, 'call_sprite_handler')
+
+        for _ in range(3):
+            scene.tick_sprites(dt=0.25)
+
+        assert len(log) == 15
+        assert asked.call_count == 0
+
+    def test_a_class_is_decided_once_however_many_sprites_and_frames(self, mocker):
+        """One decision for the class, not one per sprite or per frame."""
+        log: list[str] = []
+        scene = self._scene_with(*(_TickingSprite(name=str(n), log=log) for n in range(5)))
+        decided = mocker.spy(SpriteHandlerPlans, '_decide')
+
+        for _ in range(3):
+            scene.tick_sprites(dt=0.25)
+
+        assert decided.call_count == 1
+
+    def test_a_tick_given_to_one_instance_is_still_called(self):
+        """A plain pygame sprite given its own ``dt_tick`` is ticked, as asking by name did."""
+        log: list[str] = []
+
+        class GivenItsOwnTick(pygame.sprite.DirtySprite):
+            def __init__(self) -> None:
+                super().__init__()
+                self.dt_tick: Callable[[float], None] = lambda dt: log.append(f'own:{dt}')
+
+        sprite = GivenItsOwnTick()
+        scene = self._scene_with(sprite)
+
+        scene.tick_sprites(dt=0.5)
+
+        assert log == ['own:0.5']
+
+    def test_the_tick_order_is_the_groups_order(self):
+        """Sprites of different classes are ticked in the group's order."""
+        log: list[str] = []
+
+        class OtherTicking(_TickingSprite):
+            pass
+
+        first = _TickingSprite(name='first', log=log)
+        second = OtherTicking(name='second', log=log)
+        third = _TickingSprite(name='third', log=log)
+        scene = self._scene_with(first, second, third)
+
+        scene.tick_sprites(dt=0.1)
+
+        assert log == ['first:0.1', 'second:0.1', 'third:0.1']

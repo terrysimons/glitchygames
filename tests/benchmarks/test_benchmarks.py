@@ -44,6 +44,7 @@ from glitchygames.scenes import Scene
 from glitchygames.sprites import SpriteFactory
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 from glitchygames.sprites.root_sprite import RootSprite
+from glitchygames.sprites.sprite import Sprite
 from glitchygames.tracing import read_trace_result
 from glitchygames.world import CoordinateSpace, position_world_sprites
 
@@ -272,6 +273,22 @@ def test_benchmark_scene_update_over_two_hundred_fifty_five_sprites(benchmark):
         sprite.dirty = 0
         scene.all_sprites.add(sprite)
     benchmark(scene.update)
+
+
+class _BenchmarkTickingSprite(Sprite):
+    """An engine sprite with ``Sprite.dt_tick``, as the games' sprites have."""
+
+
+def test_benchmark_scene_tick_sprites_over_two_hundred_fifty_five_sprites(benchmark):
+    """Benchmark Scene.tick_sprites: Mr. Muncher's scene holds about 255 sprites.
+
+    The pass decides once per class what its sprites need, not per sprite per frame
+    (bugs/2026-12-28-tick-pass-asked-every-sprite-every-frame.md).
+    """
+    scene = Scene()
+    for _ in range(255):
+        scene.all_sprites.add(_BenchmarkTickingSprite(x=0, y=0, width=4, height=4))
+    benchmark(scene.tick_sprites, dt=0.016)
 
 
 # ---------------------------------------------------------------------------

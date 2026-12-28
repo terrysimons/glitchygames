@@ -1357,6 +1357,13 @@ group's own `spritedict.__contains__` (half the cost of `sprite in group`, which
 Python for every sprite), `in` for any other container. Scene and menu walks all use it, and a new
 walk over a group does too; `tick_sprites`, the hottest walk, asks the same `spritedict` inline (measured in bugs/2026-12-28-a-sprite-removed-in-a-dispatch-still-got-the-event.md).
 
+`tick_sprites` and `Scene.update` ask what a sprite's class needs once per class, not each sprite
+each frame: `SpriteHandlerPlans` (`sprite_calls.py`, one per scene). `tick_sprites` is
+`SpriteHandlerPlans.call_on_each_present`, the walk and the ask-first rule in one place; a class
+that defines `dt_tick` is called with no per-sprite lookup by name
+(bugs/2026-12-28-tick-pass-asked-every-sprite-every-frame.md). The lighting step decides the same
+way whether a sprite's class is an `AnimatedSprite`.
+
 ## A press takes the keyboard focus
 
 A sprite with `is_active` True has the keyboard focus: the keys go to it. Mouse focus, above, is

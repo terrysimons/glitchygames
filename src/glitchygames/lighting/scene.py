@@ -140,6 +140,7 @@ from glitchygames.lighting.pools import (
 )
 from glitchygames.lighting.revalidating_model import RevalidatingModel
 from glitchygames.lighting.shape import DEFAULT_SHAPE_STRATEGY, DistanceBevelParameters
+from glitchygames.sprite_calls import SpriteHandlerPlans
 from glitchygames.sprites.animated import AnimatedSprite
 from glitchygames.world import is_world_positioned
 
@@ -520,6 +521,9 @@ class SceneLighting:
         )
         # Each sprite this scene lit at its last lighting step, with what its binding came from
         self._bindings: dict[AnimatedSprite, _Binding] = {}
+        # Whether a sprite's class is an AnimatedSprite, decided once per class (not per sprite
+        # per frame; this scene's own, never module state)
+        self._sprite_kinds = SpriteHandlerPlans()
         # What the last step did, and the newest steps' times (the debug panel's)
         self.last_step_report: LightingStepReport | None = None
         self._step_seconds: collections.deque[float] = collections.deque(maxlen=STEP_HISTORY_LENGTH)
@@ -622,7 +626,7 @@ class SceneLighting:
                 policy says so (not excluded under all-animated; included under opt-in).
 
         """
-        if self.lights is None or not isinstance(sprite, AnimatedSprite):
+        if self.lights is None or not self._sprite_kinds.is_kind_of(sprite, AnimatedSprite):
             return False
         if self.policy is LitPolicy.OPT_IN:
             return sprite in self._included
@@ -653,9 +657,10 @@ class SceneLighting:
         if light_set is not None:
             declarations = glow_declarations()
             ambients = ambient_declarations()
+            is_kind_of = self._sprite_kinds.is_kind_of
             for sprite in sprites:
                 if (
-                    not isinstance(sprite, AnimatedSprite)
+                    not is_kind_of(sprite, AnimatedSprite)
                     or not self.is_lit(sprite=sprite)
                     or sprite.get_current_frame() is None
                 ):
