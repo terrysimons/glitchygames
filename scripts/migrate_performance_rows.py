@@ -1,9 +1,9 @@
 """Move every measured row and the old benchmarks into the performance bucket, once.
 
-Plan: plans/2026-12-12-performance-data-in-s3-4-migration.md (design: plans/2026-12-12-
-performance-data-in-s3-design.md, "Moving the data (one time)"). A record kept in the tree and
-re-runnable: everything already uploaded is a no-op. The owner runs it (it writes to AWS); the
-tests run it only against ``tests/s3_bucket_fake.py``'s bucket.
+Plan: plans/2026-12-12-performance-data-in-s3-4-migration.md (design:
+plans/2026-12-12-performance-data-in-s3-design.md, "Moving the data (one time)"). A record kept in
+the tree and re-runnable: everything already uploaded is a no-op. The owner runs it (it writes
+to AWS); the tests run it only against ``tests/s3_bucket_fake.py``'s bucket.
 
 What it does, in order (``migrate``):
 

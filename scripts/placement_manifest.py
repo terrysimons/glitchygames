@@ -1,10 +1,11 @@
 """The placements manifest's one line format and its reader, with nothing else imported.
 
 Plan: plans/2026-12-12-performance-data-in-s3-4-migration.md (the writer,
-``scripts/migrate_performance_rows.py``) and plans/2026-12-12-performance-data-in-s3-5-docs-from-
-the-bucket.md (the reader, ``scripts/generate_performance_graphs.py``). Both share this one
-definition. It imports only pydantic: the docs build loads the page generator by path (the mkdocs
-hook cannot import ``scripts.*``) and must not need boto3, which the migration's store imports.
+``scripts/migrate_performance_rows.py``) and
+plans/2026-12-12-performance-data-in-s3-5-docs-from-the-bucket.md (the reader,
+``scripts/generate_performance_graphs.py``). Both share this one definition. It imports only
+pydantic: the docs build loads the page generator by path (the mkdocs hook cannot import
+``scripts.*``) and must not need boto3, which the migration's store imports.
 
 A manifest is one JSON object per line, ``{"commit": ..., "key": ...}``: a row's object key and the
 main commit it is shown at, or ``NO_COMMIT`` for a row that names no commit (today's page keeps it
