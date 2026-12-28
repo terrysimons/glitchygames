@@ -156,11 +156,24 @@ class CollisionManager:
         If layer_a and layer_b are the same, checks all unique pairs
         within the layer (no self-collision, no duplicate pairs).
 
-        Each sprite_a's rect is computed once, before its inner loop, so a callback
-        that moves sprite_a does not change which later sprite_b it is tested against
-        in this pass. Both layers are iterated as snapshots taken at the start, so a
-        callback may add or remove sprites (e.g. collect a pickup) without skipping
-        pairs; a sprite removed during the pass can still be paired later in it.
+        Every pair is tested against where both sprites are when it is tested: after a
+        callback runs, sprite_a's rect is computed again, so a callback that moves
+        sprite_a (a knock-back, a teleport) changes which later sprite_b it meets in
+        this pass, and sprite_b's rect is read fresh for each pair.
+
+        A sprite a callback removes from its layer, or kills (it was alive in a pygame
+        group when the pass began and no longer is), is skipped by every remaining pair
+        of the pass, as sprite_a and as sprite_b: a bullet that destroys one enemy does
+        not hit a second one later in the pass. A sprite removed and added back is tested
+        again. Both layers are iterated as snapshots taken at the start, so a callback
+        may add or remove sprites (e.g. collect a pickup) without skipping pairs; a
+        sprite added during the pass waits for the next one.
+
+        Outcomes depend on layer order: pairs are tested once each, in layer order, and
+        a pair already tested earlier in the pass is not tested again after a later
+        callback moves a sprite. A sprite_b that overlapped sprite_a's old place and
+        comes earlier in the layer has already been tested; only the pairs after the
+        callback see the new place.
 
         Args:
             layer_a_name: Name of the first layer.
@@ -175,16 +188,32 @@ class CollisionManager:
         # Snapshots: callbacks may change the layers while we iterate
         sprites_a = list(layer_a.sprites)
         all_sprites_b = sprites_a if same_layer else list(layer_b.sprites)
+        alive_at_start = {
+            id(sprite) for sprite in (*sprites_a, *all_sprites_b) if _is_alive_in_a_group(sprite)
+        }
+        removed_ids: set[int] = set()
 
         for index_a, sprite_a in enumerate(sprites_a):
+            if id(sprite_a) in removed_ids:
+                continue
             rect_a = get_sprite_collision_rect(sprite_a)
 
             sprites_b = all_sprites_b[index_a + 1 :] if same_layer else all_sprites_b
 
             for sprite_b in sprites_b:
+                if id(sprite_a) in removed_ids:
+                    break
+                if id(sprite_b) in removed_ids:
+                    continue
                 rect_b = get_sprite_collision_rect(sprite_b)
                 if check_aabb_overlap(rect_a, rect_b):
                     callback(sprite_a, sprite_b)
+                    # The callback may have moved sprite_a: later pairs see it there.
+                    rect_a = get_sprite_collision_rect(sprite_a)
+                    removed_ids = _removed_ids(
+                        layer_sprites=[(layer_a, sprites_a), (layer_b, all_sprites_b)],
+                        alive_at_start=alive_at_start,
+                    )
 
     def check_single(
         self,
@@ -193,6 +222,13 @@ class CollisionManager:
         callback: Callable[[Any, Any], None],
     ) -> None:
         """Check one sprite against all sprites in a layer (iterating a snapshot of it).
+
+        After a callback runs, the sprite's rect is computed again, so a callback that
+        moves it changes which later sprites in the layer it meets. A layer sprite a
+        callback removes from the layer or kills is skipped for the rest of the pass, and
+        so is the checked sprite once it is killed (it need not be in the layer, so only
+        a kill ends its pass). Outcomes depend on layer order: a sprite already tested
+        earlier in the pass is not tested again after a later callback moves the sprite.
 
         Args:
             sprite: The sprite to check.
@@ -204,17 +240,104 @@ class CollisionManager:
         rect = get_sprite_collision_rect(sprite)
 
         # Snapshot: the callback may change the layer while we iterate
-        for other in list(layer.sprites):
-            if other is sprite:
+        others = list(layer.sprites)
+        alive_at_start = {
+            id(member) for member in (sprite, *others) if _is_alive_in_a_group(member)
+        }
+        removed_ids: set[int] = set()
+        for other in others:
+            if id(sprite) in removed_ids:
+                break
+            if other is sprite or id(other) in removed_ids:
                 continue
             other_rect = get_sprite_collision_rect(other)
             if check_aabb_overlap(rect, other_rect):
                 callback(sprite, other)
+                rect = get_sprite_collision_rect(sprite)
+                removed_ids = _removed_ids(
+                    layer_sprites=[(layer, others)],
+                    alive_at_start=alive_at_start,
+                ) | _killed_ids(sprites=[sprite], alive_at_start=alive_at_start)
 
     @property
     def layer_names(self) -> list[str]:
         """Names of all registered layers."""
         return list(self._layers.keys())
+
+
+class _GroupMember(Protocol):
+    """A pygame sprite: alive() says whether it belongs to any group (kill() ends that)."""
+
+    def alive(self) -> bool:
+        """Whether the sprite belongs to any group."""
+        ...
+
+
+def _has_alive(sprite: object) -> TypeIs[_GroupMember]:
+    """Whether a sprite has pygame's alive() (plain test sprites and UI stand-ins may not).
+
+    Args:
+        sprite: Any object.
+
+    Returns:
+        True if the sprite has an alive attribute.
+
+    """
+    return hasattr(sprite, 'alive')
+
+
+def _is_alive_in_a_group(sprite: object) -> bool:
+    """Whether a sprite is in a pygame group now (False for one with no alive()).
+
+    Args:
+        sprite: Any object.
+
+    Returns:
+        True if it has alive() and that says True.
+
+    """
+    return _has_alive(sprite) and sprite.alive()
+
+
+def _killed_ids(*, sprites: list[Any], alive_at_start: set[int]) -> set[int]:
+    """Ids of the sprites that were in a group when the pass began and are in none now.
+
+    A sprite that was never in a group is not killed: alive() is False for it from the start.
+
+    Args:
+        sprites: The sprites to look at.
+        alive_at_start: Ids of the sprites that were alive when the pass began.
+
+    Returns:
+        The ids of the killed sprites.
+
+    """
+    return {id(sprite) for sprite in sprites if id(sprite) in alive_at_start and not sprite.alive()}
+
+
+def _removed_ids(
+    *,
+    layer_sprites: list[tuple[CollisionLayer, list[Any]]],
+    alive_at_start: set[int],
+) -> set[int]:
+    """Ids of the snapshot sprites a callback removed from their layer or killed.
+
+    Worked out from the layers as they are now, so a sprite removed and added back is not in it.
+
+    Args:
+        layer_sprites: Each layer with the snapshot of its sprites taken when the pass began.
+        alive_at_start: Ids of the sprites that were alive when the pass began.
+
+    Returns:
+        The ids of the sprites to skip for the rest of the pass.
+
+    """
+    removed: set[int] = set()
+    for layer, snapshot in layer_sprites:
+        members = {id(sprite) for sprite in layer.sprites}
+        removed.update(id(sprite) for sprite in snapshot if id(sprite) not in members)
+        removed |= _killed_ids(sprites=snapshot, alive_at_start=alive_at_start)
+    return removed
 
 
 class ScreenRectSprite(Protocol):

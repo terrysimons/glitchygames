@@ -35,6 +35,17 @@ class FakeSprite:
         self.rect = _default_rect(self.world_x, self.world_y)
 
 
+class KillableSprite(pygame.sprite.Sprite):
+    """A real pygame sprite with a world position, as a game's bullet or enemy is."""
+
+    def __init__(self, world_x: float, world_y: float) -> None:
+        """Place the sprite; join groups with Group.add."""
+        super().__init__()
+        self.world_x = world_x
+        self.world_y = world_y
+        self.rect = _default_rect(world_x, world_y)
+
+
 @dataclass
 class HitboxSprite:
     """Sprite with a TOML-style hitbox method."""
@@ -686,6 +697,396 @@ class TestSnappedCollisionPosition:
             pixel_snap_mode=PixelSnapMode.NEAREST_EVEN,
         )
         assert snapped_world_position(sprite, world_x=10.5, world_y=20.5) == (10, 20)
+
+
+class TestCallbacksThatMoveSprites:
+    """A callback that moves a sprite changes which later pairs it is part of."""
+
+    def test_check_overlap_later_pairs_see_a_moved_sprite_a(self):
+        """After a callback moves sprite_a, the next sprite_b is tested at its new place."""
+        manager = CollisionManager()
+        manager.add_layer('player')
+        manager.add_layer('cogs')
+        player = FakeSprite(world_x=100.0, world_y=100.0)
+        near_cog = FakeSprite(world_x=110.0, world_y=110.0)
+        far_cog = FakeSprite(world_x=500.0, world_y=500.0)
+        manager.get_layer('player').add(player)
+        manager.get_layer('cogs').add(near_cog)
+        manager.get_layer('cogs').add(far_cog)
+        hits = []
+
+        def knock_player_onto_far_cog(hit_player, cog):
+            hits.append(cog)
+            hit_player.world_x = 500.0
+            hit_player.world_y = 500.0
+
+        manager.check_overlap('player', 'cogs', callback=knock_player_onto_far_cog)
+
+        assert hits == [near_cog, far_cog]
+
+    def test_check_overlap_later_pairs_do_not_see_sprite_a_where_it_was(self):
+        """A sprite_a moved away from the next sprite_b no longer collides with it."""
+        manager = CollisionManager()
+        manager.add_layer('player')
+        manager.add_layer('cogs')
+        player = FakeSprite(world_x=100.0, world_y=100.0)
+        first_cog = FakeSprite(world_x=110.0, world_y=110.0)
+        second_cog = FakeSprite(world_x=120.0, world_y=105.0)
+        manager.get_layer('player').add(player)
+        manager.get_layer('cogs').add(first_cog)
+        manager.get_layer('cogs').add(second_cog)
+        hits = []
+
+        def knock_player_away(hit_player, cog):
+            hits.append(cog)
+            hit_player.world_x = 900.0
+
+        manager.check_overlap('player', 'cogs', callback=knock_player_away)
+
+        assert hits == [first_cog]
+
+    def test_check_overlap_same_layer_pairs_see_a_moved_sprite(self):
+        """Within one layer, a sprite moved by a callback is tested at its new place."""
+        manager = CollisionManager()
+        manager.add_layer('balls')
+        mover = FakeSprite(world_x=0.0, world_y=0.0)
+        first = FakeSprite(world_x=10.0, world_y=10.0)
+        second = FakeSprite(world_x=700.0, world_y=700.0)
+        for sprite in (mover, first, second):
+            manager.get_layer('balls').add(sprite)
+        pairs = []
+
+        def jump(sprite_a, sprite_b):
+            pairs.append((sprite_a, sprite_b))
+            if sprite_b is first:
+                sprite_a.world_x = 700.0
+                sprite_a.world_y = 700.0
+
+        manager.check_overlap('balls', 'balls', callback=jump)
+
+        assert (mover, second) in pairs
+
+    def test_check_single_later_pairs_see_a_moved_sprite(self):
+        """check_single tests the next sprite against the moved sprite's new place."""
+        manager = CollisionManager()
+        manager.add_layer('cogs')
+        player = FakeSprite(world_x=100.0, world_y=100.0)
+        near_cog = FakeSprite(world_x=110.0, world_y=110.0)
+        far_cog = FakeSprite(world_x=500.0, world_y=500.0)
+        manager.get_layer('cogs').add(near_cog)
+        manager.get_layer('cogs').add(far_cog)
+        hits = []
+
+        def knock_player_onto_far_cog(hit_player, cog):
+            hits.append(cog)
+            hit_player.world_x = 500.0
+            hit_player.world_y = 500.0
+
+        manager.check_single(player, 'cogs', callback=knock_player_onto_far_cog)
+
+        assert hits == [near_cog, far_cog]
+
+
+class TestCallbacksThatMoveSpritesWithHitboxes:
+    """The moved sprite's hitbox, frame and presence are read again after a callback."""
+
+    @staticmethod
+    def _manager_with(player, cogs):
+        manager = CollisionManager()
+        manager.add_layer('player')
+        manager.add_layer('cogs')
+        manager.get_layer('player').add(player)
+        for cog in cogs:
+            manager.get_layer('cogs').add(cog)
+        return manager
+
+    def test_hitbox_sprite_moved_by_a_callback_meets_the_next_cog_at_its_new_hitbox(self):
+        """A moved sprite with a TOML-style hitbox is tested at its new hitbox."""
+        player = HitboxSprite(world_x=100.0, world_y=100.0)
+        near_cog = FakeSprite(world_x=110.0, world_y=110.0)
+        far_cog = FakeSprite(world_x=500.0, world_y=500.0)
+        manager = self._manager_with(player, [near_cog, far_cog])
+        hits = []
+
+        def move(hit_player, cog):
+            hits.append(cog)
+            hit_player.world_x = 510.0
+            hit_player.world_y = 510.0
+
+        manager.check_overlap('player', 'cogs', callback=move)
+
+        assert hits == [near_cog, far_cog]
+
+    def test_a_callback_that_changes_the_hitbox_changes_the_next_pair(self):
+        """Shrinking the moving sprite's hitbox in place drops the overlap with the next cog."""
+        player = HitboxSprite(world_x=100.0, world_y=100.0)
+        near_cog = FakeSprite(world_x=110.0, world_y=110.0)
+        # The player's hitbox is (104, 102, 24, 28): this cog overlaps only its right part.
+        edge_cog = FakeSprite(world_x=125.0, world_y=105.0)
+        manager = self._manager_with(player, [near_cog, edge_cog])
+        hits = []
+
+        def shrink(hit_player, cog):
+            hits.append(cog)
+            hit_player.hitbox_width = 4
+
+        manager.check_overlap('player', 'cogs', callback=shrink)
+
+        assert hits == [near_cog]
+
+    def test_a_callback_that_grows_the_hitbox_changes_the_next_pair(self):
+        """A larger hitbox after the first callback reaches a cog the first one missed."""
+        player = HitboxSprite(world_x=100.0, world_y=100.0, hitbox_width=8)
+        near_cog = FakeSprite(world_x=105.0, world_y=105.0)
+        reach_cog = FakeSprite(world_x=125.0, world_y=105.0)
+        manager = self._manager_with(player, [near_cog, reach_cog])
+        hits = []
+
+        def grow(hit_player, cog):
+            hits.append(cog)
+            hit_player.hitbox_width = 40
+
+        manager.check_overlap('player', 'cogs', callback=grow)
+
+        assert hits == [near_cog, reach_cog]
+
+    def test_a_callback_that_removes_and_moves_the_sprite_away_skips_later_pairs(self):
+        """A sprite removed from its layer and moved off meets nothing later; nothing raises."""
+        player = HitboxSprite(world_x=100.0, world_y=100.0)
+        first_cog = FakeSprite(world_x=110.0, world_y=110.0)
+        second_cog = FakeSprite(world_x=120.0, world_y=105.0)
+        manager = self._manager_with(player, [first_cog, second_cog])
+        hits = []
+
+        def remove_and_move(hit_player, cog):
+            hits.append(cog)
+            manager.get_layer('player').remove(hit_player)
+            hit_player.world_x = -1000.0
+
+        manager.check_overlap('player', 'cogs', callback=remove_and_move)
+
+        assert hits == [first_cog]
+        assert manager.get_layer('player').sprites == []
+
+    def test_a_callback_that_empties_the_sprites_rect_skips_later_pairs(self):
+        """A screen-rect sprite whose rect a callback clears (hidden) meets nothing later."""
+
+        @dataclass
+        class ScreenSprite:
+            rect: pygame.Rect | None = field(default_factory=lambda: pygame.Rect(100, 100, 32, 32))
+
+        player = ScreenSprite()
+        first_cog = ScreenSprite(rect=pygame.Rect(110, 110, 32, 32))
+        second_cog = ScreenSprite(rect=pygame.Rect(120, 105, 32, 32))
+        manager = self._manager_with(player, [first_cog, second_cog])
+        hits = []
+
+        def hide(hit_player, cog):
+            hits.append(cog)
+            hit_player.rect = None
+
+        manager.check_overlap('player', 'cogs', callback=hide)
+
+        assert hits == [first_cog]
+
+    def test_check_single_with_a_hitbox_sprite_moved_by_the_callback(self):
+        """check_single reads the moved hitbox sprite's new place for the next cog."""
+        player = HitboxSprite(world_x=100.0, world_y=100.0)
+        near_cog = FakeSprite(world_x=110.0, world_y=110.0)
+        far_cog = FakeSprite(world_x=500.0, world_y=500.0)
+        manager = CollisionManager()
+        manager.add_layer('cogs')
+        manager.get_layer('cogs').add(near_cog)
+        manager.get_layer('cogs').add(far_cog)
+        hits = []
+
+        def move(hit_player, cog):
+            hits.append(cog)
+            hit_player.world_x = 510.0
+            hit_player.world_y = 510.0
+
+        manager.check_single(player, 'cogs', callback=move)
+
+        assert hits == [near_cog, far_cog]
+
+
+class TestRemovedSpritesAreSkippedForTheRestOfThePass:
+    """A sprite a callback removes from its layer (or kills) meets nothing else in that pass."""
+
+    @staticmethod
+    def _bullet_and_enemies():
+        manager = CollisionManager()
+        manager.add_layer('bullets')
+        manager.add_layer('enemies')
+        bullet = FakeSprite(world_x=100.0, world_y=100.0)
+        first_enemy = FakeSprite(world_x=110.0, world_y=110.0)
+        second_enemy = FakeSprite(world_x=120.0, world_y=105.0)
+        manager.get_layer('bullets').add(bullet)
+        manager.get_layer('enemies').add(first_enemy)
+        manager.get_layer('enemies').add(second_enemy)
+        return manager, bullet, first_enemy, second_enemy
+
+    def test_a_bullet_that_destroys_an_enemy_does_not_hit_the_next_one(self):
+        """The bullet (sprite_a) removes itself: its inner loop ends."""
+        manager, _bullet, first_enemy, _second_enemy = self._bullet_and_enemies()
+        hits = []
+
+        def destroy(hit_bullet, enemy):
+            hits.append(enemy)
+            manager.get_layer('bullets').remove(hit_bullet)
+
+        manager.check_overlap('bullets', 'enemies', callback=destroy)
+
+        assert hits == [first_enemy]
+
+    def test_a_removed_enemy_is_not_hit_again_by_a_later_bullet(self):
+        """sprite_b removed by an earlier bullet's callback is skipped for the next bullet."""
+        manager, _bullet, first_enemy, second_enemy = self._bullet_and_enemies()
+        later_bullet = FakeSprite(world_x=105.0, world_y=105.0)
+        manager.get_layer('bullets').add(later_bullet)
+        hits = []
+
+        def destroy_enemy(hit_bullet, enemy):
+            hits.append((hit_bullet, enemy))
+            manager.get_layer('enemies').remove(enemy)
+
+        manager.check_overlap('bullets', 'enemies', callback=destroy_enemy)
+
+        enemies_hit = [enemy for _bullet_hit, enemy in hits]
+        assert enemies_hit.count(first_enemy) == 1
+        assert enemies_hit.count(second_enemy) == 1
+
+    def test_a_killed_sprite_is_skipped_like_a_removed_one(self):
+        """A pygame sprite that was alive at the start and is killed by a callback is skipped."""
+        manager = CollisionManager()
+        manager.add_layer('bullets')
+        manager.add_layer('enemies')
+        group = pygame.sprite.Group()
+        bullet = KillableSprite(world_x=100.0, world_y=100.0)
+        first_enemy = KillableSprite(world_x=110.0, world_y=110.0)
+        second_enemy = KillableSprite(world_x=120.0, world_y=105.0)
+        group.add(bullet, first_enemy, second_enemy)
+        manager.get_layer('bullets').add(bullet)
+        manager.get_layer('enemies').add(first_enemy)
+        manager.get_layer('enemies').add(second_enemy)
+        hits = []
+
+        def destroy(hit_bullet, enemy):
+            hits.append(enemy)
+            hit_bullet.kill()
+
+        manager.check_overlap('bullets', 'enemies', callback=destroy)
+
+        assert hits == [first_enemy]
+
+    def test_a_sprite_never_in_a_group_is_not_treated_as_killed(self):
+        """alive() is False for a sprite in no group; only a change from alive counts."""
+        manager = CollisionManager()
+        manager.add_layer('bullets')
+        manager.add_layer('enemies')
+        bullet = KillableSprite(world_x=100.0, world_y=100.0)
+        first_enemy = KillableSprite(world_x=110.0, world_y=110.0)
+        second_enemy = KillableSprite(world_x=120.0, world_y=105.0)
+        manager.get_layer('bullets').add(bullet)
+        manager.get_layer('enemies').add(first_enemy)
+        manager.get_layer('enemies').add(second_enemy)
+        hits = []
+
+        manager.check_overlap('bullets', 'enemies', callback=lambda _a, enemy: hits.append(enemy))
+
+        assert hits == [first_enemy, second_enemy]
+
+    def test_same_layer_removed_sprite_is_skipped_on_both_sides(self):
+        """Within one layer, a removed sprite is neither sprite_a nor sprite_b afterwards."""
+        manager = CollisionManager()
+        manager.add_layer('balls')
+        first = FakeSprite(world_x=100.0, world_y=100.0)
+        second = FakeSprite(world_x=105.0, world_y=105.0)
+        third = FakeSprite(world_x=110.0, world_y=110.0)
+        for sprite in (first, second, third):
+            manager.get_layer('balls').add(sprite)
+        pairs = []
+
+        def pop(sprite_a, sprite_b):
+            pairs.append((sprite_a, sprite_b))
+            manager.get_layer('balls').remove(sprite_b)
+
+        manager.check_overlap('balls', 'balls', callback=pop)
+
+        assert pairs == [(first, second), (first, third)]
+
+    def test_same_layer_removed_sprite_a_ends_its_loop(self):
+        """A sprite_a that removes itself in the same layer meets no more sprite_b."""
+        manager = CollisionManager()
+        manager.add_layer('balls')
+        first = FakeSprite(world_x=100.0, world_y=100.0)
+        second = FakeSprite(world_x=105.0, world_y=105.0)
+        third = FakeSprite(world_x=110.0, world_y=110.0)
+        for sprite in (first, second, third):
+            manager.get_layer('balls').add(sprite)
+        pairs = []
+
+        def pop(sprite_a, sprite_b):
+            pairs.append((sprite_a, sprite_b))
+            manager.get_layer('balls').remove(sprite_a)
+
+        manager.check_overlap('balls', 'balls', callback=pop)
+
+        assert pairs == [(first, second), (second, third)]
+
+    def test_a_sprite_removed_then_added_back_is_tested_again(self):
+        """Only a sprite that is out of its layer is skipped."""
+        manager, bullet, first_enemy, second_enemy = self._bullet_and_enemies()
+        hits = []
+
+        def bounce(_bullet, enemy):
+            hits.append(enemy)
+            manager.get_layer('bullets').remove(bullet)
+            manager.get_layer('bullets').add(bullet)
+
+        manager.check_overlap('bullets', 'enemies', callback=bounce)
+
+        assert hits == [first_enemy, second_enemy]
+
+    def test_check_single_skips_a_removed_other(self):
+        """check_single skips a layer sprite a callback removed (no one else's removal needed)."""
+        manager = CollisionManager()
+        manager.add_layer('enemies')
+        bullet = FakeSprite(world_x=100.0, world_y=100.0)
+        first_enemy = FakeSprite(world_x=110.0, world_y=110.0)
+        second_enemy = FakeSprite(world_x=120.0, world_y=105.0)
+        manager.get_layer('enemies').add(first_enemy)
+        manager.get_layer('enemies').add(second_enemy)
+        hits = []
+
+        def destroy_other(_bullet, enemy):
+            hits.append(enemy)
+            manager.get_layer('enemies').remove(second_enemy)
+
+        manager.check_single(bullet, 'enemies', callback=destroy_other)
+
+        assert hits == [first_enemy]
+
+    def test_check_single_ends_when_the_sprite_itself_is_killed(self):
+        """A checked sprite that was alive and is killed by a callback meets no more sprites."""
+        manager = CollisionManager()
+        manager.add_layer('enemies')
+        group = pygame.sprite.Group()
+        bullet = KillableSprite(world_x=100.0, world_y=100.0)
+        first_enemy = FakeSprite(world_x=110.0, world_y=110.0)
+        second_enemy = FakeSprite(world_x=120.0, world_y=105.0)
+        group.add(bullet)
+        manager.get_layer('enemies').add(first_enemy)
+        manager.get_layer('enemies').add(second_enemy)
+        hits = []
+
+        def destroy(hit_bullet, enemy):
+            hits.append(enemy)
+            hit_bullet.kill()
+
+        manager.check_single(bullet, 'enemies', callback=destroy)
+
+        assert hits == [first_enemy]
 
 
 class TestCallbacksThatRemoveSprites:
