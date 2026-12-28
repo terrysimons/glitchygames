@@ -288,6 +288,35 @@ def test_benchmark_position_world_sprites_for_one_thousand_sprites(benchmark):
     benchmark(position_world_sprites, sprites=sprites, camera=camera, screen_size=(320, 240))
 
 
+def test_benchmark_scene_render_with_three_hundred_of_one_thousand_sprites_moving(benchmark):
+    """Benchmark Scene.render on a busy frame: 300 of 1000 scattered sprites move each frame.
+
+    A frame with more than DIRTY_SPRITE_LIMIT dirty sprites is covered by one rect, not pygame's
+    merge of a rect per sprite and old position
+    (bugs/2026-12-28-dirty-rect-draw-covers-a-busy-frame-at-once.md).
+    """
+    scene = Scene()
+    scene.dirty = 0
+    screen = pygame.Surface((800, 480))
+    sprites = []
+    for index in range(1000):
+        sprite = _BenchmarkEngineSprite()
+        sprite.image = pygame.Surface((16, 16))
+        sprite.rect = pygame.Rect((index * 37) % 780, (index * 53) % 460, 16, 16)
+        sprite.dirty = 1
+        sprites.append(sprite)
+        scene.all_sprites.add(sprite)
+    scene.render(screen)
+
+    def move_and_render() -> None:
+        for sprite in sprites[:300]:
+            sprite.rect = sprite.rect.move(1 if sprite.rect.x < 700 else -700, 0)
+            sprite.dirty = 1
+        scene.render(screen)
+
+    benchmark(move_and_render)
+
+
 class _BenchmarkTickingSprite(Sprite):
     """An engine sprite with ``Sprite.dt_tick``, as the games' sprites have."""
 

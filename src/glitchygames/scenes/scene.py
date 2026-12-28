@@ -24,6 +24,7 @@ from glitchygames.collision import CollisionManager
 from glitchygames.color import BLACK, RGB_COMPONENT_COUNT, RGBA_COMPONENT_COUNT
 from glitchygames.debug import DebugFrameInfo, DebugOverlay
 from glitchygames.debug.overlay import OVERLAY_KEYS, DebugPanel
+from glitchygames.dirty_area_group import DirtyAreaGroup
 from glitchygames.dirty_marks import mark_dirty_for_redraw
 from glitchygames.effects.shake import ScreenShake, Shake, ShakeTarget
 from glitchygames.effects.tween import TweenManager
@@ -4427,14 +4428,22 @@ def pin_dirty_rect_drawing(group: object) -> None:
     #190), and the engine's own draws assume dirty-rect mode (``Scene.render`` returns only
     the dirty rects). An unreachable threshold keeps every draw after the first (always
     full-screen: nothing drawn yet) in dirty-rect mode, which is what a fast machine got.
-    Anything else (a test's stand-in group) is left alone.
+
+    The group also becomes a ``DirtyAreaGroup`` (its class is changed in place: a game may hand
+    in a plain ``LayeredDirty`` it made itself, and the scene holds that very object), which
+    covers a frame of more than ``DIRTY_SPRITE_LIMIT`` dirty sprites with one rect instead of
+    pygame's merge (glitchygames/dirty_area_group.py). Anything else (a test's stand-in group) is
+    left alone.
 
     Args:
         group: The group (pinned only if it is a ``LayeredDirty``).
 
     """
     if isinstance(group, pygame.sprite.LayeredDirty):
-        group.set_timing_threshold(math.inf)
+        layered_group = cast('pygame.sprite.LayeredDirty[Any]', group)
+        layered_group.set_timing_threshold(math.inf)
+        if type(layered_group) is pygame.sprite.LayeredDirty:
+            layered_group.__class__ = DirtyAreaGroup
 
 
 _NESTED_SPRITES_NAME = 'update_nested_sprites'
@@ -4575,7 +4584,7 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
             options = {'debug_events': False, 'no_unhandled_events': False}
 
         if groups is None:
-            groups = pygame.sprite.LayeredDirty()
+            groups = DirtyAreaGroup()
 
         if self.NAME == 'Unnamed Scene':
             self.NAME = type(self).__name__  # pyright: ignore[reportConstantRedefinition]
