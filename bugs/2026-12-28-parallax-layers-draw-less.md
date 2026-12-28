@@ -30,6 +30,17 @@
   failed both Brave traces with 848 differences each) and the four Brave recordings rebaselined
   (`--replay-trace OLD --rebaseline NEW --headless`, which keeps inputs and dt); the
   tests/world baselines are not re-recorded.
+- **Found by the full-repaint sweep (a latent dependency the bands exposed)**: Brave's `render()`
+  filled the screen with the flat sky color and relied on the full-screen pyramids layer being
+  dirty every frame to repaint the sky gradient (a static layer is blitted once) over all of it.
+  With bands only the bands are dirty, so from frame 2 the rows above the pyramids showed the
+  flat color, not the gradient (screen (100, 100) = (135, 180, 220), the repaint's
+  (151, 182, 203); `tests/replay/test_frames_equal_a_full_repaint.py` failed on all 4 Brave
+  recordings, 418 frames each). `render()` now draws the sky gradient (`draw_sky`, one opaque
+  blit) instead of the flat fill; test
+  `test_the_sky_shows_above_the_bands_on_every_frame` failed first (flat color) and passes.
+  Defect class: a static layer or background that survives only because something larger is
+  dirty over it. The sweep over every golden and demo is the invariant that catches the class.
 - **Test gap**: nothing measured or bounded what a layer touches per frame; the benchmark tests
   had no layer benchmark and no test limited a layer's blit to what it draws.
 - **Tests (failed first on the base: no `band` argument)**: `tests/test_camera.py::TestParallaxLayerBand`

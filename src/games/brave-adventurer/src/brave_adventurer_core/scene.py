@@ -1033,8 +1033,9 @@ class BraveAdventurerSceneBase(Scene):
             screen: The display surface to render to.
 
         """
-        # Fill with sky color
-        screen.fill(SKY_COLOR)
+        # The sky gradient (not a flat fill): only the parallax layers' bands are dirty, so the
+        # rows above them show what is here (bugs/2026-12-28-parallax-layers-draw-less.md)
+        draw_sky(screen, 0.0, 0.0)
         self._show_score_and_lives()
 
         # Draw all sprites via the engine's LayeredDirty system (the HUD labels last, on top)

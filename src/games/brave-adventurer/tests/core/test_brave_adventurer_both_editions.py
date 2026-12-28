@@ -40,7 +40,7 @@ from brave_adventurer_core.constants import (
     SCREEN_WIDTH,
     STONE_WALL_WIDTH,
 )
-from brave_adventurer_core.drawing import draw_dunes_and_oasis
+from brave_adventurer_core.drawing import draw_dunes_and_oasis, draw_sky
 from brave_adventurer_core.fonts import game_font
 from brave_adventurer_core.levels import LEVEL_1, ScreenData
 from brave_adventurer_core.terrain import GroundSegment, StoneWall
@@ -2254,3 +2254,22 @@ class TestParallaxLayerBands:
                 banded.blit(layer.image, layer.rect, layer.source_rect)
                 whole.blit(layer.image, (0, 0))
             assert pygame.image.tobytes(banded, 'RGBA') == pygame.image.tobytes(whole, 'RGBA')
+
+    @pytest.mark.draws_frames
+    def test_the_sky_shows_above_the_bands_on_every_frame(
+        self, strict_scene: BraveAdventurerSceneBase
+    ):
+        """Rows above every band keep the sky's gradient, not the flat fill, frame after frame.
+
+        Only the bands are dirty, so the screen above the pyramids is whatever render() put
+        there before the layers drew: the sky gradient
+        (bugs/2026-12-28-parallax-layers-draw-less.md).
+        """
+        screen = pygame.display.get_surface()
+        sky = pygame.Surface(screen.get_size(), pygame.SRCALPHA)
+        draw_sky(sky, 0.0, 0.0)
+        for camera_x in range(6):
+            strict_scene.camera.snap_to(target_x=float(camera_x * 7), target_y=0.0)
+            strict_scene.render(screen)
+            for row in (60, 100, 170):
+                assert tuple(screen.get_at((100, row)))[:3] == tuple(sky.get_at((100, row)))[:3]
