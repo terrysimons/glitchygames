@@ -1896,6 +1896,19 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
   forty `test_*.py` files still end in `if __name__ == '__main__':` (`pytest.main(...)` or a call
   of their tests). Their tests are collected, so nothing goes unrun, but the blocks are dead entry
   points. Remove them and add a guard failing a test module with such a block.
+- **Potential optimization: a removal hook for "skip removed" sprite walks** (the owner,
+  2026-12-28: track it, don't build it yet). `Scene.tick_sprites` walks the group's snapshot and
+  checks each sprite against `group.spritedict`, and the mouse, keyboard and collision paths
+  (`sprite_calls.skipping_removed`) check through `sprite in group`, which is slower. An engine
+  `LayeredDirty` subclass could override `remove_internal` (every pygame removal goes through it:
+  `kill()`, `remove()`, `empty()`) to note who left during the walk, so a frame where nothing left
+  costs only the bare loop. Measured on a `LayeredDirty` (40 alternating rounds, 4 fastest and 4
+  slowest dropped from each): old loop 52.4 µs at 1,000 sprites, the hook 53.9 (1.03x), the current
+  `spritedict` check 60.9 (1.16x), `has_internal()` 75.6 (1.44x). The hook saves about 7–8 ns per
+  sprite per frame: 1% of a 60 fps frame needs about 22,000 ticking sprites (about 5,000–7,000 in
+  the browser), while our games tick tens to a few hundred. Build it only if a profile shows
+  these walks matter, or if the dispatch paths turn out slow on their own. The cost: games that
+  hand a scene their own group would need the engine's subclass, or keep the slower check.
 - **Performance data in S3, sub-plan 2b (tool placement): in progress on its own branch, draft PR
   to come** (the owner deferred it on 2026-12-15 and resumed it on 2026-12-27, merging main into
   the branch first). Branch `feature/performance-data-in-s3-2b-tool-placement` (tip `02deddae6`
