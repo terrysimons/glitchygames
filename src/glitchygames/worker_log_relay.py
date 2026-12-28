@@ -129,7 +129,11 @@ class PipeHandler(logging.Handler):
             self.handleError(record)
         except Exception:
             # Not picklable (an ``extra`` that is a lock, a lambda...): nothing was written, so the
-            # relay is not affected. It is reported as a record of its own, which is sent
+            # relay is not affected. Pickling fails as a TypeError (a lock, a module), a
+            # PicklingError (a lambda, a local function), an AttributeError or whatever the
+            # object's own __reduce__ raises: no short list of exceptions covers them, so every
+            # one is caught, as logging's own handlers do. It is reported as a record of its own,
+            # which is sent
             LOG.exception(
                 'The worker could not send a log record, which is lost: logger %s, message %r',
                 record.name,

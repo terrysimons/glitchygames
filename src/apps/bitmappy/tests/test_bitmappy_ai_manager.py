@@ -20,6 +20,7 @@ import struct
 import sys
 import tempfile
 import textwrap
+import threading
 import tomllib
 from collections import deque
 from pathlib import Path
@@ -499,6 +500,16 @@ def temporary_files_in_tmp_path(mocker, tmp_path):
     return temporary_directory
 
 
+def relay_threads() -> list[threading.Thread]:
+    """Return the AI worker's log relay threads that are alive.
+
+    Returns:
+        The threads.
+
+    """
+    return [thread for thread in threading.enumerate() if thread.name == 'worker-log-relay']
+
+
 @pytest.fixture(autouse=True)
 def toml_training_state(mocker):
     """Use the TOML training format with no training examples."""
@@ -548,6 +559,53 @@ class TestSetup:
         )
         assert manager in ai_manager_module._RUNNING_AI_MANAGERS
         manager.cleanup()
+
+    def test_the_editors_copy_of_the_log_pipe_is_closed_once_the_worker_started(
+        self, fake_process_class
+    ):
+        """Else a worker killed in the middle of a record leaves the relay thread blocked."""
+        manager = AIManager(_editor())
+
+        manager.setup()
+
+        assert manager.worker_log_relay is not None
+        assert manager.worker_log_relay.log_connection.closed
+        manager.cleanup()
+
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'already running, setup() skipped'
+    )
+    def test_a_second_setup_leaves_the_running_worker_and_its_relay_alone(self, fake_process_class):
+        """The first worker's queues and log relay are not overwritten (and left running)."""
+        manager = AIManager(_editor())
+        manager.setup()
+        process = manager.ai_process
+        relay = manager.worker_log_relay
+        queues = (manager.ai_request_queue, manager.ai_response_queue)
+
+        manager.setup()
+
+        assert manager.ai_process is process
+        assert manager.worker_log_relay is relay
+        assert (manager.ai_request_queue, manager.ai_response_queue) == queues
+        manager.cleanup()
+
+    def test_a_failure_of_any_kind_stops_the_relay_and_goes_on(self, fake_process_class):
+        """Not only OSError and RuntimeError: nothing of the setup is left running."""
+        fake_process_class.start_error = ValueError('cannot pickle the queue')
+        manager = AIManager(_editor())
+
+        with pytest.raises(ValueError, match='cannot pickle the queue'):
+            manager.setup()
+
+        assert (
+            manager.ai_request_queue,
+            manager.ai_response_queue,
+            manager.ai_process,
+            manager.worker_log_relay,
+        ) == (None, None, None, None)
+        assert relay_threads() == []
+        assert manager not in ai_manager_module._RUNNING_AI_MANAGERS
 
     def test_the_exit_does_not_wait_for_unread_requests_to_be_written(self, fake_process_class):
         """From the start, so an exit that never reaches cleanup does not hang either."""
@@ -3494,6 +3552,46 @@ LOGGING_RUN_PROGRAM = textwrap.dedent("""
 """)
 
 
+# A real worker, killed: whether the editor's copy of the log pipe is closed and the relay's thread
+# ends by itself (a bounded wait), then the cleanup
+KILLED_WORKER_PROGRAM = textwrap.dedent("""
+    import json
+    import multiprocessing
+    import sys
+    import threading
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    arguments = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
+    sys.argv = ['bitmappy', '--no-unhandled-events', *arguments['command_line']]
+
+    def relay_threads():
+        return [t for t in threading.enumerate() if t.name == 'worker-log-relay']
+
+    if __name__ == '__main__':
+        from bitmappy.ai_manager import AIManager
+        from bitmappy.editor import BitmapEditorScene
+        from glitchygames.engine import GameEngine
+
+        multiprocessing.set_start_method('spawn')
+        GameEngine(game=BitmapEditorScene)
+        editor = SimpleNamespace(canvas=None, debug_text=SimpleNamespace(text=''), all_sprites=[])
+        manager = AIManager(editor)
+        manager.setup()
+        thread = relay_threads()[0]
+        closed = manager.worker_log_relay.log_connection.closed
+        manager.ai_process.kill()
+        manager.ai_process.join(timeout=60)
+        thread.join(timeout=30)
+        result = {
+            'editor_write_end_closed': closed,
+            'relay_thread_alive_after_the_kill': thread.is_alive(),
+        }
+        manager.cleanup()
+        result['relay_threads_after_cleanup'] = len(relay_threads())
+        print(json.dumps(result))
+""")
+
 # The bug's reproduction: the whole command, with each real process start counted
 WHOLE_COMMAND_PROGRAM = textwrap.dedent("""
     import json
@@ -4223,6 +4321,22 @@ class TestRealWorker:
         assert result['queues'] is True
         assert str(result['shown']).startswith('Processing AI request')
         assert result['children_after_cleanup'] == 0
+
+    def test_a_killed_real_worker_ends_the_relay_thread(self):
+        """The editor's write end is closed after the start, so the worker's death ends the read.
+
+        Else the thread waits for ever for a record the editor itself could still write.
+        """
+        exit_code, result = run_in_a_child(
+            program=KILLED_WORKER_PROGRAM, argument={'command_line': WINDOWED_ARGUMENTS}
+        )
+
+        assert exit_code == ExitCode.SUCCESS
+        assert result == {
+            'editor_write_end_closed': True,
+            'relay_thread_alive_after_the_kill': False,
+            'relay_threads_after_cleanup': 0,
+        }
 
     @pytest.mark.parametrize('level', ['INFO', 'ERROR'])
     def test_the_workers_lines_reach_the_games_log_file(self, tmp_path, level):

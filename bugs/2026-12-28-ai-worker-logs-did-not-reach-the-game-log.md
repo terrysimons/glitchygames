@@ -41,7 +41,14 @@
 - **A record the worker cannot pickle** (an `extra` that is a lock, a lambda): nothing is written,
   the worker logs an ERROR of its own (logger `game.worker_log_relay`, with the traceback) naming
   the lost record's logger and message, which reaches the game's log, and goes on; the relay is
-  not affected.
+  not affected. `PipeHandler` catches every `Exception` there, as logging's own handlers do,
+  because pickling fails as a `TypeError` (a lock), a `PicklingError` (a lambda, a local function),
+  an `AttributeError`, or whatever an object's own `__reduce__` raises (measured: `RuntimeError`),
+  so no short list of exceptions covers it. A closed pipe (`OSError`, `ValueError`) is separate:
+  nothing can be sent, nor reported through the same pipe, so logging's `handleError` reports it.
+- **Manager lifecycle**: `AIManager.setup()` refuses a second call while a worker runs (it would
+  overwrite the first worker's queues and relay), and any failure of the setup, not only
+  `OSError`/`RuntimeError`, stops the relay and closes the queues before it goes on.
 - **Test gap**: nothing started a real spawned worker with the parent's logging configured and
   looked at where its lines went; the worker's tests ran `run_ai_worker` in the test's own
   process, where its handler was the test's.

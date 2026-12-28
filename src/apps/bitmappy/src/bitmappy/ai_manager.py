@@ -209,6 +209,11 @@ class AIManager:
             return
         # Check if we are in the main process
         if multiprocessing.current_process().name == 'MainProcess':
+            if self.ai_process is not None:
+                # A second worker would overwrite the first with its queues and log relay, which
+                # would go on running unreachable: cleanup() first
+                self.log.warning('The AI worker process is already running, setup() skipped')
+                return
             self.log.info('Initializing AI worker process...')
 
             try:
@@ -230,14 +235,12 @@ class AIManager:
                 relay.worker_started()
             except OSError, RuntimeError:
                 self.log.exception('Error initializing AI worker process')
-                # Close the queues before dropping them: each holds a pipe (BUGS.md #178 item 10)
-                for unused_queue in (self.ai_request_queue, self.ai_response_queue):
-                    if unused_queue is not None:
-                        unused_queue.close()
-                self._stop_worker_log_relay()
-                self.ai_request_queue = None
-                self.ai_response_queue = None
-                self.ai_process = None
+                self._abandon_worker_setup()
+            except BaseException:
+                # Any other failure (a queue that cannot be pickled to the new process...) also
+                # leaves no thread, queue or pipe behind, and goes on to the caller
+                self._abandon_worker_setup()
+                raise
             else:
                 self.log.info('AI worker process started with PID: %s', self.ai_process.pid)
                 _RUNNING_AI_MANAGERS.add(self)
@@ -1726,6 +1729,17 @@ class AIManager:
             )
             return
         self.log.info('AI process cleanup completed')
+
+    def _abandon_worker_setup(self) -> None:
+        """Drop what a failed ``setup`` made: close the queues, stop the log relay, forget all."""
+        # Close the queues before dropping them: each holds a pipe (BUGS.md #178 item 10)
+        for unused_queue in (self.ai_request_queue, self.ai_response_queue):
+            if unused_queue is not None:
+                unused_queue.close()
+        self._stop_worker_log_relay()
+        self.ai_request_queue = None
+        self.ai_response_queue = None
+        self.ai_process = None
 
     def _create_worker_channels(self) -> None:
         """Create the worker's two queues and its log pipe, and start delivering its log lines.
