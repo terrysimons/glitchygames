@@ -414,11 +414,13 @@ class TestGhostSprite:
         assert ghost.rect == rect_before
         assert ghost.dirty == dirty_before
 
-    def test_a_ghost_that_lost_its_rect_names_the_missing_value(self):
+    def test_a_ghost_that_lost_its_rect_names_the_missing_value(self, mocker):
         track = GhostTrack(samples=(sample(seconds=0.0, x=0.0),))
         ghost = GhostSprite(track=track, image_for=plain_image)
         ghost.scene = GameTimedStandIn(game_time=0.0)
-        ghost.rect = None
+        mocker.patch.object(
+            GhostSprite, 'rect', new_callable=mocker.PropertyMock, return_value=None
+        )
 
         with pytest.raises(MissingValueError, match=r"^the ghost's rect is missing$"):
             ghost.update()

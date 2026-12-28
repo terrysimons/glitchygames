@@ -9,6 +9,7 @@ import pygame
 
 from glitchygames.display_mode import set_display_mode
 from glitchygames.game_objects.ball import BallSprite
+from tests.game_objects.ball_helpers import place_ball
 
 LOG = logging.getLogger(__name__)
 
@@ -28,9 +29,11 @@ def _create_no_bounce_balls(num_balls, screen_width=800, screen_height=600):
             bounce_top_bottom=False,
             bounce_left_right=False,
         )
-        assert ball.rect is not None
-        ball.rect.x = draws.randint(100, screen_width - 100)
-        ball.rect.y = draws.randint(100, screen_height - 100)
+        place_ball(
+            ball,
+            world_x=draws.randint(100, screen_width - 100),
+            world_y=draws.randint(100, screen_height - 100),
+        )
         ball.speed.x = draws.uniform(-300, 300)
         ball.speed.y = draws.uniform(-300, 300)
         balls.append(ball)
@@ -52,7 +55,7 @@ def _run_no_bounce_simulation(balls, max_frames, dt):
         for ball_index, ball in enumerate(balls):
             if ball.alive():
                 ball.dt_tick(dt)
-                new_x, new_y = ball.rect.x, ball.rect.y
+                new_x, new_y = ball.world_x, ball.world_y
 
                 # Check if ball died
                 if not ball.alive():

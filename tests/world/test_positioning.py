@@ -590,7 +590,8 @@ class TestBallWorldSpace:
         identity_camera = Camera2D(*BALL_DISPLAY_SIZE)
         ball = BallSprite(pixel_snap_mode=ball_mode)
         ball.world_x, ball.world_y = BALL_HALF_POSITION
-        ball.rect.topleft = (-1000, -1000)  # last frame's place, not yet repositioned
+        # The rect is still where the ball was built: last frame's place, not yet repositioned
+        assert ball.rect.topleft != snapped_world_position(ball, ball.world_x, ball.world_y)
 
         drawn_center = ball.drawn_center()
 

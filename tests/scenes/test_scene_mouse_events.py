@@ -1244,10 +1244,11 @@ class TestAnySpriteUnderThePointer:
         with running_widgets() as stage:
             dragged_sprite = _sprite_around(OVER_THE_SPRITE)
             ghost = _ghost()
-            ghost.rect = pygame.Rect(SPRITE_RECT)
             stage.scene.all_sprites.add(dragged_sprite)
             stage.scene.all_sprites.add(ghost, layer=1)
             stage.run_frame()
+            # Its one sample puts it over the sprite; the engine owns where it is drawn
+            assert ghost.rect == pygame.Rect(SPRITE_RECT)
 
             _press_and_drag(stage, OVER_THE_SPRITE, button=1)
 

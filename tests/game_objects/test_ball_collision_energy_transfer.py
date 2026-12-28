@@ -20,6 +20,7 @@ LOG = logging.getLogger(__name__)
 import pygame  # ruff: ignore[module-import-not-at-top-of-file]
 
 from glitchygames.game_objects.ball import BallSprite  # ruff: ignore[module-import-not-at-top-of-file]
+from tests.game_objects.ball_helpers import place_ball_image_center  # ruff: ignore[module-import-not-at-top-of-file]
 
 
 class TestBallCollisionEnergyTransfer:
@@ -49,9 +50,7 @@ class TestBallCollisionEnergyTransfer:
             bounce_left_right=False,
         )
         # Set position after reset() has been called
-        assert ball.rect is not None
-        ball.rect.centerx = x
-        ball.rect.centery = y
+        place_ball_image_center(ball, center_x=x, center_y=y)
         # Set the speed after creation
         ball.speed.x = speed_x
         ball.speed.y = speed_y
@@ -162,8 +161,11 @@ class TestBallCollisionEnergyTransfer:
         ball2 = self._create_ball(50, 200, 50, 0)
 
         # Position ball2 so it's close enough to collide (same Y, close X)
-        ball2.rect.centerx = ball1.rect.centerx - 15  # 15px apart (radius=10 each)
-        ball2.rect.centery = ball1.rect.centery  # Same Y coordinate
+        place_ball_image_center(
+            ball2,
+            center_x=ball1.rect.centerx - 15,  # 15px apart (radius=10 each)
+            center_y=ball1.rect.centery,  # Same Y coordinate
+        )
 
         LOG.debug('Before collision:')
         LOG.debug(
@@ -259,8 +261,11 @@ class TestBallCollisionEnergyTransfer:
         ball2 = self._create_ball(200, 50, 0, 50)
 
         # Position ball2 so it's close enough to collide (same X, close Y)
-        ball2.rect.centerx = ball1.rect.centerx  # Same X coordinate
-        ball2.rect.centery = ball1.rect.centery - 15  # 15px apart (radius=10 each)
+        place_ball_image_center(
+            ball2,
+            center_x=ball1.rect.centerx,  # Same X coordinate
+            center_y=ball1.rect.centery - 15,  # 15px apart (radius=10 each)
+        )
 
         LOG.debug('Before collision:')
         LOG.debug(

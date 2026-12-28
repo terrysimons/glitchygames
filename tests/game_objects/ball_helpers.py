@@ -30,6 +30,48 @@ def drawn_position(ball: BallSprite) -> tuple[int, int]:
     return int(ball.rect.x), int(ball.rect.y)
 
 
+def place_ball(ball: BallSprite, *, world_x: float, world_y: float) -> None:
+    """Place the ball by its world position and let the engine's positioning step draw it there.
+
+    A ball is a world sprite: ``world_x``/``world_y`` are its position and the engine rebuilds
+    its ``rect`` from them every frame, so a start position written to ``rect`` never takes
+    effect (``tests/test_world_sprite_rect_writes_guard.py`` fails such a write). After this the
+    ball's rect agrees with where it was placed, so a test reading the rect before its first
+    tick sees the same place.
+    """
+    ball.world_x = float(world_x)
+    ball.world_y = float(world_y)
+    drawn_position(ball)
+
+
+def place_ball_image_center(ball: BallSprite, *, center_x: float, center_y: float) -> None:
+    """Place the ball so the middle of its image (its rect's center) is at the given point.
+
+    For tests that measure distances between rect centers. The ball's rect agrees with the new
+    place afterwards (see ``place_ball``).
+    """
+    place_ball(
+        ball,
+        world_x=center_x - ball.rect.width / 2,
+        world_y=center_y - ball.rect.height / 2,
+    )
+
+
+def separate_balls(
+    ball1: BallSprite, ball2: BallSprite, *, normal_x: float, normal_y: float, distance: float
+) -> None:
+    """Move two balls apart along their collision normal, by world position.
+
+    ``ball1`` moves back and ``ball2`` forward, each by half of ``distance``, along the unit
+    vector (``normal_x``, ``normal_y``) that points from ``ball1`` to ``ball2``.
+    """
+    half_distance = distance * 0.5
+    ball1.world_x -= normal_x * half_distance
+    ball1.world_y -= normal_y * half_distance
+    ball2.world_x += normal_x * half_distance
+    ball2.world_y += normal_y * half_distance
+
+
 def visible_center_offset(ball: BallSprite) -> tuple[float, float]:
     """Return the offset of the ball's visible circle centre from its world position.
 

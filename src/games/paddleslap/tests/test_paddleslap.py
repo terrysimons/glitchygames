@@ -251,7 +251,11 @@ class TestPaddleslapExample:
         # The ball is now centred on the first candidate; its rect is still far away
         existing_ball.world_x = float(first_candidate[0] - existing_ball.rect.width // 2)
         existing_ball.world_y = float(first_candidate[1] - existing_ball.rect.height // 2)
-        existing_ball.rect.topleft = (-1000, -1000)
+        # Its rect is still where it was last drawn: far from where its world position now is
+        assert (
+            math.dist(existing_ball.rect.topleft, (existing_ball.world_x, existing_ball.world_y))
+            >= 100
+        )
         reset_streams(seed=PADDLESLAP_STREAM_TEST_SEED)
 
         game._spawn_new_ball()

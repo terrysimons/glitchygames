@@ -28,15 +28,14 @@ def test_logging():
         ball = BallSprite()
         ball.speed.x = 100.0
         ball.speed.y = 50.0
-        assert ball.rect is not None
-        ball.rect.x = 100
-        ball.rect.y = 100
+        ball.world_x = 100.0
+        ball.world_y = 100.0
 
         LOG.debug('\n=== Testing Ball Movement ===')
         ball.dt_tick(0.016)  # 60 FPS
 
         LOG.debug('\n=== Testing Ball Bounce ===')
-        ball.rect.y = -5  # Above screen
+        ball.world_y = -5.0  # Above screen
         ball._do_bounce()
 
         # Create a paddle

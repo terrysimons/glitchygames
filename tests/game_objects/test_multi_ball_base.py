@@ -17,7 +17,7 @@ import pygame
 
 from glitchygames.display_mode import set_display_mode
 from glitchygames.game_objects.ball import BallSprite
-from tests.game_objects.ball_helpers import drawn_position
+from tests.game_objects.ball_helpers import drawn_position, place_ball, separate_balls
 
 LOG = logging.getLogger(__name__)
 
@@ -37,9 +37,12 @@ class MultiBallTestBase:
         *,
         enable_ball_collisions=False,
         enable_ball_bouncing=False,
+        seed=42,
     ):
         """Initialize multi-ball test base with configuration parameters."""
         self.test_name = test_name
+        # Its own generator: the global one would move, and the balls differ, with the test order
+        self.draws = random.Random(seed)
         self.num_balls = num_balls
         self.enable_ball_collisions = enable_ball_collisions
         self.enable_ball_bouncing = enable_ball_bouncing
@@ -62,11 +65,11 @@ class MultiBallTestBase:
                 bounce_top_bottom=True,
                 bounce_left_right=True,
             )
-            assert ball.rect is not None
-            ball.rect.x = random.randint(50, 750)
-            ball.rect.y = random.randint(50, 550)
-            ball.speed.x = random.uniform(-150, 150)
-            ball.speed.y = random.uniform(-150, 150)
+            place_ball(
+                ball, world_x=self.draws.randint(50, 750), world_y=self.draws.randint(50, 550)
+            )
+            ball.speed.x = self.draws.uniform(-150, 150)
+            ball.speed.y = self.draws.uniform(-150, 150)
             self.balls.append(ball)
 
         self.initial_energy = self._compute_total_energy()
@@ -222,11 +225,7 @@ class MultiBallTestBase:
         overlap = collision_distance - distance
         if overlap > 0:
             separation_distance = overlap + 2.0
-            half_separation = separation_distance * 0.5
-            ball1.rect.x -= round(nx * half_separation)
-            ball1.rect.y -= round(ny * half_separation)
-            ball2.rect.x += round(nx * half_separation)
-            ball2.rect.y += round(ny * half_separation)
+            separate_balls(ball1, ball2, normal_x=nx, normal_y=ny, distance=separation_distance)
 
         return True
 
@@ -402,3 +401,27 @@ class MultiBallTestBase:
                     '  Ball-to-ball collision clipping working (%s collisions)',
                     ball_collisions,
                 )
+
+
+def test_setup_balls_puts_each_ball_where_the_test_drew_it():
+    """Each ball starts at the position the setup drew for it, not at its serve position.
+
+    A ball is a world sprite: its position is world_x/world_y and the engine rebuilds its rect
+    from them, so a start position written to rect never took effect and every ball started
+    where reset() served it (plans/future-work.md, the multi-ball tests' row).
+    """
+    pygame.init()
+    set_display_mode(size=(800, 600))
+    seed = 20261228
+    test = MultiBallTestBase('placement', num_balls=5, seed=seed)
+    test.setup_balls()
+
+    expected_draws = random.Random(seed)
+    for ball in test.balls:
+        drawn_x = expected_draws.randint(50, 750)
+        drawn_y = expected_draws.randint(50, 550)
+        expected_draws.uniform(-150, 150)
+        expected_draws.uniform(-150, 150)
+        assert (ball.world_x, ball.world_y) == (drawn_x, drawn_y)
+        assert drawn_position(ball) == (drawn_x, drawn_y)
+    pygame.quit()

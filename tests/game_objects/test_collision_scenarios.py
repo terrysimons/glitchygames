@@ -18,7 +18,7 @@ from glitchygames.game_objects.ball import (
     speed_up_step_ratio,
 )
 from glitchygames.movement import Speed
-from tests.game_objects.ball_helpers import drawn_position
+from tests.game_objects.ball_helpers import drawn_position, place_ball, separate_balls
 
 # A stand-in for Paddle Slap's speed-up, with its values copied so the engine's tests import no
 # game (PADDLESLAP_SPEED_UP, src/games/paddleslap/src/paddleslap/__init__.py:93): a ball speeds
@@ -271,21 +271,16 @@ class TestBallToBallCollisions:
         # Setup: Two overlapping balls
         ball1 = BallSprite()
         ball2 = BallSprite()
-        assert ball1.rect is not None
-        assert ball2.rect is not None
-        ball1.rect.x = 100
-        ball1.rect.y = 100
-        ball2.rect.x = 105  # Overlapping
-        ball2.rect.y = 100
+        place_ball(ball1, world_x=100, world_y=100)
+        place_ball(ball2, world_x=105, world_y=100)  # Overlapping
 
         # Action: Simulate separation
         overlap = SPEED_5_0_OVERLAP
         separation_distance = max(overlap, SPEED_2_0_SEPARATION)
-        ball1.rect.x -= separation_distance * SPEED_0_5
-        ball2.rect.x += separation_distance * SPEED_0_5
+        separate_balls(ball1, ball2, normal_x=1.0, normal_y=0.0, distance=separation_distance)
 
         # Expected: Balls are separated
-        distance = abs(ball2.rect.x - ball1.rect.x)
+        distance = abs(ball2.world_x - ball1.world_x)
         assert distance >= SPEED_2_0_SEPARATION  # Minimum separation
 
     def test_ball_to_ball_collision_elastic_physics(self):

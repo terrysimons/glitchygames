@@ -132,8 +132,6 @@ class TestBallBounceConfiguration:
         ball = BallSprite(bounce_left_right=False)
 
         # Move ball off screen (must set world_x for sub-pixel tracking)
-        assert ball.rect is not None
-        ball.rect.x = ball.screen_width + 10
         ball.world_x = float(ball.screen_width + 10)
 
         # Should be alive before dt_tick
