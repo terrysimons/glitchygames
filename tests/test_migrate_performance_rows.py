@@ -18,6 +18,7 @@ from scripts.migrate_performance_rows import (
     ARCHIVE_DIRECTORY_KEY,
     NO_COMMIT,
     ManifestMismatchError,
+    MigrationReport,
     NotACheckoutError,
     PlacementLine,
     gather_rows,
@@ -46,7 +47,7 @@ from glitchygames.recording_metrics import (
 from glitchygames.replay.tools.performance_pages import LedgerInputs, merged_ledger
 from glitchygames.replay.tools.settings import load_project_settings
 from tests.ledger_repositories import OUR_PUBLISHED_LEDGER_PATH, git
-from tests.s3_bucket_fake import RowBucketFake
+from tests.s3_bucket_fake import LIST_PAGE_SIZE, RowBucketFake
 from tests.test_performance_store import BUCKET_NAME, FAKE_ENVIRONMENT, STORE_ACCOUNT
 from tests.test_recording_metrics import ledger_row
 
@@ -929,3 +930,163 @@ def test_a_failing_request_stops_the_command(mocker: MockerFixture, command_envi
     mocker.patch('scripts.migrate_performance_rows.check_account')
     assert migrate_performance_rows.main([]) == ExitCode.SERVICE_UNAVAILABLE
     assert 'not verified' in capsys.readouterr().err
+
+
+def test_a_skipped_row_file_stops_the_run_before_anything_is_written(history, tmp_path):
+    """A truncated row file would be missing from a manifest that is written once: not verified."""
+    broken = history.clone / LEDGER_DIRECTORY / 'broken.json'
+    write_text(path=broken, text='{"recording": "trunc')
+    bucket = RowBucketFake()
+
+    report = run_migration(history=history, bucket=bucket, benchmarks_directory=tmp_path / 'none')
+
+    assert not report.verified
+    assert [entry for entry in report.skipped if str(broken) in entry]
+    assert report.problems
+    assert bucket.objects == {}
+    assert bucket.calls == []
+    assert PLACEMENTS_KEY not in bucket.objects
+
+
+def test_the_command_names_the_skipped_file_and_exits_non_zero(
+    history, mocker: MockerFixture, command_environment, capsys
+):
+    """The command prints "not verified" with the skipped path and writes nothing."""
+    del command_environment
+    broken = history.clone / LEDGER_DIRECTORY / 'broken.json'
+    write_text(path=broken, text='{"recording": "trunc')
+    bucket = RowBucketFake()
+    mocker.patch('scripts.migrate_performance_rows.open_bucket', return_value=bucket)
+    mocker.patch('scripts.migrate_performance_rows.check_account')
+
+    status = migrate_performance_rows.main([])
+
+    shown = capsys.readouterr()
+    assert status == ExitCode.UNUSABLE_INPUT
+    assert 'not verified' in shown.out
+    assert str(broken) in shown.out
+    assert bucket.calls == []
+
+
+def test_a_dry_run_writes_nothing_and_prints_the_counts(
+    history, tmp_path, mocker: MockerFixture, command_environment, capsys
+):
+    """--dry-run: account check, fetch and gather only; counts, worktrees and commits printed."""
+    del command_environment
+    worktree = tmp_path / 'worktree'
+    git(
+        repository=history.clone,
+        arguments=['worktree', 'add', '--quiet', '--detach', str(worktree)],
+    )
+    write_text(
+        path=history.clone / LEDGER_DIRECTORY / 'unshown.json',
+        text=ledger_text(
+            rows=[ledger_row(commit=BRANCH_COMMIT, measured_at='2026-12-09T10:00:00+00:00')]
+        ),
+    )
+    bucket = RowBucketFake()
+    opened = mocker.patch('scripts.migrate_performance_rows.open_bucket', return_value=bucket)
+    checked = mocker.patch('scripts.migrate_performance_rows.check_account')
+
+    status = migrate_performance_rows.main(['--dry-run', '--worktree', str(worktree)])
+
+    shown = capsys.readouterr().out
+    assert status == ExitCode.SUCCESS
+    checked.assert_called_once()
+    opened.assert_not_called()
+    assert bucket.calls == []
+    assert bucket.objects == {}
+    # The history row of 'unshown.json' is clean, so today's page shows it at its commit
+    assert 'rows to upload: 4' in shown
+    assert 'placed at a commit: 4' in shown
+    assert 'placed with no commit: 0' in shown
+    assert 'unplaced' in shown
+    assert 'skipped: 0' in shown
+    assert 'conflicts: 0' in shown
+    assert f'worktree {worktree}' in shown
+    for reference in ('origin/main', 'origin/gh-pages', 'HEAD'):
+        expected = git(
+            repository=history.clone,
+            arguments=['rev-parse', reference.removeprefix('HEAD') or 'HEAD'],
+        ).strip()
+        assert f'{reference} {expected}' in shown
+    assert shown.rstrip().endswith('dry run: nothing was written')
+    assert BUCKET_NAME not in shown
+    assert STORE_ACCOUNT not in shown
+
+
+def test_a_dry_run_with_a_skipped_file_says_a_real_run_would_stop(
+    history, mocker: MockerFixture, command_environment, capsys
+):
+    """The dry run lists the skipped file and exits non-zero."""
+    del command_environment
+    broken = history.clone / LEDGER_DIRECTORY / 'broken.json'
+    write_text(path=broken, text='{"recording": "trunc')
+    mocker.patch('scripts.migrate_performance_rows.check_account')
+
+    status = migrate_performance_rows.main(['--dry-run'])
+
+    shown = capsys.readouterr().out
+    assert status == ExitCode.UNUSABLE_INPUT
+    assert 'skipped: 1' in shown
+    assert str(broken) in shown
+    assert 'a real run would stop before writing anything' in shown
+
+
+def test_the_help_says_to_dry_run_first():
+    """The command's help carries the look-before-write step."""
+    parser = migrate_performance_rows.build_parser()
+    assert 'dry-run first' in (parser.description or '')
+    assert '--dry-run' in parser.format_help()
+
+
+def minute_of_january_2027(*, number: int) -> str:
+    """Return the ``measured_at`` of the number-th minute of 2027-01-01."""
+    day, minute_of_day = divmod(number, 24 * 60)
+    hour, minute = divmod(minute_of_day, 60)
+    return f'2027-01-{1 + day:02d}T{hour:02d}:{minute:02d}:00+00:00'
+
+
+def test_a_prefix_of_more_than_one_page_verifies_through_the_fakes_paging(history, tmp_path):
+    """1,001+ rows of one machine: verification lists every page and counts them all."""
+    rows = [
+        ledger_row(
+            commit=history.first_commit,
+            measured_at=minute_of_january_2027(number=number),
+        )
+        for number in range(LIST_PAGE_SIZE + 1)
+    ]
+    write_text(path=history.clone / LEDGER_DIRECTORY / 'many.json', text=ledger_text(rows=rows))
+    bucket = RowBucketFake()
+
+    report = run_migration(history=history, bucket=bucket, benchmarks_directory=tmp_path / 'none')
+
+    assert report.verified
+    machine_prefix_count = report.uploaded['replay-rows/v1/macos-arm64/apple-m4-max/']
+    assert machine_prefix_count == LIST_PAGE_SIZE + 1 + 3
+    pages = [call for call in bucket.calls if call[0] == 'list_page']
+    assert len(pages) >= 2
+
+
+@pytest.mark.parametrize(
+    ('fields', 'verified'),
+    [
+        ({}, True),
+        ({'skipped': ('a row file',)}, False),
+        ({'conflicts': ('a key',)}, False),
+        ({'problems': ('a mismatch',)}, False),
+    ],
+)
+def test_a_report_is_verified_only_when_nothing_is_skipped_in_conflict_or_wrong(fields, verified):
+    """Skipped rows, conflicts and problems each stop a run from being verified."""
+    report = MigrationReport(
+        uploaded={},
+        already_there={},
+        skipped=fields.get('skipped', ()),
+        conflicts=fields.get('conflicts', ()),
+        origin_main='a' * 40,
+        origin_gh_pages='b' * 40,
+        placed=0,
+        problems=fields.get('problems', ()),
+    )
+    assert report.verified is verified

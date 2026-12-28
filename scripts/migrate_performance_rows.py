@@ -20,21 +20,16 @@ What it does, in order (``migrate``):
 6. Verify (``verify``): every source object is stored with the same SHA-256, and each prefix holds
    as many objects as there are sources. Any problem exits non-zero saying "not verified".
 
-Placement of a row (its ``placement``: where the page built today shows it):
-
-- A row of a row file: the commit its file landed in (``code_tree.landed_row_files``), when the
-  landing commit's code tree is the row's (``recording_metrics.landed_rows``). A row of a file
-  that did not land, but that the published ledger also holds, takes the published commit (today's
-  build shows that copy).
-- A row with no code tree (history): its recorded commit, on main or not, unless the row
-  measured uncommitted changes (today's page leaves such a row out).
-- A row only on gh-pages: its published commit (the published ledger already holds each landed
-  row at its landing commit: ``tests/test_migrate_performance_rows.py``), even when that commit
-  is not on main, unless it measured uncommitted changes.
-
-Every row is placed where the page built today shows it (the owner, 2026-12-28); the stricter
-rule (a recorded commit on main, no uncommitted changes) applies only to rows measured from now
-on. A row today's page does not show is uploaded but is not in the manifest.
+Placement of a row (its ``placement``): where the page built today shows it, taken from the very
+call the build makes (``performance_pages.merged_ledger`` with ``include_uncommitted_changes``
+False, which ``build_performance_pages`` makes for a published build), so this script cannot
+disagree with the page: a row the call returns is placed at that row's commit; a row it leaves out
+(a row file that did not land and is not published, a row that measured uncommitted changes) is
+uploaded but has no manifest line. Every row is placed where the page built today shows it (the
+owner, 2026-12-28); the stricter rule (a recorded commit on main, no uncommitted changes) applies
+only to rows measured from now on. The call reads this checkout's ledger directory, its HEAD's
+history and the local ``origin/gh-pages``; run it in the primary checkout on an up-to-date main
+(the report names HEAD, ``origin/main`` and ``origin/gh-pages``).
 
 A row that names no commit is shown today, but on no graph: ``performance_series`` leaves a row
 without a commit out of every series, and only the ledger file the build writes carries it. Its
@@ -44,7 +39,13 @@ can keep it in the ledger file and draw it nowhere, as today. The manifest is on
 
 Run it before any Raspberry Pi uploads a row: verification requires each prefix to hold exactly
 the objects this run stored, so another upload there reads "not verified" (the extra keys are
-named).
+named). Verification covers only the prefixes this run had sources for.
+
+The manifest is written once and never changed, so look before you write: ``--dry-run`` does the
+account check, the fetch and the gathering, prints the counts (placed, placed with no commit,
+unplaced, skipped, conflicts), the worktrees used and the commits, and writes nothing to the
+bucket. Compare it with today's page, then run it without ``--dry-run``. Any skipped row file (a
+truncated or unreadable one) or conflict stops the real run before anything is written.
 
 The script never deletes anything, local or remote. Deleting the row files is sub-plan 5's
 cutover, after the owner reports a verified run.
@@ -52,6 +53,7 @@ cutover, after the owner reports a verified run.
 Usage (the owner, logged in with ``aws login --region us-east-1 --profile glitchygames``)::
 
     env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_DEFAULT_REGION direnv exec .
+    uv run python -m scripts.migrate_performance_rows --dry-run --worktree PATH [--worktree PATH]
     uv run python -m scripts.migrate_performance_rows --worktree PATH [--worktree PATH ...]
 """
 
@@ -65,20 +67,21 @@ import sys
 from collections import Counter
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, Self
 
 from pydantic import BaseModel, ConfigDict, field_validator
 
-from glitchygames.code_tree import landed_row_files, run_git
+from glitchygames.code_tree import run_git
 from glitchygames.exit_codes import ExitCode
 from glitchygames.recording_metrics import (
     ROW_FILE_SUFFIX,
     LedgerRow,
-    landed_rows,
     ledger_text,
     parse_ledger,
     published_ledger_text,
 )
+from glitchygames.replay.tools.measure import UnreadableLedgerError
+from glitchygames.replay.tools.performance_pages import LedgerInputs, merged_ledger
 from glitchygames.replay.tools.settings import ProjectSettings, load_project_settings
 from scripts.performance_store import (
     PLACEMENTS_KEY,
@@ -102,7 +105,6 @@ from scripts.performance_store import (
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
 
-    from glitchygames.code_tree import LandedRowFile
 
 PROJECT_ROOT: Final = Path(__file__).resolve().parent.parent
 BENCHMARKS_DIRECTORY: Final = '.benchmarks'
@@ -223,6 +225,11 @@ class MigrationReport(BaseModel):
     placed: int
     problems: tuple[str, ...]
 
+    @property
+    def verified(self: Self) -> bool:
+        """Whether the run is verified: no problem, no conflict and nothing skipped."""
+        return not (self.problems or self.conflicts or self.skipped)
+
 
 def prefix_of(*, key: str) -> str:
     """Return the prefix verification counts a key under.
@@ -286,42 +293,32 @@ def row_file_rows(*, directory: Path) -> tuple[dict[str, tuple[LedgerRow, ...]],
     return rows_by_name, skipped
 
 
-def shown_at(*, row: LedgerRow | None) -> str | None:
-    """Return where today's page shows a row it holds as it is: its commit, or ``NO_COMMIT``.
+def shown_by_today_page(
+    *, repository: Path, settings: ProjectSettings
+) -> tuple[dict[str, str], list[str]]:
+    """Return where the page built today shows each row it shows: ``LedgerRow.key`` -> placement.
 
-    Args:
-        row: The row as the page holds it (a row file's history row, or the published copy), or
-            None when there is none.
-
-    Returns:
-        None for no row, or one that measured uncommitted changes (today's build leaves such a
-        row out); else its commit, or ``NO_COMMIT`` when it names none.
-
-    """
-    if row is None or row.from_uncommitted_changes:
-        return None
-    return NO_COMMIT if row.commit is None else row.commit
-
-
-def placement_of_file_row(
-    *,
-    row: LedgerRow,
-    file_name: str,
-    landed: Mapping[str, LandedRowFile],
-    published: LedgerRow | None,
-) -> str | None:
-    """Return where a row of a row file is shown by today's page (``shown_at``), or None.
+    The build's own call (``merged_ledger``, ``include_uncommitted_changes`` False), not a copy of
+    its rules.
 
     Returns:
-        A row with a code tree: its file's landing commit when the file landed with that tree
-        (``recording_metrics.landed_rows``), else where its copy on gh-pages is shown (today's
-        build shows that copy). A row with none: its own place.
+        The commit each shown row is at (``NO_COMMIT`` for one that names none), and what stopped
+        the page from being built from this checkout (an unreadable ledger: then nothing is
+        placed, and the run stops on it).
 
     """
-    if row.code_tree is None:
-        return shown_at(row=row)
-    placed = landed_rows(row_files={file_name: (row,)}, landed=landed, keep_unlanded=False)
-    return placed[0].commit if placed else shown_at(row=published)
+    try:
+        shown = merged_ledger(
+            ledger=LedgerInputs(
+                project_root=repository,
+                settings=settings,
+                pending_path=repository / settings.pending_ledger,
+            ),
+            include_uncommitted_changes=False,
+        ).rows
+    except UnreadableLedgerError as error:
+        return {}, [str(error)]
+    return {row.key: NO_COMMIT if row.commit is None else row.commit for row in shown}, []
 
 
 def gather_rows(
@@ -347,24 +344,19 @@ def gather_rows(
     """
     for worktree in worktrees:
         refuse_unless_checkout(repository=repository, worktree=worktree, settings=settings)
-    landed = landed_row_files(
-        repository=repository,
-        ledger_directory=settings.ledger_directory,
-        paths=settings.code_tree_paths,
-        revision=settings.landed_ref,
-    )
     published_rows = parse_ledger(
         text=published_ledger_text(
             project_root=repository, published_ledger=settings.published_ledger
         )
     ).rows
-    published_by_key = {row.key: row for row in published_rows}
     by_object_key: dict[str, MigrationRow] = {}
     seen: set[str] = set()
     skipped: list[str] = []
     conflicts: list[str] = []
+    shown, unbuildable = shown_by_today_page(repository=repository, settings=settings)
+    skipped.extend(unbuildable)
 
-    def add(*, row: LedgerRow, source: str, placement: str | None) -> None:
+    def add(*, row: LedgerRow, source: str) -> None:
         if row.key in seen:
             return
         seen.add(row.key)
@@ -382,7 +374,7 @@ def gather_rows(
             object_key=object_key,
             body=ledger_text(rows=[row]).encode('utf-8'),
             source=source,
-            placement=placement,
+            placement=shown.get(row.key),
         )
 
     for directory in (
@@ -393,18 +385,9 @@ def gather_rows(
         skipped.extend(unreadable)
         for file_name, rows in rows_by_name.items():
             for row in rows:
-                add(
-                    row=row,
-                    source=str(directory / file_name),
-                    placement=placement_of_file_row(
-                        row=row,
-                        file_name=file_name,
-                        landed=landed,
-                        published=published_by_key.get(row.key),
-                    ),
-                )
+                add(row=row, source=str(directory / file_name))
     for row in published_rows:
-        add(row=row, source='gh-pages', placement=shown_at(row=row))
+        add(row=row, source='gh-pages')
     return GatheredRows(
         rows=tuple(sorted(by_object_key.values(), key=lambda gathered: gathered.object_key)),
         skipped=tuple(skipped),
@@ -565,6 +548,90 @@ def fetch_remote_refs(*, repository: Path, settings: ProjectSettings) -> tuple[s
     )
 
 
+class MigrationPlan(BaseModel):
+    """What a run would do, before it writes anything.
+
+    Attributes:
+        gathered: The rows, what was skipped, and the conflicts.
+        worktrees: The worktrees used, as given.
+        origin_main: ``origin/main``'s commit after the fetch.
+        origin_gh_pages: ``origin/gh-pages``'s commit after the fetch.
+        head: This checkout's HEAD (the history the placements are computed from).
+
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    gathered: GatheredRows
+    worktrees: tuple[str, ...]
+    origin_main: str
+    origin_gh_pages: str
+    head: str
+
+
+def plan_migration(
+    *, repository: Path, worktrees: Sequence[Path], account_check: Callable[[], None]
+) -> MigrationPlan:
+    """Check the account, fetch, and gather: everything a run does before it writes.
+
+    Args:
+        repository: This repository's checkout.
+        worktrees: Other checkouts holding uncommitted row files.
+        account_check: Raises unless the credentials are the expected account's
+            (``performance_store.check_account``, bound); runs before anything else.
+
+    Returns:
+        The plan.
+
+    """
+    account_check()
+    settings = load_project_settings(project_root=repository)
+    origin_main, origin_gh_pages = fetch_remote_refs(repository=repository, settings=settings)
+    return MigrationPlan(
+        gathered=gather_rows(repository=repository, worktrees=worktrees, settings=settings),
+        worktrees=tuple(str(worktree) for worktree in worktrees),
+        origin_main=origin_main,
+        origin_gh_pages=origin_gh_pages,
+        head=run_git(repository=repository, arguments=['rev-parse', 'HEAD']),
+    )
+
+
+def dry_run_text(*, plan: MigrationPlan, archive_files: int) -> str:
+    """Return what a dry run prints: the counts, the worktrees and the commits (no account).
+
+    Returns:
+        The text; its last line says nothing was written, and whether a real run would stop.
+
+    """
+    rows = plan.gathered.rows
+    with_commit = [row for row in rows if row.placement not in {None, NO_COMMIT}]
+    without_commit = [row for row in rows if row.placement == NO_COMMIT]
+    lines = [
+        f'HEAD {plan.head}',
+        f'origin/main {plan.origin_main}',
+        f'origin/gh-pages {plan.origin_gh_pages}',
+        *(f'worktree {worktree}' for worktree in plan.worktrees),
+        f'rows to upload: {len(rows)} (archive files: {archive_files})',
+        f'placed at a commit: {len(with_commit)}',
+        f'placed with no commit: {len(without_commit)}',
+        (
+            f"unplaced (today's page does not show them): "
+            f'{len(rows) - len(with_commit) - len(without_commit)}'
+        ),
+        f'skipped: {len(plan.gathered.skipped)}',
+        f'conflicts: {len(plan.gathered.conflicts)}',
+        *(f'skipped {entry}' for entry in plan.gathered.skipped),
+        *(f'conflict {entry}' for entry in plan.gathered.conflicts),
+    ]
+    blocked = plan.gathered.skipped or plan.gathered.conflicts
+    lines.append(
+        'dry run: nothing was written; a real run would stop before writing anything'
+        if blocked
+        else 'dry run: nothing was written'
+    )
+    return '\n'.join(lines) + '\n'
+
+
 def migrate(
     *,
     repository: Path,
@@ -575,6 +642,10 @@ def migrate(
 ) -> MigrationReport:
     """Upload every row and the archive, then the manifest last, then verify.
 
+    Anything skipped (an unreadable row file, an unkeyable row) or in conflict stops the run
+    before anything is written: the manifest is permanent, so a row left out now could never be
+    placed later.
+
     Args:
         repository: This repository's checkout.
         worktrees: Other checkouts holding uncommitted row files.
@@ -584,21 +655,33 @@ def migrate(
             (``performance_store.check_account``, bound); runs before anything else.
 
     Returns:
-        The report; ``problems`` is empty when verified.
+        The report; ``verified`` is True when nothing is wrong.
 
     """
-    account_check()
-    project_settings = load_project_settings(project_root=repository)
-    origin_main, origin_gh_pages = fetch_remote_refs(
-        repository=repository, settings=project_settings
-    )
-    gathered = gather_rows(repository=repository, worktrees=worktrees, settings=project_settings)
+    plan = plan_migration(repository=repository, worktrees=worktrees, account_check=account_check)
+    gathered = plan.gathered
+    if gathered.skipped or gathered.conflicts:
+        return MigrationReport(
+            uploaded={},
+            already_there={},
+            skipped=gathered.skipped,
+            conflicts=gathered.conflicts,
+            origin_main=plan.origin_main,
+            origin_gh_pages=plan.origin_gh_pages,
+            placed=0,
+            problems=(
+                (
+                    'nothing was written: a skipped or conflicting row would be missing from the '
+                    'manifest, which is written once; fix them and run again'
+                ),
+            ),
+        )
     archive = archive_sources(benchmarks_directory=benchmarks_directory)
     sources: dict[str, bytes] = {row.object_key: row.body for row in gathered.rows}
     sources.update(archive)
     uploaded: Counter[str] = Counter()
     already_there: Counter[str] = Counter()
-    conflicts = list(gathered.conflicts)
+    conflicts: list[str] = []
     for key, body in sorted(sources.items()):
         try:
             stored_now = put_row(bucket=bucket, key=key, body=body)
@@ -617,8 +700,8 @@ def migrate(
         already_there=dict(already_there),
         skipped=gathered.skipped,
         conflicts=tuple(conflicts),
-        origin_main=origin_main,
-        origin_gh_pages=origin_gh_pages,
+        origin_main=plan.origin_main,
+        origin_gh_pages=plan.origin_gh_pages,
         placed=0 if conflicts else len(placed),
         problems=tuple(verify(sources=sources, bucket=bucket)),
     )
@@ -645,8 +728,7 @@ def report_text(*, report: MigrationReport) -> str:
     lines.extend(f'skipped {entry}' for entry in report.skipped)
     lines.extend(f'conflict {entry}' for entry in report.conflicts)
     lines.extend(f'problem {entry}' for entry in report.problems)
-    clean = not report.problems and not report.conflicts
-    lines.append('verified' if clean else NOT_VERIFIED)
+    lines.append('verified' if report.verified else NOT_VERIFIED)
     return '\n'.join(lines) + '\n'
 
 
@@ -661,9 +743,11 @@ def build_parser() -> argparse.ArgumentParser:
         prog='python -m scripts.migrate_performance_rows',
         description=(
             'Copy every measured row and the old benchmarks into the performance bucket, '
-            'then verify them. Run it before any Raspberry Pi uploads a row: verification needs '
-            'each prefix to hold exactly what this run stored, so an earlier upload reads '
-            '"not verified" (the extra keys are named).'
+            "then verify them. Run it with --dry-run first and compare its counts with today's "
+            'page: the placements manifest is written once and never changed. Run it before any '
+            'Raspberry Pi uploads a row: verification needs each prefix to hold exactly what this '
+            'run stored, so an earlier upload reads "not verified" (the extra keys are named). A '
+            'skipped row file or a conflict stops a real run before anything is written.'
         ),
     )
     parser.add_argument(
@@ -674,30 +758,59 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         help='another checkout of this repository holding uncommitted row files (repeatable)',
     )
+    parser.add_argument(
+        '--dry-run',
+        action='store_true',
+        help=(
+            'check the account, fetch and gather, print the counts, the worktrees and the '
+            'commits, and write nothing to the bucket'
+        ),
+    )
     return parser
 
 
-def main(arguments: list[str] | None = None) -> int:
-    """Run the migration against the real bucket.
+def run_command(*, parsed: argparse.Namespace) -> int:
+    """Run a dry run or the migration, printing what it did.
 
     Returns:
-        0 when every object is verified; non-zero otherwise (``not verified`` on standard
-        output, or the reason on standard error).
+        0 when it is clean (a dry run: nothing skipped or in conflict; a run: every object
+        verified); ``ExitCode.UNUSABLE_INPUT`` otherwise.
 
     """
-    parsed = build_parser().parse_args(arguments)
-    try:
-        store_target = target()
-        bucket = open_bucket(store_target=store_target, credentials=CredentialSource.PROFILE)
-        report = migrate(
-            repository=PROJECT_ROOT,
-            worktrees=parsed.worktrees,
-            bucket=bucket,
-            benchmarks_directory=PROJECT_ROOT / BENCHMARKS_DIRECTORY,
-            account_check=partial(
-                check_account, store_target=store_target, credentials=CredentialSource.PROFILE
-            ),
+    store_target = target()
+    account_check = partial(
+        check_account, store_target=store_target, credentials=CredentialSource.PROFILE
+    )
+    benchmarks_directory = PROJECT_ROOT / BENCHMARKS_DIRECTORY
+    if parsed.dry_run:
+        plan = plan_migration(
+            repository=PROJECT_ROOT, worktrees=parsed.worktrees, account_check=account_check
         )
+        archive_files = len(archive_sources(benchmarks_directory=benchmarks_directory))
+        sys.stdout.write(dry_run_text(plan=plan, archive_files=archive_files))
+        blocked = plan.gathered.skipped or plan.gathered.conflicts
+        return ExitCode.UNUSABLE_INPUT if blocked else ExitCode.SUCCESS
+    report = migrate(
+        repository=PROJECT_ROOT,
+        worktrees=parsed.worktrees,
+        bucket=open_bucket(store_target=store_target, credentials=CredentialSource.PROFILE),
+        benchmarks_directory=benchmarks_directory,
+        account_check=account_check,
+    )
+    sys.stdout.write(report_text(report=report))
+    return ExitCode.SUCCESS if report.verified else ExitCode.UNUSABLE_INPUT
+
+
+def main(arguments: list[str] | None = None) -> int:
+    """Run the migration against the real bucket (or ``--dry-run``: write nothing).
+
+    Returns:
+        0 when it is clean; non-zero otherwise (``not verified`` on standard output, or the
+        reason on standard error).
+
+    """
+    try:
+        return run_command(parsed=build_parser().parse_args(arguments))
     except MissingTargetSettingError as error:
         sys.stderr.write(f'{error}\n')
         return ExitCode.OPTIONS_REFUSED
@@ -708,9 +821,6 @@ def main(arguments: list[str] | None = None) -> int:
     except (NotACheckoutError, ManifestMismatchError, RuntimeError) as error:
         sys.stderr.write(f'{error}\n{NOT_VERIFIED}\n')
         return ExitCode.UNUSABLE_INPUT
-    sys.stdout.write(report_text(report=report))
-    clean = not report.problems and not report.conflicts
-    return ExitCode.SUCCESS if clean else ExitCode.UNUSABLE_INPUT
 
 
 if __name__ == '__main__':

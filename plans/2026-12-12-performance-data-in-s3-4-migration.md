@@ -12,9 +12,10 @@ placements manifest from today's placement logic, and refuses to finish until ev
 verified.
 
 **Architecture:** `scripts/migrate_performance_rows.py` gathers rows from four sources into one
-de-duplicated set (by `LedgerRow.key`), computes each historical row's main commit with today's
-engine (`code_tree.landed_row_files` + `recording_metrics.landed_rows` for row files; the published
-ledger's own commit for rows only on gh-pages), uploads through `performance_store`, writes
+de-duplicated set (by `LedgerRow.key`), takes each row's place from the page build's own call
+(`performance_pages.merged_ledger`, which applies `code_tree.landed_row_files` and
+`recording_metrics.landed_rows` to row files and the published ledger's own commit to rows only on
+gh-pages), uploads through `performance_store`, writes
 `history/v1/placements.jsonl` once, then verifies counts per prefix and each object's SHA-256.
 The owner runs it; Claude runs it only against the fake.
 
@@ -39,7 +40,12 @@ sub-plan 3 merged.
   once with `If-None-Match: *` (a rerun finds it and requires it byte-equal to what it would
   write, else refuses naming the first differing line). Rows the page built today does not show
   at a commit are not in it.
-- A row's placement is where the page built today shows it (the owner, 2026-12-28; see "Decided
+- A row's placement is where the page built today shows it, taken from that page's own call
+  (`performance_pages.merged_ledger`, `include_uncommitted_changes=False`: one code path, not a
+  copy of its rules; reviewer's root fix, 2026-12-28). `--dry-run` first: account check, fetch and
+  gather, counts and commits printed, nothing written. A skipped row file, an unkeyable row or a
+  conflict stops the real run before anything is written (the manifest is permanent). In
+  detail, it is where the page built today shows it (the owner, 2026-12-28; see "Decided
   2026-12-28"): a row file's rows by `landed_row_files` and `landed_rows` (the landing commit when
   its tree matches); a row of a file that did not land but is published, and a row only on
   gh-pages, by its published `commit` (on main or not: the published ledger already holds landed

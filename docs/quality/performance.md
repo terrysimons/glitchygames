@@ -181,8 +181,18 @@ on main. A row that names no commit (6 of them) is in the ledger file and on no 
 manifest line says `no-commit` where the commit goes. The stricter rule (a recorded commit on main, no uncommitted changes) is for
 rows measured from now on. It never deletes anything.
 
+The manifest is written once and never changed, so look first. `--dry-run` does the account
+check, the fetch and the gathering, prints how many rows are placed at a commit, placed with no
+commit, unplaced (today's page does not show them), skipped and in conflict, the worktrees used,
+and the HEAD, `origin/main` and `origin/gh-pages` commits, and writes nothing to the bucket.
+Compare its counts with today's page, then run it again without `--dry-run`. Run it in the primary
+checkout on an up-to-date main: the placements come from the build's own call
+(`performance_pages.merged_ledger`), which reads that checkout's ledger directory and HEAD.
+
 ```bash
 aws login --region us-east-1 --profile glitchygames
+env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_DEFAULT_REGION direnv exec . \
+  uv run python -m scripts.migrate_performance_rows --dry-run --worktree PATH [--worktree PATH ...]
 env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_DEFAULT_REGION direnv exec . \
   uv run python -m scripts.migrate_performance_rows --worktree PATH [--worktree PATH ...]
 ```
@@ -195,7 +205,12 @@ env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_DEFAULT_REGION direnv e
   before any Raspberry Pi uploads a row** (the `--help` says so too): a bucket that already holds
   other rows under a prefix is "not verified", and the message names the extra (and missing) keys
   so a stray upload is easy to see.
-- A row file that cannot be read is listed as skipped with its path and is not counted as expected.
+- A row file that cannot be read, or a row that cannot be keyed, is listed as skipped with its
+  path, and **a skipped entry or a conflict stops the real run before anything is written** (the
+  manifest is permanent, so a row left out now could never be placed): fix or remove the file and
+  run again.
+- Verification checks only the prefixes this run had sources for: a machine prefix the bucket
+  holds but this run has no rows for is not looked at.
 
 ## What logging costs
 
