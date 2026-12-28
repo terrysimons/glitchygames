@@ -920,7 +920,8 @@ def test_fetching_refuses_any_file_that_is_not_a_row_of_the_pushed_tree(
     })
 
     with pytest.raises(
-        RuntimeError, match=f'raspberry-pi-4-4gb-ubuntu sent rows that are not .*{bad_file}'
+        RuntimeError,
+        match=f'raspberry-pi-4-4gb-ubuntu sent rows that are not .*{re.escape(bad_file)}',
     ):
         measure_on_raspberry_pi._fetch_rows(
             repository=repository,
