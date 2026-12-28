@@ -194,20 +194,12 @@ class FilmStripWidget:  # ruff: ignore[too-many-public-methods]
 
         # Use sprite introspection to find the first animation
         if animated_sprite.animations:
-            if animated_sprite.animation_order:
-                # Use the first animation in the file order
-                self.current_animation = animated_sprite.animation_order[0]
-                LOG.debug(
-                    'FilmStripWidget: Using first animation from _animation_order: %s',
-                    self.current_animation,
-                )
-            else:
-                # Fall back to the first of the sprite's animations
-                self.current_animation = next(iter(animated_sprite.animations.keys()))
-                LOG.debug(
-                    'FilmStripWidget: Using first animation from _animations: %s',
-                    self.current_animation,
-                )
+            # The first animation in the sprite's order (a loaded file's first)
+            self.current_animation = animated_sprite.animation_order[0]
+            LOG.debug(
+                'FilmStripWidget: Using first animation from animation_order: %s',
+                self.current_animation,
+            )
 
             # Configure the animated sprite to loop and start playing for preview
             LOG.debug("FilmStripWidget: Setting animation to '%s'", self.current_animation)

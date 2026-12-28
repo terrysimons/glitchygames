@@ -194,7 +194,6 @@ def _setup_canvas(editor, mocker):
     editor.canvas.animated_sprite.animation_data = {
         'default': [mock_frame_0, mock_frame_1],
     }
-    editor.canvas.animated_sprite._animation_order = ['default']
     editor.canvas.animated_sprite.frame_manager = mocker.Mock()
     editor.canvas.animated_sprite.frame_manager.current_animation = 'default'
     editor.canvas.animated_sprite.frame_manager.current_frame = 0

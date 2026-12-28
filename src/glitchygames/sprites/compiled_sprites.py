@@ -58,7 +58,6 @@ SHARED_SPRITE_FIELDS: Final = (
     'frame_anchor',
     'color_budget',
     'color_palette',
-    '_animation_order',
     '_animation_frame_intervals',
     '_loop_flags',
     '_animations_without_frame_index',
@@ -120,7 +119,6 @@ class CompiledSprite(BaseModel):
     color_budget: str | None
     color_palette: str | None
     animations: MappingProxyType[str, tuple[SpriteFrame, ...]]
-    animation_order: tuple[str, ...]
     animation_frame_intervals: MappingProxyType[str, float]
     loop_flags: MappingProxyType[str, bool]
     animations_without_frame_index: frozenset[str]

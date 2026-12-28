@@ -251,13 +251,8 @@ class AnimatedCanvasInterface:
         # Start on the sprite's first animation (the canvas sets its sprite before this)
         animated: AnimatedSprite = canvas_sprite.animated_sprite
         if animated.animations:
-            animation_order = animated.animation_order
-            if animation_order:
-                # Use the first animation in the file order
-                self.current_animation: str = animation_order[0]
-            else:
-                # Fall back to the first key in animations
-                self.current_animation = next(iter(animated.animations.keys()))
+            # The first animation in the sprite's order (a loaded file's first)
+            self.current_animation: str = animated.animation_order[0]
         else:
             self.current_animation = ''
         self.current_frame: int = 0

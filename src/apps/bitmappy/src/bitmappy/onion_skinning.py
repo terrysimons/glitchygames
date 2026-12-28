@@ -15,6 +15,8 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Final, Protocol
 
+from pydantic import BaseModel, ConfigDict, SkipValidation
+
 from glitchygames.engine_context import (
     ContextSlot,
     SlotRestore,
@@ -61,6 +63,17 @@ class FrameSource(Protocol):
     def animations(self) -> Mapping[str, Sequence[object]]:
         """Each animation's frames, in order (the lists the editor changes)."""
         ...
+
+
+class AnimationOnionMarks(BaseModel):
+    """One animation's onion marks, as taken out of the manager when the animation is removed."""
+
+    # frames_seen holds the sprite's own frame objects: they are kept as they are, not copied
+    model_config = ConfigDict(frozen=True, extra='forbid', arbitrary_types_allowed=True)
+
+    marks: dict[int, bool]
+    hand_marked: frozenset[int]
+    frames_seen: SkipValidation[list[object] | None]
 
 
 class OnionSkinningManager:
@@ -187,6 +200,59 @@ class OnionSkinningManager:
         frames = self._frame_source.animations.get(animation)
         if frames is not None:
             self._frames_seen[animation] = list(frames)
+
+    def animations_kept(self) -> set[str]:
+        """The names of the animations the manager keeps anything for (marks or followed frames).
+
+        A name whose animation was removed must not be among them, or a later animation of that
+        name inherits its marks.
+
+        Returns:
+            set[str]: The names.
+
+        """
+        return {*self.onion_skinning_enabled, *self._hand_marked, *self._frames_seen}
+
+    def take_animation_marks(self, animation: str) -> AnimationOnionMarks | None:
+        """Take an animation's marks out, for an animation that is removed: they go with it.
+
+        Marks are kept by name, so an animation removed (a delete, or the undo of an add) must
+        not leave its marks for the next animation that takes the name. The caller keeps what
+        this returns and gives it to ``put_animation_marks_back`` when the animation comes back.
+
+        Args:
+            animation: The removed animation's name.
+
+        Returns:
+            AnimationOnionMarks | None: The marks and the frames they were set on, or None when
+            the manager kept nothing under the name.
+
+        """
+        if animation not in self.onion_skinning_enabled and animation not in self._hand_marked:
+            self._frames_seen.pop(animation, None)
+            return None
+        self._follow(animation)
+        taken = AnimationOnionMarks(
+            marks=self.onion_skinning_enabled.pop(animation, {}),
+            hand_marked=frozenset(self._hand_marked.pop(animation, set())),
+            frames_seen=self._frames_seen.pop(animation, None),
+        )
+        LOG.debug('Took the onion marks of %s with it: %s', animation, taken.marks)
+        return taken
+
+    def put_animation_marks_back(self, *, animation: str, marks: AnimationOnionMarks) -> None:
+        """Give a restored animation the marks ``take_animation_marks`` took, on its frames.
+
+        Args:
+            animation: The restored animation's name.
+            marks: What ``take_animation_marks`` returned for it.
+
+        """
+        self.onion_skinning_enabled[animation] = dict(marks.marks)
+        self._hand_marked[animation] = set(marks.hand_marked)
+        if marks.frames_seen is not None:
+            self._frames_seen[animation] = list(marks.frames_seen)
+        LOG.debug('Put the onion marks of %s back: %s', animation, marks.marks)
 
     def rename_animation(self, *, old_name: str, new_name: str) -> None:
         """Move an animation's marks, and the frames they were set on, to its new name.

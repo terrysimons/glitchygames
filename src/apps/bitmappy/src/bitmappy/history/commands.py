@@ -10,12 +10,14 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
+from bitmappy.onion_skinning import get_onion_skinning_manager
 from glitchygames import clock
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
     from bitmappy.history.undo_redo import OperationType
+    from bitmappy.onion_skinning import AnimationOnionMarks
     from bitmappy.protocols import EditorContext
     from glitchygames.sprites.animated import SpriteFrame
 
@@ -949,6 +951,11 @@ class AnimationAddCommand:
         self._frames: list[SpriteFrame] | None = (
             None if any(frame is None for frame in recorded) else recorded
         )
+        # The animation's onion skinning marks while it is out of the sprite (a delete recorded
+        # them, taken out of the manager; removing the animation takes them), given back when it
+        # is put back: the manager keeps marks by name, and a name must not keep an absent
+        # animation's marks
+        self._onion_marks: AnimationOnionMarks | None = animation_data.get('onion_marks')
         self.operation_type = OperationType.FILM_STRIP_ANIMATION_ADD
         self.timestamp: float = clock.wall_clock_epoch_seconds()
         self.description = f"Added animation '{animation_name}'"
@@ -1017,6 +1024,11 @@ class AnimationAddCommand:
                 self.animation_name, position=position, loop_flag=None, frame_interval=None
             )
 
+        if self._onion_marks is not None:
+            get_onion_skinning_manager().put_animation_marks_back(
+                animation=self.animation_name, marks=self._onion_marks
+            )
+
         _refresh_film_strip_widgets(self.editor)
 
         # Recreate film strips to show the added animation, as _remove_animation does for a
@@ -1051,6 +1063,7 @@ class AnimationAddCommand:
 
         # The frames taken out are the ones a redo puts back
         self._frames = animations.pop(self.animation_name)
+        self._onion_marks = get_onion_skinning_manager().take_animation_marks(self.animation_name)
 
         _refresh_film_strip_widgets(self.editor)
 

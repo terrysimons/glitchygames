@@ -480,36 +480,33 @@ class TestFilmStripSetAnimatedSprite:
 
     @pytest.fixture
     def animated_sprite_with_order(self):
-        """Create an AnimatedSprite with _animation_order.
+        """Create an AnimatedSprite with one animation, 'idle'.
 
         Returns:
-            An AnimatedSprite with an 'idle' animation and _animation_order set.
+            An AnimatedSprite with an 'idle' animation.
         """
         sprite = AnimatedSprite()
         surface = pygame.Surface((SURFACE_SIZE, SURFACE_SIZE))
         frame1 = SpriteFrame(surface, duration=FRAME_DURATION)
         frame2 = SpriteFrame(surface, duration=FRAME_DURATION_FAST)
         sprite.add_animation('idle', [frame1, frame2])
-        sprite._animation_order = ['idle']
         return sprite
 
     @pytest.fixture
     def animated_sprite_without_order(self):
-        """Create an AnimatedSprite without _animation_order.
+        """Create an AnimatedSprite with one animation, 'walk'.
 
         Returns:
-            An AnimatedSprite with a 'walk' animation and no _animation_order.
+            An AnimatedSprite with a 'walk' animation.
         """
         sprite = AnimatedSprite()
         surface = pygame.Surface((SURFACE_SIZE, SURFACE_SIZE))
         frame1 = SpriteFrame(surface, duration=FRAME_DURATION)
         sprite.add_animation('walk', [frame1])
-        # Never loaded from a file: its animation order is its animations' order
-        assert not sprite.has_own_animation_order
         return sprite
 
     def test_set_animated_sprite_with_order(self, widget, animated_sprite_with_order):
-        """Test set_animated_sprite uses _animation_order when available."""
+        """Test set_animated_sprite starts on the first animation of the sprite's order."""
         widget.set_animated_sprite(animated_sprite_with_order)
         assert widget.animated_sprite is animated_sprite_with_order
         assert widget.current_animation == 'idle'
@@ -520,13 +517,12 @@ class TestFilmStripSetAnimatedSprite:
         widget.set_animated_sprite(animated_sprite_without_order)
         assert widget.current_animation == 'walk'
 
-    def test_set_animated_sprite_with_an_empty_own_order(self, widget):
-        """An animation order of its own that is empty falls back to the first animation key."""
+    def test_set_animated_sprite_starts_on_the_first_of_several_animations(self, widget):
+        """With several animations the strip starts on the first one the sprite lists."""
         sprite = AnimatedSprite()
         surface = pygame.Surface((SURFACE_SIZE, SURFACE_SIZE))
         sprite.add_animation('jump', [SpriteFrame(surface, duration=FRAME_DURATION)])
-        sprite._animation_order = []
-        assert sprite.has_own_animation_order
+        sprite.add_animation('fall', [SpriteFrame(surface, duration=FRAME_DURATION)])
 
         widget.set_animated_sprite(sprite)
 

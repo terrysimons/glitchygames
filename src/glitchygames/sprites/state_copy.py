@@ -53,7 +53,6 @@ class AnimatedSpriteStateCopy(BaseModel):
     model_config = ConfigDict(frozen=True, extra='forbid', arbitrary_types_allowed=True)
 
     animations: tuple[AnimationStateCopy, ...]
-    animation_order: SkipValidation[list[str] | None]
     loop_flags: SkipValidation[dict[str, bool]]
     frame_intervals: SkipValidation[dict[str, float]]
     animations_without_frame_index: SkipValidation[set[str]]
