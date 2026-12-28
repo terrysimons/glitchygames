@@ -655,8 +655,9 @@ def queued_custom_events() -> list[dict[str, Any]]:
 def process_state_outside_the_slots() -> dict[str, object]:
     """Return what a build changes in the process that no slot holds: queue and display size.
 
-    The class beside the slots' fingerprint (bugs/2026-12-28-failed-build-left-the-rest-of-the-
-    earlier-run-changed.md): custom events queued in SDL, and the display's size.
+    The class beside the slots' fingerprint, recorded in
+    bugs/2026-12-28-failed-build-left-the-rest-of-the-earlier-run-changed.md: custom events
+    queued in SDL, and the display's size.
 
     Returns:
         The custom events queued and the display surface's size.

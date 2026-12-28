@@ -1240,15 +1240,19 @@ class TestAGoodDropIsLoadedOnceByTheCanvas:
     def test_a_sprite_with_an_animation_but_no_frames_is_refused_and_writes_no_pixels(
         self, tmp_path, mocker
     ):
-        """An animation whose only frame has no pixels: the canvas load refuses, nothing writes.
+        """An animation whose only frame has no pixels: the editor's read refuses, nothing writes.
 
-        The canvas's load answers False and keeps its sprite and pixel list; the drop writes no
-        pixels of its own, before or after (it used to copy the first frame of the kept sprite).
+        The editor reads a dropped file before it asks about unsaved changes
+        (bugs/2026-12-28-bitmappy-replaced-unsaved-work-without-asking.md), so the canvas's read
+        refuses it and its load never runs; the canvas keeps its sprite and pixel list, and the
+        drop writes no pixels of its own, before or after (it used to copy the first frame of the
+        kept sprite).
         """
         dropped = tmp_path / 'no_frames.toml'
         dropped.write_bytes(REFUSED_SPRITE_FILES['blank frame'])
         with running_editor_with_posted_input(UndoingEditor) as editor:
             editor.settle()
+            reads = mocker.spy(type(editor.scene.canvas), 'read_file_for_loading')
             loads = mocker.spy(type(editor.scene.canvas), 'on_load_file_event')
             writers = _watch_the_pixel_list_writers(editor, mocker)
             sprite_before = editor.scene.canvas.animated_sprite
@@ -1256,7 +1260,8 @@ class TestAGoodDropIsLoadedOnceByTheCanvas:
 
             _drop_on_the_canvas(editor, dropped)
 
-            assert loads.spy_return is False
+            assert reads.spy_return is None
+            loads.assert_not_called()
             assert editor.scene.canvas.animated_sprite is sprite_before
             assert list(editor.scene.canvas.pixels) == pixels_before
             assert writers == []

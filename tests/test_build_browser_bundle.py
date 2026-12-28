@@ -1468,6 +1468,13 @@ BROWSER_UNREACHED_STARTS: Final[dict[str, UnreachedStart]] = {
             'the browser'
         ),
     ),
+    'glitchygames.worker_log_relay:WorkerLogRelay.start': UnreachedStart(
+        calls=('threading.Thread',),
+        gate=(
+            'only AIManager.setup makes a relay, after ai_off_reason(): Lucid Circuit is '
+            'unavailable in the browser (feature_flags.lucid_circuit_availability)'
+        ),
+    ),
     'glitchygames.ai_link:AiLink._start_service': UnreachedStart(
         calls=('process.run_command',), gate='the link starts the service: no link on a page'
     ),
