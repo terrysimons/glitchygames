@@ -172,7 +172,7 @@ def record(case: str, *, path: Path, failed: Path, attempt: RecordingAttempt | N
 
     The child writes beside ``path``; the file is moved into place only when it finished and
     holds all TRIAL_COUNT trials. The probe keeps its time in the mixer's own chunks
-    (``channel_fade_probe.DeviceClock``), so a starved disk driver thread makes it slower and
+    (``device_clock.DeviceClock``), so a starved disk driver thread makes it slower and
     never shortens a silence between trials: a recording that lost a trial is a defect to
     report, not a stall to record again (CircleCI Windows 2026-11-11 and 2026-11-13 and the
     ledger's 2026-12-28 gate, where the old wall-clock probe's silences vanished and a retry

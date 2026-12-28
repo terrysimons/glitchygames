@@ -17,7 +17,7 @@ next chunk, and ``Channel.play`` on a fading channel replaces the fading sound a
 strict xfails below, so a mixer that starts ramping inside a chunk shows up as an XPASS.
 
 The recordings are real time (the disk driver sleeps a buffer's length per chunk), but the probe
-keeps its own time in mixer chunks (``channel_fade_probe.DeviceClock``), so a loaded machine that
+keeps its own time in mixer chunks (``device_clock.DeviceClock``), so a loaded machine that
 starves the driver slows a recording and never shortens it. Nothing here asserts on time: only
 on the recorded samples, with several trials per recording so a result never rests on one phase
 of the tone, and only what holds however the machine is loaded

@@ -14,7 +14,7 @@
   by slowing the driver: `SDL_DISKAUDIODELAY=30` made steal-immediate record 178 chunks and 1 trial
   of 6 (the gate's counts 1, 3, 5); 12 ms recorded all 6. CPU burners (48 `yes`, 3 runs) did not
   reproduce it on this machine: macOS favors a sleeping thread.
-- **Fix**: the probe's waits are `DeviceClock.wait`, which plays silence of the wanted length on a
+- **Fix**: the probe's waits are `DeviceClock.wait` (`tests/audio/device_clock.py`, shared with `live_pan_probe`), which plays silence of the wanted length on a
   channel of its own and returns when the mixer has mixed it, so a wait is the chunks it asks for
   however slowly they are written. The stalled start's holds use it too. The retry of
   `channel_fade_analysis.record` (3 attempts, a blind retry) is gone: a short recording now
@@ -23,8 +23,15 @@
   mechanism instead of removing it. Now `test_a_disk_driver_far_slower_than_real_time_still_records_every_trial`
   records crt-skip and steal-delayed at `SDL_DISKAUDIODELAY=30` (failed on the old probe).
 - **Defect class**: a test that measures a real-time device by its own wall-clock waits.
-  Sweep of tests/audio: `live_pan_probe.py` and `live_restart_probe.py` also sleep on the wall clock
-  against the disk driver; their tests in `test_live.py` passed at `SDL_DISKAUDIODELAY=30` (27
-  passed), so they are not converted (to-do if they ever flake).
+  Sweep of tests/audio: see below.
+- **Why the re-record existed** (`git log -S RECORDING_ATTEMPTS`: b9d0769a2, #190, 2026-11-13): CircleCI's
+  Windows job lost a trial twice (2026-11-11 the CRT skip, 5 of 6; 2026-11-13 job 3303's bus fade,
+  trials 4 and 5 merged). A stalled driver swallowed a 200 ms silence, and the author took a retry
+  because the probe could not see the stall. That reason is the wall-clock wait itself, which the
+  DeviceClock removes; a retry also failed three times in a row on 2026-12-28.
+- **Sweep result**: `live_restart_probe.py` has no waits of its own (it waits on the channel's state)
+  and `live_pan_probe.py` waits on conditions (chunks rendered, channel drained) except its 100 ms
+  pause hold, now a DeviceClock wait. No slow-driver delay (30, 120, 400 ms) fails either old probe,
+  so neither gets a slow-driver test: they passed before and after.
 - **Status**: Fixed
 - **Priority**: High (it failed the gate three times)

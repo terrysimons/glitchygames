@@ -42,7 +42,6 @@ import sys
 import numpy as np
 import pygame
 
-from glitchygames import clock
 from glitchygames.audio.diagnostics import DEFAULT_BUFFER_SAMPLES, DEFAULT_SAMPLE_RATE
 from glitchygames.audio.voices import (
     MILLISECONDS_PER_SECOND,
@@ -53,6 +52,7 @@ from glitchygames.audio.voices import (
 from glitchygames.checks import required
 from glitchygames.crt_power_on_sound import BARS_TONE_HZ, SKIP_FADE_MILLISECONDS
 from glitchygames.timing import DEFAULT_TARGET_FPS
+from tests.audio.device_clock import DeviceClock
 
 STEAL_IMMEDIATE = 'steal-immediate'
 STEAL_DELAYED = 'steal-delayed'
@@ -91,43 +91,6 @@ INT16_FULL_SCALE = 32767
 STALL_SECONDS = 0.030
 # The fade still running on the channel when the stalled start begins: far longer than both holds
 STALLED_START_FADE_MILLISECONDS = 500
-
-
-# The mixer channel that keeps the probe's time (DeviceClock); the tones play on channel 0
-METRONOME_CHANNEL = 1
-# How often the probe looks at whether the metronome has played out
-METRONOME_POLL_SECONDS = 0.001
-
-
-class DeviceClock:
-    """Time measured in the mixer's own chunks, so a starved disk driver slows the probe too.
-
-    The disk driver writes a chunk, then sleeps a chunk's length in wall time. On a loaded
-    machine its thread is starved, so a wall-clock ``sleep`` in the probe spans fewer chunks
-    than it was meant to: a 200 ms silence between trials comes out as a few chunks or none and
-    two trials record as one (tests/audio/channel_fade_analysis.py's ``record`` used to make the
-    recording again, up to three times, and fail when each came out short). ``wait`` instead
-    plays silence of the wanted length on a channel of its own and returns when the mixer has
-    mixed it all, so a wait is as many chunks as it asks for, however slowly they were written.
-    The silence adds nothing to the recording.
-    """
-
-    def __init__(self, *, sample_rate: int) -> None:
-        """Remember the sample rate; ``wait`` makes its silences as it needs them."""
-        self.sample_rate = sample_rate
-        self.channel = pygame.mixer.Channel(METRONOME_CHANNEL)
-        self.silences: dict[int, pygame.mixer.Sound] = {}
-
-    def wait(self, seconds: float) -> None:
-        """Return once the mixer has mixed ``seconds`` of audio (to the chunk)."""
-        frame_count = max(1, round(seconds * self.sample_rate))
-        if frame_count not in self.silences:
-            self.silences[frame_count] = pygame.sndarray.make_sound(
-                np.zeros((frame_count, 2), dtype=np.int16)
-            )
-        self.channel.play(self.silences[frame_count])
-        while self.channel.get_busy():
-            clock.raw_sleep(METRONOME_POLL_SECONDS)
 
 
 def tone(*, frequency: float, sample_rate: int) -> np.ndarray:
