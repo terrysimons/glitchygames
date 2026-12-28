@@ -4,13 +4,19 @@ from __future__ import annotations
 
 import enum
 import logging
+import math
 import weakref
 from typing import TYPE_CHECKING, Protocol, cast, runtime_checkable
 
 import pygame
 
 from glitchygames.dirty_marks import mark_dirty_for_redraw
-from glitchygames.pixel_snap import PixelSnapMode, resolve_snap_mode, snap_to_pixel
+from glitchygames.pixel_snap import (
+    HALF_PIXEL,
+    PixelSnapMode,
+    active_default_snap_mode,
+    snap_to_pixel,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -118,17 +124,47 @@ def camera_snap_terms(*, camera: Camera2D, mode: PixelSnapMode) -> _CameraSnapTe
     )
 
 
+def _not_a_world_sprite_message(*, sprite: object) -> str:
+    """Build the message for a sprite that declares world space but has no world position.
+
+    Args:
+        sprite: The offending sprite.
+
+    Returns:
+        str: The message to raise a TypeError with.
+
+    """
+    return f'{type(sprite).__name__} declares CoordinateSpace.WORLD but has no world_x/world_y'
+
+
+def _fractional_draw_offset_message(*, sprite: object, draw_offset: tuple[object, object]) -> str:
+    """Build the message for a sprite whose draw_offset is not whole pixels.
+
+    Args:
+        sprite: The offending sprite.
+        draw_offset: The offset it declares.
+
+    Returns:
+        str: The message to raise a TypeError with.
+
+    """
+    return f'{type(sprite).__name__} draw_offset must be whole pixels (ints), got {draw_offset!r}'
+
+
 def _screen_position_with_terms(
     *,
     sprite: object,
     camera: Camera2D,
     camera_snap_terms_by_mode: dict[PixelSnapMode, _CameraSnapTerms],
+    default_mode: PixelSnapMode,
 ) -> tuple[int, int]:
     """Compute screen_position_for, filling camera_snap_terms_by_mode as modes are first seen.
 
     Args:
         sprite: A sprite declaring CoordinateSpace.WORLD.
         camera: The camera whose position and WORLD shake place the sprite.
+        default_mode: The snap mode of a sprite that does not choose its own (the active
+            default, read once by the caller: it cannot change while the caller loops).
         camera_snap_terms_by_mode: Camera terms already snapped this frame, by snap mode. The
             caller keeps the camera and its shake unchanged while it reuses the dictionary.
 
@@ -145,12 +181,13 @@ def _screen_position_with_terms(
     world_x = getattr(sprite, 'world_x', None)
     world_y = getattr(sprite, 'world_y', None)
     if world_x is None or world_y is None:
-        message = (
-            f'{type(sprite).__name__} declares CoordinateSpace.WORLD but has no world_x/world_y'
-        )
-        raise TypeError(message)
+        raise TypeError(_not_a_world_sprite_message(sprite=sprite))
 
-    mode = resolve_snap_mode(sprite=sprite)
+    # The same rule as pixel_snap.resolve_snap_mode, with the default read once by the caller
+    # instead of once per sprite (a context-variable read). Looked up by name: any sprite may
+    # be positioned, and only some declare a mode
+    sprite_mode = getattr(sprite, 'pixel_snap_mode', None)
+    mode = sprite_mode if isinstance(sprite_mode, PixelSnapMode) else default_mode
     terms = camera_snap_terms_by_mode.get(mode)
     if terms is None:
         terms = camera_snap_terms(camera=camera, mode=mode)
@@ -164,14 +201,24 @@ def _screen_position_with_terms(
         and isinstance(draw_offset_y, int)
         and not isinstance(draw_offset_y, bool)
     ):
-        message = (
-            f'{type(sprite).__name__} draw_offset must be whole pixels (ints), '
-            f'got {(draw_offset_x, draw_offset_y)!r}'
+        raise TypeError(
+            _fractional_draw_offset_message(
+                sprite=sprite, draw_offset=(draw_offset_x, draw_offset_y)
+            )
         )
-        raise TypeError(message)
+    if mode is PixelSnapMode.NEAREST_HALF_UP:
+        # snap_to_pixel's NEAREST_HALF_UP arithmetic inlined: the default mode, and a call per
+        # axis per sprite is most of this function's cost
+        whole_x = math.floor(world_x)
+        whole_y = math.floor(world_y)
+        snapped_x = whole_x + 1 if world_x - whole_x >= HALF_PIXEL else whole_x
+        snapped_y = whole_y + 1 if world_y - whole_y >= HALF_PIXEL else whole_y
+    else:
+        snapped_x = snap_to_pixel(world_x, mode)
+        snapped_y = snap_to_pixel(world_y, mode)
     return (
-        snap_to_pixel(world_x, mode) - camera_x - shake_x + draw_offset_x,
-        snap_to_pixel(world_y, mode) - camera_y - shake_y + draw_offset_y,
+        snapped_x - camera_x - shake_x + draw_offset_x,
+        snapped_y - camera_y - shake_y + draw_offset_y,
     )
 
 
@@ -193,7 +240,12 @@ def screen_position_for(*, sprite: object, camera: Camera2D) -> tuple[int, int]:
             TypeError.
 
     """
-    return _screen_position_with_terms(sprite=sprite, camera=camera, camera_snap_terms_by_mode={})
+    return _screen_position_with_terms(
+        sprite=sprite,
+        camera=camera,
+        camera_snap_terms_by_mode={},
+        default_mode=active_default_snap_mode(),
+    )
 
 
 def position_world_sprites(
@@ -217,11 +269,16 @@ def position_world_sprites(
     )
     # The camera and its shake are fixed for the frame: snap them once per snap mode
     camera_snap_terms_by_mode: dict[PixelSnapMode, _CameraSnapTerms] = {}
+    # The scene's default snap mode is fixed for the frame too: read it once, not per sprite
+    default_mode = active_default_snap_mode()
     for sprite in sprites:
         if not is_world_positioned(sprite):
             continue
         new_topleft = _screen_position_with_terms(
-            sprite=sprite, camera=camera, camera_snap_terms_by_mode=camera_snap_terms_by_mode
+            sprite=sprite,
+            camera=camera,
+            camera_snap_terms_by_mode=camera_snap_terms_by_mode,
+            default_mode=default_mode,
         )
         positioned_sprite = cast('_PositionedSprite', sprite)
         if positioned_sprite.rect.topleft != new_topleft:
