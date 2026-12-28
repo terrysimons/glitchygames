@@ -612,7 +612,11 @@ def record_scripted_session(
                 '--record-trace',
                 str(path),
             ]):
-                engine = GoldenTraceEngine(game=scene_class, stand_in_devices=stand_in_devices)
+                engine = GoldenTraceEngine(
+                    game=scene_class,
+                    stand_in_devices=stand_in_devices,
+                    replaces_an_existing_recording=True,
+                )
             # Added after the engine: GameEngine.__init__ resets the scene manager's supervision
             manager.add_supervisor(supervisor=supervisor)
             discard_environment_events()

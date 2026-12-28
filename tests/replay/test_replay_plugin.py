@@ -76,6 +76,7 @@ PLUGIN_LOAD_MODULES = (
     PLUGIN_MODULE,
     'glitchygames.bundled_demos',
     'glitchygames.exit_codes',
+    'glitchygames.output_files',
     'glitchygames.tracing',
 )
 # The packages a load of the plugin imports on the way to it: docstring-only, nothing to measure

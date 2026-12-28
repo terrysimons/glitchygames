@@ -50,7 +50,7 @@ def visible_sprite(sprite_path: Path) -> object:
     from glitchygames.sprites.pixel_utils import is_color_transparent
 
     sprite = AnimatedSprite(str(sprite_path))
-    frame = sprite._animations[sprite._animation_order[0]][0]
+    frame = sprite.animation_data[sprite.animation_order[0]][0]
     width, height = frame.image.get_width(), frame.image.get_height()
     surface = pygame.Surface((width, height), pygame.SRCALPHA)
     for index, pixel in enumerate(frame.pixels):

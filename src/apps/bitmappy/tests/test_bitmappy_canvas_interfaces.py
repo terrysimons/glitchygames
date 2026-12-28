@@ -432,12 +432,11 @@ class TestAnimatedCanvasInterfaceInit:
     """Test AnimatedCanvasInterface initialization."""
 
     def test_init_with_animated_sprite_using_animation_order(self, mocker):
-        """Test initialization when canvas sprite has animated_sprite with _animation_order."""
+        """Test initialization starts on the first animation of the sprite's order."""
         canvas_sprite = mocker.Mock()
         animated_sprite = AnimatedSprite()
         surface = pygame.Surface((CANVAS_SIZE, CANVAS_SIZE))
         animated_sprite.add_animation('idle', [SpriteFrame(surface)])
-        animated_sprite._animation_order = ['idle']
         canvas_sprite.animated_sprite = animated_sprite
 
         interface = AnimatedCanvasInterface(canvas_sprite)
@@ -445,13 +444,11 @@ class TestAnimatedCanvasInterfaceInit:
         assert interface.current_frame == 0
 
     def test_init_with_animated_sprite_no_order(self, mocker):
-        """Test initialization when canvas sprite has animated_sprite without _animation_order."""
+        """Test initialization on a sprite that was never loaded from a file."""
         canvas_sprite = mocker.Mock()
         animated_sprite = AnimatedSprite()
         surface = pygame.Surface((CANVAS_SIZE, CANVAS_SIZE))
         animated_sprite.add_animation('walk', [SpriteFrame(surface)])
-        # Never loaded from a file: its animation order is its animations' order
-        assert not animated_sprite.has_own_animation_order
         canvas_sprite.animated_sprite = animated_sprite
 
         interface = AnimatedCanvasInterface(canvas_sprite)
@@ -1958,18 +1955,17 @@ class TestAnimatedCanvasRendererMethods:
         assert result == (8, 8)
 
 
-class TestAnimatedCanvasInterfaceInitWithEmptyOrder:
-    """Test AnimatedCanvasInterface initialization when the load order is empty."""
+class TestAnimatedCanvasInterfaceInitOnTheFirstAnimation:
+    """Test AnimatedCanvasInterface starts on the first of the sprite's animations."""
 
-    def test_empty_animation_order_falls_back_to_the_first_animation(self):
-        """Animations with an empty recorded order start on the first animation key."""
+    def test_it_starts_on_the_first_animation_set_directly(self):
+        """Animations set straight into the sprite start on the first of them."""
         animated_sprite = AnimatedSprite()
         surface = pygame.Surface((CANVAS_SIZE, CANVAS_SIZE))
         animated_sprite.animation_data = {
             'run': [SpriteFrame(surface)],
             'idle': [SpriteFrame(surface)],
         }
-        animated_sprite._animation_order = []
         canvas_sprite = AnimatedCanvasSprite(
             animated_sprite=animated_sprite, pixels_across=CANVAS_SIZE, pixels_tall=CANVAS_SIZE
         )

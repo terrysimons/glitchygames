@@ -14,6 +14,8 @@ tests/replay/test_record_scripted_session.py, whose tests of our games' tables s
 from __future__ import annotations
 
 import dataclasses
+import errno
+import gzip
 import os
 import sys
 from typing import TYPE_CHECKING, Any
@@ -1201,3 +1203,50 @@ def test_a_session_that_cannot_be_written_is_cannot_write_output(tmp_path, caplo
 
     assert result == ExitCode.CANNOT_WRITE_OUTPUT
     assert str(path) in caplog.text
+
+
+def fail_the_third_gzip_write(mocker) -> None:
+    """Make a trace's third gzip write fail (the header and one frame go through): a full disk."""
+    real_write = gzip.GzipFile.write
+    calls = []
+
+    def write(stream, data):
+        calls.append(data)
+        if len(calls) > 2:
+            raise OSError(errno.ENOSPC, 'No space left on device')
+        return real_write(stream, data)
+
+    mocker.patch.object(gzip.GzipFile, 'write', new=write)
+
+
+@pytest.mark.draws_frames
+@pytest.mark.usefixtures('in_stand_in_project')
+def test_a_session_replaces_the_recording_there_through_a_side_file(tmp_path):
+    """Re-recording a session over a file that is there replaces it; no side file is left."""
+    path = tmp_path / 'session.jsonl.gz'
+    path.write_bytes(b'the old session')
+
+    result = run_game_flag_tool(
+        options=session_options(path=path), game=SteeredPaddleScene(options={})
+    )
+
+    assert result == ExitCode.SUCCESS
+    assert read_trace_result(path=path).trace['frames']
+    assert not list(tmp_path.glob('*.partial'))
+
+
+@pytest.mark.draws_frames
+@pytest.mark.expected_log('ERROR', 'game.recording', 'could not be written')
+@pytest.mark.usefixtures('in_stand_in_project')
+def test_a_session_whose_write_fails_part_way_leaves_the_old_recording_whole(tmp_path, mocker):
+    """A failure while recording: the old file keeps its bytes and no side file is left."""
+    path = tmp_path / 'session.jsonl.gz'
+    path.write_bytes(b'the old session')
+    fail_the_third_gzip_write(mocker)
+
+    with pytest.raises(SystemExit) as exit_information:
+        run_game_flag_tool(options=session_options(path=path), game=SteeredPaddleScene(options={}))
+
+    assert exit_information.value.code == ExitCode.CANNOT_WRITE_OUTPUT
+    assert path.read_bytes() == b'the old session'
+    assert not list(tmp_path.glob('*.partial'))

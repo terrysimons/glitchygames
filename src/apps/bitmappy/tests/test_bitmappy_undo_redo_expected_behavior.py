@@ -24,6 +24,7 @@ from src.apps.bitmappy.tests.running_editor_support import UndoingEditor, runnin
 
 from bitmappy import film_strip_rendering
 from bitmappy.film_strip_rendering import THUMBNAIL_PADDING
+from bitmappy.onion_skinning import get_onion_skinning_manager
 from glitchygames.checks import required
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites import SpriteFactory
@@ -726,6 +727,13 @@ class _Walk:
         sprite = self.editor.scene.canvas.animated_sprite
         model = self.model
         found = self._frame_differences('the sprite', sprite.animation_data, model)
+        # One order: animation_order is the animations' own, never a second list
+        if sprite.animation_order != list(model.animations):
+            found.append(f'animation_order {sprite.animation_order} != {list(model.animations)}')
+        # The onion skinning manager keeps marks by animation name: only for animations that exist
+        kept_for = get_onion_skinning_manager().animations_kept()
+        if not kept_for <= set(model.animations):
+            found.append(f'onion marks kept for {sorted(kept_for - set(model.animations))}')
         strips = self.editor.scene.film_strip_sprites
         if set(strips) != set(model.animations):
             found.append(f'film strips {sorted(strips)} != animations {sorted(model.animations)}')

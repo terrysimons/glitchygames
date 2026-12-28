@@ -16,6 +16,7 @@ from src.apps.bitmappy.tests.running_editor_support import (
 )
 
 from bitmappy import film_strip
+from bitmappy.drop_answer import DropAnswer, DropOutcome
 from bitmappy.film_strip_sprite import FilmStripSprite
 from glitchygames import events
 from glitchygames.checks import MissingValueError
@@ -746,12 +747,16 @@ class TestFilmStripSpriteImageDrops:
         'ERROR', 'game.tools.bitmappy', 'FilmStripSprite: Failed to convert image'
     )
     def test_unreadable_file_converts_to_nothing(self, real_film_strip_sprite, tmp_path):
-        """A file that is not an image gives no frame."""
+        """A file that is not an image gives a refusal carrying the error, not a frame."""
         sprite = real_film_strip_sprite
         bogus_path = tmp_path / 'bogus.png'
         bogus_path.write_bytes(b'not a png')
 
-        assert sprite._convert_image_to_sprite_frame(str(bogus_path)) is None
+        refusal = sprite._convert_image_to_sprite_frame(str(bogus_path))
+
+        assert isinstance(refusal, DropAnswer)
+        assert refusal.outcome is DropOutcome.REFUSED
+        assert refusal.error is not None
 
     def test_png_converts_to_a_frame_of_the_canvas_size(self, real_film_strip_sprite, tmp_path):
         """A dropped PNG is scaled to the canvas size and keeps its colour."""
@@ -766,7 +771,7 @@ class TestFilmStripSpriteImageDrops:
 
         frame = sprite._convert_image_to_sprite_frame(image_path)
 
-        assert frame is not None
+        assert isinstance(frame, SpriteFrame)
         assert frame.get_size() == (4, 3)
         assert frame.get_pixel_data()[0] == (255, 0, 0, 255)
 
@@ -783,7 +788,7 @@ class TestFilmStripSpriteImageDrops:
 
         frame = sprite._convert_image_to_sprite_frame(str(image_path))
 
-        assert frame is not None
+        assert isinstance(frame, SpriteFrame)
         assert frame.get_size() == (2, 2)
         assert frame.get_pixel_data() == [
             (0, 0, 255, 255),
@@ -805,7 +810,7 @@ class TestFilmStripSpriteImageDrops:
                 str(image_path), 'strip_1', 0
             )
 
-            assert replaced is True
+            assert replaced.outcome is DropOutcome.TAKEN
             assert canvas.animated_sprite.animations['strip_1'][0].get_pixel_data() == [
                 (0, 255, 0, 255)
             ] * (canvas.pixels_across * canvas.pixels_tall)
@@ -827,7 +832,10 @@ class TestFilmStripSpriteImageDrops:
         broken_path = tmp_path / 'broken.png'
         broken_path.write_bytes(b'not a png')
 
-        assert sprite._replace_frame_with_image(str(broken_path), 'idle', 0) is False
+        assert (
+            sprite._replace_frame_with_image(str(broken_path), 'idle', 0).outcome
+            is DropOutcome.REFUSED
+        )
         assert widget.animated_sprite.animations['idle'][0] is original_frame
 
     @pytest.mark.expected_log(
@@ -840,7 +848,9 @@ class TestFilmStripSpriteImageDrops:
         sprite.film_strip_widget.animated_sprite = None
         image_path = write_png(path=tmp_path / 'blue.png', size=(2, 2), color=BLUE, alpha=False)
 
-        assert sprite._replace_frame_with_image(image_path, 'idle', 0) is False
+        assert (
+            sprite._replace_frame_with_image(image_path, 'idle', 0).outcome is DropOutcome.REFUSED
+        )
 
     @pytest.mark.expected_log(
         'ERROR', 'game.tools.bitmappy', 'FilmStripSprite: Frame index 5 out of range'
@@ -853,7 +863,9 @@ class TestFilmStripSpriteImageDrops:
         frames_before = list(sprite.film_strip_widget.animated_sprite.animations['idle'])
         image_path = write_png(path=tmp_path / 'blue.png', size=(2, 2), color=BLUE, alpha=False)
 
-        assert sprite._replace_frame_with_image(image_path, 'idle', 5) is False
+        assert (
+            sprite._replace_frame_with_image(image_path, 'idle', 5).outcome is DropOutcome.REFUSED
+        )
         assert sprite.film_strip_widget.animated_sprite.animations['idle'] == frames_before
 
     @pytest.mark.draws_frames
@@ -888,7 +900,9 @@ class TestFilmStripSpriteImageDrops:
         broken_path = tmp_path / 'broken.png'
         broken_path.write_bytes(b'not a png')
 
-        assert sprite._insert_image_as_new_frame(str(broken_path), 0, 0) is False
+        assert (
+            sprite._insert_image_as_new_frame(str(broken_path), 0, 0).outcome is DropOutcome.REFUSED
+        )
         assert sprite.film_strip_widget is not None
         assert sprite.film_strip_widget.animated_sprite is not None
         assert len(sprite.film_strip_widget.animated_sprite.animations['idle']) == 2
@@ -903,7 +917,7 @@ class TestFilmStripSpriteImageDrops:
         sprite.film_strip_widget.current_animation = ''
         image_path = write_png(path=tmp_path / 'blue.png', size=(2, 2), color=BLUE, alpha=False)
 
-        assert sprite._insert_image_as_new_frame(image_path, 0, 0) is False
+        assert sprite._insert_image_as_new_frame(image_path, 0, 0).outcome is DropOutcome.REFUSED
         assert sprite.film_strip_widget.animated_sprite is not None
         assert len(sprite.film_strip_widget.animated_sprite.animations['idle']) == 2
 
@@ -917,7 +931,9 @@ class TestFilmStripSpriteImageDrops:
             strip = editor.strip_sprite('strip_1')
             canvas = editor.scene.canvas
 
-            assert strip._insert_image_as_new_frame(str(image_path), 0, 0) is True
+            assert (
+                strip._insert_image_as_new_frame(str(image_path), 0, 0).outcome is DropOutcome.TAKEN
+            )
             frames = canvas.animated_sprite.animations['strip_1']
             assert len(frames) == 2
             assert frames[1].get_pixel_data() == [(*BLUE, 255)] * (

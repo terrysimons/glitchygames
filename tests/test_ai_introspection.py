@@ -398,7 +398,6 @@ ANIMATED_SPRITE_READ_KEYS = frozenset({
     'frame_interval',
     'frame_manager',
     'frames',
-    'has_own_animation_order',
     'hitbox',
     'id',
     'image',

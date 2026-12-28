@@ -188,11 +188,7 @@ class TestOnLoadFileEvent:
             return 'idle'
 
         # Use the first animation as it appears in the file order
-        if hasattr(sprite, '_animation_order') and sprite._animation_order:
-            return sprite._animation_order[0]
-
-        # Fall back to the first key in _animations
-        return next(iter(sprite._animations.keys()))
+        return sprite.animation_order[0]
 
     def test_load_valid_animated_sprite(self, tmp_path):
         """Loading a two-frame sprite makes it the canvas's sprite and shows its first frame."""

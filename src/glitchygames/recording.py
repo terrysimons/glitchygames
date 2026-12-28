@@ -262,6 +262,7 @@ import logging
 import math
 import numbers
 import weakref
+import zlib
 from collections.abc import Mapping, Sized
 from datetime import UTC, datetime, timedelta
 from types import MappingProxyType
@@ -283,6 +284,7 @@ from glitchygames.events.base import (
 )
 from glitchygames.fonts.fallback import recorded_font
 from glitchygames.input.state import IDLE_INPUT, snapshot_changes
+from glitchygames.output_files import already_exists_message
 from glitchygames.recording_history import (
     AUDIO_SECONDS_FIELD,
     AUDIO_WORK_FIELD,
@@ -1447,6 +1449,25 @@ class TraceRecordingAlreadyStartedError(RuntimeError):
     """GameEngine.start_trace_recording() was called while the engine was already recording."""
 
 
+def as_an_os_error(*, error: OSError | zlib.error) -> OSError:
+    """Return a failed write's error as an ``OSError``: a compression failure is one too.
+
+    The stream a recording is compressed into can fail without the operating system being
+    involved (``zlib.error``); it is a failed write like a full disk, and is reported and ends
+    the run the same way (``RecordingWriteError``).
+
+    Args:
+        error: What the trace writer raised.
+
+    Returns:
+        The error itself when it is an ``OSError``, else an ``OSError`` carrying its message.
+
+    """
+    if isinstance(error, OSError):
+        return error
+    return OSError(f'the recording could not be compressed ({error})')
+
+
 class RecordingWriteError(OSError):
     """A recording's file could not be written part way (the disk filled, it went away).
 
@@ -1559,8 +1580,9 @@ class GameplayRecorder:
     ``GameEngine`` creates it for ``--record-trace`` and installs ``RecordingSources`` around
     the run's doors: they hand it every batch the event pump returns (``record_event_batch``)
     and, once per frame after rendering, the frame's fields (``record_frame``).
-    ``GameEngine._shutdown`` closes it. Every frame is flushed to the file as it is written, so
-    a killed process leaves every finished frame readable. While open, it owns the
+    ``GameEngine._shutdown`` closes it. Every frame is flushed to ``<path>.partial`` as it is
+    written, so a killed process leaves every finished frame readable there, and the recording's
+    own path is only written when it closes (``TraceWriter``). While open, it owns the
     internal-post tracker, to tell internal events from external ones.
 
     A write that fails (``OSError``) abandons the recording: it is closed as far as it can be,
@@ -1572,16 +1594,24 @@ class GameplayRecorder:
         write_failed: True once a write of the file failed.
     """
 
-    def __init__(self, *, path: Path, header: dict[str, Any]) -> None:
+    def __init__(
+        self, *, path: Path, header: dict[str, Any], replace_existing: bool = True
+    ) -> None:
         """Create the file, write the header and start tracking code-posted events.
 
         Args:
             path: The recording's file (parent directories are created).
             header: Header fields to add to ``source`` and ``frame_seconds``.
+            replace_existing: The recording streams into ``<path>.partial`` and is moved into
+                place when it closes (``TraceWriter``): True replaces a file at ``path`` (a tool
+                that re-records on purpose), False never does (a taken name fails the close:
+                ``write_failed``, the finished partial file kept).
 
         """
         self._header = {'source': RECORDING_SOURCE, 'frame_seconds': None, **header}
-        self._writer = TraceWriter(path=path, header=self._header)
+        self._writer = TraceWriter(
+            path=path, header=self._header, replace_existing=replace_existing
+        )
         self._sprite_ids = StableSpriteIds()
         self._event_batches: list[list[dict[str, Any]]] = []
         self._previous_scene: Scene | None = None
@@ -1593,6 +1623,11 @@ class GameplayRecorder:
     def path(self) -> Path:
         """The recording's file."""
         return self._writer.path
+
+    @property
+    def partial_path(self) -> Path:
+        """The file the recording streams into until it closes (where a killed run leaves it)."""
+        return self._writer.partial_path
 
     @property
     def frame_count(self) -> int:
@@ -1684,8 +1719,8 @@ class GameplayRecorder:
         failure: OSError | None = None
         try:
             self._writer.write_frame(frame_record=frame_record, force_keyframe=is_new_scene_object)
-        except OSError as error:
-            failure = error
+        except (OSError, zlib.error) as error:
+            failure = as_an_os_error(error=error)
         if failure is not None:
             write_error = RecordingWriteError(path=self.path, cause=failure)
             # One line, no traceback: the reason is the operating system's, not a bug
@@ -1706,21 +1741,45 @@ class GameplayRecorder:
         failure: OSError | None = None
         try:
             self._writer.close()
-        except OSError as error:
-            failure = error
+        except (OSError, zlib.error) as error:
+            failure = as_an_os_error(error=error)
         if failure is not None:
             # Logged once (one line, no traceback): after a failed frame write the close may
             # fail too
             if not self.write_failed:
-                LOG.error('%s', RecordingWriteError(path=self.path, cause=failure).strerror)
+                if isinstance(failure, FileExistsError):
+                    # Taken after the pre-run check: the finished recording is kept aside
+                    LOG.error(
+                        '%s; the recording is kept as %s',
+                        already_exists_message(path=self.path),
+                        self._writer.partial_path,
+                    )
+                else:
+                    LOG.error('%s', RecordingWriteError(path=self.path, cause=failure).strerror)
             self.write_failed = True
             return
         if self.write_failed:
             LOG.info(
-                'Kept the %d frames recorded to %s before it failed', self.frame_count, self.path
+                'Kept the %d frames recorded to %s before it failed',
+                self.frame_count,
+                self._writer.partial_path,
             )
             return
         LOG.info('Recorded %d frames to %s', self.frame_count, self.path)
+
+    def discard(self) -> None:
+        """Give up the recording: nothing is published and the partial file is removed (once).
+
+        For a run whose recording must not replace its destination, a rebaseline that ended early
+        (glitchygames/replay/rebaseline.py, rule 4).
+        """
+        if self._is_closed:
+            return
+        self._is_closed = True
+        stop_tracking_internal_posts(owner=self)
+        self._previous_scene = None
+        self._writer.abandon()
+        LOG.info('Discarded the %d frames recorded for %s', self.frame_count, self.path)
 
     def __enter__(self) -> Self:
         """Return the recorder for a ``with`` block.

@@ -642,9 +642,6 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         # explicit alpha = 255 loads as plain RGB and is written without alpha (BUGS.md #200
         # item 4)
         self._color_map: dict[str, tuple[int, ...]] = {}
-        # The animations' order as loaded from a file; None for a sprite never loaded, whose
-        # animation_order is its animations' insertion order
-        self._animation_order: list[str] | None = None
         # The color glyphs in their file order, so a save keeps the file's layout; None for a
         # sprite never loaded (a save then orders them itself)
         self._color_order: list[str] | None = None
@@ -1372,18 +1369,13 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
 
     @property
     def animation_order(self: Self) -> list[str]:
-        """The order of animations as loaded from file."""
-        if self._animation_order is None:
-            return list(self._animations.keys())
-        return self._animation_order
+        """The order of the animations: the one order the sprite has, that of ``animation_data``.
 
-    @property
-    def has_own_animation_order(self: Self) -> bool:
-        """Whether the sprite keeps an animation order of its own (a loaded file's, or one set).
-
-        False for a sprite never loaded, whose animation_order is its animations' order.
+        A loaded file's animations are in the file's order; an animation added, removed,
+        renamed or put back changes it as it changes the animations, because there is no
+        second list to keep in step (the saved file lists the animations in this order too).
         """
-        return self._animation_order is not None
+        return list(self._animations)
 
     @property
     @override
@@ -1594,10 +1586,6 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             (new_name if name == old_name else name): frames
             for name, frames in self._animations.items()
         }
-        if self._animation_order is not None:
-            self._animation_order = [
-                (new_name if name == old_name else name) for name in self._animation_order
-            ]
         if old_name in self._loop_flags:
             self._loop_flags[new_name] = self._loop_flags.pop(old_name)
         if old_name in self._animations_without_frame_index:
@@ -1649,7 +1637,6 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
                 )
                 for name, frames in self._animations.items()
             ),
-            animation_order=None if self._animation_order is None else list(self._animation_order),
             loop_flags=dict(self._loop_flags),
             frame_intervals=dict(self._animation_frame_intervals),
             animations_without_frame_index=set(self._animations_without_frame_index),
@@ -1673,9 +1660,6 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
                 self._put_frame_state_back(frame_copy)
             restored[animation.name] = animation.frame_list
         self._animations = restored
-        self._animation_order = (
-            None if state.animation_order is None else list(state.animation_order)
-        )
         self._loop_flags = dict(state.loop_flags)
         self._animation_frame_intervals = dict(state.frame_intervals)
         self._animations_without_frame_index = set(state.animations_without_frame_index)
@@ -1783,10 +1767,6 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         self._loop_flags.pop(animation_name, None)
         self._animation_frame_intervals.pop(animation_name, None)
         self._animations_without_frame_index.discard(animation_name)
-        if self._animation_order is not None:
-            self._animation_order = [
-                name for name in self._animation_order if name != animation_name
-            ]
 
     def restore_animation_settings(
         self: Self,
@@ -1813,10 +1793,6 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         self._animations = {
             name: (frames if name == animation_name else self._animations[name]) for name in names
         }
-        if self._animation_order is not None:
-            order = [name for name in self._animation_order if name != animation_name]
-            order.insert(position, animation_name)
-            self._animation_order = order
         if loop_flag is not None:
             self._loop_flags[animation_name] = loop_flag
         if frame_interval is not None:
@@ -2060,11 +2036,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         """Set the initial animation and frame."""
         if self._animations:
             # Use the first animation as it appears in the file
-            initial_animation = (
-                self._animation_order[0]
-                if self._animation_order
-                else next(iter(self._animations.keys()))
-            )
+            initial_animation = next(iter(self._animations))
             self.frame_manager.current_animation = initial_animation
             self._apply_animation_loop_flag(initial_animation)
             self.log.debug(
@@ -2207,7 +2179,6 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             color_budget=self.color_budget,
             color_palette=self.color_palette,
             animations=MappingProxyType(animations),
-            animation_order=tuple(self._animation_order or ()),
             animation_frame_intervals=MappingProxyType(dict(self._animation_frame_intervals)),
             loop_flags=MappingProxyType(dict(self._loop_flags)),
             animations_without_frame_index=frozenset(self._animations_without_frame_index),
@@ -2266,7 +2237,6 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
                     )
                 )
             self._animations[name] = frames
-        self._animation_order = list(compiled.animation_order)
         self._animation_frame_intervals = dict(compiled.animation_frame_intervals)
         self._loop_flags = dict(compiled.loop_flags)
         self._animations_without_frame_index = set(compiled.animations_without_frame_index)
@@ -2343,7 +2313,6 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         self.color_palette = data.get('sprite', {}).get('color_palette')
 
         self._animations = {}
-        self._animation_order = []
         self._animation_frame_intervals = {}
         self._loop_flags = {}
         self._animations_without_frame_index = set()
@@ -2369,7 +2338,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
 
         self.log.debug('Found %s animation(s) in TOML file', len(animations))
 
-        self._animation_order.extend(self._load_toml_animations(data, color_map, animations))
+        self._load_toml_animations(data, color_map, animations)
         self._finish_load(
             transitions=data.get('transition', []),
             log_missing_animations=not animations,
@@ -2431,41 +2400,32 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         data: dict[str, Any],
         color_map: dict[str, tuple[int, ...]],
         animations: list[dict[str, Any]],
-    ) -> list[str]:
+    ) -> None:
         """Load the [[animation]] tables, or the static sprite as a one-frame animation.
 
-        An animation (or static sprite) with nothing to draw is left out.
-
-        Returns:
-            list[str]: The loaded animations' names, in file order (the animation order).
-
+        An animation (or static sprite) with nothing to draw is left out. The animations are
+        added in file order, which is the sprite's animation order (``animation_order``).
         """
         # Check if this is a static sprite (has sprite.pixels but no animations)
         if not animations and 'sprite' in data and 'pixels' in data['sprite']:
             self.log.debug('Detected static sprite, converting to single-frame animation')
-            static_animation_name = self._convert_static_sprite(data, color_map)
-            return [] if static_animation_name is None else [static_animation_name]
+            self._convert_static_sprite(data, color_map)
+            return
         # Process normal animated sprite
-        animation_names: list[str] = []
         for anim_data in animations:
             anim_name = anim_data.get('namespace', 'default')
             frames = self._process_toml_animation(anim_data, color_map)
             if frames:
                 self._animations[anim_name] = frames
-                animation_names.append(anim_name)  # Track order
-        return animation_names
 
     def _convert_static_sprite(
         self: Self,
         data: dict[str, Any],
         color_map: dict[str, tuple[int, ...]],
-    ) -> str | None:
+    ) -> None:
         """Convert a static sprite to a single-frame animation.
 
-        Returns:
-            str | None: The animation's name (the caller adds it to the animation order), or
-                None when the pixels are blank and there is nothing to draw.
-
+        Nothing is added when the pixels are blank and there is nothing to draw.
         """
         sprite_data = data['sprite']
         pixels = sprite_data['pixels']
@@ -2475,7 +2435,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         if not normalized.rows:
             # Nothing to draw: no animation, as a blank animation frame is skipped
             self.log.debug('Skipping empty static sprite')
-            return None
+            return
         self._record_pixel_row_repairs('sprite', normalized.repairs)
         pixel_rows = normalized.rows
         width, height = normalized.width, normalized.height
@@ -2517,7 +2477,6 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             width,
             height,
         )
-        return animation_name
 
     @staticmethod
     def build_color_map(

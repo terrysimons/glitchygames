@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import collections
+import errno
 import gzip
 import importlib.metadata
 import itertools
@@ -24,6 +25,7 @@ import pytest
 from pydantic import ValidationError
 
 from glitchygames import logical_names, recording_history
+from glitchygames import tracing as tracing_module
 from glitchygames.build_info import RevisionSource, engine_source_revision
 from glitchygames.checks import MissingValueError, required
 from glitchygames.debug import DebugPanel
@@ -63,6 +65,7 @@ from glitchygames.recording import (
     SCENE_START_FIELD,
     GameplayRecorder,
     RecordingSources,
+    RecordingWriteError,
     UnrepresentableValue,
     event_to_record,
     json_safe_value,
@@ -97,6 +100,7 @@ from glitchygames.replay.audit import (
     environment_reaches_children,
     frame_digest,
     read_digest_file,
+    write_digest_file,
 )
 from glitchygames.replay.controls import CONTROL_TICK_SECONDS, FIRST_PAUSED_FRAME
 from glitchygames.replay.driver import (
@@ -6870,6 +6874,150 @@ class TestRebaselinedHeader:
         assert header['game_module'] == 'paddleslap'
 
 
+class TestARebaselinesPartialFile:
+    """Where a rebaseline's frames go while it runs, and what NEW is when it ends."""
+
+    @pytest.mark.draws_frames
+    def test_a_rebaseline_streams_into_new_dot_partial_and_replaces_new_when_it_ends(
+        self, mocker, tmp_path
+    ):
+        """The frames stream into ``NEW.partial``, never ``NEW.partial.partial``.
+
+        NEW is as it was while the run goes on; when it ends, NEW is replaced through the one
+        publish step and nothing is left.
+        """
+        recording_path = record_session(tmp_path=tmp_path, mocker=mocker)
+        new_path = tmp_path / 'rebaselined.jsonl.gz'
+        new_path.write_bytes(b'the old NEW')
+        partial_path = new_path.with_name(new_path.name + '.partial')
+        seen_during_the_run: list[object] = []
+
+        def look_mid_run() -> None:
+            seen_during_the_run.append((
+                partial_path.is_file(),
+                partial_path.with_name(partial_path.name + '.partial').exists(),
+                new_path.read_bytes(),
+            ))
+
+        exit_status = rebaseline_session(
+            recording_path=recording_path, new_path=new_path, mocker=mocker, action=look_mid_run
+        )
+
+        assert exit_status == ExitCode.SUCCESS
+        assert seen_during_the_run == [(True, False, b'the old NEW')]
+        assert read_trace_result(path=new_path).is_complete
+        assert sorted(entry.name for entry in tmp_path.glob('*.partial')) == []
+
+    @pytest.mark.draws_frames
+    @pytest.mark.expected_log('WARNING', 'game.replay.rebaseline', 'ended early')
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'Runtime error during game execution')
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'To report this')
+    def test_a_rebaseline_that_ends_early_leaves_the_old_new_and_no_partial_file(
+        self, mocker, tmp_path, capsys
+    ):
+        recording_path = record_session(tmp_path=tmp_path, mocker=mocker)
+        new_path = tmp_path / 'rebaselined.jsonl.gz'
+        new_path.write_bytes(b'the old NEW')
+
+        def crash() -> None:
+            message = 'the game broke'
+            raise RuntimeError(message)
+
+        exit_status = rebaseline_session(
+            recording_path=recording_path, new_path=new_path, mocker=mocker, action=crash
+        )
+
+        assert exit_status == ExitCode.INTERNAL_ERROR
+        assert new_path.read_bytes() == b'the old NEW'
+        assert not list(tmp_path.glob('*.partial'))
+        assert f'{new_path} was not written' in capsys.readouterr().out
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('ending', 'expected_status'),
+        [
+            (KeyboardInterrupt(), ExitCode.INTERRUPTED),
+            (SystemExit(ExitCode.TERMINATED), ExitCode.TERMINATED),
+            (SystemExit(1), 1),
+            (
+                RecordingWriteError(path=Path('x'), cause=OSError(errno.ENOSPC, 'No space left')),
+                ExitCode.CANNOT_WRITE_OUTPUT,
+            ),
+        ],
+        ids=['ctrl-c', 'sigterm', 'sys-exit-1', 'recording-write-error'],
+    )
+    @pytest.mark.expected_log('WARNING', 'game.replay.rebaseline', 'ended early')
+    def test_a_rebaseline_cut_short_any_way_leaves_the_old_new_and_no_partial_file(
+        self, mocker, tmp_path, ending, expected_status
+    ):
+        recording_path = record_session(tmp_path=tmp_path, mocker=mocker)
+        new_path = tmp_path / 'rebaselined.jsonl.gz'
+        new_path.write_bytes(b'the old NEW')
+
+        def end_the_run() -> None:
+            raise ending
+
+        exit_status = rebaseline_session(
+            recording_path=recording_path, new_path=new_path, mocker=mocker, action=end_the_run
+        )
+
+        assert exit_status == expected_status
+        assert new_path.read_bytes() == b'the old NEW'
+        assert not list(tmp_path.glob('*.partial'))
+
+    @pytest.mark.draws_frames
+    def test_a_read_only_new_in_a_writable_folder_is_replaced(self, mocker, tmp_path):
+        """The rename needs the folder's permission only: the check does not open NEW."""
+        recording_path = record_session(tmp_path=tmp_path, mocker=mocker)
+        new_path = tmp_path / 'rebaselined.jsonl.gz'
+        new_path.write_bytes(b'the old NEW')
+        new_path.chmod(0o444)
+
+        exit_status = rebaseline_session(
+            recording_path=recording_path, new_path=new_path, mocker=mocker
+        )
+
+        assert exit_status == ExitCode.SUCCESS
+        assert read_trace_result(path=new_path).is_complete
+        assert not list(tmp_path.glob('*.partial'))
+
+    @pytest.mark.expected_log('ERROR', 'game.engine', 'Cannot write --rebaseline')
+    @pytest.mark.draws_frames
+    def test_a_new_that_is_a_directory_is_refused_before_the_run(self, mocker, tmp_path, caplog):
+        recording_path = record_session(tmp_path=tmp_path, mocker=mocker)
+        new_path = tmp_path / 'rebaselined.jsonl.gz'
+        new_path.mkdir()
+
+        exit_status = rebaseline_session(
+            recording_path=recording_path, new_path=new_path, mocker=mocker
+        )
+
+        assert exit_status == ExitCode.CANNOT_WRITE_OUTPUT
+        assert f'{new_path} is a directory' in caplog.text
+        assert not list(tmp_path.glob('*.partial'))
+
+    @pytest.mark.expected_log('ERROR', 'game.recording', 'could not be written')
+    @pytest.mark.draws_frames
+    def test_a_failed_final_move_leaves_the_old_new_and_no_partial_file(
+        self, mocker, tmp_path, capsys
+    ):
+        recording_path = record_session(tmp_path=tmp_path, mocker=mocker)
+        new_path = tmp_path / 'rebaselined.jsonl.gz'
+        new_path.write_bytes(b'the old NEW')
+        mocker.patch.object(
+            tracing_module, 'publish_aside', side_effect=OSError(errno.EIO, 'Input/output error')
+        )
+
+        exit_status = rebaseline_session(
+            recording_path=recording_path, new_path=new_path, mocker=mocker
+        )
+
+        assert exit_status == ExitCode.CANNOT_WRITE_OUTPUT
+        assert new_path.read_bytes() == b'the old NEW'
+        assert not list(tmp_path.glob('*.partial'))
+        assert f'{new_path} could not be written' in capsys.readouterr().out
+
+
 class TestRebaselineHistory:
     """Each rebaseline puts its run in front: frames' histories and the header's runs align."""
 
@@ -7469,25 +7617,6 @@ class TestRebaseline:
         assert not capsys.readouterr().out
 
     @pytest.mark.expected_log(
-        'ERROR', 'game.replay.rebaseline', 'Could not move the rebaselined recording'
-    )
-    @pytest.mark.draws_frames
-    def test_a_failed_final_move_keeps_the_partial_file(self, mocker, tmp_path, caplog, capsys):
-        recording_path = record_session(tmp_path=tmp_path, mocker=mocker)
-        new_path = tmp_path / 'rebaselined.jsonl.gz'
-        # A directory where NEW goes: the partial file cannot be moved over it
-        new_path.mkdir()
-        exit_status = rebaseline_session(
-            recording_path=recording_path, new_path=new_path, mocker=mocker
-        )
-        assert exit_status == ExitCode.CANNOT_WRITE_OUTPUT
-        partial_path = new_path.with_name(new_path.name + '.partial')
-        assert partial_path.is_file()
-        assert read_trace_result(path=partial_path).trace['frames']
-        assert str(partial_path) in caplog.text
-        assert f'could not be moved to {new_path}' in capsys.readouterr().out
-
-    @pytest.mark.expected_log(
         'WARNING', 'game.replay.rebaseline', 'The rebaseline lost recorded input'
     )
     @pytest.mark.draws_frames
@@ -7619,3 +7748,51 @@ class TestAReplayInAStateItsCodeNeverReaches:
 
         with pytest.raises(MissingValueError, match=r'^the shown game frame is missing$'):
             sources._hand_frame_to_sink(surface=pygame.Surface((1, 1)))
+
+
+def test_a_digest_file_replaces_the_one_there_whole(tmp_path):
+    """``--replay-digest`` over a file that is there replaces it, through a side file."""
+    digest_path = tmp_path / 'digests.jsonl'
+    digest_path.write_text('the old digests\n', encoding='utf-8')
+
+    write_digest_file(path=digest_path, digests=['a', 'b'], divergence=None)
+
+    assert read_digest_file(path=digest_path) == (['a', 'b'], None)
+    assert sorted(entry.name for entry in tmp_path.iterdir()) == [digest_path.name]
+
+
+def test_a_digest_write_that_fails_part_way_leaves_the_old_file_whole(tmp_path, mocker):
+    """A failure while writing: the old digests keep their bytes, no side file is left."""
+    digest_path = tmp_path / 'digests.jsonl'
+    digest_path.write_text('the old digests\n', encoding='utf-8')
+
+    def write_text_then_fail(target, text, encoding=None):
+        # The disk fills after the file was opened for writing: whatever it names is cut short
+        target.write_bytes(text.encode(encoding or 'utf-8')[:3])
+        raise OSError(errno.ENOSPC, 'No space left')
+
+    mocker.patch.object(Path, 'write_text', new=write_text_then_fail)
+
+    with pytest.raises(OSError, match='No space left'):
+        write_digest_file(path=digest_path, digests=['a'], divergence=None)
+
+    assert digest_path.read_text(encoding='utf-8') == 'the old digests\n'
+    assert sorted(entry.name for entry in tmp_path.iterdir()) == [digest_path.name]
+
+
+@pytest.mark.expected_log('WARNING', 'game.replay', 'is cut off after')
+@pytest.mark.draws_frames
+def test_a_partial_file_a_killed_run_left_replays_to_its_cut_off(mocker, tmp_path, capsys):
+    """``--replay-trace PATH.partial``: a cut-short recording replays to its cut-off, exit 65."""
+    recording_path = record_session(tmp_path=tmp_path, mocker=mocker)
+    cut_off_after_frame(recording_path=recording_path, frame_number=2)
+    partial_file = recording_path.with_name(recording_path.name + '.partial')
+    recording_path.rename(partial_file)
+
+    with pytest.raises(SystemExit) as exit_info:
+        replay_session_with_arguments(
+            recording_path=partial_file, mocker=mocker, arguments=('--headless',)
+        )
+
+    assert exit_info.value.code == ExitCode.UNUSABLE_INPUT
+    assert capsys.readouterr().out == 'Replay ended early at frame 3: the recording is truncated\n'

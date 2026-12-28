@@ -35,6 +35,7 @@ from .constants import (
     LOG,
     MIN_PIXEL_DISPLAY_SIZE,
 )
+from .drop_answer import PICTURE_EXTENSIONS
 from .panning import PanSession, can_pan_to, shift_pixels
 from .pixel_ops import brush_color_for
 from .pixel_sprite import BitmapPixelSprite
@@ -1604,6 +1605,19 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         named = f' ({file_name})' if file_name else ''
         self._show_load_message(f'Error loading sprite: {error}{named}')
 
+    def report_refused_drop(self, *, file_name: str, reason: str) -> None:
+        """Tell the player a dropped file was not taken, and why; the canvas keeps its sprite.
+
+        The refusal of a drop target (``drop_answer.py``), shown in the notice box a failed load
+        uses (``_show_load_message``).
+
+        Args:
+            file_name: The dropped file, with its whole path.
+            reason: Why no target took it, in words.
+
+        """
+        self._show_load_message(f'Drop not taken: {reason} ({file_name})')
+
     def _load_file_into_canvas(
         self, event: events.HashableEvent | str, *, counts_as_saved: bool
     ) -> None:
@@ -1723,14 +1737,14 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         self.log.debug('Loading animated sprite from %s', filename)
 
         loaded_sprite = AnimatedSprite()
-        # Check if this is a PNG file and convert it first
-        if filename.lower().endswith('.png'):
-            self.log.info('PNG file detected - converting to bitmappy format first')
+        # A picture (any format the editor takes: drop_answer.PICTURE_EXTENSIONS) is converted first
+        if filename.lower().endswith(PICTURE_EXTENSIONS):
+            self.log.info('Picture detected - converting to bitmappy format first')
             # The conversion lives on the editor's file I/O delegate, not the canvas
             # (BUGS.md #89: the canvas called a method it never had)
             parent_scene = self.parent_scene
             if parent_scene is None:
-                msg = 'Cannot convert a PNG: the canvas has no editor to convert it with'
+                msg = 'Cannot convert a picture: the canvas has no editor to convert it with'
                 raise ValueError(msg)
             # Converted in memory: nothing is written, beside the picture or anywhere, until the
             # player saves. The sprite is named by the picture and has no file of its own. See

@@ -287,7 +287,7 @@ present. Check rendering on the real driver with `SDL_VIDEODRIVER=cocoa uv run p
 
 The pixel-art editor, an app member: canvas editing with undo/redo, animation film strip, up to
 four controllers (CONTROLLER_CONTROLS_README.md), onion skinning, flood fill (Ctrl+click), TOML
-and PNG drag-and-drop, AI generation through the local AI service (`ai_manager.ai_off_reason`: Lucid
+and picture drag-and-drop, AI generation through the local AI service (`ai_manager.ai_off_reason`: Lucid
 Circuit's flag; off with `--headless` and in replays). Load and Save take the file name as typed (no
 `example:` prefix), so a library sprite is opened by its path. The sprite library is package data:
 `src/apps/bitmappy/src/bitmappy/resources/sprites/`. Docs: docs/architecture/bitmappy.md.

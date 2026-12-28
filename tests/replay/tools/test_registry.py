@@ -367,7 +367,8 @@ def test_the_existing_trace_flags_are_unchanged():
         assert action_for(parser=parser, flag=flag).metavar == metavar
     assert action_for(parser=parser, flag='--record-trace').help == (
         'record the session (sprites, frame times, input events, random seed) to a '
-        'gzip JSON Lines trace for inspection and later replay (default: off)'
+        'gzip JSON Lines trace for inspection and later replay; a file already there is '
+        f'refused, never replaced (exit {ExitCode.CANNOT_WRITE_OUTPUT:d}) (default: off)'
     )
 
 

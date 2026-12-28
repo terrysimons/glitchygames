@@ -261,6 +261,39 @@ supervisor actions replay exactly. A future cheat device will use this hook and 
 
 ## Recording (`--record-trace PATH`)
 
+`--record-trace` writes a new file: a PATH that is already there (a dangling symbolic link too)
+is refused before the game runs, with one line (`PATH: already exists; not replacing it`) and
+`CANNOT_WRITE_OUTPUT` (73), and nothing is opened, so the file keeps every byte. Move or delete
+the old recording first.
+
+A recording streams into `PATH.partial` and is moved to `PATH` when the run ends (the same
+publish step as every output: `glitchygames.output_files.publish_aside`). A killed run therefore
+leaves the frames so far, readable, in `PATH.partial` and nothing at `PATH` (the engine logs the
+partial file's path when recording starts). Replay it as it is, or give it its name:
+`--replay-trace PATH.partial` replays up to the cut-off and exits `UNUSABLE_INPUT` (65), as for any
+truncated recording. A name taken meanwhile is kept, the run exits `CANNOT_WRITE_OUTPUT` (73) and
+the finished recording stays as `PATH.partial`. `*.partial` is git-ignored. Where the file system
+cannot hard-link (FAT, exFAT, some network and cloud-sync mounts) the final move claims the name
+with an exclusive create (`O_CREAT | O_EXCL`: it fails if the name is taken, a dangling symbolic
+link included) and copies the file in: still never a replacement. A copy that fails removes the
+name it claimed; only a kill during the copy itself can leave a half-written file there, and the
+finished `PATH.partial` is then still beside it.
+
+The same rules hold on every platform. A directory at the final name, or a symbolic link to one (Windows cannot replace it), is refused
+with `IsADirectoryError` before the move; a link to a file is replaced itself, its target kept. Windows will not rename over a read-only file, so there (and
+only for a regular file, never a link or a directory) a read-only file's bit is cleared and the
+move tried once more (put back if that fails too); a refusal on a writable file, or any other, is
+raised as itself. The exclusive create looks at the name
+first (`os.path.lexists`), because on Windows `O_EXCL` alone does not refuse a dangling symbolic
+link.
+
+The tools that re-record a file on purpose (`record-golden-trace`, `record-session`,
+`--replay-digest`, `scripts/record_golden_traces.py`, `scripts/record_scripted_session.py`) keep
+replacing it, but atomically (owner, 2026-12-27; `--rebaseline` already did): they write the side
+file and swap it in at the end, so a crash or a full disk mid-record leaves the old file whole and
+no side file behind. There is no option to turn this off or on
+(bugs/2026-12-27-record-trace-and-sound-render-replace-a-file.md).
+
 A recording is a gzip JSON Lines trace (format version 3; versions 2 and 3 can be read): a
 header line, then exactly one line per main-loop frame. Each frame holds its `dt`, every event
 batch the engine read from SDL's queue (each event tagged `external` or `internal`) and the
@@ -763,7 +796,7 @@ the code it exits with as `Exiting with OPTIONS_REFUSED (64)`, at INFO (shown wi
 | 66 | `MISSING_INPUT` | The input file does not exist |
 | 69 | `SERVICE_UNAVAILABLE` | Something the run requires is unavailable: a service (the local AI service) is not installed, cannot be reached, or answered an error, or a font the game declares is still missing after its loading screen (`--missing-fonts error`) |
 | 70 | `INTERNAL_ERROR` | An uncaught exception during a run or its teardown (logged with its traceback, after the teardown), or an audit that could not run |
-| 73 | `CANNOT_WRITE_OUTPUT` | An output file or directory cannot be created or written (a rebaseline's new recording could not be moved into place) |
+| 73 | `CANNOT_WRITE_OUTPUT` | An output file or directory cannot be created or written (a rebaseline's new recording could not be written) |
 | 129 | `HANGUP` | Stopped by SIGHUP (Unix only) |
 | 130 | `INTERRUPTED` | Stopped by SIGINT (Ctrl-C) |
 | 143 | `TERMINATED` | Stopped by SIGTERM |
@@ -942,11 +975,12 @@ writes what that code did to NEW: the same inputs and a new picture. The contrac
 - NEW is written to `NEW.partial` and moved into place only when the run ends normally; a run
   that crashes, is interrupted or fails its own exit (`sys.exit(1)`) writes nothing; the game's
   own successful exit (`sys.exit(0)`) ends it early as `quit_game()` does (NEW holds the frames
-  that ran, exit `REBASELINE_INPUT_LOST`). If the move fails (say NEW is a directory),
-  the finished `NEW.partial` is kept, its path logged and printed, and the run exits
-  `CANNOT_WRITE_OUTPUT` (73). NEW is never OLD, and `NEW.partial` is never OLD either. A
+  that ran, exit `REBASELINE_INPUT_LOST`). A killed rebaseline leaves `NEW.partial` (its frames
+  so far, readable) and NEW as it was. NEW itself is checked before the replay starts (a
+  directory is refused); if the final move still fails, NEW is left as it was, the error is
+  logged and printed, no side file is kept, and the run exits `CANNOT_WRITE_OUTPUT` (73). NEW is never OLD, and `NEW.partial` is never OLD either. A
   `NEW.partial` that cannot be written at all is refused before the replay starts, with one
-  line and `CANNOT_WRITE_OUTPUT` (73), as is an unwritable `--record-trace` or
+  line and `CANNOT_WRITE_OUTPUT` (73), as is an unwritable `--record-trace` (or one that is already there) or
   `--replay-digest` file. NEW is an original, never a bookmarked copy (OLD's
   `bookmarked_copy_of` is dropped), so S on a replay of NEW never rewrites it.
 - It prints one line to stdout and exits `SUCCESS` (0), however many frames differ:
@@ -1069,7 +1103,7 @@ own git repository.
 | `clear-published` | no | `--clear-published [--pending PATH]` | `glitchygames clear-published [--pending PATH]` |
 | `report` | no | `--report PATH [--threshold PERCENT] [--minimum-ms MS] [--spans N]` | `glitchygames report PATH` with the same options |
 | `performance-pages` | no | `--performance-pages DIRECTORY [--published]` | `glitchygames performance-pages DIRECTORY [--published]` |
-| `sound-render` | no | `--sound-render SOURCE --sound-output PATH [--sample-format int16\|float32]` (SOURCE: `sounds/pickups.toml#coin` or a WAV file; offline, no audio device; `int16` by default; prints `wrote PATH: N frames at R Hz, peak P, C samples clipped`; exit 66 for a missing source, 65 for one that cannot be compiled, 73 when the output cannot be written) | `glitchygames sound-render SOURCE` with the same options |
+| `sound-render` | no | `--sound-render SOURCE --sound-output PATH [--sample-format int16\|float32]` (SOURCE: `sounds/pickups.toml#coin` or a WAV file; offline, no audio device; `int16` by default; prints `wrote PATH: N frames at R Hz, peak P, C samples clipped`; exit 66 for a missing source, 65 for one that cannot be compiled, 73 when the output already exists (never replaced) or cannot be written) | `glitchygames sound-render SOURCE` with the same options |
 | `sound-migrate` | no | `--sound-migrate FILE [--migrated-output PATH]` (a version 0 recipe file to version 1, default `<stem>.v1.toml` beside it, never over FILE or any existing file) | `glitchygames sound-migrate FILE [--migrated-output PATH]` |
 | `sound-cache-list` | no | `--sound-cache-list` (the game's own sound cache folders) | `glitchygames sound-cache-list [--game GAME ...]` (default: the whole cache root) |
 | `sound-cache-size` | no | `--sound-cache-size` | `glitchygames sound-cache-size [--game GAME ...]` (default: the whole cache root) |

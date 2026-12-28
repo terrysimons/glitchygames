@@ -6,6 +6,9 @@ __pycache__/
 *.py[cod]
 *$py.class
 
+# A recording or output still being written (``<name>.partial``: glitchygames/output_files.py)
+*.partial
+
 # Diff/Patch files
 *.diff
 *.patch

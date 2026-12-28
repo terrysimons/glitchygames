@@ -63,8 +63,15 @@ identical bytes.
 
 ``TraceWriter`` streams: it writes the header when it opens and one line per
 ``write_frame()``. With ``flush_every_frame`` (the default), each frame is flushed through
-gzip to the file, so a recorder that crashes leaves a file readable up to its last complete
-frame.
+gzip to the partial file, so a recorder that crashes leaves a file readable up to its last
+complete frame.
+
+The trace is written to ``<path>.partial`` and moved to ``path`` when the writer closes
+(``output_files.publish_aside``, the one publish step every output shares), so ``path`` is never
+half written. ``replace_existing=True`` (a tool that re-records a file on purpose: the golden and
+session recorders) replaces what is there with one rename, so a crash leaves the old file whole;
+False (``--record-trace``) links it in and never replaces, so a name taken meanwhile is kept and
+the finished partial file stays.
 
 ``TraceReader`` streams the other way: it reads the header on open, then yields one full
 frame at a time, decompressing the file a chunk at a time and keeping only the current
@@ -77,6 +84,7 @@ off part way (the partial line is dropped and reported). Malformed lines raise
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import gzip
 import json
@@ -85,6 +93,8 @@ import weakref
 import zlib
 from functools import partial
 from typing import TYPE_CHECKING, Any, Self, cast
+
+from glitchygames.output_files import partial_path, publish_aside
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
@@ -637,7 +647,12 @@ class TraceWriter:
     """Stream a trace to a gzip JSON Lines file: header first, then one line per frame."""
 
     def __init__(
-        self, *, path: Path, header: dict[str, Any], flush_every_frame: bool = True
+        self,
+        *,
+        path: Path,
+        header: dict[str, Any],
+        flush_every_frame: bool = True,
+        replace_existing: bool = True,
     ) -> None:
         """Create the file and write the header line.
 
@@ -647,6 +662,12 @@ class TraceWriter:
             flush_every_frame: Flush each frame through gzip to the file, so a crash leaves
                 every written frame readable. Each flush ends a deflate block, which costs
                 some compression; a whole trace written at once can turn it off.
+            replace_existing: Where the finished file goes (``output_files.publish_aside``).
+                The trace streams into ``<path>.partial`` and is moved to ``path`` by
+                ``close``, so ``path`` is never left half written: a killed run leaves its old
+                file (if any) and a readable partial file. True replaces ``path`` (a re-recording
+                tool); False never does: a name taken by the time ``close`` runs raises
+                ``FileExistsError`` and the finished partial file is kept.
 
         Raises:
             TraceFormatError: If the header uses a field the writer owns.
@@ -657,11 +678,14 @@ class TraceWriter:
             message = f'Trace headers may not set {reserved_fields}; the writer owns them'
             raise TraceFormatError(message)
         self.path = path
+        self.partial_path = partial_path(destination=path)
+        self._replace_existing = replace_existing
+        self._failed = False
         self.flush_every_frame = flush_every_frame
         self.frame_count = 0
         self._previous_frame_record: dict[str, Any] | None = None
         path.parent.mkdir(parents=True, exist_ok=True)
-        self._raw_file = path.open('wb')
+        self._raw_file = self.partial_path.open('wb')
         # mtime 0 and no file name in the gzip header: identical traces give identical bytes
         self._gzip_file: gzip.GzipFile | None = gzip.GzipFile(
             filename='', mode='wb', fileobj=self._raw_file, mtime=0
@@ -672,9 +696,13 @@ class TraceWriter:
         if self._gzip_file is None:
             message = f'Trace writer for {self.path} is closed'
             raise ValueError(message)
-        self._gzip_file.write(_json_line(record))
-        if self.flush_every_frame:
-            self._gzip_file.flush()
+        try:
+            self._gzip_file.write(_json_line(record))
+            if self.flush_every_frame:
+                self._gzip_file.flush()
+        except OSError, zlib.error:
+            self._failed = True
+            raise
 
     def write_frame(self, *, frame_record: dict[str, Any], force_keyframe: bool = False) -> None:
         """Encode and write one full frame.
@@ -698,12 +726,63 @@ class TraceWriter:
         self.frame_count += 1
 
     def close(self) -> None:
-        """Finish the gzip stream and close the file (closing twice does nothing)."""
+        """Finish the gzip stream, close the partial file and publish it (closing twice is a no-op).
+
+        A writer whose write failed publishes nothing: ``path`` keeps what it held. Every failure
+        (the write, finishing the stream, the final move) cleans up as ``write_aside_then_replace``
+        does when this writer replaces on purpose (a re-recording: no partial file is left); a
+        new-file writer keeps the partial file, so the frames recorded are not lost.
+
+        Raises:
+            OSError: The stream could not be finished, or the partial file could not be moved
+                into place: ``FileExistsError`` when ``replace_existing`` is False and ``path`` is
+                taken.
+            zlib.error: The stream could not be compressed to its end.
+
+        """
         if self._gzip_file is None:
             return
-        self._gzip_file.close()
+        gzip_file = self._gzip_file
         self._gzip_file = None
-        self._raw_file.close()
+        try:
+            try:
+                gzip_file.close()
+            finally:
+                self._raw_file.close()
+        except OSError, zlib.error:
+            self._failed = True
+            self._discard_a_re_recordings_partial_file()
+            raise
+        if self._failed:
+            self._discard_a_re_recordings_partial_file()
+            return
+        try:
+            publish_aside(
+                aside=self.partial_path,
+                destination=self.path,
+                replace_existing=self._replace_existing,
+            )
+        except OSError:
+            self._discard_a_re_recordings_partial_file()
+            raise
+
+    def _discard_a_re_recordings_partial_file(self) -> None:
+        """Remove the partial file of a writer that replaces on purpose: the old file stays."""
+        if self._replace_existing:
+            self.partial_path.unlink(missing_ok=True)
+
+    def abandon(self) -> None:
+        """Close without publishing and remove the partial file: ``path`` keeps what it held.
+
+        A writer that is already closed is left alone: it published, or deliberately kept its
+        partial file (a new-file recording whose name was taken meanwhile).
+        """
+        if self._gzip_file is None:
+            return
+        self._failed = True
+        with contextlib.suppress(OSError, zlib.error):
+            self.close()
+        self.partial_path.unlink(missing_ok=True)
 
     def __enter__(self) -> Self:
         """Return the writer for a ``with`` block.
@@ -720,7 +799,10 @@ class TraceWriter:
         exception: BaseException | None,
         traceback: TracebackType | None,
     ) -> None:
-        """Close the writer when the ``with`` block ends."""
+        """Publish the trace when the ``with`` block ends, or abandon it when it raised."""
+        if exception is not None:
+            self.abandon()
+            return
         self.close()
 
 

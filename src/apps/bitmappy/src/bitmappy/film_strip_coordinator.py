@@ -190,7 +190,6 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         # Use the proper constructor to ensure all attributes are initialized
         single_anim_sprite = AnimatedSprite()
         single_anim_sprite.animation_data = {anim_name: frames}
-        single_anim_sprite._animation_order = [anim_name]  # type: ignore[reportPrivateUsage]  # Set animation order
 
         # Properly initialize the frame manager state
         single_anim_sprite.frame_manager.current_animation = anim_name
@@ -204,7 +203,7 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         # DEBUG: Log the sprite state
         LOG.debug(f'Created single_anim_sprite for {anim_name}:')
         LOG.debug(f'  _animations: {list(single_anim_sprite.animation_data.keys())}')
-        LOG.debug(f'  _animation_order: {single_anim_sprite._animation_order}')  # type: ignore[reportPrivateUsage]
+        LOG.debug(f'  animation_order: {single_anim_sprite.animation_order}')
         LOG.debug(f'  current_animation: {single_anim_sprite.current_animation}')
         LOG.debug(f'  is_playing: {single_anim_sprite.is_playing}')
         LOG.debug(f'  is_looping: {single_anim_sprite.is_looping}')
@@ -223,6 +222,10 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         film_strip.set_animated_sprite(single_anim_sprite)
         film_strip.strip_index = strip_index  # type: ignore[attr-defined] # ty: ignore[missing-attribute]  # Track which strip this is
 
+        # The scene first: the layout builds the strip's tabs, and its delete-animation tab
+        # exists only when the scene's sprite has another animation to keep
+        film_strip.parent_scene = self.editor
+
         # Update the layout to calculate frame positions
         LOG.debug(f'Updating layout for film strip {strip_index} ({anim_name})')
         film_strip.update_layout()
@@ -230,9 +233,6 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
             f'Film strip {strip_index} layout updated, frame_layouts has'
             f' {len(film_strip.frame_layouts)} entries',
         )
-
-        # Set parent scene reference for selection handling
-        film_strip.parent_scene = self.editor
 
         # Store the strip in the film strips dictionary
         self.editor.film_strips[anim_name] = film_strip
@@ -264,9 +264,6 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
 
         # Set parent scene reference for the film strip sprite
         film_strip_sprite.parent_scene = self.editor
-
-        # Set parent scene reference for the film strip widget
-        film_strip.parent_scene = self.editor
 
         # Set up bidirectional reference between film strip widget and sprite
         film_strip.film_strip_sprite = film_strip_sprite
@@ -309,7 +306,6 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         animated_sprite.animation_data = {'default': [default_frame]}
         # Nobody chose it: until a rename, one frame of it is saved as a still picture
         animated_sprite.unchosen_animation_name = 'default'
-        animated_sprite._animation_order = ['default']  # type: ignore[reportPrivateUsage]
         animated_sprite.frame_manager.current_animation = 'default'
         animated_sprite.frame_manager.current_frame = 0
 
@@ -752,6 +748,10 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
             'loop_flag': animated_sprite._loop_flags.get(animation_name),  # type: ignore[reportPrivateUsage]
             'frame_interval': animated_sprite._animation_frame_intervals.get(animation_name),  # type: ignore[reportPrivateUsage]
             'transitions': animated_sprite.transitions_for_animation(animation_name),
+            # Taken out of the onion skinning manager, which keeps them by name: the delete's
+            # undo gives them back (AnimationAddCommand), and no animation that later takes the
+            # name shows them
+            'onion_marks': get_onion_skinning_manager().take_animation_marks(animation_name),
         }
 
         # Capture frame data for each frame in the animation
