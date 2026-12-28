@@ -717,7 +717,7 @@ def main(arguments: Sequence[str] | None = None) -> int:
     )
     options = parser.parse_args(arguments)
     if shutil.which('syft') is None:
-        sys.stderr.write('syft is not on PATH: brew install syft (or direnv allow)\n')
+        sys.stderr.write('syft is not on PATH: direnv allow (.envrc installs the pinned syft)\n')
         return 1
     lock: Path = options.lock
     if not lock.is_file():
