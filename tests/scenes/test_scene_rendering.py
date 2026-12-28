@@ -12,6 +12,8 @@ Colors are compared as RGB only, because the display's pixel format differs by d
 has per-pixel alpha, dummy's and x11's do not).
 """
 
+from typing import ClassVar
+
 import pygame
 import pytest
 
@@ -19,6 +21,8 @@ from glitchygames.backgrounds import BackgroundPattern, background_pattern_surfa
 from glitchygames.checks import required
 from glitchygames.opacity import OPAQUE, has_per_pixel_alpha
 from glitchygames.scenes import Scene, SceneManager
+from glitchygames.scenes import scene as scene_module
+from glitchygames.sprites.root_sprite import RootSprite
 from glitchygames.testing.full_repaint import differing_area
 
 SCREEN_SIZE = (800, 600)
@@ -631,3 +635,142 @@ class TestASceneRedrawsEverythingOnce:
         scene.update()
 
         assert sprite.dirty == 1
+
+
+class _DefaultSprite(RootSprite):
+    """An engine sprite that keeps ``SpriteInterface``'s empty ``update_nested_sprites``."""
+
+
+class _NestingSprite(RootSprite):
+    """An engine sprite whose ``update_nested_sprites`` does work, noting each call."""
+
+    calls: ClassVar[list[str]] = []
+
+    def update_nested_sprites(self):
+        """Note that the nested sprites were updated."""
+        type(self).calls.append('nested')
+
+    def update(self, *args, **kwargs):
+        """Note the update pass, so the order of the passes shows."""
+        type(self).calls.append('update')
+
+
+def _engine_sprite(sprite_class: type[RootSprite], *, scene: Scene) -> RootSprite:
+    """Return a dirty engine sprite of the given class, added to the scene's group.
+
+    Returns:
+        RootSprite: The sprite.
+
+    """
+    sprite = sprite_class()
+    sprite.image = pygame.Surface((2, 2))
+    sprite.rect = pygame.Rect(0, 0, 2, 2)
+    sprite.dirty = 1
+    scene.all_sprites.add(sprite)
+    return sprite
+
+
+class TestSceneUpdateDecidesOncePerClass:
+    """``Scene.update`` decides once per class what a sprite class needs, not per sprite per frame.
+
+    The nested-sprites pass used to ask every sprite for ``update_nested_sprites`` by name every
+    frame (``call_sprite_handler``) and the update pass ran an ABC ``isinstance`` per sprite, a
+    fifth of a Mr. Muncher frame (the owner's inter-frame tick audit, 2026-12-28, item 6;
+    bugs/2026-12-28-scene-update-asked-every-sprite-every-frame.md). The test gap: nothing counted
+    what ``update`` asks, only what it ends up calling.
+    """
+
+    def setup_method(self):
+        """Start from a fresh scene manager and an empty call note."""
+        SceneManager._reset()
+        _NestingSprite.calls = []
+
+    def teardown_method(self):
+        """Leave no scene manager behind."""
+        SceneManager._reset()
+
+    def test_sprites_with_the_empty_default_are_not_asked_each_frame(self, mocker):
+        scene = _scene_with_background(BACKGROUND)
+        for _ in range(5):
+            _engine_sprite(_DefaultSprite, scene=scene)
+        asked = mocker.spy(scene_module, 'call_sprite_handler')
+
+        for _ in range(3):
+            scene.update()
+
+        assert asked.call_count == 0
+
+    def test_an_overriding_class_is_called_each_frame_before_the_update_pass(self):
+        scene = _scene_with_background(BACKGROUND)
+        _engine_sprite(_NestingSprite, scene=scene)
+
+        scene.update()
+        scene.update()
+
+        assert _NestingSprite.calls == ['nested', 'update', 'nested', 'update']
+
+    def test_a_class_made_while_the_game_runs_is_decided_when_first_seen(self):
+        scene = _scene_with_background(BACKGROUND)
+        _engine_sprite(_DefaultSprite, scene=scene)
+        scene.update()
+        noted: list[str] = []
+
+        class RuntimeSprite(RootSprite):
+            def update_nested_sprites(self):
+                noted.append('nested')
+
+        _engine_sprite(RuntimeSprite, scene=scene)
+        scene.update()
+
+        assert noted == ['nested']
+
+    def test_a_method_given_to_one_instance_is_still_called(self):
+        scene = _scene_with_background(BACKGROUND)
+        sprite = _engine_sprite(_DefaultSprite, scene=scene)
+        noted: list[str] = []
+        scene.update()
+        sprite.update_nested_sprites = lambda: noted.append('nested')
+
+        scene.update()
+
+        assert noted == ['nested']
+
+    def test_a_method_a_class_gets_after_its_scene_is_made_is_seen_by_a_new_scene(self, mocker):
+        first_scene = _scene_with_background(BACKGROUND)
+        _engine_sprite(_DefaultSprite, scene=first_scene)
+        first_scene.update()
+        patched = mocker.patch.object(_DefaultSprite, 'update_nested_sprites')
+        second_scene = _scene_with_background(BACKGROUND)
+        _engine_sprite(_DefaultSprite, scene=second_scene)
+
+        second_scene.update()
+
+        assert patched.call_count == 1
+
+    def test_a_sprite_that_answers_for_any_name_is_still_asked(self):
+        noted: list[str] = []
+
+        class AnswersForAnyName(pygame.sprite.DirtySprite):
+            def __getattr__(self, name):
+                if name == 'update_nested_sprites':
+                    return lambda: noted.append(name)
+                raise AttributeError(name)
+
+        scene = _scene_with_background(BACKGROUND)
+        scene.all_sprites.add(AnswersForAnyName())
+
+        scene.update()
+
+        assert noted == ['update_nested_sprites']
+
+    def test_a_plain_pygame_sprite_is_passed_over(self):
+        scene = _scene_with_background(BACKGROUND)
+        plain = pygame.sprite.DirtySprite()
+        plain.image = pygame.Surface((2, 2))
+        plain.rect = pygame.Rect(0, 0, 2, 2)
+        plain.dirty = 1
+        scene.all_sprites.add(plain)
+
+        scene.update()
+
+        assert plain.dirty == 1

@@ -40,8 +40,10 @@ from glitchygames.lighting.pipeline import (
 )
 from glitchygames.lighting.shape import DEFAULT_SHAPE_STRATEGY, DistanceBevelParameters
 from glitchygames.recording_history import frame_content_hash
+from glitchygames.scenes import Scene
 from glitchygames.sprites import SpriteFactory
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
+from glitchygames.sprites.root_sprite import RootSprite
 from glitchygames.tracing import read_trace_result
 from glitchygames.world import CoordinateSpace, position_world_sprites
 
@@ -249,6 +251,27 @@ def test_benchmark_position_world_sprites_for_one_hundred_sprites(benchmark):
         for index in range(100)
     ]
     benchmark(position_world_sprites, sprites=sprites, camera=camera, screen_size=(320, 240))
+
+
+class _BenchmarkEngineSprite(RootSprite):
+    """An engine sprite with SpriteInterface's empty update_nested_sprites, as most games' are."""
+
+
+def test_benchmark_scene_update_over_two_hundred_fifty_five_sprites(benchmark):
+    """Benchmark Scene.update's passes: Mr. Muncher's scene holds about 255 clean sprites.
+
+    The nested-sprites pass and the animated check are decided once per class, not per sprite per
+    frame (bugs/2026-12-28-scene-update-asked-every-sprite-every-frame.md).
+    """
+    scene = Scene()
+    scene.dirty = 0
+    for _ in range(255):
+        sprite = _BenchmarkEngineSprite()
+        sprite.image = pygame.Surface((4, 4))
+        sprite.rect = sprite.image.get_rect()
+        sprite.dirty = 0
+        scene.all_sprites.add(sprite)
+    benchmark(scene.update)
 
 
 # ---------------------------------------------------------------------------
