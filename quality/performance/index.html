@@ -1251,6 +1251,28 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#moving-the-old-rows-into-the-bucket-once-the-owner" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Moving the old rows into the bucket (once, the owner)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#deploying-and-serving-the-docs-from-the-bucket-after-the-cutover-task-6" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Deploying and serving the docs from the bucket (after the cutover, Task 6)
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -3118,6 +3140,28 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#moving-the-old-rows-into-the-bucket-once-the-owner" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Moving the old rows into the bucket (once, the owner)
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#deploying-and-serving-the-docs-from-the-bucket-after-the-cutover-task-6" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Deploying and serving the docs from the bucket (after the cutover, Task 6)
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -4249,6 +4293,75 @@ cutover the pages are built from git: they show the rows already in
   <code>nox -s performance-upload</code> in the worktree, and see it report nothing refused, before you
   remove it.</li>
 </ul>
+<h3 id="moving-the-old-rows-into-the-bucket-once-the-owner">Moving the old rows into the bucket (once, the owner)<a class="headerlink" href="#moving-the-old-rows-into-the-bucket-once-the-owner" title="Permanent link">#</a></h3>
+<p><code>scripts/migrate_performance_rows.py</code> copies every row already measured into the bucket and
+verifies it; it is kept as a record and can be run again (what is stored is skipped). It reads the
+rows of <code>quality/replay-ledger/</code>, the row files of other checkouts you name, the rows only on
+gh-pages, and the old <code>.benchmarks/</code> files (archived under <code>archive/benchmarks-2026/</code>), and writes
+<code>history/v1/placements.jsonl</code> last: the commit each row is shown at, exactly where the page built
+today shows it (the owner, 2026-12-28), including rows published from a commit that never landed
+on main. A row that names no commit (6 of them) is in the ledger file and on no graph, and its
+manifest line says <code>no-commit</code> where the commit goes. The stricter rule (a recorded commit on main, no uncommitted changes) is for
+rows measured from now on. It never deletes anything.</p>
+<p>The manifest is written once and never changed, so look first. <code>--dry-run</code> does the account
+check, the fetch and the gathering, prints how many rows are placed at a commit, placed with no
+commit, unplaced (today's page does not show them), skipped and in conflict, the worktrees used,
+and the HEAD, <code>origin/main</code> and <code>origin/gh-pages</code> commits, and writes nothing to the bucket.
+Compare its counts with today's page, then run it again without <code>--dry-run</code>. The placements come
+from the build's own call (<code>performance_pages.merged_ledger</code>), which reads the checkout's ledger
+directory and HEAD's history, so both modes refuse, after the fetch and before gathering, unless
+HEAD is exactly <code>origin/main</code> and no tracked file of <code>quality/replay-ledger/</code> differs from HEAD
+(the refusal names both commits). Untracked row files are the data and do not count; a checkout
+ahead of or behind main does.</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>aws<span class="w"> </span>login<span class="w"> </span>--region<span class="w"> </span>us-east-1<span class="w"> </span>--profile<span class="w"> </span>glitchygames
+</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>env<span class="w"> </span>-u<span class="w"> </span>AWS_ACCESS_KEY_ID<span class="w"> </span>-u<span class="w"> </span>AWS_SECRET_ACCESS_KEY<span class="w"> </span>-u<span class="w"> </span>AWS_DEFAULT_REGION<span class="w"> </span>direnv<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>.<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">  </span>uv<span class="w"> </span>run<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>scripts.migrate_performance_rows<span class="w"> </span>--dry-run<span class="w"> </span>--worktree<span class="w"> </span>PATH<span class="w"> </span><span class="o">[</span>--worktree<span class="w"> </span>PATH<span class="w"> </span>...<span class="o">]</span>
+</span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>env<span class="w"> </span>-u<span class="w"> </span>AWS_ACCESS_KEY_ID<span class="w"> </span>-u<span class="w"> </span>AWS_SECRET_ACCESS_KEY<span class="w"> </span>-u<span class="w"> </span>AWS_DEFAULT_REGION<span class="w"> </span>direnv<span class="w"> </span><span class="nb">exec</span><span class="w"> </span>.<span class="w"> </span><span class="se">\</span>
+</span><span id="__span-2-5"><a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="w">  </span>uv<span class="w"> </span>run<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>scripts.migrate_performance_rows<span class="w"> </span>--worktree<span class="w"> </span>PATH<span class="w"> </span><span class="o">[</span>--worktree<span class="w"> </span>PATH<span class="w"> </span>...<span class="o">]</span>
+</span></code></pre></div>
+<ul>
+<li>It checks the account first, then fetches <code>origin/main</code> and <code>origin/gh-pages</code> and prints their
+  commits. A <code>--worktree</code> that is not a checkout of this repository with a ledger directory is
+  refused by name before anything is uploaded.</li>
+<li>It ends with <code>verified</code> and exits 0, or with <code>not verified</code> and a non-zero exit: every object's
+  SHA-256 must equal its source's and each prefix's object count its source count. <strong>Run it
+  before any Raspberry Pi uploads a row</strong> (the <code>--help</code> says so too): a bucket that already holds
+  other rows under a prefix is "not verified", and the message names the extra (and missing) keys
+  so a stray upload is easy to see.</li>
+<li>A row file that cannot be read, or a row that cannot be keyed, is listed as skipped with its
+  path, and <strong>a skipped entry or a conflict stops the real run before anything is written</strong> (the
+  manifest is permanent, so a row left out now could never be placed): fix or remove the file and
+  run again.</li>
+<li>Verification checks only the prefixes this run had sources for: a machine prefix the bucket
+  holds but this run has no rows for is not looked at.</li>
+</ul>
+<h3 id="deploying-and-serving-the-docs-from-the-bucket-after-the-cutover-task-6">Deploying and serving the docs from the bucket (after the cutover, Task 6)<a class="headerlink" href="#deploying-and-serving-the-docs-from-the-bucket-after-the-cutover-task-6" title="Permanent link">#</a></h3>
+<p>Until the cutover the docs build reads rows from git history, as before, and none of this runs.
+Once <code>ROW_SOURCE</code> in <code>scripts/generate_performance_graphs.py</code> is <code>RowSource.BUCKET</code>:</p>
+<ul>
+<li><code>nox -s docs-deploy</code> measures nothing and clears nothing (the rows are already in the bucket).
+  It fetches <code>gh-pages</code>, syncs the rows and the placements manifest into <code>.cache/performance-rows/</code>,
+  runs <code>performance_store check-published</code>, builds, runs <code>performance_store check-no-account</code>
+  over the built site, and only then pushes.</li>
+<li><code>check-published</code> is the data-loss check: every row of the ledger published on <code>gh-pages</code> must
+  be in the synced copy (compared by the row's identity, with moved recordings at their new
+  path), or the deploy stops and names how many are missing and the first few. A published ledger
+  that is missing or empty is refused too (<code>git fetch origin gh-pages</code>). Only a hand-run deploy
+  that removed rows on purpose passes <code>nox -s docs-deploy -- --allow-fewer-rows</code>, which turns the
+  problems into a warning (never the missing ledger).</li>
+<li><code>check-no-account</code> searches tracked files and the built site for the AWS account number and
+  prints file names only, never the number.</li>
+<li>On CircleCI the sync signs in as the read role by OIDC: the job needs <code>PERFORMANCE_READ_ROLE_ARN</code>
+  (and CircleCI's own <code>CIRCLE_OIDC_TOKEN_V2</code>); a deploy with it unset stops and says so. Locally it
+  uses the <code>glitchygames</code> AWS profile (<code>aws login --region us-east-1 --profile glitchygames</code>).</li>
+<li>A page built from the bucket refuses to go on when the synced copy holds rows but no
+  placements manifest, or when the manifest has a line that is not a placement line or names a key
+  twice (a missing manifest would silently drop every row that is off main or names no commit).</li>
+<li><code>nox -s docs-serve</code> tries the sync, never fails on it, and logs the age of the synced copy, or
+  "no synced copy" when it serves the placeholder (the explorer shows that nothing was synced).</li>
+<li>Each page says what it was built from (how many measurements, when the newest was measured)
+  and names each machine that lacks measurements for main's tip.</li>
+</ul>
 <h2 id="what-logging-costs">What logging costs<a class="headerlink" href="#what-logging-costs" title="Permanent link">#</a></h2>
 <p>A benchmark rebaselines every golden replay and bundled demo headless three times, through the
 same child command <code>glitchygames measure</code> runs: at <code>--log-level warning</code> (the replay tools' level
@@ -4256,7 +4369,7 @@ and a game's default: logging off), at <code>--log-level info</code> (what a bug
 with) and at <code>--log-level debug</code> (everything on). It is not part of the test run (<code>nox -s test</code>;
 it takes under a minute), but <abbr title="Continuous integration: CircleCI's jobs and GitHub Actions, run for every push">CI</abbr> runs it with the other benchmarks in the macOS job's
 <code>nox -s performance-test</code>, where a failed rebaseline fails the job. Run it alone with</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a>uv<span class="w"> </span>run<span class="w"> </span>pytest<span class="w"> </span>tests/benchmarks/test_logging_cost.py<span class="w"> </span>-o<span class="w"> </span><span class="nv">addopts</span><span class="o">=</span><span class="w"> </span>-p<span class="w"> </span>no:xdist<span class="w"> </span>--benchmark-only<span class="w"> </span>--dummy-only
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>uv<span class="w"> </span>run<span class="w"> </span>pytest<span class="w"> </span>tests/benchmarks/test_logging_cost.py<span class="w"> </span>-o<span class="w"> </span><span class="nv">addopts</span><span class="o">=</span><span class="w"> </span>-p<span class="w"> </span>no:xdist<span class="w"> </span>--benchmark-only<span class="w"> </span>--dummy-only
 </span></code></pre></div>
 <p>or with every other benchmark in <code>nox -s performance-test</code>. It prints two tables and writes them
 to <code>test-results/logging-cost.md</code>:</p>
@@ -4287,7 +4400,7 @@ and <code>tests/test_logger_levels_at_import.py</code> fail on in the ordinary t
 demo (cold and warm) and the ten posters' fast-forward. Like the logging benchmark it runs only
 under <code>--benchmark-only</code> (it skips otherwise), so <abbr title="Continuous integration: CircleCI's jobs and GitHub Actions, run for every push">CI</abbr> runs it in <code>nox -s performance-test</code>. Run it
 alone with</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>uv<span class="w"> </span>run<span class="w"> </span>pytest<span class="w"> </span>tests/benchmarks/test_demo_player_benchmarks.py<span class="w"> </span>-o<span class="w"> </span><span class="nv">addopts</span><span class="o">=</span><span class="w"> </span>-p<span class="w"> </span>no:xdist<span class="w"> </span>--benchmark-only<span class="w"> </span>--dummy-only
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a>uv<span class="w"> </span>run<span class="w"> </span>pytest<span class="w"> </span>tests/benchmarks/test_demo_player_benchmarks.py<span class="w"> </span>-o<span class="w"> </span><span class="nv">addopts</span><span class="o">=</span><span class="w"> </span>-p<span class="w"> </span>no:xdist<span class="w"> </span>--benchmark-only<span class="w"> </span>--dummy-only
 </span></code></pre></div>
 <p>It prints each demo's builds, each player's frames, loops and effective speed, and the Arcade
 frames the posters took. The numbers of the first run (2026-11-20) are in the engine context
@@ -4313,7 +4426,7 @@ ten-player row is checked against the 11 ms budget in the normal test run.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 16, 2026 04:04:04 UTC">December 16, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 28, 2026 12:32:23 UTC">December 28, 2026</span>
   </span>
 
     
