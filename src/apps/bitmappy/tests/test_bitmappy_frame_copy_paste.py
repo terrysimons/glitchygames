@@ -107,8 +107,6 @@ class TestFrameCopyPaste:
         assert scene._frame_operations._frame_clipboard['width'] == 8
         assert scene._frame_operations._frame_clipboard['height'] == 8
         assert math.isclose(scene._frame_operations._frame_clipboard['duration'], 0.5)
-        assert scene._frame_operations._frame_clipboard['animation'] == 'test_anim'
-        assert scene._frame_operations._frame_clipboard['frame'] == 0
 
     @pytest.mark.expected_log(
         'WARNING', 'game.tools.bitmappy.frame_operations', 'not found for copying'
@@ -147,8 +145,6 @@ class TestFrameCopyPaste:
             'width': 8,
             'height': 8,
             'duration': 1.0,
-            'animation': 'source_anim',
-            'frame': 1,
         }
 
         # Mock undo/redo manager
@@ -185,8 +181,6 @@ class TestFrameCopyPaste:
             'width': 8,
             'height': 8,
             'duration': 1.0,
-            'animation': 'source_anim',
-            'frame': 1,
         }
 
         # Test paste operation - should fail due to dimension mismatch
@@ -276,8 +270,6 @@ class TestFrameCopyPaste:
             'width': 8,
             'height': 8,
             'duration': 1.0,
-            'animation': 'source_anim',
-            'frame': 1,
         }
 
         # Mock undo/redo manager
@@ -396,8 +388,6 @@ class TestFrameCopyPaste:
             'width': 8,
             'height': 8,
             'duration': 1.0,
-            'animation': 'source_anim',
-            'frame': 1,
         }
 
         # Verify clipboard persists
@@ -410,8 +400,6 @@ class TestFrameCopyPaste:
             'width': 8,
             'height': 8,
             'duration': 0.5,
-            'animation': 'new_anim',
-            'frame': 2,
         }
 
         assert scene._frame_operations._frame_clipboard['pixels'] == [(0, 255, 0)] * 64

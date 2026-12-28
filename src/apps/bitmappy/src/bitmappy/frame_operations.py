@@ -123,14 +123,14 @@ class FrameOperationManager:
         # Get frame duration
         duration = frame_obj.duration
 
-        # Store frame data in clipboard
+        # Store frame data in clipboard: a snapshot, with no name of the animation it came from
+        # (a paste goes to the selected frame and reads nothing of the origin, so a name kept
+        # here only went stale when the animation was renamed or deleted)
         self._frame_clipboard = {
             'pixels': pixels.copy(),
             'width': width,
             'height': height,
             'duration': duration,
-            'animation': animation,
-            'frame': frame,
         }
 
         self.log.debug("Copied frame %s from animation '%s' to clipboard", frame, animation)
