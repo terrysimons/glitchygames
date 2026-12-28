@@ -367,8 +367,11 @@ class RecordingSoundCues:
     """A recording stand-in for the power-on's sound cues (``PowerOnSoundCues``)."""
 
     def __init__(self) -> None:
-        """Start with nothing recorded."""
+        """Start with nothing recorded and no sound left to play out."""
         self.calls: list[tuple[str, float | None]] = []
+        # Frames the sound still needs once finish() was asked (the tail's fade)
+        self.play_out_frames = 0
+        self.finished = False
 
     def at_progress(self, progress: float) -> None:
         """Record the progress the frame drew."""
@@ -377,10 +380,22 @@ class RecordingSoundCues:
     def frame(self, dt: float) -> None:
         """Record the frame's measured time."""
         self.calls.append(('frame', dt))
+        if self.finished and self.play_out_frames > 0:
+            self.play_out_frames -= 1
 
     def skip(self) -> None:
         """Record the skip."""
         self.calls.append(('skip', None))
+        self.play_out_frames = 0
+
+    def finish(self) -> None:
+        """Record that the sequence ran its length."""
+        self.calls.append(('finish', None))
+        self.finished = True
+
+    def is_sounding(self) -> bool:
+        """Whether the sound still needs frames."""
+        return self.finished and self.play_out_frames > 0
 
     def kinds(self) -> list[str]:
         """Return the calls' names, in order."""
@@ -415,7 +430,7 @@ def test_each_frame_cues_the_sound_with_the_progress_it_draws(mocker):
     assert outcome is PowerOnOutcome.FINISHED
     progresses = cues.progresses()
     # Alternating, one of each per frame, ending on the settled moment
-    assert cues.kinds() == ['at_progress', 'frame'] * len(progresses)
+    assert cues.kinds() == ['at_progress', 'frame'] * len(progresses) + ['finish']
     assert progresses == sorted(progresses)
     assert progresses[-1] == 1.0
     assert progresses[0] == pytest.approx(FRAME_SECONDS / SEQUENCE_SECONDS)
@@ -474,6 +489,90 @@ def test_the_async_player_cues_the_sound_too(mocker):
     assert outcome is PowerOnOutcome.FINISHED
     assert cues.values('at_progress')[-1] == 1.0
     assert cues.kinds().count('frame') == len(cues.values('at_progress'))
+    assert cues.kinds()[-1] == 'finish'
+
+
+@pytest.mark.draws_frames
+def test_the_sound_plays_out_on_the_settled_picture_before_the_player_returns(mocker):
+    """A finished sequence fades its sound, then runs frames until it is silent, one sleep each."""
+    measured_clock(mocker, step=FRAME_SECONDS)
+    cues = RecordingSoundCues()
+    cues.play_out_frames = 5
+    sleeps: list[float] = []
+
+    outcome = play_power_on(
+        screen=_display(), sources=ScriptedEvents(batches=[]), sleep=sleeps.append, sound_cues=cues
+    )
+
+    assert outcome is PowerOnOutcome.FINISHED
+    drawn = len(cues.values('at_progress'))
+    assert cues.kinds() == ['at_progress', 'frame'] * drawn + ['finish'] + ['frame'] * 5
+    assert not cues.is_sounding()
+    assert sleeps[-4:] == [FRAME_SECONDS] * 4
+
+
+@pytest.mark.draws_frames
+def test_the_async_player_plays_the_sound_out_one_tick_per_frame(mocker):
+    """In a browser the play-out runs on outer ticks, so the page keeps painting meanwhile."""
+    measured_clock(mocker, step=FRAME_SECONDS)
+    cues = RecordingSoundCues()
+    cues.play_out_frames = 4
+    ticks = 0
+
+    async def wait_for_tick() -> float:
+        nonlocal ticks
+        ticks += 1
+        await asyncio.sleep(0)
+        return 0.0
+
+    outcome = asyncio.run(
+        play_power_on_async(
+            screen=_display(),
+            sources=ScriptedEvents(batches=[]),
+            wait_for_tick=wait_for_tick,
+            sound_cues=cues,
+        )
+    )
+
+    assert outcome is PowerOnOutcome.FINISHED
+    drawn = len(cues.values('at_progress'))
+    assert cues.kinds()[-5:] == ['finish'] + ['frame'] * 4
+    assert ticks == (drawn - 1) + 3
+    assert not cues.is_sounding()
+
+
+@pytest.mark.draws_frames
+@pytest.mark.parametrize('run_async', [False, True], ids=['blocking', 'async'])
+def test_closing_the_window_while_the_sound_plays_out_quits_at_once(mocker, run_async):
+    """A QUIT during the play-out is handed back as one, the sound skipped to silence."""
+    measured_clock(mocker, step=FRAME_SECONDS)
+    cues = RecordingSoundCues()
+    cues.play_out_frames = 100
+    drawn_frames = int(SEQUENCE_SECONDS / FRAME_SECONDS) + 1
+    # Every frame of the sequence is quiet, then the window is closed in the play-out's second frame
+    events = ScriptedEvents(
+        batches=[[] for _ in range(drawn_frames + 1)] + [[pygame.event.Event(pygame.QUIT)]]
+    )
+
+    async def wait_for_tick() -> float:
+        await asyncio.sleep(0)
+        return 0.0
+
+    if run_async:
+        outcome = asyncio.run(
+            play_power_on_async(
+                screen=_display(), sources=events, wait_for_tick=wait_for_tick, sound_cues=cues
+            )
+        )
+    else:
+        outcome = play_power_on(
+            screen=_display(), sources=events, sleep=never_wait, sound_cues=cues
+        )
+
+    assert outcome is PowerOnOutcome.QUIT
+    assert cues.kinds()[-2:] == ['skip', 'frame']
+    assert 'finish' in cues.kinds()
+    assert cues.kinds().count('frame') < 20 + drawn_frames
 
 
 @pytest.mark.draws_frames

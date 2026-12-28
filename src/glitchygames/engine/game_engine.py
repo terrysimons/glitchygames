@@ -4531,8 +4531,7 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
                             idle_work=(
                                 None if startup_sounds is None else startup_sounds.compile_for
                             ),
-                        ),
-                        sound_cues=sound_cues,
+                        )
                     )
                 if self.host is not None and not self._fonts_let_the_game_start(
                     outcome=await self.host.prepare_fonts_async(
@@ -4722,8 +4721,7 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
                     sources=self._pump_before_the_game(inner=active_sources()),
                     sound_cues=sound_cues,
                     idle_work=None if startup_sounds is None else startup_sounds.compile_for,
-                ),
-                sound_cues=sound_cues,
+                )
             )
         if self.host is not None and not self._fonts_let_the_game_start(
             outcome=self.host.prepare_fonts(
@@ -4803,22 +4801,17 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             background=active_default_background_pattern(),
         )
 
-    def _hand_back_power_on(
-        self: Self, *, outcome: PowerOnOutcome, sound_cues: CrtPowerOnSound | None
-    ) -> None:
+    def _hand_back_power_on(self: Self, *, outcome: PowerOnOutcome) -> None:
         """Give the game what the power-on sequence ended with: a window closed during it quits.
 
-        Its sound's tail (the bars tone or the hiss) is carried into the game, fading from
-        frame 0 (impl spec 10.1); after a skip everything is already fading.
+        Its sound has already played out on the intro screen (``play_power_on`` returns only
+        once nothing the power-on started is sounding), so nothing is carried into the game.
 
         Args:
             outcome: How the sequence ended.
-            sound_cues: The sequence's sound, or None when it played silently.
 
         """
         self.log.debug('CRT power-on sequence: %s', outcome)
-        if sound_cues is not None:
-            sound_cues.carry_tail_into_the_game()
         if outcome is PowerOnOutcome.QUIT:
             post_input_event(event=pygame.event.Event(pygame.QUIT))
 
