@@ -393,8 +393,8 @@ that means for sprites. Every claim below cites the code at the base of this bra
 - The folder is chosen by that flag: `_disk_for` returns the engine layer for an engine sound
   and the game's for any other (`library.py:1196-1205`). The game's folder is
   `<root>/<game>/sounds/<render version>/` (`audio/disk_cache.py:173-194`), the engine's
-  `<root>/engine/sounds/<render version>/` (`disk_cache.py:197-207`, limit 8 MB at `:165`; a game
-  may not be named `engine`, `:191-193`), the game's limit 64 MB (`:156`). Both layers and the
+  `<root>/engine/sounds/<render version>/` (`disk_cache.py:197-207`, limit 8 MB at `:157`; a game
+  may not be named `engine`, `:191-193`), the game's limit 64 MB (`:149`). Both layers and the
   version sweeps are made in `_disk_layers` (`engine.py:111-170`).
 - The game name is `game_package(game=game_engine.game)`, the scene class's top-level package
   (`scenes/scene.py:2137`, `replay/tools/identity.py:170-183`); with no engine, `no-game`
