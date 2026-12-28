@@ -43,7 +43,7 @@ from glitchygames.lighting.pipeline import (
 from glitchygames.lighting.shape import DEFAULT_SHAPE_STRATEGY, DistanceBevelParameters
 from glitchygames.recording_history import frame_content_hash
 from glitchygames.scenes import Scene
-from glitchygames.sprite_calls import skipping_removed_from_group
+from glitchygames.sprite_calls import RemovalNotingGroup, skipping_removed_from_group
 from glitchygames.sprites import SpriteFactory
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 from glitchygames.sprites.root_sprite import RootSprite
@@ -635,3 +635,38 @@ def test_benchmark_a_collision_pass_inside_one_crowded_layer(benchmark):
     assert hits
 
     benchmark(manager.check_overlap, 'crowd', 'crowd', count_hit)
+
+
+def test_benchmark_a_collision_pass_where_every_bullet_hits_every_enemy_in_engine_groups(benchmark):
+    """The same 10 x 300 pass with sprites in the engine's group, which says when one dies.
+
+    After the first callback a pass asks no sprite whether it is alive until one has left a group
+    (Bundle 10; a plain pygame group, benchmarked above, is still asked for every pair).
+    """
+    manager = CollisionManager()
+    bullets = manager.add_layer('bullets')
+    enemies = manager.add_layer('enemies')
+    group = RemovalNotingGroup()
+    bullet_sprites = []
+    enemy_sprites = []
+    for sprites, count in ((bullet_sprites, 10), (enemy_sprites, 300)):
+        for _ in range(count):
+            sprite = pygame.sprite.DirtySprite()
+            image = pygame.Surface((4, 4))
+            sprite.image = image
+            sprite.rect = image.get_rect(topleft=(0, 0))
+            sprites.append(sprite)
+    group.add(*bullet_sprites, *enemy_sprites)
+    for sprite in bullet_sprites:
+        bullets.add(sprite)
+    for sprite in enemy_sprites:
+        enemies.add(sprite)
+    hits = []
+
+    def count_hit(_bullet, _enemy):
+        hits.append(1)
+
+    manager.check_overlap('bullets', 'enemies', count_hit)
+    assert len(hits) == 10 * 300
+
+    benchmark(manager.check_overlap, 'bullets', 'enemies', count_hit)
