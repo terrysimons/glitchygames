@@ -17,6 +17,7 @@ from scripts import migrate_performance_rows
 from scripts.migrate_performance_rows import (
     ARCHIVE_DIRECTORY_KEY,
     NO_COMMIT,
+    CheckoutNotOnMainError,
     ManifestMismatchError,
     MigrationReport,
     NotACheckoutError,
@@ -714,16 +715,76 @@ def test_the_account_is_checked_before_anything(history, tmp_path):
     assert git(repository=history.clone, arguments=['rev-parse', 'origin/main']).strip() == before
 
 
-def test_the_run_fetches_origin_first_so_a_new_main_commit_is_seen(history, tmp_path):
-    """The report names the commits fetched, not the clone's stale ones."""
+def test_a_head_behind_origin_main_is_refused_naming_both_commits(history, tmp_path):
+    """The run fetches first, sees main moved on, and refuses before gathering or writing."""
     git(repository=history.origin, arguments=['commit', '--quiet', '--allow-empty', '-m', 'later'])
     newest = git(repository=history.origin, arguments=['rev-parse', 'main']).strip()
+    head = git(repository=history.clone, arguments=['rev-parse', 'HEAD']).strip()
+    bucket = RowBucketFake()
 
+    with pytest.raises(CheckoutNotOnMainError) as refusal:
+        run_migration(history=history, bucket=bucket, benchmarks_directory=tmp_path / 'none')
+
+    assert head in str(refusal.value)
+    assert newest in str(refusal.value)
+    assert bucket.calls == []
+
+
+def test_a_head_ahead_of_origin_main_is_refused_naming_both_commits(history, tmp_path):
+    """A local commit makes HEAD differ from origin/main: refused."""
+    git(repository=history.clone, arguments=['commit', '--quiet', '--allow-empty', '-m', 'local'])
+    head = git(repository=history.clone, arguments=['rev-parse', 'HEAD']).strip()
+    origin_main = git(repository=history.clone, arguments=['rev-parse', 'origin/main']).strip()
+    bucket = RowBucketFake()
+
+    with pytest.raises(CheckoutNotOnMainError) as refusal:
+        run_migration(history=history, bucket=bucket, benchmarks_directory=tmp_path / 'none')
+
+    assert head in str(refusal.value)
+    assert origin_main in str(refusal.value)
+    assert head != origin_main
+    assert bucket.calls == []
+
+
+def test_a_head_equal_to_origin_main_is_accepted_and_the_report_names_it(history, tmp_path):
+    """HEAD equals origin/main (and the fetch brought nothing new): the run goes on."""
     report = run_migration(
         history=history, bucket=RowBucketFake(), benchmarks_directory=tmp_path / 'none'
     )
+    expected = git(repository=history.clone, arguments=['rev-parse', 'HEAD']).strip()
+    assert report.origin_main == expected
+    assert report.verified
 
-    assert report.origin_main == newest
+
+def test_a_changed_tracked_row_file_is_refused_but_an_untracked_one_is_not(history, tmp_path):
+    """Tracked ledger files must match HEAD; the untracked ones are the data."""
+    tracked = history.clone / LEDGER_DIRECTORY / 'landed.json'
+    write_text(path=history.clone / LEDGER_DIRECTORY / 'untracked.json', text='')
+    bucket = RowBucketFake()
+    run_migration(history=history, bucket=bucket, benchmarks_directory=tmp_path / 'none')
+
+    tracked.write_bytes(tracked.read_bytes() + b'\n')
+    with pytest.raises(CheckoutNotOnMainError, match=r'landed\.json'):
+        run_migration(history=history, bucket=bucket, benchmarks_directory=tmp_path / 'none')
+
+
+def test_a_dry_run_and_the_command_refuse_a_checkout_that_is_not_main(
+    history, mocker: MockerFixture, command_environment, capsys
+):
+    """Both stop with "not verified" and the two commits on standard error, writing nothing."""
+    del command_environment
+    git(repository=history.clone, arguments=['commit', '--quiet', '--allow-empty', '-m', 'local'])
+    head = git(repository=history.clone, arguments=['rev-parse', 'HEAD']).strip()
+    bucket = RowBucketFake()
+    mocker.patch('scripts.migrate_performance_rows.open_bucket', return_value=bucket)
+    mocker.patch('scripts.migrate_performance_rows.check_account')
+
+    for arguments in ([], ['--dry-run']):
+        assert migrate_performance_rows.main(arguments) == ExitCode.UNUSABLE_INPUT
+        shown = capsys.readouterr()
+        assert head in shown.err
+        assert 'not verified' in shown.err
+    assert bucket.calls == []
 
 
 def test_a_different_row_already_stored_under_a_key_is_a_conflict_and_no_manifest(

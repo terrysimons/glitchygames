@@ -41,6 +41,12 @@ Run it before any Raspberry Pi uploads a row: verification requires each prefix 
 the objects this run stored, so another upload there reads "not verified" (the extra keys are
 named). Verification covers only the prefixes this run had sources for.
 
+The checkout must be exactly main: after the fetch (and before gathering) the real run and
+``--dry-run`` refuse unless HEAD equals ``origin/main`` and no tracked file of the ledger directory
+is changed (``refuse_unless_on_main``; the refusal names both commits), because the placements
+follow HEAD's history and the manifest is permanent. Untracked row files are the data and do not
+count.
+
 The manifest is written once and never changed, so look before you write: ``--dry-run`` does the
 account check, the fetch and the gathering, prints the counts (placed, placed with no commit,
 unplaced, skipped, conflicts), the worktrees used and the commits, and writes nothing to the
@@ -121,6 +127,10 @@ COMMIT_PATTERN: Final = re.compile(r'[0-9a-f]{40}')
 
 class NotACheckoutError(ValueError):
     """A ``--worktree`` path that is no checkout of this repository, or has no ledger directory."""
+
+
+class CheckoutNotOnMainError(RuntimeError):
+    """HEAD is not exactly ``origin/main``, or tracked ledger files differ from HEAD's."""
 
 
 class ManifestMismatchError(RuntimeError):
@@ -587,12 +597,13 @@ def plan_migration(
     account_check()
     settings = load_project_settings(project_root=repository)
     origin_main, origin_gh_pages = fetch_remote_refs(repository=repository, settings=settings)
+    head = refuse_unless_on_main(repository=repository, settings=settings, origin_main=origin_main)
     return MigrationPlan(
         gathered=gather_rows(repository=repository, worktrees=worktrees, settings=settings),
         worktrees=tuple(str(worktree) for worktree in worktrees),
         origin_main=origin_main,
         origin_gh_pages=origin_gh_pages,
-        head=run_git(repository=repository, arguments=['rev-parse', 'HEAD']),
+        head=head,
     )
 
 
@@ -630,6 +641,54 @@ def dry_run_text(*, plan: MigrationPlan, archive_files: int) -> str:
         else 'dry run: nothing was written'
     )
     return '\n'.join(lines) + '\n'
+
+
+def refuse_unless_on_main(*, repository: Path, settings: ProjectSettings, origin_main: str) -> str:
+    """Refuse unless HEAD is exactly ``origin/main`` and no tracked ledger file is changed.
+
+    The placements follow HEAD's history and the manifest is permanent, so what happens to be
+    checked out must not decide them. ``noxfile.py``'s ``docs-deploy`` check ("HEAD is on
+    origin/main", an ancestor test) is a nox session helper that takes a session, and a script
+    may not import the noxfile; it is also weaker (a checkout behind main passes it), so this is
+    its own, stricter check. Untracked row files are the data to migrate and do not count.
+
+    Args:
+        repository: This repository's checkout.
+        settings: The project's settings (the ledger directory).
+        origin_main: ``origin/main``'s commit, after the fetch.
+
+    Returns:
+        HEAD's commit.
+
+    Raises:
+        CheckoutNotOnMainError: HEAD differs from ``origin_main`` (both are named), or a tracked
+            file of the ledger directory is modified, staged or deleted (the files are named).
+
+    """
+    head = run_git(repository=repository, arguments=['rev-parse', 'HEAD'])
+    if head != origin_main:
+        message = (
+            f'HEAD {head} is not origin/main {origin_main}: check out an up-to-date main, '
+            f"because the placements follow HEAD's history and the manifest is written once"
+        )
+        raise CheckoutNotOnMainError(message)
+    changed = run_git(
+        repository=repository,
+        arguments=[
+            'status',
+            '--porcelain',
+            '--untracked-files=no',
+            '--',
+            settings.ledger_directory,
+        ],
+    )
+    if changed:
+        message = (
+            f'tracked files of {settings.ledger_directory}/ differ from HEAD {head}, so the '
+            f'placements would not match main:\n{changed}'
+        )
+        raise CheckoutNotOnMainError(message)
+    return head
 
 
 def migrate(
@@ -744,7 +803,9 @@ def build_parser() -> argparse.ArgumentParser:
         description=(
             'Copy every measured row and the old benchmarks into the performance bucket, '
             "then verify them. Run it with --dry-run first and compare its counts with today's "
-            'page: the placements manifest is written once and never changed. Run it before any '
+            'page: the placements manifest is written once and never changed. It refuses '
+            'unless HEAD is exactly origin/main (after its fetch) and no tracked ledger file '
+            'differs from HEAD. Run it before any '
             'Raspberry Pi uploads a row: verification needs each prefix to hold exactly what this '
             'run stored, so an earlier upload reads "not verified" (the extra keys are named). A '
             'skipped row file or a conflict stops a real run before anything is written.'
@@ -818,7 +879,12 @@ def main(arguments: list[str] | None = None) -> int:
         sys.stderr.write(f'{error}\n{NOT_VERIFIED}\n')
         return ExitCode.SERVICE_UNAVAILABLE
     # Not a service failure: a refused account or worktree, a differing manifest, a git failure
-    except (NotACheckoutError, ManifestMismatchError, RuntimeError) as error:
+    except (
+        NotACheckoutError,
+        CheckoutNotOnMainError,
+        ManifestMismatchError,
+        RuntimeError,
+    ) as error:
         sys.stderr.write(f'{error}\n{NOT_VERIFIED}\n')
         return ExitCode.UNUSABLE_INPUT
 

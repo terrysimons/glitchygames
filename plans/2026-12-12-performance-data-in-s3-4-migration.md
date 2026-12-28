@@ -31,6 +31,11 @@ sub-plan 3 merged.
 - `performance_store.target()` and the account check first (`check_account`, PROFILE
   credentials; the two settings from `.envrc.local`); nothing written before it passes, and no
   report line names the account or the bucket.
+- Checkout: after its fetch and before gathering, the run (and `--dry-run`) refuses unless HEAD
+  equals `origin/main` exactly and no tracked file of the ledger directory differs from HEAD,
+  naming both commits: the placements follow HEAD's history and the manifest is permanent.
+  (`noxfile.py`'s `docs-deploy` check, "HEAD is an ancestor of origin/main", is a nox session
+  helper a script cannot import, and is weaker, so this is its own check.)
 - Sources: every file in `quality/replay-ledger/` (8,527 at 2026-12-12); untracked row files in
   that directory of this checkout and of each `--worktree PATH` the owner names; the rows of
   `origin/gh-pages:quality/metrics/replay-ledger.jsonl` (1,160 at 2026-12-12) whose `key` none of

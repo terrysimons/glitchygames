@@ -185,9 +185,12 @@ The manifest is written once and never changed, so look first. `--dry-run` does 
 check, the fetch and the gathering, prints how many rows are placed at a commit, placed with no
 commit, unplaced (today's page does not show them), skipped and in conflict, the worktrees used,
 and the HEAD, `origin/main` and `origin/gh-pages` commits, and writes nothing to the bucket.
-Compare its counts with today's page, then run it again without `--dry-run`. Run it in the primary
-checkout on an up-to-date main: the placements come from the build's own call
-(`performance_pages.merged_ledger`), which reads that checkout's ledger directory and HEAD.
+Compare its counts with today's page, then run it again without `--dry-run`. The placements come
+from the build's own call (`performance_pages.merged_ledger`), which reads the checkout's ledger
+directory and HEAD's history, so both modes refuse, after the fetch and before gathering, unless
+HEAD is exactly `origin/main` and no tracked file of `quality/replay-ledger/` differs from HEAD
+(the refusal names both commits). Untracked row files are the data and do not count; a checkout
+ahead of or behind main does.
 
 ```bash
 aws login --region us-east-1 --profile glitchygames
