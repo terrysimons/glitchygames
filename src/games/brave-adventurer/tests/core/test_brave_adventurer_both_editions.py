@@ -41,6 +41,7 @@ from brave_adventurer_core.constants import (
     SCREEN_WIDTH,
     STONE_WALL_WIDTH,
 )
+from brave_adventurer_core.drawing import draw_dunes_and_oasis, draw_sky
 from brave_adventurer_core.fonts import game_font
 from brave_adventurer_core.levels import LEVEL_1, ScreenData
 from brave_adventurer_core.terrain import GroundSegment, StoneWall
@@ -2345,3 +2346,191 @@ class TestEnemiesCheckOnlyNearbyTerrain:
         for terrain in (scene.ground_sprites, scene.wall_sprites):
             lefts = [scene._snapped_terrain_left(piece) for piece in terrain]
             assert lefts == sorted(lefts)
+
+
+def sweep_camera(camera, *, camera_xs) -> None:
+    """Snap the camera to each x in turn (every parallax layer redraws, checking its band)."""
+    for camera_x in camera_xs:
+        camera.snap_to(target_x=float(camera_x), target_y=0.0)
+
+
+class TestParallaxLayerBands:
+    """The parallax layers declare the rows they draw in, and draw nowhere else."""
+
+    @pytest.fixture(params=[BraveAdventurerScene, PapyrusBraveAdventurerScene])
+    def strict_scene(self, request: pytest.FixtureRequest) -> BraveAdventurerSceneBase:
+        """Each game's scene in strict mode (--no-unhandled-events, as the tests run it)."""
+        if not pygame.get_init():
+            pygame.init()
+        if pygame.display.get_surface() is None:
+            set_display_mode(size=(800, 480))
+        return request.param(options={'input_mode': 'joystick', 'no_unhandled_events': True})
+
+    def test_the_three_scrolling_layers_declare_a_band_and_verify_it(
+        self, strict_scene: BraveAdventurerSceneBase
+    ):
+        scrolling = [layer for layer in strict_scene.camera._parallax_layers if not layer.is_static]
+
+        assert len(scrolling) == 3
+        assert all(layer.band is not None and layer.verify_band for layer in scrolling)
+        assert all(layer.rect == layer.band == layer.source_rect for layer in scrolling)
+        assert all(layer.rect.height < strict_scene.screen_height for layer in scrolling)
+
+    def test_no_camera_position_draws_outside_a_band(self, strict_scene: BraveAdventurerSceneBase):
+        """Every whole-pixel camera x over the layers' repeats: a draw outside raises."""
+        sweep_camera(strict_scene.camera, camera_xs=(*range(3200), *range(3200, 30000, 41)))
+
+    def test_a_planted_wrong_band_is_caught(self, strict_scene: BraveAdventurerSceneBase):
+        """The check can fail: shrink the dunes' band by a row and a sweep raises."""
+        dunes = next(
+            layer
+            for layer in strict_scene.camera._parallax_layers
+            if layer.draw_function is draw_dunes_and_oasis
+        )
+        band = required(dunes.band, what='the dunes band')
+        dunes.band = pygame.Rect(0, band.top + 1, band.width, band.height - 1)
+
+        with pytest.raises(ValueError, match='outside its band'):
+            sweep_camera(strict_scene.camera, camera_xs=range(3200))
+
+    def test_banded_frames_equal_unbanded_frames(self, strict_scene: BraveAdventurerSceneBase):
+        """Blitting only the bands shows the same pixels as blitting whole layers."""
+        camera = strict_scene.camera
+        layers = [layer for layer in camera._parallax_layers if layer.band is not None]
+        group = pygame.sprite.LayeredDirty(layers)
+        banded = pygame.Surface(SCREEN_SIZE)
+        whole = pygame.Surface(SCREEN_SIZE)
+        for camera_x in range(0, 3000, 17):
+            camera.snap_to(target_x=float(camera_x), target_y=0.0)
+            banded.fill((9, 9, 9))
+            whole.fill((9, 9, 9))
+            for layer in sorted(layers, key=group.get_layer_of_sprite):
+                banded.blit(layer.image, layer.rect, layer.source_rect)
+                whole.blit(layer.image, (0, 0))
+            assert pygame.image.tobytes(banded, 'RGBA') == pygame.image.tobytes(whole, 'RGBA')
+
+    @pytest.mark.draws_frames
+    def test_the_sky_shows_above_the_bands_on_every_frame(
+        self, strict_scene: BraveAdventurerSceneBase
+    ):
+        """Rows above every band keep the sky's gradient, not the flat fill, frame after frame.
+
+        Only the bands are dirty, so the screen above the pyramids is whatever render() put
+        there before the layers drew: the sky gradient
+        (bugs/2026-12-28-parallax-layers-draw-less.md).
+        """
+        screen = required(pygame.display.get_surface(), what='the display')
+        sky = pygame.Surface(screen.get_size(), pygame.SRCALPHA)
+        draw_sky(sky, 0.0, 0.0)
+        for camera_x in range(6):
+            strict_scene.camera.snap_to(target_x=float(camera_x * 7), target_y=0.0)
+            strict_scene.render(screen)
+            for row in (60, 100, 170):
+                assert tuple(screen.get_at((100, row)))[:3] == tuple(sky.get_at((100, row)))[:3]
+
+
+class TestDunesReuseTiles:
+    """The dunes layer composes its frames from tiles, pixel for pixel what drawing them gives."""
+
+    @pytest.fixture(params=[BraveAdventurerScene, PapyrusBraveAdventurerScene])
+    def dunes_scene(self, request: pytest.FixtureRequest) -> BraveAdventurerSceneBase:
+        """Each game's scene in strict mode, so every tile drawn is checked against the band."""
+        if not pygame.get_init():
+            pygame.init()
+        if pygame.display.get_surface() is None:
+            set_display_mode(size=(800, 480))
+        return request.param(options={'input_mode': 'joystick', 'no_unhandled_events': True})
+
+    @staticmethod
+    def dunes_layer(scene: BraveAdventurerSceneBase):
+        return next(
+            layer
+            for layer in scene.camera._parallax_layers
+            if layer.draw_function is draw_dunes_and_oasis
+        )
+
+    @staticmethod
+    def positions_differing_from_a_redraw(*, scene, layer, camera_xs) -> list[int]:
+        """Return the camera positions where the layer's image is not a direct redraw."""
+        differing = []
+        for camera_x in camera_xs:
+            scene.camera.snap_to(target_x=float(camera_x), target_y=0.0)
+            direct = pygame.Surface(layer.image.get_size(), pygame.SRCALPHA)
+            layer.draw_function(direct, *required(layer._drawn_offset, what='the dunes offset'))
+            if pygame.image.tobytes(direct, 'RGBA') != pygame.image.tobytes(layer.image, 'RGBA'):
+                differing.append(camera_x)
+        return differing
+
+    def test_only_the_dunes_reuse_tiles(self, dunes_scene: BraveAdventurerSceneBase):
+        """Only the dunes: composed, the pyramids' wide band costs more than drawn.
+
+        The near ground's sixteen rows cost about the same either way
+        (bugs/2026-12-28-parallax-layers-draw-less.md).
+        """
+        reusing = [
+            layer.draw_function
+            for layer in dunes_scene.camera._parallax_layers
+            if layer.reuse_tiles is not None
+        ]
+
+        assert reusing == [draw_dunes_and_oasis]
+
+    def test_every_camera_position_of_the_level_equals_a_direct_redraw(
+        self, dunes_scene: BraveAdventurerSceneBase
+    ):
+        """Whole level (20 screens = 15200 px, past it too): each whole-pixel camera x, ties too.
+
+        The scroll factor 0.3 makes ten fractional phases, one a tie at 0.5 (round() to even).
+        """
+        layer = self.dunes_layer(dunes_scene)
+
+        assert (
+            self.positions_differing_from_a_redraw(
+                scene=dunes_scene, layer=layer, camera_xs=[*range(3200), *range(3200, 16100, 7)]
+            )
+            == []
+        )
+        assert layer.tile_hits > 4000
+
+    def test_a_planted_dunes_drawing_that_does_not_translate_is_caught(
+        self, dunes_scene: BraveAdventurerSceneBase
+    ):
+        """The comparison can fail: a marker that never scrolls is carried off by the tiles."""
+        layer = self.dunes_layer(dunes_scene)
+        scrolling_dunes = layer.draw_function
+
+        def dunes_with_a_fixed_marker(surface, offset_x, offset_y):
+            scrolling_dunes(surface, offset_x, offset_y)
+            surface.fill((255, 255, 255), (20, 400, 4, 4))
+
+        layer.draw_function = dunes_with_a_fixed_marker
+
+        assert (
+            self.positions_differing_from_a_redraw(
+                scene=dunes_scene, layer=layer, camera_xs=range(500, 1500)
+            )
+            != []
+        )
+
+    def test_a_walk_of_the_level_with_changing_speeds_hits_the_tiles_and_fits_the_cap(
+        self, dunes_scene: BraveAdventurerSceneBase
+    ):
+        """Count: jittered frame times and speeds; tiles are found 99% of the time within the cap.
+
+        The measured working set is 16 MiB (see DUNES_TILE_CACHE_BYTES); this walk covers the
+        level once.
+        """
+        layer = self.dunes_layer(dunes_scene)
+        sample = random.Random(20261228)
+        position, speed = 1000.0, 160.0
+        for _ in range(12000):
+            frame_seconds = sample.choice((1 / 60, 1 / 60, 1 / 55, 1 / 70, 1 / 30))
+            if sample.random() < 0.02:
+                speed = sample.choice((0, 80, 160, 240, 320, -120, 200))
+            position = max(0.0, min(15200.0, position + speed * frame_seconds))
+            dunes_scene.camera.snap_to(target_x=position, target_y=0.0)
+            assert layer._tile_bytes <= layer.tile_cache_bytes
+
+        lookups = layer.tile_hits + layer.tile_misses
+        assert lookups > 5000
+        assert layer.tile_hits / lookups > 0.99

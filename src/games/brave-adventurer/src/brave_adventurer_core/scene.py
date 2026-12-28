@@ -51,6 +51,11 @@ from brave_adventurer_core.constants import (
     STONE_WALL_WIDTH,
 )
 from brave_adventurer_core.drawing import (
+    DUNES_BAND_ROWS,
+    DUNES_TILE_CACHE_BYTES,
+    NEAR_GROUND_BAND_ROWS,
+    PYRAMIDS_BAND_ROWS,
+    band_for_rows,
     draw_dunes_and_oasis,
     draw_near_ground_details,
     draw_pyramids,
@@ -64,7 +69,7 @@ from brave_adventurer_core.fonts import (
 )
 from brave_adventurer_core.levels import LEVEL_1
 from brave_adventurer_core.sounds import EFFECTS, BraveAdventurerSounds, request_sounds
-from glitchygames.camera import Camera2D, FollowAxes
+from glitchygames.camera import Camera2D, FollowAxes, TileAxes
 from glitchygames.collision.detection import WorldRectSprite, snapped_world_position
 from glitchygames.collision.layers import collision_rect_offset, get_sprite_collision_rect
 from glitchygames.collision.solids import (
@@ -165,6 +170,8 @@ class BraveAdventurerSceneBase(Scene):
         )
         self.camera.set_bounds(min_x=0.0)
 
+        # Strict mode (--no-unhandled-events, on in tests) checks every layer's declared band
+        strict_layer_bands = bool(self.options.get('no_unhandled_events', False))
         self.camera.add_background_layer(
             scroll_factor=PARALLAX_SKY,
             draw_function=draw_sky,
@@ -176,18 +183,44 @@ class BraveAdventurerSceneBase(Scene):
             draw_function=draw_pyramids,
             layer_depth=LAYER_FAR_BACKGROUND,
             groups=self.all_sprites,
+            band=band_for_rows(
+                rows=PYRAMIDS_BAND_ROWS,
+                screen_width=self.screen_width,
+                screen_height=self.screen_height,
+            ),
+            verify_band=strict_layer_bands,
         )
         self.camera.add_background_layer(
             scroll_factor=PARALLAX_MID,
             draw_function=draw_dunes_and_oasis,
             layer_depth=LAYER_MID_BACKGROUND,
             groups=self.all_sprites,
+            band=band_for_rows(
+                rows=DUNES_BAND_ROWS,
+                screen_width=self.screen_width,
+                screen_height=self.screen_height,
+            ),
+            verify_band=strict_layer_bands,
+            # The dunes are the one layer worth reusing tiles for (see
+            # bugs/2026-12-28-parallax-layers-draw-less.md): composing a frame from tiles costs a
+            # third of redrawing it, but the pyramids' wide band costs more composed than drawn,
+            # and the near ground's 16-row band is cheap either way. Its ten phases (the scroll
+            # factor 0.3) of two 560 KB tiles are the working set; DUNES_TILE_CACHE_BYTES holds
+            # them with room
+            reuse_tiles=TileAxes.X,
+            tile_cache_bytes=DUNES_TILE_CACHE_BYTES,
         )
         self.camera.add_background_layer(
             scroll_factor=PARALLAX_NEAR,
             draw_function=draw_near_ground_details,
             layer_depth=LAYER_NEAR_BACKGROUND,
             groups=self.all_sprites,
+            band=band_for_rows(
+                rows=NEAR_GROUND_BAND_ROWS,
+                screen_width=self.screen_width,
+                screen_height=self.screen_height,
+            ),
+            verify_band=strict_layer_bands,
         )
 
         # Build the level (creates ground, walls, enemies, collectibles: the shared terrain,
@@ -1085,8 +1118,9 @@ class BraveAdventurerSceneBase(Scene):
             screen: The display surface to render to.
 
         """
-        # Fill with sky color
-        screen.fill(SKY_COLOR)
+        # The sky gradient (not a flat fill): only the parallax layers' bands are dirty, so the
+        # rows above them show what is here (bugs/2026-12-28-parallax-layers-draw-less.md)
+        draw_sky(screen, 0.0, 0.0)
         self._show_score_and_lives()
 
         # Draw all sprites via the engine's LayeredDirty system (the HUD labels last, on top)

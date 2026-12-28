@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 import pygame
 import pytest
 
+from glitchygames.checks import required
 from glitchygames.effects.shake import ShakeTarget
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.randomness import capture_stream_states, reset_streams
@@ -2418,3 +2419,93 @@ def test_one_escape_asks_to_quit_once():
             pytest.fail(f'The street is not up: {game.manager.active_scene}')
 
         assert game.quits_asked_for_by(pygame.K_ESCAPE) == (0, 1)
+
+
+def yard_layer(scene: NeighborhoodScene):
+    """Return the scene's one yard layer (the camera's only background layer)."""
+    (layer,) = required(scene.camera, what='the neighborhood camera')._parallax_layers
+    return layer
+
+
+def snap_camera_to(scene: NeighborhoodScene, *, left: int, top: int) -> None:
+    """Put the camera's left and top edges at a place in the yard (its lead is the offset)."""
+    scene.camera.snap_to(
+        target_x=float(left) + scene.camera.lead_x, target_y=float(top) + scene.camera.lead_y
+    )
+
+
+def yard_differs_from_a_redraw(*, scene: NeighborhoodScene, camera_positions) -> int:
+    """Count the camera positions where the yard layer's tiled image is not a direct redraw."""
+    from zombies_aint_my_neighbors.neighborhood import draw_yard
+
+    layer = yard_layer(scene)
+    differing = 0
+    for camera_x, camera_y in camera_positions:
+        snap_camera_to(scene, left=camera_x, top=camera_y)
+        direct = pygame.Surface(layer.image.get_size(), pygame.SRCALPHA)
+        draw_yard(direct, *required(layer._drawn_offset, what='the yard offset'))
+        differing += pygame.image.tobytes(direct, 'RGBA') != pygame.image.tobytes(
+            layer.image, 'RGBA'
+        )
+    return differing
+
+
+def yard_camera_positions() -> list[tuple[int, int]]:
+    """Return camera positions over the yard: whole rows, whole columns and scattered points."""
+    from zombies_aint_my_neighbors.neighborhood import YARD_HEIGHT, YARD_WIDTH
+
+    columns = YARD_WIDTH - SCREEN_WIDTH
+    rows = YARD_HEIGHT - SCREEN_HEIGHT
+    sample = random.Random(20261228)
+    return [
+        *((x, 0) for x in range(columns + 1)),
+        *((x, rows) for x in range(0, columns + 1, 3)),
+        *((0, y) for y in range(rows + 1)),
+        *((columns, y) for y in range(0, rows + 1, 3)),
+        *((sample.randint(0, columns), sample.randint(0, rows)) for _ in range(1500)),
+    ]
+
+
+def test_the_yard_composed_from_tiles_equals_a_direct_redraw_everywhere():
+    """Along both edges of every axis and at scattered points, tiles equal draw_yard bit for bit."""
+    scene = neighborhood()
+
+    assert yard_differs_from_a_redraw(scene=scene, camera_positions=yard_camera_positions()) == 0
+    # It really composed from tiles (a layer that always redrew would pass the comparison too)
+    assert yard_layer(scene).tile_hits > 4000
+
+
+def test_a_yard_drawing_that_does_not_translate_is_caught():
+    """The comparison can fail: a marker that stays on the screen is carried off by the tiles."""
+    from zombies_aint_my_neighbors.neighborhood import draw_yard
+
+    scene = neighborhood()
+
+    def yard_with_a_fixed_marker(surface, offset_x, offset_y):
+        draw_yard(surface, offset_x, offset_y)
+        surface.fill((255, 255, 255), (5, 5, 4, 4))
+
+    yard_layer(scene).draw_function = yard_with_a_fixed_marker
+    assert yard_differs_from_a_redraw(scene=scene, camera_positions=[(300, 100), (301, 101)]) > 0
+
+
+def test_a_walk_round_the_yard_draws_its_tiles_once_and_stays_in_the_cap():
+    """Count: a walk over the whole yard makes the few tiles it touches, then only hits."""
+    from zombies_aint_my_neighbors.neighborhood import (
+        YARD_HEIGHT,
+        YARD_TILE_CACHE_BYTES,
+        YARD_WIDTH,
+    )
+
+    scene = neighborhood()
+    layer = yard_layer(scene)
+    sample = random.Random(7)
+    camera_x, camera_y = 0, 0
+    for _ in range(4000):
+        camera_x = max(0, min(YARD_WIDTH - SCREEN_WIDTH, camera_x + sample.randint(-4, 4)))
+        camera_y = max(0, min(YARD_HEIGHT - SCREEN_HEIGHT, camera_y + sample.randint(-4, 4)))
+        snap_camera_to(scene, left=camera_x, top=camera_y)
+        assert layer._tile_bytes <= YARD_TILE_CACHE_BYTES
+
+    assert layer.tile_misses <= 9
+    assert layer.tile_hits > 100 * layer.tile_misses

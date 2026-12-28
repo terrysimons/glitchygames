@@ -42,7 +42,7 @@ from glitchygames.lighting.pipeline import (
 from glitchygames.lighting.shape import DEFAULT_SHAPE_STRATEGY, DistanceBevelParameters
 from glitchygames.recording_history import frame_content_hash
 from glitchygames.scenes import Scene
-from glitchygames.sprites import Sprite, SpriteFactory
+from glitchygames.sprites import SpriteFactory
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 from glitchygames.sprites.root_sprite import RootSprite
 from glitchygames.sprites.sprite import Sprite
