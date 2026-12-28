@@ -85,8 +85,12 @@ numpy, pydantic, pygame-ce and tenacity (`src/apps/bitmappy/pyproject.toml`).
   message) and no second target handles the file. The film strips and the canvas take the same
   picture formats (.png, .jpg, .jpeg, .bmp, .gif: the one list `PICTURE_EXTENSIONS` in
   `drop_answer.py`, read by both and by the refusals), the canvas also sprite files (.toml); every
-  picture is converted in memory as a .png is. A drop on no target says nothing
-  (bugs/2026-12-27-bitmappy-drops-that-are-not-taken-say-why.md). In a
+  picture is converted in memory as a .png is. A film strip that raises during a drop refuses it
+  with its error, shown through the failed load's own message: the strips after it and the canvas
+  are not asked. A drop on no target says nothing
+  (bugs/2026-12-27-bitmappy-drops-that-are-not-taken-say-why.md). A good drop leaves the canvas's
+  pixel list and redraw to the canvas's own load: the drop sets nothing up a second time
+  (bugs/2026-12-28-bitmappy-drop-path-follow-ups.md). In a
   browser a Save whose download the page cannot start is shown like a failed save ("Error saving
   NAME: why") and does not count as saved.
 

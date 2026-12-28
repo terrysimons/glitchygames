@@ -38,7 +38,6 @@ from bitmappy.onion_skinning import get_onion_skinning_manager
 from glitchygames import events
 from glitchygames.checks import required
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
-from glitchygames.sprites.frame import SpriteFrame
 from glitchygames.ui.dialogs import (
     ConfirmationDialogScene,
     LoadDialogScene,
@@ -146,38 +145,11 @@ def _declines(event: events.DropFileEvent) -> DropAnswer:
     return not_mine()
 
 
-class FakeMiniView:
-    """The canvas mini view: pixels, dirty flags and redraw count."""
-
-    def __init__(self) -> None:
-        """Start with no pixels and no redraws."""
-        self.pixels: list[tuple[int, ...]] = []
-        self.dirty = 0
-        self.redraw_count = 0
-
-    def force_redraw(self) -> None:
-        """Count a redraw."""
-        self.redraw_count += 1
-
-
-class FakeAnimatedSprite:
-    """An animated sprite with named animations of real SpriteFrames."""
-
-    def __init__(self, animations: dict[str, list[SpriteFrame]]) -> None:
-        """Hold the animations by name."""
-        self.animation_data = animations
-
-    @property
-    def animations(self) -> dict[str, list[SpriteFrame]]:
-        """Each animation's frames, by name (AnimatedSprite.animations)."""
-        return self.animation_data
-
-
 class StandInCanvas:
     """The editor's canvas as FileIOManager uses it (``protocols.FileIOCanvas``).
 
-    A drop target (where it is and its size in pixels) and what loads a file: a load gives it
-    the fixed animated sprite it was built with.
+    A drop target (where it is and its size in pixels) and what loads a file. Its ``pixels`` start
+    empty: the canvas's own load sets them, so a test sees whether the drop wrote any.
     """
 
     def __init__(
@@ -186,16 +158,11 @@ class StandInCanvas:
         rect: pygame.Rect | None = None,
         pixels_across: int = 32,
         pixels_tall: int = 32,
-        animated_sprite: FakeAnimatedSprite | None = None,
-        mini_view: FakeMiniView | None = None,
     ) -> None:
-        """Hold where the canvas is, its size and the sprite to load; start with no pixels."""
+        """Hold where the canvas is and its size; start with no pixels."""
         self.rect = rect
         self.pixels_across = pixels_across
         self.pixels_tall = pixels_tall
-        self._sprite_to_load = animated_sprite
-        self.animated_sprite: FakeAnimatedSprite | None = None
-        self.mini_view = mini_view
         self.loaded_paths: list[str] = []
         self.pixels: list[tuple[int, ...]] = []
         self.dirty = 0
@@ -205,14 +172,13 @@ class StandInCanvas:
         self.reported_refusals: list[tuple[str, str]] = []
 
     def on_load_file_event(self, event: events.HashableEvent | str) -> bool:
-        """Load the configured sprite, remembering the requested file.
+        """Remember the requested file.
 
         Returns:
             True: the load finished.
 
         """
         self.loaded_paths.append(str(event))
-        self.animated_sprite = self._sprite_to_load
         return True
 
     def _update_border_thickness(self) -> None:
@@ -231,19 +197,6 @@ class StandInCanvas:
         """Count repaint requests and mark the canvas, as the real canvas's request does."""
         self.redraw_count += 1
         self.dirty = 1
-
-
-def _two_by_one_frame() -> SpriteFrame:
-    """Build a 2x1 frame: a transparent magenta pixel and an opaque red one.
-
-    Returns:
-        The frame.
-
-    """
-    surface = pygame.Surface((2, 1), pygame.SRCALPHA)
-    surface.set_at((0, 0), (255, 0, 255, 0))
-    surface.set_at((1, 0), (255, 0, 0, 255))
-    return SpriteFrame(surface)
 
 
 @pytest.fixture
@@ -316,8 +269,8 @@ class TestOnDropFileEvent:
     @pytest.mark.expected_log(
         'ERROR', 'game.tools.bitmappy.file_io', 'Error in film strip drop handler'
     )
-    def test_film_strip_error_moves_on_to_the_next_strip(self, tmp_path):
-        """A film strip that raises is logged and the next strip still gets the drop."""
+    def test_film_strip_error_ends_the_drop_as_a_refusal_with_its_error(self, tmp_path):
+        """A film strip that raises refuses the drop with its error; the next strip is not asked."""
         dropped_file = tmp_path / 'sprite.toml'
         dropped_file.write_text(CONVERTED_TOML, encoding='utf-8')
         handled_events: list[object] = []
@@ -339,8 +292,10 @@ class TestOnDropFileEvent:
 
         answer = FileIOManager(editor)._try_film_strip_drop(_drop_event(file_path=dropped_file))
 
-        assert answer.outcome is DropOutcome.TAKEN
-        assert len(handled_events) == 1
+        assert answer.outcome is DropOutcome.REFUSED
+        assert isinstance(answer.error, ValueError)
+        assert str(answer.error) == 'broken strip'
+        assert handled_events == []
 
     def test_a_strip_that_refuses_the_drop_ends_the_pass(self):
         """A refusal is an answer: the strips after it are not asked."""
@@ -665,27 +620,21 @@ class TestValidateTomlContent:
 class TestLoadDroppedFile:
     """Test loading a dropped sprite file or picture into the canvas."""
 
-    def test_first_frame_pixels_reach_the_canvas_and_mini_view(self, restore_onion_skinning):
-        """The first frame's pixels are copied, transparent magenta made opaque."""
-        mini_view = FakeMiniView()
-        canvas_sprite = StandInCanvas(
-            animated_sprite=FakeAnimatedSprite({'idle': [_two_by_one_frame()]}),
-            mini_view=mini_view,
-        )
+    def test_the_drop_leaves_the_pixels_to_the_canvas_load(self, restore_onion_skinning):
+        """The canvas's load sets its pixel list up (the real editor's tests read it): not the drop.
+
+        The drop used to copy the first frame into the canvas and the mini view, and to redraw
+        again, which the load had done.
+        """
+        canvas_sprite = StandInCanvas()
         editor = StandInEditor(canvas=canvas_sprite)
 
         FileIOManager(editor)._load_dropped_file('sprite.toml')
 
-        # The transparent pixel stays the key, magenta at alpha 0, on the canvas
-        expected_pixels = [TRANSPARENCY_KEY_COLOR, (255, 0, 0, 255)]
         assert canvas_sprite.loaded_paths == ['sprite.toml']
-        assert canvas_sprite.pixels == expected_pixels
+        assert canvas_sprite.pixels == []
         assert canvas_sprite.border_updates == 1
-        assert canvas_sprite.dirty == 1
-        assert mini_view.pixels == expected_pixels
-        assert mini_view.pixels is not canvas_sprite.pixels
-        assert mini_view.dirty == 1
-        assert mini_view.redraw_count == 1
+        assert canvas_sprite.redraw_count == 1
 
     @pytest.mark.expected_log(
         'WARNING',
@@ -699,39 +648,29 @@ class TestLoadDroppedFile:
         FileIOManager(editor)._load_dropped_file('sprite.toml')
 
     def test_sprite_without_animations_leaves_canvas_pixels_alone(self):
-        """A loaded sprite with no animations transfers no pixels."""
-        canvas_sprite = StandInCanvas(animated_sprite=FakeAnimatedSprite({}))
+        """A loaded sprite with no animations leaves the pixels; the drop asks for one redraw."""
+        canvas_sprite = StandInCanvas()
         canvas_sprite.pixels = [(1, 2, 3, 255)]
         editor = StandInEditor(canvas=canvas_sprite)
 
         FileIOManager(editor)._load_dropped_file('sprite.toml')
 
         assert canvas_sprite.pixels == [(1, 2, 3, 255)]
-        assert canvas_sprite.redraw_count == 2
-
-    def test_animation_without_frames_leaves_canvas_pixels_alone(self):
-        """An animation with no frames transfers no pixels."""
-        canvas_sprite = StandInCanvas(animated_sprite=FakeAnimatedSprite({'idle': []}))
-        canvas_sprite.pixels = [(1, 2, 3, 255)]
-        editor = StandInEditor(canvas=canvas_sprite)
-
-        FileIOManager(editor)._load_dropped_file('sprite.toml')
-
-        assert canvas_sprite.pixels == [(1, 2, 3, 255)]
+        assert canvas_sprite.redraw_count == 1
 
     def test_nothing_loaded_leaves_canvas_pixels_alone(self):
         """A canvas whose load produced no animated sprite keeps its pixels."""
-        canvas_sprite = StandInCanvas(animated_sprite=None)
+        canvas_sprite = StandInCanvas()
         canvas_sprite.pixels = [(1, 2, 3, 255)]
         editor = StandInEditor(canvas=canvas_sprite)
 
         FileIOManager(editor)._load_dropped_file('sprite.toml')
 
         assert canvas_sprite.pixels == [(1, 2, 3, 255)]
-        assert canvas_sprite.redraw_count == 2
+        assert canvas_sprite.redraw_count == 1
 
     def test_a_load_the_canvas_refuses_goes_no_further(self, restore_onion_skinning):
-        """The canvas has shown why: the pixels, the border, the mini view and redraws stay.
+        """The canvas has shown why: the pixels, the border and redraws stay.
 
         bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md: the first frame of the
         sprite the canvas kept was copied into its pixel list, also when another was shown.
@@ -742,12 +681,7 @@ class TestLoadDroppedFile:
                 self.loaded_paths.append(str(event))
                 return False
 
-        mini_view = FakeMiniView()
-        canvas_sprite = RefusingCanvas(
-            animated_sprite=FakeAnimatedSprite({'idle': [_two_by_one_frame()]}),
-            mini_view=mini_view,
-        )
-        canvas_sprite.animated_sprite = FakeAnimatedSprite({'idle': [_two_by_one_frame()]})
+        canvas_sprite = RefusingCanvas()
         canvas_sprite.pixels = [(1, 2, 3, 255), (4, 5, 6, 255)]
 
         FileIOManager(StandInEditor(canvas=canvas_sprite))._load_dropped_file('refused.toml')
@@ -755,7 +689,6 @@ class TestLoadDroppedFile:
         assert canvas_sprite.loaded_paths == ['refused.toml']
         assert canvas_sprite.pixels == [(1, 2, 3, 255), (4, 5, 6, 255)]
         assert (canvas_sprite.border_updates, canvas_sprite.redraw_count) == (0, 0)
-        assert (mini_view.pixels, mini_view.redraw_count) == ([], 0)
         # The canvas reported it itself: the drop does not report it again
         assert canvas_sprite.reported_failures == []
 
@@ -1218,6 +1151,79 @@ class TestARefusedFileChangesNothing:
             canvas = editor.scene.canvas
             assert canvas.animated_sprite.name == 'x'
             assert list(canvas.pixels) == _shown_frame_pixels(editor) == [(9, 9, 9, 255)]
+
+
+def _watch_the_pixel_list_writers(editor: RunningEditor, mocker) -> list[str]:
+    """Note the file of every line that assigns the canvas's pixel list from now on.
+
+    Returns:
+        list[str]: The files, one per assignment, filled as the editor runs.
+
+    """
+    canvas_class = type(editor.scene.canvas)
+    writers: list[str] = []
+
+    def note_pixel_writers(canvas, name, value):
+        if name == 'pixels':
+            # The frame that assigns, not the callers above it
+            writers.append(inspect.stack()[1].filename)
+        object.__setattr__(canvas, name, value)
+
+    mocker.patch.object(canvas_class, '__setattr__', note_pixel_writers)
+    return writers
+
+
+class TestAGoodDropIsLoadedOnceByTheCanvas:
+    """The canvas's load sets its pixel list up; the drop does not do it again.
+
+    After a good drop ``FileIOManager`` copied the first animation's first frame into the pixel
+    list and redrew, the same as the load had left them (and, were there a mini view, its pixels
+    too): one load did it twice
+    (bugs/2026-12-28-bitmappy-drop-path-follow-ups.md).
+    """
+
+    @pytest.mark.draws_frames
+    def test_the_drop_writes_no_pixels_itself(self, tmp_path, mocker):
+        """Every write to the canvas's pixel list during a drop comes from the canvas's own code."""
+        dropped = tmp_path / 'dropped.toml'
+        dropped.write_text(_READABLE_SPRITE_TEXT, encoding='utf-8')
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            editor.settle()
+            writers = _watch_the_pixel_list_writers(editor, mocker)
+
+            _drop_on_the_canvas(editor, dropped)
+
+            assert writers  # the canvas's own load wrote the pixel list
+            assert not [name for name in writers if Path(name).name == 'file_io.py']
+            assert (
+                list(editor.scene.canvas.pixels) == _shown_frame_pixels(editor) == [(9, 9, 9, 255)]
+            )
+
+    @pytest.mark.draws_frames
+    @pytest.mark.expected_log(*_CANVAS_REFUSES)
+    def test_a_sprite_with_an_animation_but_no_frames_is_refused_and_writes_no_pixels(
+        self, tmp_path, mocker
+    ):
+        """An animation whose only frame has no pixels: the canvas load refuses, nothing writes.
+
+        The canvas's load answers False and keeps its sprite and pixel list; the drop writes no
+        pixels of its own, before or after (it used to copy the first frame of the kept sprite).
+        """
+        dropped = tmp_path / 'no_frames.toml'
+        dropped.write_bytes(REFUSED_SPRITE_FILES['blank frame'])
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            editor.settle()
+            loads = mocker.spy(type(editor.scene.canvas), 'on_load_file_event')
+            writers = _watch_the_pixel_list_writers(editor, mocker)
+            sprite_before = editor.scene.canvas.animated_sprite
+            pixels_before = list(editor.scene.canvas.pixels)
+
+            _drop_on_the_canvas(editor, dropped)
+
+            assert loads.spy_return is False
+            assert editor.scene.canvas.animated_sprite is sprite_before
+            assert list(editor.scene.canvas.pixels) == pixels_before
+            assert writers == []
 
 
 def _sprite_file_of_size(path: Path, *, width: int, height: int) -> Path:
@@ -2195,6 +2201,72 @@ class TestEveryDropIsTakenRefusedOrNotMine:
             assert len(canvas_sprite.reported_failures()) == 1
             shown = _notice(editor)
         assert shown.startswith('Error loading sprite: ')
+
+
+class TestAFilmStripThatRaisesEndsTheDrop:
+    """A strip that raises is a refusal that ends the drop, shown once through the one reporter.
+
+    It used to be skipped with a log line, so a drop the strip owned (the pointer over it) went
+    on to the next strip or the canvas, against the one-answer rule
+    (bugs/2026-12-28-bitmappy-drop-path-follow-ups.md).
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.file_io', 'Error in film strip drop handler'
+    )
+    def test_the_canvas_under_a_strip_that_raises_never_sees_the_drop(self, tmp_path, mocker):
+        """A strip over the canvas raises: the canvas loads nothing and the error is shown once."""
+        picture = tmp_path / 'picture.png'
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            canvas_sprite = _WatchedCanvas(editor, mocker)
+            editor.write_picture(picture, color=(12, 200, 34))
+            mocker.patch.object(
+                editor.strip_sprite('strip_1'),
+                'on_drop_file_event',
+                side_effect=ValueError('broken strip'),
+            )
+            sprite_before = editor.scene.canvas.animated_sprite
+
+            _drop_on_the_canvas(editor, picture)
+
+            assert canvas_sprite.loaded_paths() == []
+            assert editor.scene.canvas.animated_sprite is sprite_before
+            ((file_name, error),) = canvas_sprite.reported_failures()
+            assert file_name == str(picture)
+            assert str(error) == 'broken strip'
+            shown = _notice(editor)
+        assert shown.startswith('Error loading sprite: ')
+        assert 'broken strip' in shown
+
+    @pytest.mark.draws_frames
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.file_io', 'Error in film strip drop handler'
+    )
+    def test_the_strips_after_one_that_raises_are_not_asked(self, tmp_path, mocker):
+        """Two strips, the first raises: the second, which would take the picture, is not asked."""
+        picture = tmp_path / 'picture.png'
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            editor.scene.load_opened_file(
+                write_sprite_of_colored_animations(
+                    directory=tmp_path, animation_names=['raises', 'would_take']
+                )
+            )
+            editor.settle()
+            editor.write_picture(picture, color=(12, 200, 34))
+            mocker.patch.object(
+                editor.strip_sprite('raises'),
+                'on_drop_file_event',
+                side_effect=OSError('broken strip'),
+            )
+            asked_next = mocker.spy(editor.strip_sprite('would_take'), 'on_drop_file_event')
+
+            editor.drop_file_at(
+                picture, position=editor.frame_position(animation='would_take', frame=0)
+            )
+
+            assert asked_next.call_count == 0
+            assert 'broken strip' in _notice(editor)
 
 
 # The smallest valid GIF: one red pixel

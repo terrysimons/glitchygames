@@ -28,6 +28,7 @@ from .drop_answer import (
     DropOutcome,
     not_mine,
     refusal_of_a_kind,
+    refused,
     taken,
 )
 from .toml_processing import sprite_text_from_pixels
@@ -36,7 +37,6 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from glitchygames import events
-    from glitchygames.sprites.animated import SpriteFrame
 
     from .protocols import DropTarget, FileIOCanvas, FileIOEditorContext, LoadingCanvas
 
@@ -127,16 +127,19 @@ class FileIOManager:
             event: The pygame event containing the dropped file information.
 
         Returns:
-            DropAnswer: The first strip's answer that is taken or refused; not mine if no strip
-            has the drop under the pointer.
+            DropAnswer: The first strip's answer that is taken or refused (a strip that raises
+            refuses, with its error); not mine if no strip has the drop under the pointer.
 
         """
         for strip_name, film_strip_sprite in self._film_strip_sprites().items():
             try:
                 answer = film_strip_sprite.on_drop_file_event(event)
-            except AttributeError, TypeError, ValueError, OSError, pygame.error:
+            except (AttributeError, TypeError, ValueError, OSError, pygame.error) as error:
+                # A strip that raises ends the drop as refused, with its error: the next strip or
+                # the canvas must not handle what this one may own, as
+                # bugs/2026-12-28-bitmappy-drop-path-follow-ups.md records
                 self.log.exception('Error in film strip drop handler')
-                continue
+                return refused(error=error)
             if answer.ends_the_drop:
                 self.log.info("Film strip '%s' answered the drop: %s", strip_name, answer.outcome)
                 return answer
@@ -409,8 +412,8 @@ class FileIOManager:
             # whichever frame is shown, as
             # bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md records
             return
-        self._transfer_loaded_sprite_pixels(canvas_sprite)
-        self._finalize_sprite_load(canvas_sprite)
+        # The canvas's load has set its pixel list up and asked for the redraw: nothing more to do
+        self.log.info('Dropped file loaded into editor')
 
     def _load_sprite_into_canvas(self, canvas_sprite: LoadingCanvas, file_path: str) -> bool:
         """Load a sprite file or picture into the canvas sprite (the canvas converts a picture).
@@ -441,89 +444,3 @@ class FileIOManager:
         self.log.info('Forcing canvas redraw with new border settings...')
         canvas_sprite.request_redraw()
         return True
-
-    def _transfer_loaded_sprite_pixels(self, canvas_sprite: LoadingCanvas) -> None:
-        """Transfer pixel data from a loaded animated sprite to the canvas.
-
-        Args:
-            canvas_sprite: The canvas sprite containing the loaded animation.
-
-        """
-        self.log.info('Canvas sprite type: %s', type(canvas_sprite))
-        animated_sprite = canvas_sprite.animated_sprite
-        if animated_sprite is None:
-            return
-
-        self.log.info('Animated sprite loaded: %s', animated_sprite)
-        loaded_animations = animated_sprite.animations
-        animations = list(loaded_animations.keys())
-        self.log.info('Animations: %s', animations)
-        if not animations:
-            return
-
-        first_anim = animations[0]
-        frames = loaded_animations[first_anim]
-        self.log.info("First animation '%s' has %s frames", first_anim, len(frames))
-        if not frames:
-            return
-
-        first_frame = frames[0]
-        self.log.info('First frame size: %s', first_frame.get_size())
-        self._apply_frame_pixels_to_canvas(canvas_sprite, first_frame)
-
-    def _apply_frame_pixels_to_canvas(
-        self,
-        canvas_sprite: LoadingCanvas,
-        first_frame: SpriteFrame,
-    ) -> None:
-        """Apply pixel data from a frame to the canvas.
-
-        Args:
-            canvas_sprite: The canvas sprite to update.
-            first_frame: The first frame of the animation to extract pixels from.
-
-        """
-        self.log.info('Transferring pixel data from loaded sprite to canvas...')
-        frame_surface = first_frame.image
-        frame_width, frame_height = frame_surface.get_size()
-        self.log.info('Frame surface size: %sx%s', frame_width, frame_height)
-
-        # Convert the frame surface to pixel data
-        pixel_data: list[tuple[int, ...]] = []
-        for y in range(frame_height):
-            for x in range(frame_width):
-                # get_at gives all four components: a transparent pixel stays the key, magenta
-                # at alpha 0, as the canvas holds it
-                red, green, blue, alpha = frame_surface.get_at((x, y))
-                pixel_data.append((red, green, blue, alpha))
-
-        # Update canvas pixels
-        canvas_sprite.pixels = pixel_data
-        self.log.info('Transferred %s pixels to canvas', len(pixel_data))
-
-        # Update mini view pixels too
-        mini_view = canvas_sprite.mini_view
-        if mini_view is not None:
-            mini_view.pixels = pixel_data.copy()
-            self.log.info('Updated mini view pixels')
-
-    def _finalize_sprite_load(self, canvas_sprite: LoadingCanvas) -> None:
-        """Finalize sprite loading by forcing redraws (the canvas load already set onion skinning).
-
-        Args:
-            canvas_sprite: The canvas sprite that was loaded.
-
-        """
-        # Force canvas redraw to show the new sprite
-        self.log.info('Forcing canvas redraw after loading...')
-        canvas_sprite.request_redraw()
-
-        # Update mini view if it exists
-        mini_view = canvas_sprite.mini_view
-        if mini_view is not None:
-            self.log.info('Updating mini view...')
-            mini_view.pixels = canvas_sprite.pixels.copy()
-            mini_view.dirty = 1
-            mini_view.force_redraw()
-
-        self.log.info('Dropped file loaded into editor')

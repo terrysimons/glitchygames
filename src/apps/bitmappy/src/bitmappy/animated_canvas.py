@@ -174,9 +174,6 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         # request made after the canvas updated
         self._repaint_requested: bool = False
 
-        # Mini view reference for synchronized pixel updates (set externally)
-        self.mini_view: AnimatedCanvasSprite | None = None
-
         # The mouse drag in progress: set by a left button down on the canvas and by its drag
         # events, cleared on button up (_cleanup_drag_state). _drag_frame is the frame the
         # drag paints, cached on its first drag event (_cache_drag_frame); None between drags
