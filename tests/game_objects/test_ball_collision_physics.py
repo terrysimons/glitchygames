@@ -8,6 +8,7 @@ import pytest
 
 from glitchygames.game_objects.ball import BallSprite
 from glitchygames.movement import Speed
+from tests.game_objects.ball_helpers import place_ball
 
 LOG = logging.getLogger(__name__)
 
@@ -27,9 +28,7 @@ class TestBallCollisionPhysics:
             bounce_top_bottom=True,
             bounce_left_right=False,
         )
-        assert ball.rect is not None
-        ball.rect.x = x
-        ball.rect.y = y
+        place_ball(ball, world_x=x, world_y=y)
         ball.speed = Speed(speed_x, speed_y)
         return ball
 
@@ -461,9 +460,7 @@ class TestBallCollisionEnergyTransfer:
             bounce_top_bottom=True,
             bounce_left_right=False,
         )
-        assert ball.rect is not None
-        ball.rect.x = x
-        ball.rect.y = y
+        place_ball(ball, world_x=x, world_y=y)
         ball.speed = Speed(speed_x, speed_y)
         return ball
 

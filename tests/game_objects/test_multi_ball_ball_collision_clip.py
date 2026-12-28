@@ -15,7 +15,7 @@ import pygame
 
 from glitchygames.display_mode import set_display_mode
 from glitchygames.game_objects.ball import BallSprite
-from tests.game_objects.ball_helpers import drawn_position
+from tests.game_objects.ball_helpers import drawn_position, place_ball
 
 # Number of frames to suppress re-detection of the same ball pair after a collision.
 # For clipping, this means we only count a crossing once, not every frame the
@@ -38,9 +38,7 @@ def _create_random_balls(num_balls):
             bounce_top_bottom=True,
             bounce_left_right=True,
         )
-        assert ball.rect is not None
-        ball.rect.x = draws.randint(100, 700)
-        ball.rect.y = draws.randint(100, 500)
+        place_ball(ball, world_x=draws.randint(100, 700), world_y=draws.randint(100, 500))
         ball.speed.x = draws.uniform(-150, 150)
         ball.speed.y = draws.uniform(-150, 150)
         balls.append(ball)
