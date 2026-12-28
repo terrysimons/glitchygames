@@ -19,7 +19,8 @@ file scans the members' loops (bugs/2026-12-19-games-tick-every-sprite-of-their-
 from __future__ import annotations
 
 from enum import Enum
-from typing import TYPE_CHECKING, Any, cast
+from operator import methodcaller
+from typing import TYPE_CHECKING, Any, TypeIs, cast
 
 import pygame
 
@@ -166,7 +167,45 @@ class SpriteHandlerPlans:
             return sprite_method(sprite, handler_name) if handler_name in own_attributes else None
         return sprite_method(sprite, handler_name)
 
-    def is_kind_of(self, sprite: object, kind: type) -> bool:
+    def call_on_each_present(
+        self,
+        *,
+        sprites: Iterable[object],
+        present: Container[Any],
+        handler_name: str,
+        arguments: tuple[object, ...] = (),
+    ) -> None:
+        """Call a handler on each sprite that has it and is still present when its turn comes.
+
+        The whole of a per-frame pass (``Scene.tick_sprites``) in one place, so that a sprite of a
+        class that defines the handler is called with no per-sprite call into this object: the
+        pass is as ask-first as ``handler_for_sprite`` but a function call cheaper per sprite
+        (bugs/2026-12-28-tick-pass-asked-every-sprite-every-frame.md). A sprite removed by an
+        earlier call is passed over; one removed and added back is called.
+
+        Args:
+            sprites: What to walk (the caller's snapshot of its group).
+            present: Whether a sprite is still present, asked with ``in`` as each is reached
+                (``membership_check``, or a pygame group's ``spritedict``).
+            handler_name: The handler or hook (``dt_tick``).
+            arguments: What it takes.
+
+        """
+        reach_by_class = self._reach_by_handler.setdefault(handler_name, {})
+        # One C-level call per sprite: look the handler up on it and call it with the arguments
+        call_handler = methodcaller(handler_name, *arguments)
+        defined = _Reach.DEFINED
+        for sprite in sprites:
+            if sprite not in present:
+                continue
+            if reach_by_class.get(type(sprite)) is defined:
+                call_handler(sprite)
+                continue
+            handler = self.handler_for_sprite(sprite, handler_name)
+            if handler is not None:
+                handler(*arguments)
+
+    def is_kind_of[Kind](self, sprite: object, kind: type[Kind]) -> TypeIs[Kind]:
         """Return whether the sprite is of the kind (``isinstance``), decided once per class.
 
         Args:

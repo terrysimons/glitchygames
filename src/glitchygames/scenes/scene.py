@@ -4438,6 +4438,7 @@ def pin_dirty_rect_drawing(group: object) -> None:
 
 
 _NESTED_SPRITES_NAME = 'update_nested_sprites'
+_TICK_NAME = 'dt_tick'
 
 
 class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
@@ -5007,6 +5008,10 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         that frame); one removed and added back is ticked; one added by a tick waits for the next
         frame, as the walk is of the group's own snapshot.
 
+        What a sprite's class needs is decided once per class, on first sight, and kept on this
+        scene (``_sprite_handler_plans``, as ``update`` does), so a frame makes no by-name lookup
+        per sprite (bugs/2026-12-28-tick-pass-asked-every-sprite-every-frame.md).
+
         Presence is asked of the group's ``spritedict`` (pygame's own membership dict) and not
         with ``sprite in group``: that goes through ``has()`` and ``has_internal()`` for each
         sprite, which was most of the walk's time (about 4 times the old loop, against about 1.1).
@@ -5016,10 +5021,12 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
 
         """
         group = self.all_sprites
-        spritedict = group.spritedict
-        for sprite in group.sprites():
-            if sprite in spritedict:
-                call_sprite_handler(sprite, 'dt_tick', dt)
+        self._sprite_handler_plans.call_on_each_present(
+            sprites=group.sprites(),
+            present=group.spritedict,
+            handler_name=_TICK_NAME,
+            arguments=(dt,),
+        )
 
     @override
     def update(self: Self) -> None:

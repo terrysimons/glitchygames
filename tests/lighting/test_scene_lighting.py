@@ -8,6 +8,7 @@ import numpy as np
 import pygame
 import pytest
 
+from glitchygames import sprite_calls as sprite_calls_module
 from glitchygames.collision.bounds import opaque_bounds
 from glitchygames.lighting import scene as scene_lighting_module
 from glitchygames.lighting.color import linear_to_srgb
@@ -226,6 +227,33 @@ def test_a_sprite_that_is_not_animated_is_never_lit():
     assert not scene.lighting.is_lit(sprite=plain)
     assert plain.image is image
     assert image.get_at((0, 0))[:3] == (10, 20, 30)
+
+
+def test_the_lighting_step_decides_once_per_class_whether_a_sprite_is_animated(mocker):
+    """Each sprite class is asked about once, not each sprite each frame.
+
+    The test gap (bugs/2026-12-28-tick-pass-asked-every-sprite-every-frame.md): tests checked
+    which sprites were lit, never how often the step asked each sprite's type (an ABC check, per
+    sprite per frame).
+    """
+    scene = lit_scene()
+    for _ in range(5):
+        image = pygame.Surface((4, 4))
+        plain = PlainSprite()
+        plain.image = image
+        plain.rect = image.get_rect()
+        scene.all_sprites.add(plain)
+    decisions = mocker.patch.object(
+        sprite_calls_module, 'issubclass', wraps=issubclass, create=True
+    )
+
+    for _ in range(3):
+        update_and_light(scene=scene)
+
+    # One decision for the class by the scene's update pass, one by the lighting step: neither
+    # asks again per sprite or per frame
+    assert decisions.call_count == 2
+    assert not any(scene.lighting.is_lit(sprite=sprite) for sprite in scene.all_sprites)
 
 
 def test_all_animated_lights_every_animated_sprite():

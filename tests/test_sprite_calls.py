@@ -272,3 +272,76 @@ class TestSpriteHandlerPlans:
         assert plans.is_kind_of(sprite, pygame.sprite.Group) is False
         assert plans.is_kind_of(_OwnHookSprite(), RootSprite) is True
         assert plans.is_kind_of(_EmptyHookSprite(), _OwnHookSprite) is False
+
+
+class _RecordingSprite(pygame.sprite.DirtySprite):
+    """A sprite that notes each ``tick`` it is called with."""
+
+    def __init__(self, *, log: list[str]) -> None:
+        super().__init__()
+        self.log = log
+
+    def tick(self, amount: float) -> None:
+        self.log.append(f'{id(self)}:{amount}')
+
+
+class TestCallOnEachPresent:
+    """``call_on_each_present`` is the per-frame pass: ask first, per class, in the walk's order."""
+
+    def test_each_present_sprite_is_called_in_order_with_the_arguments(self):
+        log: list[str] = []
+        sprites = [_RecordingSprite(log=log) for _ in range(3)]
+
+        _plans().call_on_each_present(
+            sprites=sprites, present=set(sprites), handler_name='tick', arguments=(0.5,)
+        )
+
+        assert log == [f'{id(sprite)}:0.5' for sprite in sprites]
+
+    def test_a_sprite_that_is_not_present_when_its_turn_comes_is_passed_over(self):
+        log: list[str] = []
+        first, second = _RecordingSprite(log=log), _RecordingSprite(log=log)
+        present = {first, second}
+
+        class Removing(_RecordingSprite):
+            def tick(self, amount):
+                super().tick(amount)
+                present.discard(second)
+
+        remover = Removing(log=log)
+        present.add(remover)
+        _plans().call_on_each_present(
+            sprites=[remover, second, first], present=present, handler_name='tick', arguments=(1,)
+        )
+
+        assert log == [f'{id(remover)}:1', f'{id(first)}:1']
+
+    def test_sprites_without_the_handler_are_passed_over_and_one_with_its_own_is_called(self):
+        log: list[str] = []
+
+        class GivenItsOwn(pygame.sprite.DirtySprite):
+            def __init__(self):
+                super().__init__()
+                self.tick = lambda amount: log.append(f'own:{amount}')
+
+        sprites = [pygame.sprite.DirtySprite(), GivenItsOwn(), _EmptyHookSprite()]
+
+        _plans().call_on_each_present(
+            sprites=sprites, present=set(sprites), handler_name='tick', arguments=(2,)
+        )
+
+        assert log == ['own:2']
+
+    def test_a_class_is_decided_once_over_many_calls(self, mocker):
+        log: list[str] = []
+        sprites = [_RecordingSprite(log=log) for _ in range(4)]
+        plans = _plans()
+        decide = mocker.spy(plans, '_decide')
+
+        for _ in range(3):
+            plans.call_on_each_present(
+                sprites=sprites, present=set(sprites), handler_name='tick', arguments=(1,)
+            )
+
+        assert decide.call_count == 1
+        assert len(log) == 12
