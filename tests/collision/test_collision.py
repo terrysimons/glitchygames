@@ -6,6 +6,7 @@ import pygame
 import pytest
 
 from glitchygames.collision import (
+    CollisionLayer,
     CollisionManager,
     check_aabb_overlap,
     compute_push_out,
@@ -1148,3 +1149,162 @@ class TestCallbacksThatRemoveSprites:
         manager.check_single(player, 'cogs', callback=collect)
 
         assert collected == [first_cog, second_cog]
+
+
+class _CountingLayer(CollisionLayer):
+    """A layer that counts how often its sprites are read (each read is a walk of the layer)."""
+
+    def __init__(self, name: str) -> None:
+        """Start with no reads counted."""
+        super().__init__(name)
+        self.walks = 0
+
+    @property
+    def sprites(self) -> list:
+        """The sprites, counting the read."""
+        self.walks += 1
+        return self._sprites
+
+
+class TestAPassDoesNotRescanTheLayersAfterEveryCallback:
+    """A pass walks a layer again only after a callback changed it, not after every callback.
+
+    Bundle 9 rebuilt the removed-sprite state from a full walk of both layers after every callback,
+    so a pass cost callbacks x layer size (10 bullets all overlapping 300 enemies: 1.4 to 108 ms).
+    Counted in walks, not time: the normal suite holds no wall-clock claims.
+    """
+
+    @staticmethod
+    def _recorder(hits):
+        return lambda *pair: hits.append(pair)
+
+    def _run_overlap(self, manager):
+        hits = []
+        manager.check_overlap('bullets', 'enemies', callback=self._recorder(hits))
+        return hits
+
+    @staticmethod
+    def _counted_layers(*, bullet_count: int, enemy_count: int):
+        manager = CollisionManager()
+        bullets = _CountingLayer('bullets')
+        enemies = _CountingLayer('enemies')
+        manager._layers['bullets'] = bullets
+        manager._layers['enemies'] = enemies
+        for _ in range(bullet_count):
+            bullets.add(KillableSprite(world_x=100.0, world_y=100.0))
+        for _ in range(enemy_count):
+            enemies.add(KillableSprite(world_x=100.0, world_y=100.0))
+        bullets.walks = 0
+        enemies.walks = 0
+        return manager, bullets, enemies
+
+    def test_callbacks_that_change_nothing_do_not_walk_the_layers_again(self):
+        """Walks stay the same whether 4 or 200 callbacks run: only the snapshots walk."""
+        walks = []
+        for enemy_count in (2, 50):
+            manager, bullets, enemies = self._counted_layers(
+                bullet_count=4, enemy_count=enemy_count
+            )
+            hits = self._run_overlap(manager)
+
+            assert len(hits) == 4 * enemy_count
+            walks.append((bullets.walks, enemies.walks))
+        assert walks[0] == walks[1]
+
+    def test_check_single_walks_the_layer_once_however_many_callbacks_run(self):
+        """One sprite hitting 5 or 100 sprites walks the layer the same number of times."""
+        walks = []
+        for enemy_count in (5, 100):
+            manager, _bullets, enemies = self._counted_layers(
+                bullet_count=0, enemy_count=enemy_count
+            )
+            hits = []
+
+            manager.check_single(
+                KillableSprite(world_x=100.0, world_y=100.0),
+                'enemies',
+                callback=self._recorder(hits),
+            )
+
+            assert len(hits) == enemy_count
+            walks.append(enemies.walks)
+        assert walks[0] == walks[1]
+
+    def test_walks_grow_with_the_callbacks_that_changed_a_layer_only(self):
+        """Every callback removes an enemy: each change may be walked for, but no more."""
+        manager, _bullets, enemies = self._counted_layers(bullet_count=1, enemy_count=20)
+        enemy_layer = manager.get_layer('enemies')
+        destroyed = []
+
+        def destroy(_bullet, enemy):
+            destroyed.append(enemy)
+            enemy_layer.remove(enemy)
+
+        manager.check_overlap('bullets', 'enemies', callback=destroy)
+
+        assert len(destroyed) == 20
+        # remove() rebinds nothing: the counted list stays in place and is walked per change
+        assert enemies.walks <= 1 + len(destroyed) * 2
+
+    def test_a_layer_counts_only_changes_to_its_membership(self):
+        """add, remove and clear bump the version when they change the layer, never otherwise."""
+        layer = CollisionManager().add_layer('things')
+        sprite = KillableSprite(world_x=0.0, world_y=0.0)
+        versions = [layer.version]
+
+        layer.add(sprite)
+        versions.append(layer.version)
+        layer.add(sprite)  # already there
+        versions.append(layer.version)
+        layer.remove(KillableSprite(world_x=1.0, world_y=1.0))  # never there
+        versions.append(layer.version)
+        layer.clear()
+        versions.append(layer.version)
+        layer.clear()  # already empty
+        versions.append(layer.version)
+
+        assert versions == [0, 1, 1, 1, 2, 2]
+
+    def test_a_callback_that_clears_a_layer_ends_the_pass_for_its_sprites(self):
+        """clear() removes every snapshot sprite: none is tested after it."""
+        manager, _bullets, enemies = self._counted_layers(bullet_count=1, enemy_count=5)
+        hits = []
+
+        def clear_enemies(_bullet, enemy):
+            hits.append(enemy)
+            manager.get_layer('enemies').clear()
+
+        manager.check_overlap('bullets', 'enemies', callback=clear_enemies)
+
+        assert len(hits) == 1
+        assert enemies.sprites == []
+
+    def test_each_sprite_rect_is_read_once_between_callbacks_and_fresh_after_one(self, mocker):
+        """No callback: one read per sprite in a same-layer pass; a callback's move is seen."""
+        from glitchygames.collision import layers
+
+        spy = mocker.spy(layers, 'get_sprite_collision_rect')
+        manager = CollisionManager()
+        crowd = manager.add_layer('crowd')
+        sprites = [KillableSprite(world_x=float(index * 100), world_y=0.0) for index in range(30)]
+        for sprite in sprites:
+            crowd.add(sprite)
+
+        manager.check_overlap('crowd', 'crowd', callback=lambda *_pair: None)
+
+        assert spy.call_count == len(sprites)
+
+        # A callback moves the first sprite onto the third: the later pair sees it there.
+        hits = []
+
+        def move_first_onto_third(first, second):
+            hits.append((first, second))
+            first.world_x = sprites[2].world_x
+            first.rect = _default_rect(first.world_x, 0.0)
+
+        sprites[1].world_x = sprites[0].world_x
+        sprites[1].rect = _default_rect(sprites[1].world_x, 0.0)
+        manager.check_overlap('crowd', 'crowd', callback=move_first_onto_third)
+
+        assert hits[0] == (sprites[0], sprites[1])
+        assert (sprites[0], sprites[2]) in hits

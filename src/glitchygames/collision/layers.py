@@ -46,6 +46,9 @@ class CollisionLayer:
         """Initialize the collision layer."""
         self.name = name
         self._sprites: list[Any] = []
+        # Counts the changes to the membership (add, remove, clear that changed it), so a
+        # collision pass walks the layer again only after a callback changed it.
+        self.version = 0
 
     def add(self, sprite: object) -> None:
         """Add a sprite to this layer.
@@ -56,6 +59,7 @@ class CollisionLayer:
         """
         if sprite not in self._sprites:
             self._sprites.append(sprite)
+            self.version += 1
 
     def remove(self, sprite: object) -> None:
         """Remove a sprite from this layer.
@@ -66,10 +70,13 @@ class CollisionLayer:
         """
         if sprite in self._sprites:
             self._sprites.remove(sprite)
+            self.version += 1
 
     def clear(self) -> None:
         """Remove all sprites from this layer."""
-        self._sprites.clear()
+        if self._sprites:
+            self._sprites.clear()
+            self.version += 1
 
     @property
     def sprites(self) -> list[Any]:
@@ -188,32 +195,35 @@ class CollisionManager:
         # Snapshots: callbacks may change the layers while we iterate
         sprites_a = list(layer_a.sprites)
         all_sprites_b = sprites_a if same_layer else list(layer_b.sprites)
-        alive_at_start = {
-            id(sprite) for sprite in (*sprites_a, *all_sprites_b) if _is_alive_in_a_group(sprite)
-        }
-        removed_ids: set[int] = set()
+        watch = _PassWatch(layer_snapshots=[(layer_a, sprites_a), (layer_b, all_sprites_b)])
+        # No callback has run yet, so nothing is gone: the pair loop asks only once one has.
+        watching = False
+        # Only a callback can change where a sprite is, so each sprite's rect is worked out once
+        # between callbacks (a same-layer pass meets each sprite once per sprite before it) and
+        # the memo is dropped after every callback: later pairs read rects fresh.
+        rects: dict[int, pygame.Rect] = {}
 
         for index_a, sprite_a in enumerate(sprites_a):
-            if id(sprite_a) in removed_ids:
+            if watching and watch.is_gone(sprite_a):
                 continue
-            rect_a = get_sprite_collision_rect(sprite_a)
+            rect_a = _memoized_collision_rect(rects, sprite_a)
 
             sprites_b = all_sprites_b[index_a + 1 :] if same_layer else all_sprites_b
 
             for sprite_b in sprites_b:
-                if id(sprite_a) in removed_ids:
-                    break
-                if id(sprite_b) in removed_ids:
+                if watching and watch.is_gone(sprite_b):
                     continue
-                rect_b = get_sprite_collision_rect(sprite_b)
+                rect_b = _memoized_collision_rect(rects, sprite_b)
                 if check_aabb_overlap(rect_a, rect_b):
+                    watch.before_callback()
                     callback(sprite_a, sprite_b)
+                    watching = True
+                    watch.after_callback()
+                    rects.clear()
+                    if watch.is_gone(sprite_a):
+                        break
                     # The callback may have moved sprite_a: later pairs see it there.
-                    rect_a = get_sprite_collision_rect(sprite_a)
-                    removed_ids = _removed_ids(
-                        layer_sprites=[(layer_a, sprites_a), (layer_b, all_sprites_b)],
-                        alive_at_start=alive_at_start,
-                    )
+                    rect_a = _memoized_collision_rect(rects, sprite_a)
 
     def check_single(
         self,
@@ -241,23 +251,20 @@ class CollisionManager:
 
         # Snapshot: the callback may change the layer while we iterate
         others = list(layer.sprites)
-        alive_at_start = {
-            id(member) for member in (sprite, *others) if _is_alive_in_a_group(member)
-        }
-        removed_ids: set[int] = set()
+        watch = _PassWatch(layer_snapshots=[(layer, others)], checked_sprite=sprite)
+        watching = False
         for other in others:
-            if id(sprite) in removed_ids:
-                break
-            if other is sprite or id(other) in removed_ids:
+            if other is sprite or (watching and watch.is_gone(other)):
                 continue
             other_rect = get_sprite_collision_rect(other)
             if check_aabb_overlap(rect, other_rect):
+                watch.before_callback()
                 callback(sprite, other)
+                watching = True
+                watch.after_callback()
+                if watch.is_gone(sprite):
+                    break
                 rect = get_sprite_collision_rect(sprite)
-                removed_ids = _removed_ids(
-                    layer_sprites=[(layer, others)],
-                    alive_at_start=alive_at_start,
-                ) | _killed_ids(sprites=[sprite], alive_at_start=alive_at_start)
 
     @property
     def layer_names(self) -> list[str]:
@@ -299,45 +306,97 @@ def _is_alive_in_a_group(sprite: object) -> bool:
     return _has_alive(sprite) and sprite.alive()
 
 
-def _killed_ids(*, sprites: list[Any], alive_at_start: set[int]) -> set[int]:
-    """Ids of the sprites that were in a group when the pass began and are in none now.
-
-    A sprite that was never in a group is not killed: alive() is False for it from the start.
+def _memoized_collision_rect(rects: dict[int, pygame.Rect], sprite: object) -> pygame.Rect:
+    """A sprite's collision rect, worked out once per memo (the pass clears it after a callback).
 
     Args:
-        sprites: The sprites to look at.
-        alive_at_start: Ids of the sprites that were alive when the pass began.
+        rects: The memo, keyed by sprite id.
+        sprite: The sprite.
 
     Returns:
-        The ids of the killed sprites.
+        What get_sprite_collision_rect returns for it.
 
     """
-    return {id(sprite) for sprite in sprites if id(sprite) in alive_at_start and not sprite.alive()}
+    key = id(sprite)
+    rect = rects.get(key)
+    if rect is None:
+        rect = rects[key] = get_sprite_collision_rect(sprite)
+    return rect
 
 
-def _removed_ids(
-    *,
-    layer_sprites: list[tuple[CollisionLayer, list[Any]]],
-    alive_at_start: set[int],
-) -> set[int]:
-    """Ids of the snapshot sprites a callback removed from their layer or killed.
+class _PassWatch:
+    """What a collision pass needs to know about sprites its callbacks removed or killed.
 
-    Worked out from the layers as they are now, so a sprite removed and added back is not in it.
+    A callback may remove a sprite from its layer or kill it (it was alive in a pygame group when
+    the first callback was about to run, and is in none now); the pass skips such a sprite for
+    its remaining pairs. Nothing changes until a callback runs, so nothing is looked at before
+    the first one. After that:
 
-    Args:
-        layer_sprites: Each layer with the snapshot of its sprites taken when the pass began.
-        alive_at_start: Ids of the sprites that were alive when the pass began.
+    - Membership: the ids of the snapshot sprites no longer in their layer are worked out from
+      the layers as they are now (so a sprite removed and added back is tested again), but only
+      when a layer's ``version`` says a callback changed it. A pass costs the walks its changes
+      need, not one per callback.
+    - Kills: a sprite's ``alive()`` is asked when the sprite is about to be tested, which is
+      the same as asking after the last callback, as only a callback can change it.
 
-    Returns:
-        The ids of the sprites to skip for the rest of the pass.
+    Attributes:
+        layer_snapshots: Each layer with the snapshot of its sprites taken when the pass began.
+        checked_sprite: A sprite outside the snapshots whose kill ends the pass (check_single).
 
     """
-    removed: set[int] = set()
-    for layer, snapshot in layer_sprites:
-        members = {id(sprite) for sprite in layer.sprites}
-        removed.update(id(sprite) for sprite in snapshot if id(sprite) not in members)
-        removed |= _killed_ids(sprites=snapshot, alive_at_start=alive_at_start)
-    return removed
+
+    def __init__(
+        self,
+        *,
+        layer_snapshots: list[tuple[CollisionLayer, list[Any]]],
+        checked_sprite: object | None = None,
+    ) -> None:
+        """Watch the snapshots; nothing is read until the first callback."""
+        self.layer_snapshots = layer_snapshots
+        self.checked_sprite = checked_sprite
+        self._alive_at_start: set[int] = set()
+        self._versions: list[int] = []
+        self._armed = False
+        self._removed_from_layers: set[int] = set()
+
+    def before_callback(self) -> None:
+        """Note, before the first callback runs, who is alive and what each layer holds."""
+        if self._armed:
+            return
+        self._armed = True
+        watched = [sprite for _layer, snapshot in self.layer_snapshots for sprite in snapshot]
+        if self.checked_sprite is not None:
+            watched.append(self.checked_sprite)
+        self._alive_at_start = {id(sprite) for sprite in watched if _is_alive_in_a_group(sprite)}
+        self._versions = [layer.version for layer, _snapshot in self.layer_snapshots]
+
+    def after_callback(self) -> None:
+        """Walk the layers again only if a callback changed one."""
+        versions = [layer.version for layer, _snapshot in self.layer_snapshots]
+        if versions == self._versions:
+            return
+        self._versions = versions
+        removed: set[int] = set()
+        for layer, snapshot in self.layer_snapshots:
+            members = {id(sprite) for sprite in layer.sprites}
+            removed.update(id(sprite) for sprite in snapshot if id(sprite) not in members)
+        self._removed_from_layers = removed
+
+    def is_gone(self, sprite: object) -> bool:
+        """Whether the pass skips a sprite: removed from its layer or killed by a callback.
+
+        Killed means it was alive in a group when the first callback ran and is in none now; a
+        sprite that was never in a group is not killed (alive() is False for it from the start).
+        Only meaningful once a callback has run.
+
+        Returns:
+            True if a callback removed or killed it.
+
+        """
+        key = id(sprite)
+        return key in self._removed_from_layers or (
+            key in self._alive_at_start and not _is_alive_in_a_group(sprite)
+        )
 
 
 class ScreenRectSprite(Protocol):
