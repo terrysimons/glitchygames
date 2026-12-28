@@ -47,11 +47,15 @@ parameters:
   # binaries rather than Python packages, so uv.lock cannot pin them. SYFT_VERSION is the syft that
   # wrote docs/sbom.cyclonedx.json (its metadata.tools, which tests/test_ci_config.py checks): a
   # different syft writes a different SBOM, and the drift check fails. Each release tarball is
-  # checked against its SHA-256 below (the linux_amd64 and linux_arm64 lines of the release's
-  # checksums.txt, https://github.com/anchore/syft/releases,
+  # checked against its SHA-256 below (the linux and darwin, amd64 and arm64 lines of the
+  # release's checksums.txt, https://github.com/anchore/syft/releases,
   # https://github.com/anchore/grype/releases); the scan runs in the checks-linux job (CircleCI's
   # Docker executors are amd64; arm64 for Linux on ARM). The SBOM is the same on every platform
-  # (scripts/generate_sbom.py), so the one macOS wrote is the one Linux checks for drift
+  # (scripts/generate_sbom.py), so the one macOS wrote is the one Linux checks for drift.
+  # These parameters are the one source of the pins: development installs the same versions
+  # (.envrc through scripts/supply_chain_tools.py, which reads this file and checks the darwin
+  # and linux hashes into <platform cache>/glitchygames/tools/<tool>/<version>/), and
+  # nox -s security-scan refuses any other version of either tool
   SYFT_VERSION:
     type: string
     default: "1.57.1"
@@ -61,6 +65,12 @@ parameters:
   SYFT_LINUX_ARM64_SHA256:
     type: string
     default: "aa3d3e07344f590bcce8d31043b752daa76c8a56c2aa34ceeee63c6168152582"
+  SYFT_DARWIN_AMD64_SHA256:
+    type: string
+    default: "2355758c1142982a67b309604c5d75effdbe638a57c771979ea8fd1a16656abc"
+  SYFT_DARWIN_ARM64_SHA256:
+    type: string
+    default: "e0a74a5d2688d1254b4e17b71f068a83215e3625f846265bf6614c7ba06f3a96"
   GRYPE_VERSION:
     type: string
     default: "0.121.3"
@@ -70,6 +80,12 @@ parameters:
   GRYPE_LINUX_ARM64_SHA256:
     type: string
     default: "b7815598d48da78bfd16f5b98ef28e1bb09c03d34fc8c3e350f99b6ccb3c7cba"
+  GRYPE_DARWIN_AMD64_SHA256:
+    type: string
+    default: "65bfb1b3b30d32e9dab156a60003c7146e619f649992be227bf09c9ccbf44f7e"
+  GRYPE_DARWIN_ARM64_SHA256:
+    type: string
+    default: "54336f2cd8cdee8b3d8ea83462561ff7fa9293498054c7c53a193db44bfea4c8"
   # The fingerprint of the deploy key that may push gh-pages (a GitHub deploy key with write
   # access to this repository, its private half in this CircleCI project's SSH keys): the
   # deploy-docs job loads it with add_ssh_keys

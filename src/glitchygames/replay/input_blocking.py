@@ -155,6 +155,14 @@ class EventTypeBlock:
             return
         pygame.event.set_blocked(list(self.event_types))
 
+    def retire(self: Self) -> None:
+        """Drop the snapshot without calling SDL: the types' blocked state is no longer ours.
+
+        For a block ended after another run's engine build stands (``GameEngine.__init__``): the
+        build set SDL's blocked types for the new run, and ``restore`` would undo its choices.
+        """
+        self._blocked_before = None
+
     def restore(self: Self) -> None:
         """Return each type to its state at ``block()`` time (a no-op unless active).
 

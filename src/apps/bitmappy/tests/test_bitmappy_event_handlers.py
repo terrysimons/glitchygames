@@ -1037,8 +1037,9 @@ class TestHandleUndo:
         mock_editor.canvas.request_redraw.assert_called_once_with()
 
     def test_with_nothing_taken_changes_nothing(self, mock_editor, mocker):
-        """Nothing to undo (or a undo that failed): no synchronizing, no redraw."""
+        """Nothing to undo: no synchronizing, no redraw."""
         mock_editor.undo_redo_manager.undo_latest_step.return_value = False
+        mock_editor.undo_redo_manager.dropped_step = None
         synchronize = mocker.patch.object(mock_editor, '_synchronize_canvas_state_after_undo')
 
         mock_editor.handle_undo()
@@ -1062,8 +1063,9 @@ class TestHandleRedo:
         mock_editor.canvas.request_redraw.assert_called_once_with()
 
     def test_with_nothing_taken_changes_nothing(self, mock_editor, mocker):
-        """Nothing to redo (or a redo that failed): no synchronizing, no redraw."""
+        """Nothing to redo: no synchronizing, no redraw."""
         mock_editor.undo_redo_manager.redo_latest_step.return_value = False
+        mock_editor.undo_redo_manager.dropped_step = None
         synchronize = mocker.patch.object(mock_editor, '_synchronize_canvas_state_after_undo')
 
         mock_editor.handle_redo()

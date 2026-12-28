@@ -25,7 +25,7 @@ pixel-art editor (Bitmappy), example games, and exact gameplay recording and rep
 
 ```bash
 uv sync --all-extras --all-groups --all-packages   # everything development uses
-direnv allow        # optional: .envrc syncs on entry; on macOS installs PulseAudio, syft, grype
+direnv allow        # optional: .envrc syncs on entry; installs CI's pinned syft/grype, PulseAudio
 uv sync --upgrade --all-extras --all-groups --all-packages   # deliberate upgrade; review uv.lock
 uv python pin 3.15.2   # optional: pin this checkout's Python (.python-version is ignored)
 ```
@@ -67,8 +67,8 @@ Nox (`nox -l` lists all; each session's docstring explains it):
 - `replay-metrics` (measure every golden and demo into the pending ledger), `timer-report`,
   `measure-staged` (measure, upload the rows), `performance-upload` (upload what it left)
 - `security-scan` (bandit, syft SBOM `docs/sbom.cyclonedx.json`; grype and license check: every
-  tracked lock file; commit the regenerated SBOM with any `uv.lock` change; exceptions in
-  `.grype.yaml` and `scripts/check_licenses.py` are the owner's)
+  tracked lock file; refuses syft/grype off CI's pin: `scripts/supply_chain_tools.py`; commit the
+  regenerated SBOM with any `uv.lock` change; `.grype.yaml`, `scripts/check_licenses.py`: owner's)
 - `build`, `build-wheel`, `build-binary` (stamp the commit into `_build_info.json` around the build)
 - `coverage-combine-3.15` (a split CI job's machines' coverage data, `coverage-data/` or
   `-- DIRECTORY`, combined on the job's Python and held to 100%; installs only uv.lock's coverage)
