@@ -647,28 +647,6 @@ class TestLoadDroppedFile:
 
         FileIOManager(editor)._load_dropped_file('sprite.toml')
 
-    def test_sprite_without_animations_leaves_canvas_pixels_alone(self):
-        """A loaded sprite with no animations leaves the pixels; the drop asks for one redraw."""
-        canvas_sprite = StandInCanvas()
-        canvas_sprite.pixels = [(1, 2, 3, 255)]
-        editor = StandInEditor(canvas=canvas_sprite)
-
-        FileIOManager(editor)._load_dropped_file('sprite.toml')
-
-        assert canvas_sprite.pixels == [(1, 2, 3, 255)]
-        assert canvas_sprite.redraw_count == 1
-
-    def test_nothing_loaded_leaves_canvas_pixels_alone(self):
-        """A canvas whose load produced no animated sprite keeps its pixels."""
-        canvas_sprite = StandInCanvas()
-        canvas_sprite.pixels = [(1, 2, 3, 255)]
-        editor = StandInEditor(canvas=canvas_sprite)
-
-        FileIOManager(editor)._load_dropped_file('sprite.toml')
-
-        assert canvas_sprite.pixels == [(1, 2, 3, 255)]
-        assert canvas_sprite.redraw_count == 1
-
     def test_a_load_the_canvas_refuses_goes_no_further(self, restore_onion_skinning):
         """The canvas has shown why: the pixels, the border and redraws stay.
 

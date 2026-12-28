@@ -47,6 +47,6 @@
 - **Also removed** (what nothing read once the repetition was gone): `LoadingCanvas.pixels`,
   `.animated_sprite` and `.mini_view`, the `MiniView` and `AnimationSource` protocols
   (`protocols.py`) and `AnimatedCanvasSprite.mini_view` (assigned None once, never read).
-- **Not done**: `test_sprite_without_animations_leaves_canvas_pixels_alone` and
-  `test_nothing_loaded_leaves_canvas_pixels_alone` now duplicate
-  `test_the_drop_leaves_the_pixels_to_the_canvas_load`; they stay until the owner says to drop them.
+- **Removed** (owner, 2026-12-28): `test_sprite_without_animations_leaves_canvas_pixels_alone` and
+  `test_nothing_loaded_leaves_canvas_pixels_alone`, which duplicated
+  `test_the_drop_leaves_the_pixels_to_the_canvas_load` once the stand-in canvas carried no sprite.
