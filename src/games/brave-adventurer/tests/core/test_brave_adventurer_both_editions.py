@@ -83,6 +83,7 @@ from tests.running_game_support import (
     GHOST_SECOND_SAMPLE_SECONDS,
     GHOST_SECOND_SAMPLE_WORLD_X,
     RunningGame,
+    add_a_remover_and_its_victim,
     add_sprites_without_engine_hooks,
     look_after_each_logic,
     pad_button,
@@ -2177,3 +2178,16 @@ class TestSpritesWithoutEngineHooks:
             assert sprites.plain in scene.all_sprites
             plain_rect = required(sprites.plain.rect, what="the plain sprite's rect")
             assert plain_rect.topleft == (FOREIGN_SPRITE_SIZE, FOREIGN_SPRITE_SIZE)
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('scene_class', GAME_SCENE_CLASSES, ids=lambda cls: cls.__name__)
+    def test_a_sprite_removed_by_an_earlier_sprites_tick_gets_no_tick_that_frame(self, scene_class):
+        """The first sprite's tick removes the second: the second is not ticked that frame."""
+        with _running_adventurer(scene_class) as (game, scene):
+            pair = add_a_remover_and_its_victim(scene=scene)
+
+            game.settle(frames=2)
+
+            assert pair.remover.ticks >= 1
+            assert pair.victim.ticks == 0
+            assert not pair.victim.alive()

@@ -103,6 +103,9 @@ Points that matter for replay:
   polled-input snapshot. `GameEngine.process_events` (`src/glitchygames/engine/game_engine.py`)
   sets the snapshot right after the pump, so it agrees with this frame's events and stays fixed
   until the next pump.
+- A game that ticks its group calls `Scene.tick_sprites(dt=...)`: each sprite's `dt_tick` in turn,
+  skipping one an earlier sprite's tick removed this frame (a ball that breaks a brick leaves the
+  brick no tick), as input dispatch and collision do (docs/architecture/event_system.md).
 - `scene_dt` is `self.dt` capped at the scene's `MAX_FRAME_SECONDS` when it sets one
   (`_scene_frame_seconds`); `self.dt` keeps the whole frame time for pacing, statistics and
   services.

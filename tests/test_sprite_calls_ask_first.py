@@ -760,7 +760,10 @@ def test_the_member_scan_fails_a_planted_offender(mocker):
     def read_with_the_old_loop(self, *arguments, **keyword_arguments):
         text = real_read_text(self, *arguments, **keyword_arguments)
         if self == planted:
-            return text.replace("call_sprite_handler(sprite, 'dt_tick', dt)", 'sprite.dt_tick(dt)')
+            return text.replace(
+                'self.tick_sprites(dt=dt)',
+                'for sprite in self.all_sprites:\n            sprite.dt_tick(dt)',
+            )
         return text
 
     mocker.patch.object(type(planted), 'read_text', read_with_the_old_loop)

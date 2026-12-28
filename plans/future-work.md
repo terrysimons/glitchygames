@@ -225,13 +225,8 @@ local branches are deleted. The decisions made on the way, for the record:
   owner): the override and `_drop_pads_no_longer_connected` (#215) are removed; the engine
   tells a handed-back scene of every device added or removed while it waited, and Zombies'
   pause-unplug tests now guard the engine.
-- **Per-frame tick loops skip sprites removed earlier in the same tick** (owner decided
-  2026-12-28; its own item, after the next bundle): PaddleSlap, Brave Adventurer and Clockwork
-  Keep walk a copy of the sprites for `dt_tick`, so a brick the ball just broke still gets its
-  tick that frame. Use `glitchygames.sprite_calls.skipping_removed`, as input, collision and
-  control events do. First measure which goldens change and sweep the games for anything
-  relying on a removed sprite's last tick; any golden change goes to the owner before
-  re-recording.
+- ~~**Per-frame tick loops skip sprites removed earlier in the same tick**~~ Done 2026-12-28 (the
+  owner; `Scene.tick_sprites`, bugs/2026-12-28-a-sprite-ticked-after-an-earlier-tick-removed-it.md).
 - **A kept key release skips the chord-up handler** (2026-12-13, review round 1): a scene handed
   back after a takeover gets a key let go there through `on_key_up_event` only; live, the
   keyboard manager also calls `on_key_chord_up_event(event, keys held now)`. Delivering it needs
