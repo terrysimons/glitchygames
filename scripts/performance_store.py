@@ -33,6 +33,19 @@ The target and the credentials (the plan's Global Constraints):
   (the session's ``credential_provider`` component, ``remove('env')``): web identity
   (``AWS_ROLE_ARN`` and ``AWS_WEB_IDENTITY_TOKEN_FILE``) is the provider used whatever keys are
   exported.
+The command line (``python -m scripts.performance_store``), by sub-plan:
+
+- ``upload`` and ``sync`` (sub-plan 3): the outbox up, the bucket's mirror down. ``sync
+  --include-placements`` (the docs build, under the read role) also mirrors
+  ``history/v1/placements.jsonl``.
+- ``check-published [--mirror PATH] [--allow-fewer-rows]`` (sub-plan 5, decision 7; no AWS): stops
+  when the mirror's rows are fewer than the ledger published on gh-pages, or lack a (machine,
+  recording) it holds, comparing by ``LedgerRow.key``. ``--allow-fewer-rows`` is a hand-run
+  deploy's way past a deliberate removal (``nox -s docs-deploy -- --allow-fewer-rows``).
+- ``check-no-account [--site PATH] [--repository PATH]`` (sub-plan 5; no AWS): stops when
+  ``GLITCHYGAMES_AWS_ACCOUNT_ID``'s number is in a tracked file or the built site, naming files
+  only, never the number.
+
 - Our errors (``StoreRequestError``, ``CredentialsUnavailableError``) name the operation and the
   key (or prefix) and never the bucket or the account, and are raised ``from None`` so botocore's
   message (which holds the endpoint URL, so the bucket) stays out of the traceback. botocore's own

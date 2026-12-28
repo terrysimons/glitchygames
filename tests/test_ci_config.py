@@ -721,6 +721,326 @@ def test_docs_deploy_with_no_measure_measures_nothing():
     assert ('mkdocs', 'gh-deploy', '--strict', '--config-file', 'zensical.yml') in commands
 
 
+PERFORMANCE_STORE = ('python', '-m', 'scripts.performance_store')
+BUILD_THE_DOCS = ('mkdocs', 'gh-deploy', '--strict', '--config-file', 'zensical.yml')
+
+
+class FailingCommandSession(RecordingSession):
+    """A recording session where commands naming a word fail, as nox's ``run`` does."""
+
+    def __init__(self, *, posargs: list[str], failing_word: str) -> None:
+        """Fail every command with ``failing_word`` among its arguments."""
+        super().__init__(posargs=posargs)
+        self.failing_word = failing_word
+
+    def run(self, *command: str, **options: object) -> str | None:
+        """Record the command, then fail it if it names the word.
+
+        Returns:
+            What the recording session returns.
+
+        Raises:
+            CommandFailed: For a command naming the word.
+        """
+        from nox.command import CommandFailed
+
+        result = super().run(*command, **options)
+        if self.failing_word in command:
+            reason = f'{self.failing_word} failed'
+            raise CommandFailed(reason)
+        return result
+
+
+@pytest.fixture
+def from_the_bucket(mocker, monkeypatch, tmp_path):
+    """Build the performance pages from the bucket (the cutover's choice), with the marker in tmp.
+
+    Returns:
+        The path of the mirror's marker, where a successful sync leaves its time.
+    """
+    import noxfile
+
+    marker = tmp_path / 'mirror' / '.synced'
+    monkeypatch.setattr(noxfile, '_PERFORMANCE_SYNCED_MARKER', marker)
+    mocker.patch.object(noxfile, '_performance_row_source', return_value='BUCKET')
+    monkeypatch.delenv('CIRCLECI', raising=False)
+    return marker
+
+
+def test_the_noxfiles_row_source_is_the_scripts_choice():
+    """The noxfile reads ROW_SOURCE without importing it: it must name what the script holds."""
+    import noxfile
+    from scripts.generate_performance_graphs import ROW_SOURCE, RowSource
+
+    assert RowSource[noxfile._performance_row_source()] is ROW_SOURCE
+
+
+def test_a_deploy_from_git_history_never_syncs_or_checks_the_bucket(mocker, tmp_path):
+    """Until the cutover: no performance_store command, the measuring and clearing as before."""
+    import noxfile
+
+    mocker.patch.object(noxfile, '_performance_row_source', return_value='GIT_HISTORY')
+    pending_ledger(mocker=mocker, tmp_path=tmp_path, text='{"recording": "a row"}\n')
+
+    commands = docs_deploy_commands(posargs=[])
+
+    assert not any(command[:3] == PERFORMANCE_STORE for command in commands)
+    assert (*GLITCHYGAMES_IN_THE_PROJECT, 'clear-published') in commands
+
+
+def test_docs_deploy_syncs_and_checks_before_publishing(from_the_bucket):
+    """Sync with the placements, then the data-loss check and the account check, then the push."""
+    session = RecordingSession(posargs=['--no-measure'])
+    import noxfile
+
+    noxfile.docs_deploy(session)
+
+    sync = (*PERFORMANCE_STORE, 'sync', '--include-placements', '--credentials', 'profile')
+    check = (*PERFORMANCE_STORE, 'check-published')
+    account = (*PERFORMANCE_STORE, 'check-no-account')
+    order = [session.commands.index(command) for command in (sync, check, account, BUILD_THE_DOCS)]
+    assert order == sorted(order)
+    assert from_the_bucket.is_file()
+
+
+def test_docs_deploy_stops_when_rows_were_lost(from_the_bucket):
+    """The check fails: nothing is built or pushed."""
+    import noxfile
+    from nox.command import CommandFailed
+
+    session = FailingCommandSession(posargs=['--no-measure'], failing_word='check-published')
+
+    with pytest.raises(CommandFailed):
+        noxfile.docs_deploy(session)
+
+    assert BUILD_THE_DOCS not in session.commands
+    assert (*PERFORMANCE_STORE, 'check-no-account') not in session.commands
+
+
+def test_docs_deploy_stops_when_the_sync_fails(from_the_bucket):
+    """A sync that failed (offline, logged out) stops the deploy before any check or build."""
+    import noxfile
+    from nox.command import CommandFailed
+
+    session = FailingCommandSession(posargs=['--no-measure'], failing_word='sync')
+
+    with pytest.raises(CommandFailed):
+        noxfile.docs_deploy(session)
+
+    assert not any('check-published' in command for command in session.commands)
+    assert BUILD_THE_DOCS not in session.commands
+    assert not from_the_bucket.exists()
+
+
+@pytest.mark.parametrize(
+    'posargs', [['--allow-fewer-rows'], ['--no-measure', '--allow-fewer-rows']]
+)
+def test_docs_deploy_passes_allow_fewer_rows_through(from_the_bucket, posargs):
+    """A hand-run deploy that removed rows on purpose says so to the check, and only to it."""
+    import noxfile
+
+    session = RecordingSession(posargs=posargs)
+    noxfile.docs_deploy(session)
+
+    assert (*PERFORMANCE_STORE, 'check-published', '--allow-fewer-rows') in session.commands
+    assert (*PERFORMANCE_STORE, 'check-published') not in session.commands
+
+
+def test_docs_deploy_does_not_allow_fewer_rows_unasked(from_the_bucket):
+    """Without the flag the check runs as a plain one."""
+    import noxfile
+
+    session = RecordingSession(posargs=['--no-measure'])
+    noxfile.docs_deploy(session)
+
+    assert (*PERFORMANCE_STORE, 'check-published') in session.commands
+    assert not any('--allow-fewer-rows' in command for command in session.commands)
+
+
+def test_docs_deploy_measures_and_clears_nothing_from_the_bucket(mocker, tmp_path, from_the_bucket):
+    """The rows are in the bucket: no measuring, font fill or clear-published, by default too."""
+    pending_ledger(mocker=mocker, tmp_path=tmp_path, text='{"recording": "a row"}\n')
+
+    commands = docs_deploy_commands(posargs=[])
+
+    assert BUILD_THE_DOCS in commands
+    assert not any('measure' in command or 'clear-published' in command for command in commands)
+    assert not any('font-cache-fill' in command for command in commands)
+
+
+def test_a_local_deploy_signs_in_with_the_glitchygames_profile(from_the_bucket):
+    """No variables of CircleCI's: the profile, and no environment of its own for the sync."""
+    import noxfile
+
+    session = RecordingSession(posargs=['--build-only'])
+    noxfile.docs_deploy(session)
+
+    sync = (*PERFORMANCE_STORE, 'sync', '--include-placements', '--credentials', 'profile')
+    assert session.environments[sync] is None
+    assert ('mkdocs', 'build', '--strict', '--config-file', 'zensical.yml') in session.commands
+    assert BUILD_THE_DOCS not in session.commands
+
+
+class CapturingSession(RecordingSession):
+    """A session that reads the token file while the sync's command runs."""
+
+    def __init__(self, *, posargs: list[str]) -> None:
+        """Start with nothing seen."""
+        super().__init__(posargs=posargs)
+        self.token_seen: tuple[str, str] | None = None
+        self.token_path: Path | None = None
+
+    def run(self, *command: str, **options: object) -> str | None:
+        """Record the command; when it is the sync, read the token file it was given.
+
+        Returns:
+            What the recording session returns.
+        """
+        environment = options.get('env')
+        if isinstance(environment, dict) and 'AWS_WEB_IDENTITY_TOKEN_FILE' in environment:
+            self.token_path = Path(environment['AWS_WEB_IDENTITY_TOKEN_FILE'])
+            self.token_seen = (
+                environment['AWS_ROLE_ARN'],
+                self.token_path.read_text(encoding='utf-8'),
+            )
+        return super().run(*command, **options)
+
+
+ROLE_ARN = 'arn:aws:iam::123456789012:role/stand-in-read-role'
+OIDC_IDENTITY = 'stand-in-oidc-identity-value'
+
+
+def test_the_ci_deploy_signs_in_with_the_read_role_by_oidc(from_the_bucket, monkeypatch):
+    """The role's ARN and the job's token reach only the sync; the token file is removed after."""
+    import noxfile
+
+    monkeypatch.setenv('CIRCLECI', 'true')
+    monkeypatch.setenv('PERFORMANCE_READ_ROLE_ARN', ROLE_ARN)
+    monkeypatch.setenv('CIRCLE_OIDC_TOKEN_V2', OIDC_IDENTITY)
+    session = CapturingSession(posargs=['--no-measure'])
+
+    noxfile.docs_deploy(session)
+
+    sync = (*PERFORMANCE_STORE, 'sync', '--include-placements', '--credentials', 'web-identity')
+    assert sync in session.commands
+    assert session.token_seen == (ROLE_ARN, OIDC_IDENTITY)
+    assert session.token_path is not None
+    assert not session.token_path.exists()
+    assert not any(ROLE_ARN in message or OIDC_IDENTITY in message for message in session.logs)
+    assert not any(ROLE_ARN in ' '.join(command) for command in session.commands)
+    others = [
+        command
+        for command in session.commands
+        if (command != sync and command[:3] == PERFORMANCE_STORE) or command == BUILD_THE_DOCS
+    ]
+    assert others
+    assert all(session.environments[command] is None for command in others)
+
+
+def test_the_ci_deploy_stops_naming_the_read_role_variable_when_it_is_unset(
+    from_the_bucket, monkeypatch
+):
+    """Nothing is synced or built; the message says where to set it, as deploy-site's does."""
+    import noxfile
+
+    monkeypatch.setenv('CIRCLECI', 'true')
+    monkeypatch.delenv('PERFORMANCE_READ_ROLE_ARN', raising=False)
+    monkeypatch.setenv('CIRCLE_OIDC_TOKEN_V2', OIDC_IDENTITY)
+    session = RecordingSession(posargs=['--no-measure'])
+
+    with pytest.raises(RuntimeError, match='PERFORMANCE_READ_ROLE_ARN is not set') as refusal:
+        noxfile.docs_deploy(session)
+
+    assert 'CircleCI Project Settings' in str(refusal.value)
+    assert not any('performance_store' in ' '.join(command) for command in session.commands)
+
+
+def test_the_ci_deploy_stops_naming_the_oidc_token_when_it_is_missing(from_the_bucket, monkeypatch):
+    """A project with OIDC tokens off: the message names the variable and the setting."""
+    import noxfile
+
+    monkeypatch.setenv('CIRCLECI', 'true')
+    monkeypatch.setenv('PERFORMANCE_READ_ROLE_ARN', ROLE_ARN)
+    monkeypatch.delenv('CIRCLE_OIDC_TOKEN_V2', raising=False)
+    session = RecordingSession(posargs=['--no-measure'])
+
+    with pytest.raises(RuntimeError, match='CIRCLE_OIDC_TOKEN_V2 is not set'):
+        noxfile.docs_deploy(session)
+
+
+def free_serve_arguments() -> list[str]:
+    """Return the arguments serving on a free local port.
+
+    Returns:
+        The ``--dev-addr`` arguments.
+    """
+    return ['--dev-addr', f'127.0.0.1:{free_local_port()}']
+
+
+def test_docs_serve_syncs_the_rows_and_says_so(from_the_bucket):
+    """Logged in: the sync runs before the serve, with the placements; the log names its time."""
+    import noxfile
+
+    session = RecordingSession(posargs=free_serve_arguments())
+    noxfile.docs_serve(session)
+
+    sync = (
+        'uv',
+        'run',
+        '--locked',
+        *PERFORMANCE_STORE,
+        'sync',
+        '--include-placements',
+    )
+    assert session.commands[0] == sync
+    assert session.commands[1][:4] == ('uv', 'run', '--isolated', '--frozen')
+    assert [log for log in session.logs if log.startswith('Performance rows: synced at ')]
+    assert from_the_bucket.is_file()
+
+
+def test_docs_serve_goes_on_when_the_sync_fails(from_the_bucket):
+    """Offline or logged out, with an older copy: serve it, and say how old it is."""
+    import noxfile
+
+    from_the_bucket.parent.mkdir(parents=True)
+    from_the_bucket.touch()
+    session = FailingCommandSession(posargs=free_serve_arguments(), failing_word='sync')
+
+    noxfile.docs_serve(session)
+
+    assert session.commands[-1][:4] == ('uv', 'run', '--isolated', '--frozen')
+    (note,) = session.logs
+    assert note.startswith('Performance rows: the sync failed; using the copy synced at ')
+
+
+def test_docs_serve_with_no_copy_says_the_page_is_a_placeholder(from_the_bucket):
+    """Offline on a fresh checkout: no copy, the placeholder, and it still serves."""
+    import noxfile
+
+    session = FailingCommandSession(posargs=free_serve_arguments(), failing_word='sync')
+
+    noxfile.docs_serve(session)
+
+    assert session.commands[-1][:4] == ('uv', 'run', '--isolated', '--frozen')
+    assert session.logs == [
+        'Performance rows: no synced copy, so the Performance page is a placeholder.'
+    ]
+    assert not from_the_bucket.exists()
+
+
+def test_docs_serve_from_git_history_syncs_nothing(mocker):
+    """Until the cutover the serve is what it was."""
+    import noxfile
+
+    mocker.patch.object(noxfile, '_performance_row_source', return_value='GIT_HISTORY')
+    session = RecordingSession(posargs=free_serve_arguments())
+
+    noxfile.docs_serve(session)
+
+    assert len(session.commands) == 1
+    assert session.logs == []
+
+
 # How ``nox -s docs-serve`` runs mkdocs: in a fresh environment of its own from uv.lock, removed
 # when it ends (noxfile.docs_serve), on 3.15 as every session but the tests (the owner, 2026-11-18:
 # "Migrate docs-serve to 3.15")
@@ -1241,6 +1561,56 @@ def test_the_docs_deploy_job_publishes_without_measuring():
     )
 
     assert deploys == [' -- --no-measure']
+
+
+def test_the_docs_deploy_job_uses_the_performance_context():
+    """The store's account and bucket come from the glitchygames-performance context."""
+    entry = circleci_workflow_job(name='deploy-docs')
+
+    assert 'context: glitchygames-performance\n' in entry
+
+
+def test_only_the_docs_deploy_gets_the_performance_context_here():
+    """The measure jobs (sub-plan 6) add theirs; no other job reads the store's target."""
+    configuration = CIRCLECI_CONFIG_PATH.read_text(encoding='utf-8')
+
+    assert re.findall(r'context: (.*)', configuration) == ['glitchygames-performance']
+
+
+def test_the_docs_deploy_job_caches_the_synced_rows():
+    """Restored before the deploy, saved after it: the next deploy downloads what changed."""
+    definition = circleci_job_definition(name='deploy-docs')
+
+    restore = definition.index(
+        '- restore_cache:\n          keys:\n            - performance-rows-v1-'
+    )
+    deploy = definition.index('\n            nox -s docs-deploy -- --no-measure')
+    save = definition.index('key: performance-rows-v1-{{ epoch }}')
+    assert restore < deploy < save
+    assert definition[save:].split('\n')[1:3] == [
+        '          paths:',
+        '            - .cache/performance-rows',
+    ]
+
+
+def test_the_docs_deploy_job_names_no_account_bucket_or_role():
+    """This file is public: no account number or role ARN, and no step echoes the store's target."""
+    definition = circleci_job_definition(name='deploy-docs')
+
+    assert not re.search(r'[0-9]{12}', definition)
+    assert 'arn:aws' not in definition
+    printing = [
+        line
+        for line in definition.splitlines()
+        if re.match(r'\s*(echo|printf)\b', line) or 'set -x' in line
+    ]
+    for variable in (
+        'GLITCHYGAMES_AWS_ACCOUNT_ID',
+        'GLITCHYGAMES_PERFORMANCE_BUCKET',
+        'PERFORMANCE_READ_ROLE_ARN',
+        'AWS_ROLE_ARN',
+    ):
+        assert not any(variable in line for line in printing), variable
 
 
 def test_nox_sessions_always_reinstall_the_project():

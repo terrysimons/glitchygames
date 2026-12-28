@@ -1767,14 +1767,14 @@ def test_check_no_account_names_files_but_never_the_number(
     monkeypatch.setenv(ACCOUNT_VARIABLE, ACCOUNT)
     repository = tracked_repository(
         tmp_path=tmp_path,
-        contents={'notes/stack.md': f'deployed to {ACCOUNT}\n', 'README': 'clean\n'},
+        contents={'notes/stack.txt': f'deployed to {ACCOUNT}\n', 'README': 'clean\n'},
     )
 
     status = main(['check-no-account', '--repository', str(repository)])
 
     assert status == ExitCode.UNUSABLE_INPUT
     shown = capsys.readouterr()
-    assert 'notes/stack.md' in shown.err
+    assert 'notes/stack.txt' in shown.err
     assert ACCOUNT not in shown.err + shown.out
     assert 'README' not in shown.err
 
