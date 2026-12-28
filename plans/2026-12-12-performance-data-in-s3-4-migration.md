@@ -45,7 +45,8 @@ sub-plan 3 merged.
   gh-pages, by its published `commit` (on main or not: the published ledger already holds landed
   commits, Task 1 proves it); a row with no code tree (history) by its recorded commit, on main or
   not. A row with uncommitted changes is not shown today, so it is not placed; a row with no
-  commit has none to name (6 on the real history). The stricter rule (a recorded commit on main,
+  commit is placed as `no-commit` (6 on the real history; drawn on no graph, as today). The
+  stricter rule (a recorded commit on main,
   clean) applies only to rows measured from now on.
 - Verification: for each prefix (`replay-rows/v1/<platform>/<machine-slug>/`, `archive/`,
   `history/`) the object count equals the source count (so the migration runs before any Pi
@@ -59,8 +60,13 @@ sub-plan 3 merged.
 1. **Placement matches today's page.** Every row is placed where the published page shows it now,
    at the commit it shows: the 34 rows of a file that did not land but are published, the 23 only
    on gh-pages (7 off main) and the clean history rows (6 off main). The dirty history row is
-   hidden today and stays unplaced; the 6 rows with no commit are shown today but have no commit
-   for a manifest line. The "on main and clean" rule is for new rows only.
+   hidden today and stays unplaced. The "on main and clean" rule is for new rows only. The 6 rows
+   with no commit (decided later the same day: keep them visible) get a manifest line saying
+   `no-commit` where the commit goes: today's page keeps them in its ledger file and draws them
+   on no graph (`performance_series` leaves a row with no commit out of every series), and that is
+   exactly what the line records. One validated line format (`PlacementLine`: a key and a
+   40-digit commit or `no-commit`; `parse_manifest` reads it); the manifest equals today's page
+   for 1,160 of 1,160 rows.
 2. **Verification keeps equal counts per prefix**; run the migration before any Pi uploads, and an
    unequal count names the extra or missing keys. Said in the script's help and in
    `docs/quality/performance.md`.

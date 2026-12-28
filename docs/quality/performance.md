@@ -177,8 +177,8 @@ rows of `quality/replay-ledger/`, the row files of other checkouts you name, the
 gh-pages, and the old `.benchmarks/` files (archived under `archive/benchmarks-2026/`), and writes
 `history/v1/placements.jsonl` last: the commit each row is shown at, exactly where the page built
 today shows it (the owner, 2026-12-28), including rows published from a commit that never landed
-on main. A row the page shows with no commit (6 of them) has none to name, so it is uploaded but
-not in the manifest. The stricter rule (a recorded commit on main, no uncommitted changes) is for
+on main. A row that names no commit (6 of them) is in the ledger file and on no graph, and its
+manifest line says `no-commit` where the commit goes. The stricter rule (a recorded commit on main, no uncommitted changes) is for
 rows measured from now on. It never deletes anything.
 
 ```bash

@@ -155,8 +155,10 @@ written into the sub-plans as a decision.
     `tests/test_refresh_requirements.py`, and `--known-rows-directory`.
 15. **The migration's manifest matches today's page** (the owner, 2026-12-28): every old row is
     placed at the commit the published page shows it at now, on main or not (the 34 unlanded but
-    published rows, the 23 only on gh-pages, the clean history rows); the stricter "recorded
-    commit on main, clean" rule is for rows measured from now on. Verification keeps equal object
+    published rows, the 23 only on gh-pages, the clean history rows); a row that names no commit
+    (6) gets a `no-commit` line, because today's page keeps it in the ledger file and draws it on
+    no graph; the stricter "recorded commit on main, clean" rule is for rows measured from now
+    on. Verification keeps equal object
     counts per prefix, so the migration runs before any Pi uploads a row, and an unequal count
     names the keys (sub-plan 4).
 

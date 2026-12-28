@@ -12,14 +12,18 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 import pytest
+from pydantic import ValidationError
 from scripts import migrate_performance_rows
 from scripts.migrate_performance_rows import (
     ARCHIVE_DIRECTORY_KEY,
+    NO_COMMIT,
     ManifestMismatchError,
     NotACheckoutError,
+    PlacementLine,
     gather_rows,
     manifest_text,
     migrate,
+    parse_manifest,
     placements,
     verify,
 )
@@ -36,6 +40,7 @@ from glitchygames.recording_metrics import (
     LedgerRow,
     ledger_text,
     parse_ledger,
+    performance_series,
     published_ledger_text,
 )
 from glitchygames.replay.tools.performance_pages import LedgerInputs, merged_ledger
@@ -305,7 +310,7 @@ def test_a_row_only_on_gh_pages_is_gathered_with_its_published_commit(history):
     by_key, _ = gathered_by_key(clone=history.clone)
     only = by_key[history.gh_pages_only_row.key]
     assert only.source == 'gh-pages'
-    assert only.main_commit == history.first_commit
+    assert only.placement == history.first_commit
 
 
 def test_a_file_row_that_did_not_land_but_is_published_takes_the_published_commit(history):
@@ -327,7 +332,7 @@ def test_a_file_row_that_did_not_land_but_is_published_takes_the_published_commi
 
     assert by_key[unlanded.key].source.endswith('untracked.json')
     assert by_key[unlanded.key].body == ledger_text(rows=[unlanded]).encode('utf-8')
-    assert by_key[unlanded.key].main_commit == history.first_commit
+    assert by_key[unlanded.key].placement == history.first_commit
 
 
 def test_a_row_file_that_did_not_land_and_is_not_published_is_gathered_unplaced(history):
@@ -338,7 +343,7 @@ def test_a_row_file_that_did_not_land_and_is_not_published_is_gathered_unplaced(
         path=history.clone / LEDGER_DIRECTORY / 'untracked.json', text=ledger_text(rows=[unlanded])
     )
     by_key, _ = gathered_by_key(clone=history.clone)
-    assert by_key[unlanded.key].main_commit is None
+    assert by_key[unlanded.key].placement is None
 
 
 def test_uncommitted_row_files_of_named_worktrees_are_gathered(history, tmp_path):
@@ -356,7 +361,7 @@ def test_uncommitted_row_files_of_named_worktrees_are_gathered(history, tmp_path
     by_key, _ = gathered_by_key(clone=history.clone, worktrees=(worktree,))
 
     assert by_key[extra.key].source == str(worktree / LEDGER_DIRECTORY / 'extra.json')
-    assert by_key[extra.key].main_commit is None
+    assert by_key[extra.key].placement is None
 
 
 def test_a_path_that_is_not_a_checkout_is_refused_by_name(history, tmp_path):
@@ -413,26 +418,48 @@ def test_a_history_row_is_placed_at_its_recorded_commit_on_main_or_not(history):
 
     by_key, _ = gathered_by_key(clone=history.clone)
 
-    assert by_key[history.history_row.key].main_commit == history.first_commit
-    assert by_key[off_main.key].main_commit == BRANCH_COMMIT
+    assert by_key[history.history_row.key].placement == history.first_commit
+    assert by_key[off_main.key].placement == BRANCH_COMMIT
 
 
-def test_a_history_row_with_uncommitted_changes_or_no_commit_has_no_place(history):
-    """Today's page leaves a dirty row out and has no commit to show a commitless row at."""
+def test_a_history_row_with_uncommitted_changes_has_no_place(history):
+    """Today's page leaves a row that measured uncommitted changes out."""
     dirty = ledger_row(
         commit=history.first_commit, measured_at='2026-12-04T11:00:00+00:00'
     ).model_copy(update={'allowed_uncommitted_changes': True})
-    no_commit = ledger_row(commit=None, measured_at='2026-12-04T12:00:00+00:00')
     write_text(
-        path=history.clone / LEDGER_DIRECTORY / 'zz-history.json',
-        text=ledger_text(rows=[dirty, no_commit]),
+        path=history.clone / LEDGER_DIRECTORY / 'zz-history.json', text=ledger_text(rows=[dirty])
     )
 
     by_key, _ = gathered_by_key(clone=history.clone)
 
-    for unplaced in (dirty, no_commit):
-        assert unplaced.key in by_key
-        assert by_key[unplaced.key].main_commit is None
+    assert dirty.key in by_key
+    assert by_key[dirty.key].placement is None
+
+
+def test_a_commitless_row_is_placed_as_shown_with_no_commit(history, tmp_path):
+    """The page shows a commitless row in its ledger file and draws it on no graph: so say so."""
+    no_commit = ledger_row(commit=None, measured_at='2026-12-04T12:00:00+00:00')
+    write_text(
+        path=history.clone / LEDGER_DIRECTORY / 'zz-history.json',
+        text=ledger_text(rows=[no_commit]),
+    )
+
+    by_key, gathered = gathered_by_key(clone=history.clone)
+    build = todays_build(clone=history.clone, tmp_path=tmp_path)
+
+    assert by_key[no_commit.key].placement == NO_COMMIT
+    assert no_commit.key in {row.key for row in build}
+    # Today's graphs hold no point for it
+    assert not [
+        point
+        for series in performance_series(rows=build, recording_renames={})
+        for point in series.rows
+        if point.key == no_commit.key
+    ]
+    assert PlacementLine(key=row_key(row=no_commit), commit=NO_COMMIT) in placements(
+        rows=gathered.rows
+    )
 
 
 def test_a_row_only_on_gh_pages_is_placed_at_its_published_commit_on_main_or_not(history):
@@ -444,7 +471,7 @@ def test_a_row_only_on_gh_pages_is_placed_at_its_published_commit_on_main_or_not
     by_key, _ = gathered_by_key(clone=history.clone)
 
     assert by_key[off_main.key].source == 'gh-pages'
-    assert by_key[off_main.key].main_commit == BRANCH_COMMIT
+    assert by_key[off_main.key].placement == BRANCH_COMMIT
 
 
 def test_the_manifest_places_each_row_where_todays_build_does(history, tmp_path):
@@ -452,7 +479,7 @@ def test_the_manifest_places_each_row_where_todays_build_does(history, tmp_path)
 
     A landed row, a history row, a gh-pages-only row, a row file that did not land but is
     published, and history rows off main; a row file that did not land and is not published, a
-    dirty history row and a commitless one are in neither the build nor the manifest.
+    dirty history row is in neither the build nor the manifest; a commitless row is in both.
     """
     measured_at = '2026-12-02T11:00:00+00:00'
     unlanded_published = ledger_row(commit=BRANCH_COMMIT, measured_at=measured_at).model_copy(
@@ -481,29 +508,49 @@ def test_the_manifest_places_each_row_where_todays_build_does(history, tmp_path)
         ),
     )
     build = todays_build(clone=history.clone, tmp_path=tmp_path)
-    today = {row_key(row=row): row.commit for row in build}
+    today = {row_key(row=row): row.commit or NO_COMMIT for row in build}
     _, gathered = gathered_by_key(clone=history.clone)
 
-    manifest = dict(placements(rows=gathered.rows))
+    manifest = {line.key: line.commit for line in placements(rows=gathered.rows)}
 
-    # The page shows a commitless row, but a manifest line needs a commit to name
-    assert manifest == {key: commit for key, commit in today.items() if commit is not None}
+    assert manifest == today
     assert manifest[row_key(row=history.landed_row)] == history.landing_commit
     assert manifest[row_key(row=unlanded_published)] == history.first_commit
     assert manifest[row_key(row=off_main_gh_pages)] == BRANCH_COMMIT
     assert manifest[row_key(row=off_main_history)] == BRANCH_COMMIT
-    for hidden in (unlanded_hidden, dirty, no_commit):
+    assert manifest[row_key(row=no_commit)] == NO_COMMIT
+    for hidden in (unlanded_hidden, dirty):
         assert row_key(row=hidden) not in manifest
     assert row_key(row=dirty) not in today
-    assert row_key(row=no_commit) in today
 
 
 def test_the_manifest_is_one_sorted_json_object_per_line():
     """Keys sorted inside each line, lines sorted by object key."""
-    text = manifest_text(placements=[('a/key', '1' * 40), ('b/key', '2' * 40)])
+    lines = [
+        PlacementLine(key='a/key', commit='1' * 40),
+        PlacementLine(key='b/key', commit=NO_COMMIT),
+    ]
+    text = manifest_text(placements=lines)
     assert text == (
-        f'{{"commit":"{"1" * 40}","key":"a/key"}}\n{{"commit":"{"2" * 40}","key":"b/key"}}\n'
+        f'{{"commit":"{"1" * 40}","key":"a/key"}}\n{{"commit":"no-commit","key":"b/key"}}\n'
     )
+    assert parse_manifest(text=text) == lines
+
+
+@pytest.mark.parametrize(
+    'line',
+    [
+        '{"commit":"abc","key":"a"}',
+        f'{{"commit":"{"A" * 40}","key":"a"}}',
+        '{"commit":null,"key":"a"}',
+        f'{{"commit":"{"1" * 40}","key":"a","extra":1}}',
+        f'{{"commit":"{"1" * 40}"}}',
+    ],
+)
+def test_a_manifest_line_that_is_not_a_commit_or_no_commit_is_refused(line):
+    """One validated format: a full lower-case commit or the explicit no-commit, nothing else."""
+    with pytest.raises(ValidationError):
+        parse_manifest(text=line + '\n')
 
 
 def run_migration(

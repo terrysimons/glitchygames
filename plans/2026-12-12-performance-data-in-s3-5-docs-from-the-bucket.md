@@ -131,14 +131,21 @@ Needs sub-plans 2 and 3; Task 6 needs sub-plan 4's verified run.
 - Test: `tests/test_generate_performance_graphs.py`
 
 **Interfaces:**
-- Consumes: sub-plan 4's `gather_rows`, `placements`, `manifest_text`; Task 1.
+- Consumes: sub-plan 4's `gather_rows`, `placements`, `manifest_text`, `parse_manifest`; Task 1.
+- The manifest has one line format (`PlacementLine`): an object key and a 40-digit commit, or
+  `NO_COMMIT` (`no-commit`) for a row that names no commit (6 on the real history; owner,
+  2026-12-28). Today's page keeps such a row in the ledger file it writes and draws it on no graph
+  (`recording_metrics.performance_series` leaves out a row with no commit). The page from the
+  bucket must do the same, not drop the row and not invent a commit or a date for it.
 
 - [ ] **Step 1: Write the test**
   `test_the_page_from_the_bucket_places_every_row_where_the_page_from_git_does`: a repository
   (`tests/ledger_repositories.py`) with landed, unlanded, history and gh-pages-only rows; run the
   migration's gathering into a mirror (keys plus manifest), then compare
   `build_performance_pages` published from `GIT_HISTORY` and from `BUCKET`: the same row count and,
-  per `LedgerRow.key`, the same commit and `committed_at`.
+  per `LedgerRow.key`, the same commit and `committed_at`. The set includes a commitless history
+  row: its manifest line is `no-commit`, it is in the ledger file both pages write, and neither
+  page draws it (compare the written ledger files byte for byte as well as the series).
 - [ ] **Step 2: Run.** Expected: PASS once Tasks 1 and sub-plan 4 exist (a failure here is a real
   placement difference: stop and report it).
 - [ ] **Step 3: Commit.**
@@ -169,6 +176,8 @@ Needs sub-plans 2 and 3; Task 6 needs sub-plan 4's verified run.
     master plan, decided 8).
 
 - [ ] **Step 1: Write the failing tests:**
+  - `test_a_no_commit_line_keeps_the_row_in_the_ledger_file_and_off_every_graph` (Task 3's
+    commitless row built from the bucket: present in the ledger file, in no series).
   - `test_the_pull_request_placeholder_passes_the_explorer_check` (BUCKET, no mirror:
     `missing_explorer_files` is empty for the built page).
   - `test_the_page_says_what_it_was_built_from` (count and newest row; with the target's bucket
