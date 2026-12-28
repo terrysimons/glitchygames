@@ -1563,34 +1563,17 @@ def test_the_docs_deploy_job_publishes_without_measuring():
     assert deploys == [' -- --no-measure']
 
 
-def test_the_docs_deploy_job_uses_the_performance_context():
-    """The store's account and bucket come from the glitchygames-performance context."""
-    entry = circleci_workflow_job(name='deploy-docs')
+def test_the_docs_deploy_job_has_no_performance_context_or_cache_yet():
+    """Task 6 (the cutover) adds the context and the cache, once the owner has created the context.
 
-    assert 'context: glitchygames-performance\n' in entry
-
-
-def test_only_the_docs_deploy_gets_the_performance_context_here():
-    """The measure jobs (sub-plan 6) add theirs; no other job reads the store's target."""
+    CircleCI rejects a workflow naming a context that does not exist (the owner, 2026-12-28: only
+    circleci-agents exists), and save_cache fails on a path nothing created, so until the pages
+    are built from the bucket the job has neither.
+    """
     configuration = CIRCLECI_CONFIG_PATH.read_text(encoding='utf-8')
 
-    assert re.findall(r'context: (.*)', configuration) == ['glitchygames-performance']
-
-
-def test_the_docs_deploy_job_caches_the_synced_rows():
-    """Restored before the deploy, saved after it: the next deploy downloads what changed."""
-    definition = circleci_job_definition(name='deploy-docs')
-
-    restore = definition.index(
-        '- restore_cache:\n          keys:\n            - performance-rows-v1-'
-    )
-    deploy = definition.index('\n            nox -s docs-deploy -- --no-measure')
-    save = definition.index('key: performance-rows-v1-{{ epoch }}')
-    assert restore < deploy < save
-    assert definition[save:].split('\n')[1:3] == [
-        '          paths:',
-        '            - .cache/performance-rows',
-    ]
+    assert 'context:' not in configuration
+    assert 'performance-rows' not in circleci_job_definition(name='deploy-docs')
 
 
 def test_the_docs_deploy_job_names_no_account_bucket_or_role():

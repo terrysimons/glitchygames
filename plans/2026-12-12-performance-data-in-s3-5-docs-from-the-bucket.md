@@ -194,10 +194,11 @@ Needs sub-plans 2 and 3; Task 6 needs sub-plan 4's verified run.
   `performance_store check-no-account --site site/` before the push),
   `scripts/performance_store.py` (`check-no-account [--site PATH]`: `git grep -l -F` of the
   account over tracked files and a search of the built site; prints only file names),
-  `.circleci/continue_config.yml` (`deploy-docs`: the `glitchygames-performance` context, the
-  OIDC environment from `PERFORMANCE_READ_ROLE_ARN`, refusing when unset only if the source is
-  `BUCKET`; `save_cache` / `restore_cache` of `.cache/performance-rows`; no step echoes the
-  account, the bucket or the ARN), `CLAUDE.md` (docs-deploy line)
+  `.circleci/continue_config.yml` (Tasks 1-5 change only a comment there; the
+  `glitchygames-performance` context and the `.cache/performance-rows` `restore_cache` /
+  `save_cache` move to Task 6, owner 2026-12-28: the context does not exist yet; the session
+  signs in itself from `PERFORMANCE_READ_ROLE_ARN` and refuses when unset, only if the source is
+  `BUCKET`; no step echoes the account, the bucket or the ARN), `CLAUDE.md` (docs-deploy line)
 - Test: `tests/test_performance_store.py` (`check-no-account`)
 - Test: `tests/test_ci_config.py`
 
@@ -227,6 +228,14 @@ Needs sub-plans 2 and 3; Task 6 needs sub-plan 4's verified run.
   (retired: grep its users), `.pre-commit-config.yaml` comment
 - Delete: `quality/replay-ledger/` (8,527 files), `.benchmarks/` (24 files)
 - Create: `tests/test_no_performance_rows_in_repository.py`
+- `.circleci/continue_config.yml` (owner 2026-12-28, moved here from Task 5): once the owner has
+  created the CircleCI context `glitchygames-performance` (account and bucket variables), add
+  `context: glitchygames-performance` to the `deploy-docs` workflow entry, and a `restore_cache`
+  (key prefix `performance-rows-v1-`) before the deploy step and a `save_cache` (key
+  `performance-rows-v1-{{ epoch }}`, path `.cache/performance-rows`) after it. The cache stays
+  out until then: `save_cache` fails on a path nothing created. Replace
+  `test_the_docs_deploy_job_has_no_performance_context_or_cache_yet` with tests that hold the
+  context, the cache order (restore, deploy, save) and no echo of the target.
 - Docs: `docs/quality/performance.md`, `docs/architecture/gameplay_replay.md`,
   `docs/architecture/playback/recording-file.md`, `docs/requirements.md`, `plans/future-work.md`
   (the S3 to-do done), `plans/2026-11-04-raspberry-pi-ci-runner.md`, every `.md` naming
