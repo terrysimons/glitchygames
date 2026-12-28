@@ -43,6 +43,13 @@
   the discard returns what it dropped and `put_back_custom_events` queues it, nothing in an inner
   context or without a display. Each of these failed before the fix (the display, queue and doors
   tests, and the invariant's live cases).
+- **Review follow-ups** (2026-12-28): a build that stands clears the engine's undo steps (they
+  held the dropped events and the doors for the engine's life); the live doors' MIDI close is
+  registered right after `build_live_sources` (a `create_link` that raises left the ports open),
+  the AI link's stop right after `create_link`; the display is put back when its size *or mode
+  flags* differ (the dummy driver reports no flags, so that test stands in the reading); a failed
+  build that left the display as it was never reopens it. Each test failed with its fix planted
+  out.
 - **Sibling sweep** of side effects a build has on the process or on something it made: the
   rest stay listed in `plans/future-work.md` ("A failed engine build still changes the
   process"): SDL's driver variables, `pygame.register_quit`, `USE_FASTEVENTS`, the environment

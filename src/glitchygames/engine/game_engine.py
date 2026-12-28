@@ -1168,18 +1168,19 @@ def _display_mode_now() -> _DisplayMode | None:
 
 
 def _put_the_display_mode_back(*, mode: _DisplayMode | None) -> None:
-    """Open the display at ``mode`` again when a failed build left it at another size.
+    """Open the display at ``mode`` again when a failed build left it at another size or mode.
 
     The display surface is the process's, one object: a build's engine (or a game flag tool's
     engine built inside it) reopening it at its own size changes the earlier run's screen and
-    scene images with it. Nothing happens when the size is as it was, or the display is gone.
+    scene images with it, as does a window mode (fullscreen, scaled) it sets at the same size.
+    Nothing happens when the display is as it was, or is gone.
 
     Args:
         mode: What ``_display_mode_now`` read before the build, or None.
 
     """
     now = _display_mode_now()
-    if mode is None or now is None or now.size == mode.size:
+    if mode is None or now is None or now == mode:
         return
     surface = set_display_mode(size=mode.size, flags=mode.flags)
     # A reopened display is black, which cannot be told from "nothing rendered": it shows the
@@ -1269,6 +1270,9 @@ def _clear_a_half_made_engine[EngineT: GameEngine, **InitParameters](
             _return_the_doors_after_a_failed_build(doors=doors_this_build_detached)
             _undo_a_failed_build(engine=engine, display_mode=display_mode)
             raise
+        # The build stands: nothing of it is to be undone, and the steps (the events it dropped,
+        # its doors) must not outlive it in the engine
+        engine.undo_if_the_build_fails.clear()
         current.build_depth -= 1
         if current.build_depth > 0:
             # An inner build (a game flag tool's own engine): the outermost build closes
@@ -2212,10 +2216,16 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
                 # is built before recording starts (glitchygames/scene_start.py)
                 captures_scene_starts=options.get('record_trace') is not None,
             )
+            # The live doors belong to no run until the build stands: a failed build closes
+            # their MIDI ports (and, below, stops the AI link), which nothing else would
+            self.undo_if_the_build_fails.append((
+                'MIDI ports',
+                functools.partial(_close_the_midi_ports_of, live_sources=live_sources),
+            ))
             # On Linux the AI's doors pin the game to its cores once the service has started, as
             # glitchygames/cpu_placement.py says
             self.ai_link = create_link(options=options)
-            self._close_the_doors_if_the_build_fails(live_sources=live_sources)
+            self._stop_the_ai_link_if_the_build_fails()
             self.host = GameHost(
                 # Live play against OLD draws OLD over each presented frame
                 sources=self._host_sources(inner=live_sources, overlay=self.onion_skin)
@@ -4387,22 +4397,8 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         """
         _close_the_midi_ports_of(live_sources=self.live_sources)
 
-    def _close_the_doors_if_the_build_fails(self: Self, *, live_sources: LiveSources) -> None:
-        """Register the closing of this build's own live doors, for a build that then fails.
-
-        A failed build puts the earlier run's doors back (``_clear_a_half_made_engine``); the
-        doors this build made (the live doors' device registry, with any MIDI ports it opened,
-        and the AI link, not started until the host starts) belong to no run, and nothing else
-        closes them.
-
-        Args:
-            live_sources: The live doors this build made.
-
-        """
-        self.undo_if_the_build_fails.append((
-            'MIDI ports',
-            functools.partial(_close_the_midi_ports_of, live_sources=live_sources),
-        ))
+    def _stop_the_ai_link_if_the_build_fails(self: Self) -> None:
+        """Register stopping this build's AI link (made, not started) in case the build fails."""
         if self.ai_link is not None:
             self.undo_if_the_build_fails.append(('AI link', self.ai_link.stop))
 

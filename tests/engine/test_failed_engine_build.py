@@ -29,7 +29,12 @@ from glitchygames.audio import Instrument
 from glitchygames.audio.engine import existing_audio_engine
 from glitchygames.checks import required
 from glitchygames.engine import NoRunningEngineError, current_engine
-from glitchygames.engine.game_engine import _display_mode_now, _put_the_display_mode_back
+from glitchygames.engine import game_engine as game_engine_module
+from glitchygames.engine.game_engine import (
+    _display_mode_now,
+    _DisplayMode,
+    _put_the_display_mode_back,
+)
 from glitchygames.engine_context import (
     capture_dict_items,
     capture_nothing_in_place,
@@ -783,6 +788,71 @@ def test_there_is_no_display_mode_to_put_back_without_a_display_surface(mocker):
     assert _display_mode_now() is None
     # Nothing to put back, whatever the build did
     _put_the_display_mode_back(mode=None)
+
+
+@pytest.mark.usefixtures('engine_run_environment')
+def test_a_failed_build_closes_the_live_doors_when_the_ai_link_cannot_be_made(mocker, tmp_path):
+    """The live doors exist before the link: a link that raises still leaves their ports closed."""
+    live_doors = watch_the_live_doors_a_build_makes(mocker=mocker, tmp_path=tmp_path)
+    mocker.patch(
+        'glitchygames.engine.game_engine.create_link', side_effect=PlantedBuildFailureError
+    )
+
+    with command_line([*ENGINE_ARGUMENTS]), pytest.raises(PlantedBuildFailureError):
+        GoldenTraceEngine(game=QuickGame)
+
+    assert len(live_doors.live_sources) == 1
+    assert live_doors.midi_closes.call_count == 1
+
+
+@pytest.mark.usefixtures('engine_run_environment')
+def test_a_build_that_stands_keeps_nothing_to_undo(mocker, tmp_path):
+    """The undo steps hold the dropped events and the doors: none outlives a built engine."""
+    watch_the_live_doors_a_build_makes(mocker=mocker, tmp_path=tmp_path)
+    post_input_event(event=pygame.event.Event(pygame.USEREVENT, number=1))
+    with command_line([*ENGINE_ARGUMENTS]):
+        engine = GoldenTraceEngine(game=QuickGame)
+
+    assert engine.undo_if_the_build_fails == []
+
+
+@pytest.mark.usefixtures('engine_run_environment')
+def test_a_window_mode_changed_at_the_same_size_is_put_back(mocker):
+    """A mode set at the same size (not only another size) is the earlier run's to keep.
+
+    The dummy driver reports no window flags (``get_flags`` is the same for every mode it is
+    given: measured 2026-12-28), so the display's reading is the stand-in here, as the real
+    drivers' answers differ.
+    """
+    earlier_mode = _DisplayMode(size=(320, 240), flags=pygame.RESIZABLE)
+    changed_mode = _DisplayMode(size=(320, 240), flags=0)
+    mocker.patch.object(game_engine_module, '_display_mode_now', return_value=changed_mode)
+    set_mode = mocker.patch.object(
+        game_engine_module,
+        'set_display_mode',
+        return_value=required(pygame.display.get_surface(), what='the display'),
+    )
+
+    _put_the_display_mode_back(mode=earlier_mode)
+
+    set_mode.assert_called_once_with(size=(320, 240), flags=pygame.RESIZABLE)
+
+
+@pytest.mark.usefixtures('engine_run_environment')
+@pytest.mark.parametrize(
+    ('failure_point', 'build_opens_the_display'),
+    [('_register_quit_with_pygame', 0), ('_partition_a_host_now', 1)],
+)
+def test_a_failed_build_that_left_the_display_as_it_was_does_not_reopen_it(
+    mocker, failure_point, build_opens_the_display
+):
+    """Only a changed display is reopened: the build's own opening is the only one made."""
+    build_an_earlier_engine_with_audio_and_a_journal(mocker=mocker)
+    set_mode = mocker.spy(game_engine_module, 'set_display_mode')
+
+    fail_a_build(mocker=mocker, failure_point=failure_point, replay=None)
+
+    assert set_mode.call_count == build_opens_the_display
 
 
 @pytest.mark.usefixtures('engine_run_environment')
