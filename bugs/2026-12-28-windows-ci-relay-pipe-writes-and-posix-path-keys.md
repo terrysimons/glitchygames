@@ -16,9 +16,16 @@
   - B (`tests/test_browser_storage.py` `left_in`): `str(path.relative_to(folder))` gives
     back-slashes on Windows; the test compares with `/` literals. The browser (Pyodide) is POSIX and
     `browser/browser_storage.py` only uses `pathlib` there, so the product builds no OS-specific keys.
-- **Fix**: A1: the cut-short-record tests run on POSIX only (`skipif win32`, with the reason: no such
-  state exists on Windows); the type check compares with the type `multiprocessing.Pipe()` gives; an
-  autouse fixture stops every relay a test made even when the test fails mid-way (proven by a planted
+- **Fix**: A1: the two cut-short-record tests have a branch per platform (owner, 2026-12-28:
+  "prove it on Windows first", not a skip). POSIX keeps the hand-written half record. On Windows
+  they kill a real spawned writer mid-stream (a tight loop of numbered 200,000-character records)
+  and assert only whole, gap-free records arrived and the thread ended, with nothing reported at
+  ERROR when the editor's end stayed open. The first test's logic also runs on every platform as
+  `test_a_killed_real_writer_delivers_only_whole_records_and_the_thread_ends` (passes on macOS).
+  The second's Windows branch cannot run on POSIX: with the editor's end open, a POSIX reader does
+  hang in the half record (the 5 s stop limit is reported), which is exactly what that test's POSIX
+  branch asserts. The type check compares with the type `multiprocessing.Pipe()` gives; an autouse
+  fixture stops every relay a test made even when the test fails mid-way (proven by a planted
   `RuntimeError`: only that test failed, no thread left). B: `.as_posix()`.
 - **Instrumentation (unknown causes, no speculative fix)**:
   - A2: `test_a_killed_real_worker_ends_the_relay_thread` (TestRealWorker) now polls the thread every

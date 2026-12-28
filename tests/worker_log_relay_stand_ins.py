@@ -49,6 +49,27 @@ def log_big_records_until_killed(log_connection: Connection, ready: Event) -> No
         logger.error(big_message)
 
 
+# What the numbered records hold between their number and their end marker
+NUMBERED_FILLER_CHARACTERS = 200_000
+NUMBERED_END_MARKER = ':end'
+
+
+def numbered_record_message(number: int) -> str:
+    """Return the message of numbered record ``number``: whole only when every part is there."""
+    return f'{number}:' + 'y' * NUMBERED_FILLER_CHARACTERS + NUMBERED_END_MARKER
+
+
+def log_numbered_records_until_killed(log_connection: Connection, ready: Event) -> None:
+    """Log numbered records, each larger than a pipe holds, in a tight loop until killed."""
+    send_logs_to_parent(log_connection)
+    logger = logging.getLogger(WORKER_LOGGER_NAME)
+    ready.set()
+    number = 0
+    while True:
+        logger.error(numbered_record_message(number))
+        number += 1
+
+
 def log_with_an_unpicklable_extra_then_a_good_line(log_connection: Connection) -> None:
     """Log a record that cannot be pickled, then an ordinary one."""
     send_logs_to_parent(log_connection)
