@@ -6,7 +6,8 @@ hooks, so every engine path asks a sprite for the method before it calls it (the
 class of bugs/2026-12-16-a-mouse-release-over-a-replays-ghost-crashes.md). The one way to ask is
 ``sprite_calls.call_sprite_handler`` (or ``sprite_method``, for a caller that must know first, or
 ``SpriteHandlerPlans.handler_for_sprite``, the same ask decided once per class, for a pass over
-a whole group every frame).
+a whole group every frame, or ``SpriteHandlerPlans.call_on_each_present``, that pass itself, whose
+``handler_name=`` keyword is read like a positional name).
 
 So this scans the engine's source (``src/glitchygames``) and fails, naming the file and line, on:
 
@@ -89,7 +90,12 @@ ENGINE_SPRITE_METHODS = (
     - frozenset(dir(pygame.sprite.DirtySprite))
 ) | ENGINE_SPRITE_HOOKS
 # The shared way of asking (glitchygames.sprite_calls), whose second argument is the method's name
-SHARED_WAY = frozenset({'call_sprite_handler', 'sprite_method', 'handler_for_sprite'})
+SHARED_WAY = frozenset({
+    'call_sprite_handler',
+    'call_on_each_present',
+    'handler_for_sprite',
+    'sprite_method',
+})
 # The shared way's parameters that take the method's name, when it is passed by keyword
 METHOD_NAME_PARAMETERS = frozenset({'handler_name', 'method_name'})
 # A getattr or hasattr asking for a name: the object, then the name
@@ -532,6 +538,15 @@ def test_every_name_handed_to_the_shared_way_is_an_engine_sprite_method():
             [(1, 'on_mouse_wheel_evnt')],
         ),
         (
+            "plans.call_on_each_present(sprites=s, present=group, handler_name='dt_tik')",
+            [(1, 'dt_tik')],
+        ),
+        (
+            "plans.call_on_each_present(sprites=s, present=g, handler_name='dt_tick')",
+            [],
+        ),
+        ('plans.call_on_each_present(sprites=s, present=g, handler_name=tick_name)', []),
+        (
             "sprite_calls.call_sprite_handler(sprite, 'on_mouse_wheel_evnt', event)",
             [(1, 'on_mouse_wheel_evnt')],
         ),
@@ -544,6 +559,9 @@ def test_every_name_handed_to_the_shared_way_is_an_engine_sprite_method():
         'a real one',
         'a variable',
         'by keyword',
+        'a misspelled name through the per-frame pass',
+        'a real name through the per-frame pass',
+        'a variable through the per-frame pass',
         'through the module',
     ],
 )

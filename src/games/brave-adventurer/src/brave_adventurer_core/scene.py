@@ -80,6 +80,7 @@ from glitchygames.collision.solids import (
 from glitchygames.input import ActionMap
 from glitchygames.scenes import Scene
 from glitchygames.scenes.builtin_scenes.game_over_scene import GameOverScene
+from glitchygames.sprite_calls import RemovalNotingGroup
 from glitchygames.sprites.hud_label import HudAnchor, HudLabel, HudLabelStyle
 from glitchygames.state import SaveManager, open_saves
 from glitchygames.state.high_scores import (
@@ -155,7 +156,7 @@ class BraveAdventurerSceneBase(Scene):
 
         """
         if groups is None:
-            groups = pygame.sprite.LayeredDirty()
+            groups = RemovalNotingGroup()
         super().__init__(options=options, groups=groups)
 
         # Set background to sky color

@@ -14,6 +14,7 @@ import pygame
 
 from glitchygames.ai_introspection import ReadOptions, plain_value, read_object
 from glitchygames.camera import Camera2D
+from glitchygames.collision import CollisionManager
 from glitchygames.events.mouse import MousePointer, sprites_under_pointer
 from glitchygames.game_objects.ball import (
     BallSprite,
@@ -42,6 +43,7 @@ from glitchygames.lighting.pipeline import (
 from glitchygames.lighting.shape import DEFAULT_SHAPE_STRATEGY, DistanceBevelParameters
 from glitchygames.recording_history import frame_content_hash
 from glitchygames.scenes import Scene
+from glitchygames.sprite_calls import skipping_removed_from_group
 from glitchygames.sprites import SpriteFactory
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 from glitchygames.sprites.root_sprite import RootSprite
@@ -333,6 +335,24 @@ def test_benchmark_scene_tick_sprites_over_two_hundred_fifty_five_sprites(benchm
     benchmark(scene.tick_sprites, dt=0.016)
 
 
+def test_benchmark_dispatch_walk_over_two_hundred_fifty_five_sprites(benchmark):
+    """Benchmark the event dispatch walk (``skipping_removed_from_group``) on the engine's group.
+
+    Nothing leaves during the walk, so the group, which notes removals, is asked nothing per
+    sprite (bugs/2026-12-28-removal-hook-marks-who-left-during-a-walk.md).
+    """
+    scene = Scene()
+    for _ in range(255):
+        scene.all_sprites.add(_BenchmarkTickingSprite(x=0, y=0, width=4, height=4))
+    sprites = scene.all_sprites.sprites()
+
+    def walk() -> None:
+        for _ in skipping_removed_from_group(sprites, group=scene.all_sprites):
+            pass
+
+    benchmark(walk)
+
+
 # ---------------------------------------------------------------------------
 # Lighting benchmarks (the numbers are recorded in glitchygames.lighting.pipeline's docstring)
 # ---------------------------------------------------------------------------
@@ -555,3 +575,63 @@ def test_benchmark_hitbox_bounds_of_sprites_sharing_one_compile(benchmark):
                     frame.opaque_bounds()
 
     benchmark.pedantic(read_every_bounds, setup=load_sprites, rounds=50)
+
+
+def _collision_sprites(*, positions):
+    """Real sprites in a pygame group, as a game's bullets and enemies are, at the positions."""
+    group = pygame.sprite.Group()
+    sprites = []
+    for x, y in positions:
+        sprite = pygame.sprite.Sprite()
+        image = pygame.Surface((4, 4))
+        sprite.image = image
+        sprite.rect = image.get_rect(topleft=(x, y))
+        sprites.append(sprite)
+    group.add(*sprites)
+    return group, sprites
+
+
+def test_benchmark_a_collision_pass_where_every_bullet_hits_every_enemy(benchmark):
+    """10 bullets on 300 enemies: 3000 callbacks, so a pass that rescans per callback is slow.
+
+    The audit measured 1.4 ms before Bundle 9's removed-sprite skip, 108 ms with its rescan after
+    every callback; the pass now walks the layers again only after a callback changed one.
+    """
+    manager = CollisionManager()
+    bullets = manager.add_layer('bullets')
+    enemies = manager.add_layer('enemies')
+    _bullet_group, bullet_sprites = _collision_sprites(positions=[(0, 0)] * 10)
+    _enemy_group, enemy_sprites = _collision_sprites(positions=[(0, 0)] * 300)
+    for sprite in bullet_sprites:
+        bullets.add(sprite)
+    for sprite in enemy_sprites:
+        enemies.add(sprite)
+    hits = []
+
+    def count_hit(_bullet, _enemy):
+        hits.append(1)
+
+    manager.check_overlap('bullets', 'enemies', count_hit)
+    assert len(hits) == 10 * 300
+
+    benchmark(manager.check_overlap, 'bullets', 'enemies', count_hit)
+
+
+def test_benchmark_a_collision_pass_inside_one_crowded_layer(benchmark):
+    """300 sprites in one layer, each overlapping its neighbors: the same-layer pairs."""
+    manager = CollisionManager()
+    crowd = manager.add_layer('crowd')
+    _group, sprites = _collision_sprites(
+        positions=[((index % 50) * 3, (index // 50) * 3) for index in range(300)]
+    )
+    for sprite in sprites:
+        crowd.add(sprite)
+    hits = []
+
+    def count_hit(_first, _second):
+        hits.append(1)
+
+    manager.check_overlap('crowd', 'crowd', count_hit)
+    assert hits
+
+    benchmark(manager.check_overlap, 'crowd', 'crowd', count_hit)

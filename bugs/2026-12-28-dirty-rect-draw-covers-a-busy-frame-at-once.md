@@ -25,11 +25,19 @@
   group's. The area is a superset of pygame's, and all of it is cleared with the background and
   redrawn from the sprites, so the pixels are the same. The limit is a count, never a time
   (BUGS.md #190: pygame's own timing switch was nondeterministic); it is the instance attribute
-  `dirty_sprite_limit`, so a test can lower it or raise it to "never". `Scene` makes its default
+  `dirty_sprite_limit`, so a test can lower it or raise it to "never". `RemovalNotingGroup` (the engine's one group, `sprite_calls.py`, which every scene and member
+  scene constructor makes) now subclasses `DirtyAreaGroup`, so it both notes removals and covers
+  busy frames (merged after the removal hook landed in Bundle 10). `Scene` makes its default
   group one, and `pin_dirty_rect_drawing` (the `all_sprites` setter, so a group given to the
   constructor or assigned later, PaddleSlap's included) turns a plain `LayeredDirty` into one by
-  assigning its class: the scene must keep the very object a game gave it. A subclass of
-  `LayeredDirty` a game defines is left alone (pygame's step).
+  assigning its class: the scene must keep the very object a game gave it. It swaps to
+  `DirtyAreaGroup`, not `RemovalNotingGroup`: the swap is safe only because `DirtyAreaGroup` has no
+  per-instance state (the removal group's walk logs are set up in `__init__`), so such a group is
+  drawn with the busy-frame cover and its walks fall back to asking membership per sprite
+  (correct, slower). A subclass of `LayeredDirty` a game defines is left alone (pygame's step).
+  Tests: `test_a_game_provided_plain_group_is_drawn_walked_and_has_a_known_speed_path`,
+  `test_the_engines_group_notes_removals_and_covers_busy_frames`,
+  `test_a_group_class_a_game_defines_keeps_its_own_class`.
 - **Who reads the rects**: only `SceneManager._update_display` (`pygame.display.update(rects)`)
   and `glitchygames.testing.full_repaint` (None versus a list). Nothing records or compares them:
   grep of `\.rects\b` in src and tests. A busy frame now presents one larger rect instead of many

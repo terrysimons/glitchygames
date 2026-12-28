@@ -16,6 +16,7 @@ import pygame
 from glitchygames.checks import required
 from glitchygames.engine import GameEngine
 from glitchygames.scenes import Scene
+from glitchygames.sprite_calls import RemovalNotingGroup
 from glitchygames.ui import InputBox
 from glitchygames.ui.input_settings import set_key_repeat
 
@@ -46,7 +47,7 @@ class Game(Scene):
 
         """
         if groups is None:
-            groups = pygame.sprite.LayeredDirty()
+            groups = RemovalNotingGroup()
 
         super().__init__(options=options, groups=groups)
         self.input_box = InputBox(

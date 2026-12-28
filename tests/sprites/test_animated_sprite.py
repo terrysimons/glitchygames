@@ -1016,6 +1016,40 @@ class TestFrameManagerEdgeCases:
         listening_observer.on_frame_change.assert_called_once_with('frame', 0, 1)
 
 
+class FixedImageAnimatedSprite(AnimatedSprite):
+    """An animated sprite that (wrongly) declares its image fixed while frames replace it."""
+
+    IMAGE_IS_FIXED = True
+
+
+class TestFixedImageDeclarationOnAnimatedSprite:
+    """AnimatedSprite replaces its image without RootSprite's setter: no stale bounds."""
+
+    @pytest.fixture(autouse=True)
+    def check_fixed_images(self, monkeypatch):
+        """The trap is on, as the harness runs every test."""
+        monkeypatch.setenv('GLITCHYGAMES_CHECK_FIXED_IMAGES', '1')
+
+    def test_a_frame_change_is_measured_not_served_from_the_old_frame(self):
+        """The new frame's surface is a different surface, so the kept bounds are not used."""
+        sprite = FixedImageAnimatedSprite()
+        first = pygame.Surface((20, 20), pygame.SRCALPHA)
+        first.fill((0, 255, 0, 255), pygame.Rect(2, 10, 6, 5))
+        second = pygame.Surface((20, 20), pygame.SRCALPHA)
+        second.fill((0, 255, 0, 255), pygame.Rect(0, 0, 9, 9))
+        sprite.add_animation('idle', [SpriteFrame(first), SpriteFrame(second)])
+        sprite.set_animation('idle')
+        assert sprite.fixed_image_opaque_bounds() == pygame.Rect(2, 10, 6, 5)
+
+        sprite.set_frame(1)
+
+        assert sprite.fixed_image_opaque_bounds() == pygame.Rect(0, 0, 9, 9)
+
+    def test_an_undeclared_animated_sprite_keeps_no_bounds(self):
+        """AnimatedSprite does not declare it: the frame path (SpriteFrame) answers as before."""
+        assert AnimatedSprite().fixed_image_opaque_bounds() is None
+
+
 class TestAnimatedSpriteProperties:
     """Test AnimatedSprite property accessors."""
 

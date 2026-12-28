@@ -18,6 +18,7 @@ import pytest
 from glitchygames.dirty_area_group import DIRTY_SPRITE_LIMIT, DirtyAreaGroup
 from glitchygames.scenes import Scene
 from glitchygames.scenes.scene import pin_dirty_rect_drawing
+from glitchygames.sprite_calls import RemovalNotingGroup
 from glitchygames.testing import regressed_seeds
 
 # A clock where every draw seems to take 100 ms, far past pygame's 1000/80 ms threshold
@@ -194,6 +195,73 @@ def test_every_scene_group_is_a_dirty_area_group_however_it_is_given():
     assert isinstance(plain_group, DirtyAreaGroup)
     assert isinstance(later_group, DirtyAreaGroup)
     assert scene.all_sprites is later_group
+
+
+def test_the_engines_group_notes_removals_and_covers_busy_frames():
+    """One engine group does both: the removal-noting group is a dirty-area group."""
+    assert isinstance(Scene().all_sprites, RemovalNotingGroup)
+    assert issubclass(RemovalNotingGroup, DirtyAreaGroup)
+
+
+class _SpriteThatKillsAnother(_Block):
+    """A block whose ``dt_tick`` kills another sprite of the group, mid-walk."""
+
+    victim: pygame.sprite.DirtySprite | None = None
+
+    def dt_tick(self, dt: float) -> None:
+        del dt
+        if self.victim is not None:
+            self.victim.kill()
+
+
+class _CountingBlock(_Block):
+    """A block counting its ticks."""
+
+    ticks = 0
+
+    def dt_tick(self, dt: float) -> None:
+        del dt
+        self.ticks += 1
+
+
+def test_a_game_provided_plain_group_is_drawn_walked_and_has_a_known_speed_path():
+    """A plain ``LayeredDirty`` a game hands in: dirty-area cover, no removal log, same walks.
+
+    It becomes a ``DirtyAreaGroup`` (a swap is safe: no per-instance state), not a
+    ``RemovalNotingGroup`` (its walk logs would be missing), so its busy frames are covered by one
+    rect and its tick walk asks membership per sprite (correct, only slower) and skips a sprite
+    killed mid-walk, as the engine's own group does.
+    """
+    plain_group = pygame.sprite.LayeredDirty()
+    scene = Scene(groups=plain_group)
+    killer = _SpriteThatKillsAnother(x=0, y=0, color=(1, 1, 1), layer=0)
+    victim = _CountingBlock(x=10, y=10, color=(2, 2, 2), layer=0)
+    survivor = _CountingBlock(x=20, y=20, color=(3, 3, 3), layer=0)
+    killer.victim = victim
+    plain_group.add(killer, victim, survivor)
+    plain_group.add(*_spread_sprites(count=DIRTY_SPRITE_LIMIT + 10))
+
+    scene.tick_sprites(dt=0.1)
+
+    assert type(plain_group) is DirtyAreaGroup
+    assert not isinstance(plain_group, RemovalNotingGroup)
+    assert victim.ticks == 0
+    assert survivor.ticks == 1
+    surface = pygame.Surface(SCREEN_SIZE)
+    assert len(_second_draw(plain_group, surface=surface)) == 1
+
+
+def test_a_group_class_a_game_defines_keeps_its_own_class():
+    """A ``LayeredDirty`` subclass of a game's is pinned but not turned into another class."""
+
+    class GamesOwnGroup(pygame.sprite.LayeredDirty):
+        pass
+
+    group = GamesOwnGroup()
+    Scene(groups=group)
+
+    assert type(group) is GamesOwnGroup
+    assert vars(group)['_time_threshold'] == math.inf
 
 
 def test_a_dirty_sprite_far_off_screen_does_not_stretch_the_covering_rect():

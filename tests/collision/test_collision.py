@@ -6,6 +6,7 @@ import pygame
 import pytest
 
 from glitchygames.collision import (
+    CollisionLayer,
     CollisionManager,
     check_aabb_overlap,
     compute_push_out,
@@ -16,6 +17,9 @@ from glitchygames.collision.bounds import opaque_bounds, trims_transparent_hitbo
 from glitchygames.collision.detection import snapped_world_position
 from glitchygames.collision.layers import get_sprite_collision_rect
 from glitchygames.pixel_snap import PixelSnapMode, set_active_default_snap_mode
+from glitchygames.sprites import RootSprite
+from glitchygames.sprites import root_sprite as root_sprite_module
+from glitchygames.sprites.root_sprite import FIXED_IMAGE_CHECK_VARIABLE, FixedImageChangedError
 
 
 def _default_rect(world_x: float, world_y: float, size: int = 32) -> pygame.Rect:
@@ -664,6 +668,169 @@ class TestVisiblePixelCollisionRect:
         assert hits == []
 
 
+class CountingSurface(pygame.Surface):
+    """A surface that counts how often its visible pixels are measured (get_bounding_rect)."""
+
+    measure_count = 0
+
+    def get_bounding_rect(self, min_alpha: int = 1) -> pygame.Rect:
+        """Count the measure, then answer as pygame does."""
+        self.measure_count += 1
+        return super().get_bounding_rect(min_alpha)
+
+
+def _counting_image(*, visible: pygame.Rect) -> CountingSurface:
+    """A transparent counting image with one visible block."""
+    image = CountingSurface((20, 20), pygame.SRCALPHA)
+    image.fill((0, 255, 0, 255), visible)
+    return image
+
+
+class FixedImageWorldSprite(RootSprite):
+    """A world sprite that declares its image fixed: drawn once, never changed."""
+
+    IMAGE_IS_FIXED = True
+
+    def __init__(self, *, image: CountingSurface):
+        """Initialize the test double."""
+        super().__init__()
+        self.counted_image = image  # the same surface, typed as the counting one
+        self.image = image
+        self.rect = image.get_rect()
+        self.world_x = 100.0
+        self.world_y = 50.0
+
+
+class RedrawnWorldSprite(FixedImageWorldSprite):
+    """The same sprite without the declaration: the engine must assume its image changes."""
+
+    IMAGE_IS_FIXED = False
+
+
+class FixedImageScreenSprite(FixedImageWorldSprite):
+    """A fixed-image sprite with no world position: collides from its screen rect."""
+
+    def __init__(self, *, image):
+        """Initialize the test double."""
+        super().__init__(image=image)
+        del self.world_x
+        del self.world_y
+        self.rect = image.get_rect(topleft=(30, 40))
+
+
+class TestSpritesCanDeclareAFixedImage:
+    """A sprite that declares IMAGE_IS_FIXED has what depends on its image measured once."""
+
+    @pytest.fixture(autouse=True)
+    def check_fixed_images(self, monkeypatch):
+        """The trap is on, as the harness runs every test."""
+        monkeypatch.setenv(FIXED_IMAGE_CHECK_VARIABLE, '1')
+
+    def test_a_fixed_image_is_measured_once_however_often_the_hitbox_is_asked_for(self):
+        """Ten collision rects of a sprite drawn once measure its picture once, not ten times."""
+        sprite = FixedImageWorldSprite(image=_counting_image(visible=pygame.Rect(2, 10, 6, 5)))
+
+        rects = [get_sprite_collision_rect(sprite) for _ in range(10)]
+
+        assert rects == [pygame.Rect(102, 60, 6, 5)] * 10
+        assert sprite.counted_image.measure_count == 1
+
+    def test_a_sprite_that_does_not_declare_it_is_measured_every_time(self):
+        """Without the declaration the engine cannot know the picture is unchanged."""
+        sprite = RedrawnWorldSprite(image=_counting_image(visible=pygame.Rect(2, 10, 6, 5)))
+
+        for _ in range(10):
+            get_sprite_collision_rect(sprite)
+
+        assert sprite.counted_image.measure_count == 10
+
+    def test_a_screen_sprite_with_a_fixed_image_is_measured_once(self):
+        """The rect-only path (no world position) uses the same declaration."""
+        sprite = FixedImageScreenSprite(image=_counting_image(visible=pygame.Rect(5, 5, 4, 4)))
+
+        rects = [get_sprite_collision_rect(sprite) for _ in range(10)]
+
+        assert rects == [pygame.Rect(35, 45, 4, 4)] * 10
+        assert sprite.counted_image.measure_count == 1
+
+    def test_the_rect_equals_what_measuring_every_time_gives(self):
+        """Declaring the image fixed never changes an answer, only how often it is worked out."""
+        image = _counting_image(visible=pygame.Rect(3, 4, 7, 8))
+        fixed = FixedImageWorldSprite(image=image)
+        measured = RedrawnWorldSprite(image=image)
+
+        assert get_sprite_collision_rect(fixed) == get_sprite_collision_rect(measured)
+
+    def test_replacing_the_image_measures_the_new_one(self):
+        """A new surface is allowed: the cache belongs to the surface it measured."""
+        sprite = FixedImageWorldSprite(image=_counting_image(visible=pygame.Rect(2, 10, 6, 5)))
+        assert get_sprite_collision_rect(sprite) == pygame.Rect(102, 60, 6, 5)
+
+        replacement = _counting_image(visible=pygame.Rect(0, 0, 9, 9))
+        sprite.image = replacement
+
+        assert get_sprite_collision_rect(sprite) == pygame.Rect(100, 50, 9, 9)
+        assert get_sprite_collision_rect(sprite) == pygame.Rect(100, 50, 9, 9)
+        assert replacement.measure_count == 1
+
+    def test_drawing_into_a_fixed_image_is_caught_at_the_next_use(self):
+        """The declaration is checked, not trusted: a redraw after the first measure fails."""
+        sprite = FixedImageWorldSprite(image=_counting_image(visible=pygame.Rect(2, 10, 6, 5)))
+        get_sprite_collision_rect(sprite)
+
+        sprite.image.fill((255, 0, 0, 255), pygame.Rect(0, 0, 3, 3))
+
+        with pytest.raises(FixedImageChangedError, match='FixedImageWorldSprite'):
+            get_sprite_collision_rect(sprite)
+
+    def test_a_draw_made_before_the_first_measure_is_the_fixed_image(self):
+        """Only a change after the image was first relied on is a breach."""
+        image = _counting_image(visible=pygame.Rect(2, 10, 6, 5))
+        sprite = FixedImageWorldSprite(image=image)
+        image.fill((255, 0, 0, 255), pygame.Rect(0, 0, 3, 3))
+
+        assert get_sprite_collision_rect(sprite) == pygame.Rect(100, 50, 8, 15)
+        assert get_sprite_collision_rect(sprite) == pygame.Rect(100, 50, 8, 15)
+
+    def test_the_trap_is_off_unless_asked_for(self, monkeypatch, mocker):
+        """Players pay nothing for the check: off, no pixel is hashed and a redraw is not seen."""
+        monkeypatch.delenv(FIXED_IMAGE_CHECK_VARIABLE)
+        fingerprint_spy = mocker.spy(root_sprite_module, '_pixel_fingerprint')
+        sprite = FixedImageWorldSprite(image=_counting_image(visible=pygame.Rect(2, 10, 6, 5)))
+        get_sprite_collision_rect(sprite)
+
+        sprite.image.fill((255, 0, 0, 255), pygame.Rect(0, 0, 3, 3))
+
+        assert get_sprite_collision_rect(sprite) == pygame.Rect(102, 60, 6, 5)
+        assert fingerprint_spy.call_count == 0
+
+    def test_only_the_value_one_turns_the_trap_on(self, monkeypatch):
+        """The variable is read at each use: any other value is off."""
+        monkeypatch.setenv(FIXED_IMAGE_CHECK_VARIABLE, '0')
+        sprite = FixedImageWorldSprite(image=_counting_image(visible=pygame.Rect(2, 10, 6, 5)))
+        get_sprite_collision_rect(sprite)
+        sprite.image.fill((255, 0, 0, 255), pygame.Rect(0, 0, 3, 3))
+
+        assert get_sprite_collision_rect(sprite) == pygame.Rect(102, 60, 6, 5)
+
+    def test_turning_the_trap_on_later_takes_the_pixels_then_as_the_baseline(self, monkeypatch):
+        """Measured with the check off, the first checked use is the baseline; a draw then fails."""
+        monkeypatch.delenv(FIXED_IMAGE_CHECK_VARIABLE)
+        sprite = FixedImageWorldSprite(image=_counting_image(visible=pygame.Rect(2, 10, 6, 5)))
+        get_sprite_collision_rect(sprite)
+
+        monkeypatch.setenv(FIXED_IMAGE_CHECK_VARIABLE, '1')
+        get_sprite_collision_rect(sprite)
+        sprite.image.fill((255, 0, 0, 255), pygame.Rect(0, 0, 3, 3))
+
+        with pytest.raises(FixedImageChangedError):
+            get_sprite_collision_rect(sprite)
+
+    def test_the_default_is_not_fixed(self):
+        """A sprite says nothing and its image is assumed to change."""
+        assert RootSprite.IMAGE_IS_FIXED is False
+
+
 class TestSnappedCollisionPosition:
     """Collision rects use the sprite's own pixel snapping, matching where it is drawn."""
 
@@ -1148,3 +1315,162 @@ class TestCallbacksThatRemoveSprites:
         manager.check_single(player, 'cogs', callback=collect)
 
         assert collected == [first_cog, second_cog]
+
+
+class _CountingLayer(CollisionLayer):
+    """A layer that counts how often its sprites are read (each read is a walk of the layer)."""
+
+    def __init__(self, name: str) -> None:
+        """Start with no reads counted."""
+        super().__init__(name)
+        self.walks = 0
+
+    @property
+    def sprites(self) -> list:
+        """The sprites, counting the read."""
+        self.walks += 1
+        return self._sprites
+
+
+class TestAPassDoesNotRescanTheLayersAfterEveryCallback:
+    """A pass walks a layer again only after a callback changed it, not after every callback.
+
+    Bundle 9 rebuilt the removed-sprite state from a full walk of both layers after every callback,
+    so a pass cost callbacks x layer size (10 bullets all overlapping 300 enemies: 1.4 to 108 ms).
+    Counted in walks, not time: the normal suite holds no wall-clock claims.
+    """
+
+    @staticmethod
+    def _recorder(hits):
+        return lambda *pair: hits.append(pair)
+
+    def _run_overlap(self, manager):
+        hits = []
+        manager.check_overlap('bullets', 'enemies', callback=self._recorder(hits))
+        return hits
+
+    @staticmethod
+    def _counted_layers(*, bullet_count: int, enemy_count: int):
+        manager = CollisionManager()
+        bullets = _CountingLayer('bullets')
+        enemies = _CountingLayer('enemies')
+        manager._layers['bullets'] = bullets
+        manager._layers['enemies'] = enemies
+        for _ in range(bullet_count):
+            bullets.add(KillableSprite(world_x=100.0, world_y=100.0))
+        for _ in range(enemy_count):
+            enemies.add(KillableSprite(world_x=100.0, world_y=100.0))
+        bullets.walks = 0
+        enemies.walks = 0
+        return manager, bullets, enemies
+
+    def test_callbacks_that_change_nothing_do_not_walk_the_layers_again(self):
+        """Walks stay the same whether 4 or 200 callbacks run: only the snapshots walk."""
+        walks = []
+        for enemy_count in (2, 50):
+            manager, bullets, enemies = self._counted_layers(
+                bullet_count=4, enemy_count=enemy_count
+            )
+            hits = self._run_overlap(manager)
+
+            assert len(hits) == 4 * enemy_count
+            walks.append((bullets.walks, enemies.walks))
+        assert walks[0] == walks[1]
+
+    def test_check_single_walks_the_layer_once_however_many_callbacks_run(self):
+        """One sprite hitting 5 or 100 sprites walks the layer the same number of times."""
+        walks = []
+        for enemy_count in (5, 100):
+            manager, _bullets, enemies = self._counted_layers(
+                bullet_count=0, enemy_count=enemy_count
+            )
+            hits = []
+
+            manager.check_single(
+                KillableSprite(world_x=100.0, world_y=100.0),
+                'enemies',
+                callback=self._recorder(hits),
+            )
+
+            assert len(hits) == enemy_count
+            walks.append(enemies.walks)
+        assert walks[0] == walks[1]
+
+    def test_walks_grow_with_the_callbacks_that_changed_a_layer_only(self):
+        """Every callback removes an enemy: each change may be walked for, but no more."""
+        manager, _bullets, enemies = self._counted_layers(bullet_count=1, enemy_count=20)
+        enemy_layer = manager.get_layer('enemies')
+        destroyed = []
+
+        def destroy(_bullet, enemy):
+            destroyed.append(enemy)
+            enemy_layer.remove(enemy)
+
+        manager.check_overlap('bullets', 'enemies', callback=destroy)
+
+        assert len(destroyed) == 20
+        # remove() rebinds nothing: the counted list stays in place and is walked per change
+        assert enemies.walks <= 1 + len(destroyed) * 2
+
+    def test_a_layer_counts_only_changes_to_its_membership(self):
+        """add, remove and clear bump the version when they change the layer, never otherwise."""
+        layer = CollisionManager().add_layer('things')
+        sprite = KillableSprite(world_x=0.0, world_y=0.0)
+        versions = [layer.version]
+
+        layer.add(sprite)
+        versions.append(layer.version)
+        layer.add(sprite)  # already there
+        versions.append(layer.version)
+        layer.remove(KillableSprite(world_x=1.0, world_y=1.0))  # never there
+        versions.append(layer.version)
+        layer.clear()
+        versions.append(layer.version)
+        layer.clear()  # already empty
+        versions.append(layer.version)
+
+        assert versions == [0, 1, 1, 1, 2, 2]
+
+    def test_a_callback_that_clears_a_layer_ends_the_pass_for_its_sprites(self):
+        """clear() removes every snapshot sprite: none is tested after it."""
+        manager, _bullets, enemies = self._counted_layers(bullet_count=1, enemy_count=5)
+        hits = []
+
+        def clear_enemies(_bullet, enemy):
+            hits.append(enemy)
+            manager.get_layer('enemies').clear()
+
+        manager.check_overlap('bullets', 'enemies', callback=clear_enemies)
+
+        assert len(hits) == 1
+        assert enemies.sprites == []
+
+    def test_each_sprite_rect_is_read_once_between_callbacks_and_fresh_after_one(self, mocker):
+        """No callback: one read per sprite in a same-layer pass; a callback's move is seen."""
+        from glitchygames.collision import layers
+
+        spy = mocker.spy(layers, 'get_sprite_collision_rect')
+        manager = CollisionManager()
+        crowd = manager.add_layer('crowd')
+        sprites = [KillableSprite(world_x=float(index * 100), world_y=0.0) for index in range(30)]
+        for sprite in sprites:
+            crowd.add(sprite)
+
+        manager.check_overlap('crowd', 'crowd', callback=lambda *_pair: None)
+
+        assert spy.call_count == len(sprites)
+
+        # A callback moves the first sprite onto the third: the later pair sees it there.
+        hits = []
+
+        def move_first_onto_third(first, second):
+            hits.append((first, second))
+            first.world_x = sprites[2].world_x
+            first.rect = _default_rect(first.world_x, 0.0)
+
+        sprites[1].world_x = sprites[0].world_x
+        sprites[1].rect = _default_rect(sprites[1].world_x, 0.0)
+        manager.check_overlap('crowd', 'crowd', callback=move_first_onto_third)
+
+        assert hits[0] == (sprites[0], sprites[1])
+        assert (sprites[0], sprites[2]) in hits
