@@ -246,7 +246,9 @@ class AIManager:
             return
 
         try:
-            while True:
+            # An answer that must ask first (unsaved changes) holds the later ones in the queue:
+            # they are processed once the player has answered
+            while not self.editor.replacement_is_waiting:
                 request_id, response = self.ai_response_queue.get_nowait()
                 self.log.info('Received AI response for request %s', request_id)
                 self._process_ai_response(request_id, response)
@@ -580,7 +582,7 @@ class AIManager:
         # Get request state
         if request_id not in self.pending_ai_requests:
             self.log.warning('Request %s not found in pending requests', request_id)
-            self._load_ai_sprite(request_id, response.content)
+            self._load_ai_sprite_after_asking(request_id, response.content)
             return
 
         request_state = self.pending_ai_requests[request_id]
@@ -629,12 +631,39 @@ class AIManager:
         ):
             return
 
-        # Valid response - load the sprite
-        self._load_ai_sprite(request_id, response.content)
+        # Valid response - load the sprite (asking first when it would replace unsaved changes)
+        self._load_ai_sprite_after_asking(request_id, response.content)
 
-        # Remove from pending requests
+    def _load_ai_sprite_after_asking(self, request_id: str, content: str) -> None:
+        """Load an answer's sprite, asking first when it would replace unsaved changes.
+
+        The editor's replace prompt (Save... / Discard changes / Cancel) holds the answer; the
+        player's drawing is replaced only once they say so. Answers that arrive meanwhile wait in
+        the queue (``check_responses``), and are processed after. Cancel drops the answer, says so
+        in the AI text box and keeps the drawing.
+
+        Args:
+            request_id: The AI request identifier.
+            content: The answer's content.
+
+        """
+        self.editor.replace_content_after_asking(
+            what='The AI sprite',
+            proceed=lambda: self._load_ai_sprite_and_forget_request(request_id, content),
+            declined=lambda: self._keep_the_drawing_instead_of_the_ai_sprite(request_id),
+        )
+
+    def _load_ai_sprite_and_forget_request(self, request_id: str, content: str) -> None:
+        """Load an answer's sprite, then remove its request from the pending ones."""
+        self._load_ai_sprite(request_id, content)
         if request_id in self.pending_ai_requests:
             del self.pending_ai_requests[request_id]
+
+    def _keep_the_drawing_instead_of_the_ai_sprite(self, request_id: str) -> None:
+        """The player kept the drawing: the answer is not loaded and its request is dropped."""
+        self.log.info('AI sprite for request %s not loaded: the drawing was kept', request_id)
+        self._show_ai_text('The AI sprite was not loaded: your drawing was kept.')
+        self._cleanup_ai_request(request_id)
 
     def _retry_pixel_rows(
         self, request_id: str, request_state: AIRequestState, pixel_rows_error: str, reply: str

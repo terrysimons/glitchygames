@@ -360,6 +360,8 @@ def mock_editor(mocker):
 
     _setup_sliders(editor, mocker)
     _setup_canvas(editor, mocker)
+    # Nothing unsaved (the canvas answers one fingerprint every time): a new canvas asks nothing
+    editor._saved_content_fingerprint = editor.canvas.content_fingerprint()
     _setup_editor_state(editor, mocker)
     _setup_ai_state(editor, mocker)
 
@@ -4481,6 +4483,7 @@ class TestCanvasRedrawInTheRealEditor:
         assert _drawn_rgb_at(idle_editor.scene, x=0, y=0) == PAINT_RGB
 
         idle_editor.scene.on_new_file_event('3x2')
+        idle_editor.discard_changes_if_asked()
 
         canvas = idle_editor.scene.canvas
         assert (canvas.pixels_across, canvas.pixels_tall) == (3, 2)
@@ -4836,6 +4839,7 @@ class TestUndoHistoryStartsOverInTheRealEditor:
         assert idle_editor.undo_steps() > 0, 'precondition: the paint is undoable'
 
         idle_editor.scene.on_new_file_event('32x32')
+        idle_editor.discard_changes_if_asked()
         new_canvas_pixels = _frame_pixel_data(idle_editor.scene)
         idle_editor.scene.handle_undo()
 

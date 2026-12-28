@@ -35,6 +35,7 @@ from src.apps.bitmappy.tests.ai_worker_stand_ins import (
     REPORT,
     SERVICE_PORT_ENVIRONMENT_VARIABLE,
 )
+from src.apps.bitmappy.tests.replacement_guard_support import EditorWithNothingUnsaved
 from src.apps.bitmappy.tests.running_editor_support import UndoingEditor, running_editor_manager
 from src.apps.bitmappy.tests.training_library_support import use_training_library
 
@@ -383,7 +384,7 @@ class StandInTextBox:
         self.text = ''
 
 
-class StandInEditor:
+class StandInEditor(EditorWithNothingUnsaved):
     """An editor with only what AIManager reads (``protocols.AIEditorContext``).
 
     No canvas or no text box is None, as an editor still being built has none.
@@ -2114,6 +2115,7 @@ class TestAnAnswerTheCanvasRefuses:
                 encoding='utf-8',
             )
             editor.scene.load_opened_file(saved)
+            editor.discard_changes_if_asked()
             editor.settle()
             editor.paint(x=3, y=3, color=(200, 0, 0))
 

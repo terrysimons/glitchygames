@@ -448,6 +448,35 @@ edit), the window's close button, Cmd+Q on macOS
 - Every dialog (the prompt, Save, Load, New, Delete) pauses the editor, so returning from one
   never runs the editor's `setup()` again (which would reopen `--file` over the drawing).
 
+### Replacing the sprite asks first with unsaved changes
+
+Load (the dialog, and the browser's file picker), New, a file dropped on the canvas and an AI
+sprite all replace the canvas's content. They go through one guard,
+`BitmapEditorScene.replace_content_after_asking(what=..., proceed=..., declined=...)`
+(`protocols.ReplacesContentAfterAsking` is what the managers see of it). `--file` at start-up is
+the one replacement outside it: nothing is open yet, so nothing can be lost.
+
+- Nothing unsaved (`has_unsaved_changes()` false): `proceed` runs at once.
+- Unsaved changes: the editor shows the replace prompt, built as the quit prompt is (the engine's
+  `ConfirmationDialogScene`; the editor pauses beneath it): Save... (focused), Discard changes,
+  Cancel (Esc, B). Save... opens `SaveDialogScene`, and `proceed` runs only once the save worked
+  (a cancelled or failed save goes back to the editor with nothing replaced). Discard changes
+  runs `proceed`. Cancel runs nothing: the pixels, the undo history and the film strips are
+  untouched, the dropped file is not loaded; `declined` tells whoever asked.
+- The prompt shows when the editor is the active scene with nothing else queued. A Load or New
+  dialog closes first (its dismissal would clear a prompt queued by its own callback), so the
+  prompt appears a frame after the dialog.
+- An AI answer is held by the prompt like any other replacement. Answers that arrive meanwhile
+  stay in the response queue (`AIManager.check_responses` stops reading while
+  `replacement_is_waiting`) and are offered after the first is answered, so none is dropped
+  silently. Cancel on an answer says so in the AI text box and drops that request.
+- A newer request replaces a waiting one that has not been shown yet; the older counts as
+  declined.
+
+`tests/test_bitmappy_replace_prompt.py` drives every path with posted input through each choice,
+and an invariant test lists every caller of the canvas's `on_load_file_event` and fails on a new
+one, so no path can replace the sprite without joining the guard.
+
 Replays: the bundled demo (`src/apps/bitmappy/src/bitmappy/demos/drawing.jsonl.gz`) ends by
 frame count, the supervisor setting `quit_requested` with no QUIT event, so the prompt never
 appears in it; Bitmappy has no golden replay. A viewer's window close ends a replay whatever the

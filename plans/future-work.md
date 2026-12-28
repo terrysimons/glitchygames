@@ -3880,12 +3880,10 @@ paused; Bitmappy cannot be paused, so nothing is affected today. To do: make `Pa
 delegate `agrees_to_quit` to its paused scene. Then decide what Esc on the pause screen does
 when that scene says no; the editor's prompt guard only opens a prompt from the active scene.
 
-Two more to-dos from the review:
+One more to-do from the review, done:
 - ~~**Minor 4.** `content_fingerprint` digests a hand-picked set, not what Save writes.~~ **Done**
   2026-12-28 (bugs/2026-12-28-the-unsaved-check-missed-what-a-save-writes.md): it digests the
   writer's own text.
-- **Minor 10.** Load, New, a canvas drop and an AI result replace an unsaved drawing without
-  asking. `has_unsaved_changes` could guard them too.
 
 `BallSprite` and the paddles set `self.snd` only when a `collision_sound` is passed, and nothing
 declares it, so a sprite built without one has no `snd` at all. Its readers work around that:

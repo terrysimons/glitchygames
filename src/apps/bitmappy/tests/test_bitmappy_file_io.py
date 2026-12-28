@@ -24,6 +24,7 @@ import pygame
 import pytest
 from _pytest.assertion import rewrite
 from src.apps.bitmappy.tests.real_editor_support import write_sprite_of_colored_animations
+from src.apps.bitmappy.tests.replacement_guard_support import EditorWithNothingUnsaved
 from src.apps.bitmappy.tests.running_editor_support import (
     RunningEditor,
     UndoingEditor,
@@ -119,7 +120,7 @@ class StandInStrip:
         return self.handler(event)
 
 
-class StandInEditor:
+class StandInEditor(EditorWithNothingUnsaved):
     """An editor with only what FileIOManager reads (``protocols.FileIOEditorContext``).
 
     No canvas is None, as an editor still being built has none.
@@ -953,7 +954,10 @@ def _open_with_the_load_dialog(editor: UndoingEditor, path: Path) -> str:
             )
     assert dialog_scene.dialog.input_box.text == typed
     editor.click(dialog_scene.dialog.confirm_button.rect.center)
-    assert editor.manager.active_scene is editor.scene
+    # Over unsaved changes the editor asks next (the replace prompt: the caller answers it)
+    assert editor.manager.active_scene is editor.scene or isinstance(
+        editor.manager.active_scene, ConfirmationDialogScene
+    )
     editor.settle()
     return typed
 
@@ -1119,6 +1123,8 @@ class TestARefusedFileChangesNothing:
             editor.settle()
             editor.click_tab(animation='strip_1', tab_class_name='FilmTabWidget')
             editor.scene.canvas.on_save_file_event(str(saved))
+            # What the file holds is what the editor has saved: nothing to ask about
+            editor.scene.remember_content_as_saved()
             editor.scene.load_opened_file(saved)
             editor.settle()
             editor.click_frame(animation='strip_1', frame=1)
@@ -1133,7 +1139,16 @@ class TestARefusedFileChangesNothing:
                 # The player types the bare name in the file's own folder (the way's docstring)
                 monkeypatch.chdir(tmp_path)
 
+            pointer = editor.mouse_position
             named = way(editor, refused)
+            if isinstance(editor.manager.active_scene, ConfirmationDialogScene):
+                # A load over unsaved changes asks first (the prompt's own tests are in
+                # test_bitmappy_replace_prompt.py): let it go ahead; the canvas refuses the file
+                editor.discard_changes_if_asked()
+                # The prompt took the pointer's motion off the canvas (a drop moves it over the
+                # canvas and back): the player's hand moves off again, as the other ways leave it
+                editor.run_frame(editor.motion_to(pointer))
+                editor.settle()
 
             after = _what_the_editor_holds(editor, saved=saved)
             shown = ' '.join(editor.scene.debug_text.text.split())

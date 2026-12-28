@@ -221,11 +221,13 @@ class TestWithNothingToLose:
 
     @pytest.mark.draws_frames
     def test_a_dropped_picture_is_a_fresh_start(self, tmp_path):
-        """Dropping a picture on the canvas loads it: the earlier changes are gone, no prompt."""
+        """Dropping a picture on the canvas (changes discarded) loads it: no quit prompt."""
         with running_editor_with_posted_input(UndoingEditor) as editor:
             _painted(editor)
             picture = editor.write_picture(tmp_path / 'green.png', color=(0, 160, 0))
             editor.drop_file_at(picture, position=editor.scene.canvas.rect.center)
+            # The drop asks first (test_bitmappy_replace_prompt.py); the changes are discarded
+            _choose(editor, keys=[pygame.K_RIGHT, pygame.K_RETURN])
 
             _request_quit(editor, 'escape')
 
@@ -234,11 +236,13 @@ class TestWithNothingToLose:
 
     @pytest.mark.draws_frames
     def test_a_new_canvas_after_changes_is_a_fresh_start(self):
-        """New (a canvas size) replaces the sprite: no prompt."""
+        """New (a canvas size) replaces the sprite, the changes discarded: no quit prompt."""
         with running_editor_with_posted_input(UndoingEditor) as editor:
             _painted(editor)
             editor.scene.on_new_file_event('8x8')
             editor.settle()
+            # New asks first (test_bitmappy_replace_prompt.py); the changes are discarded
+            _choose(editor, keys=[pygame.K_RIGHT, pygame.K_RETURN])
 
             _request_quit(editor, 'escape')
 
@@ -907,6 +911,8 @@ class TestWhereALoadedSpriteCameFrom:
 
             _click(editor, load_dialog.dialog.confirm_button.rect.center)
             editor.settle(SETTLE_FRAMES)
+            # Load asks first (test_bitmappy_replace_prompt.py); the changes are discarded
+            _choose(editor, keys=[pygame.K_RIGHT, pygame.K_RETURN])
 
             assert editor.manager.active_scene is editor.scene
             assert _screen_rgb(_canvas_point(editor, x=0, y=0)) == SMALL_SPRITE_COLOR

@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
     import logging
-    from collections.abc import Iterable, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
     from contextlib import AbstractContextManager
 
     import pygame
@@ -321,7 +321,26 @@ class AICanvas(Protocol):
         ...
 
 
-class AIEditorContext(Protocol):
+class ReplacesContentAfterAsking(Protocol):
+    """The editor's one guard on replacing the sprite (``replace_content_after_asking``)."""
+
+    @property
+    def replacement_is_waiting(self) -> bool:
+        """Whether a replacement of the sprite waits for the player's answer."""
+        ...
+
+    def replace_content_after_asking(
+        self,
+        *,
+        what: str,
+        proceed: Callable[[], object],
+        declined: Callable[[], object] | None = None,
+    ) -> None:
+        """Run ``proceed`` (which replaces the sprite) once unsaved changes are dealt with."""
+        ...
+
+
+class AIEditorContext(ReplacesContentAfterAsking, Protocol):
     """What AIManager needs from the editor: its canvas, its debug text box and its sprites.
 
     The canvas and the text box may be absent while the editor is being built.
@@ -527,7 +546,7 @@ class FileIOCanvas(DropCanvas, LoadingCanvas, Protocol):
     """The editor's canvas as FileIOManager uses it: a drop target and what loads the file."""
 
 
-class FileIOEditorContext(Protocol):
+class FileIOEditorContext(ReplacesContentAfterAsking, Protocol):
     """What FileIOManager needs from the editor: its canvas and its film strips.
 
     The canvas may be absent while the editor is being built.

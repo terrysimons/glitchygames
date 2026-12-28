@@ -24,6 +24,7 @@ from glitchygames import events
 from glitchygames.checks import required
 from glitchygames.input.devices import ReplayController, ReplayJoystick
 from glitchygames.input.input_devices import ConnectedInputDevice, InputMode
+from glitchygames.ui.dialogs import ConfirmationDialogScene
 from tests.running_game_support import RunningGame
 
 if TYPE_CHECKING:
@@ -57,6 +58,21 @@ class RunningEditor(RunningGame):
         return len(undo_redo.undo_stack) + sum(
             len(stack) for stack in undo_redo.frame_undo_stacks.values()
         )
+
+    def discard_changes_if_asked(self) -> None:
+        """Answer the replace prompt with Discard changes, when a replacement of the sprite asked.
+
+        For a test about what a load, drop, New or AI sprite does, not about the prompt (its own
+        tests are test_bitmappy_replace_prompt.py): over unsaved changes the editor asks first,
+        and the player lets the replacement go ahead. Nothing asked: nothing happens. A frame
+        runs first: the prompt is the active scene from the frame after the one that asked.
+        """
+        self.settle()
+        if isinstance(self.manager.active_scene, ConfirmationDialogScene):
+            for key in (pygame.K_RIGHT, pygame.K_RETURN):
+                self.key_down(key)
+                self.key_up(key)
+            self.settle()
 
     def strip_sprite(self, animation: str):
         """The film strip sprite kept under an animation's name.

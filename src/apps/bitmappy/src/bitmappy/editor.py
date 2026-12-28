@@ -87,6 +87,27 @@ if TYPE_CHECKING:
     from .masterhub_push import MasterHubPush
 
 
+class _WaitingReplacement:
+    """A replacement of the sprite waiting for the player's answer about unsaved changes."""
+
+    def __init__(
+        self,
+        *,
+        what: str,
+        proceed: Callable[[], object],
+        declined: Callable[[], object] | None,
+    ) -> None:
+        """Hold the replacement: what it is, how to do it and what to do when it is kept off."""
+        self.what = what
+        self.proceed = proceed
+        self.declined = declined
+
+    def give_up(self) -> None:
+        """The sprite is kept: tell whoever asked."""
+        if self.declined is not None:
+            self.declined()
+
+
 class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
     """Bitmap Editor Scene.
 
@@ -95,6 +116,12 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
     """
 
     log = LOG
+
+    # A load, new canvas, drop or AI sprite waiting for the player's answer about unsaved changes
+    # (replace_content_after_asking); None when nothing waits
+    _waiting_replacement: _WaitingReplacement | None = None
+    # The one whose prompt is up: until the player answers, later answers wait their turn
+    _replacement_being_asked: _WaitingReplacement | None = None
 
     # Slider/color well attributes (created by SliderManager.setup_sliders_and_color_well)
     red_slider: SliderSprite
@@ -407,31 +434,50 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
                 self.dirty = 1
                 return
 
-            # A stroke of the previous sprite is dropped before the new one is shown, as a load
-            # drops it (AnimatedCanvasSprite._load_file_into_canvas)
-            self.canvas.forget_stroke()
-            self._reset_canvas_for_new_file(width, height, new_pixel_size)
-            self._create_fresh_animated_sprite(width, height, new_pixel_size)
-            self.film_strip_coordinator.clear_film_strips_for_new_canvas()
-            self.clear_ai_sprite_box()
-
-            self._ai_integration.pending_ai_requests.clear()
-            self.log.info('Cleared AI request cache for new canvas')
-
-            self.update_ai_sprite_position()
-            self.canvas.update()
-            self.canvas.dirty = 1
-            # The previous sprite's undo steps must not apply to the new canvas (BUGS.md #150)
-            self.start_new_undo_history()
-            # A new, blank sprite: nothing to save yet
-            self.remember_content_as_saved()
-            self.log.info(
-                'Canvas resized to %sx%s with pixel size %s',
-                width,
-                height,
-                new_pixel_size,
+            # Unsaved changes are asked about first: the canvas is replaced only once the player
+            # says so (replace_content_after_asking)
+            self.replace_content_after_asking(
+                what=f'A new {width}x{height} canvas',
+                proceed=lambda: self._replace_with_new_canvas(
+                    width=width, height=height, pixel_size=new_pixel_size
+                ),
             )
 
+        self.dirty = 1
+
+    def _replace_with_new_canvas(self, *, width: int, height: int, pixel_size: int) -> None:
+        """Replace the sprite with a blank one of this size (the player has agreed to it).
+
+        Args:
+            width: Canvas width in pixels.
+            height: Canvas height in pixels.
+            pixel_size: Display pixel size.
+
+        """
+        # A stroke of the previous sprite is dropped before the new one is shown, as a load
+        # drops it (AnimatedCanvasSprite._load_file_into_canvas)
+        self.canvas.forget_stroke()
+        self._reset_canvas_for_new_file(width, height, pixel_size)
+        self._create_fresh_animated_sprite(width, height, pixel_size)
+        self.film_strip_coordinator.clear_film_strips_for_new_canvas()
+        self.clear_ai_sprite_box()
+
+        self._ai_integration.pending_ai_requests.clear()
+        self.log.info('Cleared AI request cache for new canvas')
+
+        self.update_ai_sprite_position()
+        self.canvas.update()
+        self.canvas.dirty = 1
+        # The previous sprite's undo steps must not apply to the new canvas (BUGS.md #150)
+        self.start_new_undo_history()
+        # A new, blank sprite: nothing to save yet
+        self.remember_content_as_saved()
+        self.log.info(
+            'Canvas resized to %sx%s with pixel size %s',
+            width,
+            height,
+            pixel_size,
+        )
         self.dirty = 1
 
     @staticmethod
@@ -496,7 +542,10 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
             file_name: The file's path.
 
         """
-        self.canvas.on_load_file_event(file_name)
+        self.replace_content_after_asking(
+            what=f'Loading {file_name}',
+            proceed=lambda: self.canvas.on_load_file_event(file_name),
+        )
 
     def save_to_named_file(self: Self, file_name: str) -> None:
         """Save the canvas to the file named in the Save dialog, which reports what it raises.
@@ -523,7 +572,10 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
             path: The file's copy in the game's file system.
 
         """
-        self.canvas.on_load_file_event(str(path))
+        self.replace_content_after_asking(
+            what=f'Opening {Path(path).name}',
+            proceed=lambda: self.canvas.on_load_file_event(str(path)),
+        )
 
     def show_open_failure(self: Self, file_name: str, error: Exception) -> None:
         """Tell the player the file they chose could not be opened; the drawing is kept.
@@ -974,8 +1026,12 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         # Update continuous canvas movements
         self.controller_handler.update_continuous_movements()
 
+        # A replacement that waited for the editor to be free (a Load dialog closing) asks now
+        self._show_the_waiting_replacement_prompt()
+
         # Check for AI responses
         self._ai_integration.check_responses()
+        self._show_the_waiting_replacement_prompt()
 
         # A canvas change asked for after the canvas updated (the steps above) is repainted
         # now, before the frame is drawn, so it shows in its own frame
@@ -1384,6 +1440,119 @@ class BitmapEditorScene(Scene):  # ruff: ignore[too-many-public-methods]
         self.log.info('Quitting without saving')
         self.remember_content_as_saved()
         self.scene_manager.quit()
+
+    def replace_content_after_asking(
+        self,
+        *,
+        what: str,
+        proceed: Callable[[], object],
+        declined: Callable[[], object] | None = None,
+    ) -> None:
+        """Run ``proceed``, which replaces the sprite, once unsaved changes are dealt with.
+
+        The one guard on every path that replaces the canvas's content: Load, the browser's file
+        picker, New, a file dropped on the canvas and an AI sprite. With nothing unsaved,
+        ``proceed`` runs at once. With unsaved changes the editor shows the replace prompt (the
+        quit prompt's kind: Save... focused, Discard changes, Cancel), and ``proceed`` waits:
+
+        - Save...: the Save dialog; ``proceed`` runs once the save worked. A cancelled or failed
+          save goes back to the editor, nothing replaced.
+        - Discard changes: ``proceed`` runs, the changes given up.
+        - Cancel (Esc, B): nothing runs, and everything stays as it was; ``declined`` runs.
+
+        The prompt shows once the editor is the active scene with nothing else queued (a Load
+        dialog closes first: its dismissal would clear a prompt queued by its own callback). A
+        newer request replaces a waiting one, which counts as declined.
+
+        Args:
+            what: What would replace the sprite, as the prompt says it ("Loading face.toml").
+            proceed: Replaces the sprite.
+            declined: Runs when the sprite is kept (Cancel, or replaced by a newer request).
+
+        """
+        if not self.has_unsaved_changes():
+            proceed()
+            return
+        if self._waiting_replacement is not None:
+            self._waiting_replacement.give_up()
+        self._waiting_replacement = _WaitingReplacement(
+            what=what, proceed=proceed, declined=declined
+        )
+        self._show_the_waiting_replacement_prompt()
+
+    @property
+    def replacement_is_waiting(self) -> bool:
+        """Whether a replacement of the sprite waits for the player's answer to unsaved changes."""
+        return self._waiting_replacement is not None or self._replacement_being_asked is not None
+
+    def _show_the_waiting_replacement_prompt(self) -> None:
+        """Show the replace prompt for the waiting request, when the editor is free to show it."""
+        waiting = self._waiting_replacement
+        if waiting is None:
+            return
+        if self.scene_manager.active_scene is not self or self.next_scene is not None:
+            return
+        self._waiting_replacement = None
+        self._replacement_being_asked = waiting
+        self.log.info('Unsaved changes: asking before %s', waiting.what)
+        prompt = ConfirmationDialogScene(
+            previous_scene=self,
+            title='Replace this sprite?',
+            message=f'{waiting.what} replaces it, and it has changes that are not saved.',
+            choices=[
+                ConfirmationChoice(
+                    label='Save...', on_choose=lambda: self._save_then_replace_dialog(waiting)
+                ),
+                ConfirmationChoice(
+                    label='Discard changes', on_choose=lambda: self._discard_then_replace(waiting)
+                ),
+                ConfirmationChoice(
+                    label='Cancel', on_choose=lambda: self._keep_the_sprite(waiting)
+                ),
+            ],
+            default_choice=0,
+            cancel_choice=2,
+            options=self.options,
+        )
+        prompt.background = self.screenshot
+        self.next_scene = prompt
+        self.dirty = 1
+
+    def _save_then_replace_dialog(self, waiting: _WaitingReplacement) -> SaveDialogScene:
+        """Return the Save dialog for the prompt's Save...: once the save worked, replace.
+
+        A cancelled or failed save goes back to the editor, the sprite kept.
+
+        Returns:
+            SaveDialogScene: The dialog.
+
+        """
+        self._replacement_being_asked = None
+
+        def remember_saved_then_replace() -> None:
+            self.remember_content_as_saved()
+            waiting.proceed()
+
+        save_dialog_scene = SaveDialogScene(
+            options=self.options,
+            previous_scene=self,
+            on_save=self.save_to_named_file,
+            on_saved=remember_saved_then_replace,
+            on_error=self.show_save_error,
+        )
+        save_dialog_scene.background = self.screenshot
+        return save_dialog_scene
+
+    def _discard_then_replace(self, waiting: _WaitingReplacement) -> None:
+        """The prompt's Discard changes: replace the sprite."""
+        self._replacement_being_asked = None
+        self.log.info('Discarding unsaved changes: %s', waiting.what)
+        waiting.proceed()
+
+    def _keep_the_sprite(self, waiting: _WaitingReplacement) -> None:
+        """The prompt's Cancel: nothing is replaced, and whoever asked is told."""
+        self._replacement_being_asked = None
+        waiting.give_up()
 
     def start_new_undo_history(self) -> None:
         """Forget the undo/redo history and any paint not yet recorded in it.

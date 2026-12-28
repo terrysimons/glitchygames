@@ -2482,6 +2482,7 @@ class TestSavingOneFrameInTheRunningEditor:
             editor.press_with_control(pygame.K_z)
             undone = self._save(editor, tmp_path / 'undone.toml')
             editor.scene.on_new_file_event('8x8')
+            editor.discard_changes_if_asked()
             new_canvas = self._save(editor, tmp_path / 'new.toml')
 
         assert at_start == (True, {'animated_sprite': [0.5]})
@@ -2497,6 +2498,7 @@ class TestSavingOneFrameInTheRunningEditor:
             editor.settle()
             self._save(editor, still_file)
             editor.scene.load_opened_file(still_file)
+            editor.discard_changes_if_asked()
             editor.settle()
             previewed_looping = editor.scene.canvas.animated_sprite.is_looping
             editor.scene.film_strip_coordinator.on_animation_rename('animated_sprite', 'idle')
@@ -2516,8 +2518,10 @@ class TestSavingOneFrameInTheRunningEditor:
         if source == 'file':
             self._save(editor, path)
             editor.scene.load_opened_file(path)
+            editor.discard_changes_if_asked()
         else:
             editor.scene.on_new_file_event('32x32')
+            editor.discard_changes_if_asked()
         editor.settle()
         (unchosen_name,) = editor.scene.canvas.animated_sprite.animations
         editor.scene.film_strip_coordinator.on_animation_rename(unchosen_name, 'idle')
@@ -2526,6 +2530,7 @@ class TestSavingOneFrameInTheRunningEditor:
         assert self._looping(path) == {'idle': (1, False)}
         if reopened:
             editor.scene.load_opened_file(path)
+            editor.discard_changes_if_asked()
             editor.settle()
 
     @staticmethod
@@ -2583,6 +2588,7 @@ class TestSavingOneFrameInTheRunningEditor:
                 encoding='utf-8',
             )
             editor.scene.load_opened_file(path)
+            editor.discard_changes_if_asked()
             editor.settle()
             found = []
             self._save(editor, path)
@@ -2614,6 +2620,7 @@ class TestSavingOneFrameInTheRunningEditor:
             editor.settle()
             self._save(editor, path)
             editor.scene.load_opened_file(path)
+            editor.discard_changes_if_asked()
             editor.settle()
             if renamed:
                 self._open_one_frame_that_stops(editor, source='file', reopened=True, path=path)

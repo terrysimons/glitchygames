@@ -452,6 +452,7 @@ class TestPanningInTheRealEditor:
         assert editor.scene.canvas.pan_session is not None, 'precondition: a pan is in progress'
 
         editor.scene.on_new_file_event(dimensions='16x16')
+        editor.discard_changes_if_asked()
 
         assert editor.scene.canvas.pan_session is None
 

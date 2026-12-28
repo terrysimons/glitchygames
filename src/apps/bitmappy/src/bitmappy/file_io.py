@@ -177,7 +177,12 @@ class FileIOManager:
         # The canvas opens it as Load does: a picture is converted there, in memory, and
         # opens with no file name (one path for every way a picture arrives)
         self.log.info('Sprite file or picture dropped - loading it')
-        self._load_dropped_file(file_path)
+        # With unsaved changes the player is asked first (the editor's replace prompt): the load
+        # runs once they say so, and a Cancel leaves the canvas as it was
+        self.editor.replace_content_after_asking(
+            what=f'Loading {Path(file_path).name}',
+            proceed=lambda: self._load_dropped_file(file_path),
+        )
         return taken()
 
     def _report_refused_drop(self, *, file_name: str, answer: DropAnswer) -> None:

@@ -206,6 +206,8 @@ def mock_editor(mocker):  # ruff: ignore[too-many-statements]
     editor.canvas.pixel_width = 10
     editor.canvas.pixel_height = 10
     editor.canvas.rect = pygame.Rect(0, 24, 320, 320)
+    # Nothing unsaved (the canvas answers one fingerprint every time): a new canvas asks nothing
+    editor._saved_content_fingerprint = editor.canvas.content_fingerprint()
 
     # -- Animated sprite on canvas --
     editor.canvas.animated_sprite = mocker.Mock()
