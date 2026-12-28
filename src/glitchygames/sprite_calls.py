@@ -10,19 +10,21 @@ bugs/2026-12-18-a-plain-pygame-sprite-in-a-running-scene-crashes-the-frame.md, a
 bugs/2026-12-16-a-mouse-release-over-a-replays-ghost-crashes.md).
 
 ``tests/test_sprite_calls_ask_first.py`` holds the engine to it: no engine module calls one of
-those methods on a sprite of unknown kind itself. A game, demo or app that ticks or calls each
-sprite of a group asks here too, and the same file scans the members' loops
-(bugs/2026-12-19-games-tick-every-sprite-of-their-scene-unasked.md).
+those methods on a sprite of unknown kind itself. A pass over a whole group every frame asks
+through ``SpriteHandlerPlans`` (below), which decides once per class what a class's sprites need.
+A game, demo or app that ticks or calls each sprite of a group asks here too, and the same
+file scans the members' loops (bugs/2026-12-19-games-tick-every-sprite-of-their-scene-unasked.md).
 """
 
 from __future__ import annotations
 
+from enum import Enum
 from typing import TYPE_CHECKING, Any, cast
 
 import pygame
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Container, Iterable, Iterator
+    from collections.abc import Callable, Container, Iterable, Iterator, Mapping
 
 
 def sprite_method(sprite: object, method_name: str) -> Callable[..., object] | None:
@@ -91,6 +93,114 @@ def membership_check(
         pygame_group = cast('pygame.sprite.AbstractGroup[Any]', group)
         return pygame_group.spritedict.__contains__
     return group.__contains__
+
+
+class _Reach(Enum):
+    """How a handler is reached on the sprites of one class."""
+
+    # The class defines it: take the sprite's (an instance's own replaces it by normal lookup)
+    DEFINED = 'defined'
+    # The class has none, or only the engine's empty default: nothing to call unless the instance
+    # was given one of its own (read from the instance's __dict__ each time)
+    NONE_UNLESS_INSTANCE_HAS_ONE = 'none unless the instance has one'
+    # The class answers attribute lookups itself (__getattr__): ask by name, as ``sprite_method``
+    ASK_BY_NAME = 'ask by name'
+
+
+class SpriteHandlerPlans:
+    """What a loop over a group asks of each sprite's class, decided once per class.
+
+    A loop that calls a handler or hook on every sprite every frame (``Scene.update``'s nested
+    sprites, ``Scene.dt_tick``'s tick) would otherwise ask each sprite by name each frame
+    (``call_sprite_handler``: ``getattr``, ``callable``) and test its type, though both answers
+    depend only on its class (the owner's inter-frame tick audit, 2026-12-28, item 6;
+    bugs/2026-12-28-scene-update-asked-every-sprite-every-frame.md). This is the same ask-first
+    rule (a sprite without the handler is passed over), with the decision kept per class.
+
+    The caller keeps one instance (a scene keeps its own), never module state: so several games
+    in one process share nothing, and a new scene decides again (a test patching a class before
+    making its scene is seen). A class is decided when first met, so classes made at run time
+    work. Not seen: a method assigned to a class, or a class registered with an ABC, after a
+    sprite of it was met by the same instance; an instance's own method is.
+    """
+
+    def __init__(
+        self, *, empty_defaults: Mapping[str, Callable[..., object]] | None = None
+    ) -> None:
+        """Make an empty set of decisions.
+
+        Args:
+            empty_defaults: Per handler name, the engine's do-nothing default
+                (``SpriteInterface.update_nested_sprites``): a class whose handler is that very
+                function is passed over, as one with no handler.
+
+        """
+        self._empty_defaults = dict(empty_defaults or {})
+        self._reach_by_handler: dict[str, dict[type, _Reach]] = {}
+        self._kind_by_class: dict[type, dict[type, bool]] = {}
+
+    def handler_for_sprite(self, sprite: object, handler_name: str) -> Callable[..., object] | None:
+        """Return the sprite's handler to call now, or None when there is nothing to call.
+
+        The per-class equivalent of ``sprite_method`` (and what ``call_sprite_handler`` asks).
+
+        Args:
+            sprite: The sprite, of any kind.
+            handler_name: The handler or hook (``update_nested_sprites``, ...).
+
+        Returns:
+            The bound method, or None.
+
+        """
+        sprite_class = type(sprite)
+        reach_by_class = self._reach_by_handler.setdefault(handler_name, {})
+        reach = reach_by_class.get(sprite_class)
+        if reach is None:
+            reach = reach_by_class[sprite_class] = self._decide(
+                sprite_class=sprite_class, handler_name=handler_name
+            )
+        if reach is _Reach.DEFINED:
+            return getattr(sprite, handler_name)
+        if reach is _Reach.NONE_UNLESS_INSTANCE_HAS_ONE:
+            own_attributes: dict[str, Any] = getattr(sprite, '__dict__', {})
+            return sprite_method(sprite, handler_name) if handler_name in own_attributes else None
+        return sprite_method(sprite, handler_name)
+
+    def is_kind_of(self, sprite: object, kind: type) -> bool:
+        """Return whether the sprite is of the kind (``isinstance``), decided once per class.
+
+        Args:
+            sprite: The sprite, of any kind.
+            kind: The class asked about (an ABC's ``isinstance`` is the costly part).
+
+        Returns:
+            True when the sprite's class is a subclass of the kind.
+
+        """
+        sprite_class = type(sprite)
+        answers = self._kind_by_class.setdefault(sprite_class, {})
+        answer = answers.get(kind)
+        if answer is None:
+            answer = answers[kind] = issubclass(sprite_class, kind)
+        return answer
+
+    def _decide(self, *, sprite_class: type, handler_name: str) -> _Reach:
+        """Decide how a class's sprites reach a handler.
+
+        Returns:
+            How, for every sprite of the class.
+
+        """
+        answers_itself = (
+            getattr(sprite_class, '__getattr__', None) is not None
+            or sprite_class.__getattribute__ is not object.__getattribute__
+        )
+        method = getattr(sprite_class, handler_name, None)
+        if answers_itself or (method is not None and not callable(method)):
+            return _Reach.ASK_BY_NAME
+        if method is None or method is self._empty_defaults.get(handler_name):
+            return _Reach.NONE_UNLESS_INSTANCE_HAS_ONE
+        return _Reach.DEFINED
 
 
 def skipping_removed[Item](
