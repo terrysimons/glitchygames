@@ -268,7 +268,7 @@ class FilmStripAnimation:
         LOG.debug('  _is_looping: %s', getattr(sprite, '_is_looping', 'None'))
         LOG.debug('  _frame_timer: %s', getattr(sprite, '_frame_timer', 'None'))
         LOG.debug('  _animations: %s', getattr(sprite, '_animations', {}))
-        LOG.debug('  animation_order: %s', getattr(sprite, 'animation_order', []))
+        LOG.debug('  animation_order: %s', sprite.animation_order)
         LOG.debug(
             '  frame_manager.current_animation: %s',
             getattr(sprite.frame_manager, 'current_animation', 'None'),

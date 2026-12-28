@@ -81,6 +81,11 @@ def _delete_animation(editor: _UndoingEditor) -> None:
     editor.settle()
 
 
+def _delete_animation_named(editor: _UndoingEditor, name: str) -> None:
+    editor.scene.film_strip_coordinator.delete_animation(name, confirmed=True)
+    editor.settle()
+
+
 def _delete_frame(editor: _UndoingEditor) -> None:
     # What the delete confirmation dialog calls when the user confirms
     editor.strip_sprite('strip_1').film_strip_widget._remove_frame('strip_1', 1)
@@ -905,6 +910,48 @@ class TestTheAnimationOrderIsTheSpritesAnimationsOrder:
                 assert _animation_order_is_the_animations_order(editor)
 
 
+def _saved_animation_order(editor: _UndoingEditor, path: Path) -> list[str]:
+    """Save the sprite as File > Save does and return the written file's animation names."""
+    editor.scene.canvas.on_save_file_event(str(path))
+    document = tomllib.loads(path.read_text(encoding='utf-8'))
+    return [animation['namespace'] for animation in document['animation']]
+
+
+class TestTheSavedFileListsTheAnimationsInTheOrderTheEditorShows:
+    """The file written lists the animations as ``animation_order`` and the film strips do."""
+
+    @pytest.mark.draws_frames
+    def test_after_add_delete_move_and_an_undo(self, tmp_path):
+        with running_editor_with_posted_input(_UndoingEditor) as editor:
+            editor.files_directory = tmp_path
+            editor.settle()
+            editor.scene.load_opened_file(
+                write_sprite_of_colored_animations(
+                    directory=tmp_path, animation_names=['a', 'b', 'c']
+                )
+            )
+            editor.settle()
+            coordinator = editor.scene.film_strip_coordinator
+            sprite = editor.scene.canvas.animated_sprite
+
+            def shown_order() -> list[str]:
+                strips = editor.scene.film_strips
+                return sorted(strips, key=lambda name: strips[name].strip_index)
+
+            editor.click_tab(animation='a', tab_class_name='FilmStripTab')  # added after a
+            coordinator.delete_animation('c', confirmed=True)
+            editor.settle()
+            # A move: the delete's undo puts the animation back at its place, then the add undone
+            editor.press_with_control(pygame.K_z)
+            editor.press_with_control(pygame.K_z)
+            editor.press_with_control(pygame.K_y)
+
+            saved = _saved_animation_order(editor, tmp_path / 'saved.toml')
+
+            assert saved == sprite.animation_order == list(sprite.animation_data)
+            assert saved == shown_order()
+
+
 def _delete_tab_counts(editor: _UndoingEditor) -> dict[str, int]:
     """How many delete-animation tabs each film strip has, by animation."""
     return {
@@ -1030,6 +1077,27 @@ class TestDeletingAnimationsAndTheirOnionSkinningMarks:
 
             editor.press_with_control(pygame.K_y)
             assert _marked(editor, 'strip_2')
+
+    @pytest.mark.draws_frames
+    def test_marks_of_a_renamed_then_deleted_animation_follow_its_name_back(self):
+        with running_editor_with_posted_input(_UndoingEditor) as editor:
+            editor.settle()
+            self._with_a_marked_second_animation(editor)
+            onion = get_onion_skinning_manager()
+            editor.scene.film_strip_coordinator.on_animation_rename('strip_2', 'renamed')
+            editor.settle()
+            assert _marked(editor, 'renamed')
+            _delete_animation_named(editor, 'renamed')
+            assert not onion.get_animation_onion_state('renamed')
+
+            editor.press_with_control(pygame.K_z)
+            assert _marked(editor, 'renamed')
+            editor.press_with_control(pygame.K_z)
+            assert _marked(editor, 'strip_2')
+            assert not onion.get_animation_onion_state('renamed')
+            assert onion.animations_kept() <= set(
+                editor.scene.canvas.animated_sprite.animation_data
+            )
 
     @pytest.mark.draws_frames
     def test_an_added_animation_undone_leaves_no_marks_for_the_next_of_its_name(self):

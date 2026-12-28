@@ -234,9 +234,6 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
             f' {len(film_strip.frame_layouts)} entries',
         )
 
-        # Set parent scene reference for selection handling
-        film_strip.parent_scene = self.editor
-
         # Store the strip in the film strips dictionary
         self.editor.film_strips[anim_name] = film_strip
 
@@ -267,9 +264,6 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
 
         # Set parent scene reference for the film strip sprite
         film_strip_sprite.parent_scene = self.editor
-
-        # Set parent scene reference for the film strip widget
-        film_strip.parent_scene = self.editor
 
         # Set up bidirectional reference between film strip widget and sprite
         film_strip.film_strip_sprite = film_strip_sprite
