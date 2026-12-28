@@ -41,4 +41,21 @@
 
 ## Timing (alternating runs through the shared queue)
 
-PENDING: the timing run (`~/.claude/tools/gate_queue.py`, label "glitchygames scene-update-caches timing", script `scene-update-caches/timing.py` in the builder's scratchpad: 40 alternating runs of 300 `update()` calls on 255 sprites, 10% dropped each end, median and range) waited 45+ minutes behind another project's pass without starting. The owner's audit prototype measured 0.34-0.37x. Fill the table here when the run completes.
+Method: `scene-update-caches/timing.py` (the builder's scratchpad), run through
+`~/.claude/tools/gate_queue.py`: 40 alternating runs of 300 `update()` calls on 255 sprites (240
+plain engine sprites, 15 with their own hook), the old `Scene.update` body (copied into the script)
+against the current one; the 10% lowest and highest runs dropped (rule fixed beforehand), median
+and range of the other 32.
+
+| Code | old median (range) | new median (range) | new / old |
+|---|---|---|---|
+| dc9ffaf71 + 9783a0d43: `handler_for_sprite` called per sprite in each pass | 47.3 us (46.1-49.6) | 50.6 us (48.8-52.3) | 1.070 (slower) |
+| a1878507f: the shared walk (`call_on_each_present`), inline per-class tables | PENDING: queued as "glitchygames scene-update-caches timing 2", behind another project's pass; output in the builder's scratchpad (`timing2.out`, prints the commit) | | |
+
+The owner's audit prototype measured 0.34-0.37x; the first design lost to its own per-sprite call
+into the plans (a call and two dict lookups cost about what the `getattr` and `isinstance` did),
+which is what the tick pass found too (bugs/2026-12-28-tick-pass-asked-every-sprite-every-frame.md).
+The second design takes the walk the tick pass built (one `methodcaller` for classes that define
+the hook, an inline skip for classes with none, `kind_answers` read inline for the animated check).
+One behavior change: a hook that removes a later sprite now skips it ("removed means skipped"), as
+the tick pass does (`test_a_sprite_removed_by_an_earlier_hook_is_not_reached`).
