@@ -32,6 +32,7 @@ from src.apps.bitmappy.tests.running_editor_support import (
 
 from bitmappy.canvas_fit import CANVAS_AREA_MAXIMUM_WIDTH, available_canvas_height
 from bitmappy.constants import LARGE_SPRITE_DIMENSION
+from bitmappy.drop_answer import DropAnswer, DropOutcome, not_mine, refused, taken
 from bitmappy.file_io import FileIOManager
 from bitmappy.onion_skinning import get_onion_skinning_manager
 from glitchygames import events
@@ -104,15 +105,15 @@ def _drop_event(*, file_path: Path | str) -> events.DropFileEvent:
 class StandInStrip:
     """A film strip that answers a drop with its handler (``protocols.DropTarget``)."""
 
-    def __init__(self, *, handler: Callable[[events.DropFileEvent], bool]) -> None:
+    def __init__(self, *, handler: Callable[[events.DropFileEvent], DropAnswer]) -> None:
         """Hold the handler the drop is given to."""
         self.handler = handler
 
-    def on_drop_file_event(self, event: events.DropFileEvent) -> bool:
+    def on_drop_file_event(self, event: events.DropFileEvent) -> DropAnswer:
         """Give the drop to the handler.
 
         Returns:
-            What the handler returns: True when it took the drop.
+            What the handler returns: the strip's answer.
 
         """
         return self.handler(event)
@@ -135,14 +136,14 @@ class StandInEditor:
         self.film_strip_sprites: dict[str, DropTarget] = film_strip_sprites or {}
 
 
-def _declines(event: events.DropFileEvent) -> bool:
-    """A strip's handler that does not take the drop.
+def _declines(event: events.DropFileEvent) -> DropAnswer:
+    """A strip's handler for a drop that is not on it.
 
     Returns:
-        False.
+        DropAnswer: Not mine.
 
     """
-    return False
+    return not_mine()
 
 
 class FakeMiniView:
@@ -201,6 +202,7 @@ class StandInCanvas:
         self.redraw_count = 0
         self.border_updates = 0
         self.reported_failures: list[tuple[str, Exception]] = []
+        self.reported_refusals: list[tuple[str, str]] = []
 
     def on_load_file_event(self, event: events.HashableEvent | str) -> bool:
         """Load the configured sprite, remembering the requested file.
@@ -220,6 +222,10 @@ class StandInCanvas:
     def report_load_failure(self, *, file_name: str, error: Exception) -> None:
         """Record a failed load the canvas would show the player."""
         self.reported_failures.append((file_name, error))
+
+    def report_refused_drop(self, *, file_name: str, reason: str) -> None:
+        """Record a refused drop the canvas would show the player."""
+        self.reported_refusals.append((file_name, reason))
 
     def request_redraw(self) -> None:
         """Count repaint requests and mark the canvas, as the real canvas's request does."""
@@ -302,10 +308,10 @@ class TestOnDropFileEvent:
                 dropped_file, position=editor.frame_position(animation='handles', frame=0)
             )
 
-            assert declines.spy_return is False
+            assert declines.spy_return.outcome is DropOutcome.NOT_MINE
             handled_events = [call.args[0] for call in handles.call_args_list]
             assert [event.file for event in handled_events] == [str(dropped_file)]
-            assert handles.spy_return is True
+            assert handles.spy_return.outcome is DropOutcome.TAKEN
 
     @pytest.mark.expected_log(
         'ERROR', 'game.tools.bitmappy.file_io', 'Error in film strip drop handler'
@@ -316,13 +322,13 @@ class TestOnDropFileEvent:
         dropped_file.write_text(CONVERTED_TOML, encoding='utf-8')
         handled_events: list[object] = []
 
-        def broken(event: events.DropFileEvent) -> bool:
+        def broken(event: events.DropFileEvent) -> DropAnswer:
             msg = 'broken strip'
             raise ValueError(msg)
 
-        def handle(event: events.DropFileEvent) -> bool:
+        def handle(event: events.DropFileEvent) -> DropAnswer:
             handled_events.append(event)
-            return True
+            return taken()
 
         editor = StandInEditor(
             film_strip_sprites={
@@ -331,14 +337,42 @@ class TestOnDropFileEvent:
             },
         )
 
-        assert FileIOManager(editor)._try_film_strip_drop(_drop_event(file_path=dropped_file))
+        answer = FileIOManager(editor)._try_film_strip_drop(_drop_event(file_path=dropped_file))
+
+        assert answer.outcome is DropOutcome.TAKEN
         assert len(handled_events) == 1
 
-    def test_no_film_strip_handles_it_returns_false(self):
-        """With every strip declining, the film strip pass reports the drop unhandled."""
+    def test_a_strip_that_refuses_the_drop_ends_the_pass(self):
+        """A refusal is an answer: the strips after it are not asked."""
+        asked_after: list[object] = []
+
+        def refuses(event: events.DropFileEvent) -> DropAnswer:
+            return refused(reason='no')
+
+        def asked(event: events.DropFileEvent) -> DropAnswer:
+            asked_after.append(event)
+            return taken()
+
+        editor = StandInEditor(
+            film_strip_sprites={
+                'refuses': StandInStrip(handler=refuses),
+                'asked': StandInStrip(handler=asked),
+            },
+        )
+
+        answer = FileIOManager(editor)._try_film_strip_drop(_drop_event(file_path='x'))
+
+        assert answer.outcome is DropOutcome.REFUSED
+        assert answer.reason == 'no'
+        assert asked_after == []
+
+    def test_no_film_strip_handles_it_answers_not_mine(self):
+        """With every strip saying not mine, the film strip pass says not mine."""
         editor = StandInEditor(film_strip_sprites={'declines': StandInStrip(handler=_declines)})
 
-        assert FileIOManager(editor)._try_film_strip_drop(_drop_event(file_path='x')) is False
+        answer = FileIOManager(editor)._try_film_strip_drop(_drop_event(file_path='x'))
+
+        assert answer.outcome is DropOutcome.NOT_MINE
 
     @pytest.mark.draws_frames
     def test_toml_dropped_on_the_canvas_is_loaded(self, tmp_path, mocker):
@@ -2039,3 +2073,183 @@ class TestSaveAsksBeforeReplacingAFile:
             ) != HAND_DRAWN_SPRITE
             assert question.choices[question.focused_choice].label == 'Replace'
             assert _left_in(temporary_folder) == []
+
+
+def _notice(editor: RunningEditor) -> str:
+    """The editor's notice box as the player reads it (whitespace folded)."""
+    return ' '.join(editor.scene.debug_text.text.split())
+
+
+class TestEveryDropIsTakenRefusedOrNotMine:
+    """A drop gets one answer: taken, refused with its reason, or not mine (the next target asks).
+
+    A refused drop is told to the player in the editor's notice box, the one a failed load uses,
+    and no second target handles it. The rule failed three ways: a file of a kind its target does
+    not take was ignored without a word, and a picture a film strip could not read was shown but
+    answered as not taken, so the drop went on to the canvas
+    (bugs/2026-12-27-bitmappy-drops-that-are-not-taken-say-why.md).
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(
+        ('file_name', 'content'),
+        [
+            pytest.param('notes.txt', b'hello', id='text file'),
+            pytest.param('sprite.toml', CONVERTED_TOML.encode(), id='sprite file'),
+        ],
+    )
+    @pytest.mark.parametrize('where', ['frame', 'strip'])
+    def test_a_file_a_film_strip_does_not_take_is_refused_with_its_reason(
+        self, file_name, content, where, tmp_path
+    ):
+        """A text or sprite file on a film strip: the notice says the strip takes pictures."""
+        dropped = tmp_path / file_name
+        dropped.write_bytes(content)
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            editor.settle()
+            frames_before = list(editor.scene.canvas.animated_sprite.animations['strip_1'])
+
+            (_drop_on_a_frame if where == 'frame' else _drop_on_the_film_strip)(editor, dropped)
+
+            assert list(editor.scene.canvas.animated_sprite.animations['strip_1']) == frames_before
+            shown = _notice(editor)
+        assert shown.startswith('Drop not taken: ')
+        assert 'film strip takes pictures' in shown
+        assert shown.endswith(f'({dropped})')
+
+    @pytest.mark.draws_frames
+    def test_a_file_the_canvas_does_not_take_is_refused_with_its_reason(self, tmp_path, mocker):
+        """A text file on the canvas: nothing loads, and the notice says what the canvas takes."""
+        dropped = tmp_path / 'notes.txt'
+        dropped.write_text('hello', encoding='utf-8')
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            canvas_sprite = _WatchedCanvas(editor, mocker)
+
+            _drop_on_the_canvas(editor, dropped)
+
+            assert canvas_sprite.loaded_paths() == []
+            shown = _notice(editor)
+        assert shown.startswith('Drop not taken: ')
+        assert 'canvas takes sprite files and pictures' in shown
+        assert shown.endswith(f'({dropped})')
+
+    @pytest.mark.draws_frames
+    def test_a_drop_on_nothing_is_not_anyones_and_says_nothing(self, tmp_path, mocker):
+        """A file dropped where no target is: every target says not mine, and no notice shows."""
+        dropped = tmp_path / 'notes.txt'
+        dropped.write_text('hello', encoding='utf-8')
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            canvas_sprite = _WatchedCanvas(editor, mocker)
+            notice_before = editor.scene.debug_text.text
+
+            editor.drop_file_at(dropped, position=editor.empty_place())
+
+            assert canvas_sprite.loaded_paths() == []
+            assert editor.scene.debug_text.text == notice_before
+
+    @pytest.mark.draws_frames
+    @pytest.mark.expected_log(*_STRIP_CONVERSION_FAILS)
+    def test_a_picture_a_film_strip_cannot_read_is_not_handed_on_to_the_canvas(
+        self, tmp_path, mocker
+    ):
+        """A refused drop is handled once: with a strip over the canvas, the canvas never sees it.
+
+        The strip showed the failure but answered as not taken, so the drop went on to the
+        canvas, which loaded it a second time if the pointer was over it as well.
+        """
+        broken = tmp_path / 'broken.png'
+        broken.write_bytes(b'not png data')
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            canvas_sprite = _WatchedCanvas(editor, mocker)
+            strip = editor.strip_sprite('strip_1')
+            strip.rect.center = editor.scene.canvas.rect.center
+            strip.film_strip_widget.rect.center = strip.rect.center
+
+            _drop_on_the_canvas(editor, broken)
+
+            assert canvas_sprite.loaded_paths() == []
+            # The strip's one report, not the canvas's own as well
+            assert len(canvas_sprite.reported_failures()) == 1
+            shown = _notice(editor)
+        assert shown.startswith('Error loading sprite: ')
+
+
+_DROPPED_FILES = {
+    'text file': ('notes.txt', b'hello'),
+    'sprite file': ('sprite.toml', CONVERTED_TOML.encode()),
+    'picture': ('picture.png', None),
+    'unreadable picture': ('broken.png', b'not png data'),
+}
+_DROP_PLACES = ('frame', 'film strip', 'canvas')
+
+
+def _drops_on_targets():
+    """Every file on every target, with the errors that drop logs.
+
+    Yields:
+        pytest.param: (kind of file, target), marked with the records it logs.
+
+    """
+    for kind in _DROPPED_FILES:
+        for place in _DROP_PLACES:
+            records = []
+            if kind == 'unreadable picture':
+                records = (
+                    [_CONVERSION_FAILS, _CANVAS_REFUSES]
+                    if place == 'canvas'
+                    else [_STRIP_CONVERSION_FAILS]
+                )
+            marks = list(starmap(pytest.mark.expected_log, records))
+            yield pytest.param(kind, place, id=f'{kind}-{place}', marks=marks)
+
+
+class TestADropOnATargetIsNeverSilent:
+    """The invariant behind the drop rule: every drop on a target changes the editor or says why.
+
+    Whatever the file and whichever target it lands on, the editor either used it (its sprite's
+    frames changed) or told the player in the notice box; and the canvas is asked at most once.
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize(('kind', 'place'), list(_drops_on_targets()))
+    def test_a_drop_on_a_target_changes_the_editor_or_says_why(self, kind, place, tmp_path, mocker):
+        """Every file on every target: used, or shown in the notice, and never loaded twice."""
+        file_name, content = _DROPPED_FILES[kind]
+        dropped = tmp_path / file_name
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            editor.settle()
+            if content is None:
+                editor.write_picture(dropped, color=(12, 200, 34))
+            else:
+                dropped.write_bytes(content)
+            canvas_sprite = _WatchedCanvas(editor, mocker)
+            editor.scene.debug_text.text = 'before the drop'
+            before = _frames_as_held(editor)
+
+            {
+                'frame': _drop_on_a_frame,
+                'film strip': _drop_on_the_film_strip,
+                'canvas': _drop_on_the_canvas,
+            }[place](editor, dropped)
+
+            changed = _frames_as_held(editor) != before
+            told = editor.scene.debug_text.text != 'before the drop'
+            assert changed or told
+            assert len(canvas_sprite.loaded_paths()) <= 1
+
+
+def _frames_as_held(editor: RunningEditor) -> tuple[object, ...]:
+    """The canvas's sprite and every frame's pixels, to tell whether a drop changed them.
+
+    Returns:
+        tuple[object, ...]: The sprite (itself) and each animation's frames' pixel lists.
+
+    """
+    sprite = editor.scene.canvas.animated_sprite
+    return (
+        sprite,
+        {
+            name: [list(frame.get_pixel_data()) for frame in frames]
+            for name, frames in sprite.animations.items()
+        },
+    )

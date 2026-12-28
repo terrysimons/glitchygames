@@ -13,6 +13,14 @@ from glitchygames.sprites import BitmappySprite
 from glitchygames.sprites.sprite_text import surface_rgba_pixels
 
 from .constants import LOG
+from .drop_answer import (
+    PICTURE_EXTENSIONS,
+    DropAnswer,
+    not_mine,
+    refusal_of_a_kind,
+    refused,
+    taken,
+)
 from .history.commands import FramePasteCommand
 
 if TYPE_CHECKING:
@@ -466,14 +474,16 @@ class FilmStripSprite(BitmappySprite):
         """Set the parent canvas for frame changes."""
         self.parent_canvas = canvas
 
-    def on_drop_file_event(self, event: events.DropFileEvent) -> bool:
+    def on_drop_file_event(self, event: events.DropFileEvent) -> DropAnswer:
         """Handle drop file event on film strip.
 
         Args:
             event: The pygame event containing the dropped file information.
 
         Returns:
-            True if the drop was handled, False otherwise.
+            DropAnswer: Not mine when the drop is not on this strip; refused (with its reason)
+            when it is on the strip but the file is not a picture, cannot be read, or has no
+            frame to go to; taken when the picture was used (``drop_answer.py``).
 
         """
         # Get current mouse position since drop events don't include position
@@ -482,16 +492,21 @@ class FilmStripSprite(BitmappySprite):
         # Check if the drop is within the film strip bounds. A hidden strip (scrolled out of
         # view) keeps its last rect, the one the strip shown there now has: it takes no drop
         if not self.visible or not self.rect.collidepoint(mouse_position):
-            return False
+            return not_mine()
 
         # Get the file path from the event
         file_path = event.file
         LOG.debug(f'FilmStripSprite: File dropped on film strip: {file_path}')
 
         # Check if it's an image file we can handle
-        if not file_path.lower().endswith(('.png', '.jpg', '.jpeg', '.bmp', '.gif')):
+        if not file_path.lower().endswith(PICTURE_EXTENSIONS):
             LOG.debug(f'FilmStripSprite: Unsupported file type: {file_path}')
-            return False
+            return refusal_of_a_kind(
+                target='a film strip',
+                takes='pictures',
+                extensions=PICTURE_EXTENSIONS,
+                file=file_path,
+            )
 
         # Convert screen coordinates to film strip coordinates
         film_x = mouse_position[0] - self.rect.x
@@ -637,28 +652,27 @@ class FilmStripSprite(BitmappySprite):
             return self.parent_scene.canvas.pixels_across, self.parent_scene.canvas.pixels_tall
         return 32, 32  # Default fallback
 
-    def _convert_image_to_sprite_frame(self, file_path: str) -> SpriteFrame | None:
+    def _convert_image_to_sprite_frame(self, file_path: str) -> SpriteFrame | DropAnswer:
         """Convert an image file to a SpriteFrame.
 
         Args:
             file_path: Path to the image file to convert.
 
         Returns:
-            SpriteFrame object or None if conversion failed.
+            SpriteFrame | DropAnswer: The frame, or the refusal (carrying the error) when the
+            image could not be read.
 
         """
-        # A dropped file may be any image: a failed conversion is logged and shown, never raised. It
-        # used to be logged only: the drop then went on to the canvas, which the mouse is not over,
-        # so the user saw nothing happen, as
+        # A dropped file may be any image: a failed conversion is logged and refused, never
+        # raised. The refusal carries the error, and the editor's drop shows it through the
+        # canvas's one reporter of a failed load, so the message reads as a canvas's. The strip
+        # used to answer "not taken", so the drop went on to the canvas, as
         # bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md records
         try:
             frame = self._load_image_as_sprite_frame(file_path)
         except (pygame.error, OSError, ValueError, AttributeError) as error:
             LOG.exception(f'FilmStripSprite: Failed to convert image {file_path}')
-            if self.parent_scene is not None:
-                # The canvas's one reporter of a failed load, so the message reads as a canvas's
-                self.parent_scene.canvas.report_load_failure(file_name=file_path, error=error)
-            return None
+            return refused(error=error)
 
         LOG.debug('FilmStripSprite: Successfully converted image to sprite frame')
         return frame
@@ -703,7 +717,9 @@ class FilmStripSprite(BitmappySprite):
         frame.set_pixel_data(pixels)
         return frame
 
-    def _replace_frame_with_image(self, file_path: str, animation: str, frame_idx: int) -> bool:
+    def _replace_frame_with_image(
+        self, file_path: str, animation: str, frame_idx: int
+    ) -> DropAnswer:
         """Replace an existing frame with image content.
 
         Args:
@@ -712,7 +728,7 @@ class FilmStripSprite(BitmappySprite):
             frame_idx: Frame index to replace.
 
         Returns:
-            True if successful, False otherwise.
+            DropAnswer: Taken, or refused with why the frame was not replaced.
 
         """
         film_strip_widget = required(self.film_strip_widget, what='the film strip widget')
@@ -720,18 +736,18 @@ class FilmStripSprite(BitmappySprite):
 
         # Convert image to sprite frame
         new_frame = self._convert_image_to_sprite_frame(file_path)
-        if not new_frame:
-            return False
+        if isinstance(new_frame, DropAnswer):
+            return new_frame
 
         # Get the current frame and replace it
         if not film_strip_widget.animated_sprite:
             LOG.error('FilmStripSprite: No animated sprite available')
-            return False
+            return refused(reason='the strip has no sprite to put a frame in')
 
         frames = film_strip_widget.animated_sprite.animation_data.get(animation, [])
         if frame_idx >= len(frames):
             LOG.error(f'FilmStripSprite: Frame index {frame_idx} out of range')
-            return False
+            return refused(reason=f'{animation} has no frame {frame_idx} to replace')
 
         # The picture replaces the frame's pixels and duration, as a paste does, so it is one
         # undo step on that frame's own stack, as paste and paint are (BUGS.md #151): the command
@@ -755,9 +771,9 @@ class FilmStripSprite(BitmappySprite):
         parent_scene.canvas.request_redraw()
 
         LOG.debug(f'FilmStripSprite: Successfully replaced frame {animation}[{frame_idx}]')
-        return True
+        return taken()
 
-    def _insert_image_as_new_frame(self, file_path: str, _film_x: int, _film_y: int) -> bool:
+    def _insert_image_as_new_frame(self, file_path: str, _film_x: int, _film_y: int) -> DropAnswer:
         """Insert image as a new frame in the film strip.
 
         Args:
@@ -766,7 +782,7 @@ class FilmStripSprite(BitmappySprite):
             _film_y: Y coordinate of drop position (unused, kept for API compatibility).
 
         Returns:
-            True if successful, False otherwise.
+            DropAnswer: Taken, or refused with why no frame was added.
 
         """
         film_strip_widget = required(self.film_strip_widget, what='the film strip widget')
@@ -774,14 +790,14 @@ class FilmStripSprite(BitmappySprite):
 
         # Convert image to sprite frame
         new_frame = self._convert_image_to_sprite_frame(file_path)
-        if not new_frame:
-            return False
+        if isinstance(new_frame, DropAnswer):
+            return new_frame
 
         # Determine which animation to add to
         current_animation = film_strip_widget.current_animation
         if not current_animation:
             LOG.error('FilmStripSprite: No current animation selected')
-            return False
+            return refused(reason='no animation is selected to add the frame to')
 
         # Determine insertion position based on drop location.
         # Currently inserts at the end; position-based insertion could be added later.
@@ -797,4 +813,4 @@ class FilmStripSprite(BitmappySprite):
             'FilmStripSprite: Successfully inserted new frame at'
             f' {current_animation}[{insert_index}]',
         )
-        return True
+        return taken()

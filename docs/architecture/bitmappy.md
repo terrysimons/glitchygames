@@ -77,7 +77,13 @@ numpy, pydantic, pygame-ce and tenacity (`src/apps/bitmappy/pyproject.toml`).
   the picture), whichever way the file came: `AnimatedCanvasSprite.on_load_file_event` answers
   whether it finished, and a drop or an AI answer goes no further when it did not; a picture a
   film strip can't read is shown by the same reporter
-  (bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md). In a
+  (bugs/2026-12-16-a-refused-dropped-sprite-file-carries-on.md). A dropped file gets one answer
+  from each target, asked in turn (each film strip, then the canvas; `drop_answer.py`): taken,
+  refused with its reason, or not mine (the pointer is elsewhere). Only "not mine" passes the drop
+  on; a refusal is shown in the same box ("Drop not taken: a film strip takes pictures (.png, ...),
+  not NAME (PATH)", likewise for the canvas, or the failed load's own "Error loading sprite"
+  message) and no second target handles the file. A drop on no target says nothing
+  (bugs/2026-12-27-bitmappy-drops-that-are-not-taken-say-why.md). In a
   browser a Save whose download the page cannot start is shown like a failed save ("Error saving
   NAME: why") and does not count as saved.
 
@@ -724,7 +730,9 @@ flowchart TD
     subgraph DragDrop["Drag and Drop (FileIOManager)"]
         DROP_FILE["Dropped file"] --> WHERE{"Where?"}
         WHERE -->|"Film strip: image file"| FS_DROP["FilmStripSprite.on_drop_file_event()\non a frame: replace it\nelsewhere: insert a new frame"]
+        WHERE -->|"Film strip: any other file"| REFUSED["Refused: the notice says what\nthe target takes (nothing else is asked)"]
         WHERE -->|"Canvas: .toml or .png"| CLOAD
+        WHERE -->|"Canvas: any other file"| REFUSED
     end
 
     subgraph Picture["A picture (.png), however it arrives"]

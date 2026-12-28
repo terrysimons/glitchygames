@@ -1604,6 +1604,19 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         named = f' ({file_name})' if file_name else ''
         self._show_load_message(f'Error loading sprite: {error}{named}')
 
+    def report_refused_drop(self, *, file_name: str, reason: str) -> None:
+        """Tell the player a dropped file was not taken, and why; the canvas keeps its sprite.
+
+        The refusal of a drop target (``drop_answer.py``), shown in the notice box a failed load
+        uses (``_show_load_message``).
+
+        Args:
+            file_name: The dropped file, with its whole path.
+            reason: Why no target took it, in words.
+
+        """
+        self._show_load_message(f'Drop not taken: {reason} ({file_name})')
+
     def _load_file_into_canvas(
         self, event: events.HashableEvent | str, *, counts_as_saved: bool
     ) -> None:
