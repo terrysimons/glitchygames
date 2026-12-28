@@ -14,10 +14,12 @@
 - **Found by**: The future-work row, checked on the base (a hostile namespace round-trips
   through `AnimatedSprite.save`), then a sweep of `src/` and `scripts/` for hand-built TOML.
 - **Root Cause**: Values written into TOML text by an f-string (`f'namespace = "{namespace}"'`)
-  instead of the shared escaping (`sprite_toml.toml_basic_string`, `toml_key`).
+  instead of the shared escaping (`toml_text.toml_basic_string`, `toml_key`).
 - **Test gap**: Nothing round-tripped a name holding a quote, a backslash or a newline through a
   writer, so neither the engine's writers nor the generators were known to hold for any text.
-- **Fix**: The three generators write names, glyphs and keys through `toml_basic_string` and
+- **Fix**: The string, key and scalar writers moved out of `sprite_toml` into one neutral
+  engine module, `glitchygames/toml_text.py` (standard library only; no re-export shims, every
+  user imports it). The three generators write names, glyphs and keys through `toml_basic_string` and
   `toml_key`; every shipped file is byte-identical (the generators' repository tests and the
   sprite pixel fingerprints pass unchanged). Display text (`BitmappySprite._render_animated_str`,
   `ASCIIRenderer.render_sprite`: colorized ASCII for a terminal, never read back as TOML) and the

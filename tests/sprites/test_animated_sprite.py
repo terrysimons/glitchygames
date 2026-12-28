@@ -23,7 +23,6 @@ from scripts.sprite_stack import (
     SpriteStackInterface,
 )
 
-import glitchygames.sprites
 import glitchygames.sprites.frame as frame_module
 from glitchygames.checks import required
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
@@ -3928,75 +3927,6 @@ class TestTransitionData:
         sprite.transition_data[0]['when'] = tricky_when
 
         assert self._saved_transitions(sprite, tmp_path)[0]['when'] == tricky_when
-
-
-class TestTomlValueFormatting:
-    """The module's TOML writers produce values tomllib reads back unchanged."""
-
-    @staticmethod
-    def _read_back(written_value: str) -> object:
-        """Parse one written TOML value.
-
-        Returns:
-            object: The value tomllib reads.
-
-        """
-        import tomllib
-
-        return tomllib.loads(f'value = {written_value}\n')['value']
-
-    def test_basic_string_escapes_control_characters_and_delete(self):
-        """Control characters without a short escape, and DEL, use unicode escapes."""
-        original = 'a\x01b\x1fc\x7f'
-        written = glitchygames.sprites.animated.toml_basic_string(original)
-        assert written == '"a\\u0001b\\u001Fc\\u007F"'
-        assert self._read_back(written) == original
-
-    def test_multiline_string_escapes_control_characters_and_keeps_newlines(self):
-        """A multi-line string keeps inner newlines literal and escapes other controls."""
-        original = 'first\x02line\nsecond\x7fline'
-        written = glitchygames.sprites.animated.toml_multiline_basic_string(original)
-        assert '\\u0002' in written
-        assert '\\u007F' in written
-        assert 'line\nsecond' in written
-        assert self._read_back(written) == original
-
-    @pytest.mark.parametrize(
-        ('key', 'expected'),
-        [('idle_left-2', 'idle_left-2'), ('has space', '"has space"'), ('', '""')],
-    )
-    def test_key_is_bare_only_when_toml_allows_it(self, key, expected):
-        """Keys with only bare-key characters stay bare; anything else is quoted."""
-        assert glitchygames.sprites.animated.toml_key(key) == expected
-
-    @pytest.mark.parametrize(
-        ('value', 'expected'),
-        [
-            (True, 'true'),
-            (False, 'false'),
-            (42, '42'),
-            (0.25, '0.25'),
-            (float('inf'), 'inf'),
-            (float('-inf'), '-inf'),
-            ('a"b', '"a\\"b"'),
-        ],
-    )
-    def test_scalar_round_trips(self, value, expected):
-        """Booleans, integers, floats and strings are written in TOML syntax."""
-        written = glitchygames.sprites.animated.toml_scalar(value)
-        assert written == expected
-        assert self._read_back(written) == value
-
-    def test_scalar_nan_is_written_as_nan(self):
-        """NaN is written as TOML's nan (which never equals itself)."""
-        written = glitchygames.sprites.animated.toml_scalar(float('nan'))
-        assert written == 'nan'
-        assert math.isnan(cast('float', self._read_back(written)))
-
-    def test_scalar_refuses_other_types(self):
-        """A list (or any non-scalar) cannot be written as a scalar."""
-        with pytest.raises(TypeError, match='list'):
-            glitchygames.sprites.animated.toml_scalar([1, 2])
 
 
 class TestAnimatedSpriteWithoutUsableFrames:

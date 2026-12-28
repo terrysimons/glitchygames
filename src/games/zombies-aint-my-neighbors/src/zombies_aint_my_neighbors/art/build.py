@@ -12,7 +12,8 @@ import copy
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
-from glitchygames.sprites.sprite_toml import parse_sprite_toml, toml_basic_string, write_sprite_toml
+from glitchygames.sprites.sprite_toml import parse_sprite_toml, write_sprite_toml
+from glitchygames.toml_text import toml_basic_string
 from zombies_aint_my_neighbors.art import (
     door_rig,
     intro_rig,

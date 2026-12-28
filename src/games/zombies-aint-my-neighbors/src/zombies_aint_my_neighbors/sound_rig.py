@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Final
 
 from pydantic import BaseModel, ConfigDict
 
-from glitchygames.sprites.sprite_toml import toml_basic_string, toml_key
+from glitchygames.toml_text import toml_basic_string, toml_key
 from zombies_aint_my_neighbors.sounds import (
     GATE,
     GROANS,

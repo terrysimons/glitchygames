@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from glitchygames import file_header
+from glitchygames import file_header, toml_text
 from glitchygames.sprites import sprite_toml, tags
 from glitchygames.sprites.sprite_toml import (
     CURRENT_SPRITE_FORMAT_VERSION,
@@ -244,20 +244,28 @@ def test_the_module_imports_only_the_standard_library_and_tomlkit():
     """The module may be lifted into a pygame-free package: standard library and tomlkit only."""
     module = ast.parse(Path(sprite_toml.__file__).read_text(encoding='utf-8'))
     imported = {top_level_name(node) for node in ast.walk(module) if is_import(node)}
-    # glitchygames.file_header is the one other module it may import: it is standard library
-    # only. tomlkit, pure Python, is the one TOML writer (the owner, 2026-11-25)
+    # glitchygames.file_header and glitchygames.toml_text are the only other modules it may
+    # import: both are standard library only. tomlkit, pure Python, is the one TOML writer (the
+    # owner, 2026-11-25)
     assert imported <= set(sys.stdlib_module_names) | {'__future__', 'glitchygames', 'tomlkit'}
     glitchygames_imports = {
         node.module
         for node in ast.walk(module)
         if isinstance(node, ast.ImportFrom) and top_level_name(node) == 'glitchygames'
     }
-    assert glitchygames_imports == {'glitchygames.file_header'}
+    assert glitchygames_imports == {'glitchygames.file_header', 'glitchygames.toml_text'}
 
 
 def test_the_header_module_imports_only_the_standard_library():
     """file_header is lifted with sprite_toml, so it too may import only the standard library."""
     module = ast.parse(Path(file_header.__file__).read_text(encoding='utf-8'))
+    imported = {top_level_name(node) for node in ast.walk(module) if is_import(node)}
+    assert imported <= set(sys.stdlib_module_names) | {'__future__'}
+
+
+def test_the_toml_text_module_imports_only_the_standard_library():
+    """toml_text is lifted with sprite_toml, so it too may import only the standard library."""
+    module = ast.parse(Path(toml_text.__file__).read_text(encoding='utf-8'))
     imported = {top_level_name(node) for node in ast.walk(module) if is_import(node)}
     assert imported <= set(sys.stdlib_module_names) | {'__future__'}
 

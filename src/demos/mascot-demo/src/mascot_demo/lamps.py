@@ -54,7 +54,7 @@ from pydantic import BaseModel, ConfigDict
 
 from glitchygames.lighting.lights import PointLight
 from glitchygames.sprites import AnimatedSprite
-from glitchygames.sprites.sprite_toml import toml_basic_string
+from glitchygames.toml_text import toml_basic_string
 from glitchygames.world import CoordinateSpace
 from mascot_demo.forest import native_to_world
 from mascot_demo.light_combine import (
