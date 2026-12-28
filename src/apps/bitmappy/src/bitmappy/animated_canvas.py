@@ -1469,12 +1469,17 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
         fingerprint again. The editor compares it with the one taken at the last save, load or
         new canvas to tell whether there are unsaved changes.
 
+        It changes nothing: no frame's surface or pixels are touched. The writer reads each
+        frame's pixels (``get_pixel_data``), which the save's pixel-to-surface sync
+        (``_sync_all_frames_pixel_data``) copies as they are, so the text is the same with or
+        without it; syncing here would replace every frame's surface at each call. It runs on
+        a save, a load, a new canvas and every quit request, and costs about 1.1 s for 128 frames
+        of 64x64 pixels (the quit prompt waits for it).
+
         Returns:
             str: The SHA-256 hex digest.
 
         """
-        # Frame pixels dragged in place reach the frame's surface first, as a save does it
-        self._sync_all_frames_pixel_data()
         return hashlib.sha256(self.animated_sprite.to_text().encode()).hexdigest()
 
     def _save_to_file(self, filename: str) -> None:

@@ -30,6 +30,7 @@ from src.apps.bitmappy.tests.training_library_support import use_training_librar
 from bitmappy.editor import BitmapEditorScene
 from glitchygames.checks import required
 from glitchygames.input.input_devices import InputMode
+from glitchygames.sprites.animated import SpriteFrame
 from glitchygames.ui.dialogs import (
     CONFIRMATION_BUTTON_COLOR,
     CONFIRMATION_FOCUSED_BUTTON_COLOR,
@@ -663,12 +664,6 @@ def _set_a_frame_hitbox(sprite) -> None:
     next(iter(sprite._animations.values()))[0].hitbox = pygame.Rect(0, 0, 1, 1)
 
 
-def _flip_the_loop_flag(sprite) -> None:
-    """Flip the first animation's loop flag."""
-    name = next(iter(sprite._animations))
-    sprite._loop_flags[name] = not sprite._loop_flags.get(name, True)
-
-
 def _tag_the_sprite(sprite) -> None:
     """Add a tag."""
     sprite.tags = [*sprite.tags, 'edited']
@@ -686,7 +681,7 @@ class TestAChangeThatNoPixelShowsStillAsks:
     @pytest.mark.parametrize('route', QUIT_ROUTES)
     @pytest.mark.parametrize(
         'change',
-        [_set_a_sprite_hitbox, _set_a_frame_hitbox, _flip_the_loop_flag, _tag_the_sprite],
+        [_set_a_sprite_hitbox, _set_a_frame_hitbox, _tag_the_sprite],
         ids=lambda change: change.__name__,
     )
     def test_a_quit_asks(self, route, change):
@@ -696,6 +691,29 @@ class TestAChangeThatNoPixelShowsStillAsks:
             assert not editor.scene.has_unsaved_changes()
 
             change(editor.scene.canvas.animated_sprite)
+
+            assert editor.scene.has_unsaved_changes()
+            _request_quit(editor, route)
+            assert _quit_prompt(editor) is not None
+            assert editor.manager.quit_requested is False
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('route', QUIT_ROUTES)
+    def test_a_loop_flag_of_an_animation_of_two_frames_asks(self, route):
+        """Only the loop flag changes: with two frames, flipping it does not change the layout.
+
+        A one-frame sprite is a still picture, and its loop flag changes which layout is written;
+        two frames pin the flag alone.
+        """
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            editor.settle()
+            sprite = editor.scene.canvas.animated_sprite
+            name = next(iter(sprite._animations))
+            sprite.add_frame(name, SpriteFrame.sharing(sprite._animations[name][0]))
+            editor.scene.remember_content_as_saved()
+            assert not editor.scene.has_unsaved_changes()
+
+            sprite._loop_flags[name] = not sprite._loop_flags.get(name, True)
 
             assert editor.scene.has_unsaved_changes()
             _request_quit(editor, route)

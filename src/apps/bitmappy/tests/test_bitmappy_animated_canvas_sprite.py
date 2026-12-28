@@ -2726,6 +2726,53 @@ class TestContentFingerprint:
 
             assert canvas.content_fingerprint() != before, key_path
 
+    def test_asking_for_the_fingerprint_changes_nothing(self):
+        """No frame's surface, pixels or sharing change: it runs at every quit request."""
+        canvas, animated_sprite = _canvas_over_a_sprite_with_every_field()
+        frames = [frame for frames in animated_sprite._animations.values() for frame in frames]
+
+        def seen() -> list[tuple[object, bytes, list[tuple[int, ...]], int | None, int]]:
+            return [
+                (
+                    frame.read_only_image,
+                    pygame.image.tobytes(frame.read_only_image, 'RGBA'),
+                    list(frame.read_only_pixels),
+                    frame.read_only_image.get_alpha(),
+                    frame.read_only_image.get_flags(),
+                )
+                for frame in frames
+            ]
+
+        before = seen()
+        shared_before = [frame.shared_surfaces for frame in frames]
+
+        canvas.content_fingerprint()
+        canvas.content_fingerprint()
+
+        after = seen()
+        assert [entry[0] for entry in after] == [entry[0] for entry in before]
+        assert [entry[1:] for entry in after] == [entry[1:] for entry in before]
+        assert [frame.shared_surfaces for frame in frames] == shared_before
+
+    def test_the_fingerprint_hashes_the_text_a_save_writes_with_or_without_the_sync(self, tmp_path):
+        """The save's pixel-to-surface sync leaves the text as it was: nothing to sync here.
+
+        A frame's pixels dragged in place are what the writer reads, so the digest taken without
+        the sync is the digest of the text a save writes, and the saved file holds the same
+        document.
+        """
+        canvas, animated_sprite = _canvas_over_a_sprite_with_every_field()
+        animated_sprite._animations['jump'][0].pixels[0] = (0, 0, 255, 255)
+        before_text = animated_sprite.to_text()
+        fingerprint = canvas.content_fingerprint()
+
+        saved_path = tmp_path / 'saved.toml'
+        canvas.on_save_file_event(str(saved_path))
+
+        assert animated_sprite.to_text() == before_text
+        assert fingerprint == canvas.content_fingerprint()
+        assert tomllib.loads(saved_path.read_text()) == tomllib.loads(before_text)
+
     def test_sync_tolerates_frames_that_refuse_pixels(self):
         """Frames that cannot take their pixels back are skipped during the save sync."""
         canvas, animated_sprite = _make_real_canvas(frame_count=1)
