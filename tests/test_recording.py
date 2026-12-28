@@ -79,6 +79,7 @@ from glitchygames.recording import (
     post_event,
     post_input_event,
     private_event_queue,
+    put_back_custom_events,
     remapped_event_records,
     reset_internal_post_tracking,
     set_live_game_code_running,
@@ -1331,6 +1332,46 @@ class TestDiscardCustomEventsQueuedBeforeTheRun:
         mocker.stopall()
 
         assert [event.dict for event in pygame.event.get()] == [{'left': 'over'}]
+
+
+class TestPutBackCustomEvents:
+    """A failed build gives back the custom events its start dropped (BUGS.md #276 stands)."""
+
+    def test_the_discard_returns_what_it_dropped_and_putting_back_queues_it_again(
+        self, event_queue
+    ):
+        """Events of one type come back in their order; SDL hands the types over one by one."""
+        pygame.event.post(pygame.event.Event(PROBE_EVENT_TYPE, number=1))
+        pygame.event.post(pygame.event.Event(pygame.USEREVENT, number=2))
+        pygame.event.post(pygame.event.Event(PROBE_EVENT_TYPE, number=3))
+
+        dropped = discard_custom_events_queued_before_the_run()
+        assert sorted(event.dict['number'] for event in dropped) == [1, 2, 3]
+        assert pygame.event.get() == []
+        put_back_custom_events(events=dropped)
+
+        queued = pygame.event.get()
+        assert sorted(event.dict['number'] for event in queued) == [1, 2, 3]
+        probe_numbers = [event.dict['number'] for event in queued if event.type == PROBE_EVENT_TYPE]
+        assert probe_numbers == [1, 3]
+
+    def test_an_inner_context_drops_and_gives_back_nothing(self, event_queue):
+        pygame.event.post(pygame.event.Event(PROBE_EVENT_TYPE, owner='outer'))
+        with EngineContext(name='inner').active():
+            private_event_queue().enabled = True
+            dropped = discard_custom_events_queued_before_the_run()
+            put_back_custom_events(events=[pygame.event.Event(PROBE_EVENT_TYPE, owner='inner')])
+
+        assert dropped == []
+        assert [event.dict for event in pygame.event.get()] == [{'owner': 'outer'}]
+
+    def test_without_a_display_there_is_no_queue_to_give_back_to(self, mocker, event_queue):
+        mocker.patch.object(pygame.display, 'get_init', return_value=False)
+        assert discard_custom_events_queued_before_the_run() == []
+        put_back_custom_events(events=[pygame.event.Event(PROBE_EVENT_TYPE, left='over')])
+        mocker.stopall()
+
+        assert pygame.event.get() == []
 
 
 class TestDiscardEventsLeftAtTheRunsEnd:

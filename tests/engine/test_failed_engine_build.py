@@ -12,10 +12,11 @@ come out as it went in. A planted build write that is not restored shows the che
 from __future__ import annotations
 
 import itertools
+import logging
 import random
 import weakref
 from collections import deque
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, NamedTuple, cast
 
 import numpy as np
 import pygame
@@ -23,10 +24,12 @@ import pytest
 from pydantic import BaseModel, ConfigDict
 
 from glitchygames import clock
+from glitchygames.ai_link import AiLink, LinkState, ServiceLocations
 from glitchygames.audio import Instrument
 from glitchygames.audio.engine import existing_audio_engine
 from glitchygames.checks import required
 from glitchygames.engine import NoRunningEngineError, current_engine
+from glitchygames.engine.game_engine import _display_mode_now, _put_the_display_mode_back
 from glitchygames.engine_context import (
     capture_dict_items,
     capture_nothing_in_place,
@@ -34,6 +37,7 @@ from glitchygames.engine_context import (
 )
 from glitchygames.fonts.resolver import pinned_font
 from glitchygames.game_frames import GAME_FRAME_CLOCK_SLOT
+from glitchygames.input.devices import LiveDeviceRegistry
 from glitchygames.input.state import IDLE_INPUT
 from glitchygames.instant_replay import InstantReplayJournal
 from glitchygames.performance.adaptive_clamping import (
@@ -46,7 +50,13 @@ from glitchygames.randomness import (
     numpy_stream,
     random_stream,
 )
-from glitchygames.recording import INTERNAL_POSTS_SLOT, GameplayRecorder
+from glitchygames.recording import (
+    CUSTOM_EVENT_TYPES,
+    INTERNAL_POSTS_SLOT,
+    GameplayRecorder,
+    post_input_event,
+    put_back_custom_events,
+)
 from glitchygames.replay.tools.golden_traces import GoldenTraceEngine, command_line
 from glitchygames.scenes import Scene, SceneManager
 from glitchygames.sources import SOURCES_REGISTRY_SLOT, NoSourcesLifecycle
@@ -57,6 +67,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from pytest_mock import MockerFixture
+
+    from glitchygames.live_sources import LiveSources
 
 ENGINE_ARGUMENTS = ('--headless', '--resolution', '320x240', '--log-level', 'warning')
 
@@ -235,8 +247,8 @@ def pygame_drawing_fingerprint(value: object) -> object | None:
     A ``Rect`` or ``FRect`` by its position and size. A ``Font`` by its size and style, all pygame
     lets be read or changed after it opens (its file and glyph cache are not readable). A
     ``Surface`` by identity and size only: its pixels are the display's (outside the context), and
-    a build paints the display; the display surface itself by identity only, as its size is the
-    process's (a nested tool's engine reopens it).
+    a build paints the display; the display surface itself by identity and size, never its pixels
+    (a failed build, a nested tool's engine included, puts the earlier size back).
 
     Returns:
         The fingerprint, or None.
@@ -256,9 +268,9 @@ def pygame_drawing_fingerprint(value: object) -> object | None:
         )
     if isinstance(value, pygame.Surface):
         if value is pygame.display.get_surface():
-            # The display is the process's: a tool's inner engine reopens it at its own size,
-            # a to-do in plans/future-work.md under "A failed engine build still changes ..."
-            return ('display surface', id(value))
+            # The display is the process's: the surface is one object whose size a build's
+            # engine changes, so the earlier run's screen and scene images change with it
+            return ('display surface', id(value), value.get_size())
         return ('surface', id(value), value.get_size())
     return None
 
@@ -583,9 +595,19 @@ def called(spies: dict[str, Any]) -> list[str]:
 
 
 def fail_a_build(
-    *, mocker: MockerFixture, failure_point: str, replay: Path | None
+    *,
+    mocker: MockerFixture,
+    failure_point: str,
+    replay: Path | None,
+    resolution: str = '320x240',
 ) -> pytest.ExceptionInfo[PlantedBuildFailureError]:
     """Build an engine that raises at ``failure_point``; replaying ``replay`` when given.
+
+    Args:
+        mocker: Plants the failure.
+        failure_point: The build step that raises.
+        replay: A recording to replay, or None for a live build.
+        resolution: The window size the failing build asks for (``WIDTHxHEIGHT``).
 
     Returns:
         The failure, raised out of the build.
@@ -594,15 +616,85 @@ def fail_a_build(
     planted = mocker.patch.object(
         GoldenTraceEngine, failure_point, side_effect=PlantedBuildFailureError
     )
+    base_arguments = ['--headless', '--resolution', resolution, '--log-level', 'warning']
     arguments = (
-        [*ENGINE_ARGUMENTS]
-        if replay is None
-        else [*ENGINE_ARGUMENTS, '--replay-trace', str(replay)]
+        base_arguments if replay is None else [*base_arguments, '--replay-trace', str(replay)]
     )
     with command_line(arguments), pytest.raises(PlantedBuildFailureError) as failure:
         GoldenTraceEngine(game=QuickGame)
     mocker.stop(planted)
     return failure
+
+
+CUSTOM_EVENT_MARKER = 'queued by the earlier run'
+
+# What the failing build asks the window to be, other than the earlier engine's 320x240
+FAILING_BUILD_RESOLUTION = '400x300'
+
+
+def queued_custom_events() -> list[dict[str, Any]]:
+    """Return the custom-type events in SDL's queue, in order, leaving them queued.
+
+    Read by taking them out and queueing them again (``put_back_custom_events``, which tracks
+    nothing), as ``discard_custom_events_queued_before_the_run`` takes them.
+
+    Returns:
+        Each queued custom event's fields.
+
+    """
+    events = pygame.event.get(eventtype=CUSTOM_EVENT_TYPES, pump=False)
+    put_back_custom_events(events=events)
+    return [{'type': event.type, **event.dict} for event in events]
+
+
+def process_state_outside_the_slots() -> dict[str, object]:
+    """Return what a build changes in the process that no slot holds: queue and display size.
+
+    The class beside the slots' fingerprint (bugs/2026-12-28-failed-build-left-the-rest-of-the-
+    earlier-run-changed.md): custom events queued in SDL, and the display's size.
+
+    Returns:
+        The custom events queued and the display surface's size.
+
+    """
+    surface = pygame.display.get_surface()
+    return {
+        'queued custom events': queued_custom_events(),
+        'display size': None if surface is None else surface.get_size(),
+    }
+
+
+class LiveDoorsMade(NamedTuple):
+    """The live doors and AI links the builds of one test made, for a check that none stays open.
+
+    A named tuple, not a pydantic model: the lists must stay the ones the build appends to.
+    """
+
+    links: list[AiLink]
+    live_sources: list[LiveSources]
+    midi_closes: Any
+
+
+def watch_the_live_doors_a_build_makes(*, mocker: MockerFixture, tmp_path: Path) -> LiveDoorsMade:
+    """Give every live build an AI link (not started) and spy on the doors it makes.
+
+    Returns:
+        The links made, the live sources made and the spy on closing a registry's MIDI ports.
+
+    """
+    links: list[AiLink] = []
+
+    def make_a_link(*, options: object) -> AiLink:
+        link = AiLink(locations=ServiceLocations.in_one_folder(root=tmp_path / 'ai-service'))
+        links.append(link)
+        return link
+
+    mocker.patch('glitchygames.engine.game_engine.create_link', side_effect=make_a_link)
+    midi_closes = mocker.spy(LiveDeviceRegistry, 'close_midi_ports')
+    build_spy = mocker.spy(GoldenTraceEngine, 'build_live_sources')
+    return LiveDoorsMade(
+        links=links, live_sources=build_spy.spy_return_list, midi_closes=midi_closes
+    )
 
 
 @pytest.mark.usefixtures('engine_run_environment')
@@ -612,25 +704,151 @@ def fail_a_build(
 def test_a_failed_build_leaves_every_slot_as_it_found_it(
     mocker, tmp_path, failure_point, replaying, earlier
 ):
-    """The invariant: every slot the context holds, unchanged, whatever the build reached."""
+    """The invariant: every slot the context holds, unchanged, whatever the build reached.
+
+    And what lives outside the slots: the custom events the earlier run left queued, the
+    display's size, and no door of the failed build left open (its AI link stopped, its device
+    registry's MIDI ports closed).
+    """
     replay = record_a_run(tmp_path=tmp_path) if replaying else None
     stand_ins: tuple[object, ...] = ()
     if earlier:
         stand_ins = build_an_earlier_engine_with_audio_and_a_journal(mocker=mocker).stand_ins
+    # The earlier run's own posts, still queued when the next build starts
+    post_input_event(event=pygame.event.Event(pygame.USEREVENT, marker=CUSTOM_EVENT_MARKER))
     # The class beside the fingerprint: a call the build made on the earlier run's doors (or
     # any other object it holds) that no restore can undo. The doors' ``lifecycle.uninstalled``
     # is the one such call the build used to make (M4 of plans/future-work.md). Spied before the
     # fingerprint, which would otherwise read the spies as a change
     uninstall_calls = watch_the_earlier_doors(mocker=mocker)
+    live_doors = watch_the_live_doors_a_build_makes(mocker=mocker, tmp_path=tmp_path)
     before = slot_fingerprints(stand_ins=stand_ins)
+    outside_before = process_state_outside_the_slots()
+    assert outside_before['queued custom events'] != []
 
-    fail_a_build(mocker=mocker, failure_point=failure_point, replay=replay)
+    fail_a_build(
+        mocker=mocker,
+        failure_point=failure_point,
+        replay=replay,
+        resolution=FAILING_BUILD_RESOLUTION,
+    )
 
     explanation = unchanged_or_explained(
         before=before, after=slot_fingerprints(stand_ins=stand_ins)
     )
     assert not explanation, explanation
     assert called(uninstall_calls) == []
+    assert process_state_outside_the_slots() == outside_before
+    assert [link.state for link in live_doors.links] == [LinkState.STOPPED] * len(live_doors.links)
+    assert live_doors.midi_closes.call_count == len(live_doors.live_sources)
+
+
+@pytest.mark.usefixtures('engine_run_environment')
+def test_a_failed_live_build_past_its_doors_closes_them(mocker, tmp_path):
+    """The positive precondition of the invariant: a live build past its doors made them.
+
+    Without it the invariant's door check could pass by never meeting a door.
+    """
+    live_doors = watch_the_live_doors_a_build_makes(mocker=mocker, tmp_path=tmp_path)
+
+    fail_a_build(mocker=mocker, failure_point='_partition_a_host_now', replay=None)
+
+    assert len(live_doors.links) == 1
+    assert len(live_doors.live_sources) == 1
+    assert live_doors.links[0].state is LinkState.STOPPED
+    assert live_doors.midi_closes.call_count == 1
+
+
+@pytest.mark.expected_log('ERROR', 'game.engine', 'Undoing the failed build (queued custom events)')
+@pytest.mark.usefixtures('engine_run_environment')
+def test_an_undo_step_that_raises_is_logged_and_the_others_still_run(mocker, tmp_path, caplog):
+    """The build's own failure goes on; a step failing does not leave the doors open."""
+    live_doors = watch_the_live_doors_a_build_makes(mocker=mocker, tmp_path=tmp_path)
+    mocker.patch(
+        'glitchygames.engine.game_engine.put_back_custom_events', side_effect=OSError('planted')
+    )
+
+    with caplog.at_level(logging.ERROR, logger='game.engine'):
+        fail_a_build(mocker=mocker, failure_point='_partition_a_host_now', replay=None)
+
+    assert 'Undoing the failed build (queued custom events) failed' in caplog.text
+    assert live_doors.links[0].state is LinkState.STOPPED
+    assert live_doors.midi_closes.call_count == 1
+
+
+def test_there_is_no_display_mode_to_put_back_without_a_display_surface(mocker):
+    """A display started with no mode set has no size to read or reopen."""
+    mocker.patch.object(pygame.display, 'get_surface', return_value=None)
+
+    assert _display_mode_now() is None
+    # Nothing to put back, whatever the build did
+    _put_the_display_mode_back(mode=None)
+
+
+@pytest.mark.usefixtures('engine_run_environment')
+def test_a_build_that_succeeds_leaves_its_doors_to_its_run(mocker, tmp_path):
+    """Only a failed build closes its doors: a built engine's stay open until its teardown."""
+    live_doors = watch_the_live_doors_a_build_makes(mocker=mocker, tmp_path=tmp_path)
+    with command_line([*ENGINE_ARGUMENTS]):
+        engine = GoldenTraceEngine(game=QuickGame)
+
+    assert engine.ai_link is live_doors.links[0]
+    assert live_doors.links[0].state is not LinkState.STOPPED
+    assert live_doors.midi_closes.call_count == 0
+
+
+@pytest.mark.usefixtures('engine_run_environment')
+def test_a_failed_build_puts_the_earlier_engines_display_size_back(mocker):
+    """A build that opens the display at its own size, then fails, leaves the earlier size."""
+    earlier_run = build_an_earlier_engine_with_audio_and_a_journal(mocker=mocker)
+    screen = required(pygame.display.get_surface(), what='the earlier engine display')
+    assert screen.get_size() == (320, 240)
+
+    fail_a_build(
+        mocker=mocker,
+        failure_point='_partition_a_host_now',
+        replay=None,
+        resolution=FAILING_BUILD_RESOLUTION,
+    )
+
+    assert pygame.display.get_surface() is screen
+    assert screen.get_size() == (320, 240)
+    assert earlier_run.engine.scene_manager.screen is screen
+
+
+@pytest.mark.usefixtures('engine_run_environment')
+def test_a_build_that_succeeds_keeps_the_display_size_it_asked_for(mocker):
+    """The size is put back only on a failure: a built engine's window is its own size."""
+    build_an_earlier_engine_with_audio_and_a_journal(mocker=mocker)
+    with command_line(['--headless', '--resolution', FAILING_BUILD_RESOLUTION]):
+        GoldenTraceEngine(game=QuickGame)
+
+    assert required(pygame.display.get_surface(), what='the display').get_size() == (400, 300)
+
+
+@pytest.mark.usefixtures('engine_run_environment')
+@pytest.mark.parametrize('failure_point', ['initialize_display', '_partition_a_host_now'])
+def test_a_failed_build_puts_the_earlier_runs_queued_custom_events_back(mocker, failure_point):
+    """The build drops them (BUGS.md #276), so a failed one gives them back, in order."""
+    build_an_earlier_engine_with_audio_and_a_journal(mocker=mocker)
+    for number in range(3):
+        post_input_event(event=pygame.event.Event(pygame.USEREVENT, number=number))
+
+    fail_a_build(mocker=mocker, failure_point=failure_point, replay=None)
+
+    assert [event['number'] for event in queued_custom_events()] == [0, 1, 2]
+
+
+@pytest.mark.usefixtures('engine_run_environment')
+def test_a_build_that_succeeds_still_drops_the_queued_custom_events(mocker):
+    """BUGS.md #276 stands: only a failed build gives the events back."""
+    build_an_earlier_engine_with_audio_and_a_journal(mocker=mocker)
+    post_input_event(event=pygame.event.Event(pygame.USEREVENT, number=1))
+
+    with command_line([*ENGINE_ARGUMENTS]):
+        GoldenTraceEngine(game=QuickGame)
+
+    assert queued_custom_events() == []
 
 
 @pytest.mark.draws_frames

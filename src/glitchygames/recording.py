@@ -663,7 +663,7 @@ def reset_internal_post_tracking() -> None:
     internal_posts.input_posts.clear()
 
 
-def discard_custom_events_queued_before_the_run() -> None:
+def discard_custom_events_queued_before_the_run() -> list[pygame.event.Event]:
     """Drop every custom-type event already in SDL's queue as a run starts (BUGS.md #276).
 
     A type at or above ``pygame.USEREVENT`` is internal by type alone (``event_origin``), so
@@ -675,10 +675,34 @@ def discard_custom_events_queued_before_the_run() -> None:
 
     An inner game's context drains a private queue, never SDL's (whose events belong to the
     context that owns the window), and with no display there is no queue: neither discards.
+
+    Returns:
+        The events dropped, in queue order (``put_back_custom_events`` gives them back when the
+        build that dropped them fails); empty when nothing was dropped.
+    """
+    if private_event_queue().enabled or not pygame.display.get_init():
+        return []
+    return pygame.event.get(eventtype=CUSTOM_EVENT_TYPES, pump=False)
+
+
+def put_back_custom_events(*, events: list[pygame.event.Event]) -> None:
+    """Queue again the events ``discard_custom_events_queued_before_the_run`` dropped.
+
+    For a build that failed: the earlier run goes on, and its queued posts are still its own.
+    They are posted to SDL's queue as they were, not tracked as new posts (the earlier run's
+    tracker is back as it was: each is still in it). They go after whatever SDL-type events are
+    queued now: events of one type keep their order; SDL hands over several types type by type (the
+    discard's own order), and their place among input events is not kept (the discard took only
+    the custom ones out).
+
+    Args:
+        events: What the discard returned.
+
     """
     if private_event_queue().enabled or not pygame.display.get_init():
         return
-    pygame.event.get(eventtype=CUSTOM_EVENT_TYPES, pump=False)
+    for event in events:
+        pygame.event.post(event)
 
 
 def discard_events_left_at_the_runs_end() -> None:
