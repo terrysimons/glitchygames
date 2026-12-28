@@ -271,7 +271,3 @@ def test_multi_ball_ball_collision_bounce():
                 f'initial={initial_magnitudes[i]:.6f}, '
                 f'final={final_magnitudes[i]:.6f}, drift={magnitude_drift:.2e}'
             )
-
-
-if __name__ == '__main__':
-    test_multi_ball_ball_collision_bounce()

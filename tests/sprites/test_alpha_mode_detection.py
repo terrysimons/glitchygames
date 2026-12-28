@@ -283,7 +283,3 @@ G = { red = 0, green = 255, blue = 0, alpha = 128 }  # Semi-transparent
 
         finally:
             Path(temp_path).unlink(missing_ok=True)
-
-
-if __name__ == '__main__':
-    unittest.main()

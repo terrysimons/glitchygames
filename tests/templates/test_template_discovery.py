@@ -4,8 +4,6 @@ Each test lists a real temporary templates directory (or the bundled one), with 
 subdirectories, so get_templates() really asks the filesystem what is a directory.
 """
 
-import pytest
-
 from glitchygames.templates import get_templates
 
 
@@ -49,7 +47,3 @@ class TestTemplateDiscovery:
     def test_get_templates_bundled(self):
         """The package's own templates directory lists the bundled pong template."""
         assert get_templates() == ['pong']
-
-
-if __name__ == '__main__':
-    pytest.main([__file__])

@@ -229,7 +229,3 @@ def test_multi_ball_wall_bounce():
     assert total_bounces > 0, 'Wall bouncing should be working'
 
     LOG.info('\nTest completed successfully')
-
-
-if __name__ == '__main__':
-    test_multi_ball_wall_bounce()

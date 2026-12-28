@@ -259,7 +259,3 @@ def test_multi_ball_bounce_trajectories():
     assert total_bounces > 0, 'Bouncing should be working'
 
     LOG.info('\nTest completed successfully')
-
-
-if __name__ == '__main__':
-    test_multi_ball_bounce_trajectories()

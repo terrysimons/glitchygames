@@ -109,7 +109,3 @@ class TestTemplateErrors:
 
         with pytest.raises(TimeoutError, match='Request timed out'):
             build('timeout_template')
-
-
-if __name__ == '__main__':
-    pytest.main([__file__])

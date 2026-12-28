@@ -276,7 +276,3 @@ def test_zero_speed_scenarios():
 
     for index, (x_speed, y_speed, description) in enumerate(continuous_test_speeds, start=1):
         _run_continuous_speedup_test(ball, x_speed, y_speed, description, index)
-
-
-if __name__ == '__main__':
-    test_zero_speed_scenarios()

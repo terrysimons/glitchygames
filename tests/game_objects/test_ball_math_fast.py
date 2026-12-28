@@ -302,7 +302,3 @@ def test_ball_math_fast():
         assert drift < 0.01, f'Mathematical drift too high: {drift:.6f}'
 
     LOG.info('\nTest completed successfully')
-
-
-if __name__ == '__main__':
-    test_ball_math_fast()
