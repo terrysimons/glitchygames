@@ -219,6 +219,11 @@ draw function depends only on its arguments (the layer's
 offset), so the engine redraws a layer only when its offset changes; none needs
 `animated=True`.
 
+The three scrolling layers each declare a band, the rows they ever draw in
+(`PYRAMIDS_BAND_ROWS`, `DUNES_BAND_ROWS`, `NEAR_GROUND_BAND_ROWS` in `drawing.py`), so only that
+strip of the screen is cleared and blitted each frame; in strict mode (the tests) a draw outside
+the band raises. A layer's recorded rect is its band.
+
 | Depth | Layer | `scroll_factor` | Draw function | What it draws |
 |---|---|---|---|---|
 | 0 | sky | `PARALLAX_SKY` = 0.0 | `draw_sky` | A blue-to-haze vertical gradient (built once per surface size) |

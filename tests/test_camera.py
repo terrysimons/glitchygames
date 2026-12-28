@@ -343,6 +343,132 @@ class TestParallaxLayerRedrawsOnlyOnChange:
         assert _rendered_pixels(group) != first_frame_pixels
 
 
+class BandedDrawFunction:
+    """A real layer draw function that draws a marker inside, and optionally outside, a band."""
+
+    def __init__(self, *, leak_outside: bool = False) -> None:
+        """Draw only inside the band, or also at the top row when leak_outside is set."""
+        self.leak_outside = leak_outside
+
+    def __call__(self, surface: pygame.Surface, offset_x: float, offset_y: float) -> None:
+        pygame.draw.rect(surface, (200, 40, 40), (round(offset_x) % 150, 60, 20, 20))
+        if self.leak_outside:
+            surface.set_at((3, 0), (40, 200, 40, 255))
+
+
+BAND = pygame.Rect(0, 50, 200, 40)
+
+
+def _add_banded_layer(*, camera, draw_function, verify_band=False, band=BAND, scroll_factor=0.5):
+    """Add a banded layer; return (layer, group)."""
+    if not pygame.get_init():
+        pygame.init()
+    if pygame.display.get_surface() is None:
+        set_display_mode(size=(200, 100))
+    group = pygame.sprite.LayeredDirty()
+    layer = camera.add_background_layer(
+        scroll_factor=scroll_factor,
+        draw_function=draw_function,
+        layer_depth=0,
+        groups=group,
+        band=band,
+        verify_band=verify_band,
+    )
+    return layer, group
+
+
+class TestParallaxLayerBand:
+    """A layer may declare the rows it ever draws into: only that band is cleared and blitted."""
+
+    def test_banded_layer_shows_the_same_pixels_as_an_unbanded_one(self):
+        banded_camera = Camera2D(screen_width=200, screen_height=100)
+        _banded, banded_group = _add_banded_layer(
+            camera=banded_camera, draw_function=BandedDrawFunction()
+        )
+        plain_camera = Camera2D(screen_width=200, screen_height=100)
+        plain_layer, _function, plain_group = _add_layer(camera=plain_camera, scroll_factor=0.5)
+        plain_layer.draw_function = BandedDrawFunction()
+        for camera_x in (0.0, 41.0, 133.0, 142.0):
+            banded_camera.snap_to(target_x=camera_x, target_y=0.0)
+            plain_camera.snap_to(target_x=camera_x, target_y=0.0)
+            assert _rendered_pixels(banded_group) == _rendered_pixels(plain_group)
+
+    def test_band_is_the_layers_rect_and_source_rect(self):
+        camera = Camera2D(screen_width=200, screen_height=100)
+        layer, _group = _add_banded_layer(camera=camera, draw_function=BandedDrawFunction())
+
+        assert layer.rect == BAND
+        assert layer.source_rect == BAND
+
+    def test_unbanded_layer_blits_its_whole_surface(self):
+        camera = Camera2D(screen_width=200, screen_height=100)
+        layer, _draw_function, _group = _add_layer(camera=camera, scroll_factor=0.5)
+
+        assert layer.rect == pygame.Rect(0, 0, 200, 100)
+        assert layer.source_rect is None
+
+    def test_update_scroll_never_touches_rows_outside_the_band(self):
+        camera = Camera2D(screen_width=200, screen_height=100)
+        layer, _group = _add_banded_layer(camera=camera, draw_function=BandedDrawFunction())
+        layer.image.set_at((5, 5), (1, 2, 3, 255))
+
+        camera.snap_to(target_x=40.0, target_y=0.0)
+
+        assert layer.image.get_at((5, 5)) == (1, 2, 3, 255)
+
+    def test_update_scroll_clears_the_band_before_drawing(self):
+        camera = Camera2D(screen_width=200, screen_height=100)
+        layer, _group = _add_banded_layer(camera=camera, draw_function=BandedDrawFunction())
+        camera.snap_to(target_x=40.0, target_y=0.0)
+        assert layer.image.get_at((20, 70)) == (200, 40, 40, 255)
+
+        camera.snap_to(target_x=100.0, target_y=0.0)
+
+        assert layer.image.get_at((20, 70)) == (0, 0, 0, 0)
+
+    def test_a_draw_outside_the_band_fails_loudly_when_verified(self):
+        """A static layer draws at construction, so the declaration is checked there."""
+        camera = Camera2D(screen_width=200, screen_height=100)
+
+        with pytest.raises(ValueError, match='outside its band'):
+            _add_banded_layer(
+                camera=camera,
+                draw_function=BandedDrawFunction(leak_outside=True),
+                verify_band=True,
+                scroll_factor=0.0,
+            )
+
+    def test_a_scrolling_draw_outside_the_band_fails_on_the_scroll(self):
+        camera = Camera2D(screen_width=200, screen_height=100)
+        layer, _group = _add_banded_layer(
+            camera=camera, draw_function=BandedDrawFunction(), verify_band=True
+        )
+        layer.draw_function = BandedDrawFunction(leak_outside=True)
+
+        with pytest.raises(ValueError, match='outside its band'):
+            camera.snap_to(target_x=40.0, target_y=0.0)
+
+    def test_an_unverified_draw_outside_the_band_is_not_checked(self):
+        camera = Camera2D(screen_width=200, screen_height=100)
+        layer, _group = _add_banded_layer(
+            camera=camera, draw_function=BandedDrawFunction(leak_outside=True)
+        )
+
+        camera.snap_to(target_x=40.0, target_y=0.0)
+
+        assert layer.image.get_at((3, 0)) == (40, 200, 40, 255)
+
+    def test_a_band_outside_the_surface_is_refused(self):
+        camera = Camera2D(screen_width=200, screen_height=100)
+
+        with pytest.raises(ValueError, match='band'):
+            _add_banded_layer(
+                camera=camera,
+                draw_function=BandedDrawFunction(),
+                band=pygame.Rect(0, 80, 200, 40),
+            )
+
+
 def _bounce(strength=10.0):
     return Shake(
         style=ShakeStyle.BOUNCE,

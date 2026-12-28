@@ -50,6 +50,10 @@ from brave_adventurer_core.constants import (
     STONE_WALL_WIDTH,
 )
 from brave_adventurer_core.drawing import (
+    DUNES_BAND_ROWS,
+    NEAR_GROUND_BAND_ROWS,
+    PYRAMIDS_BAND_ROWS,
+    band_for_rows,
     draw_dunes_and_oasis,
     draw_near_ground_details,
     draw_pyramids,
@@ -154,6 +158,8 @@ class BraveAdventurerSceneBase(Scene):
         )
         self.camera.set_bounds(min_x=0.0)
 
+        # Strict mode (--no-unhandled-events, on in tests) checks every layer's declared band
+        strict_layer_bands = bool(self.options.get('no_unhandled_events', False))
         self.camera.add_background_layer(
             scroll_factor=PARALLAX_SKY,
             draw_function=draw_sky,
@@ -165,18 +171,36 @@ class BraveAdventurerSceneBase(Scene):
             draw_function=draw_pyramids,
             layer_depth=LAYER_FAR_BACKGROUND,
             groups=self.all_sprites,
+            band=band_for_rows(
+                rows=PYRAMIDS_BAND_ROWS,
+                screen_width=self.screen_width,
+                screen_height=self.screen_height,
+            ),
+            verify_band=strict_layer_bands,
         )
         self.camera.add_background_layer(
             scroll_factor=PARALLAX_MID,
             draw_function=draw_dunes_and_oasis,
             layer_depth=LAYER_MID_BACKGROUND,
             groups=self.all_sprites,
+            band=band_for_rows(
+                rows=DUNES_BAND_ROWS,
+                screen_width=self.screen_width,
+                screen_height=self.screen_height,
+            ),
+            verify_band=strict_layer_bands,
         )
         self.camera.add_background_layer(
             scroll_factor=PARALLAX_NEAR,
             draw_function=draw_near_ground_details,
             layer_depth=LAYER_NEAR_BACKGROUND,
             groups=self.all_sprites,
+            band=band_for_rows(
+                rows=NEAR_GROUND_BAND_ROWS,
+                screen_width=self.screen_width,
+                screen_height=self.screen_height,
+            ),
+            verify_band=strict_layer_bands,
         )
 
         # Build the level (creates ground, walls, enemies, collectibles: the shared terrain,

@@ -62,6 +62,14 @@ class ParallaxLayer(Sprite):
 
     A scrolling or animated layer stays `dirty = 2`, so LayeredDirty blits it every frame
     whether or not it was redrawn; a static, non-animated one is `dirty = 1` (blitted once).
+
+    A layer may declare a `band`: the rect (in layer pixels) its draw function ever draws into.
+    Only the band is cleared before a redraw and only the band is blitted (the layer's `rect`
+    and `source_rect` are the band), so a layer that draws a strip of the screen (a ground
+    line, a skyline) costs that strip, not the whole screen. Everything outside the band must
+    stay transparent. `verify_band=True` checks that after every draw and raises ValueError
+    when the draw function drew outside the band (the games turn it on in strict mode, which
+    the tests run in); without it a draw outside the band is silently never shown.
     """
 
     def __init__(
@@ -74,6 +82,8 @@ class ParallaxLayer(Sprite):
         screen_width: int,
         screen_height: int,
         animated: bool = False,
+        band: pygame.Rect | None = None,
+        verify_band: bool = False,
     ) -> None:
         """Initialize a parallax background layer.
 
@@ -87,6 +97,14 @@ class ParallaxLayer(Sprite):
             animated: True if the drawing depends on anything but the draw function's
                 arguments, so the layer redraws on every update_scroll() (see the class
                 docstring). False (the default) redraws only when the offset changes.
+            band: The rect inside the layer's surface that the draw function ever draws into,
+                or None (the default: the whole surface, as before).
+            verify_band: True to check, after every draw, that nothing was drawn outside the
+                band (see the class docstring). Ignored without a band.
+
+        Raises:
+            ValueError: If the band is not inside the surface, or (when verifying) the draw
+                function drew outside it.
 
         """
         super().__init__(
@@ -99,6 +117,19 @@ class ParallaxLayer(Sprite):
         )
 
         self.image = pygame.Surface((screen_width, screen_height), pygame.SRCALPHA)
+        self.band: pygame.Rect | None = None
+        self.verify_band = verify_band
+        if band is not None:
+            if not self.image.get_rect().contains(band):
+                message = (
+                    f'ParallaxLayer band {band} is not inside the '
+                    f'{screen_width}x{screen_height} layer'
+                )
+                raise ValueError(message)
+            self.band = band.copy()
+            # LayeredDirty blits source_rect of the image at rect: just the band, in place
+            self.rect = band.copy()
+            self.source_rect = band.copy()
         self.scroll_factor = scroll_factor
         self.draw_function = draw_function
         self.animated = animated
@@ -116,6 +147,7 @@ class ParallaxLayer(Sprite):
             self.dirty = 2 if animated else 1
             self._drawn_offset = (0.0, 0.0)
             self.draw_function(self.image, 0.0, 0.0)
+            self._check_drawn_inside_band()
         else:
             self.dirty = 2
 
@@ -138,8 +170,26 @@ class ParallaxLayer(Sprite):
             return
 
         self._drawn_offset = offset
-        self.image.fill((0, 0, 0, 0))
+        self.image.fill((0, 0, 0, 0), self.band)
         self.draw_function(self.image, *offset)
+        self._check_drawn_inside_band()
+
+    def _check_drawn_inside_band(self) -> None:
+        """Check that nothing is drawn outside the band (only when verifying).
+
+        Raises:
+            ValueError: If any pixel outside the band is not transparent.
+
+        """
+        if self.band is None or not self.verify_band:
+            return
+        for drawn in pygame.mask.from_surface(self.image, 0).get_bounding_rects():
+            if not self.band.contains(drawn):
+                message = (
+                    f'{self.name} drew {drawn} outside its band {self.band}: widen the band '
+                    f'or keep the draw function inside it'
+                )
+                raise ValueError(message)
 
     @override
     def update(self: Self) -> None:
@@ -611,6 +661,8 @@ class Camera2D:
         screen_width: int | None = None,
         screen_height: int | None = None,
         animated: bool = False,
+        band: pygame.Rect | None = None,
+        verify_band: bool = False,
     ) -> ParallaxLayer:
         """Add a parallax background layer managed by this camera.
 
@@ -631,6 +683,10 @@ class Camera2D:
             screen_width: Layer width (defaults to camera viewport width).
             screen_height: Layer height (defaults to camera viewport height).
             animated: True if the drawing changes without the offset changing (see above).
+            band: The rect the draw function ever draws into (ParallaxLayer's class docstring),
+                or None for the whole layer. Only the band is cleared and blitted.
+            verify_band: Check after every draw that nothing is outside the band (the games
+                pass strict mode, which the tests run in).
 
         Returns:
             The created ParallaxLayer.
@@ -644,6 +700,8 @@ class Camera2D:
             screen_width=screen_width or self.screen_width,
             screen_height=screen_height or self.screen_height,
             animated=animated,
+            band=band,
+            verify_band=verify_band,
         )
         self._parallax_layers.append(layer)
         return layer

@@ -40,6 +40,7 @@ from brave_adventurer_core.constants import (
     SCREEN_WIDTH,
     STONE_WALL_WIDTH,
 )
+from brave_adventurer_core.drawing import draw_dunes_and_oasis
 from brave_adventurer_core.fonts import game_font
 from brave_adventurer_core.levels import LEVEL_1, ScreenData
 from brave_adventurer_core.terrain import GroundSegment, StoneWall
@@ -2191,3 +2192,65 @@ class TestSpritesWithoutEngineHooks:
             assert pair.remover.ticks >= 1
             assert pair.victim.ticks == 0
             assert not pair.victim.alive()
+
+
+def sweep_camera(camera, *, camera_xs) -> None:
+    """Snap the camera to each x in turn (every parallax layer redraws, checking its band)."""
+    for camera_x in camera_xs:
+        camera.snap_to(target_x=float(camera_x), target_y=0.0)
+
+
+class TestParallaxLayerBands:
+    """The parallax layers declare the rows they draw in, and draw nowhere else."""
+
+    @pytest.fixture(params=[BraveAdventurerScene, PapyrusBraveAdventurerScene])
+    def strict_scene(self, request: pytest.FixtureRequest) -> BraveAdventurerSceneBase:
+        """Each game's scene in strict mode (--no-unhandled-events, as the tests run it)."""
+        if not pygame.get_init():
+            pygame.init()
+        if pygame.display.get_surface() is None:
+            set_display_mode(size=(800, 480))
+        return request.param(options={'input_mode': 'joystick', 'no_unhandled_events': True})
+
+    def test_the_three_scrolling_layers_declare_a_band_and_verify_it(
+        self, strict_scene: BraveAdventurerSceneBase
+    ):
+        scrolling = [layer for layer in strict_scene.camera._parallax_layers if not layer.is_static]
+
+        assert len(scrolling) == 3
+        assert all(layer.band is not None and layer.verify_band for layer in scrolling)
+        assert all(layer.rect == layer.band == layer.source_rect for layer in scrolling)
+        assert all(layer.rect.height < strict_scene.screen_height for layer in scrolling)
+
+    def test_no_camera_position_draws_outside_a_band(self, strict_scene: BraveAdventurerSceneBase):
+        """Every whole-pixel camera x over the layers' repeats: a draw outside raises."""
+        sweep_camera(strict_scene.camera, camera_xs=(*range(3200), *range(3200, 30000, 41)))
+
+    def test_a_planted_wrong_band_is_caught(self, strict_scene: BraveAdventurerSceneBase):
+        """The check can fail: shrink the dunes' band by a row and a sweep raises."""
+        dunes = next(
+            layer
+            for layer in strict_scene.camera._parallax_layers
+            if layer.draw_function is draw_dunes_and_oasis
+        )
+        band = required(dunes.band, what='the dunes band')
+        dunes.band = pygame.Rect(0, band.top + 1, band.width, band.height - 1)
+
+        with pytest.raises(ValueError, match='outside its band'):
+            sweep_camera(strict_scene.camera, camera_xs=range(3200))
+
+    def test_banded_frames_equal_unbanded_frames(self, strict_scene: BraveAdventurerSceneBase):
+        """Blitting only the bands shows the same pixels as blitting whole layers."""
+        camera = strict_scene.camera
+        layers = [layer for layer in camera._parallax_layers if layer.band is not None]
+        group = pygame.sprite.LayeredDirty(layers)
+        banded = pygame.Surface(SCREEN_SIZE)
+        whole = pygame.Surface(SCREEN_SIZE)
+        for camera_x in range(0, 3000, 17):
+            camera.snap_to(target_x=float(camera_x), target_y=0.0)
+            banded.fill((9, 9, 9))
+            whole.fill((9, 9, 9))
+            for layer in sorted(layers, key=group.get_layer_of_sprite):
+                banded.blit(layer.image, layer.rect, layer.source_rect)
+                whole.blit(layer.image, (0, 0))
+            assert pygame.image.tobytes(banded, 'RGBA') == pygame.image.tobytes(whole, 'RGBA')
