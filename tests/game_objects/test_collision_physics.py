@@ -114,7 +114,3 @@ def test_collision_physics():
         new_ball2_y,
     )
     LOG.debug('  Expected: ball1 should stop, ball2 should move diagonally')
-
-
-if __name__ == '__main__':
-    test_collision_physics()

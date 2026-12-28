@@ -5,7 +5,6 @@ import tempfile
 from pathlib import Path
 
 import pygame
-import pytest
 
 from glitchygames.sprites.animated import (
     AnimatedSprite,
@@ -695,10 +694,6 @@ class TestRGBRGBAIntegration:
         finally:
             Path(rgb_path).unlink()
             Path(rgba_path).unlink()
-
-
-if __name__ == '__main__':
-    pytest.main([__file__])
 
 
 # One opaque single-frame sprite, written once with alpha = 255 on its opaque colors (as the

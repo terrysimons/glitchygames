@@ -1151,10 +1151,6 @@ def test_no_bitmappy_slot_value_leaks_between_two_contexts(slot_name):
     )
 
 
-if __name__ == '__main__':
-    pytest.main([__file__])
-
-
 class TestOnionSkinningRename:
     """A renamed animation keeps its marks (by hand or default) and the frames they are on."""
 

@@ -606,7 +606,3 @@ class TestBallCollisionEnergyTransfer:
         # Simulate collision
         collision_occurred = self._simulate_collision(ball1, ball2)
         assert collision_occurred, 'Collision should have occurred'
-
-
-if __name__ == '__main__':
-    pytest.main([__file__])

@@ -5,8 +5,6 @@ no other controller holds, whatever its controller ID) and the color-based sorti
 controller indicators.
 """
 
-import pytest
-
 from bitmappy.controllers.manager import (
     ControllerInfo,
     ControllerStatus,
@@ -278,7 +276,3 @@ class TestFilmStripScrolling:
             frame = i
             mock_film_strips[animation].update_scroll_for_frame(animation, frame)
             mock_film_strips[animation].update_scroll_for_frame.assert_called_with(animation, frame)
-
-
-if __name__ == '__main__':
-    pytest.main([__file__])

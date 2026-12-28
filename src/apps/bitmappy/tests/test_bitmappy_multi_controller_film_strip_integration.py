@@ -5,7 +5,6 @@ and the film strip widget, including color-based sorting and visual indicators.
 """
 
 import pygame
-import pytest
 
 from bitmappy.controllers.selection import ControllerSelection
 from bitmappy.film_strip import FilmStripWidget
@@ -285,7 +284,3 @@ class TestFilmStripLayoutCalculation:
 
             # Should scroll to show frame 2
             assert scroll_offset == 144
-
-
-if __name__ == '__main__':
-    pytest.main([__file__])

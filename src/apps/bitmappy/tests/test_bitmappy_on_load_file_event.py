@@ -617,7 +617,3 @@ class TestFileOption:
 
         assert scene.debug_text.text.startswith('Error: File not found')
         assert scene.canvas.animated_sprite is sprite_before
-
-
-if __name__ == '__main__':
-    pytest.main([__file__, '-v'])

@@ -4341,7 +4341,3 @@ class TestOneEscapeAsksToQuitAtMostOnce:
         expected_active = scene if case.then_active == 'scene' else game
         assert isolated_scene_manager.active_scene is expected_active
         _draw_the_active_scene(isolated_scene_manager)
-
-
-if __name__ == '__main__':
-    pytest.main([__file__, '-v'])

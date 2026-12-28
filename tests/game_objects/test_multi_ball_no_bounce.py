@@ -147,7 +147,3 @@ def test_multi_ball_no_bounce():
     assert balls_died > 0, 'At least some balls should die when bouncing is disabled'
 
     LOG.info('\nTest completed successfully')
-
-
-if __name__ == '__main__':
-    test_multi_ball_no_bounce()

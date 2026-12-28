@@ -114,7 +114,3 @@ def test_edge_cases():
     _test_same_direction()
     _test_moving_away()
     _test_small_velocity()
-
-
-if __name__ == '__main__':
-    test_edge_cases()

@@ -1892,10 +1892,6 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
   benchmark (`tests/benchmarks/test_multi_ball_benchmarks.py`) therefore stops at 1000 balls; the
   old script's 2000 and 5000 balls (about two hours a scenario at 5000) need a broad phase (a grid
   of cells, or sorting by x) first. Add the sizes back to `EXTREME_SWEEP` then.
-- **Test files with a `__main__` block** (found 2026-12-28 with the multi-ball scripts): about
-  forty `test_*.py` files still end in `if __name__ == '__main__':` (`pytest.main(...)` or a call
-  of their tests). Their tests are collected, so nothing goes unrun, but the blocks are dead entry
-  points. Remove them and add a guard failing a test module with such a block.
 - **Performance data in S3, sub-plan 2b (tool placement): in progress on its own branch, draft PR
   to come** (the owner deferred it on 2026-12-15 and resumed it on 2026-12-27, merging main into
   the branch first). Branch `feature/performance-data-in-s3-2b-tool-placement` (tip `02deddae6`

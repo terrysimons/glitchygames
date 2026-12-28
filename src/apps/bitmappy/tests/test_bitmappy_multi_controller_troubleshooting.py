@@ -7,7 +7,6 @@ and the fixes that were implemented.
 import logging
 
 import pygame
-import pytest
 
 from bitmappy.controllers.manager import (
     ControllerInfo,
@@ -303,7 +302,3 @@ class TestPerformanceOptimization:
 
         for i in range(4):
             assert self.manager.controllers[i].color == expected_colors[i]
-
-
-if __name__ == '__main__':
-    pytest.main([__file__])

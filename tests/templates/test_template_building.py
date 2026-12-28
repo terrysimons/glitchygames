@@ -5,8 +5,6 @@ Every test builds from real template directories under ``tmp_path`` (or the bund
 patched: a real one would download a remote template or prompt for its variables.
 """
 
-import pytest
-
 from glitchygames.templates import build
 
 REMOTE_TEMPLATE_URL = 'https://github.com/user/repo.git'
@@ -99,7 +97,3 @@ class TestTemplateBuilding:
         cookiecutter.assert_called_once_with(
             'https://github.com/sabadam32/cookiecutter-glitchygames-pong'
         )
-
-
-if __name__ == '__main__':
-    pytest.main([__file__])

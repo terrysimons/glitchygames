@@ -47,7 +47,3 @@ def test_logging():
         LOG.debug('\nLogging test completed!')
     finally:
         pygame.quit()
-
-
-if __name__ == '__main__':
-    test_logging()

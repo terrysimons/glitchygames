@@ -4,7 +4,6 @@ This module tests the new AnimatedCanvasSprite class that allows the bitmap edit
 to work with animated sprites, including frame selection, editing, and film strip integration.
 """
 
-import sys
 import tomllib
 from typing import cast
 
@@ -332,10 +331,6 @@ class TestAnimatedCanvasSpriteEdgeCases:
         # Navigation should wrap around
         canvas.next_frame()
         assert canvas.current_frame == 0  # Should wrap to 0
-
-
-if __name__ == '__main__':
-    sys.exit(pytest.main([__file__, '-v']))
 
 
 # Names a player can type into the film strip: each holds a character TOML text must escape
