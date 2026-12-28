@@ -86,8 +86,14 @@ Needs sub-plans 2 and 3; Task 6 needs sub-plan 4's verified run.
   - `bucket_placed_rows(*, mirror: Path, main_commits: Mapping[str, str]) -> BucketPlacement`
     (`rows: tuple[PlacedRow, ...]`, `manifest_placed: int`, `commit_placed: int`,
     `manifest_missing: int`, `counts: PlacementCounts`): every mirrored row file read with its key;
-    a key the manifest names is placed at the manifest's commit (dated from `main_commits`; a
-    commit not there is dropped and counted); every other row through `place_rows`.
+    a key the manifest names is placed at the manifest's commit (dated from `main_commits`); a line
+    at `NO_COMMIT`, or at a commit not on main, shows the row as recorded (`PlacedRow` with
+    `commit=None`: `relabelled_row` leaves it alone, `performance_series` draws it only if it
+    recorded a commit), because the owner's rule is "match today's page" and today's page shows
+    those rows (decided at Task 3, 2026-12-28: the first design dropped off-main manifest rows,
+    and Task 3's test showed the pages then differed); every other row through `place_rows`.
+    The manifest's one reader and format are `scripts/placement_manifest.py` (pydantic only, so
+    the docs build, which loads this script by path, needs no boto3), shared with the migration.
 
 - [ ] **Step 1: Write the failing tests** (mirrors built in `tmp_path` with
   `performance_store.row_key`):
@@ -109,8 +115,13 @@ Needs sub-plans 2 and 3; Task 6 needs sub-plan 4's verified run.
 - Test: `tests/test_performance_store.py`
 
 **Interfaces:**
-- Produces: `rows_lost(*, mirror: Path, published_text: str) -> list[str]` (problems: the count
-  shortfall, each missing (machine, recording)); subcommand `check-published [--mirror PATH]
+- Produces: `rows_lost(*, mirror: Path, published_text: str, recording_renames: Mapping[str,
+  str]) -> list[str]` (one problem naming how many published rows the synced copy lacks and the
+  first five: `published_keys - synced_keys` by `LedgerRow.held_key`, so a renamed recording is no
+  loss; changed 2026-12-28 after review: the first design compared a count and (machine,
+  recording) pairs, and a newer synced row hid a lost older one, such as a Pi uploading during a
+  deploy); a published ledger that is missing or empty here (gh-pages not fetched) is a refusal,
+  not an empty set that passes; subcommand `check-published [--mirror PATH]
   [--allow-fewer-rows]`, which reads `published-ledger` through
   `recording_metrics.published_ledger_text` and exits non-zero on any problem unless allowed (it
   then prints them as a warning).
@@ -131,14 +142,21 @@ Needs sub-plans 2 and 3; Task 6 needs sub-plan 4's verified run.
 - Test: `tests/test_generate_performance_graphs.py`
 
 **Interfaces:**
-- Consumes: sub-plan 4's `gather_rows`, `placements`, `manifest_text`; Task 1.
+- Consumes: sub-plan 4's `gather_rows`, `placements`, `manifest_text`, `parse_manifest`; Task 1.
+- The manifest has one line format (`PlacementLine`): an object key and a 40-digit commit, or
+  `NO_COMMIT` (`no-commit`) for a row that names no commit (6 on the real history; owner,
+  2026-12-28). Today's page keeps such a row in the ledger file it writes and draws it on no graph
+  (`recording_metrics.performance_series` leaves out a row with no commit). The page from the
+  bucket must do the same, not drop the row and not invent a commit or a date for it.
 
 - [ ] **Step 1: Write the test**
   `test_the_page_from_the_bucket_places_every_row_where_the_page_from_git_does`: a repository
   (`tests/ledger_repositories.py`) with landed, unlanded, history and gh-pages-only rows; run the
   migration's gathering into a mirror (keys plus manifest), then compare
   `build_performance_pages` published from `GIT_HISTORY` and from `BUCKET`: the same row count and,
-  per `LedgerRow.key`, the same commit and `committed_at`.
+  per `LedgerRow.key`, the same commit and `committed_at`. The set includes a commitless history
+  row: its manifest line is `no-commit`, it is in the ledger file both pages write, and neither
+  page draws it (compare the written ledger files byte for byte as well as the series).
 - [ ] **Step 2: Run.** Expected: PASS once Tasks 1 and sub-plan 4 exist (a failure here is a real
   placement difference: stop and report it).
 - [ ] **Step 3: Commit.**
@@ -169,6 +187,8 @@ Needs sub-plans 2 and 3; Task 6 needs sub-plan 4's verified run.
     master plan, decided 8).
 
 - [ ] **Step 1: Write the failing tests:**
+  - `test_a_no_commit_line_keeps_the_row_in_the_ledger_file_and_off_every_graph` (Task 3's
+    commitless row built from the bucket: present in the ledger file, in no series).
   - `test_the_pull_request_placeholder_passes_the_explorer_check` (BUCKET, no mirror:
     `missing_explorer_files` is empty for the built page).
   - `test_the_page_says_what_it_was_built_from` (count and newest row; with the target's bucket
@@ -194,10 +214,13 @@ Needs sub-plans 2 and 3; Task 6 needs sub-plan 4's verified run.
   `performance_store check-no-account --site site/` before the push),
   `scripts/performance_store.py` (`check-no-account [--site PATH]`: `git grep -l -F` of the
   account over tracked files and a search of the built site; prints only file names),
-  `.circleci/continue_config.yml` (`deploy-docs`: the `glitchygames-performance` context, the
-  OIDC environment from `PERFORMANCE_READ_ROLE_ARN`, refusing when unset only if the source is
-  `BUCKET`; `save_cache` / `restore_cache` of `.cache/performance-rows`; no step echoes the
-  account, the bucket or the ARN), `CLAUDE.md` (docs-deploy line)
+  `.circleci/continue_config.yml` (Tasks 1-5 change only a comment there; the
+  `glitchygames-performance` context and the `.cache/performance-rows` `restore_cache` /
+  `save_cache` move to Task 6, owner 2026-12-28: the context does not exist yet; the session
+  signs in itself from `PERFORMANCE_READ_ROLE_ARN` and refuses when unset, only if the source is
+  `BUCKET`; no step echoes the account, the bucket or the ARN), `docs/quality/performance.md` (a section
+  marked "after the cutover (Task 6)"). `CLAUDE.md`'s docs-deploy line is left to Task 6: the file
+  is at its 360-line limit (`tests/test_claude_md.py`), so the change must trade lines there
 - Test: `tests/test_performance_store.py` (`check-no-account`)
 - Test: `tests/test_ci_config.py`
 
@@ -227,6 +250,14 @@ Needs sub-plans 2 and 3; Task 6 needs sub-plan 4's verified run.
   (retired: grep its users), `.pre-commit-config.yaml` comment
 - Delete: `quality/replay-ledger/` (8,527 files), `.benchmarks/` (24 files)
 - Create: `tests/test_no_performance_rows_in_repository.py`
+- `.circleci/continue_config.yml` (owner 2026-12-28, moved here from Task 5): once the owner has
+  created the CircleCI context `glitchygames-performance` (account and bucket variables), add
+  `context: glitchygames-performance` to the `deploy-docs` workflow entry, and a `restore_cache`
+  (key prefix `performance-rows-v1-`) before the deploy step and a `save_cache` (key
+  `performance-rows-v1-{{ epoch }}`, path `.cache/performance-rows`) after it. The cache stays
+  out until then: `save_cache` fails on a path nothing created. Replace
+  `test_the_docs_deploy_job_has_no_performance_context_or_cache_yet` with tests that hold the
+  context, the cache order (restore, deploy, save) and no echo of the target.
 - Docs: `docs/quality/performance.md`, `docs/architecture/gameplay_replay.md`,
   `docs/architecture/playback/recording-file.md`, `docs/requirements.md`, `plans/future-work.md`
   (the S3 to-do done), `plans/2026-11-04-raspberry-pi-ci-runner.md`, every `.md` naming

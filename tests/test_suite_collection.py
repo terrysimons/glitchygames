@@ -1484,6 +1484,7 @@ SCRIPT_TEST_FILES: dict[str, tuple[str, ...]] = {
         'scripts/native_audio_health.py',
     ),
     'tests/test_patch_pre_push_hook.py': ('scripts/patch_pre_push_hook.py',),
+    'tests/test_migrate_performance_rows.py': ('scripts/migrate_performance_rows.py',),
     'tests/test_performance_store.py': ('scripts/performance_store.py',),
     'tests/test_record_bundled_demos.py': (
         'scripts/record_bundled_demos.py',
