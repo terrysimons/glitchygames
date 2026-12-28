@@ -30,3 +30,32 @@
   and exit loops are reached by nothing, as no dispatcher calls a menu's enter or exit handlers.
   Not changed: per-frame `dt_tick` loops in games (a tick, not an input event; the owner decided
   on 2026-12-28 to do them as their own item, plans/future-work.md).
+
+## Cost of the walk, and the follow-up (2026-12-28, the owner's performance audit)
+
+The owner asked for an audit that the fix causes no performance hit. It found the walk cost 3-4
+times the plain loop, mostly from `sprite in group` (`Group.has()` and `has_internal()` run in
+Python for every sprite reached). Fix: `glitchygames.sprite_calls.membership_check(group)` returns
+the group's own `spritedict.__contains__` for a pygame group (the same answer, no Python calls) and
+`group.__contains__` for any other container; `Scene.sprites_not_removed` (so the editor's
+`all_sprites` walks, including mouse motion, and every scene dispatch) and the 9 loops in
+`ui/menus.py` use it. Same semantics: the existing tests pass unchanged; new tests in
+tests/test_sprite_calls.py (`TestMembershipCheck`) cover both branches.
+
+Measured with the audit's `worker_walks.py` micro-benchmark (the audit's cases, dispatch part
+only), 32 alternating runs of 5 samples per tree (160 samples per case), 10% dropped each end,
+median and range, microseconds per walk, load 7-11 (run directly, before the shared timing queue was required):
+
+| Case | Sprites | Before median [range] | After median [range] | Change |
+|---|---|---|---|---|
+| scene dispatch walk | 60 | 24.35 [24.00-24.88] | 12.69 [12.40-13.01] | -47.9% |
+| scene dispatch walk | 300 | 122.27 [120.01-124.44] | 62.38 [60.83-63.74] | -49.0% |
+| scene dispatch walk | 1000 | 404.59 [397.04-414.53] | 209.91 [205.62-217.31] | -48.1% |
+| Bitmappy `all_sprites` walk | 60 | 26.38 [25.91-26.97] | 14.80 [14.52-15.16] | -43.9% |
+| Bitmappy `all_sprites` walk | 300 | 131.39 [129.16-134.31] | 72.10 [70.79-73.81] | -45.1% |
+| Bitmappy `all_sprites` walk | 1000 | 434.53 [427.40-446.21] | 242.81 [237.78-249.90] | -44.1% |
+
+Unchanged paths (tick loops, bare iteration, the control-handler list) moved by -1.5% to +1.4%,
+inside the noise. The plain loop for 1000 sprites is about 5.5 us of iteration plus the handler
+calls; what remains of the walk's overhead is the second membership question per sprite and the
+snapshot set the rule needs.

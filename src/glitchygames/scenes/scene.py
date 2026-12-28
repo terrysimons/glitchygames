@@ -97,7 +97,12 @@ from glitchygames.sources import (
     set_frame_clock_seconds,
     take_redelivered_events,
 )
-from glitchygames.sprite_calls import call_sprite_handler, skipping_removed, sprite_method
+from glitchygames.sprite_calls import (
+    call_sprite_handler,
+    membership_check,
+    skipping_removed,
+    sprite_method,
+)
 from glitchygames.sprites.animated import AnimatedSprite
 from glitchygames.supervision import PLAYBACK_KIND, ControlEvent
 from glitchygames.timing import DEFAULT_TARGET_FPS, PygameTimer
@@ -5132,7 +5137,7 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
             An iterator of each sprite not removed since the walk began.
 
         """
-        return skipping_removed(sprites, still_present=lambda sprite: sprite in self.all_sprites)
+        return skipping_removed(sprites, still_present=membership_check(self.all_sprites))
 
     def sprites_holding_the_press(
         self: Self, *, button: int, release_handler: str, pos: tuple[int, int]

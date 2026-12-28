@@ -1346,6 +1346,11 @@ it to the scene's sprites (`hand_press_to_sprites`, every drag and drop handler,
 pointer use `skipping_removed` directly, and `SceneManager.record_control_event` to the control event handlers. A release
 already asked each sprite as it was reached (`hand_release_to_pressed_sprites`).
 
+The presence question for a group is `glitchygames.sprite_calls.membership_check(group)`: a pygame
+group's own `spritedict.__contains__` (half the cost of `sprite in group`, which runs `has()` in
+Python for every sprite), `in` for any other container. Scene and menu walks all use it; a new
+walk over a group does too (measured in bugs/2026-12-28-a-sprite-removed-in-a-dispatch-still-got-the-event.md).
+
 ## A press takes the keyboard focus
 
 A sprite with `is_active` True has the keyboard focus: the keys go to it. Mouse focus, above, is

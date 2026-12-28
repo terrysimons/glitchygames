@@ -7,7 +7,12 @@ hold pygame's own sprites, which have none of the engine's methods, so the engin
 import pygame
 import pytest
 
-from glitchygames.sprite_calls import call_sprite_handler, skipping_removed, sprite_method
+from glitchygames.sprite_calls import (
+    call_sprite_handler,
+    membership_check,
+    skipping_removed,
+    sprite_method,
+)
 from glitchygames.sprites.root_sprite import RootSprite
 
 
@@ -128,3 +133,56 @@ class TestSkippingRemoved:
         first = next(walk)
         source.append('late')
         assert [first, *walk] == ['a', 'b']
+
+
+class TestMembershipCheck:
+    """``membership_check``: the group's fastest "still in it" question, with ``in``'s answers.
+
+    A pygame group answers from its own ``spritedict``; any other container is asked with
+    ``in``. Both are views, so a later add or remove is seen (the walk asks as each item is
+    reached).
+    """
+
+    def test_a_pygame_group_is_asked_through_its_sprite_table(self):
+        group = pygame.sprite.LayeredDirty()
+        member = pygame.sprite.DirtySprite()
+        outsider = pygame.sprite.DirtySprite()
+        group.add(member)
+
+        check = membership_check(group)
+
+        assert check == group.spritedict.__contains__
+        assert check(member) is True
+        assert check(outsider) is False
+
+    def test_a_pygame_group_check_sees_a_later_removal_and_addition(self):
+        group = pygame.sprite.Group()
+        sprite = pygame.sprite.Sprite()
+        group.add(sprite)
+        check = membership_check(group)
+
+        group.remove(sprite)
+        assert check(sprite) is False
+        group.add(sprite)
+        assert check(sprite) is True
+
+    def test_a_container_without_a_sprite_table_is_asked_with_in(self):
+        members = ['a', 'b']
+        check = membership_check(members)
+
+        members.remove('b')
+
+        assert check('a') is True
+        assert check('b') is False
+
+    def test_a_pygame_group_walk_skips_a_sprite_removed_during_it(self):
+        group = pygame.sprite.LayeredDirty()
+        first, second = pygame.sprite.DirtySprite(), pygame.sprite.DirtySprite()
+        group.add(first, second)
+        reached = []
+
+        for sprite in skipping_removed([first, second], still_present=membership_check(group)):
+            reached.append(sprite)
+            group.remove(second)
+
+        assert reached == [first]
