@@ -2366,6 +2366,28 @@ class TestParallaxLayerBands:
             set_display_mode(size=(800, 480))
         return request.param(options={'input_mode': 'joystick', 'no_unhandled_events': True})
 
+    def test_the_sky_layer_is_opaque_and_shows_the_skys_pixels(
+        self, strict_scene: BraveAdventurerSceneBase
+    ):
+        """The sky fills the screen opaque, so its layer has no per-pixel alpha.
+
+        A per-pixel-alpha blit is about 21 times slower in the browser's pygame than an opaque
+        one: the sky layer's blit alone was 4.3 ms of a 16.7 ms frame
+        (bugs/2026-12-29-brave-sky-layer-per-pixel-alpha.md).
+        """
+        sky_layer = next(
+            layer
+            for layer in strict_scene.camera._parallax_layers
+            if layer.draw_function is draw_sky
+        )
+        reference = pygame.Surface(sky_layer.image.get_size(), pygame.SRCALPHA)
+        draw_sky(reference, 0.0, 0.0)
+
+        assert not sky_layer.image.get_flags() & pygame.SRCALPHA
+        assert pygame.image.tobytes(sky_layer.image, 'RGB') == pygame.image.tobytes(
+            reference, 'RGB'
+        )
+
     def test_the_three_scrolling_layers_declare_a_band_and_verify_it(
         self, strict_scene: BraveAdventurerSceneBase
     ):

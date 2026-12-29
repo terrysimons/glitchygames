@@ -14,6 +14,12 @@ the compositor dropped.
 
 The report (``--output``, default build/browser-measure/<game>/report.json) holds the probe's
 whole JSON: the environment, the surface audit, the summary and one row per frame.
+``measured_run`` in it says what was measured: the game, its edition (``-- --game papyrus``), the
+scene class it expected (``--scene``, else the edition's scene, else the game's first), the
+frame count of every scene measured, ``warnings`` and the machine's load averages (one, five and
+fifteen minutes) before and after the run. A run that measured another scene than the expected
+one (or, with no expectation, several scenes) prints the warnings, still writes its report and
+exits 1, so a comparison never silently mixes a title screen with a level.
 
 Usage:
     uv run python -m scripts.measure_browser_frames zombies-aint-my-neighbors
@@ -125,6 +131,18 @@ DEVTOOLS_REQUEST_SECONDS: Final = 10.0
 ERROR_DETAIL_LINES: Final = 40
 # The scene each game's measurement waits for by default (its first scene class)
 DEFAULT_SCENES: Final = {'zombies-aint-my-neighbors': 'TitleScene'}
+# The scene a game's ``--game EDITION`` runs when it plays (brave-adventurer's launcher takes the
+# edition from its command line; without it the page shows the title screen)
+EDITION_SCENES: Final = {
+    'brave-adventurer': {
+        'classic': 'BraveAdventurerScene',
+        'papyrus': 'PapyrusBraveAdventurerScene',
+    }
+}
+# The command-line option that names a game's edition (brave_adventurer_modes/launcher.py)
+EDITION_OPTION: Final = '--game'
+# The key of the report JSON that says what was measured and how loaded the machine was
+MEASURED_RUN_KEY: Final = 'measured_run'
 
 
 def find_chrome(*, candidates: Sequence[str] = CHROME_CANDIDATES) -> str | None:
@@ -229,6 +247,85 @@ def loader_screen_from_console(*, text: str) -> str | None:
     return text[len(frame_phase_probe.LOADER_SCREEN_MARKER) :]
 
 
+def edition_from_arguments(*, game_arguments: Sequence[str]) -> str | None:
+    """Return the edition the game command line names (``--game papyrus``), or None.
+
+    Returns:
+        The edition, as ``--game EDITION`` or ``--game=EDITION`` gives it.
+
+    """
+    for position, argument in enumerate(game_arguments):
+        if argument == EDITION_OPTION and position + 1 < len(game_arguments):
+            return game_arguments[position + 1]
+        if argument.startswith(f'{EDITION_OPTION}='):
+            return argument.removeprefix(f'{EDITION_OPTION}=')
+    return None
+
+
+def expected_scene(*, game: str, scene: str | None, game_arguments: Sequence[str]) -> str | None:
+    """Return the scene class a measurement should land in, or None when nothing says.
+
+    ``--scene`` wins, then the game's edition (``--game papyrus``), then the game's first scene
+    (``DEFAULT_SCENES``).
+
+    Returns:
+        The scene class name, or None.
+
+    """
+    if scene is not None:
+        return scene
+    edition = edition_from_arguments(game_arguments=game_arguments)
+    edition_scene = EDITION_SCENES.get(game, {}).get(edition) if edition is not None else None
+    return edition_scene or DEFAULT_SCENES.get(game)
+
+
+def measured_run(
+    *,
+    report_data: dict[str, Any],
+    game: str,
+    scene: str | None,
+    game_arguments: Sequence[str],
+    load_averages: tuple[tuple[float, float, float], tuple[float, float, float]],
+) -> dict[str, Any]:
+    """Return what the run measured and how loaded the machine was, for the report JSON.
+
+    ``load_averages`` is the (one, five, fifteen minute) load average before the run and after.
+    ``scenes`` counts the measured frames by scene class. ``warnings`` is empty for a run that
+    measured what was asked: with an expected scene (``expected_scene``), a frame of any other
+    scene is a warning; with none, frames of more than one scene are (the rows then mix scenes,
+    such as a title screen and the level).
+
+    Returns:
+        The ``measured_run`` entry: game, edition, expected scene, scene frame counts, the
+        warnings, and the load averages (one, five and fifteen minutes) before and after.
+
+    """
+    scenes: dict[str, int] = {}
+    for row in report_data.get('rows', []):
+        scenes[row['scene']] = scenes.get(row['scene'], 0) + 1
+    expected = expected_scene(game=game, scene=scene, game_arguments=game_arguments)
+    warnings: list[str] = []
+    if expected is not None:
+        warnings.extend(
+            f'measured {count} frames of {name}, not the expected {expected}'
+            for name, count in scenes.items()
+            if name != expected
+        )
+        if expected not in scenes:
+            warnings.append(f'no frame of the expected scene {expected} was measured')
+    elif len(scenes) > 1:
+        warnings.append(f'the frames mix scenes: {", ".join(sorted(scenes))}')
+    return {
+        'game': game,
+        'edition': edition_from_arguments(game_arguments=game_arguments),
+        'expected_scene': expected,
+        'scenes': scenes,
+        'warnings': warnings,
+        'load_average_before': list(load_averages[0]),
+        'load_average_after': list(load_averages[1]),
+    }
+
+
 def milliseconds(seconds: float) -> str:
     """Return seconds as milliseconds with three decimals (the summary's unit).
 
@@ -249,8 +346,21 @@ def summary_lines(*, report_data: dict[str, Any]) -> list[str]:
     summary = report_data['summary']
     audit: dict[str, Any] = report_data.get('surface_audit') or {}
     loader_screens: list[str] = report_data.get('loader_screens') or []
+    run_facts = report_data.get(MEASURED_RUN_KEY)
+    measured_text = (
+        [
+            (
+                f'Measured: {run_facts["game"]} edition {run_facts["edition"]}, '
+                f'scenes {run_facts["scenes"]}; load average before '
+                f'{run_facts["load_average_before"]} after {run_facts["load_average_after"]}'
+            )
+        ]
+        if run_facts
+        else []
+    )
     lines = [
         f'Environment: {report_data["environment"]}',
+        *measured_text,
         f'Font loader screens answered: {", ".join(loader_screens) or "none"}',
         f'Display: {audit.get("display")}',
         *(
@@ -690,7 +800,8 @@ def main(argv: list[str] | None = None) -> int:
     """Build, serve and measure; print the summary and write the report.
 
     Returns:
-        0 with a report; 1 when Chrome is missing or the measurement failed.
+        0 with a report; 1 when Chrome is missing, the measurement failed, or it landed in an
+        unexpected scene (the report is still written, its ``measured_run`` says which).
 
     """
     parser = argparse.ArgumentParser(description="Measure a game's frames in Chrome.")
@@ -727,6 +838,7 @@ def main(argv: list[str] | None = None) -> int:
             'scene_name': arguments.scene or DEFAULT_SCENES.get(arguments.game),
         },
     )
+    load_average_before = os.getloadavg()
     try:
         with served(directory=measure_directory) as served_url:
             url = f'{served_url}{bundle_directory.name}/'
@@ -743,6 +855,14 @@ def main(argv: list[str] | None = None) -> int:
     except (TimeoutError, RuntimeError) as error:
         report(f'Measurement failed: {error!r}')
         return 1
+    run_facts = measured_run(
+        report_data=report_data,
+        game=arguments.game,
+        scene=arguments.scene,
+        game_arguments=arguments.game_arguments,
+        load_averages=(load_average_before, os.getloadavg()),
+    )
+    report_data[MEASURED_RUN_KEY] = run_facts
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(json.dumps(report_data, indent=2) + '\n', encoding='utf-8')
     for line in summary_lines(report_data=report_data):
@@ -750,7 +870,9 @@ def main(argv: list[str] | None = None) -> int:
     report(f'Report: {output_path}')
     if arguments.trace is not None:
         report(f'Chrome trace: {arguments.trace} (DevTools > Performance > Load profile)')
-    return 0
+    for warning in run_facts['warnings']:
+        report(f'WARNING: {warning}')
+    return 1 if run_facts['warnings'] else 0
 
 
 class ChromeRun(BaseModel):

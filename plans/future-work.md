@@ -1877,6 +1877,39 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
   so do the by-color save writer, `SpriteFrame.get_pixel_data` (and `surface_rgba_pixels`) and
   the editor's pan, ASCII-view and pixel-string loops
   (bugs/2026-12-28-editor-per-pixel-loops-sweep-two.md); what that sweep left is listed there.
+- **Brave Adventurer in the browser: compose the pyramids and dunes into one cached opaque band**
+  (2026-12-29, the triage of the 75-80% busy main thread: Classic is 11.7 ms of a 16.7 ms frame in
+  the browser against 2.8 ms native; 8.9 ms of it is the blits of four per-pixel-alpha layers: sky
+  4.3 ms, pyramids 2.78, dunes 1.63, near ground 0.16; the sky is now opaque,
+  bugs/2026-12-29-brave-sky-layer-per-pixel-alpha.md). The pyramids and dunes are drawn over one
+  another and the opaque sky, so one opaque band holding both would be one blit instead of two
+  per-pixel-alpha ones: an estimated frame of about 3 ms less. Needs a design call against the
+  tile-reuse contract (the dunes reuse tiles at their own scroll factor, 0.3; the pyramids scroll at
+  0.1, so a composed band is no translation of itself and cannot be tiled: it is redrawn from the
+  two layers' images whenever either offset changes).
+- **`DirtyAreaGroup._cover_with_one_rect` repaints the whole band between the HUD and the ground**
+  (2026-12-29, same triage). Brave's dirty rects are covered by one rect, so a HUD label at the top
+  and the ground sprites at the bottom make the whole band between them dirty, and every layer in it
+  is blitted again every frame. Splitting the cover into several rects would blit less. Golden risk:
+  a replay records each sprite's drawn rects, so every recording that draws a cover changes; needs a
+  reviewed `ExpectedDifference` or a rebaseline.
+- **A faster per-pixel-alpha blit in our pygame-ce WebAssembly build** (2026-12-29, same triage;
+  outside this repository: the pygame-ce fork's build). A per-pixel-alpha blit is about 21 times
+  slower in the browser's pygame than on the desktop, while an opaque same-format blit costs the
+  same on both. It would help every game, not only Brave's layers (Zombies' sprites and Bitmappy's
+  canvas blit per-pixel-alpha surfaces too); file it upstream with the triage's blit timings.
+- **The unexplained 44% reading of 2026-12-29 00:59, and why the triage's driver read 75-80%**
+  (same triage). After Bundle 10 Brave Classic's busy share in the browser was read once as 44%;
+  the triage's driver read 75-80% on the same code (machine load 155-186). The sky-opaque
+  measurement (bugs/2026-12-29-brave-sky-layer-per-pixel-alpha.md), with the same driver
+  (`drive2.py`) on bundles of this tree, read the base at 43-44% at load 24-60 in eleven runs
+  (Classic and Papyrus), so machine load alone did not move it between 24 and 60; the 75-80%
+  and the 44% are two readings of one game that nobody has matched yet. The coordinator's open
+  suspects: window size, devicePixelRatio (2 here, window 1100x813, canvas 800x480), page
+  visibility, Chrome flags (here the occlusion and background-throttling flags are off). The
+  measurement now records the scene, the edition and the load averages (`measured_run` in
+  `scripts/measure_browser_frames.py`'s report); find the cause and record the window, ratio and
+  flags there too.
 - **A faster ball-collision pass** (2026-12-28). The multi-ball tests' collision pass tests every
   pair of balls every frame (`MultiBallTestBase.handle_ball_collisions`), so its cost grows with
   the square of the ball count: about 3.4 seconds per simulated second at 500 balls. The extreme

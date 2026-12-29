@@ -106,6 +106,16 @@ class ParallaxLayer(Sprite):
     to even) is made at the same parity. Tiles are kept per layer, least recently used first
     out, within `tile_cache_bytes`; `tile_hits` and `tile_misses` count how often a frame
     found its tiles. Not for an `animated` layer.
+
+    A layer may be `opaque`: its surface then has no per-pixel alpha, in the display's pixel
+    format. Blitting a per-pixel-alpha surface is about 21 times slower in the browser's pygame
+    build than on the desktop, while an opaque blit costs the same on both, so a layer that
+    covers its whole surface (a sky) should opt in. The contract: the draw function paints every
+    pixel of the layer's band (or of the layer, with no band) at full alpha. The surface is
+    not cleared to transparent before a redraw, as there is no transparent to clear to, so a
+    pixel the draw function leaves alone keeps what the last drawing put there. An opaque layer
+    may not `reuse_tiles` (tiles are composed by adding alpha pixels onto transparency), and
+    `verify_band` does not check it (outside its band it has no transparent pixels to find).
     """
 
     def __init__(
@@ -122,6 +132,7 @@ class ParallaxLayer(Sprite):
         verify_band: bool = False,
         reuse_tiles: TileAxes | None = None,
         tile_cache_bytes: int = DEFAULT_TILE_CACHE_BYTES,
+        opaque: bool = False,
     ) -> None:
         """Initialize a parallax background layer.
 
@@ -143,11 +154,14 @@ class ParallaxLayer(Sprite):
                 compose frames from cached tiles (see the class docstring), or None (the
                 default: call the draw function whenever the offset changes).
             tile_cache_bytes: The most memory the layer's tiles may hold.
+            opaque: True for a layer whose draw function paints every pixel of its band at full
+                alpha: its surface then has no per-pixel alpha (see the class docstring).
+                False (the default) is a transparent layer, as before.
 
         Raises:
             ValueError: If the band is not inside the surface, or (when verifying) the draw
                 function drew outside it, or tiles are asked for an animated layer or
-                (TileAxes.BOTH) with a band.
+                (TileAxes.BOTH) with a band, or for an opaque layer.
 
         """
         super().__init__(
@@ -159,7 +173,15 @@ class ParallaxLayer(Sprite):
             groups=groups,
         )
 
-        self.image = pygame.Surface((screen_width, screen_height), pygame.SRCALPHA)
+        if opaque and reuse_tiles is not None:
+            message = 'ParallaxLayer reuse_tiles needs a transparent layer, not an opaque one'
+            raise ValueError(message)
+        self.opaque = opaque
+        if opaque:
+            # No flags: the display's pixel format, without per-pixel alpha
+            self.image = pygame.Surface((screen_width, screen_height))
+        else:
+            self.image = pygame.Surface((screen_width, screen_height), pygame.SRCALPHA)
         self.band: pygame.Rect | None = None
         self.verify_band = verify_band
         if band is not None:
@@ -234,7 +256,8 @@ class ParallaxLayer(Sprite):
             return
 
         self._drawn_offset = offset
-        self.image.fill((0, 0, 0, 0), self.band)
+        if not self.opaque:
+            self.image.fill((0, 0, 0, 0), self.band)
         if self.reuse_tiles is None:
             self._draw_directly(offset_x=offset[0], offset_y=offset[1])
         else:
@@ -435,7 +458,8 @@ class ParallaxLayer(Sprite):
             ValueError: If any pixel outside the band is not transparent.
 
         """
-        if self.band is None or not self.verify_band:
+        if self.band is None or not self.verify_band or self.opaque:
+            # An opaque layer has no transparent pixels to tell a band's outside by
             return
         for drawn in pygame.mask.from_surface(surface, 0).get_bounding_rects():
             if not self.band.contains(drawn):
@@ -919,6 +943,7 @@ class Camera2D:
         verify_band: bool = False,
         reuse_tiles: TileAxes | None = None,
         tile_cache_bytes: int = DEFAULT_TILE_CACHE_BYTES,
+        opaque: bool = False,
     ) -> ParallaxLayer:
         """Add a parallax background layer managed by this camera.
 
@@ -946,6 +971,9 @@ class Camera2D:
             reuse_tiles: Compose frames from cached tiles of the drawing along these axes
                 instead of redrawing (ParallaxLayer's class docstring has the contract), or None.
             tile_cache_bytes: The most memory the layer's tiles may hold.
+            opaque: True when the draw function paints every pixel of the layer's band at full
+                alpha (a sky): the layer has no per-pixel alpha, which blits much faster in the
+                browser (ParallaxLayer's class docstring has the contract). Default False.
 
         Returns:
             The created ParallaxLayer.
@@ -963,6 +991,7 @@ class Camera2D:
             verify_band=verify_band,
             reuse_tiles=reuse_tiles,
             tile_cache_bytes=tile_cache_bytes,
+            opaque=opaque,
         )
         self._parallax_layers.append(layer)
         return layer
