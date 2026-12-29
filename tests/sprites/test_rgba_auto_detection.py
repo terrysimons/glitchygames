@@ -6,13 +6,13 @@ from pathlib import Path
 
 import pygame
 
-from glitchygames.sprites.animated import (
-    AnimatedSprite,
+from glitchygames.sprites.animated import AnimatedSprite
+from glitchygames.sprites.frame import SpriteFrame
+from glitchygames.sprites.pixel_utils import (
     convert_pixels_to_rgb_if_possible,
     convert_pixels_to_rgba_if_needed,
     needs_alpha_channel,
 )
-from glitchygames.sprites.frame import SpriteFrame
 
 
 def _frame_with_pixels(pixels, width=2):

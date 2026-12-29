@@ -25,6 +25,9 @@ from glitchygames.color import (
 from glitchygames.sprites.frame_surface import colorkey_for
 from glitchygames.sprites.pixel_utils import (
     _with_alpha,
+    convert_pixels_to_rgb_if_possible,
+    convert_pixels_to_rgba_if_needed,
+    extract_pixel_colors,
     is_color_transparent,
     needs_alpha_channel,
     opaque_surface,
@@ -238,6 +241,25 @@ def loaded_image_pixel_by_pixel(
     if needs_alpha_channel(pixels):
         return alpha_surface_pixel_by_pixel(width, height, rows, color_map)
     return indexed_surface_pixel_by_pixel(width, height, rows, color_map)
+
+
+def frame_pixels_per_pixel(
+    rows: Sequence[str], width: int, height: int, color_map: Mapping[str, tuple[int, ...]]
+) -> tuple[list[tuple[int, ...]], bool]:
+    """Plan a frame's pixels one pixel at a time, as ``AnimatedSprite._frame_plan`` did.
+
+    ``frame_pixels_from_rows`` finds the same colors with one lookup per distinct glyph; the
+    conservation tests compare the two on every repository sprite frame.
+
+    Returns:
+        The pixels (RGBA when a pixel has an alpha below 255, else RGB) and whether alpha is needed.
+
+    """
+    raw_pixels = extract_pixel_colors(list(rows), width, height, dict(color_map))
+    needs_alpha = needs_alpha_channel(raw_pixels)
+    if needs_alpha:
+        return convert_pixels_to_rgba_if_needed(raw_pixels), needs_alpha
+    return convert_pixels_to_rgb_if_possible(raw_pixels), needs_alpha
 
 
 def surface_identity(surface: pygame.Surface) -> tuple[object, ...]:

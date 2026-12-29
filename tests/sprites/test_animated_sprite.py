@@ -10,6 +10,7 @@ import shutil
 import tempfile
 import tomllib
 import weakref
+from collections import UserDict
 from io import StringIO
 from pathlib import Path
 from typing import cast
@@ -53,6 +54,7 @@ from glitchygames.sprites.frame_surface import build_frame_surface
 from glitchygames.sprites.pixel_utils import (
     OPAQUE_FRAME_DEPTH,
     OPAQUE_FRAME_MASKS,
+    NormalizedPixelRows,
     convert_pixels_to_rgb_if_possible,
     convert_pixels_to_rgba_if_needed,
     create_alpha_surface,
@@ -7210,6 +7212,53 @@ class TestAnimationNamesSurviveASave:
             loaded_names = save_and_reload_names(animation_names=names, directory=Path(directory))
 
         assert loaded_names == names
+
+
+class TestFramePlanLooksUpEachGlyphOnce:
+    """A frame's plan costs by its glyphs, never its pixels (the plan stage of the cold load).
+
+    The test gap: the plan looked up each pixel's color and rebuilt its tuple one pixel at a
+    time (extract_pixel_colors, needs_alpha_channel, convert_pixels_to_*), 112 ms of the 371 ms
+    the games' sprites take to load cold, and no test counted the lookups.
+    """
+
+    class CountingColors(UserDict):
+        """A color map that counts how often a glyph is looked up."""
+
+        def __init__(self, *args, **kwargs):
+            """Start counting from zero."""
+            super().__init__(*args, **kwargs)
+            self.lookups = 0
+
+        def __getitem__(self, key):
+            """Count the lookup, then answer it.
+
+            Returns:
+                The glyph's color.
+
+            """
+            self.lookups += 1
+            return super().__getitem__(key)
+
+    @pytest.mark.parametrize(
+        'colors',
+        [
+            {'a': (1, 2, 3), 'b': (4, 5, 6), 'c': (7, 8, 9, 40)},
+            {'a': (1, 2, 3), 'b': (4, 5, 6), 'c': (7, 8, 9)},
+        ],
+    )
+    def test_the_plan_asks_the_palette_once_per_distinct_glyph(self, colors):
+        """Three glyphs in 2,304 pixels: three lookups, not 2,304."""
+        counting = self.CountingColors(colors)
+        rows = ('abc' * 16,) * 48
+        normalized = NormalizedPixelRows(rows=rows, width=48, height=48, repairs=())
+
+        plan = AnimatedSprite._frame_plan(
+            normalized=normalized, color_map=counting, duration=0.1, hitbox=None
+        )
+
+        assert len(plan.pixels) == 48 * 48
+        assert counting.lookups == 3
 
 
 class TestCompileFileInSlices:
