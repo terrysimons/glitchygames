@@ -152,7 +152,11 @@ from tests.display_canvas import (
     show_canvas_on_new_display,
 )
 from tests.engine_source import ENGINE_DIRECTORY
-from tests.engine_written_state import engine_written_state_for_run, reset_engine_written_state
+from tests.engine_written_state import (
+    engine_written_state_for_run,
+    reset_engine_written_state,
+    reset_mouse_cursor,
+)
 from tests.faulthandler_guard import faulthandler_left_on
 from tests.front_end_probe_warm import settle_front_end_probe
 from tests.garbage_collection import (
@@ -182,6 +186,7 @@ from tests.platform_patched_imports_guard import (
     STAND_IN_MODULES_MARKER_HELP,
     set_up_platform_lazy_state,
 )
+from tests.recorded_pygame_settings import install_recorded_settings
 from tests.sdl_defaults import SDL_DRIVER_ENVIRONMENT_FOR_RUN
 from tests.sdl_driver_isolation import (
     SdlDriverState,
@@ -440,6 +445,8 @@ def pytest_configure(config):
     # Every restore of sys.modules by patch.dict keeps the modules a surviving package holds
     # (tests/held_modules.py); an inner run loading this harness again installs nothing more
     config.add_cleanup(keep_held_modules_in_patch_dict())
+    # The setters of settings pygame cannot read back note their calls (tests/leaked_state_guard.py)
+    install_recorded_settings()
     config.addinivalue_line(
         'markers',
         f"{BLACK_FRAME_EXPECTED_MARKER}(reason): the test's last frame looks entirely black by "
@@ -1219,6 +1226,7 @@ def pytest_runtest_setup(item: pytest.Item) -> Generator[None, object, object]:
     if engine_written_state_for_run.cache_info().currsize == 0:
         _start_pygame_and_the_test_display()
         engine_written_state_for_run()
+        reset_mouse_cursor()
     if not isinstance(item, pytest.Function):
         _start_pygame_and_the_test_display()
         show_canvas()

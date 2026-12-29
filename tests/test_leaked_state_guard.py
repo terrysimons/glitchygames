@@ -40,6 +40,7 @@ from tests.leaked_state_guard import (
     watch_signals,
     watch_threads,
 )
+from tests.recorded_pygame_settings import RECORDS, WINDOW_ICON
 from tests.test_engine_written_state import PLANTED as PLANTED_ENGINE_STATE
 
 if TYPE_CHECKING:
@@ -111,6 +112,21 @@ PLANTED_LEAKS = {
         'pygame.mouse.set_visible(False)',
         'pygame.mouse.get_visible() is True',
         'the mouse cursor was shown and is hidden',
+    ),
+    'the mixer reserved channels': (
+        'pygame.mixer.set_reserved(2)',
+        'RECORDS[RESERVED_CHANNELS].outside_value == 0',
+        'the mixer reserved channels were 0 and a test set 2',
+    ),
+    'the window icon': (
+        'pygame.display.set_icon(pygame.Surface((8, 8)))',
+        'True',
+        'the window icon was set (it cannot be put back)',
+    ),
+    'the mouse cursor': (
+        'pygame.mouse.set_cursor(pygame.cursors.diamond)',
+        'pygame.mouse.get_cursor() == TEST_MOUSE_CURSOR',
+        'the mouse cursor was changed (pygame.mouse.set_cursor)',
     ),
     'a widget still holding the input focus': (
         'gain_input_focus(holder=PLANTED_WIDGET, delay=200, text_input=True)',
@@ -267,6 +283,8 @@ from glitchygames.ui.input_settings import (
     set_text_input,
     text_input_is_on,
 )
+from tests.engine_written_state import TEST_MOUSE_CURSOR
+from tests.recorded_pygame_settings import RECORDS, RESERVED_CHANNELS
 from tests.sdl_text_input_probe import sdl_text_input_is_active
 from tests.test_leaked_state_guard import END_PLANTED_THREAD, environment_is_the_process_s
 
@@ -348,6 +366,16 @@ def run_inner_tests(*, pytester: pytest.Pytester, source: str) -> pytest.RunResu
     return pytester.runpytest_inprocess(*INNER_OPTIONS)
 
 
+@pytest.fixture
+def icon_record_kept() -> Generator[None]:
+    """Keep the icon's record as it was: a planted icon cannot be put back, only forgotten."""
+    record = RECORDS[WINDOW_ICON]
+    before = record.outside_value
+    yield
+    record.value = record.outside_value = before
+
+
+@pytest.mark.usefixtures('icon_record_kept')
 @pytest.mark.parametrize('kind', PLANTED_LEAKS)
 def test_a_leak_fails_the_test_that_made_it_and_only_that_one(
     kind, pytester, mocker, monkeypatch, planted_thread_ends
@@ -384,6 +412,28 @@ def test_puts_everything_back(monkeypatch):
     thread = threading.Thread(target=print, name='planted')
     thread.start()
     logging.getLogger('planted_null').addHandler(logging.NullHandler())
+    pygame.mixer.set_reserved(2)
+    pygame.mixer.set_reserved(0)
+    pygame.mouse.set_cursor(pygame.cursors.diamond)
+    pygame.mouse.set_cursor(TEST_MOUSE_CURSOR)
+"""
+    )
+
+    run_inner_tests(pytester=pytester, source=source).assert_outcomes(passed=1)
+
+
+def test_what_the_engine_sets_as_it_runs_is_not_a_leak(pytester):
+    """A game sets its icon and cursor and the mixer's partition reserves channels: no failure."""
+    source = (
+        INNER_HEADER
+        + """
+from glitchygames.audio.voices import release_channels
+from glitchygames.engine import GameEngine
+
+
+def test_runs_what_an_engine_runs():
+    GameEngine.set_cursor(cursor=None)
+    release_channels()
 """
     )
 
