@@ -478,6 +478,22 @@ class TestChrome:
         assert '--no-sandbox' in in_container
         assert '--disable-dev-shm-usage' in in_container
 
+    def test_blocked_hosts_cannot_be_resolved_by_the_page(self, tmp_path: Path):
+        """The load check's proof a page needs nothing from pyscript.net: Chrome cannot reach it."""
+        blocked = chrome_command(
+            chrome='chrome',
+            profile_directory=tmp_path,
+            headed=False,
+            blocked_hosts=('pyscript.net', '*.pyscript.net'),
+        )
+        default = chrome_command(chrome='chrome', profile_directory=tmp_path, headed=False)
+
+        assert (
+            '--host-resolver-rules=MAP pyscript.net ~NOTFOUND, MAP *.pyscript.net ~NOTFOUND'
+            in blocked
+        )
+        assert not [argument for argument in default if 'host-resolver' in argument]
+
     def test_find_chrome_takes_the_first_existing_path(self, tmp_path: Path):
         chrome = tmp_path / 'chrome'
         chrome.write_text('', encoding='utf-8')

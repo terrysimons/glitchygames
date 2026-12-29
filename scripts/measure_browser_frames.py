@@ -55,7 +55,7 @@ from scripts.build_browser_bundle import (
     BundleRequestHandler,
     bind_server,
     build_wheel,
-    fetched_download_client_wheels,
+    fetch_bundle_files,
     report,
     reusable_wheel,
     submodule_commit,
@@ -496,7 +496,12 @@ async def run_until_report(*, session: DevToolsSession, echo_console: bool) -> d
 
 
 def chrome_command(
-    *, chrome: str, profile_directory: Path, headed: bool, in_container: bool = False
+    *,
+    chrome: str,
+    profile_directory: Path,
+    headed: bool,
+    in_container: bool = False,
+    blocked_hosts: Sequence[str] = (),
 ) -> list[str]:
     """Return Chrome's command line: its own profile, DevTools on a port it picks, a blank page.
 
@@ -504,6 +509,9 @@ def chrome_command(
     ``in_container=True`` (the load check in CircleCI's Docker image) adds ``--no-sandbox``, as
     Chrome's sandbox needs user namespaces a container run as a non-root user usually lacks, and
     ``--disable-dev-shm-usage``, as Docker gives /dev/shm 64 MB, which a WebAssembly tab can fill.
+    Each of ``blocked_hosts`` (``pyscript.net``, ``*.pyscript.net``) cannot be resolved by the
+    page, so a request to it fails at once (``--host-resolver-rules``): the load check's proof
+    that a page needs nothing from a host it no longer uses.
 
     Returns:
         The command.
@@ -513,6 +521,14 @@ def chrome_command(
         chrome,
         *([] if headed else ['--headless=new']),
         *(['--no-sandbox', '--disable-dev-shm-usage'] if in_container else []),
+        *(
+            [
+                '--host-resolver-rules='
+                + ', '.join(f'MAP {host} ~NOTFOUND' for host in blocked_hosts)
+            ]
+            if blocked_hosts
+            else []
+        ),
         '--remote-debugging-port=0',
         f'--user-data-dir={profile_directory}',
         '--no-first-run',
@@ -585,7 +601,7 @@ def write_measurement_bundle(
         game=game,
         output_directory=output_directory,
         wheel_path=resolve_wheel(),
-        download_client_wheel_paths=fetched_download_client_wheels(),
+        fetched=fetch_bundle_files(),
         arguments=game_arguments,
     )
     add_frame_probe(bundle_directory=output_directory, probe_settings=probe_settings)
@@ -742,6 +758,8 @@ class ChromeRun(BaseModel):
     echo_console: bool
     # True starts Chrome as a Docker container needs it (chrome_command): no sandbox, no /dev/shm
     in_container: bool = False
+    # Hosts the page cannot reach (chrome_command): the load check blocks the ones it must not use
+    blocked_hosts: tuple[str, ...] = ()
 
 
 def run_chrome(*, run: ChromeRun) -> dict[str, Any]:
@@ -768,6 +786,7 @@ def run_chrome(*, run: ChromeRun) -> dict[str, Any]:
                 profile_directory=Path(profile),
                 headed=run.headed,
                 in_container=run.in_container,
+                blocked_hosts=run.blocked_hosts,
             ),
             environment=os.environ,
             output=discarded,

@@ -301,6 +301,8 @@ class TestMain:
         assert built_site == [['all', '--output', str(tmp_path / 'site'), '--wheel', 'pygame.whl']]
         assert len(runs) == 2
         assert all(not run.in_container and not run.headed for run in runs)
+        # PyScript is the site's own: a page asking pyscript.net for anything fails the check
+        assert all(run.blocked_hosts == ('pyscript.net', '*.pyscript.net') for run in runs)
 
     def test_one_failing_game_exits_one(self, tmp_path: Path, mocker, built_site):
         del built_site
