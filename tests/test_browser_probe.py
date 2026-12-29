@@ -126,8 +126,11 @@ class TestHooksFile:
             'user_agent',
             'device_pixel_ratio',
             'hardware_concurrency',
+            'page',
         ):
             assert f'{field}:' in source, field
+        calibrate = browser_probe.CALIBRATE_EXPRESSION.removeprefix('window.__').removesuffix('()')
+        assert f'{calibrate} = ' in source
 
     def test_the_snapshot_fields_are_the_reports(self):
         from scripts.browser_probe_report import ProbeReport
@@ -152,6 +155,7 @@ class TestHooksFile:
             'user_agent',
             'device_pixel_ratio',
             'hardware_concurrency',
+            'page',
         }
 
 
@@ -536,6 +540,7 @@ class StandInDevTools:
         self.console_lines = console_lines
         self.commands: list[dict[str, Any]] = []
         self.snapshot_calls = 0
+        self.calibrations = 0
         self.clock = 100.0
 
     def result_for(self, *, message: dict[str, Any]) -> dict[str, Any]:
@@ -571,6 +576,9 @@ class StandInDevTools:
             The result.
 
         """
+        if expression == browser_probe.CALIBRATE_EXPRESSION:
+            self.calibrations += 1
+            return {'result': {'value': 40.0 + self.calibrations}}
         if expression == browser_probe.SNAPSHOT_EXPRESSION:
             self.snapshot_calls += 1
             return {'result': {'value': self.snapshot()}}
@@ -603,6 +611,14 @@ class StandInDevTools:
             'user_agent': 'Stand-in Chrome',
             'device_pixel_ratio': 1.0,
             'hardware_concurrency': 4,
+            'page': {
+                'viewport_width': 1100,
+                'viewport_height': 900,
+                'canvas_width': 800.0,
+                'canvas_height': 480.0,
+                'visibility': 'visible',
+                'focused': True,
+            },
         })
 
     async def handle(self, connection: ServerConnection) -> None:
@@ -752,6 +768,9 @@ class TestProbingAPage:
         assert data['run']['query'] == '?q=1'
         assert data['run']['load_average_before'] is not None
         assert data['user_agent'] == 'Stand-in Chrome'
+        assert data['page']['canvas_width'] == 800.0
+        # Once before the click, once after the last phase
+        assert data['calibration_milliseconds'] == [41.0, 42.0]
         assert set(data['metrics']) == {
             'play_start',
             'play_end',

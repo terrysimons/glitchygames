@@ -344,3 +344,9 @@ phases with the debug overlay's panels. Reports are `build/browser-probe/GAME-LA
   game and Zombies already have a default), or the window closes on the title screen before the
   play phase and no blit is timed. `--screenshots` saves each phase's last screen beside the
   report, to check what was on screen while it was measured.
+- Compare main-thread busy percentages only between runs that agree on the report's `Window:`
+  line and its `Machine speed` line (the time of one fixed JavaScript loop, before the click and
+  after the run). The same game on the same deployed site read 80% busy in one hour and 43% in
+  another (2026-12-29); the window, the browser, the page and the load average (up to 252 on 16
+  cores) did not explain it, so a run made in a slower machine state is only comparable with
+  another made in it. Alternate the two builds being compared, back to back.

@@ -99,6 +99,7 @@ HOOKS_PATH: Final = Path(__file__).with_name('browser_probe_hooks.js')
 # The page-side calls this driver makes (the hooks file defines them)
 MARK_CALL: Final = 'window.__probe.mark'
 SNAPSHOT_EXPRESSION: Final = 'window.__probe.snapshot()'
+CALIBRATE_EXPRESSION: Final = 'window.__probe.calibrate()'
 # Chrome flags that keep a window's page running at full speed when it is behind another window
 UNTHROTTLED_FLAGS: Final = (
     '--window-size=1100,900',
@@ -301,6 +302,8 @@ class Recorder:
         self.browser = browser
         self.metrics: dict[str, dict[str, float]] = {}
         self.processes: dict[str, list[ProcessCpu]] = {}
+        # The fixed loop's time (ms): before the click, then after the last phase
+        self.calibrations: list[float] = []
 
     async def mark(self, *, name: str, measure: bool = False) -> None:
         """Name this moment in the page; with ``measure``, also take the browser's numbers."""
@@ -382,6 +385,7 @@ async def run_phases(*, watcher: PageWatcher, recorder: Recorder, options: Probe
     ):
         message = f'The page never said it was ready for the click ({READY_TEXT!r}): did it boot?'
         raise RuntimeError(message)
+    recorder.calibrations.append(float(str(await session.evaluate(CALIBRATE_EXPRESSION))))
     await click_start_overlay(session=session)
     await recorder.mark(name=report_module.CLICKED_MARK)
     await watcher.pump(seconds=options.settle_seconds)
@@ -484,6 +488,7 @@ async def probe_connected(
     await run_phases(watcher=watcher, recorder=recorder, options=options)
     if options.trace_path is not None:
         await save_trace(session=session, path=options.trace_path)
+    recorder.calibrations.append(float(str(await session.evaluate(CALIBRATE_EXPRESSION))))
     page_data = json.loads(str(await session.evaluate(SNAPSHOT_EXPRESSION)))
     return ProbeReport(
         contract_version=CONTRACT_VERSION,
@@ -497,6 +502,7 @@ async def probe_connected(
             load_average_after=os.getloadavg(),
         ),
         **page_data,
+        calibration_milliseconds=recorder.calibrations,
         metrics=recorder.metrics,
         processes=recorder.processes,
         console_tail=watcher.console[-CONSOLE_TAIL_LINES:],

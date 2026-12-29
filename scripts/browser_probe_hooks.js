@@ -71,7 +71,36 @@
       user_agent: navigator.userAgent,
       device_pixel_ratio: window.devicePixelRatio,
       hardware_concurrency: navigator.hardwareConcurrency,
+      page: pageState(),
     });
+
+  // The window as the player would have it: sizes in CSS pixels, whether the page is shown and
+  // has the keyboard (a hidden or unfocused window is throttled)
+  const pageState = () => {
+    const canvas = document.querySelector('canvas');
+    const box = canvas ? canvas.getBoundingClientRect() : null;
+    return {
+      viewport_width: window.innerWidth,
+      viewport_height: window.innerHeight,
+      canvas_width: box ? box.width : null,
+      canvas_height: box ? box.height : null,
+      visibility: document.visibilityState,
+      focused: document.hasFocus(),
+    };
+  };
+
+  // How fast this machine runs the page's JavaScript right now: the time of a fixed loop, in
+  // milliseconds. The same game reads very different main-thread load on a machine in another
+  // power or thermal state; this number tells such runs apart.
+  probe.calibrate = () => {
+    const started = performance.now();
+    let value = 0;
+    for (let index = 0; index < 30000000; index += 1) {
+      value = (value + index * 7) % 1000003;
+    }
+    probe.calibration_sink = value;
+    return performance.now() - started;
+  };
 
   const peakOf = (buffer) => {
     let peak = 0;

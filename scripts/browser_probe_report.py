@@ -128,6 +128,21 @@ class RunInfo(BaseModel):
     load_average_after: tuple[float, float, float] | None = None
 
 
+class PageState(BaseModel):
+    """The window as the page saw it at the end of the run."""
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    viewport_width: int
+    viewport_height: int
+    # The first canvas's size in CSS pixels (None: the page has none)
+    canvas_width: float | None
+    canvas_height: float | None
+    # ``document.visibilityState``: a hidden page is throttled
+    visibility: str
+    focused: bool
+
+
 class ProbeReport(BaseModel):
     """One run's report (``contract_version`` 1): the page's data and the browser's."""
 
@@ -149,6 +164,10 @@ class ProbeReport(BaseModel):
     user_agent: str
     device_pixel_ratio: float
     hardware_concurrency: int
+    page: PageState | None = None
+    # The time of a fixed JavaScript loop before the click and after the last phase (ms): how
+    # fast the machine ran the page; compare busy percentages only between runs where it matches
+    calibration_milliseconds: list[float] = []
     # ``Performance.getMetrics`` at each phase mark: the metric's name to its value
     metrics: dict[str, dict[str, float]] = {}
     # ``SystemInfo.getProcessInfo`` at each phase mark
@@ -596,6 +615,33 @@ def format_load_average(*, load_average: tuple[float, float, float] | None) -> s
     return ' '.join(f'{value:.1f}' for value in load_average)
 
 
+def page_lines(*, report: ProbeReport) -> list[str]:
+    """Return the lines for the window and the machine's speed (none the report lacks).
+
+    Returns:
+        The lines.
+
+    """
+    lines: list[str] = []
+    page = report.page
+    if page is not None:
+        canvas = (
+            'no canvas'
+            if page.canvas_width is None or page.canvas_height is None
+            else f'canvas {page.canvas_width:.0f}x{page.canvas_height:.0f} (CSS pixels)'
+        )
+        focus = 'focused' if page.focused else 'not focused'
+        lines.append(
+            f'Window: {page.viewport_width}x{page.viewport_height}, {canvas},'
+            f' {page.visibility}, {focus}'
+        )
+    if report.calibration_milliseconds:
+        before, *rest = report.calibration_milliseconds
+        after = f', {rest[-1]:.1f} after the run' if rest else ''
+        lines.append(f'Machine speed (a fixed loop, ms): {before:.1f} before the click{after}')
+    return lines
+
+
 def header_lines(*, report: ProbeReport) -> list[str]:
     """Return the lines that say how the run was made and the audio setup it saw.
 
@@ -616,6 +662,7 @@ def header_lines(*, report: ProbeReport) -> list[str]:
             f' device pixel ratio {report.device_pixel_ratio}'
         ),
     ]
+    lines.extend(page_lines(report=report))
     buffer = buffer_milliseconds(report=report)
     if buffer is None:
         lines.append('Audio: no script processor was made (the page played nothing through one)')

@@ -532,6 +532,54 @@ class TestText:
         assert 'CPU by process:' in text
         assert 'long tasks: 0' in text
 
+    def test_the_window_the_page_and_the_machines_speed_are_in_the_summary(self):
+        # The same game read 44% busy in one hour and 77% in another on one unchanged site: what
+        # tells such runs apart is the window, whether the page was shown, and a fixed loop's time
+        report = make_report(
+            page={
+                'viewport_width': 1100,
+                'viewport_height': 900,
+                'canvas_width': 800.0,
+                'canvas_height': 480.0,
+                'visibility': 'visible',
+                'focused': True,
+            },
+            calibration_milliseconds=[41.25, 43.5],
+        )
+
+        text = '\n'.join(
+            probe_report.summary_lines(report=report, threshold_milliseconds=THRESHOLD)
+        )
+
+        assert 'Window: 1100x900, canvas 800x480 (CSS pixels), visible, focused' in text
+        assert 'Machine speed (a fixed loop, ms): 41.2 before the click, 43.5 after the run' in text
+
+    def test_an_unfocused_hidden_page_is_said_so(self):
+        report = make_report(
+            page={
+                'viewport_width': 10,
+                'viewport_height': 20,
+                'canvas_width': None,
+                'canvas_height': None,
+                'visibility': 'hidden',
+                'focused': False,
+            }
+        )
+
+        text = '\n'.join(
+            probe_report.summary_lines(report=report, threshold_milliseconds=THRESHOLD)
+        )
+
+        assert 'Window: 10x20, no canvas, hidden, not focused' in text
+
+    def test_a_report_without_them_prints_neither_line(self):
+        text = '\n'.join(
+            probe_report.summary_lines(report=make_report(), threshold_milliseconds=THRESHOLD)
+        )
+
+        assert 'Window:' not in text
+        assert 'Machine speed' not in text
+
     def test_audible_stalls_are_called_out_at_start_up(self):
         report = make_report(audio=[callback(1000.0, peak=SOUNDING), callback(1200.0)])
 
