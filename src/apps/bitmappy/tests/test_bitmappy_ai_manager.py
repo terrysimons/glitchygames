@@ -3550,7 +3550,10 @@ REAL_RUN_PROGRAM = textwrap.dedent("""
 """)
 
 # One run with the game's logging in a file, as game_engine.py's basicConfig makes it, whose real
-# worker is started and shut down: what the file holds, and the threads left at the end
+# worker is started and shut down: what the file holds, and the threads left at the end. At INFO
+# the shutdown waits for the worker's first relayed record (a bounded wait): shut down at once, a
+# worker still importing on a loaded machine is terminated after the 2 s join before it logs
+# anything (2026-12-29, load ~165: importing the worker alone took 2.4-3.3 s).
 LOGGING_RUN_PROGRAM = textwrap.dedent("""
     import json
     import logging
@@ -3562,6 +3565,16 @@ LOGGING_RUN_PROGRAM = textwrap.dedent("""
 
     arguments = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
     sys.argv = ['bitmappy', '--no-unhandled-events', *arguments['command_line']]
+
+    class WorkerSpoke(logging.Handler):
+        # Set by the worker's first relayed record
+        def __init__(self):
+            super().__init__()
+            self.event = threading.Event()
+
+        def emit(self, record):
+            if record.name == 'game.ai':
+                self.event.set()
 
     if __name__ == '__main__':
         from bitmappy.ai_manager import AIManager
@@ -3575,10 +3588,14 @@ LOGGING_RUN_PROGRAM = textwrap.dedent("""
             filename=log_path, level=arguments['level'],
             format='%(name)s %(levelname)s %(message)s', force=True,
         )
+        worker_spoke = WorkerSpoke()
+        logging.getLogger().addHandler(worker_spoke)
         editor = SimpleNamespace(canvas=None, debug_text=SimpleNamespace(text=''), all_sprites=[])
         manager = AIManager(editor)
         manager.setup()
         relay_threads_running = sum(t.name == 'worker-log-relay' for t in threading.enumerate())
+        if arguments['level'] == 'INFO':
+            worker_spoke.event.wait(timeout=120)
         manager.cleanup()
         logging.shutdown()
         print(json.dumps({
