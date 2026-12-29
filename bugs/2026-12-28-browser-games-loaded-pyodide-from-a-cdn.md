@@ -18,18 +18,23 @@
 - **Fix**: the release's offline zip (already fetched for PyScript) holds Pyodide's core, which
   is byte-identical to jsdelivr's for 314.0.3 (checked 2026-12-28); the packages are fetched at
   build time from the same pinned version and kept by SHA-256 (the lock's own), tomlkit comes
-  from uv.lock's wheel as the font download client's do. All go into each bundle
-  (`pyscript/pyodide/`, `wheels/`) and `pyscript.toml` names `interpreter =
-  "./pyscript/pyodide/pyodide.mjs"` and tomlkit as a local wheel. One code path for all of it:
+  from uv.lock's wheel as the font download client's do. Pyodide's core and packages go into one
+  folder every game of a site shares (`<site>/pyodide/`, owner 2026-12-28: "One shared folder"),
+  tomlkit's wheel into each bundle's `wheels/`, and each `pyscript.toml` names `interpreter =
+  "../pyodide/pyodide.mjs"` and tomlkit as a local wheel. A bundle built alone is written as
+  `<output>` with `pyodide/` beside it and served from the parent (`shared_pyodide_directory`:
+  one layout, one code path). Measured: shared folder 18 MB; the site 55 MB (a copy per game
+  would have been 161 MB); Paddle Slap 5.1 MB, Bitmappy 6.9 MB. One code path for all of it:
   `fetched_pyscript_files` (the zip) and `fetched_pinned_wheels` (hash-checked wheels); the pins
   are in `scripts/browser_runtime_pins.py`. The load check's Chrome cannot reach `pyscript.net`,
   `cdn.jsdelivr.net`, `pypi.org` or `files.pythonhosted.org` (except jsdelivr for a game that
   prompts for a font download, Brave Adventurer's Tiny5, which comes from there on the player's
   Download). CircleCI caches the fetched folders under keys that follow the pins
   (`scripts/browser_runtime_pins.py`, `uv.lock`): before, the 8 MB zip was refetched from GitHub
-  on every fresh machine, and the toolchain cache's key never changed with a pin.
+  on every fresh machine, and the toolchain cache's key never changed with a pin. The 2 GB toolchain cache now holds only the build script's `venv` and `xbuildenv` (key bumped to
+  v2, owner 2026-12-28: "Narrow it"), so the fetched files are not stored twice.
 - **Licences** (none AGPL; MPL-2.0's own text mentions the GNU licences it is compatible with):
-  Pyodide and micropip MPL-2.0 (text shipped as `pyscript/pyodide/LICENSE`, unmodified files),
+  Pyodide and micropip MPL-2.0 (text shipped as `pyodide/LICENSE`, unmodified files),
   numpy BSD-3-Clause (and the permissive licences its wheel lists), pydantic, pydantic_core,
   annotated_types, typing_inspection and tomlkit MIT, typing_extensions PSF-2.0; each wheel
   carries its own licence files.

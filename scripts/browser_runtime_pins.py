@@ -113,8 +113,9 @@ PYSCRIPT_FILES: Final[dict[str, str]] = {
 # The Pyodide packages the engine imports with what they need (numpy for surfarray and the synth;
 # pydantic, pydantic_core, annotated-types, typing-extensions, typing-inspection) and micropip,
 # which PyScript installs a page's own wheels with: the files Pyodide's pyodide-lock.json lists,
-# each with the lock's SHA-256. Pyodide loads them from its own folder (``pyscript/pyodide/``),
-# where the build puts them. The build fetches them from this address; a page never does
+# each with the lock's SHA-256. Pyodide loads them from its own folder (the site's shared
+# ``pyodide/``), where the build puts them. The build fetches them from this address; a page
+# never does
 PYODIDE_PACKAGE_URL: Final = f'https://cdn.jsdelivr.net/pyodide/v{PYODIDE_VERSION}/full/'
 PYODIDE_PACKAGE_FILES: Final[dict[str, str]] = {
     'annotated_types-0.7.0-py3-none-any.whl': (

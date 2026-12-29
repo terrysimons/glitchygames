@@ -1545,7 +1545,7 @@ def test_mains_deploy_never_restores_a_browser_build_a_branch_saved():
         }
     # No other job touches these caches with a key of its own
     text = CIRCLECI_CONFIG_PATH.read_text(encoding='utf-8')
-    assert text.count('pyodide-toolchain-v1-') == text.count('pygame-ce-pyodide-wheel-v1-') == 2
+    assert text.count('pyodide-toolchain-v2-') == text.count('pygame-ce-pyodide-wheel-v1-') == 2
 
 
 def test_the_docs_deploy_publishes_mains_latest_commit_once():
@@ -8317,3 +8317,26 @@ def test_every_job_that_builds_browser_bundles_restores_and_saves_the_browser_ca
         steps = json.dumps(jobs[name]['steps'])
         assert 'restore-browser-build-caches' in steps, name
         assert 'save-browser-build-caches' in steps, name
+
+
+def test_the_toolchain_cache_holds_only_the_toolchain_not_the_fetched_files():
+    """The 2 GB cache is the build script's venv and xbuildenv: the fetched files have their own.
+
+    PyScript's and Pyodide's files and the wheels have caches keyed on their pins; saved again
+    inside the toolchain cache they would be stored twice and restored stale under its key.
+    """
+    save = browser_cache_steps(command='save-browser-build-caches', step='save_cache')
+    (toolchain_paths,) = (step['paths'] for step in save if 'pyodide-toolchain' in step['key'])
+    home = Path.home()
+    fetch_folders = {
+        '~/' + cache.relative_to(home).as_posix()
+        for cache in (
+            build_browser_bundle.PYSCRIPT_CACHE,
+            build_browser_bundle.PYODIDE_PACKAGE_CACHE,
+            build_browser_bundle.LOCKED_WHEEL_CACHE,
+        )
+    }
+    root = '~/' + build_browser_bundle.FETCH_CACHE.relative_to(home).as_posix()
+
+    assert sorted(toolchain_paths) == [f'{root}/venv', f'{root}/xbuildenv']
+    assert not fetch_folders & set(toolchain_paths)

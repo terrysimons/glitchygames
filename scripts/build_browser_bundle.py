@@ -31,16 +31,20 @@ It writes, into the output directory:
                       idna: uv.lock's own wheels, checked against its hashes), which the page
                       installs only after the player presses Download
                       (browser/browser_font_client.py); boot_config.json names them
-  pyscript.toml       the interpreter (pyscript/pyodide/pyodide.mjs), packages (our wheel, numpy,
-                      pydantic, tomlkit) and the engine archive
+  pyscript.toml       the interpreter (the shared ../pyodide/pyodide.mjs), packages (our wheel,
+                      numpy, pydantic, tomlkit) and the engine archive
   pyscript/           PyScript's own core (core.js, core.css and the chunks it loads), the pinned
                       release's files checked against their SHA-256
                       (scripts/browser_runtime_pins.py), with its Apache-2.0 licence
                       (pyscript/LICENSE); a page loads nothing from pyscript.net
-  pyscript/pyodide/   Pyodide itself (its Python 3.14 runtime, WebAssembly and standard library)
-                      and the packages it loads (numpy, pydantic and what it needs, micropip),
-                      each checked against its SHA-256, with its MPL-2.0 licence
-                      (pyscript/pyodide/LICENSE): a page loads nothing from cdn.jsdelivr.net
+  ../pyodide/         not in the bundle: the folder beside it that every game of a site shares
+                      (``write_pyodide``: ``<site>/pyodide/``, published as play/pyodide/). It
+                      holds Pyodide itself (its Python 3.14 runtime, WebAssembly and standard
+                      library) and the packages it loads (numpy, pydantic and what it needs,
+                      micropip), each checked against its SHA-256, with its MPL-2.0 licence
+                      (LICENSE): a page loads nothing from cdn.jsdelivr.net. A bundle built
+                      alone is written as ``<output>`` with ``pyodide/`` beside it and served
+                      from the parent, so it works the same
 
 The wheel is reused when ``dist-pyodide/build-info.json`` in the submodule says it was built
 from the submodule's current commit with no uncommitted changes; otherwise it is built with the
@@ -80,6 +84,7 @@ import html
 import importlib.metadata
 import io
 import json
+import os
 import re
 import shutil
 import string
@@ -96,6 +101,7 @@ import httpx2
 from pydantic import BaseModel, ConfigDict
 
 from scripts.browser_runtime_pins import (
+    PYODIDE_CORE_FILES,
     PYODIDE_FOLDER_NAME,
     PYODIDE_PACKAGE_FILES,
     PYODIDE_PACKAGE_URL,
@@ -103,6 +109,7 @@ from scripts.browser_runtime_pins import (
     PYSCRIPT_FILES,
     PYSCRIPT_OFFLINE_FOLDER,
     PYSCRIPT_OFFLINE_URL,
+    PYSCRIPT_OWN_FILES,
     PYSCRIPT_RELEASE,
 )
 from scripts.git_checkout import files_not_ignored, run_git
@@ -1039,14 +1046,16 @@ def pyscript_config(
     start_wheel_names: tuple[str, ...] = (),
     member_packages: tuple[str, ...] = (),
     browser_modules: tuple[str, ...] = (),
+    pyodide_url: str = f'../{PYODIDE_FOLDER_NAME}',
 ) -> str:
     """Return pyscript.toml: the interpreter, our pygame-ce wheel, the packages and the archive.
 
-    The interpreter is the bundle's own Pyodide (``pyscript/pyodide/pyodide.mjs``), which loads
+    The interpreter is the site's own Pyodide (``<pyodide_url>/pyodide.mjs``), which loads
     Pyodide's packages from its own folder: nothing comes from a CDN.
 
     Args:
         wheel_name: The pygame-ce wheel's file name.
+        pyodide_url: The shared Pyodide folder, relative to the page (``write_pyodide``).
         start_wheel_names: The file names (in wheels/) of the other wheels installed at start
             (tomlkit's), listed with the wheel.
         member_packages: The import packages of a workspace member game, each listed as its
@@ -1070,7 +1079,7 @@ def pyscript_config(
     )
     return (
         '# Written by scripts/build_browser_bundle.py\n'
-        f'interpreter = "./{PYSCRIPT_BUNDLE_FOLDER}/{PYODIDE_FOLDER_NAME}/pyodide.mjs"\n'
+        f'interpreter = "{pyodide_url}/pyodide.mjs"\n'
         f'packages = [\n{package_lines}]\n'
         '\n'
         '[files]\n'
@@ -1241,6 +1250,39 @@ def member_package_directory(*, import_package: str) -> Path:
     raise LookupError(message)
 
 
+def shared_pyodide_directory(*, bundle_directory: Path) -> Path:
+    """Return the folder holding the Pyodide a bundle shares with its site: beside the bundle.
+
+    One layout for a site (``<site>/<game>``, ``<site>/pyodide``) and for a bundle built alone
+    (``<output>``, ``<output>/../pyodide``, served from the parent).
+
+    Returns:
+        The folder.
+    """
+    return bundle_directory.parent / PYODIDE_FOLDER_NAME
+
+
+def write_pyodide(*, directory: Path, fetched: FetchedFiles) -> None:
+    """Write the Pyodide folder every game of a site shares, with its licence.
+
+    Pyodide's core (from PyScript's offline zip) and the packages the games load, each checked
+    against its pin when fetched (``fetch_bundle_files``). Every game's ``pyscript.toml`` names
+    ``../pyodide/pyodide.mjs``, so a player downloads it once for all the games.
+
+    Args:
+        directory: The folder to write (replaced if it exists): ``<site>/pyodide``.
+        fetched: What the build fetched.
+    """
+    if directory.exists():
+        shutil.rmtree(directory)
+    directory.mkdir(parents=True)
+    for name in PYODIDE_CORE_FILES:
+        shutil.copy2(fetched.pyscript_directory / PYODIDE_FOLDER_NAME / name, directory / name)
+    for package_path in fetched.pyodide_package_paths:
+        shutil.copy2(package_path, directory / package_path.name)
+    shutil.copy2(PYODIDE_LICENSE_PATH, directory / 'LICENSE')
+
+
 def write_bundle(
     *,
     game: str,
@@ -1253,9 +1295,9 @@ def write_bundle(
 
     ``fetched`` holds what the build fetched (``fetch_bundle_files``): the checked wheels from
     uv.lock (the font download client's, tomlkit), copied into wheels/ beside pygame-ce's;
-    PyScript's pinned files, copied into pyscript/ with the licence, which the page loads instead
-    of pyscript.net; and Pyodide's core (in that zip) and packages, copied into pyscript/pyodide/
-    with its licence, which the page loads instead of cdn.jsdelivr.net.
+    and PyScript's pinned files, copied into pyscript/ with the licence, which the page loads
+    instead of pyscript.net. The shared Pyodide folder (``shared_pyodide_directory``, written once
+    by the caller with ``write_pyodide``) is beside the bundle, and ``pyscript.toml`` names it.
     """
     if output_directory.exists():
         shutil.rmtree(output_directory)
@@ -1264,14 +1306,10 @@ def write_bundle(
     for locked_wheel in (*fetched.download_client_wheel_paths, *fetched.start_wheel_paths):
         shutil.copy2(locked_wheel, output_directory / 'wheels' / locked_wheel.name)
     pyscript_output = output_directory / PYSCRIPT_BUNDLE_FOLDER
-    pyodide_output = pyscript_output / PYODIDE_FOLDER_NAME
-    pyodide_output.mkdir(parents=True)
-    for pyscript_name in PYSCRIPT_FILES:
+    pyscript_output.mkdir()
+    for pyscript_name in PYSCRIPT_OWN_FILES:
         shutil.copy2(fetched.pyscript_directory / pyscript_name, pyscript_output / pyscript_name)
-    for package_path in fetched.pyodide_package_paths:
-        shutil.copy2(package_path, pyodide_output / package_path.name)
     shutil.copy2(PYSCRIPT_LICENSE_PATH, pyscript_output / 'LICENSE')
-    shutil.copy2(PYODIDE_LICENSE_PATH, pyodide_output / 'LICENSE')
     shutil.copy2(BROWSER_DIRECTORY / 'boot.py', output_directory / 'boot.py')
     for file_name in (*BROWSER_MODULES, *GAMES[game].browser_modules, *BROWSER_PAGE_SCRIPTS):
         shutil.copy2(BROWSER_DIRECTORY / file_name, output_directory / file_name)
@@ -1285,6 +1323,11 @@ def write_bundle(
             start_wheel_names=tuple(path.name for path in fetched.start_wheel_paths),
             member_packages=GAMES[game].member_packages,
             browser_modules=GAMES[game].browser_modules,
+            pyodide_url=Path(
+                os.path.relpath(
+                    shared_pyodide_directory(bundle_directory=output_directory), output_directory
+                )
+            ).as_posix(),
         ),
         encoding='utf-8',
     )
@@ -1403,10 +1446,16 @@ def bind_server(
     raise PortUnavailableError(errno.EADDRINUSE, message)
 
 
-def serve(*, server: ThreadingHTTPServer, directory: Path, open_browser: bool) -> None:
-    """Serve on ``server`` until interrupted, opening the page in the default browser."""
+def serve(
+    *, server: ThreadingHTTPServer, directory: Path, open_browser: bool, page_path: str = ''
+) -> None:
+    """Serve on ``server`` until interrupted, opening the page in the default browser.
+
+    ``page_path`` is the page's path below the served directory (a lone bundle is served from
+    the folder holding it and the Pyodide beside it).
+    """
     with server:
-        url = f'http://127.0.0.1:{server.server_address[1]}/'
+        url = f'http://127.0.0.1:{server.server_address[1]}/{page_path}'
         report(f'Serving {directory} at {url} (Ctrl-C to stop)')
         if open_browser:
             webbrowser.open(url)
@@ -1510,12 +1559,14 @@ def write_site(
 ) -> None:
     """Write every game's bundle, an index linking them, and the site's stamp.
 
-    Each game goes to ``output_directory/<game>``; the stamp (``SITE_STAMP_NAME``) holds the
-    commit the site was built from and its games.
+    Each game goes to ``output_directory/<game>``, and the Pyodide they share to
+    ``output_directory/pyodide``; the stamp (``SITE_STAMP_NAME``) holds the commit the site was
+    built from and its games.
     """
     if output_directory.exists():
         shutil.rmtree(output_directory)
     output_directory.mkdir(parents=True)
+    write_pyodide(directory=output_directory / PYODIDE_FOLDER_NAME, fetched=fetched)
     for game in GAMES:
         write_bundle(
             game=game,
@@ -1587,7 +1638,12 @@ def main(argv: list[str] | None = None) -> int:
             wheel_path=wheel_path,
             fetched=fetched,
         )
+        serve_directory, page_path = output_directory, ''
     else:
+        # A lone bundle works as a site's game does: the Pyodide every game shares is beside it
+        write_pyodide(
+            directory=shared_pyodide_directory(bundle_directory=output_directory), fetched=fetched
+        )
         write_bundle(
             game=arguments.game,
             output_directory=output_directory,
@@ -1595,13 +1651,19 @@ def main(argv: list[str] | None = None) -> int:
             fetched=fetched,
             arguments=arguments.game_arguments,
         )
+        serve_directory, page_path = output_directory.parent, f'{output_directory.name}/'
     if arguments.serve:
         try:
-            server = bind_server(directory=output_directory, port=arguments.port)
+            server = bind_server(directory=serve_directory, port=arguments.port)
         except PortUnavailableError as error:
             report(f'Cannot serve the bundle: {error.strerror}')
             return 1
-        serve(server=server, directory=output_directory, open_browser=not arguments.no_open)
+        serve(
+            server=server,
+            directory=serve_directory,
+            open_browser=not arguments.no_open,
+            page_path=page_path,
+        )
     return 0
 
 

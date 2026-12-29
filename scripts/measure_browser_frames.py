@@ -58,8 +58,10 @@ from scripts.build_browser_bundle import (
     fetch_bundle_files,
     report,
     reusable_wheel,
+    shared_pyodide_directory,
     submodule_commit,
     write_bundle,
+    write_pyodide,
 )
 
 if TYPE_CHECKING:
@@ -597,12 +599,20 @@ def write_measurement_bundle(
     game_arguments: list[str],
     probe_settings: dict[str, object],
 ) -> None:
-    """Write the game's bundle with the probe beside boot.py and switched on in its config."""
+    """Write the game's bundle with the probe beside boot.py and switched on in its config.
+
+    The Pyodide every game shares is written beside the bundle (``pyodide/``), so serve the
+    folder holding both.
+    """
+    fetched = fetch_bundle_files()
+    write_pyodide(
+        directory=shared_pyodide_directory(bundle_directory=output_directory), fetched=fetched
+    )
     write_bundle(
         game=game,
         output_directory=output_directory,
         wheel_path=resolve_wheel(),
-        fetched=fetch_bundle_files(),
+        fetched=fetched,
         arguments=game_arguments,
     )
     add_frame_probe(bundle_directory=output_directory, probe_settings=probe_settings)
@@ -716,7 +726,8 @@ def main(argv: list[str] | None = None) -> int:
         },
     )
     try:
-        with served(directory=bundle_directory) as url:
+        with served(directory=measure_directory) as served_url:
+            url = f'{served_url}{bundle_directory.name}/'
             report_data = run_chrome(
                 run=ChromeRun(
                     chrome=chrome,

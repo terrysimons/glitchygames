@@ -678,20 +678,25 @@ OUTSIDE_RUNTIME_HOSTS = (
 
 
 def write_stand_in_bundle(*, game: str, tmp_path: Path, mocker) -> Path:
-    """Write ``game``'s bundle from stand-in fetched files.
+    """Write ``game``'s bundle, and the Pyodide beside it, from stand-in fetched files.
 
     Returns:
-        The bundle's folder.
+        The bundle's folder (the shared Pyodide is ``<it>/../pyodide``).
     """
     mocker.patch.object(build_browser_bundle, 'write_engine_archive', return_value=0)
     wheel_path = tmp_path / WHEEL_NAME
     wheel_path.write_bytes(b'')
     site = tmp_path / 'site'
+    fetched = stand_in_fetched_files(directory=tmp_path)
+    build_browser_bundle.write_pyodide(
+        directory=build_browser_bundle.shared_pyodide_directory(bundle_directory=site),
+        fetched=fetched,
+    )
     build_browser_bundle.write_bundle(
         game=game,
         output_directory=site,
         wheel_path=wheel_path,
-        fetched=stand_in_fetched_files(directory=tmp_path),
+        fetched=fetched,
         arguments=[],
     )
     return site
@@ -737,26 +742,29 @@ class TestNoPageLoadsFromAnOutsideHost:
     def test_a_games_pyscript_config_names_only_files_the_bundle_holds(
         self, game, tmp_path, mocker
     ):
-        """Its interpreter is the bundle's Pyodide; each package is local or Pyodide's own."""
+        """Its interpreter is the shared Pyodide; each package is local or Pyodide's own."""
         site = write_stand_in_bundle(game=game, tmp_path=tmp_path, mocker=mocker)
 
         config = tomllib.loads((site / 'pyscript.toml').read_text(encoding='utf-8'))
 
-        assert config['interpreter'] == './pyscript/pyodide/pyodide.mjs'
+        assert config['interpreter'] == '../pyodide/pyodide.mjs'
+        assert (site / config['interpreter']).resolve() == (
+            tmp_path / 'pyodide' / 'pyodide.mjs'
+        ).resolve()
         assert (site / config['interpreter']).is_file()
         for package in config['packages']:
             if package.startswith('./'):
                 assert (site / package).is_file(), package
             else:
-                # Pyodide loads it from its lock, which lists it, from pyscript/pyodide/
+                # Pyodide loads it from its lock, which lists it, from its own folder
                 assert package in build_browser_bundle.PYODIDE_LOCKED_PACKAGES
                 assert any(
                     path.name.lower().startswith(package)
-                    for path in (site / 'pyscript' / 'pyodide').iterdir()
+                    for path in (tmp_path / 'pyodide').iterdir()
                 ), package
 
     @pytest.mark.parametrize('game', sorted(GAMES))
-    def test_a_games_bundle_holds_pyscript_and_pyodide_in_their_own_folders(
+    def test_a_games_bundle_holds_exactly_pyscripts_files_and_the_shared_pyodide_is_beside_it(
         self, game, tmp_path, mocker
     ):
         site = write_stand_in_bundle(game=game, tmp_path=tmp_path, mocker=mocker)
@@ -766,18 +774,24 @@ class TestNoPageLoadsFromAnOutsideHost:
             for path in (site / 'pyscript').rglob('*')
             if path.is_file()
         }
-        assert pyscript_files == {
-            *build_browser_bundle.PYSCRIPT_FILES,
-            *(f'pyodide/{name}' for name in build_browser_bundle.PYODIDE_PACKAGE_FILES),
-            'LICENSE',
-            'pyodide/LICENSE',
+        pyodide_files = {
+            path.relative_to(tmp_path / 'pyodide').as_posix()
+            for path in (tmp_path / 'pyodide').rglob('*')
+            if path.is_file()
         }
+        assert pyscript_files == {*browser_runtime_pins.PYSCRIPT_OWN_FILES, 'LICENSE'}
+        assert pyodide_files == {
+            *browser_runtime_pins.PYODIDE_CORE_FILES,
+            *build_browser_bundle.PYODIDE_PACKAGE_FILES,
+            'LICENSE',
+        }
+        assert not (site / 'pyscript' / 'pyodide').exists()
 
     def test_the_licences_shipped_with_them_are_apache_2_and_mpl_2(self, tmp_path, mocker):
         site = write_stand_in_bundle(game='paddleslap', tmp_path=tmp_path, mocker=mocker)
 
         pyscript_licence = (site / 'pyscript' / 'LICENSE').read_text(encoding='utf-8')
-        pyodide_licence = (site / 'pyscript' / 'pyodide' / 'LICENSE').read_text(encoding='utf-8')
+        pyodide_licence = (tmp_path / 'pyodide' / 'LICENSE').read_text(encoding='utf-8')
 
         assert pyscript_licence.lstrip().startswith('Apache License\n')
         assert 'Version 2.0, January 2004' in pyscript_licence
@@ -786,6 +800,85 @@ class TestNoPageLoadsFromAnOutsideHost:
         # MPL-2.0's own text lists the GNU licences it is compatible with: not software that
         # ships. No bundled file is under one of them (the pins' licence note)
         assert 'Affero' in pyodide_licence
+
+
+class TestEveryGameSharesOnePyodide:
+    """A site holds one ``pyodide/`` that every game names; a lone bundle is built the same way."""
+
+    def test_the_site_writes_pyodide_once_and_every_game_names_it(self, tmp_path, mocker):
+        mocker.patch.object(build_browser_bundle, 'write_engine_archive', return_value=0)
+        mocker.patch.object(build_browser_bundle, 'repository_commit', return_value='abc')
+        wheel_path = tmp_path / WHEEL_NAME
+        wheel_path.write_bytes(b'')
+        site = tmp_path / 'site'
+
+        build_browser_bundle.write_site(
+            output_directory=site,
+            wheel_path=wheel_path,
+            fetched=stand_in_fetched_files(directory=tmp_path),
+        )
+
+        assert sorted(path.name for path in (site / 'pyodide').glob('pyodide*.mjs')) == [
+            'pyodide.asm.mjs',
+            'pyodide.mjs',
+        ]
+        assert not list(site.glob('*/pyscript/pyodide'))
+        for game in GAMES:
+            assert not list((site / game).rglob('*.wasm')), game
+            config = tomllib.loads((site / game / 'pyscript.toml').read_text(encoding='utf-8'))
+            assert config['interpreter'] == '../pyodide/pyodide.mjs'
+
+    def test_a_lone_bundle_is_written_with_pyodide_beside_it_and_served_from_there(
+        self, tmp_path, mocker
+    ):
+        """``nox -s browser -- <game>``: the page is at <parent>/<game>/, Pyodide beside it."""
+        mocker.patch.object(build_browser_bundle, 'write_engine_archive', return_value=0)
+        mocker.patch.object(
+            build_browser_bundle,
+            'fetch_bundle_files',
+            return_value=stand_in_fetched_files(directory=tmp_path),
+        )
+        wheel = tmp_path / WHEEL_NAME
+        wheel.write_bytes(b'wheel')
+        served: list[tuple[Path, str]] = []
+        mocker.patch.object(build_browser_bundle, 'bind_server', return_value=mocker.Mock())
+        mocker.patch.object(
+            build_browser_bundle,
+            'serve',
+            side_effect=lambda **arguments: served.append((
+                arguments['directory'],
+                arguments['page_path'],
+            )),
+        )
+        output = tmp_path / 'build' / 'paddleslap'
+
+        status = main([
+            'paddleslap',
+            '--wheel',
+            str(wheel),
+            '--output',
+            str(output),
+            '--serve',
+            '--no-open',
+        ])
+
+        assert status == 0
+        assert (tmp_path / 'build' / 'pyodide' / 'pyodide.mjs').is_file()
+        assert (output / 'index.html').is_file()
+        assert served == [(tmp_path / 'build', 'paddleslap/')]
+
+    def test_serving_names_the_page_below_the_served_folder(self, mocker, capsys):
+        server = mocker.MagicMock()
+        server.server_address = ('127.0.0.1', 8123)
+        server.__enter__.return_value = server
+        opened = mocker.patch.object(build_browser_bundle.webbrowser, 'open')
+
+        build_browser_bundle.serve(
+            server=server, directory=Path('/served'), open_browser=True, page_path='paddleslap/'
+        )
+
+        opened.assert_called_once_with('http://127.0.0.1:8123/paddleslap/')
+        assert 'http://127.0.0.1:8123/paddleslap/' in capsys.readouterr().out
 
 
 class TestPyodideIsPinnedAndFetchedWhenTheBundleIsBuilt:
@@ -977,7 +1070,7 @@ class TestGeneratedFiles:
 
         # The page's own Pyodide, and every package local: tomlkit is not in Pyodide's lock, so
         # a bare name would send PyScript to PyPI
-        assert config['interpreter'] == './pyscript/pyodide/pyodide.mjs'
+        assert config['interpreter'] == '../pyodide/pyodide.mjs'
         assert config['packages'] == [
             f'./wheels/{WHEEL_NAME}',
             'numpy',
@@ -1367,6 +1460,7 @@ class TestMain:
         assert sorted(path.name for path in output.iterdir()) == sorted([
             *GAMES,
             'index.html',
+            'pyodide',
             build_browser_bundle.SITE_STAMP_NAME,
         ])
         index = (output / 'index.html').read_text()

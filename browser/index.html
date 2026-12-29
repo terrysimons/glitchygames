@@ -4,8 +4,8 @@
   game ($$title, $$tab_icon_link, $$saved_scheme_script, $$docs_color_styles: the
   docs site's light and dark colors, as on the play/ index; "$$$$" in this comment keeps a name from
   being filled in). PyScript's own files are the bundle's pyscript/ folder (the pinned release,
-  scripts/browser_runtime_pins.py), and so are Pyodide and its packages (pyscript/pyodide/):
-  never a CDN's. PyScript loads that Pyodide and GlitchyGames' own pygame-ce wheel
+  scripts/browser_runtime_pins.py), and Pyodide and its packages are the site's shared pyodide/
+  folder beside this one (../pyodide/): never a CDN's. PyScript loads that Pyodide and GlitchyGames' own pygame-ce wheel
   (pyscript.toml), then browser/boot.py runs the game on this canvas.
   A plain main-thread <script type="py">, not PyScript's py-game: py-game always loads Pyodide's
   own pygame-ce first, which ours would then be unpacked over.

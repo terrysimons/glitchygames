@@ -79,8 +79,9 @@ FIRST_FRAME_PROBE: Final[dict[str, object]] = {
     'scene_name': None,
 }
 # Hosts no game page may use: PyScript, Pyodide and its packages are served from the site itself
-# (the bundle's pyscript/ folder), so a page that asks one for anything fails here, as it would
-# for a player whose network blocks it, and a CDN outage there can no longer fail the check.
+# (the bundle's pyscript/ folder and the site's shared pyodide/), so a page that asks one for
+# anything fails here, as it would for a player whose network blocks it, and a CDN outage there
+# can no longer fail the check.
 # pypi.org and files.pythonhosted.org: where PyScript looks for a package Pyodide's lock lacks
 # (tomlkit, before the bundle carried its wheel)
 BLOCKED_HOSTS: Final = (
