@@ -3731,24 +3731,23 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             list: The result.
 
         """
-        pixel_chars: list[str] = []
         # Determine whether the color map expects RGBA or RGB tuples
         # If any key in the color_map has length 4, we assume alpha-aware mapping
         map_uses_alpha = (
             any(len(k) == RGBA_COMPONENT_COUNT for k in color_map) if color_map else False
         )
-        for y in range(height):
-            row_chars: list[str] = []
-            for x in range(width):
-                pixel_idx = y * width + x
-                if pixel_idx < len(pixels):
-                    pixel = pixels[pixel_idx]
-                    color_char = lookup_pixel_char(pixel, color_map, map_uses_alpha=map_uses_alpha)
-                    row_chars.append(color_char)
-                else:
-                    row_chars.append('.')
-            pixel_chars.append(''.join(row_chars))
-        return pixel_chars
+        # A frame holds few colors in many pixels: each distinct pixel's glyph is looked up once
+        # (in first-seen order, so a color the map lacks fails on the pixel it always failed on)
+        # and taken by pixel from there. Pixels past width * height are not written.
+        place_count = width * height
+        visible_pixels = list(map(tuple, pixels[:place_count]))
+        glyph_of_pixel = {
+            pixel: lookup_pixel_char(pixel, color_map, map_uses_alpha=map_uses_alpha)
+            for pixel in dict.fromkeys(visible_pixels)
+        }
+        # A place no pixel reaches is a dot
+        text = ''.join(map(glyph_of_pixel.__getitem__, visible_pixels)).ljust(place_count, '.')
+        return [text[row * width : (row + 1) * width] for row in range(height)]
 
     @staticmethod
     def _color_definition(*, color: tuple[int, ...]) -> dict[str, int]:

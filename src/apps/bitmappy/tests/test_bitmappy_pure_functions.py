@@ -1,11 +1,16 @@
 """Tests for bitmappy pure functions: alpha detection, ASCII rendering, TOML parsing, and more."""
 
 import logging
+from collections import UserDict
 from pathlib import Path
 from typing import cast
 
 import pygame
 import pytest
+from src.apps.bitmappy.tests.editor_pixel_loop_reference import (
+    ascii_grid_per_pixel,
+    color_to_glyph_map_per_pixel,
+)
 from src.apps.bitmappy.tests.real_editor_support import make_sprite_of_pixel_rows
 from src.apps.bitmappy.tests.training_library_support import use_training_library
 
@@ -653,3 +658,74 @@ class TestSelectRelevantTrainingExamples:
         )
         result = select_relevant_training_examples('create a transparent ghost', max_examples=2)
         assert len(result) == 2
+
+
+# Pixels of every shape the editor holds: RGB, RGBA, translucent, the key, opaque magenta
+ASCII_PIXEL_CASES = {
+    'rgba figure': ([(255, 0, 0, 255), (0, 255, 0, 255), (0, 0, 255, 255)] * 4, 4, 3),
+    'rgb pixels': ([(255, 0, 0), (0, 255, 0)] * 6, 4, 3),
+    'rgb and rgba of one color': ([(255, 0, 0), (255, 0, 0, 255)] * 3, 3, 2),
+    'translucent, key and opaque magenta': (
+        [(1, 2, 3, 128), (255, 0, 255, 0), (255, 0, 255, 255), (1, 2, 3, 255)] * 2,
+        4,
+        2,
+    ),
+    'fewer pixels than the frame': ([(255, 0, 0, 255)] * 5, 4, 3),
+    'more pixels than the frame': ([(255, 0, 0, 255)] * 20, 3, 2),
+    'no pixels': ([], 3, 2),
+    'no frame': ([], 0, 0),
+}
+
+
+class CountingGlyphMap(UserDict):
+    """A color-to-glyph map that counts how often a color is looked up."""
+
+    gets = 0
+
+    def __getitem__(self, key):
+        """Count the lookup, then answer it.
+
+        Returns:
+            The glyph.
+
+        """
+        self.gets += 1
+        return super().__getitem__(key)
+
+
+class TestAsciiViewWorksADistinctPixelOnce:
+    """The ASCII view finds each distinct color's glyph once, not once per pixel."""
+
+    @pytest.mark.parametrize('case_name', list(ASCII_PIXEL_CASES))
+    def test_the_glyph_map_is_the_per_pixel_maps(self, case_name):
+        """The same colors, each with the same glyph, in the same order."""
+        pixels, _width, _height = ASCII_PIXEL_CASES[case_name]
+
+        mapped = _build_color_to_glyph_map(pixels)
+
+        assert list(mapped.items()) == list(color_to_glyph_map_per_pixel(pixels).items())
+
+    @pytest.mark.parametrize('case_name', list(ASCII_PIXEL_CASES))
+    def test_the_grid_is_the_per_pixel_grid(self, case_name):
+        """The same grid, glyph for glyph, short rows and all."""
+        pixels, width, height = ASCII_PIXEL_CASES[case_name]
+        color_map = color_to_glyph_map_per_pixel(pixels)
+
+        assert _build_ascii_grid(pixels, width, height, color_map) == ascii_grid_per_pixel(
+            pixels, width, height, color_map
+        )
+
+    def test_a_color_the_map_lacks_is_a_space(self):
+        """A pixel whose color is not in the map shows as a space, as it did."""
+        pixels = [(1, 2, 3, 255), (4, 5, 6, 255)]
+
+        assert _build_ascii_grid(pixels, 2, 1, {(1, 2, 3, 255): 'a'}) == 'a '
+
+    def test_three_colors_in_2304_pixels_are_three_lookups(self):
+        """A 48 x 48 frame of three colors asks the map three times (it asked 2,304 times)."""
+        pixels = [(255, 0, 0, 255), (0, 255, 0, 255), (0, 0, 255, 255)] * 768
+        color_map = CountingGlyphMap(color_to_glyph_map_per_pixel(pixels))
+
+        _build_ascii_grid(pixels, 48, 48, color_map)
+
+        assert color_map.gets == 3

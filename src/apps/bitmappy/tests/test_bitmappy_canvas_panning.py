@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Tests for canvas panning (Ctrl+Shift+Arrow) and the canvas's single-frame save."""
 
+from collections import UserList
 from typing import TYPE_CHECKING
 
 import pygame
 import pytest
+from src.apps.bitmappy.tests.editor_pixel_loop_reference import shift_pixels_per_pixel
 from src.apps.bitmappy.tests.running_editor_support import (
     UndoingEditor,
     load_sprite_into_open_canvas,
@@ -826,6 +828,70 @@ class TestShiftPixels:
             )
             == [TRANSPARENCY_KEY_COLOR] * 6
         )
+
+
+class ReadCountingPixels(UserList):
+    """Pixel data that counts how often it is indexed or sliced."""
+
+    reads = 0
+
+    def __getitem__(self, key):
+        """Count the read, then answer it.
+
+        Returns:
+            The pixel or the slice of pixels.
+
+        """
+        self.reads += 1
+        return super().__getitem__(key)
+
+
+class TestShiftPixelsWorksARowAtATime:
+    """A pan step copies each row as one slice; it read every pixel of the frame by itself.
+
+    The step runs on every Ctrl+Shift+Arrow press, over a frame of up to a few thousand pixels.
+    """
+
+    PICTURE = tuple((x, y, 7, 255) for y in range(5) for x in range(7))
+
+    @pytest.mark.parametrize('offset_x', range(-9, 10))
+    @pytest.mark.parametrize('offset_y', range(-7, 8))
+    def test_every_offset_moves_the_pixels_the_per_pixel_way(self, offset_x, offset_y):
+        """Every offset, past the edges too: the same pixels, in the same places."""
+        assert shift_pixels(
+            pixels=self.PICTURE, width=7, height=5, offset_x=offset_x, offset_y=offset_y
+        ) == shift_pixels_per_pixel(
+            pixels=self.PICTURE, width=7, height=5, offset_x=offset_x, offset_y=offset_y
+        )
+
+    def test_a_step_reads_a_row_at_a_time(self):
+        """A 7 x 5 frame is five reads (one slice a row), not 35 (one a pixel)."""
+        pixels = ReadCountingPixels(self.PICTURE)
+
+        shift_pixels(pixels=pixels, width=7, height=5, offset_x=2, offset_y=1)
+
+        assert pixels.reads <= 5
+
+    def test_pixel_data_shorter_than_the_frame_is_refused_as_before(self):
+        """Reading past the end of short pixel data raised IndexError; it still does."""
+        short_pixels = self.PICTURE[:20]
+
+        with pytest.raises(IndexError):
+            shift_pixels_per_pixel(pixels=short_pixels, width=7, height=5, offset_x=0, offset_y=0)
+        with pytest.raises(IndexError):
+            shift_pixels(pixels=short_pixels, width=7, height=5, offset_x=0, offset_y=0)
+
+    def test_short_pixel_data_a_move_never_reaches_is_not_refused(self):
+        """Pixels the move drops are never read, so short data that is not reached works."""
+        short_pixels = self.PICTURE[:21]
+
+        assert shift_pixels(
+            pixels=short_pixels, width=7, height=5, offset_x=0, offset_y=2
+        ) == shift_pixels_per_pixel(pixels=short_pixels, width=7, height=5, offset_x=0, offset_y=2)
+
+    def test_a_frame_with_no_width_has_empty_rows(self):
+        """Nothing to move: nothing written, however tall."""
+        assert shift_pixels(pixels=[], width=0, height=3, offset_x=1, offset_y=1) == []
 
 
 class TestTransparentPixelFor:

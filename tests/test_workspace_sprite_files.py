@@ -35,6 +35,7 @@ from glitchygames.display_mode import set_display_mode
 from glitchygames.sprites import BitmappySprite, animated, sprite_toml
 from glitchygames.sprites.animated import AnimatedSprite
 from glitchygames.sprites.bitmappy_sprite import _glyph_colors
+from glitchygames.sprites.frame import SpriteFrame
 from glitchygames.sprites.frame_surface import build_frame_surface
 from glitchygames.sprites.pixel_utils import create_surface_from_colors, extract_pixel_colors
 from glitchygames.sprites.sprite_text import sprite_to_text
@@ -84,6 +85,8 @@ from tests.sprites.frame_surface_reference import (
     inflate_pixel_by_pixel,
     loaded_image_pixel_by_pixel,
     surface_identity,
+    surface_pixels_per_pixel,
+    toml_chars_per_pixel,
 )
 from tests.workspace_sprite_files import (
     MEMBER_ANIMATED_SPRITE_FILES,
@@ -824,6 +827,44 @@ def test_every_sprite_saves_the_text_the_per_pixel_check_saved(sprite_file, monk
     )
 
     assert sprite_to_text(sprite=sprite) == text
+
+
+@pytest.mark.usefixtures('display')
+@pytest.mark.parametrize('sprite_file', ACTUAL_SPRITE_FILES, ids=repository_sprite_file_id)
+def test_every_sprite_saved_by_color_saves_the_text_the_per_pixel_writer_saved(
+    sprite_file, monkeypatch
+):
+    """Writing every frame by color gives the same text with the per-pixel writer put back.
+
+    A save keeps a frame's loaded rows when its pixels are unchanged, so the by-color writer
+    (``_convert_pixels_to_toml_chars``) runs only for edited frames. Here every frame is treated
+    as edited, once with the writer and once with the per-pixel loop it replaced; the two texts
+    must be identical, byte for byte.
+    """
+    sprite = AnimatedSprite(str(sprite_file))
+    monkeypatch.setattr(AnimatedSprite, '_rows_kept_from_load', lambda self, *, frame: None)
+
+    text = sprite_to_text(sprite=sprite)
+    monkeypatch.setattr(
+        AnimatedSprite,
+        '_convert_pixels_to_toml_chars',
+        staticmethod(toml_chars_per_pixel),
+    )
+
+    assert sprite_to_text(sprite=sprite) == text
+
+
+@pytest.mark.usefixtures('display')
+@pytest.mark.parametrize('sprite_file', ACTUAL_SPRITE_FILES, ids=repository_sprite_file_id)
+def test_every_frames_pixels_read_back_from_its_surface_as_get_at_gave_them(sprite_file):
+    """A frame with no pixel list reads its surface to the pixels ``get_at`` gave, every frame."""
+    sprite = AnimatedSprite(str(sprite_file))
+    for animation_name, frames in sprite.animations.items():
+        for frame_index, frame in enumerate(frames):
+            image = frame.read_only_image
+            assert SpriteFrame(image.copy()).get_pixel_data() == surface_pixels_per_pixel(image), (
+                f'{repository_sprite_file_id(sprite_file)} {animation_name}[{frame_index}]'
+            )
 
 
 @pytest.mark.usefixtures('display')

@@ -21,7 +21,8 @@ from __future__ import annotations
 import pytest
 
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
-from glitchygames.sprites import BitmappySprite
+from glitchygames.sprites import AnimatedSprite, BitmappySprite
+from glitchygames.sprites.frame import SpriteFrame
 from glitchygames.sprites.frame_surface import build_frame_surface
 from glitchygames.sprites.pixel_utils import (
     create_alpha_surface,
@@ -34,6 +35,8 @@ from tests.sprites.frame_surface_reference import (
     frame_surface_pixel_by_pixel,
     indexed_surface_pixel_by_pixel,
     inflate_pixel_by_pixel,
+    surface_pixels_per_pixel,
+    toml_chars_per_pixel,
 )
 
 
@@ -164,3 +167,49 @@ def test_building_a_canvas_surface_pixel_by_pixel(benchmark, frame_name):
     width, height, pixels = FRAMES[frame_name]
 
     benchmark(canvas_surface_pixel_by_pixel, width, height, pixels)
+
+
+def _glyph_of_color(*, pixels: list[tuple[int, ...]]) -> dict[tuple[int, ...], str]:
+    """Return the color-to-glyph map a by-color save writes with: a glyph per distinct color.
+
+    Returns:
+        dict[tuple[int, ...], str]: Each color with its glyph.
+
+    """
+    return {color: chr(0x100 + index) for index, color in enumerate(dict.fromkeys(pixels))}
+
+
+@pytest.mark.parametrize('frame_name', list(FRAMES))
+def test_writing_a_frame_by_color_once_per_distinct_pixel(benchmark, frame_name):
+    """``AnimatedSprite._convert_pixels_to_toml_chars``: each distinct pixel's glyph found once."""
+    width, height, pixels = FRAMES[frame_name]
+    color_map = _glyph_of_color(pixels=pixels)
+
+    benchmark(AnimatedSprite._convert_pixels_to_toml_chars, pixels, width, height, color_map)
+
+
+@pytest.mark.parametrize('frame_name', list(FRAMES))
+def test_writing_a_frame_by_color_pixel_by_pixel(benchmark, frame_name):
+    """The loop it replaced: one glyph lookup per pixel."""
+    width, height, pixels = FRAMES[frame_name]
+    color_map = _glyph_of_color(pixels=pixels)
+
+    benchmark(toml_chars_per_pixel, pixels, width, height, color_map)
+
+
+@pytest.mark.parametrize('frame_name', list(FRAMES))
+def test_reading_a_surface_in_array_reads(benchmark, frame_name):
+    """``SpriteFrame.get_pixel_data`` of a frame with no pixel list: the planes read whole."""
+    width, height, pixels = FRAMES[frame_name]
+    frame = SpriteFrame(build_frame_surface(width=width, height=height, pixels=pixels))
+
+    benchmark(frame.get_pixel_data)
+
+
+@pytest.mark.parametrize('frame_name', list(FRAMES))
+def test_reading_a_surface_pixel_by_pixel(benchmark, frame_name):
+    """The loop it replaced: one get_at per pixel."""
+    width, height, pixels = FRAMES[frame_name]
+    surface = build_frame_surface(width=width, height=height, pixels=pixels)
+
+    benchmark(surface_pixels_per_pixel, surface)

@@ -9,12 +9,24 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pygame
 import pytest
+from src.apps.bitmappy.tests.editor_pixel_loop_reference import (
+    ascii_grid_per_pixel,
+    pixel_string_per_pixel,
+    shift_pixels_per_pixel,
+    unique_colors_per_pixel,
+)
 
 from bitmappy import SPRITE_CONFIG_DIR
 from bitmappy.controllers.manager import ControllerInfo, ControllerStatus, MultiControllerManager
 from bitmappy.controllers.selection import ControllerSelection
 from bitmappy.indicators.collision import VisualCollisionManager
+from bitmappy.panning import shift_pixels
+from bitmappy.pixel_ops import _build_ascii_grid, _build_color_to_glyph_map
 from bitmappy.slider_manager import SliderManager
+from bitmappy.toml_processing import (
+    build_pixel_string_from_pixels,
+    collect_unique_colors_from_pixels,
+)
 from glitchygames.display_mode import set_display_mode
 from glitchygames.sprites import SpriteFactory
 from tests.sprites.frame_surface_reference import slider_border_pixel_by_pixel
@@ -547,3 +559,86 @@ class TestAlphaSliderBorderBenchmarks:
         surface = pygame.Surface(self.SIZE, pygame.SRCALPHA)
 
         benchmark(slider_border_pixel_by_pixel, surface, *self.SIZE)
+
+
+# ---------------------------------------------------------------------------
+# Per-pixel loop benchmarks: a 64 x 64 frame of eight colors on the transparency key
+# ---------------------------------------------------------------------------
+EDITOR_FRAME_SIZE = 64
+EDITOR_PALETTE = [(index * 30, 200 - index * 20, 40 + index * 25, 255) for index in range(8)]
+EDITOR_PIXELS = [
+    EDITOR_PALETTE[(x + y) % 8] if 16 <= x < 48 and 16 <= y < 48 else (255, 0, 255, 0)
+    for y in range(EDITOR_FRAME_SIZE)
+    for x in range(EDITOR_FRAME_SIZE)
+]
+EDITOR_GLYPHS = {
+    color: chr(0x100 + index) for index, color in enumerate(dict.fromkeys(EDITOR_PIXELS))
+}
+
+
+class TestEditorPixelLoopBenchmarks:
+    """The editor's pan, ASCII view and pixel-string writer, each beside the loop it replaced."""
+
+    def test_pan_a_row_at_a_time(self, benchmark):
+        """``shift_pixels``: one slice a row."""
+        benchmark(
+            shift_pixels,
+            pixels=EDITOR_PIXELS,
+            width=EDITOR_FRAME_SIZE,
+            height=EDITOR_FRAME_SIZE,
+            offset_x=1,
+            offset_y=0,
+        )
+
+    def test_pan_pixel_by_pixel(self, benchmark):
+        """The loop it replaced."""
+        benchmark(
+            shift_pixels_per_pixel,
+            pixels=EDITOR_PIXELS,
+            width=EDITOR_FRAME_SIZE,
+            height=EDITOR_FRAME_SIZE,
+            offset_x=1,
+            offset_y=0,
+        )
+
+    def test_ascii_grid_once_per_distinct_pixel(self, benchmark):
+        """``_build_ascii_grid``: each distinct pixel's glyph found once."""
+        glyph_map = _build_color_to_glyph_map(EDITOR_PIXELS)
+
+        benchmark(_build_ascii_grid, EDITOR_PIXELS, EDITOR_FRAME_SIZE, EDITOR_FRAME_SIZE, glyph_map)
+
+    def test_ascii_grid_pixel_by_pixel(self, benchmark):
+        """The loop it replaced."""
+        glyph_map = _build_color_to_glyph_map(EDITOR_PIXELS)
+
+        benchmark(
+            ascii_grid_per_pixel, EDITOR_PIXELS, EDITOR_FRAME_SIZE, EDITOR_FRAME_SIZE, glyph_map
+        )
+
+    def test_pixel_string_once_per_distinct_pixel(self, benchmark):
+        """``build_pixel_string_from_pixels``: each distinct pixel's glyph found once."""
+        benchmark(
+            build_pixel_string_from_pixels,
+            EDITOR_PIXELS,
+            EDITOR_FRAME_SIZE,
+            EDITOR_FRAME_SIZE,
+            EDITOR_GLYPHS,
+        )
+
+    def test_pixel_string_pixel_by_pixel(self, benchmark):
+        """The loop it replaced."""
+        benchmark(
+            pixel_string_per_pixel,
+            EDITOR_PIXELS,
+            EDITOR_FRAME_SIZE,
+            EDITOR_FRAME_SIZE,
+            EDITOR_GLYPHS,
+        )
+
+    def test_unique_colors_once_per_distinct_pixel(self, benchmark):
+        """``collect_unique_colors_from_pixels``: each distinct pixel read once."""
+        benchmark(collect_unique_colors_from_pixels, EDITOR_PIXELS)
+
+    def test_unique_colors_pixel_by_pixel(self, benchmark):
+        """The loop it replaced."""
+        benchmark(unique_colors_per_pixel, EDITOR_PIXELS)
