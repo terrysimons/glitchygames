@@ -180,6 +180,24 @@ that draws a strip (a ground line, a skyline) costs the strip, not the screen. R
   once that layer is banded
   (`bugs/2026-12-28-parallax-layers-draw-less.md` has the sky-gradient case).
 
+### Opaque layers
+
+`opaque=True` is for a layer whose draw function paints every pixel of its band (a sky): its
+surface then has no per-pixel alpha, in the display's pixel format. The browser's pygame blits a
+per-pixel-alpha surface about 21 times slower than the desktop's, while an opaque same-format
+blit costs the same on both (Brave Adventurer's sky layer alone was 4.3 ms of a 16.7 ms frame:
+`bugs/2026-12-29-brave-sky-layer-per-pixel-alpha.md`). The default is `False`, a transparent
+layer, as before. Rules:
+
+- The draw function must cover every pixel of the band (the whole layer without one) at full
+  alpha. An opaque surface is not cleared before a redraw, so a pixel the function leaves alone
+  keeps what the last drawing put there. Nothing checks this: there is no alpha to find.
+- `reuse_tiles` with `opaque=True` raises `ValueError` (tiles are composed by adding alpha pixels
+  onto transparency).
+- `verify_band` does not check an opaque layer (outside its band it has no transparent pixels).
+- Where the opaque pixels are the transparent layer's, the layer shows the same pixels
+  (`tests/test_camera.py`, `TestParallaxLayerOpaque`).
+
 ### Reusing tiles
 
 `reuse_tiles=TileAxes.X` (or `TileAxes.BOTH`) is for a layer whose drawing is a pure translation

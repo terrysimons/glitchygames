@@ -252,6 +252,98 @@ def _rendered_pixels(group) -> bytes:
     return pygame.image.tobytes(target, 'RGBA')
 
 
+class GradientDrawFunction:
+    """Paints every pixel of the surface opaque (a vertical gradient), as an opaque layer must."""
+
+    def __call__(self, surface, _offset_x, _offset_y):
+        for row in range(surface.get_height()):
+            surface.fill((row * 2 % 256, 90, 200 - row % 100), (0, row, surface.get_width(), 1))
+
+
+def _opaque_options_layer(*, camera, opaque, **options):
+    """Add a static GradientDrawFunction layer; return (layer, group)."""
+    if not pygame.get_init():
+        pygame.init()
+    if pygame.display.get_surface() is None:
+        set_display_mode(size=(200, 100))
+    group = pygame.sprite.LayeredDirty()
+    layer = camera.add_background_layer(
+        scroll_factor=0.0,
+        draw_function=GradientDrawFunction(),
+        layer_depth=0,
+        groups=group,
+        opaque=opaque,
+        **options,
+    )
+    return layer, group
+
+
+class TestParallaxLayerOpaque:
+    """An opaque layer has no per-pixel alpha: the browser's pygame blits those ~21x slower."""
+
+    def test_a_layer_is_transparent_by_default(self):
+        camera = Camera2D(screen_width=200, screen_height=100)
+        layer, _draw_function, _group = _add_layer(camera=camera, scroll_factor=0.5)
+
+        assert layer.image.get_flags() & pygame.SRCALPHA
+
+    def test_an_opaque_layer_has_no_per_pixel_alpha(self):
+        camera = Camera2D(screen_width=200, screen_height=100)
+        layer, _group = _opaque_options_layer(camera=camera, opaque=True)
+
+        assert not layer.image.get_flags() & pygame.SRCALPHA
+
+    def test_an_opaque_layer_shows_the_pixels_a_transparent_one_shows(self):
+        opaque_camera = Camera2D(screen_width=200, screen_height=100)
+        _opaque_layer, opaque_group = _opaque_options_layer(camera=opaque_camera, opaque=True)
+        plain_camera = Camera2D(screen_width=200, screen_height=100)
+        _plain_layer, plain_group = _opaque_options_layer(camera=plain_camera, opaque=False)
+
+        assert _rendered_pixels(opaque_group) == _rendered_pixels(plain_group)
+
+    def test_an_opaque_layer_redrawn_by_a_moved_camera_shows_the_new_drawing(self):
+        """The redraw does not clear to transparent: the draw function covers every pixel."""
+        camera = Camera2D(screen_width=200, screen_height=100)
+        group = pygame.sprite.LayeredDirty()
+        _opaque_options_layer(camera=camera, opaque=True)  # makes sure a display exists
+        function = RecordingDrawFunction()
+        layer = camera.add_background_layer(
+            scroll_factor=0.5,
+            draw_function=function,
+            layer_depth=0,
+            groups=group,
+            opaque=True,
+        )
+        camera.snap_to(target_x=100.0, target_y=0.0)
+
+        assert function.calls == [(50.0, 0.0)]
+        assert not layer.image.get_flags() & pygame.SRCALPHA
+
+    def test_an_opaque_banded_layer_is_not_checked_against_its_band(self):
+        """Its surface has no transparent pixels, so verify_band has nothing to look for."""
+        camera = Camera2D(screen_width=200, screen_height=100)
+        layer, _group = _opaque_options_layer(
+            camera=camera, opaque=True, band=BAND, verify_band=True
+        )
+
+        assert layer.band == BAND
+
+    def test_an_opaque_layer_cannot_reuse_tiles(self):
+        """Tiles are composed by adding alpha pixels onto a transparent surface."""
+        camera = Camera2D(screen_width=200, screen_height=100)
+        _opaque_options_layer(camera=camera, opaque=False)  # makes sure a display exists
+
+        with pytest.raises(ValueError, match='opaque'):
+            camera.add_background_layer(
+                scroll_factor=0.5,
+                draw_function=GradientDrawFunction(),
+                layer_depth=0,
+                groups=pygame.sprite.LayeredDirty(),
+                opaque=True,
+                reuse_tiles=TileAxes.X,
+            )
+
+
 class TestParallaxLayerRedrawsOnlyOnChange:
     """A layer redraws when its offset changes; an animated layer redraws every frame."""
 

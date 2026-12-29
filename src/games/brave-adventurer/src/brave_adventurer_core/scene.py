@@ -178,6 +178,8 @@ class BraveAdventurerSceneBase(Scene):
             draw_function=draw_sky,
             layer_depth=LAYER_SKY,
             groups=self.all_sprites,
+            # The gradient covers every pixel: no per-pixel alpha, so the browser blits it fast
+            opaque=True,
         )
         self.camera.add_background_layer(
             scroll_factor=PARALLAX_FAR,

@@ -34,8 +34,11 @@ from scripts.measure_browser_frames import (
     chrome_command,
     console_text,
     devtools_port_from_line,
+    edition_from_arguments,
+    expected_scene,
     find_chrome,
     loader_screen_from_console,
+    measured_run,
     page_problem,
     problem_with_detail,
     read_devtools_port,
@@ -692,3 +695,192 @@ def test_a_killed_measurement_leaves_no_chrome():
             measurement.kill()
 
             chrome.wait_for_its_end()
+
+
+LOAD_BEFORE = (155.5, 150.25, 120.0)
+LOAD_AFTER = (160.0, 152.0, 121.0)
+
+
+def _rows(**frames_by_scene: int) -> dict[str, Any]:
+    """Return a report holding that many frame rows of each scene, as the probe writes them."""
+    return {
+        'rows': [{'scene': name} for name, count in frames_by_scene.items() for _ in range(count)]
+    }
+
+
+def _measured(*, report_data, game='brave-adventurer', scene=None, game_arguments=()):
+    return measured_run(
+        report_data=report_data,
+        game=game,
+        scene=scene,
+        game_arguments=game_arguments,
+        load_averages=(LOAD_BEFORE, LOAD_AFTER),
+    )
+
+
+class TestMeasuredRun:
+    """The report names the scene and edition it measured and the machine's load around it."""
+
+    @pytest.mark.parametrize(
+        ('game_arguments', 'edition'),
+        [
+            (['--game', 'papyrus'], 'papyrus'),
+            (['--game=classic'], 'classic'),
+            (['--log-level', 'info'], None),
+            (['--game'], None),
+            ([], None),
+        ],
+    )
+    def test_the_edition_is_what_game_names(self, game_arguments: list[str], edition):
+        assert edition_from_arguments(game_arguments=game_arguments) == edition
+
+    @pytest.mark.parametrize(
+        ('game', 'scene', 'game_arguments', 'expected'),
+        [
+            ('brave-adventurer', 'Custom', ['--game', 'papyrus'], 'Custom'),
+            ('brave-adventurer', None, ['--game', 'papyrus'], 'PapyrusBraveAdventurerScene'),
+            ('brave-adventurer', None, ['--game', 'classic'], 'BraveAdventurerScene'),
+            ('brave-adventurer', None, ['--game', 'unknown'], None),
+            ('brave-adventurer', None, [], None),
+            ('zombies-aint-my-neighbors', None, [], 'TitleScene'),
+        ],
+    )
+    def test_the_expected_scene_is_the_scene_asked_for_then_the_edition_then_the_default(
+        self, game, scene, game_arguments, expected
+    ):
+        assert expected_scene(game=game, scene=scene, game_arguments=game_arguments) == expected
+
+    def test_the_load_averages_edition_and_scene_counts_are_recorded(self):
+        facts = _measured(
+            report_data=_rows(PapyrusBraveAdventurerScene=3),
+            game_arguments=['--game', 'papyrus'],
+        )
+
+        assert facts == {
+            'game': 'brave-adventurer',
+            'edition': 'papyrus',
+            'expected_scene': 'PapyrusBraveAdventurerScene',
+            'scenes': {'PapyrusBraveAdventurerScene': 3},
+            'warnings': [],
+            'load_average_before': list(LOAD_BEFORE),
+            'load_average_after': list(LOAD_AFTER),
+        }
+
+    def test_a_run_in_the_wrong_scene_is_flagged(self):
+        facts = _measured(
+            report_data=_rows(TitleScene=40),
+            game_arguments=['--game', 'classic'],
+        )
+
+        assert facts['warnings'] == [
+            'measured 40 frames of TitleScene, not the expected BraveAdventurerScene',
+            'no frame of the expected scene BraveAdventurerScene was measured',
+        ]
+
+    def test_frames_of_another_scene_among_the_expected_ones_are_flagged(self):
+        facts = _measured(
+            report_data=_rows(BraveAdventurerScene=30, PauseScene=5),
+            game_arguments=['--game', 'classic'],
+        )
+
+        assert facts['warnings'] == [
+            'measured 5 frames of PauseScene, not the expected BraveAdventurerScene'
+        ]
+
+    def test_without_an_expectation_one_scene_is_fine_and_mixed_scenes_are_flagged(self):
+        assert _measured(report_data=_rows(TitleScene=9))['warnings'] == []
+        assert _measured(report_data=_rows(TitleScene=9, BraveAdventurerScene=3))['warnings'] == [
+            'the frames mix scenes: BraveAdventurerScene, TitleScene'
+        ]
+
+    def test_the_summary_names_the_measured_run(self):
+        report_data = {
+            'environment': {},
+            'summary': {
+                'frames': 1,
+                'frame_seconds': {'median': 0.0, 'p95': 0.0, 'p99': 0.0, 'max': 0.0},
+                'interval_seconds': {'median': 0.0, 'p95': 0.0, 'p99': 0.0, 'max': 0.0},
+                'phase_seconds': {},
+                'gc_pause_seconds': {'median': 0.0, 'p95': 0.0, 'p99': 0.0, 'max': 0.0},
+                'rects': {'count': {'median': 0}, 'area': {'median': 0}},
+                'sprites_blitted': {'median': 0},
+                'hitches': [],
+            },
+            'measured_run': _measured(
+                report_data=_rows(BraveAdventurerScene=2), game_arguments=['--game', 'classic']
+            ),
+        }
+
+        text = '\n'.join(summary_lines(report_data=report_data))
+
+        assert 'Measured: brave-adventurer edition classic' in text
+        assert "scenes {'BraveAdventurerScene': 2}" in text
+        assert 'load average before [155.5, 150.25, 120.0] after [160.0, 152.0, 121.0]' in text
+
+
+class TestMainRecordsTheMeasuredRun:
+    """main() writes the measured_run into the report and fails a run in an unexpected scene."""
+
+    @staticmethod
+    def run_main(
+        *, mocker, tmp_path: Path, rows: dict[str, Any], extra: list[str]
+    ) -> tuple[int, dict]:
+        probe_report = {
+            'environment': {},
+            'loader_screens': [],
+            'surface_audit': None,
+            'summary': _summary_for_main(),
+            **rows,
+        }
+        mocker.patch.object(measure_browser_frames, 'find_chrome', return_value='chrome')
+        mocker.patch.object(measure_browser_frames, 'write_measurement_bundle')
+        mocker.patch.object(measure_browser_frames, 'run_chrome', return_value=probe_report)
+        mocker.patch.object(measure_browser_frames, 'report')
+        mocker.patch.object(
+            measure_browser_frames.os, 'getloadavg', side_effect=[LOAD_BEFORE, LOAD_AFTER]
+        )
+        output = tmp_path / 'report.json'
+        status = measure_browser_frames.main(['brave-adventurer', '--output', str(output), *extra])
+        return status, json.loads(output.read_text(encoding='utf-8'))
+
+    def test_a_run_in_the_expected_scene_succeeds_with_the_run_in_its_report(
+        self, mocker, tmp_path: Path
+    ):
+        status, written = self.run_main(
+            mocker=mocker,
+            tmp_path=tmp_path,
+            rows=_rows(PapyrusBraveAdventurerScene=2),
+            extra=['--', '--game', 'papyrus'],
+        )
+
+        assert status == 0
+        assert written['measured_run']['edition'] == 'papyrus'
+        assert written['measured_run']['load_average_before'] == list(LOAD_BEFORE)
+        assert written['measured_run']['load_average_after'] == list(LOAD_AFTER)
+
+    def test_a_run_in_an_unexpected_scene_fails_but_still_writes_its_report(
+        self, mocker, tmp_path: Path
+    ):
+        status, written = self.run_main(
+            mocker=mocker,
+            tmp_path=tmp_path,
+            rows=_rows(TitleScene=2),
+            extra=['--', '--game', 'papyrus'],
+        )
+
+        assert status == 1
+        assert written['measured_run']['warnings']
+
+
+def _summary_for_main() -> dict[str, Any]:
+    statistics = {'median': 0.0, 'p95': 0.0, 'p99': 0.0, 'max': 0.0}
+    return {
+        'frames': 2,
+        'frame_seconds': statistics,
+        'interval_seconds': statistics,
+        'phase_seconds': {},
+        'gc_pause_seconds': statistics,
+        'rects': {'count': {'median': 0}, 'area': {'median': 0}},
+        'sprites_blitted': {'median': 0},
+        'hitches': [],
+    }
