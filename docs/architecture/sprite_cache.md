@@ -166,10 +166,13 @@ a count that is not 0 is never stored: the sprite logs the same error on every l
 ## In the browser
 
 The code is the same, in Pyodide's in-memory files. `browser/browser_storage.py`'s
-`mount_engine_caches` mounts the sprite root on IndexedDB with the sound and font roots (one mount
-when they share a folder, as they do by default: `~/.cache/glitchygames`), loads what earlier
-visits stored, and flushes after each burst of written sprites (`observe_sprite_writes`, wired as
-`observe_sound_writes` is). The observers are the engine context's own list
+`mount_engine_caches` mounts every kind in `engine_cache_kinds.ENGINE_CACHE_KINDS` (sound, font
+and sprite: the engine's one list of persisted caches) on IndexedDB (one mount when roots share a
+folder, as they do by default: `~/.cache/glitchygames`), loads what earlier visits stored, and
+flushes after each burst of written files of any kind (each kind's `observe_writes`, here
+`observe_sprite_writes`). A new cache kind joins that list and is mounted and flushed with no
+edit to the page; `tests/test_engine_cache_kinds.py` fails on a `GLITCHYGAMES_*_CACHE_ROOT`
+variable in the source that no listed kind names. The observers are the engine context's own list
 (`SPRITE_WRITE_OBSERVERS_SLOT`; each layer tells it as `_new_layers` makes the layer), so the page
 registers before any layer exists and no module-level list was added. "Clear saved data" empties
 the mounted sprite folder with the rest. `zlib` and `numpy` are in Pyodide; `filelock` is never

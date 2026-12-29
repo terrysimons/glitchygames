@@ -349,16 +349,13 @@ def cache_observers() -> Iterator[list[types.ModuleType]]:
     Yields:
         list[types.ModuleType]: Append each loaded storage module here.
     """
-    from glitchygames.audio.disk_cache import stop_observing_sound_writes
-    from glitchygames.fonts.font_cache import stop_observing_font_writes
-    from glitchygames.sprites.disk_cache import stop_observing_sprite_writes
+    from glitchygames.engine_cache_kinds import ENGINE_CACHE_KINDS
 
     loaded: list[types.ModuleType] = []
     yield loaded
     for storage in loaded:
-        stop_observing_sound_writes(observer=storage.flush_after_cache_writes)
-        stop_observing_font_writes(observer=storage.flush_after_cache_writes)
-        stop_observing_sprite_writes(observer=storage.flush_after_cache_writes)
+        for kind in ENGINE_CACHE_KINDS:
+            kind.stop_observing_writes(observer=storage.flush_after_cache_writes)
 
 
 @pytest.fixture
@@ -587,6 +584,56 @@ def test_a_written_sprite_is_flushed(
 
     assert len(list(root.rglob('*.gsc'))) == 2
     assert file_system.write_backs == 1
+
+
+@pytest.mark.usefixtures('writable_font_cache')
+def test_every_listed_cache_kind_is_mounted_and_observed(
+    mocker: MockerFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    cache_observers: list[types.ModuleType],
+):
+    """The page's wiring iterates ENGINE_CACHE_KINDS: each kind, a real or a new one, is wired.
+
+    Each listed kind gets its own root, and a kind added to the list (the stand-in) has none of
+    its wiring written in the page: it is still mounted and its writes still ask for a flush.
+    """
+    from glitchygames import engine_cache_kinds
+    from glitchygames.engine_cache_kinds import ENGINE_CACHE_KINDS, EngineCacheKind
+
+    observed: dict[str, object] = {}
+
+    def recording_kind(*, kind: EngineCacheKind) -> EngineCacheKind:
+        def observe(*, observer: Callable[[Path], None]) -> None:
+            observed[kind.name] = observer
+            kind.observe_writes(observer=observer)
+
+        return kind.model_copy(update={'observe_writes': observe})
+
+    new_root = tmp_path / 'new-kind'
+    new_kind = EngineCacheKind(
+        name='new-kind',
+        root_variable='GLITCHYGAMES_NEW_KIND_CACHE_ROOT',
+        root=lambda: new_root,
+        observe_writes=lambda *, observer: observed.update({'new-kind': observer}),
+        stop_observing_writes=lambda *, observer: None,
+    )
+    for kind in ENGINE_CACHE_KINDS:
+        monkeypatch.setenv(kind.root_variable, str(tmp_path / kind.name))
+    monkeypatch.setattr(
+        engine_cache_kinds,
+        'ENGINE_CACHE_KINDS',
+        (*(recording_kind(kind=kind) for kind in ENGINE_CACHE_KINDS), new_kind),
+    )
+    storage, file_system = load_browser_storage(mocker=mocker)
+    cache_observers.append(storage)
+
+    asyncio.run(storage.mount_engine_caches())
+
+    names = [kind.name for kind in ENGINE_CACHE_KINDS]
+    assert file_system.mounted == [str(tmp_path / name) for name in names] + [str(new_root)]
+    assert set(observed) == {*names, 'new-kind'}
+    assert all(observer == storage.flush_after_cache_writes for observer in observed.values())
 
 
 def test_the_folders_to_mount_hold_every_root_once_whichever_holds_which(
