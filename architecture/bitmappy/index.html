@@ -611,6 +611,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#replacing-the-sprite-asks-first-with-unsaved-changes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Replacing the sprite asks first with unsaved changes
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -3241,6 +3252,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#replacing-the-sprite-asks-first-with-unsaved-changes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Replacing the sprite asks first with unsaved changes
+      
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -3476,8 +3498,12 @@ the remedy; <code>--replay-trace OLD --rebaseline NEW --headless</code> converts
   message) and no second target handles the file. The film strips and the canvas take the same
   picture formats (.png, .jpg, .jpeg, .bmp, .gif: the one list <code>PICTURE_EXTENSIONS</code> in
   <code>drop_answer.py</code>, read by both and by the refusals), the canvas also sprite files (.toml); every
-  picture is converted in memory as a .png is. A drop on no target says nothing
-  (bugs/2026-12-27-bitmappy-drops-that-are-not-taken-say-why.md). In a
+  picture is converted in memory as a .png is. A film strip that raises during a drop refuses it
+  with its error, shown through the failed load's own message: the strips after it and the canvas
+  are not asked. A drop on no target says nothing
+  (bugs/2026-12-27-bitmappy-drops-that-are-not-taken-say-why.md). A good drop leaves the canvas's
+  pixel list and redraw to the canvas's own load: the drop sets nothing up a second time
+  (bugs/2026-12-28-bitmappy-drop-path-follow-ups.md). In a
   browser a Save whose download the page cannot start is shown like a failed save ("Error saving
   NAME: why") and does not count as saved.</p>
 <h2 id="bootstrap-main-loop">Bootstrap &amp; Main Loop<a class="headerlink" href="#bootstrap-main-loop" title="Permanent link">#</a></h2>
@@ -3541,6 +3567,15 @@ is the editor's own code (<code>src/apps/bitmappy/src/bitmappy/</code>); the Eng
   to end and then ends the worker at once, whatever it is doing. An editor that is only suspended
   keeps its worker.</li>
 </ul>
+<p>The worker is a <code>spawn</code> child, so it inherits none of the editor's logging handlers. Its log lines
+reach the game's log through a pipe (<code>src/glitchygames/worker_log_relay.py</code>): the worker sends every
+record at or above the lowest level the editor logs at, when the relay was made
+(<code>send_logs_to_parent</code>: one <code>PipeHandler</code> on its root logger, nothing on its own standard error),
+and <code>AIManager.setup()</code> starts a <code>WorkerLogRelay</code> thread, before the worker, that hands each record
+to the logger of the same name in the editor, so the editor's handlers write it and the editor's
+levels (<code>--log-level</code>) decide. <code>AIManager.cleanup()</code> stops the thread after the worker has ended;
+the thread also ends by itself when the worker dies, and a record cut short by a kill is lost. The
+<abbr title="Artificial intelligence: here, the local AI service's language models">AI</abbr> is off in the browser, so nothing starts there.</p>
 <h3 id="ai-requests-seeds-and-failure-logs"><abbr title="Artificial intelligence: here, the local AI service's language models">AI</abbr> requests: seeds and failure logs<a class="headerlink" href="#ai-requests-seeds-and-failure-logs" title="Permanent link">#</a></h3>
 <p>Every <abbr title="Artificial intelligence: here, the local AI service's language models">AI</abbr> sprite request has a seed, and every failed attempt logs what it asked and what came back
 (<code>src/glitchygames/ai/request_log.py</code>, shared by <code>AIManager</code> and the sprite generation service).</p>
@@ -3786,8 +3821,11 @@ edit), the window's close button, Cmd+Q on macOS
 (<abbr title="Simple DirectMedia Layer: the library under pygame-ce that opens windows, plays sound and reads input">SDL</abbr> sends the last two as QUIT), and a controller's Back (<code>on_controller_button_down_event</code> calls
 <code>scene_manager.quit()</code>).</p>
 <ul>
-<li>Unsaved changes: <code>AnimatedCanvasSprite.content_fingerprint()</code> digests what Save would write
-  (each animation's name, and each frame's size, duration and pixels). The editor keeps the
+<li>Unsaved changes: <code>AnimatedCanvasSprite.content_fingerprint()</code> digests what Save would write: the
+  text the sprite's one writer (<code>AnimatedSprite.to_text()</code>) produces for a new file, so every field
+  the file holds counts (hitboxes, loop flags, frame intervals, animation order, the frame anchor,
+  transitions, tags, as well as names, durations and pixels), and a field the writer gains counts
+  with no change here. The editor keeps the
   fingerprint from the last save that worked, the last load of a file of the user's (<code>--file</code>,
   the Load dialog, a drop, the browser's opened file), or new canvas (<code>remember_content_as_saved</code>,
   called by the Save dialog's <code>on_saved</code> once the whole save worked, written and in a browser
@@ -3807,6 +3845,61 @@ edit), the window's close button, Cmd+Q on macOS
 <li>Every dialog (the prompt, Save, Load, New, Delete) pauses the editor, so returning from one
   never runs the editor's <code>setup()</code> again (which would reopen <code>--file</code> over the drawing).</li>
 </ul>
+<h3 id="replacing-the-sprite-asks-first-with-unsaved-changes">Replacing the sprite asks first with unsaved changes<a class="headerlink" href="#replacing-the-sprite-asks-first-with-unsaved-changes" title="Permanent link">#</a></h3>
+<p>Load (the dialog, and the browser's file picker), New, a file dropped on the canvas and an <abbr title="Artificial intelligence: here, the local AI service's language models">AI</abbr>
+sprite all replace the canvas's content. They go through one guard,
+<code>BitmapEditorScene.replace_content_after_asking(what=..., proceed=..., declined=...)</code>
+(<code>protocols.ReplacesContentAfterAsking</code> is what the managers see of it). <code>--file</code> at start-up is
+the one replacement outside it: nothing is open yet, so nothing can be lost.</p>
+<ul>
+<li>Nothing unsaved (<code>has_unsaved_changes()</code> false): <code>proceed</code> runs at once.</li>
+<li>Unsaved changes: the editor shows the replace prompt, built as the quit prompt is (the engine's
+  <code>ConfirmationDialogScene</code>; the editor pauses beneath it): Save... (focused), Discard changes,
+  Cancel (Esc, B). Save... opens <code>SaveDialogScene</code>, and <code>proceed</code> runs only once the save worked
+  (a cancelled or failed save goes back to the editor with nothing replaced). Discard changes
+  runs <code>proceed</code>. Cancel runs nothing: the pixels, the undo history and the film strips are
+  untouched, the dropped file is not loaded; <code>declined</code> tells whoever asked.</li>
+<li>The prompt shows when the editor is the active scene with nothing else queued. A Load or New
+  dialog closes first (its dismissal would clear a prompt queued by its own callback), so the
+  prompt appears a frame after the dialog.</li>
+<li>An <abbr title="Artificial intelligence: here, the local AI service's language models">AI</abbr> answer is held by the prompt like any other replacement. Answers that arrive meanwhile
+  stay in the response queue (<code>AIManager.check_responses</code> stops reading while
+  <code>replacement_is_waiting</code>) and are offered after the first is answered, so none is dropped
+  silently. Cancel on an answer says so in the <abbr title="Artificial intelligence: here, the local AI service's language models">AI</abbr> text box and drops that request.</li>
+<li>Every end of a request that is not <code>proceed</code> runs <code>declined</code>: Cancel, a cancelled Save dialog
+  and a failed save alike (the editor sees a request still awaiting its save once the Save
+  dialog is gone, <code>_decline_a_replacement_whose_save_did_not_work</code>). An <abbr title="Artificial intelligence: here, the local AI service's language models">AI</abbr> answer is therefore
+  never lost silently: it says "your drawing was kept" and its request is cleaned up.</li>
+<li>A newer request replaces a waiting one that has not been shown yet; the older counts as
+  declined, and the text box says "<what> was dropped: a newer request replaced it." (the <abbr title="Artificial intelligence: here, the local AI service's language models">AI</abbr>'s
+  own notice wins for an <abbr title="Artificial intelligence: here, the local AI service's language models">AI</abbr> answer). When a waiting request finally shows, what is unsaved is
+  checked again: if nothing is left to lose, it proceeds without asking.</li>
+<li>A window close while the prompt is up follows the quit prompt: the editor says no
+  (<code>ConfirmationDialogScene.agrees_to_quit</code> passes to the editor) and the prompt stays until it
+  is answered.</li>
+<li>A file is read before it asks. Load, the picker and a drop call
+  <code>AnimatedCanvasSprite.read_file_for_loading</code>, which reads and checks the file (the Load rules:
+  unreadable, unknown version, nothing to draw, too large for the canvas area, a picture that
+  cannot be converted) without touching the canvas. A refused file shows only its error notice,
+  no prompt. A good file over unsaved work asks, and <code>proceed</code> hands the sprite already read to
+  <code>on_load_file_event(read_sprite=...)</code>, so the file is parsed once.</li>
+<li>An <abbr title="Artificial intelligence: here, the local AI service's language models">AI</abbr> answer replaces an untouched <abbr title="Artificial intelligence: here, the local AI service's language models">AI</abbr> result without asking. After an answer loads, the <abbr title="Artificial intelligence: here, the local AI service's language models">AI</abbr>
+  manager calls <code>remember_content_as_ai_result</code>, which keeps the canvas's <code>content_fingerprint</code>
+  (the one path the quit prompt uses). The next answer passes <code>replaces_ai_result=True</code>: while the
+  canvas still equals that fingerprint nothing of the player's is in it, so no prompt; any edit
+  makes it ask, except that undoing back to exactly the <abbr title="Artificial intelligence: here, the local AI service's language models">AI</abbr>'s result counts as untouched again.
+  Load, New and a drop still ask over an untouched <abbr title="Artificial intelligence: here, the local AI service's language models">AI</abbr> result.</li>
+<li>The guard is enforced at run time, not only by a source scan: <code>proceed</code> runs inside
+  <code>BitmapEditorScene.replacing_content()</code>, and the canvas's load (<code>on_load_file_event</code>) and the
+  new-canvas step raise <code>RuntimeError</code> unless it is open (<code>content_replacement_is_open</code>). A path
+  that goes around the guard (an alias, a <code>getattr</code>, a call of a private step) fails when it runs.
+  <code>--file</code> at start-up opens it itself. <code>read_file_for_loading</code> is not gated: it only reads, and
+  runs before the guard on purpose.</li>
+</ul>
+<p><code>tests/test_bitmappy_replace_prompt.py</code> drives every path with posted input through each choice,
+and an invariant test lists every caller of the canvas's <code>on_load_file_event</code> and fails on a new
+one, so no path can replace the sprite without joining the guard; plants of an alias, a
+<code>getattr</code> and a private-step call assert the run-time refusal.</p>
 <p>Replays: the bundled demo (<code>src/apps/bitmappy/src/bitmappy/demos/drawing.jsonl.gz</code>) ends by
 frame count, the supervisor setting <code>quit_requested</code> with no QUIT event, so the prompt never
 appears in it; Bitmappy has no golden replay. A viewer's window close ends a replay whatever the
@@ -4192,7 +4285,7 @@ workarounds are in <code>CONTROLLER_CONTROLS_README.md</code> at the repository 
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 28, 2026 11:55:49 UTC">December 28, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 29, 2026 04:34:30 UTC">December 29, 2026</span>
   </span>
 
     

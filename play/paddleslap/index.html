@@ -62,6 +62,16 @@
       background: rgba(0, 0, 0, 0.6); color: #fff; font-size: 1.5rem; cursor: pointer;
     }
     #status { font-size: 0.9rem; opacity: 0.7; }
+    /* Page chrome above the game: its title and the "Clear saved data" button (browser_storage.py
+       enables it once the storage is mounted). Never inside the canvas's frame */
+    #page-chrome { display: flex; align-items: baseline; gap: 12px; }
+    #game-title { margin: 0; font-size: 1.1rem; font-weight: 600; }
+    #clear-saved-data {
+      font: inherit; font-size: 0.8rem; padding: 2px 8px; color: var(--page-text);
+      background: transparent; border: 1px solid var(--page-text); border-radius: 4px;
+      opacity: 0.7; cursor: pointer; user-select: none;
+    }
+    #clear-saved-data:disabled { opacity: 0.3; cursor: default; }
 
     /* Touch controls (touch_controls.js; shown on touch devices with body.touch). Portrait:
        below the game; landscape: over its bottom corners, with the game as tall as the screen.
@@ -91,6 +101,7 @@
     .touch-key-name { font-size: 0.7rem; opacity: 0.75; }
     @media (orientation: landscape) {
       body.touch main { padding: 0; }
+      body.touch #page-chrome { display: none; }
       body.touch #canvas { width: auto; height: auto; max-height: 100vh; }
       body.touch #touch-controls {
         position: fixed; left: 0; right: 0; bottom: 0; max-width: none; padding: 12px;
@@ -104,6 +115,10 @@
 </head>
 <body>
   <main>
+    <header id="page-chrome">
+      <h1 id="game-title">Paddle Slap</h1>
+      <button id="clear-saved-data" type="button" disabled>Clear saved data</button>
+    </header>
     <div id="frame">
       <canvas id="canvas" width="800" height="480"></canvas>
       <div id="start-overlay">Click to play</div>
