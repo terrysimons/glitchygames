@@ -67,14 +67,16 @@ from glitchygames.audio.disk_cache import (
 from glitchygames.audio.spec import AUDIO_RENDER_VERSION
 from glitchygames.cache_inventory_kinds import (
     CacheKind,
+    DamagedFile,
     FoundFolder,
     engine_versions_to_remove,
     find_numbered_folders,
     find_version_folders,
     remove_folders,
     remove_if_empty,
+    verify_folders,
 )
-from glitchygames.disk_cache_files import ENGINE_CACHE_FOLDER, read_whole
+from glitchygames.disk_cache_files import ENGINE_CACHE_FOLDER
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -166,20 +168,6 @@ class ClearReport(BaseModel):
 
     removed_sounds: int
     freed_bytes: int
-
-
-class DamagedFile(BaseModel):
-    """A sound file that is not well formed (rule 5).
-
-    Attributes:
-        path: The file.
-        reason: Why.
-    """
-
-    model_config = ConfigDict(frozen=True, extra='forbid')
-
-    path: Path
-    reason: str
 
 
 class VerifyReport(BaseModel):
@@ -371,24 +359,13 @@ def verify(*, root: Path | str, game: str | None = None) -> VerifyReport:
     Returns:
         What was checked and found.
     """
-    checked = 0
-    damaged: list[DamagedFile] = []
-    for folder in inventory(root=root).folders:
-        if game is not None and folder.game != game:
-            continue
-        for path in sorted(folder.path.rglob(f'*{SOUND_SUFFIX}')):
-            checked += 1
-            try:
-                data = read_whole(path=path)
-            except OSError as error:
-                damaged.append(
-                    DamagedFile(path=path, reason=f'cannot be read: {error.strerror or error}')
-                )
-                continue
-            problem = file_problem(data)
-            if problem is not None:
-                damaged.append(DamagedFile(path=path, reason=problem))
-    return VerifyReport(checked=checked, damaged=tuple(damaged))
+    folders = [
+        found
+        for found in find_version_folders(root=Path(root), kind=SOUND_KIND)
+        if game is None or found.game == game
+    ]
+    verified = verify_folders(folders=folders, kind=SOUND_KIND, file_problem=file_problem)
+    return VerifyReport(checked=verified.checked, damaged=verified.damaged)
 
 
 def fill(*, root: Path | str, game_name: str, sounds: Sequence[SoundSource]) -> FillReport:

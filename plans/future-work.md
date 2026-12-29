@@ -1868,8 +1868,9 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
   shipped sprites about a third faster, bugs/2026-12-28-sprite-frame-images-were-built-pixel-by-pixel.md)
   and the plan stage (colors and pixel tuples, once per glyph:
   bugs/2026-12-28-sprite-plan-stage-looked-up-every-pixel.md) are done; the disk cache's layer and
-  file format (step 2) and its use by every load (step 3: `--sprite-cache`) are built; steps 4-6
-  (the measurement of stored surfaces, the inventory and tools, the browser) are not started. Bitmappy's per-pixel `set_at` loops
+  file format (step 2), its use by every load (step 3: `--sprite-cache`) and the inventory API and
+  the five `sprite-cache-*` tools with the sweep of older compile versions (step 5) are built;
+  steps 4 and 6 (the measurement of stored surfaces, the browser) are not started. Bitmappy's per-pixel `set_at` loops
   (`BitmappySprite.inflate`, the canvas's two surface builders, the alpha slider's border) are
   one array write each too (bugs/2026-12-28-bitmappy-pixel-loops-were-built-one-set-at-per-pixel.md).
   The editor's two glyph decoders (the save's kept-rows check and `_glyph_colors`) read the

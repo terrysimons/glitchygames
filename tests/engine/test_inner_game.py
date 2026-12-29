@@ -1894,6 +1894,16 @@ class TestRefusals:
         assert is_refused_argument(argument='--sound-cache-l')
         assert is_refused_argument(argument='--sound-cache-fi')
 
+    @pytest.mark.parametrize('action', ['list', 'size', 'verify', 'clear', 'fill'])
+    def test_a_sprite_cache_tool_flag_is_refused_but_the_sprite_cache_mode_is_the_engines(
+        self, action: str
+    ):
+        """--sprite-cache is the cache mode and begins every --sprite-cache-<action> tool flag."""
+        assert is_refused_argument(argument=f'--sprite-cache-{action}')
+        assert is_refused_argument(argument=f'--sprite-cache-{action[:2]}')
+        assert not is_refused_argument(argument='--sprite-cache')
+        assert not is_refused_argument(argument='--sprite-cache=ram')
+
     def test_a_cluster_whose_value_holds_a_refused_letter_is_the_games(
         self, stand_in: StandInGame, recording: Path
     ):

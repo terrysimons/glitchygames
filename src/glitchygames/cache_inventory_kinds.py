@@ -15,7 +15,11 @@ with the kind's suffix: a write's temporary files and the empty lock files are l
 makes a version stale, what the reports are called and what a file holds stay with each cache
 (``audio.cache_inventory``).
 
-This module imports pydantic and the standard library.
+``verify_folders`` reads every file of the kind back and lists the damaged ones (the sound
+cache's ``file_problem`` and the sprite cache's are the callers' checks), so both caches' ``verify``
+walk and report the same way.
+
+This module imports pydantic, the standard library and ``glitchygames.disk_cache_files``.
 """
 
 from __future__ import annotations
@@ -26,8 +30,10 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, ConfigDict
 
+from glitchygames.disk_cache_files import read_whole
+
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
 
 class CacheKind(BaseModel):
@@ -77,6 +83,34 @@ class RemovedTotals(BaseModel):
 
     file_count: int
     size_bytes: int
+
+
+class DamagedFile(BaseModel):
+    """A cache file that is not well formed.
+
+    Attributes:
+        path: The file.
+        reason: Why.
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    path: Path
+    reason: str
+
+
+class VerifiedFiles(BaseModel):
+    """What ``verify_folders`` found.
+
+    Attributes:
+        checked: Files read.
+        damaged: The ones not well formed, in folder then path order.
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    checked: int
+    damaged: tuple[DamagedFile, ...]
 
 
 def find_version_folders(*, root: Path, kind: CacheKind) -> list[FoundFolder]:
@@ -152,6 +186,43 @@ def remove_folders(*, folders: Sequence[FoundFolder], empty_parent_levels: int) 
         file_count=sum(folder.file_count for folder in folders),
         size_bytes=sum(folder.size_bytes for folder in folders),
     )
+
+
+def verify_folders(
+    *,
+    folders: Sequence[FoundFolder],
+    kind: CacheKind,
+    file_problem: Callable[[bytes], str | None],
+) -> VerifiedFiles:
+    """Read every file of a kind in some folders back and report the damaged ones.
+
+    Nothing is removed: a cache's own read already deletes a file it cannot use, but silently.
+
+    Args:
+        folders: The version folders to read (``find_version_folders``).
+        kind: What the folders' files are called.
+        file_problem: The cache's check of one file's bytes: why it is not well formed, or None.
+
+    Returns:
+        How many files were read, and each damaged one with why (a file that cannot be read
+        counts as damaged).
+    """
+    checked = 0
+    damaged: list[DamagedFile] = []
+    for folder in folders:
+        for path in sorted(folder.path.rglob(f'*{kind.file_suffix}')):
+            checked += 1
+            try:
+                data = read_whole(path=path)
+            except OSError as error:
+                damaged.append(
+                    DamagedFile(path=path, reason=f'cannot be read: {error.strerror or error}')
+                )
+                continue
+            problem = file_problem(data)
+            if problem is not None:
+                damaged.append(DamagedFile(path=path, reason=problem))
+    return VerifiedFiles(checked=checked, damaged=tuple(damaged))
 
 
 def engine_versions_to_remove(

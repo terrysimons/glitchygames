@@ -25,7 +25,7 @@ sequenceDiagram
 
     INIT->>PARSER: ArgumentParser("Bitmappy version 1.0")
     INIT->>ENGINE: GameEngine.args(parser)
-    Note over ENGINE: Layer 1<br/>Graphics Options (20)<br/>Diagnostics Options (70, 4 hidden)<br/>Feature Flags (2)
+    Note over ENGINE: Layer 1<br/>Graphics Options (20)<br/>Diagnostics Options (75, 4 hidden)<br/>Feature Flags (2)
     loop for each of the 12
         ENGINE->>MANAGERS: manager.args(parser)
     end
@@ -58,7 +58,7 @@ flowchart TB
     L1 --> L2 --> L3
 ```
 
-In `--help` (Bitmappy's or Paddle Slap's) the groups hold 20 Graphics, 66 Diagnostics (4 more
+In `--help` (Bitmappy's or Paddle Slap's) the groups hold 20 Graphics, 71 Diagnostics (4 more
 hidden), 2 Feature Flags, 2 Controller, 7 Font, 5 Game and 2 Midi options, then the game's own; the
 eight empty groups are left out. Most of the Diagnostics options are the recording, replay and
 measurement tools' ([Tool flags](#tool-flags)). The
@@ -353,10 +353,10 @@ says where the rest come from.
 
 #### Tool flags
 
-Every recording, replay, measurement, sound tool, sound-cache and font-cache tool
+Every recording, replay, measurement, sound tool, sound-cache, sprite-cache and font-cache tool
 (`font-cache-list`, `font-cache-verify`, `font-cache-clear`, `font-cache-fill`, `font-credits`)
 is described once, in `TOOLS` in `src/glitchygames/replay/tools/registry.py`, and
-`add_game_flags()` adds each tool's flag and its options to this Diagnostics group: 61 tool
+`add_game_flags()` adds each tool's flag and its options to this Diagnostics group: 66 tool
 options (`--verify`, `--measure`, `--report`, `--compare-trace`, `--sound-render`,
 `--input-script`, `--only`, `--force`, `--accept-terms` and the rest, the two hidden ones
 included), beside the engine's own diagnostics. The same table builds the `glitchygames` subcommands, so a tool is the
