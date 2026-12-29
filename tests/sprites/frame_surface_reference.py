@@ -372,3 +372,43 @@ def surface_identity(surface: pygame.Surface) -> tuple[object, ...]:
         surface.get_colorkey(),
         pygame.image.tobytes(surface, 'RGBA'),
     )
+
+
+def canonical_pixels_per_pixel(
+    pixels: Sequence[tuple[int, int, int, int]],
+) -> list[tuple[int, int, int, int]]:
+    """Make each pixel canonical one call at a time, as ``sprite_text_from_frames`` did.
+
+    Returns:
+        The pixels; a fully transparent one is the transparency key.
+
+    """
+    return [canonical_pixel_per_pixel(pixel=pixel) for pixel in pixels]
+
+
+def canonical_pixel_per_pixel(*, pixel: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
+    """The old ``sprite_text._canonical_pixel``: alpha 0 is the key, whatever its RGB.
+
+    Returns:
+        The pixel, or the transparency key (magenta at alpha 0) when its alpha is 0.
+
+    """
+    if pixel[3] == 0:
+        return (*MAGENTA_TRANSPARENCY_KEY, 0)
+    return pixel
+
+
+def rgba_pixels_per_pixel(pixels: Sequence[tuple[int, ...]]) -> list[tuple[int, int, int, int]]:
+    """Convert pixels to RGBA one at a time, as the canvas's ``get_pixel_data`` did.
+
+    Returns:
+        Each pixel as RGBA, an RGB pixel fully opaque.
+
+    """
+    rgba_pixels: list[tuple[int, int, int, int]] = []
+    for pixel in pixels:
+        if len(pixel) == RGBA_COMPONENT_COUNT:
+            rgba_pixels.append((pixel[0], pixel[1], pixel[2], pixel[3]))
+        else:
+            rgba_pixels.append((pixel[0], pixel[1], pixel[2], MAX_COLOR_CHANNEL_VALUE))
+    return rgba_pixels

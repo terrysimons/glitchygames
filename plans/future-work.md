@@ -1871,7 +1871,9 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
   palette once per glyph too (bugs/2026-12-28-editor-glyph-decoders-looked-up-every-pixel.md), and
   so do the by-color save writer, `SpriteFrame.get_pixel_data` (and `surface_rgba_pixels`) and
   the editor's pan, ASCII-view and pixel-string loops
-  (bugs/2026-12-28-editor-per-pixel-loops-sweep-two.md); what that sweep left is listed there.
+  (bugs/2026-12-28-editor-per-pixel-loops-sweep-two.md); the save-from-surface transparent-key
+  step and the canvas's RGBA copies followed (bugs/2026-12-29-editor-save-pixel-loops-sweep-three.md,
+  which lists what was measured and left).
 - **A faster ball-collision pass** (2026-12-28). The multi-ball tests' collision pass tests every
   pair of balls every frame (`MultiBallTestBase.handle_ball_collisions`), so its cost grows with
   the square of the ball count: about 3.4 seconds per simulated second at 500 balls. The extreme

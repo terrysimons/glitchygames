@@ -17,6 +17,7 @@ from pydantic import BaseModel
 from glitchygames.checks import required
 from glitchygames.color import RGBA_COMPONENT_COUNT, TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites.constants import DEFAULT_FILE_FORMAT
+from glitchygames.sprites.pixel_utils import rgba_pixels_of
 from glitchygames.ui.checkerboard import (
     checkerboard_surface,
     draw_color_over,
@@ -269,15 +270,8 @@ class AnimatedCanvasInterface:
         pixels: list[tuple[int, ...]] = frame.get_pixel_data()
 
         # Ensure all pixels are RGBA format
-        rgba_pixels: list[tuple[int, int, int, int]] = []
-        for pixel in pixels:
-            if len(pixel) == RGBA_COMPONENT_COUNT:
-                rgba_pixels.append((pixel[0], pixel[1], pixel[2], pixel[3]))
-            else:
-                # Convert RGB to RGBA with full opacity
-                rgba_pixels.append((pixel[0], pixel[1], pixel[2], 255))
-
-        return rgba_pixels
+        # (each distinct pixel converted once, an RGB pixel fully opaque)
+        return rgba_pixels_of(pixels)
 
     def set_pixel_data(self, pixels: list[tuple[int, int, int, int]]) -> None:
         """Set the pixel data from a list of RGBA tuples."""
