@@ -339,3 +339,8 @@ phases with the debug overlay's panels. Reports are `build/browser-probe/GAME-LA
 - A game that plays through an AudioWorklet instead of a script processor shows no audio data.
 - The frame probe's own report (`--frame-probe`) comes with the run's scene and edition fields
   where `measure_browser_frames.py` records them (its report's `environment`).
+- With `--frame-probe` the probe measures one scene's frames: a game that opens on a title or
+  launcher screen needs its play scene named (`--scene CLASS_NAME`; Brave Adventurer's Classic
+  game and Zombies already have a default), or the window closes on the title screen before the
+  play phase and no blit is timed. `--screenshots` saves each phase's last screen beside the
+  report, to check what was on screen while it was measured.

@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import contextlib
 import functools
 import json
@@ -126,6 +127,10 @@ CONSOLE_TAIL_LINES: Final = 30
 # Seconds the page may take to say it is ready for the click
 READY_TIMEOUT_SECONDS: Final = 180.0
 # The seconds the frame-phase probe measures, after its warmup, when asked for
+# The scene the frame probe measures for each game: the one the probe's play phase is in. A game
+# with a title or launcher screen first needs its play scene named, or the probe measures the
+# title screen, ends before the play phase and times no blit
+PROBE_SCENES: Final = {**DEFAULT_SCENES, 'brave-adventurer': 'BraveAdventurerScene'}
 FRAME_PROBE_SECONDS: Final = 10.0
 FRAME_PROBE_WARMUP_SECONDS: Final = 2.0
 
@@ -161,8 +166,14 @@ class ProbeOptions(BaseModel):
     input_mode: InputMode = 'wiggle'
     # Also build the frame-phase probe into the bundle and report it (a bundle built here only)
     frame_probe: bool = False
+    # With the frame probe, measure only frames of the scene with this class name (None: the
+    # game's play scene from PROBE_SCENES, else the first scene the page shows)
+    scene: str | None = None
     # With the frame probe, time each blit too
     blit_timing: bool = False
+    # Save a screenshot at the end of each phase beside the report (OUTPUT-PHASE.png): what the
+    # game was showing while it was measured (a title screen costs less than a play scene)
+    screenshots: bool = False
     headed: bool = False
     chrome: str | None = None
     trace_path: Path | None = None
@@ -305,6 +316,18 @@ class Recorder:
         ]
 
 
+async def save_screenshot(*, session: DevToolsSession, path: Path) -> None:
+    """Save the page as it shows now to ``path`` (a PNG)."""
+    answer = await session.send('Page.captureScreenshot', format='png')
+    write_png(path=path, encoded=answer['data'])
+
+
+def write_png(*, path: Path, encoded: str) -> None:
+    """Write DevTools' base64 screenshot to ``path``, making its folder."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(base64.b64decode(encoded))
+
+
 def browser_websocket_address(*, devtools_port: int) -> str:
     """Return the address of Chrome's browser-level DevTools endpoint.
 
@@ -376,6 +399,11 @@ async def run_phases(*, watcher: PageWatcher, recorder: Recorder, options: Probe
         await recorder.mark(name=f'{phase}_start', measure=True)
         await play_for(watcher=watcher, seconds=options.seconds, input_mode=options.input_mode)
         await recorder.mark(name=f'{phase}_end', measure=True)
+        if options.screenshots:
+            await save_screenshot(
+                session=session,
+                path=options.output.with_name(f'{options.output.stem}-{phase}.png'),
+            )
         if index >= 1:
             await press(session=session, key='next_panel')
 
@@ -504,7 +532,7 @@ def frame_probe_settings(*, options: ProbeOptions) -> dict[str, object] | None:
     return {
         'measure_seconds': FRAME_PROBE_SECONDS,
         'warmup_seconds': FRAME_PROBE_WARMUP_SECONDS,
-        'scene_name': DEFAULT_SCENES.get(options.game),
+        'scene_name': options.scene or PROBE_SCENES.get(options.game),
         'time_blits': options.blit_timing,
     }
 
@@ -586,7 +614,13 @@ def run_arguments(*, parser: argparse.ArgumentParser) -> None:
         '--input', choices=('wiggle', 'none'), default='wiggle', help='what to press'
     )
     parser.add_argument('--frame-probe', action='store_true', help='also run the frame-phase probe')
+    parser.add_argument(
+        '--scene', default=None, help='with the frame probe, measure this scene class only'
+    )
     parser.add_argument('--blit-timing', action='store_true', help='with it, time each blit')
+    parser.add_argument(
+        '--screenshots', action='store_true', help='save a screenshot at the end of each phase'
+    )
     parser.add_argument('--trace', type=Path, default=None, help='also save a Chrome trace here')
     parser.add_argument('--chrome', default=None, help='the Chrome or Chromium binary')
     parser.add_argument('--headed', action='store_true', help='use a visible browser window')
@@ -622,7 +656,9 @@ def options_from(*, arguments: argparse.Namespace) -> ProbeOptions:
         start_keys=not arguments.no_start_keys,
         input_mode=arguments.input,
         frame_probe=arguments.frame_probe,
+        scene=arguments.scene,
         blit_timing=arguments.blit_timing,
+        screenshots=arguments.screenshots,
         headed=arguments.headed,
         chrome=arguments.chrome,
         trace_path=arguments.trace,

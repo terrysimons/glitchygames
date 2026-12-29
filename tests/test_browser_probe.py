@@ -10,6 +10,7 @@ page: a test checks that the names the driver calls are the ones the file define
 from __future__ import annotations
 
 import asyncio
+import base64
 import contextlib
 import http.server
 import json
@@ -195,6 +196,29 @@ class TestPlanning:
         assert settings['scene_name'] == 'TitleScene'
         assert {'measure_seconds', 'warmup_seconds'} <= set(settings)
 
+    def test_brave_adventurer_is_measured_in_its_play_scene_not_its_launcher(self, tmp_path: Path):
+        # Seen in the first real run: with no scene named, the probe measured the launcher's
+        # title screen, ended before the play phase and timed no blit
+        settings = frame_probe_settings(
+            options=options_for(tmp_path=tmp_path, game='brave-adventurer', frame_probe=True)
+        )
+
+        assert settings is not None
+        assert settings['scene_name'] == 'BraveAdventurerScene'
+
+    def test_a_scene_named_on_the_command_line_wins(self, tmp_path: Path):
+        settings = frame_probe_settings(
+            options=options_for(
+                tmp_path=tmp_path,
+                game='brave-adventurer',
+                frame_probe=True,
+                scene='PapyrusBraveAdventurerScene',
+            )
+        )
+
+        assert settings is not None
+        assert settings['scene_name'] == 'PapyrusBraveAdventurerScene'
+
 
 class TestCommandLine:
     """The options surface."""
@@ -230,6 +254,7 @@ class TestCommandLine:
             '--debug-panels',
             '7',
             '--press-download-key',
+            '--screenshots',
             '--no-start-keys',
             '--input',
             'none',
@@ -256,6 +281,7 @@ class TestCommandLine:
             False,
             'none',
         )
+        assert options.screenshots is True
         assert options.trace_path == tmp_path / 't.json'
         assert (options.chrome, options.headed, options.timeout_seconds) == ('chrome', True, 9.0)
         assert options.game_arguments == ('--game', 'classic')
@@ -521,13 +547,7 @@ class StandInDevTools:
         """
         method = message['method']
         if method == 'Runtime.evaluate':
-            expression = message['params']['expression']
-            if expression == browser_probe.SNAPSHOT_EXPRESSION:
-                self.snapshot_calls += 1
-                return {'result': {'value': self.snapshot()}}
-            if 'start-overlay' in expression:
-                return {'result': {'value': [10.0, 20.0]}}
-            return {'result': {}}
+            return self.evaluated(expression=message['params']['expression'])
         if method == 'Performance.getMetrics':
             self.clock += 1.0
             return {
@@ -536,13 +556,27 @@ class StandInDevTools:
                     {'name': 'TaskDuration', 'value': self.clock / 4},
                 ]
             }
-        if method == 'SystemInfo.getProcessInfo':
-            return {
-                'processInfo': [
-                    {'type': 'renderer', 'id': 7, 'cpuTime': self.clock / 2},
-                ]
-            }
-        return {}
+        known: dict[str, dict[str, Any]] = {
+            'Page.captureScreenshot': {'data': base64.b64encode(b'png-bytes').decode()},
+            'SystemInfo.getProcessInfo': {
+                'processInfo': [{'type': 'renderer', 'id': 7, 'cpuTime': self.clock / 2}]
+            },
+        }
+        return known.get(method, {})
+
+    def evaluated(self, *, expression: str) -> dict[str, Any]:
+        """Answer ``Runtime.evaluate``: the hooks' snapshot, the overlay's middle, or nothing.
+
+        Returns:
+            The result.
+
+        """
+        if expression == browser_probe.SNAPSHOT_EXPRESSION:
+            self.snapshot_calls += 1
+            return {'result': {'value': self.snapshot()}}
+        if 'start-overlay' in expression:
+            return {'result': {'value': [10.0, 20.0]}}
+        return {'result': {}}
 
     def snapshot(self) -> str:
         """Return what the hooks' ``snapshot`` returns: the page's data as a JSON string.
@@ -747,6 +781,28 @@ class TestProbingAPage:
             'play_start',
             'play_end',
         ]
+
+    def test_a_screenshot_of_each_phase_is_saved_beside_the_report_when_asked(
+        self, tmp_path: Path, mocker
+    ):
+        devtools = StandInDevTools(console_lines=[READY])
+        options = options_for(tmp_path=tmp_path, debug_panels=1, screenshots=True)
+
+        probe_against(devtools=devtools, options=options, mocker=mocker)
+
+        assert sorted(path.name for path in tmp_path.glob('*.png')) == [
+            'report-panel0.png',
+            'report-play.png',
+        ]
+        assert (tmp_path / 'report-play.png').read_bytes() == b'png-bytes'
+
+    def test_no_screenshots_by_default(self, tmp_path: Path, mocker):
+        devtools = StandInDevTools(console_lines=[READY])
+
+        probe_against(devtools=devtools, options=options_for(tmp_path=tmp_path), mocker=mocker)
+
+        assert 'Page.captureScreenshot' not in devtools.methods()
+        assert list(tmp_path.glob('*.png')) == []
 
     def test_the_download_key_is_pressed_when_asked(self, tmp_path: Path, mocker):
         devtools = StandInDevTools(console_lines=[READY])

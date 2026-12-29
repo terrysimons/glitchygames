@@ -428,6 +428,8 @@ class TestBlitTiming:
 
     def test_a_group_draws_the_same_pixels_while_each_blit_is_timed(self, mocker):
         """Wrapping changes nothing drawn: the target holds the sprites' pixels either way."""
+        # The probe wraps this private pygame method by name (BLIT_METHOD), so the test reads it
+        # the same way: ty does not know the private name (the owner allowed it, 2026-12-29)
         method = frame_phase_probe.BLIT_METHOD
         original = getattr(pygame.sprite.LayeredDirty, method)
         mocker.patch.object(pygame.sprite.LayeredDirty, method, staticmethod(original))
