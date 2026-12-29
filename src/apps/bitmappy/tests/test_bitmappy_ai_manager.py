@@ -3855,6 +3855,28 @@ def ask_and_quit(
     )
 
 
+# What the resource tracker prints, when a process ends with a semaphore it never unlinked
+LEAKED_SEMAPHORES_WARNING = 'leaked semaphore'
+# A warnings filter for a child that ends with ``os._exit``, as a killed editor does: its queues'
+# semaphores (three each) are left to the resource tracker, which unlinks them and says so. The
+# system is clean afterwards; only this message is the test's own doing
+TRACKER_MAY_UNLINK_THE_KILLED_EDITORS_SEMAPHORES = 'ignore:resource_tracker:UserWarning'
+
+
+def assert_no_semaphores_were_leaked(*, log: str) -> None:
+    """Fail when a child's log holds the resource tracker's "leaked semaphore objects" warning.
+
+    A run that ends in an orderly way closes its queues, so no semaphore is left for the tracker.
+    bugs/2026-12-28-ai-manager-tests-leave-no-semaphores.md.
+
+    Args:
+        log: A child's standard error, and its workers'.
+
+    """
+    leaked_lines = [line for line in log.splitlines() if LEAKED_SEMAPHORES_WARNING in line]
+    assert not leaked_lines, leaked_lines
+
+
 def child_environment() -> dict[str, str]:
     """Return a child run's environment: the dummy drivers, and the AI service nowhere.
 
@@ -3917,6 +3939,7 @@ def run_in_a_child(
         output_file.seek(0)
         output = output_file.read()
     assert output.strip(), child_log[-2000:]
+    assert_no_semaphores_were_leaked(log=child_log)
     return exit_code, json.loads(output.splitlines()[-1])
 
 
@@ -4166,7 +4189,9 @@ def editor_with_a_watched_worker(
 
     Args:
         requests: How many requests it makes.
-        quits: Told to end, it reads an answer to each and quits; False ends it with ``os._exit``.
+        quits: Told to end, it reads an answer to each and quits; False ends it with ``os._exit``,
+            which leaves its queues' semaphores to the resource tracker (its warning is filtered
+            out of that run's log: a run that quits must leave none, and its log is checked).
         leaves_an_answer_unread: It ends only once the worker is writing an answer.
         worker_connects: False starts a worker that does nothing, for the failure it gives.
         worker_seconds: The hang backstop for the worker connecting.
@@ -4192,6 +4217,11 @@ def editor_with_a_watched_worker(
             environment={
                 **child_environment(),
                 SERVICE_PORT_ENVIRONMENT_VARIABLE: str(listener.getsockname()[1]),
+                **(
+                    {}
+                    if quits
+                    else {'PYTHONWARNINGS': TRACKER_MAY_UNLINK_THE_KILLED_EDITORS_SEMAPHORES}
+                ),
             },
             output=None,
             errors=ErrorOutput.TO_FILE,
@@ -4223,6 +4253,8 @@ def editor_with_a_watched_worker(
             )
             stops.callback(worker.stop)
             yield editor, worker
+        # Reached only by a test that did not fail: a failing test shows its own error and the log
+        assert_no_semaphores_were_leaked(log=read_from_the_start(file=error_file))
 
 
 def read_from_the_start(*, file: IO[str]) -> str:
@@ -4319,6 +4351,57 @@ class TestStoppingAWatchedWorker:
         worker.stop()
 
         kill.assert_not_called()
+
+
+class TestNoSemaphoresAreLeaked:
+    """What every real run is checked for: the resource tracker has nothing to unlink."""
+
+    @pytest.mark.skipif(
+        sys.platform == 'win32',
+        reason=(
+            "POSIX's named semaphores outlive a killed process and the resource tracker unlinks "
+            'them; on Windows they are kernel handles the system frees at exit (PR #437, CI job '
+            '9237)'
+        ),
+    )
+    def test_a_child_that_ends_with_queues_open_is_reported_as_leaking_semaphores(self):
+        """The check every real run has: a leak fails the test, as a worker's queues once did."""
+        program = (
+            'import json, multiprocessing, os; '
+            'queue = multiprocessing.Queue(); '
+            'print(json.dumps({}), flush=True); os._exit(0)'
+        )
+
+        with pytest.raises(AssertionError, match=LEAKED_SEMAPHORES_WARNING):
+            run_in_a_child(program=program, argument={})
+
+    @pytest.mark.skipif(
+        sys.platform != 'win32',
+        reason='the Windows half of the test above: POSIX reports the leak',
+    )
+    def test_on_windows_a_child_that_ends_with_queues_open_has_nothing_to_report(self):
+        """Windows frees a killed process's semaphores (kernel handles): the check stays quiet."""
+        program = (
+            'import json, multiprocessing, os; '
+            'queue = multiprocessing.Queue(); '
+            'print(json.dumps({}), flush=True); os._exit(0)'
+        )
+
+        exit_code, _result = run_in_a_child(program=program, argument={})
+
+        assert exit_code == ExitCode.SUCCESS
+
+    def test_a_child_that_closes_its_queues_leaves_no_semaphores(self):
+        """The same run, ended in an orderly way, has nothing to report."""
+        program = (
+            'import json, multiprocessing; '
+            'queue = multiprocessing.Queue(); queue.close(); queue.join_thread(); '
+            'print(json.dumps({}), flush=True)'
+        )
+
+        exit_code, _result = run_in_a_child(program=program, argument={})
+
+        assert exit_code == ExitCode.SUCCESS
 
 
 class TestAKilledRealWorkerAndTheLogRelay:

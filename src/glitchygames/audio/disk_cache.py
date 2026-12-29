@@ -52,19 +52,20 @@ plans/2026-11-14-sound-cache-on-first-use.md (built before M2, opt-in). The rule
    ``observe_sound_writes`` registers (the page's flush), after the file is in place. Nothing
    else in the engine knows about the browser's storage.
 
-This module imports numpy, pydantic, the standard library and ``glitchygames.state.paths``,
-and ``filelock`` only when it takes a write lock outside the browser (rule 5a).
+What is not about sound (the root variable's states, the game folder rule, the atomic write, the
+lock, the prune, the write observers' class) is ``glitchygames.disk_cache_files``'s, shared
+with the sprite cache; this module keeps the WAV file, its peak chunk, the sound names and limits,
+and the observers (module state of its own, one list per cache).
+
+This module imports numpy, pydantic, the standard library and ``glitchygames.disk_cache_files``,
+which imports ``filelock`` only when it takes a write lock outside the browser (rule 5a).
 """
 
 from __future__ import annotations
 
 import contextlib
 import logging
-import operator
-import os
-import re
 import struct
-import tempfile
 from pathlib import Path
 from typing import TYPE_CHECKING, Final
 
@@ -72,15 +73,14 @@ import numpy as np
 import numpy.typing as npt
 from pydantic import BaseModel, ConfigDict
 
-from glitchygames import browser_platform, clock
-from glitchygames.state.paths import CACHE_APP_NAME, get_cache_directory
+from glitchygames import disk_cache_files
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator
 
 # Told the path of each sound file written, once it is in place (observe_sound_writes, rule 7):
 # the browser's page flushes its IndexedDB-backed files there
-_SOUND_WRITE_OBSERVERS: list[Callable[[Path], None]] = []
+_SOUND_WRITE_OBSERVERS = disk_cache_files.WriteObservers()
 
 
 def observe_sound_writes(*, observer: Callable[[Path], None]) -> None:
@@ -90,7 +90,7 @@ def observe_sound_writes(*, observer: Callable[[Path], None]) -> None:
         observer: Called with the written file's path, once it is in place.
 
     """
-    _SOUND_WRITE_OBSERVERS.append(observer)
+    _SOUND_WRITE_OBSERVERS.observe(observer=observer)
 
 
 def stop_observing_sound_writes(*, observer: Callable[[Path], None]) -> None:
@@ -100,14 +100,7 @@ def stop_observing_sound_writes(*, observer: Callable[[Path], None]) -> None:
         observer: An observer given to ``observe_sound_writes``.
 
     """
-    with contextlib.suppress(ValueError):
-        _SOUND_WRITE_OBSERVERS.remove(observer)
-
-
-def _notify_sound_written(*, path: Path) -> None:
-    # A copy: an observer may stop observing while it is told
-    for observer in _SOUND_WRITE_OBSERVERS.copy():
-        observer(path)
+    _SOUND_WRITE_OBSERVERS.stop_observing(observer=observer)
 
 
 # RIFF layout (little-endian throughout, as WAV requires)
@@ -129,13 +122,10 @@ CHUNK_HEADER_LAYOUT: Final[str] = '<4sI'
 CHUNK_HEADER_SIZE: Final[int] = 8  # struct.calcsize(CHUNK_HEADER_LAYOUT), checked by its test
 RIFF_HEADER_SIZE: Final[int] = 12
 SOUND_SUFFIX: Final[str] = '.wav'
-TEMPORARY_MARKER: Final[str] = '.writing-'
-KEY_PREFIX_LENGTH: Final[int] = 2
-LOCK_SUFFIX: Final[str] = '.lock'
-# Rule 1: a game's folder is one plain name inside the root
-GAME_FOLDER_NAME: Final[re.Pattern[str]] = re.compile(r'[A-Za-z0-9_.-]+')
-# Rule 5a: how long a writer waits for another process writing the same sound
-WRITE_LOCK_TIMEOUT_SECONDS: Final[float] = 5.0
+# Rule 5a: the lock file's suffix and how long a writer waits for another process writing the same
+# sound (the shared code's, disk_cache_files; read here at call time so a test can shorten it)
+LOCK_SUFFIX: Final[str] = disk_cache_files.LOCK_SUFFIX
+WRITE_LOCK_TIMEOUT_SECONDS: Final[float] = disk_cache_files.DEFAULT_WRITE_LOCK_TIMEOUT_SECONDS
 
 log: logging.Logger = logging.getLogger('game.audio.disk_cache')
 # Rule 6: where the cache lives (the app name its platform folder is named after is
@@ -147,11 +137,6 @@ SOUNDS_FOLDER: Final[str] = 'sounds'
 LISTENING_FOLDER = 'listening'
 # The disk layer's size limit, pruned to at startup (impl spec 6.4, the owner's 64 MB)
 DISK_CACHE_LIMIT_BYTES: Final[int] = 64 * 1024 * 1024
-# A temporary file older than this is a killed writer's, removed by a prune; a newer one may be
-# another process's write in progress (a write takes milliseconds; the lock waits 5 seconds)
-STALE_TEMPORARY_FILE_SECONDS: Final[float] = 60.0
-# The engine's own sounds' folder under the root, beside the games' (rule 1): shared by every game
-ENGINE_CACHE_FOLDER: Final[str] = 'engine'
 # Its size limit: the CRT power-on's sounds are 403 KiB at one rate, so 8 MiB holds them at the
 # four rates games use about five times over, with room for the engine's sounds to come
 ENGINE_DISK_CACHE_LIMIT_BYTES: Final[int] = 8 * 1024 * 1024
@@ -164,10 +149,7 @@ def sound_cache_root() -> Path | None:
         The platform cache folder when ``GLITCHYGAMES_SOUND_CACHE_ROOT`` is unset, its path when
         it is set, or None (no disk layer) when it is empty.
     """
-    configured = os.environ.get(SOUND_CACHE_ROOT_VARIABLE)
-    if configured is None:
-        return get_cache_directory(CACHE_APP_NAME)
-    return Path(configured) if configured else None
+    return disk_cache_files.cache_root(variable=SOUND_CACHE_ROOT_VARIABLE)
 
 
 def sounds_directory(*, root: Path, game: str, render_version: int) -> Path:
@@ -179,19 +161,13 @@ def sounds_directory(*, root: Path, game: str, render_version: int) -> Path:
         render_version: The audio render version.
 
     Returns:
-        ``<root>/<game>/sounds/<render_version>``.
-
-    Raises:
-        ValueError: The game name is empty, ``.`` or ``..``, has anything but letters, digits,
-            ``_``, ``-`` and ``.``, or is ``engine`` (the engine's folder).
+        ``<root>/<game>/sounds/<render_version>``. A game name that is empty, ``.`` or ``..``,
+        has anything but letters, digits, ``_``, ``-`` and ``.``, or is ``engine`` (the engine's
+        folder) is refused with a ``ValueError`` (``disk_cache_files.game_directory``).
     """
-    if GAME_FOLDER_NAME.fullmatch(game) is None or game in {'.', '..'}:
-        message = f'a game cache folder is one plain name (letters, digits, _ - .), got {game!r}'
-        raise ValueError(message)
-    if game == ENGINE_CACHE_FOLDER:
-        message = f'no game may be named {game!r}: it is the engine folder, shared by every game'
-        raise ValueError(message)
-    return root / game / SOUNDS_FOLDER / str(render_version)
+    return disk_cache_files.game_directory(
+        root=root, game=game, kind_folder=SOUNDS_FOLDER, version=render_version
+    )
 
 
 def engine_sounds_directory(*, root: Path, render_version: int) -> Path:
@@ -204,7 +180,9 @@ def engine_sounds_directory(*, root: Path, render_version: int) -> Path:
     Returns:
         ``<root>/engine/sounds/<render_version>``.
     """
-    return root / ENGINE_CACHE_FOLDER / SOUNDS_FOLDER / str(render_version)
+    return disk_cache_files.engine_directory(
+        root=root, kind_folder=SOUNDS_FOLDER, version=render_version
+    )
 
 
 class CachedSamples(BaseModel):
@@ -231,7 +209,7 @@ class DiskSoundCache:
                 first write.
             limit_bytes: The most the folder's sound files may hold after ``prune``.
         """
-        self._directory = directory
+        self._directory = Path(directory)
         self._limit_bytes = limit_bytes
 
     def path_for(self, *, identity_key: str) -> Path:
@@ -243,7 +221,9 @@ class DiskSoundCache:
         Returns:
             ``<directory>/<key[:2]>/<key>.wav``.
         """
-        return self._directory / identity_key[:KEY_PREFIX_LENGTH] / f'{identity_key}{SOUND_SUFFIX}'
+        return disk_cache_files.file_path(
+            directory=self._directory, key=identity_key, suffix=SOUND_SUFFIX
+        )
 
     def read(
         self, *, identity_key: str, sample_rate: int, frame_count: int
@@ -280,26 +260,13 @@ class DiskSoundCache:
             Whether the lock is held (False after ``WRITE_LOCK_TIMEOUT_SECONDS``: write nothing).
             Always True in the browser, which takes no lock (rule 5a).
         """
-        path = self.path_for(identity_key=identity_key)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        # The browser (Pyodide) runs one Python process per page, so no write lock (rule 5a)
-        if browser_platform.in_browser():
-            yield True
-            return
-        # Here, not at the top: the browser bundle does not install filelock (rule 5a)
-        from filelock import FileLock, Timeout
-
-        lock = FileLock(f'{path}{LOCK_SUFFIX}', timeout=WRITE_LOCK_TIMEOUT_SECONDS)
-        try:
-            lock.acquire()
-        except Timeout:
-            log.info('Sound %s: another process holds its cache lock; not writing it', identity_key)
-            yield False
-            return
-        try:
-            yield True
-        finally:
-            lock.release()
+        with disk_cache_files.write_lock(
+            path=self.path_for(identity_key=identity_key),
+            timeout_seconds=WRITE_LOCK_TIMEOUT_SECONDS,
+            logger=log,
+            description=f'Sound {identity_key}',
+        ) as held:
+            yield held
 
     def write(
         self,
@@ -322,24 +289,15 @@ class DiskSoundCache:
             sound is told to ``observe_sound_writes``' observers (rule 7).
         """
         path = self.path_for(identity_key=identity_key)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        descriptor, temporary_name = tempfile.mkstemp(
-            prefix=f'{path.name}{TEMPORARY_MARKER}', dir=path.parent
+        written = disk_cache_files.write_aside_then_replace(
+            path=path,
+            data=_wav_bytes(samples_int16=samples_int16, peak=peak, sample_rate=sample_rate),
+            logger=log,
+            description=f'Sound {identity_key}',
         )
-        temporary = Path(temporary_name)
-        try:
-            with os.fdopen(descriptor, 'wb') as stream:
-                stream.write(
-                    _wav_bytes(samples_int16=samples_int16, peak=peak, sample_rate=sample_rate)
-                )
-            temporary.replace(path)
-        except OSError as error:
-            log.warning('Sound %s was not written to the disk cache: %s', identity_key, error)
-            return False
-        finally:
-            temporary.unlink(missing_ok=True)
-        _notify_sound_written(path=path)
-        return True
+        if written:
+            _SOUND_WRITE_OBSERVERS.notify(path=path)
+        return written
 
     def size_bytes(self) -> int:
         """Total the folder's sound files.
@@ -347,37 +305,19 @@ class DiskSoundCache:
         Returns:
             Their bytes (0 when the folder does not exist).
         """
-        return sum(path.stat().st_size for path in self._sound_files())
+        return disk_cache_files.total_bytes(directory=self._directory, suffix=SOUND_SUFFIX)
 
     def prune(self) -> None:
         """Remove stale temporary files, then the oldest written sounds until under the limit.
 
-        Only a temporary file older than ``STALE_TEMPORARY_FILE_SECONDS`` is a killed writer's: a
-        newer one may be another process's write in progress, which the engine folder, shared by
-        every game, must keep (plans/2026-12-03-engine-sound-cache.md).
+        The shared prune (``disk_cache_files.prune``, rule 5): only a temporary file older than
+        ``STALE_TEMPORARY_FILE_SECONDS`` is a killed writer's, because a newer one may be another
+        process's write in progress, which the engine folder, shared by every game, must keep
+        (plans/2026-12-03-engine-sound-cache.md).
         """
-        if not self._directory.is_dir():
-            return
-        stale_before = clock.raw_wall_clock_time().timestamp() - STALE_TEMPORARY_FILE_SECONDS
-        for leftover in self._directory.glob(f'*/*{TEMPORARY_MARKER}*'):
-            with contextlib.suppress(FileNotFoundError):
-                if leftover.stat().st_mtime < stale_before:
-                    leftover.unlink(missing_ok=True)
-        files = sorted(
-            ((path.stat().st_mtime, path.stat().st_size, path) for path in self._sound_files()),
-            key=operator.itemgetter(0),
+        disk_cache_files.prune(
+            directory=self._directory, suffix=SOUND_SUFFIX, limit_bytes=self._limit_bytes
         )
-        total = sum(size for _written, size, _path in files)
-        for _written, size, path in files:
-            if total <= self._limit_bytes:
-                break
-            path.unlink(missing_ok=True)
-            total -= size
-
-    def _sound_files(self) -> list[Path]:
-        if not self._directory.is_dir():
-            return []
-        return sorted(self._directory.glob(f'*/*{SOUND_SUFFIX}'))
 
 
 def _wav_bytes(*, samples_int16: npt.NDArray[np.int16], peak: float, sample_rate: int) -> bytes:

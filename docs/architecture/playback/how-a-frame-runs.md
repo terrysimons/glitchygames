@@ -103,9 +103,19 @@ Points that matter for replay:
   polled-input snapshot. `GameEngine.process_events` (`src/glitchygames/engine/game_engine.py`)
   sets the snapshot right after the pump, so it agrees with this frame's events and stays fixed
   until the next pump.
+- A game that ticks its group calls `Scene.tick_sprites(dt=...)`: each sprite's `dt_tick` in turn,
+  skipping one an earlier sprite's tick removed this frame (a ball that breaks a brick leaves the
+  brick no tick), as input dispatch and collision do (docs/architecture/event_system.md).
 - `scene_dt` is `self.dt` capped at the scene's `MAX_FRAME_SECONDS` when it sets one
   (`_scene_frame_seconds`); `self.dt` keeps the whole frame time for pacing, statistics and
   services.
+- Positioning (`position_world_sprites`, `src/glitchygames/world.py`) reads the engine's default
+  snap mode once for the whole group, not once per sprite
+  (bugs/2026-12-28-world-positioning-read-the-snap-settings-per-sprite.md); the rules are in
+  [Camera & World](../../glitchygames/camera/index.md#pixel-snapping).
+- A parallax layer may declare a `band`, opt in to `reuse_tiles`, or be `animated`; both options
+  are pixel-for-pixel equal to a direct redraw
+  ([Camera & World](../../glitchygames/camera/index.md#parallax-layers)).
 - The supervisor slot runs after logic and events, before positioning, so what a supervisor
   changes is drawn this frame (`src/glitchygames/supervision.py`).
 - A scene switched to during the frame (resuming from the pause screen, or closing a dialog,
@@ -153,6 +163,14 @@ dirty, and the background under where they were:
 - **The scene** marks every sprite dirty once, on the frame after it becomes active or after
   `SceneManager._force_scene_redraw` (`Scene.dirty`), then not again; becoming active also
   repaints its whole background and presents the whole surface once.
+- **A busy frame is covered by one rect.** The scene's group is a
+  `glitchygames.dirty_area_group.DirtyAreaGroup` (a plain `LayeredDirty` a game hands in is turned
+  into one, `pin_dirty_rect_drawing`). pygame finds the area to redraw by merging each dirty sprite's
+  rect and old rect into a list, which costs more than linearly in the dirty sprites; with more than
+  `DIRTY_SPRITE_LIMIT` dirty sprites the group clears and redraws the one clipped box around all of
+  them instead. The limit is a count, never a time (BUGS.md #190), and the pixels are the same either
+  way: only more of them are redrawn
+  (bugs/2026-12-28-dirty-rect-draw-covers-a-busy-frame-at-once.md).
 - **`Scene.rects`** decides only what the present sends (None: the whole screen, for a scene that
   draws outside its sprites; a list: those rects). Every window the engine opens is SCALED, and
   the browser's canvas shows the whole surface on any update, so it never changes the window's

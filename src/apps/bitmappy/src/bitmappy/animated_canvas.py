@@ -18,6 +18,7 @@ from glitchygames.render_target import display_surface
 from glitchygames.sprites import BitmappySprite, SpriteFactory
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 from glitchygames.sprites.file_format import detect_file_format
+from glitchygames.sprites.pixel_utils import create_surface_from_colors
 
 from .canvas_fit import (
     available_canvas_height,
@@ -2148,15 +2149,10 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             A new Surface with canvas pixels rendered, with alpha support.
 
         """
-        surface = pygame.Surface((self.pixels_across, self.pixels_tall), pygame.SRCALPHA)
-        for y in range(self.pixels_tall):
-            for x in range(self.pixels_across):
-                pixel_num = y * self.pixels_across + x
-                if pixel_num >= len(self.pixels):
-                    continue
-                # Every pixel as it is: alpha 0 is transparent in the frame's image
-                surface.set_at((x, y), self.pixels[pixel_num])
-        return surface
+        # Every pixel as it is: alpha 0 is transparent in the frame's image
+        return create_surface_from_colors(
+            width=self.pixels_across, height=self.pixels_tall, colors=self.pixels
+        )
 
     def _update_animated_sprite_frame(self) -> None:
         """Update the animated sprite's current frame with canvas data."""
@@ -2184,15 +2180,10 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             pygame.Surface: The canvas surface.
 
         """
-        # Create a surface from the current canvas pixels with alpha support
-        surface = pygame.Surface((self.pixels_across, self.pixels_tall), pygame.SRCALPHA)
-        for y in range(self.pixels_tall):
-            for x in range(self.pixels_across):
-                pixel_num = y * self.pixels_across + x
-                if pixel_num < len(self.pixels):
-                    # Every pixel as it is: alpha 0 is transparent in the film strip
-                    surface.set_at((x, y), self.pixels[pixel_num])
-        return surface
+        # Every pixel as it is: alpha 0 is transparent in the film strip
+        return create_surface_from_colors(
+            width=self.pixels_across, height=self.pixels_tall, colors=self.pixels
+        )
 
     def _flood_fill(
         self,

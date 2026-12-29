@@ -37,7 +37,8 @@
   waits instead. (4) Each `Queue` holds three semaphores, and the relay's queue added three to the
   `resource_tracker` "leaked semaphore objects" warning at shutdown (9 with it, 6 without: the
   other six are the request and response queues of the tests that end an editor without cleanup,
-  not from this change).
+  not from this change;
+  `bugs/2026-12-28-ai-manager-tests-leave-no-semaphores.md`).
 - **A record the worker cannot pickle** (an `extra` that is a lock, a lambda): nothing is written,
   the worker logs an ERROR of its own (logger `game.worker_log_relay`, with the traceback) naming
   the lost record's logger and message, which reaches the game's log, and goes on; the relay is

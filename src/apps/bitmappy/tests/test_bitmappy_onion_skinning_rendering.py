@@ -281,10 +281,6 @@ class TestOnionSkinningIntegration:
         assert surface.get_flags() & pygame.SRCALPHA  # Should have alpha channel
 
 
-if __name__ == '__main__':
-    pytest.main([__file__])
-
-
 ONION_RED = (200, 10, 10, 255)
 ONION_BLUE = (10, 10, 200, 255)
 ONION_TRANSLUCENT_GREEN = (10, 200, 10, 128)

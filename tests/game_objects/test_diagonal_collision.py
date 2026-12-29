@@ -63,7 +63,3 @@ def test_diagonal_vs_horizontal():
     LOG.info('\nThis is the correct behavior for elastic collision!')
     LOG.debug("The diagonal ball's vertical component is preserved,")
     LOG.debug('and only the horizontal components are exchanged.')
-
-
-if __name__ == '__main__':
-    test_diagonal_vs_horizontal()

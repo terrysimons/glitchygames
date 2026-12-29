@@ -170,7 +170,7 @@ def computer_intent(
     if not enemies:
         return Intent(move=0.0, aim_angle=soldier.aim_angle, fire=False)
     chest_x, chest_y = soldier.chest
-    target = _choose_target(soldier=soldier, battle=battle, enemies=enemies, mind=mind)
+    target, can_see = _choose_target(soldier=soldier, battle=battle, enemies=enemies, mind=mind)
     if mind.target_id != target.soldier_id:
         # A new target: the reaction delay starts now
         mind.target_id = target.soldier_id
@@ -181,7 +181,8 @@ def computer_intent(
     distance = math.hypot(target_x - chest_x, target_y - chest_y)
     direction = 1.0 if target_x > chest_x else -1.0
     # A hill between them stops every bullet, so he neither stands nor fires until he sees him
-    can_see = _can_see(terrain=battle.terrain, start=soldier.chest, end=target.chest)
+    if can_see is None:
+        can_see = _can_see(terrain=battle.terrain, start=soldier.chest, end=target.chest)
     cover = _nearest_cover(soldier=soldier, battle=battle, direction=direction)
     ready = soldier.cooldown <= 0.0 and battle.seconds >= mind.fire_ready_at
     _update_crowding(
@@ -230,7 +231,7 @@ def computer_intent(
 
 def _choose_target(
     *, soldier: Soldier, battle: Battle, enemies: list[Soldier], mind: ComputerSoldier
-) -> Soldier:
+) -> tuple[Soldier, bool | None]:
     """Pick the nearest enemy, but stay on the current target unless another is clearly nearer.
 
     Args:
@@ -240,7 +241,8 @@ def _choose_target(
         mind: His memory, holding his current target.
 
     Returns:
-        The target.
+        The target, and whether he sees it when staying on the current target already worked that
+        out (None when it has not been asked, so the caller asks once).
 
     """
     chest = soldier.chest
@@ -250,14 +252,13 @@ def _choose_target(
 
     nearest = min(enemies, key=distance_to)
     current = None if mind.target_id is None else battle.soldier(mind.target_id)
-    if (
-        current is not None
-        and current.alive
-        and _can_see(terrain=battle.terrain, start=chest, end=current.chest)
-        and distance_to(nearest) > distance_to(current) - TARGET_SWITCH_MARGIN
-    ):
-        return current
-    return nearest
+    if current is not None and current.alive:
+        current_visible = _can_see(terrain=battle.terrain, start=chest, end=current.chest)
+        if current_visible and distance_to(nearest) > distance_to(current) - TARGET_SWITCH_MARGIN:
+            return current, True
+        if nearest is current:
+            return current, current_visible
+    return nearest, None
 
 
 def _can_see(*, terrain: Terrain, start: tuple[float, float], end: tuple[float, float]) -> bool:

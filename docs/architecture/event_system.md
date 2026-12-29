@@ -1278,6 +1278,17 @@ A sprite with no mouse handlers at all, such as a replay's ghost, is not there f
 `Scene.sprites_at_position()` and of the menus, leaves it out, and what is below gets the event and
 the focus.
 
+`sprites_under_pointer()` does not loop over the group per event. `src/glitchygames/hit_test_rects.py`
+keeps one list of the group's rect objects and asks pygame's C-level `Rect.collidelistall` which
+the pointer touches, so a frame of 60 motion events over 1,000 sprites costs about a tenth of what
+`pygame.sprite.spritecollide` did (bugs/2026-12-28-the-mouse-hit-test-looped-over-every-sprite-per-event.md).
+The answer is the same sprites in the same drawing order. The list is read again when the group's
+sprites change (added, removed, moved to another layer: compared on every call) or when any sprite
+assigns a new rect object (`RootSprite` and `AnimatedSprite` report it from their `rect` setters;
+the count is per engine context). A rect moved in place, as the engine moves a world sprite, needs
+no rebuild. A subclass that overrides the `rect` property must call `note_rect_replaced()`; a group
+holding a pygame sprite that is not a `RootSprite` falls back to `spritecollide`.
+
 **Every engine path asks a sprite for a method before calling it.** A scene's group may hold any
 sprite pygame's groups take: the engine's own (each a `RootSprite`, with every handler and hook), a
 replay's ghost, and pygame's own sprites, which have none of them. So the scene's frame
@@ -1343,8 +1354,42 @@ closes a dialog removes the dialog's buttons). The rule, the same as for collisi
 `glitchygames.sprite_calls.skipping_removed` is the one walk; `Scene.sprites_not_removed` applies
 it to the scene's sprites (`hand_press_to_sprites`, every drag and drop handler, the focus loss in
 `_unfocus_sprites`, Bitmappy's own sprite loops); `ui/menus.py`'s loops over the sprites under the
-pointer use `skipping_removed` directly, and `SceneManager.record_control_event` to the control event handlers. A release
+pointer use `skipping_removed_from_group`, and `SceneManager.record_control_event` uses `skipping_removed` for the control event handlers. A release
 already asked each sprite as it was reached (`hand_release_to_pressed_sprites`).
+
+The per-frame tick is the same rule (the owner, 2026-12-28): `Scene.tick_sprites(dt=...)` is the one
+walk of a scene's group calling `dt_tick` (a snapshot of the group, each sprite checked against the group's `spritedict` as it is reached). A sprite an earlier
+sprite's tick removed (a ball that breaks a brick) gets no tick that frame; one removed and added
+back is ticked; one added by a tick waits for the next frame. PaddleSlap, Brave Adventurer and
+Clockwork Keep call it.
+
+`Scene.update`'s first pass, `update_nested_sprites` on each sprite, is the same rule (the owner,
+2026-12-28): a sprite an earlier sprite's hook removed from the group gets no call that frame (it
+was called anyway before). It is `SpriteHandlerPlans.call_on_each_present` too
+(bugs/2026-12-28-scene-update-asked-every-sprite-every-frame.md).
+
+The presence question for a group is `glitchygames.sprite_calls.membership_check(group)`: a pygame
+group's own `spritedict.__contains__` (half the cost of `sprite in group`, which runs `has()` in
+Python for every sprite), `in` for any other container. A walk over a group that is not the
+engine's uses it (measured in bugs/2026-12-28-a-sprite-removed-in-a-dispatch-still-got-the-event.md).
+
+The engine's own group, `glitchygames.sprite_calls.RemovalNotingGroup` (a `LayeredDirty`, what a
+`Scene` makes when it is given none, and what the games' and demos' scenes make), notes who left and
+who joined while a walk is open: every pygame removal (`kill()`, `remove()`, `empty()`) goes through
+`remove_internal` and every addition through `add_internal`. A walk over it
+(`SpriteHandlerPlans.call_on_each_present`, behind `tick_sprites`, and
+`skipping_removed_from_group`, behind the dispatch walks) asks no membership question per sprite
+until something has left or joined, and then asks as before, so the three rules above hold exactly.
+A group a game hands a scene that is not this class is still asked per sprite
+(bugs/2026-12-28-removal-hook-marks-who-left-during-a-walk.md).
+
+`tick_sprites` and `Scene.update` (its nested-sprites pass, and its animated-or-not check, read from
+the plans' per-class table) ask what a sprite's class needs once per class, not each sprite
+each frame: `SpriteHandlerPlans` (`sprite_calls.py`, one per scene). `tick_sprites` is
+`SpriteHandlerPlans.call_on_each_present`, the walk and the ask-first rule in one place; a class
+that defines `dt_tick` is called with no per-sprite lookup by name
+(bugs/2026-12-28-tick-pass-asked-every-sprite-every-frame.md). The lighting step decides the same
+way whether a sprite's class is an `AnimatedSprite`.
 
 ## A press takes the keyboard focus
 

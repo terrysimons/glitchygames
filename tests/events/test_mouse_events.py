@@ -9,11 +9,13 @@ This module combines tests for:
 """
 
 import argparse
+import random
 from collections import UserDict
 
 import pygame
 import pytest
 
+from glitchygames.camera import Camera2D
 from glitchygames.events import (
     MouseButtonEvent,
     MouseEvents,
@@ -32,10 +34,15 @@ from glitchygames.events.mouse import (
     MousePointer,
     collided_sprites,
     sprite_taking_the_wheel,
+    sprites_under_pointer,
+    takes_mouse_events,
 )
+from glitchygames.hit_test_rects import note_rect_replaced
 from glitchygames.input.state import InputSnapshot, set_current_input
 from glitchygames.scenes import Scene, SceneManager
 from glitchygames.sprites import AnimatedSprite, Sprite
+from glitchygames.sprites.root_sprite import RootSprite
+from glitchygames.world import CoordinateSpace, position_world_sprites
 
 # The button press a drag or drop handler is given as its trigger
 DRAG_TRIGGER = MouseButtonEvent(pygame.MOUSEBUTTONDOWN, button=1, pos=(100, 100))
@@ -1881,3 +1888,194 @@ class TestTheWheelGoesToTheSpriteThatScrolls:
 
     def test_without_a_scene_there_is_no_sprite(self):
         assert sprite_taking_the_wheel(SceneManager(), position=(110, 110)) is None
+
+
+class RectReadCountingSprite(Sprite):
+    """A sprite that counts every read of its rect (what spritecollide does once per sprite)."""
+
+    def __init__(self, *, x, y, groups):
+        """Count from zero, then join the group at x, y."""
+        self.rect_reads = 0
+        super().__init__(x=x, y=y, width=16, height=16, groups=groups)
+
+    @property
+    def rect(self):
+        self.rect_reads += 1
+        return self._gg_rect
+
+    @rect.setter
+    def rect(self, value):
+        self._gg_rect = value
+        note_rect_replaced()
+
+
+def _spritecollide_answer(*, group, pos):
+    """What the hit test answered before it kept a rect list: the spec the cache must equal."""
+    touched = pygame.sprite.spritecollide(sprite=MousePointer(pos=pos), group=group, dokill=False)
+    return [sprite for sprite in touched if takes_mouse_events(sprite)]
+
+
+def _crowded_group(*, count=40):
+    group = pygame.sprite.LayeredDirty()
+    for index in range(count):
+        Sprite(x=index * 8, y=0, width=16, height=16, groups=group)
+    return group
+
+
+class WorldStandIn(Sprite):
+    """A world-space sprite at world (300, 0), as the engine's positioning step reads it."""
+
+    COORDINATE_SPACE = CoordinateSpace.WORLD
+
+    def __init__(self, *, x, y, width, height, groups):
+        """Place the sprite in the world."""
+        super().__init__(x=x, y=y, width=width, height=height, groups=groups)
+        self.world_x = 300.0
+        self.world_y = 0.0
+
+
+class PlainMouseSprite(pygame.sprite.DirtySprite):
+    """A pygame sprite outside RootSprite that has a mouse handler: no rect-change report."""
+
+    def on_mouse_motion_event(self, event):
+        """Take the motion (the handler is what makes the pointer able to be over it)."""
+
+
+class TestTheHitTestKeepsAPerGroupRectList:
+    """sprites_under_pointer reads each rect once per change, not once per mouse event.
+
+    The test gap: the hit test was only checked for what it returned, never for what it cost,
+    so a Python loop over every sprite ran for each of the 60 motion events of a frame
+    (bugs/2026-12-28-the-mouse-hit-test-looped-over-every-sprite-per-event.md).
+    """
+
+    def test_a_batch_of_events_reads_each_rect_at_most_once(self):
+        group = pygame.sprite.LayeredDirty()
+        sprites = [RectReadCountingSprite(x=index * 8, y=0, groups=group) for index in range(40)]
+        for sprite in sprites:
+            sprite.rect_reads = 0
+        for event_index in range(30):
+            sprites_under_pointer(group=group, pos=(event_index * 10, 4))
+        assert max(sprite.rect_reads for sprite in sprites) <= 1
+
+    def test_a_replaced_rect_is_seen_by_the_next_event(self):
+        group = _crowded_group()
+        sprites_under_pointer(group=group, pos=(500, 500))
+        target = group.sprites()[0]
+        target.rect = pygame.Rect(500, 500, 16, 16)
+        assert target in sprites_under_pointer(group=group, pos=(504, 504))
+        assert target not in sprites_under_pointer(group=group, pos=(2, 2))
+
+    def test_a_sprite_added_between_events_is_seen(self):
+        group = _crowded_group()
+        sprites_under_pointer(group=group, pos=(600, 600))
+        added = Sprite(x=600, y=600, width=16, height=16, groups=group)
+        assert sprites_under_pointer(group=group, pos=(604, 604)) == [added]
+
+    def test_a_sprite_removed_between_events_is_gone(self):
+        group = _crowded_group()
+        first = group.sprites()[0]
+        assert first in sprites_under_pointer(group=group, pos=(2, 2))
+        first.kill()
+        assert first not in sprites_under_pointer(group=group, pos=(2, 2))
+
+    def test_a_rect_moved_in_place_is_seen(self):
+        group = _crowded_group()
+        sprites_under_pointer(group=group, pos=(700, 700))
+        target = group.sprites()[0]
+        target.rect.topleft = (700, 700)
+        assert target in sprites_under_pointer(group=group, pos=(704, 704))
+        assert target not in sprites_under_pointer(group=group, pos=(2, 2))
+
+    def test_a_world_sprite_the_engine_repositions_is_seen(self):
+        group = pygame.sprite.LayeredDirty()
+        world_sprite = WorldStandIn(x=0, y=0, width=16, height=16, groups=group)
+        sprites_under_pointer(group=group, pos=(4, 4))
+        position_world_sprites(sprites=group, camera=Camera2D(320, 240), screen_size=(320, 240))
+        assert sprites_under_pointer(group=group, pos=(304, 4)) == [world_sprite]
+        assert sprites_under_pointer(group=group, pos=(4, 4)) == []
+
+    def test_a_layer_change_keeps_the_drawing_order(self):
+        group = pygame.sprite.LayeredDirty()
+        below = Sprite(x=0, y=0, width=16, height=16, groups=group)
+        above = Sprite(x=0, y=0, width=16, height=16, groups=group)
+        assert sprites_under_pointer(group=group, pos=(4, 4)) == [below, above]
+        group.change_layer(below, 5)
+        assert sprites_under_pointer(group=group, pos=(4, 4)) == [above, below]
+
+    def test_a_plain_sprite_that_replaces_its_rect_is_seen(self):
+        group = pygame.sprite.LayeredDirty()
+        Sprite(x=0, y=0, width=16, height=16, groups=group)
+        plain = PlainMouseSprite(group)
+        plain.rect = pygame.Rect(900, 900, 16, 16)
+        assert sprites_under_pointer(group=group, pos=(904, 904)) == [plain]
+        plain.rect = pygame.Rect(0, 0, 16, 16)
+        assert plain in sprites_under_pointer(group=group, pos=(4, 4))
+        assert plain not in sprites_under_pointer(group=group, pos=(904, 904))
+
+    def test_a_float_rect_is_hit_tested_as_spritecollide_does(self):
+        group = pygame.sprite.LayeredDirty()
+        sprite = Sprite(x=0, y=0, width=16, height=16, groups=group)
+        sprite.rect = pygame.FRect(10.5, 10.5, 4.0, 4.0)
+        for pos in ((10, 10), (11, 11), (14, 14), (15, 15), (16, 16)):
+            assert sprites_under_pointer(group=group, pos=pos) == _spritecollide_answer(
+                group=group, pos=pos
+            )
+
+    @pytest.mark.parametrize('seed', range(8))
+    def test_every_answer_equals_spritecollide_through_random_changes(self, seed):
+        generator = random.Random(seed)
+        group = pygame.sprite.LayeredDirty()
+        for _ in range(30):
+            Sprite(
+                x=generator.randrange(200),
+                y=generator.randrange(200),
+                width=24,
+                height=24,
+                groups=group,
+            )
+        for _ in range(300):
+            action = generator.randrange(6)
+            members = group.sprites()
+            if action == 0 and members:
+                generator.choice(members).rect = pygame.Rect(
+                    generator.randrange(200), generator.randrange(200), 24, 24
+                )
+            elif action == 1 and members:
+                generator.choice(members).rect.move_ip(generator.randrange(-9, 9), 3)
+            elif action == 2:
+                Sprite(
+                    x=generator.randrange(200),
+                    y=generator.randrange(200),
+                    width=24,
+                    height=24,
+                    groups=group,
+                )
+            elif action == 3 and members:
+                generator.choice(members).kill()
+            elif action == 4 and members:
+                group.change_layer(generator.choice(members), generator.randrange(4))
+            pos = (generator.randrange(220), generator.randrange(220))
+            assert sprites_under_pointer(group=group, pos=pos) == _spritecollide_answer(
+                group=group, pos=pos
+            )
+
+    def test_every_sprite_class_that_replaces_its_rect_says_so(self):
+        """The invariant of the class: a rect assignment must reach the cache's version.
+
+        A subclass that overrides the rect property without the report would leave a stale
+        list, so every RootSprite subclass found must use one of the two reporting properties.
+        """
+        reporting = {RootSprite.rect, AnimatedSprite.rect}
+        pending: list[type[RootSprite]] = [RootSprite]
+        found: list[type[RootSprite]] = []
+        while pending:
+            sprite_class = pending.pop()
+            found.append(sprite_class)
+            pending.extend(sprite_class.__subclasses__())
+        assert len(found) > 5
+        assert all(
+            sprite_class.rect in reporting
+            for sprite_class in found
+            if not sprite_class.__module__.startswith(('tests.', 'src.'))
+        )

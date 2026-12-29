@@ -219,6 +219,18 @@ draw function depends only on its arguments (the layer's
 offset), so the engine redraws a layer only when its offset changes; none needs
 `animated=True`.
 
+The three scrolling layers each declare a band, the rows they ever draw in
+(`PYRAMIDS_BAND_ROWS`, `DUNES_BAND_ROWS`, `NEAR_GROUND_BAND_ROWS` in `drawing.py`), so only that
+strip of the screen is cleared and blitted each frame; in strict mode (the tests) a draw outside
+the band raises. A layer's recorded rect is its band.
+
+The dunes layer also opts in to `reuse_tiles=TileAxes.X`: its frames are composed from cached
+800-px tiles of its drawing instead of redrawing it (about a third of the cost; the cache is
+`DUNES_TILE_CACHE_BYTES` = 20 MiB, its measured working set 16 MiB). The pyramids and the near
+ground do not: the pyramids' wide band costs more composed than drawn, and the near ground's
+sixteen rows are cheap either way. The tests prove the tiles equal a direct redraw at every
+camera position of the level.
+
 | Depth | Layer | `scroll_factor` | Draw function | What it draws |
 |---|---|---|---|---|
 | 0 | sky | `PARALLAX_SKY` = 0.0 | `draw_sky` | A blue-to-haze vertical gradient (built once per surface size) |
@@ -358,6 +370,7 @@ drawn size:
 | Wall top | Feet within 16 px of the top, head above it, not rising, and the support span over the wall |
 | Wall side | Pushed out on the side the hitbox was on before this frame's move (`velocity_x × dt` back), so a dt hitch cannot carry a fast player through; if it already overlapped (a wider pose), the side of the wall's center decides (`_entered_wall_from_left`) |
 | Snapping | Terrain edges are taken where the engine draws them (`snapped_world_position`), so collision agrees with the picture |
+| Scarabs and terrain | Each piece's snapped left edge is read once per pass, however many scarabs there are. A scarab finds the ground under its center by bisecting the sorted left edges, and reads only the walls from the first one it can touch to the first one right of it (the whole list, in order, when it is not sorted). The result is the same as checking every piece (`test_results_match_the_every_piece_check`) |
 | Enemies | `check_overlap('player', 'enemies')`: one death per pass even when touching two enemies; none while respawning |
 | Collectibles | `check_overlap('player', 'collectibles')`: `bonus_points` (kept in the score), sound, the scarab removed from the group, its list and its layer |
 

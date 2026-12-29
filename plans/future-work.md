@@ -225,13 +225,8 @@ local branches are deleted. The decisions made on the way, for the record:
   owner): the override and `_drop_pads_no_longer_connected` (#215) are removed; the engine
   tells a handed-back scene of every device added or removed while it waited, and Zombies'
   pause-unplug tests now guard the engine.
-- **Per-frame tick loops skip sprites removed earlier in the same tick** (owner decided
-  2026-12-28; its own item, after the next bundle): PaddleSlap, Brave Adventurer and Clockwork
-  Keep walk a copy of the sprites for `dt_tick`, so a brick the ball just broke still gets its
-  tick that frame. Use `glitchygames.sprite_calls.skipping_removed`, as input, collision and
-  control events do. First measure which goldens change and sweep the games for anything
-  relying on a removed sprite's last tick; any golden change goes to the owner before
-  re-recording.
+- ~~**Per-frame tick loops skip sprites removed earlier in the same tick**~~ Done 2026-12-28 (the
+  owner; `Scene.tick_sprites`, bugs/2026-12-28-a-sprite-ticked-after-an-earlier-tick-removed-it.md).
 - **A kept key release skips the chord-up handler** (2026-12-13, review round 1): a scene handed
   back after a takeover gets a key let go there through `on_key_up_event` only; live, the
   keyboard manager also calls `on_key_chord_up_event(event, keys held now)`. Delivering it needs
@@ -1891,16 +1886,25 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
 
 ## Performance and pacing
 
+- **A persistent sprite compile cache** (the owner, 2026-12-28: "Both: A now, B planned"; this is B).
+  Compiled sprite frames saved under the engine's cache folder and read back on later launches, so a
+  cold load (about 517 ms for 111 shipped game and app sprites, 4.4 s for mascot-demo's 43; one
+  Zombies kid sprite 60 ms) becomes a read. Plan, with the measurements, decisions, tests and six
+  open questions for the owner: plans/2026-12-28-persistent-sprite-compile-cache.md. Step 1b (the
+  shared `disk_cache_files.py` and `cache_inventory_kinds.py`, out of the sound cache) and step 1 (the
+  frame images built in one array write, the load split into plan and frame; the cold load of the
+  shipped sprites about a third faster, bugs/2026-12-28-sprite-frame-images-were-built-pixel-by-pixel.md)
+  and the plan stage (colors and pixel tuples, once per glyph:
+  bugs/2026-12-28-sprite-plan-stage-looked-up-every-pixel.md) are done; the disk cache itself
+  (steps 2-6) is not started. Bitmappy's per-pixel `set_at` loops
+  (`BitmappySprite.inflate`, the canvas's two surface builders, the alpha slider's border) are
+  one array write each too (bugs/2026-12-28-bitmappy-pixel-loops-were-built-one-set-at-per-pixel.md).
 - **A faster ball-collision pass** (2026-12-28). The multi-ball tests' collision pass tests every
   pair of balls every frame (`MultiBallTestBase.handle_ball_collisions`), so its cost grows with
   the square of the ball count: about 3.4 seconds per simulated second at 500 balls. The extreme
   benchmark (`tests/benchmarks/test_multi_ball_benchmarks.py`) therefore stops at 1000 balls; the
   old script's 2000 and 5000 balls (about two hours a scenario at 5000) need a broad phase (a grid
   of cells, or sorting by x) first. Add the sizes back to `EXTREME_SWEEP` then.
-- **Test files with a `__main__` block** (found 2026-12-28 with the multi-ball scripts): about
-  forty `test_*.py` files still end in `if __name__ == '__main__':` (`pytest.main(...)` or a call
-  of their tests). Their tests are collected, so nothing goes unrun, but the blocks are dead entry
-  points. Remove them and add a guard failing a test module with such a block.
 - **Performance data in S3, sub-plan 2b (tool placement): in progress on its own branch, draft PR
   to come** (the owner deferred it on 2026-12-15 and resumed it on 2026-12-27, merging main into
   the branch first). Branch `feature/performance-data-in-s3-2b-tool-placement` (tip `02deddae6`
@@ -2124,6 +2128,12 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
   fenced: `asyncio.sleep` (the package has none today; its async loops wait for the host's tick)
   and third-party code's own clock reads (tenacity stamps each retry's start with
   `time.monotonic()`; only its sleep is ours, through `sleep=`).
+- [ ] A per-instance fixed-image declaration for the engine's rectangle paddle (idea, the owner,
+  2026-12-28: "not worth it" for now). A `BasePaddle` drawn as a rectangle never changes its image,
+  but `IMAGE_IS_FIXED` is a class setting and the same class animates when loaded from a sprite
+  file, so the class cannot say which instance. The PaddleSlap golden (622 frames) measures the
+  paddle's bounds about 1,100 times; the ball recolors, so it cannot be declared
+  (bugs/2026-12-28-games-did-not-declare-their-fixed-images.md).
 
 ## Sprite tags (user request, 2026-11-02)
 

@@ -67,7 +67,11 @@ one INFO line naming its slowest sounds.
 ## Short names and paths
 
 A short name (`'coin'`) is looked up in the active scene's `SOUND_DIRECTORY` (a class attribute,
-`'sounds'` by default), relative to the scene's package directory. Every sound file there
+`'sounds'` by default), relative to the scene's package directory (an absolute path is used as
+it is). A short name is looked up only there and never falls back to the engine: the engine's
+own sounds (the CRT power-on's and the like, built from instruments through `engine_sound`) are
+not findable by name, and their disk files go to the engine cache folder because each such sound
+carries an `is_engine_sound` flag. Every sound file there
 contributes its `[sounds.*]` and `[effects.*]` tables by name (a version 0 file, its
 `[recipes.*]`); two files defining the same name are an error naming both. A
 recorded file is a short name too: `sounds/sfx_slap.wav` is `'sfx_slap'`.
@@ -301,7 +305,7 @@ mode):
 | --- | --- |
 | `ram` | Compiled sounds stay in memory. Above `--sound-cache-memory` (256 MB) the least recently played sounds that are not playing are dropped, and compiled again on their next request (counted). |
 | `none` | Nothing is kept: every `play()` compiles in its frame. This is the switch that shows what compiling in gameplay costs. Getting a sound renders nothing, and a sound played 5 times compiles 5 times. What a game reads of a sound never depends on the cache (a replay may run under another mode): a synthesized sound's `length` is worked out without rendering, exactly as a compile would size it; whatever only a compile can tell (every `peak`, and a recorded file's `length` and rate) comes from one compile (a recorded file's, a decode) on its first read, counted like any compile, then kept. A play's compile gives them too, so a read after a play compiles nothing more. |
-| `disk` (default) | As `ram`, and each compiled sound is also kept as a file in the game's own folder, `<root>/<game package>/sounds/<render version>/<key[:2]>/<key>.wav` (the engine's own sounds, those `engine_sound` asks for, once for every game in the engine folder, `<root>/engine/sounds/<render version>/`, limited to 8 MB, where a launch keeps its own render version and the newest other; plans/2026-12-03-engine-sound-cache.md), so a later launch reads it back instead of compiling (faster on every machine measured, a Raspberry Pi's SD card included: `scripts/benchmark_sound_cache.py`). A read writes nothing; each game's folder is limited to 64 MB, oldest written files pruned at startup. `GLITCHYGAMES_SOUND_CACHE_ROOT` names the root (unset: the platform's cache folder; empty: no disk layer, so `ram`; the test harness sets it empty). In the browser it works the same way: the page mounts IndexedDB at the cache root (`browser/browser_boot.py`) and writes each burst of new sounds back to it, so a later visit reads them instead of compiling (Zombies Ain't My Neighbors' title setup: about 0.6-0.7 s of compiling on a first visit, under 50 ms on the next, in Chromium and WebKit). Compiled sounds are also shared by every engine context in a process (an Arcade tile's restart compiles nothing). |
+| `disk` (default) | As `ram`, and each compiled sound is also kept as a file in the game's own folder, `<root>/<game package>/sounds/<render version>/<key[:2]>/<key>.wav` (the engine's own sounds, those `engine_sound` asks for, once for every game in the engine folder, `<root>/engine/sounds/<render version>/`, limited to 8 MB, where a launch keeps its own render version and the newest other; plans/2026-12-03-engine-sound-cache.md; an audio engine that no game names, a tool's or a test's, uses the game folder `no-game`), so a later launch reads it back instead of compiling (faster on every machine measured, a Raspberry Pi's SD card included: `scripts/benchmark_sound_cache.py`). A read writes nothing; each game's folder is limited to 64 MB, oldest written files pruned at startup. `GLITCHYGAMES_SOUND_CACHE_ROOT` names the root (unset: the platform's cache folder; empty: no disk layer, so `ram`; the test harness sets it empty). In the browser it works the same way: the page mounts IndexedDB at the cache root (`browser/browser_boot.py`) and writes each burst of new sounds back to it, so a later visit reads them instead of compiling (Zombies Ain't My Neighbors' title setup: about 0.6-0.7 s of compiling on a first visit, under 50 ms on the next, in Chromium and WebKit). Compiled sounds are also shared by every engine context in a process (an Arcade tile's restart compiles nothing). |
 
 Whichever way a sound is made, compiled or read from the disk, it keeps only its int16 samples
 (and its peak): the float64 render is dropped once those are made from it
@@ -334,6 +338,16 @@ when `GLITCHYGAMES_SOUND_CACHE_ROOT` is empty, since there is then no disk cache
 The logic is one engine API, `glitchygames.audio.cache_inventory` (`inventory`, `clear`,
 `verify`, `fill`, returning frozen models), which the tools, the tests and the sound editor all
 call.
+
+The parts of the disk layer that are not about sound are not copied for each cache: the root
+variable, the one-plain-name game folder rule (and no game named `engine`), the write-aside-then-
+replace write, the cross-process write lock (none in the browser), the prune and the write
+observers are `glitchygames.disk_cache_files`, and the folder walk behind `inventory` and `clear`
+is `glitchygames.cache_inventory_kinds`. The sound cache calls them with its own `CacheKind`
+(`sounds`, `.wav`) and keeps the WAV file, its peak chunk, the listening folders and its names
+and limits. A test (`tests/test_disk_cache_shared_code.py`) fails if a cache module defines its
+own lock, prune or folder rule, so the sprite cache
+(`plans/2026-12-28-persistent-sprite-compile-cache.md`) uses the same code.
 
 ## Voices, channels and buses
 
@@ -729,8 +743,10 @@ At start, `startup.py`'s `StartupSounds` requests the game's declared `SOUNDS` t
 | `mix.py` | `Mix` and `MixPart`: instrument parts compiled into one sound, optionally an exact loop. |
 | `render.py` | `render_sound`: a `SoundSpec` in, mono float64 samples out. |
 | `synth.py` | The numpy toolkit under the renderers: oscillators (PolyBLEP for the built-in saw, square and pulses), envelopes, filters, mixing, `to_pcm16`. |
-| `disk_cache.py` | The disk layer: one WAV per sound, its peak, the per-game folder and limit. |
+| `disk_cache.py` | The disk layer: one WAV per sound, its peak, the per-game folder and limit. What is not about sound is shared (below). |
 | `cache_inventory.py` | The cache's operations (`inventory`, `clear`, `verify`, `fill`), the one API the tools and the tests call. |
+| `../disk_cache_files.py` | Shared with every disk cache (the sprite cache will use it): the root variable's three states, the game-folder rule, the atomic write, the write lock, the prune and the write observers. |
+| `../cache_inventory_kinds.py` | Shared with every disk cache: the folder walk behind `inventory`, `clear` and `keep_newest_engine_versions`, parameterized by a `CacheKind` (folder name, file suffix). |
 | `accounting.py` | `AudioAccountant`: each frame's audio work and the compile log, for the recording and the Audio panel. |
 | `voices.py` | The mixer's channel partition and the `VoiceTable`: plays, steals, delayed plays, scene ownership, an inner game's channels. |
 | `buses.py` | The bus tree under `master`: volume, mute, solo and channel reservations. |

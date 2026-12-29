@@ -73,6 +73,7 @@ scratch context for building a file's waves (`src/glitchygames/audio/assets.py`)
     |---|---|---|
     | `'glitchygames.pixel_snap.default_mode'` | `src/glitchygames/pixel_snap.py` | `set_active_default_snap_mode`, `active_default_snap_mode`, `resolve_snap_mode` |
     | `'glitchygames.backgrounds.default_pattern'` | `src/glitchygames/backgrounds.py` | `set_active_default_background_pattern`, `active_default_background_pattern`, `paint_default_background` |
+    | `'glitchygames.hit_test_rects.lists'` | `src/glitchygames/hit_test_rects.py` | `hits`, `note_rect_replaced` |
     | `'glitchygames.input.state.current_input'` | `src/glitchygames/input/state.py` | `current_input`, `set_current_input`, `reset_current_input` |
     | `'glitchygames.randomness.streams'` | `src/glitchygames/randomness.py` | `engine_random`, `random_stream`, `numpy_stream`, `reset_streams`, `seed_engine_random`, `engine_random_seed`, `drawn_master_seed`, `capture_stream_states`, `restore_stream_states` |
     | `'glitchygames.game_frames.clock'` | `src/glitchygames/game_frames.py` | `game_frame_clock`, `restart_game_frame_clock` |

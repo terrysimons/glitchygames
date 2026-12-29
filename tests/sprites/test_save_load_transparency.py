@@ -463,7 +463,3 @@ class TestSaveLoadTransparency(unittest.TestCase):
         finally:
             # Clean up temporary file
             Path(temp_path).unlink(missing_ok=True)
-
-
-if __name__ == '__main__':
-    unittest.main()

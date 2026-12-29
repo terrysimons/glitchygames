@@ -12,6 +12,7 @@ if TYPE_CHECKING:
 
 import pygame
 
+from glitchygames import hit_test_rects
 from glitchygames.events import (
     MOUSE_EVENTS,
     HashableEvent,
@@ -599,6 +600,11 @@ def sprites_under_pointer(
     left out here, so it gets no event, takes no focus and hides nothing below it
     (bugs/2026-12-16-a-mouse-release-over-a-replays-ghost-crashes.md).
 
+    The touched sprites are what ``pygame.sprite.spritecollide`` would return, but found through
+    the group's cached rect list (glitchygames/hit_test_rects.py). The list is rebuilt when the
+    group's sprites change (added, removed, re-layered) or when any sprite replaces its rect
+    object; a rect moved in place needs no rebuild, as the list holds the rect objects.
+
     Args:
         group: The sprites to look in.
         pos: The position, in the group's screen coordinates.
@@ -607,9 +613,7 @@ def sprites_under_pointer(
         list: The sprites there that take mouse events, in the group's drawing order.
 
     """
-    touched: list[Any] = pygame.sprite.spritecollide(
-        sprite=MousePointer(pos=pos), group=group, dokill=False
-    )
+    touched: list[Any] = hit_test_rects.hits(group=group, pointer_rect=MousePointer(pos=pos).rect)
     return [sprite for sprite in touched if takes_mouse_events(sprite)]
 
 

@@ -10,8 +10,9 @@ package imports neither game.
 
 from __future__ import annotations
 
+import bisect
 import logging
-from typing import TYPE_CHECKING, Any, ClassVar, Self, override
+from typing import TYPE_CHECKING, Any, ClassVar, Protocol, Self, override
 
 import pygame
 
@@ -50,6 +51,11 @@ from brave_adventurer_core.constants import (
     STONE_WALL_WIDTH,
 )
 from brave_adventurer_core.drawing import (
+    DUNES_BAND_ROWS,
+    DUNES_TILE_CACHE_BYTES,
+    NEAR_GROUND_BAND_ROWS,
+    PYRAMIDS_BAND_ROWS,
+    band_for_rows,
     draw_dunes_and_oasis,
     draw_near_ground_details,
     draw_pyramids,
@@ -63,8 +69,8 @@ from brave_adventurer_core.fonts import (
 )
 from brave_adventurer_core.levels import LEVEL_1
 from brave_adventurer_core.sounds import EFFECTS, BraveAdventurerSounds, request_sounds
-from glitchygames.camera import Camera2D, FollowAxes
-from glitchygames.collision.detection import snapped_world_position
+from glitchygames.camera import Camera2D, FollowAxes, TileAxes
+from glitchygames.collision.detection import WorldRectSprite, snapped_world_position
 from glitchygames.collision.layers import collision_rect_offset, get_sprite_collision_rect
 from glitchygames.collision.solids import (
     entered_from_left,
@@ -74,7 +80,7 @@ from glitchygames.collision.solids import (
 from glitchygames.input import ActionMap
 from glitchygames.scenes import Scene
 from glitchygames.scenes.builtin_scenes.game_over_scene import GameOverScene
-from glitchygames.sprite_calls import call_sprite_handler
+from glitchygames.sprite_calls import RemovalNotingGroup
 from glitchygames.sprites.hud_label import HudAnchor, HudLabel, HudLabelStyle
 from glitchygames.state import SaveManager, open_saves
 from glitchygames.state.high_scores import (
@@ -98,6 +104,16 @@ if TYPE_CHECKING:
     from glitchygames.fonts.font_manager import TextFont
 
 log = logging.getLogger('game')
+
+
+class RollingScarab(WorldRectSprite, Protocol):
+    """A scarab as the terrain pass reads it: where it is, how it falls and which way it rolls."""
+
+    world_x: float
+    world_y: float
+    velocity_y: float
+    on_ground: bool
+    roll_speed: float
 
 
 class BraveAdventurerSceneBase(Scene):
@@ -140,7 +156,7 @@ class BraveAdventurerSceneBase(Scene):
 
         """
         if groups is None:
-            groups = pygame.sprite.LayeredDirty()
+            groups = RemovalNotingGroup()
         super().__init__(options=options, groups=groups)
 
         # Set background to sky color
@@ -155,6 +171,8 @@ class BraveAdventurerSceneBase(Scene):
         )
         self.camera.set_bounds(min_x=0.0)
 
+        # Strict mode (--no-unhandled-events, on in tests) checks every layer's declared band
+        strict_layer_bands = bool(self.options.get('no_unhandled_events', False))
         self.camera.add_background_layer(
             scroll_factor=PARALLAX_SKY,
             draw_function=draw_sky,
@@ -166,18 +184,44 @@ class BraveAdventurerSceneBase(Scene):
             draw_function=draw_pyramids,
             layer_depth=LAYER_FAR_BACKGROUND,
             groups=self.all_sprites,
+            band=band_for_rows(
+                rows=PYRAMIDS_BAND_ROWS,
+                screen_width=self.screen_width,
+                screen_height=self.screen_height,
+            ),
+            verify_band=strict_layer_bands,
         )
         self.camera.add_background_layer(
             scroll_factor=PARALLAX_MID,
             draw_function=draw_dunes_and_oasis,
             layer_depth=LAYER_MID_BACKGROUND,
             groups=self.all_sprites,
+            band=band_for_rows(
+                rows=DUNES_BAND_ROWS,
+                screen_width=self.screen_width,
+                screen_height=self.screen_height,
+            ),
+            verify_band=strict_layer_bands,
+            # The dunes are the one layer worth reusing tiles for (see
+            # bugs/2026-12-28-parallax-layers-draw-less.md): composing a frame from tiles costs a
+            # third of redrawing it, but the pyramids' wide band costs more composed than drawn,
+            # and the near ground's 16-row band is cheap either way. Its ten phases (the scroll
+            # factor 0.3) of two 560 KB tiles are the working set; DUNES_TILE_CACHE_BYTES holds
+            # them with room
+            reuse_tiles=TileAxes.X,
+            tile_cache_bytes=DUNES_TILE_CACHE_BYTES,
         )
         self.camera.add_background_layer(
             scroll_factor=PARALLAX_NEAR,
             draw_function=draw_near_ground_details,
             layer_depth=LAYER_NEAR_BACKGROUND,
             groups=self.all_sprites,
+            band=band_for_rows(
+                rows=NEAR_GROUND_BAND_ROWS,
+                screen_width=self.screen_width,
+                screen_height=self.screen_height,
+            ),
+            verify_band=strict_layer_bands,
         )
 
         # Build the level (creates ground, walls, enemies, collectibles: the shared terrain,
@@ -343,8 +387,7 @@ class BraveAdventurerSceneBase(Scene):
         # 2. Tick all sprites (player physics, enemy AI, collectible bobbing); the group may hold
         # sprites without dt_tick (a replay's ghost, a plain pygame sprite), so each is asked first:
         # bugs/2026-12-19-games-tick-every-sprite-of-their-scene-unasked.md
-        for sprite in self.all_sprites:
-            call_sprite_handler(sprite, 'dt_tick', dt)
+        self.tick_sprites(dt=dt)
 
         # 3. Ground collision
         self._resolve_player_ground_collision()
@@ -651,36 +694,46 @@ class BraveAdventurerSceneBase(Scene):
 
         Scarabs land on ground segments (including pit floors) and are
         blocked by stone walls.
+
+        Each piece's snapped left edge is asked once a frame, and each scarab reads only the
+        terrain near it (bugs/2026-12-28-brave-enemies-check-only-nearby-terrain.md): a ground
+        segment is found by bisecting the segments' left edges, and the walls, which the levels
+        build left to right, from the first wall that can touch the scarab to the first one
+        right of it. A scarab landing on any segment ends up the same however the segments are
+        ordered; the walls act in list order, one hit moving the scarab, so a wall list that is
+        not left to right is read whole, in order.
         """
         scarab_class = self._scarab_class()
+        scarabs = [enemy for enemy in self.enemy_sprites if isinstance(enemy, scarab_class)]
+        if not scarabs:
+            return
 
-        for enemy in self.enemy_sprites:
-            if not isinstance(enemy, scarab_class):
-                continue
+        ground_lefts, ground_reach = self._ground_reach_by_left_edge()
+        wall_lefts = [self._snapped_terrain_left(wall) for wall in self.wall_sprites]
+        walls_are_left_to_right = wall_lefts == sorted(wall_lefts)
 
+        for enemy in scarabs:
             # Vertical contact uses the hitbox bottom (the visible underside), not the image
             scarab_rect = get_sprite_collision_rect(enemy)
             _, scarab_offset_y = collision_rect_offset(enemy)
             scarab_feet = scarab_offset_y + scarab_rect.height
             scarab_bottom = enemy.world_y + scarab_feet
 
-            # Ground collision: land on the nearest ground segment
+            # Ground collision: land on a ground segment under the scarab's center
             landed = False
             if self.ground_sprites:
-                scarab_center_x = get_sprite_collision_rect(enemy).centerx
-                for ground_segment in self.ground_sprites:
-                    segment_left = self._snapped_terrain_left(ground_segment)
-                    segment_right = segment_left + ground_segment.segment_width
-
-                    over_segment = (
-                        scarab_center_x >= segment_left and scarab_center_x < segment_right
-                    )
-                    if over_segment and scarab_bottom >= GROUND_Y and enemy.velocity_y >= 0:
-                        enemy.world_y = float(GROUND_Y - scarab_feet)
-                        enemy.velocity_y = 0.0
-                        enemy.on_ground = True
-                        landed = True
-                        break
+                segments_at_or_left_of_center = bisect.bisect_right(
+                    ground_lefts, scarab_rect.centerx
+                )
+                over_segment = (
+                    segments_at_or_left_of_center > 0
+                    and scarab_rect.centerx < ground_reach[segments_at_or_left_of_center - 1]
+                )
+                if over_segment and scarab_bottom >= GROUND_Y and enemy.velocity_y >= 0:
+                    enemy.world_y = float(GROUND_Y - scarab_feet)
+                    enemy.velocity_y = 0.0
+                    enemy.on_ground = True
+                    landed = True
 
             # Pit floor: if scarab fell below ground level, land on pit floor
             pit_floor_y = self.screen_height - scarab_feet
@@ -689,26 +742,81 @@ class BraveAdventurerSceneBase(Scene):
                 enemy.velocity_y = 0.0
                 enemy.on_ground = True
 
-            # Wall collision: reverse direction when hitting a wall
-            for wall in self.wall_sprites:
-                wall_left = self._snapped_terrain_left(wall)
-                wall_right = wall_left + STONE_WALL_WIDTH
-                scarab_rect = get_sprite_collision_rect(enemy)
-                scarab_offset_x, _ = collision_rect_offset(enemy)
+            self._resolve_scarab_wall_collisions(
+                enemy=enemy,
+                wall_lefts=wall_lefts,
+                walls_are_left_to_right=walls_are_left_to_right,
+            )
 
-                if scarab_rect.right > wall_left and scarab_rect.left < wall_right:
-                    # Scarab is overlapping wall -- reverse direction
-                    if enemy.roll_speed < 0:
-                        enemy.world_x = world_x_flush_right_of(
-                            solid_right=wall_right, collision_offset_x=scarab_offset_x
-                        )
-                    else:
-                        enemy.world_x = world_x_flush_left_of(
-                            solid_left=wall_left,
-                            collision_offset_x=scarab_offset_x,
-                            collision_width=scarab_rect.width,
-                        )
-                    enemy.roll_speed = -enemy.roll_speed
+    def _resolve_scarab_wall_collisions(
+        self: Self, *, enemy: RollingScarab, wall_lefts: list[int], walls_are_left_to_right: bool
+    ) -> None:
+        """Turn a scarab around at each wall it overlaps, in the walls' list order.
+
+        When the wall edges run left to right (the levels build them so) only the walls from the
+        first one that can touch the scarab to the first one right of it are read; otherwise
+        every wall is read, in order.
+
+        Args:
+            enemy: The scarab.
+            wall_lefts: Each wall's snapped left edge, in the order of ``wall_sprites``.
+            walls_are_left_to_right: Whether ``wall_lefts`` is sorted.
+
+        """
+        scarab_rect = get_sprite_collision_rect(enemy)
+        first_wall = (
+            bisect.bisect_right(wall_lefts, scarab_rect.left - STONE_WALL_WIDTH)
+            if walls_are_left_to_right
+            else 0
+        )
+        for wall_index in range(first_wall, len(wall_lefts)):
+            wall_left = wall_lefts[wall_index]
+            if walls_are_left_to_right and wall_left >= scarab_rect.right:
+                break
+            wall_right = wall_left + STONE_WALL_WIDTH
+
+            if scarab_rect.right > wall_left and scarab_rect.left < wall_right:
+                # Scarab is overlapping wall -- reverse direction
+                scarab_offset_x, _ = collision_rect_offset(enemy)
+                if enemy.roll_speed < 0:
+                    enemy.world_x = world_x_flush_right_of(
+                        solid_right=wall_right, collision_offset_x=scarab_offset_x
+                    )
+                else:
+                    enemy.world_x = world_x_flush_left_of(
+                        solid_left=wall_left,
+                        collision_offset_x=scarab_offset_x,
+                        collision_width=scarab_rect.width,
+                    )
+                enemy.roll_speed = -enemy.roll_speed
+                # The scarab moved: the next wall is tested against where it is now
+                scarab_rect = get_sprite_collision_rect(enemy)
+
+    def _ground_reach_by_left_edge(self: Self) -> tuple[list[int], list[int]]:
+        """Return the ground segments' left edges, sorted, and how far right each prefix reaches.
+
+        A point is over some segment exactly when the segments whose left edge is at or left of
+        it reach past it, so one bisect of the left edges and one read of the reach answers
+        "is this x over any ground" however the segments overlap or are ordered.
+
+        Returns:
+            tuple[list[int], list[int]]: The sorted left edges, and for each index the largest
+            right edge among the segments up to and including it.
+
+        """
+        segments = sorted(
+            (
+                (left, left + segment.segment_width)
+                for segment in self.ground_sprites
+                for left in (self._snapped_terrain_left(segment),)
+            ),
+        )
+        lefts: list[int] = []
+        reach: list[int] = []
+        for left, right in segments:
+            lefts.append(left)
+            reach.append(max(right, reach[-1]) if reach else right)
+        return lefts, reach
 
     def _check_enemy_collisions(self: Self) -> None:
         """Check if the player touches any enemy (results in death).
@@ -1011,8 +1119,9 @@ class BraveAdventurerSceneBase(Scene):
             screen: The display surface to render to.
 
         """
-        # Fill with sky color
-        screen.fill(SKY_COLOR)
+        # The sky gradient (not a flat fill): only the parallax layers' bands are dirty, so the
+        # rows above them show what is here (bugs/2026-12-28-parallax-layers-draw-less.md)
+        draw_sky(screen, 0.0, 0.0)
         self._show_score_and_lives()
 
         # Draw all sprites via the engine's LayeredDirty system (the HUD labels last, on top)

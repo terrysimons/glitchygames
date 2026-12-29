@@ -43,10 +43,6 @@ def stop_waits_as_a_hang_backstop(monkeypatch):
     monkeypatch.setattr(voice, 'STOP_JOIN_SECONDS', HANG_BACKSTOP_SECONDS)
 
 
-if __name__ == '__main__':
-    pytest.main([__file__, '-v'])
-
-
 class TestVoiceEventProxy:
     """Test VoiceEventProxy delegation methods."""
 

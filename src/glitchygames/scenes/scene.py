@@ -8,7 +8,7 @@ import math
 import operator
 import weakref
 from enum import IntEnum
-from typing import TYPE_CHECKING, Any, ClassVar, Self, cast, override
+from typing import TYPE_CHECKING, Any, ClassVar, Protocol, Self, cast, override
 
 import pygame
 
@@ -24,6 +24,7 @@ from glitchygames.collision import CollisionManager
 from glitchygames.color import BLACK, RGB_COMPONENT_COUNT, RGBA_COMPONENT_COUNT
 from glitchygames.debug import DebugFrameInfo, DebugOverlay
 from glitchygames.debug.overlay import OVERLAY_KEYS, DebugPanel
+from glitchygames.dirty_area_group import DirtyAreaGroup
 from glitchygames.dirty_marks import mark_dirty_for_redraw
 from glitchygames.effects.shake import ScreenShake, Shake, ShakeTarget
 from glitchygames.effects.tween import TweenManager
@@ -97,7 +98,14 @@ from glitchygames.sources import (
     set_frame_clock_seconds,
     take_redelivered_events,
 )
-from glitchygames.sprite_calls import call_sprite_handler, skipping_removed, sprite_method
+from glitchygames.sprite_calls import (
+    RemovalNotingGroup,
+    SpriteHandlerPlans,
+    call_sprite_handler,
+    skipping_removed,
+    skipping_removed_from_group,
+    sprite_method,
+)
 from glitchygames.sprites.animated import AnimatedSprite
 from glitchygames.supervision import PLAYBACK_KIND, ControlEvent
 from glitchygames.timing import DEFAULT_TARGET_FPS, PygameTimer
@@ -4421,14 +4429,37 @@ def pin_dirty_rect_drawing(group: object) -> None:
     #190), and the engine's own draws assume dirty-rect mode (``Scene.render`` returns only
     the dirty rects). An unreachable threshold keeps every draw after the first (always
     full-screen: nothing drawn yet) in dirty-rect mode, which is what a fast machine got.
-    Anything else (a test's stand-in group) is left alone.
+
+    The engine's group (``RemovalNotingGroup``, a ``DirtyAreaGroup``) already has both. A plain
+    ``LayeredDirty`` a game hands in becomes a ``DirtyAreaGroup`` (its class is changed in place:
+    the scene holds that very object; ``DirtyAreaGroup`` has no per-instance state, so the swap is
+    safe, which ``RemovalNotingGroup``'s walk logs would not allow). It then covers a frame of
+    more than ``DIRTY_SPRITE_LIMIT`` dirty sprites with one rect instead of pygame's merge
+    (glitchygames/dirty_area_group.py), and its walks ask membership per sprite (no removal log).
+    A subclass a game defines, or anything else (a test's stand-in group), keeps its own class.
 
     Args:
         group: The group (pinned only if it is a ``LayeredDirty``).
 
     """
     if isinstance(group, pygame.sprite.LayeredDirty):
-        group.set_timing_threshold(math.inf)
+        layered_group = cast('pygame.sprite.LayeredDirty[Any]', group)
+        layered_group.set_timing_threshold(math.inf)
+        if type(layered_group) is pygame.sprite.LayeredDirty:
+            layered_group.__class__ = DirtyAreaGroup
+
+
+_NESTED_SPRITES_NAME = 'update_nested_sprites'
+
+
+class _SpriteToUpdate(Protocol):
+    """What ``Scene.update``'s update pass uses of a sprite of its group."""
+
+    dirty: int
+    is_playing: bool
+
+    def update(self, *arguments: float) -> None:
+        """Update the sprite (an AnimatedSprite is given the frame's dt)."""
 
 
 class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
@@ -4565,7 +4596,7 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
             options = {'debug_events': False, 'no_unhandled_events': False}
 
         if groups is None:
-            groups = pygame.sprite.LayeredDirty()
+            groups = RemovalNotingGroup()
 
         if self.NAME == 'Unnamed Scene':
             self.NAME = type(self).__name__  # pyright: ignore[reportConstantRedefinition]
@@ -4653,6 +4684,10 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
 
         # http://n0nick.github.io/blog/2012/06/03/quick-dirty-using-pygames-dirtysprite-layered/
         self.all_sprites = groups
+        # What each sprite class needs from update(), decided on first sight (Scene.update)
+        self._sprite_handler_plans = SpriteHandlerPlans(
+            empty_defaults={_NESTED_SPRITES_NAME: SpriteInterface.update_nested_sprites}
+        )
 
         # No lights: nothing is lit until the game gives the scene a light set
         # (glitchygames/lighting/scene.py); light_sprites(), the engine's lighting step after
@@ -4982,6 +5017,41 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         self.dt_timer += self.dt
         self.tweens.update(dt)
 
+    def tick_sprites(self: Self, *, dt: float) -> None:
+        """Call ``dt_tick`` on each sprite of ``all_sprites``, the frame's logic walk.
+
+        The one per-frame tick loop for a game that ticks its group (PaddleSlap, Brave
+        Adventurer, Clockwork Keep). Each sprite is asked first: the group may hold a replay's
+        ghost or a plain pygame sprite, which have no ``dt_tick``
+        (bugs/2026-12-19-games-tick-every-sprite-of-their-scene-unasked.md). A sprite an earlier
+        sprite's tick removed this frame gets no tick (the owner, 2026-12-28, "removed means
+        skipped", as for input and collisions: a ball that breaks a brick leaves the brick no tick
+        that frame); one removed and added back is ticked; one added by a tick waits for the next
+        frame, as the walk is of the group's own snapshot.
+
+        What a sprite's class needs is decided once per class, on first sight, and kept on this
+        scene (``_sprite_handler_plans``, as ``update`` does), so a frame makes no by-name lookup
+        per sprite (bugs/2026-12-28-tick-pass-asked-every-sprite-every-frame.md).
+
+        Presence is asked of the group's ``spritedict`` (pygame's own membership dict) and not
+        with ``sprite in group``: that goes through ``has()`` and ``has_internal()`` for each
+        sprite, which was most of the walk's time (about 4 times the old loop, against about 1.1).
+        The engine's group (``RemovalNotingGroup``, the default) notes who leaves during the walk,
+        so a frame where nothing left asks no sprite at all
+        (bugs/2026-12-28-removal-hook-marks-who-left-during-a-walk.md); a group a game hands the
+        scene that is not the engine's is asked per sprite as before.
+
+        Args:
+            dt: The frame's delta time, as ``dt_tick`` takes it.
+
+        """
+        group = self.all_sprites
+        self._sprite_handler_plans.call_on_each_present(
+            present=group,
+            handler_name='dt_tick',
+            arguments=(dt,),
+        )
+
     @override
     def update(self: Self) -> None:
         """Update the active scene."""
@@ -4989,17 +5059,27 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         #
         # Ideally we'd just make dirty a property with a setter and getter on each
         # sprite object, but that doesn't work for some reason. Asked first: pygame's own
-        # sprites have no update_nested_sprites (glitchygames/sprite_calls.py)
-        for sprite in self.all_sprites:
-            call_sprite_handler(sprite, 'update_nested_sprites')
+        # sprites have no update_nested_sprites (glitchygames/sprite_calls.py). What a sprite's
+        # class needs is decided once per class, on first sight, and kept on this scene
+        # (_sprite_handler_plans): the three passes, and their order, are unchanged
+        plans = self._sprite_handler_plans
+        plans.call_on_each_present(present=self.all_sprites, handler_name=_NESTED_SPRITES_NAME)
 
         # Update all sprites that are dirty. An AnimatedSprite is given the frame's dt, so it
         # animates by time, not by frames rendered (its update() defaults to 16 ms; BUGS.md
         # #115). Games that animate in dt_tick override update() as a no-op taking dt. A playing
         # AnimatedSprite updates even when clean: drawing resets dirty 1 to 0, so gating it on
         # dirty froze every animation not pinned at dirty 2 after its first frame change
-        for sprite in self.all_sprites:
-            if isinstance(sprite, AnimatedSprite):
+        animated_classes = plans.kind_answers(AnimatedSprite)
+        # The group is typed LayeredDirty[Any], so its sprites are Any and type(sprite) reads as
+        # type[Unknown] to the checker, which refuses it as a key: name what this pass uses of
+        # a sprite instead (the cast is one call per frame; type(), never __class__, is the key,
+        # as a test double may claim another class than its own)
+        for sprite in cast('list[_SpriteToUpdate]', self.all_sprites.sprites()):
+            animated = animated_classes.get(type(sprite))
+            if animated is None:
+                animated = plans.is_kind_of(sprite, AnimatedSprite)
+            if animated:
                 if sprite.dirty or sprite.is_playing:
                     sprite.update(self.dt)
                 continue
@@ -5123,7 +5203,7 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         Removed means skipped (the owner, 2026-12-28): a click that closes a dialog does not
         reach the dialog's buttons later in the same dispatch. A sprite is removed when it is no
         longer in ``all_sprites`` as it is reached, having been in it when the walk began
-        (``glitchygames.sprite_calls.skipping_removed``).
+        (``glitchygames.sprite_calls.skipping_removed_from_group``).
 
         Args:
             sprites: The sprites, in the order they are handed the event.
@@ -5132,7 +5212,7 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
             An iterator of each sprite not removed since the walk began.
 
         """
-        return skipping_removed(sprites, still_present=lambda sprite: sprite in self.all_sprites)
+        return skipping_removed_from_group(sprites, group=self.all_sprites)
 
     def sprites_holding_the_press(
         self: Self, *, button: int, release_handler: str, pos: tuple[int, int]

@@ -48,7 +48,6 @@ this module).
 
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -56,7 +55,6 @@ from pydantic import BaseModel, ConfigDict
 
 from glitchygames.audio.disk_cache import (
     DISK_CACHE_LIMIT_BYTES,
-    ENGINE_CACHE_FOLDER,
     ENGINE_DISK_CACHE_LIMIT_BYTES,
     LISTENING_FOLDER,
     SOUND_SUFFIX,
@@ -67,11 +65,25 @@ from glitchygames.audio.disk_cache import (
     sounds_directory,
 )
 from glitchygames.audio.spec import AUDIO_RENDER_VERSION
+from glitchygames.cache_inventory_kinds import (
+    CacheKind,
+    FoundFolder,
+    engine_versions_to_remove,
+    find_numbered_folders,
+    find_version_folders,
+    remove_folders,
+    remove_if_empty,
+)
+from glitchygames.disk_cache_files import ENGINE_CACHE_FOLDER
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
     from glitchygames.audio.library import SoundSource
+
+
+# What the sound cache's folders and files are called (the folder walk is cache_inventory_kinds')
+SOUND_KIND = CacheKind(folder_name=SOUNDS_FOLDER, file_suffix=SOUND_SUFFIX)
 
 
 class CachedFolder(BaseModel):
@@ -214,24 +226,17 @@ def inventory(*, root: Path | str) -> CacheInventory:
         The inventory; empty when the root does not exist.
     """
     root = Path(root)
-    folders: list[CachedFolder] = []
-    for game_folder in _child_folders(root):
-        for version_folder in _child_folders(game_folder / SOUNDS_FOLDER):
-            if not version_folder.name.isdigit():
-                continue
-            sounds = sorted(version_folder.rglob(f'*{SOUND_SUFFIX}'))
-            render_version = int(version_folder.name)
-            folders.append(
-                CachedFolder(
-                    game=game_folder.name,
-                    render_version=render_version,
-                    path=version_folder,
-                    sound_count=len(sounds),
-                    size_bytes=sum(sound.stat().st_size for sound in sounds),
-                    stale=render_version < AUDIO_RENDER_VERSION,
-                )
-            )
-    folders.sort(key=lambda folder: (folder.game, folder.render_version))
+    folders = [
+        CachedFolder(
+            game=found.game,
+            render_version=found.version,
+            path=found.path,
+            sound_count=found.file_count,
+            size_bytes=found.size_bytes,
+            stale=found.version < AUDIO_RENDER_VERSION,
+        )
+        for found in find_version_folders(root=root, kind=SOUND_KIND)
+    ]
     return CacheInventory(root=root, folders=tuple(folders), listening=_listening_folders(root))
 
 
@@ -241,23 +246,16 @@ def _listening_folders(root: Path) -> tuple[ListeningFolder, ...]:
     Returns:
         The folders.
     """
-    listening: list[ListeningFolder] = []
-    for version_folder in _child_folders(root / LISTENING_FOLDER):
-        if not version_folder.name.isdigit():
-            continue
-        files = sorted(version_folder.rglob(f'*{SOUND_SUFFIX}'))
-        render_version = int(version_folder.name)
-        listening.append(
-            ListeningFolder(
-                render_version=render_version,
-                path=version_folder,
-                file_count=len(files),
-                size_bytes=sum(path.stat().st_size for path in files),
-                stale=render_version < AUDIO_RENDER_VERSION,
-            )
+    return tuple(
+        ListeningFolder(
+            render_version=found.version,
+            path=found.path,
+            file_count=found.file_count,
+            size_bytes=found.size_bytes,
+            stale=found.version < AUDIO_RENDER_VERSION,
         )
-    listening.sort(key=lambda folder: folder.render_version)
-    return tuple(listening)
+        for found in find_numbered_folders(parent=root / LISTENING_FOLDER, suffix=SOUND_SUFFIX)
+    )
 
 
 def clear(
@@ -291,14 +289,9 @@ def clear(
         for folder in inventory(root=root).folders
         if (game is None or folder.game == game) and (folder.stale or not stale_only)
     ]
-    for folder in chosen:
-        shutil.rmtree(folder.path, ignore_errors=True)
-        _remove_if_empty(folder.path.parent)  # <game>/sounds
-        _remove_if_empty(folder.path.parent.parent)  # <game>
-    return ClearReport(
-        removed_sounds=sum(folder.sound_count for folder in chosen),
-        freed_bytes=sum(folder.size_bytes for folder in chosen),
-    )
+    # The folders' parents, <game>/sounds and <game>, go when removing left them empty
+    removed = remove_folders(folders=_found(chosen), empty_parent_levels=2)
+    return ClearReport(removed_sounds=removed.file_count, freed_bytes=removed.size_bytes)
 
 
 def keep_newest_engine_versions(*, root: Path | str, render_version: int) -> ClearReport:
@@ -319,17 +312,11 @@ def keep_newest_engine_versions(*, root: Path | str, render_version: int) -> Cle
     engine_folders = [
         folder for folder in inventory(root=root).folders if folder.game == ENGINE_CACHE_FOLDER
     ]
-    others = sorted(
-        (folder for folder in engine_folders if folder.render_version != render_version),
-        key=lambda folder: folder.render_version,
+    removed = engine_versions_to_remove(
+        engine_folders=_found(engine_folders), own_version=render_version
     )
-    removed = others[:-1]
-    for folder in removed:
-        shutil.rmtree(folder.path, ignore_errors=True)
-    return ClearReport(
-        removed_sounds=sum(folder.sound_count for folder in removed),
-        freed_bytes=sum(folder.size_bytes for folder in removed),
-    )
+    totals = remove_folders(folders=removed, empty_parent_levels=0)
+    return ClearReport(removed_sounds=totals.file_count, freed_bytes=totals.size_bytes)
 
 
 def _clear_listening(*, root: Path, stale_only: bool) -> ClearReport:
@@ -339,13 +326,39 @@ def _clear_listening(*, root: Path, stale_only: bool) -> ClearReport:
         What was removed.
     """
     chosen = [folder for folder in _listening_folders(root) if folder.stale or not stale_only]
-    for folder in chosen:
-        shutil.rmtree(folder.path, ignore_errors=True)
-    _remove_if_empty(root / LISTENING_FOLDER)
-    return ClearReport(
-        removed_sounds=sum(folder.file_count for folder in chosen),
-        freed_bytes=sum(folder.size_bytes for folder in chosen),
+    removed = remove_folders(
+        folders=[
+            FoundFolder(
+                game='',
+                version=folder.render_version,
+                path=folder.path,
+                file_count=folder.file_count,
+                size_bytes=folder.size_bytes,
+            )
+            for folder in chosen
+        ],
+        empty_parent_levels=0,
     )
+    remove_if_empty(root / LISTENING_FOLDER)
+    return ClearReport(removed_sounds=removed.file_count, freed_bytes=removed.size_bytes)
+
+
+def _found(folders: Sequence[CachedFolder]) -> list[FoundFolder]:
+    """Turn the sound inventory's folders back into what the shared folder code removes.
+
+    Returns:
+        The same folders, as ``FoundFolder``s.
+    """
+    return [
+        FoundFolder(
+            game=folder.game,
+            version=folder.render_version,
+            path=folder.path,
+            file_count=folder.sound_count,
+            size_bytes=folder.size_bytes,
+        )
+        for folder in folders
+    ]
 
 
 def verify(*, root: Path | str, game: str | None = None) -> VerifyReport:
@@ -451,20 +464,3 @@ def _kept_keys(*folders: Path) -> set[str]:
         The keys.
     """
     return {path.stem for folder in folders for path in folder.rglob(f'*{SOUND_SUFFIX}')}
-
-
-def _child_folders(folder: Path) -> list[Path]:
-    """A folder's sub-folders, by name (none when it is not a folder).
-
-    Returns:
-        The sub-folders.
-    """
-    if not folder.is_dir():
-        return []
-    return sorted(child for child in folder.iterdir() if child.is_dir())
-
-
-def _remove_if_empty(folder: Path) -> None:
-    """Remove a folder clearing left empty (one with anything else in it stays)."""
-    if folder.is_dir() and not any(folder.iterdir()):
-        folder.rmdir()

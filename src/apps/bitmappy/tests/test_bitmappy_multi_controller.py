@@ -568,10 +568,6 @@ class TestMultiControllerIntegration:
         assert target_frame == 1  # Clamped to available range
 
 
-if __name__ == '__main__':
-    pytest.main([__file__])
-
-
 class TestTheManagerIsOnePerProcess:
     """Building the manager again (a rebuilt editor) gives the same one, as it was."""
 

@@ -32,9 +32,10 @@ import pygame
 import pytest
 
 from glitchygames.display_mode import set_display_mode
-from glitchygames.sprites import sprite_toml
+from glitchygames.sprites import BitmappySprite, sprite_toml
 from glitchygames.sprites.animated import AnimatedSprite
 from glitchygames.sprites.frame_surface import build_frame_surface
+from glitchygames.sprites.pixel_utils import create_surface_from_colors
 from glitchygames.sprites.sprite_toml import (
     parse_sprite_toml,
     split_sprite_text,
@@ -72,7 +73,12 @@ from tests.repository_sprite_files import (
     repository_sprite_file_id,
 )
 from tests.sprites.frame_surface_reference import (
+    canvas_surface_pixel_by_pixel,
+    frame_pixels_per_pixel,
     frame_surface_pixel_by_pixel,
+    glyph_rows_of_pixels,
+    inflate_pixel_by_pixel,
+    loaded_image_pixel_by_pixel,
     surface_identity,
 )
 from tests.workspace_sprite_files import (
@@ -723,3 +729,214 @@ def test_every_frame_builds_the_same_surface_as_pixel_by_pixel(sprite_file):
             assert surface_identity(built) == surface_identity(reference), (
                 f'{repository_sprite_file_id(sprite_file)} {animation_name}[{frame_index}]'
             )
+
+
+@pytest.mark.usefixtures('display')
+@pytest.mark.parametrize('sprite_file', ACTUAL_SPRITE_FILES, ids=repository_sprite_file_id)
+def test_every_loaded_frame_image_is_the_per_pixel_image(sprite_file):
+    """A loaded frame's own image is built in one array write, byte for byte as set_at built it.
+
+    The compile cache plan's build step 1 (plans/2026-12-28-persistent-sprite-compile-cache.md):
+    ``create_alpha_surface`` and ``create_indexed_surface`` no longer loop per pixel. The
+    sprite pixel fingerprints see the drawn surface, never this image, so this compares the
+    image of every frame of every repository sprite: size, kind, colorkey and every pixel.
+    """
+    sprite = AnimatedSprite(str(sprite_file))
+    for animation_name, frames in sprite.animations.items():
+        for frame_index, frame in enumerate(frames):
+            width, height = frame.get_size()
+            reference = loaded_image_pixel_by_pixel(width, height, frame.read_only_pixels)
+            assert surface_identity(frame.read_only_image) == surface_identity(reference), (
+                f'{repository_sprite_file_id(sprite_file)} {animation_name}[{frame_index}]'
+            )
+
+
+@pytest.mark.usefixtures('display')
+@pytest.mark.parametrize('sprite_file', ACTUAL_SPRITE_FILES, ids=repository_sprite_file_id)
+def test_every_frame_inflates_and_paints_as_the_per_pixel_loops_did(sprite_file):
+    """``BitmappySprite.inflate`` and Bitmappy's canvas surface match their ``set_at`` loops.
+
+    Every frame of every repository sprite, as glyph rows (``inflate``) and as the canvas's
+    pixel list (``create_surface_from_colors``): size, kind and every pixel.
+    """
+    sprite = AnimatedSprite(str(sprite_file))
+    for animation_name, frames in sprite.animations.items():
+        for frame_index, frame in enumerate(frames):
+            width, height = frame.get_size()
+            pixels = frame.read_only_pixels
+            rows, color_map = glyph_rows_of_pixels(width, height, pixels)
+            where = f'{repository_sprite_file_id(sprite_file)} {animation_name}[{frame_index}]'
+            inflated, _ = BitmappySprite.inflate(
+                width=width, height=height, pixels=rows, color_map=color_map
+            )
+            assert surface_identity(inflated) == surface_identity(
+                inflate_pixel_by_pixel(width, height, rows, color_map)
+            ), where
+            painted = create_surface_from_colors(width=width, height=height, colors=pixels)
+            assert surface_identity(painted) == surface_identity(
+                canvas_surface_pixel_by_pixel(width, height, pixels)
+            ), where
+
+
+@pytest.mark.usefixtures('display')
+@pytest.mark.parametrize('sprite_file', ACTUAL_SPRITE_FILES, ids=repository_sprite_file_id)
+def test_every_frame_image_of_the_sliced_compile_is_the_per_pixel_image(sprite_file):
+    """The loading card's compile (``compile_file_in_slices``) builds the same images.
+
+    A game that must not stall compiles a file a slice at a time and loads it after; that
+    compile runs the same frame builder as the whole load, and its frames are what the sprite
+    then shares.
+    """
+    for _ in AnimatedSprite.compile_file_in_slices(filename=str(sprite_file)):
+        pass
+    sprite = AnimatedSprite(str(sprite_file))
+    for animation_name, frames in sprite.animations.items():
+        for frame_index, frame in enumerate(frames):
+            width, height = frame.get_size()
+            reference = loaded_image_pixel_by_pixel(width, height, frame.read_only_pixels)
+            assert surface_identity(frame.read_only_image) == surface_identity(reference), (
+                f'{repository_sprite_file_id(sprite_file)} {animation_name}[{frame_index}]'
+            )
+
+
+def _compare_every_plan_with_the_per_pixel_plan(monkeypatch, *, load, label):
+    """Run ``load`` with every frame plan checked against the per-pixel plan it replaced.
+
+    Returns:
+        How many plans were compared.
+
+    """
+    real_plan = AnimatedSprite._frame_plan
+    compared = []
+
+    def checked_plan(*, normalized, color_map, duration, hitbox):
+        plan = real_plan(
+            normalized=normalized, color_map=color_map, duration=duration, hitbox=hitbox
+        )
+        pixels, needs_alpha = frame_pixels_per_pixel(
+            normalized.rows, normalized.width, normalized.height, color_map
+        )
+        assert (plan.pixels, plan.needs_alpha) == (pixels, needs_alpha), label
+        compared.append(plan)
+        return plan
+
+    monkeypatch.setattr(AnimatedSprite, '_frame_plan', staticmethod(checked_plan))
+    load()
+    return len(compared)
+
+
+@pytest.mark.usefixtures('display')
+@pytest.mark.parametrize('sprite_file', ACTUAL_SPRITE_FILES, ids=repository_sprite_file_id)
+def test_every_frame_plan_of_the_whole_load_is_the_per_pixel_plan(sprite_file, monkeypatch):
+    """The plan stage looks colors up once per glyph, and plans what the per-pixel loops did.
+
+    Every frame of every repository sprite: the same pixels (tuple for tuple, so the same
+    shapes, RGB or RGBA) and the same alpha decision as ``extract_pixel_colors``,
+    ``needs_alpha_channel`` and ``convert_pixels_to_*``, which stay as the reference.
+    """
+    compared = _compare_every_plan_with_the_per_pixel_plan(
+        monkeypatch,
+        load=lambda: AnimatedSprite(str(sprite_file)),
+        label=repository_sprite_file_id(sprite_file),
+    )
+
+    assert compared
+
+
+@pytest.mark.usefixtures('display')
+@pytest.mark.parametrize('sprite_file', ACTUAL_SPRITE_FILES, ids=repository_sprite_file_id)
+def test_every_frame_plan_of_the_sliced_compile_is_the_per_pixel_plan(sprite_file, monkeypatch):
+    """The loading card's compile (``compile_file_in_slices``) plans the same pixels."""
+
+    def compile_in_slices():
+        for _ in AnimatedSprite.compile_file_in_slices(filename=str(sprite_file)):
+            pass
+
+    compared = _compare_every_plan_with_the_per_pixel_plan(
+        monkeypatch, load=compile_in_slices, label=repository_sprite_file_id(sprite_file)
+    )
+
+    assert compared
+
+
+def _durations_the_file_wrote(*, document):
+    """Each animation's frame durations as the file wrote them, as (type name, value) pairs.
+
+    Returns:
+        Animation name to the sorted pairs: a frame's own ``frame_interval``, else its
+        animation's, else the 0.5 s default.
+
+    """
+    durations = {}
+    for animation in document.get('animation', []):
+        animation_interval = animation.get('frame_interval', 0.5)
+        durations[animation.get('namespace', 'default')] = sorted(
+            (type(number).__name__, number)
+            for number in (
+                frame.get('frame_interval', animation_interval)
+                for frame in animation.get('frame', [])
+            )
+        )
+    return durations
+
+
+def _durations_the_frames_hold(*, sprite, names):
+    """Return the loaded frames' durations in ``_durations_the_file_wrote``'s shape."""
+    return {
+        name: sorted(
+            (type(frame.duration).__name__, frame.duration) for frame in sprite.animations[name]
+        )
+        for name in names
+    }
+
+
+# QuickLook's golden sprites are left out of ACTUAL_SPRITE_FILES (edge cases), and two of them
+# (ragged-animated, rows-edge-cases) have a whole-number frame_interval. Each one's repaired rows
+# log a warning apiece (tests/test_quicklook_golden_frames.py declares the same counts); the
+# static ones are skipped before they load.
+QUICKLOOK_GOLDEN_DIRECTORY = (
+    Path(__file__).resolve().parents[1] / 'src/quicklook/Tests/SpriteCoreTests/Golden'
+)
+QUICKLOOK_REPAIRED_ROWS = {
+    'ragged-animated.toml': 1,
+    'rows-edge-cases.toml': 8,
+}
+QUICKLOOK_GOLDEN_SPRITE_CASES = tuple(
+    pytest.param(
+        path,
+        marks=pytest.mark.expected_log(
+            'WARNING',
+            'game.sprites.animated',
+            'pixel rows repaired',
+            count=QUICKLOOK_REPAIRED_ROWS[path.name],
+        ),
+    )
+    if path.name in QUICKLOOK_REPAIRED_ROWS
+    else path
+    for path in sorted(QUICKLOOK_GOLDEN_DIRECTORY.glob('*.toml'))
+)
+
+
+@pytest.mark.usefixtures('display', 'declared_warnings_only')
+@pytest.mark.parametrize(
+    'sprite_file',
+    [*ACTUAL_SPRITE_FILES, *QUICKLOOK_GOLDEN_SPRITE_CASES],
+    ids=repository_sprite_file_id,
+)
+def test_every_loaded_frame_keeps_the_durations_number_in_type_and_value(sprite_file):
+    """A frame's duration is the file's number exactly (an int stays an int), whole load and slices.
+
+    The test gap: ``FramePlan`` converted a ``frame_interval = 1`` to ``1.0``, and a save wrote it
+    back as ``1.0``. Every animated repository sprite, loaded whole and compiled in slices.
+    """
+    document = tomllib.loads(sprite_file.read_text(encoding='utf-8'))
+    expected = _durations_the_file_wrote(document=document)
+    if not expected:
+        pytest.skip('a still picture: its one frame has no frame_interval to keep')
+
+    for _ in AnimatedSprite.compile_file_in_slices(filename=str(sprite_file)):
+        pass
+    for sprite in (AnimatedSprite(str(sprite_file)), AnimatedSprite(str(sprite_file))):
+        assert _durations_the_frames_hold(sprite=sprite, names=expected) == expected, (
+            repository_sprite_file_id(sprite_file)
+        )

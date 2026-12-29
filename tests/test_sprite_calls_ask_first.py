@@ -4,7 +4,10 @@ A scene's group may hold pygame's own sprites, which have none of the engine's h
 hooks, so every engine path asks a sprite for the method before it calls it (the owner,
 2026-12-19: bugs/2026-12-18-a-plain-pygame-sprite-in-a-running-scene-crashes-the-frame.md, the
 class of bugs/2026-12-16-a-mouse-release-over-a-replays-ghost-crashes.md). The one way to ask is
-``sprite_calls.call_sprite_handler`` (or ``sprite_method``, for a caller that must know first).
+``sprite_calls.call_sprite_handler`` (or ``sprite_method``, for a caller that must know first, or
+``SpriteHandlerPlans.handler_for_sprite``, the same ask decided once per class, for a pass over
+a whole group every frame, or ``SpriteHandlerPlans.call_on_each_present``, that pass itself, whose
+``handler_name=`` keyword is read like a positional name).
 
 So this scans the engine's source (``src/glitchygames``) and fails, naming the file and line, on:
 
@@ -87,7 +90,12 @@ ENGINE_SPRITE_METHODS = (
     - frozenset(dir(pygame.sprite.DirtySprite))
 ) | ENGINE_SPRITE_HOOKS
 # The shared way of asking (glitchygames.sprite_calls), whose second argument is the method's name
-SHARED_WAY = frozenset({'call_sprite_handler', 'sprite_method'})
+SHARED_WAY = frozenset({
+    'call_sprite_handler',
+    'call_on_each_present',
+    'handler_for_sprite',
+    'sprite_method',
+})
 # The shared way's parameters that take the method's name, when it is passed by keyword
 METHOD_NAME_PARAMETERS = frozenset({'handler_name', 'method_name'})
 # A getattr or hasattr asking for a name: the object, then the name
@@ -310,10 +318,26 @@ def test_the_methods_watched_are_the_ones_a_plain_sprite_lacks():
             [(2, 'sprite.update_nested_sprites')],
         ),
         ('getattr(sprite, name)(event)', [(1, 'getattr(...)(...)')]),
+        (
+            (
+                "handler = plans.handler_for_sprite(sprite, 'update_nested_sprites')\n"
+                'if handler is not None:\n'
+                '    handler()\n'
+                'sprite.update_nested_sprites()'
+            ),
+            [(4, 'sprite.update_nested_sprites')],
+        ),
         ("hasattr(sprite, 'on_focus_lost')", [(1, "hasattr(sprite, 'on_focus_lost')")]),
         ("getattr(sprite, 'debug_draw', None)", [(1, "getattr(sprite, 'debug_draw')")]),
     ],
-    ids=['a handler', 'a hook in a loop', 'a fetched method', 'hasattr', 'getattr'],
+    ids=[
+        'a handler',
+        'a hook in a loop',
+        'a fetched method',
+        'a direct call beside the plans',
+        'hasattr',
+        'getattr',
+    ],
 )
 def test_the_scan_finds_an_unasked_call(source, expected):
     """Each form the rule names is found, on the line it is on."""
@@ -324,6 +348,7 @@ def test_the_scan_finds_an_unasked_call(source, expected):
     'source',
     [
         "call_sprite_handler(sprite, 'on_key_up_event', event)",
+        "handler = plans.handler_for_sprite(sprite, 'update_nested_sprites')\nhandler()",
         'self.on_key_up_event(event)',
         'super().on_key_up_event(event)',
         'self.dialog.on_key_down_event(event)',
@@ -337,6 +362,7 @@ def test_the_scan_finds_an_unasked_call(source, expected):
     ],
     ids=[
         'the shared way',
+        'the plans, then the handler it returned',
         'its own',
         'its base',
         'an attribute',
@@ -500,12 +526,26 @@ def test_every_name_handed_to_the_shared_way_is_an_engine_sprite_method():
     [
         ("call_sprite_handler(sprite, 'on_mouse_wheel_evnt', event)", [(1, 'on_mouse_wheel_evnt')]),
         ("sprite_method(sprite, 'update_nested_sprite')", [(1, 'update_nested_sprite')]),
+        (
+            "plans.handler_for_sprite(sprite, 'update_nested_sprite')",
+            [(1, 'update_nested_sprite')],
+        ),
+        ("self.plans.handler_for_sprite(sprite, 'update_nested_sprites')", []),
         ("call_sprite_handler(sprite, 'on_mouse_wheel_event', event)", []),
         ('call_sprite_handler(sprite, press_handler, event)', []),
         (
             "call_sprite_handler(sprite, handler_name='on_mouse_wheel_evnt')",
             [(1, 'on_mouse_wheel_evnt')],
         ),
+        (
+            "plans.call_on_each_present(sprites=s, present=group, handler_name='dt_tik')",
+            [(1, 'dt_tik')],
+        ),
+        (
+            "plans.call_on_each_present(sprites=s, present=g, handler_name='dt_tick')",
+            [],
+        ),
+        ('plans.call_on_each_present(sprites=s, present=g, handler_name=tick_name)', []),
         (
             "sprite_calls.call_sprite_handler(sprite, 'on_mouse_wheel_evnt', event)",
             [(1, 'on_mouse_wheel_evnt')],
@@ -514,9 +554,14 @@ def test_every_name_handed_to_the_shared_way_is_an_engine_sprite_method():
     ids=[
         'a misspelled handler',
         'a misspelled hook',
+        'a misspelled hook through the plans',
+        'a real hook through the plans',
         'a real one',
         'a variable',
         'by keyword',
+        'a misspelled name through the per-frame pass',
+        'a real name through the per-frame pass',
+        'a variable through the per-frame pass',
         'through the module',
     ],
 )
@@ -760,7 +805,10 @@ def test_the_member_scan_fails_a_planted_offender(mocker):
     def read_with_the_old_loop(self, *arguments, **keyword_arguments):
         text = real_read_text(self, *arguments, **keyword_arguments)
         if self == planted:
-            return text.replace("call_sprite_handler(sprite, 'dt_tick', dt)", 'sprite.dt_tick(dt)')
+            return text.replace(
+                'self.tick_sprites(dt=dt)',
+                'for sprite in self.all_sprites:\n            sprite.dt_tick(dt)',
+            )
         return text
 
     mocker.patch.object(type(planted), 'read_text', read_with_the_old_loop)

@@ -47,6 +47,7 @@ from glitchygames.input import ActionMap
 from glitchygames.opacity import make_opaque
 from glitchygames.scenes import Scene
 from glitchygames.scenes.builtin_scenes.game_over_scene import CenteredLineSprite, GameOverScene
+from glitchygames.sprite_calls import RemovalNotingGroup
 from glitchygames.state import SaveManager, open_saves
 from glitchygames.state.high_scores import (
     HighScoreEntry,
@@ -318,7 +319,7 @@ class MrMuncherScene(Scene):
 
         """
         if groups is None:
-            groups = pygame.sprite.LayeredDirty()
+            groups = RemovalNotingGroup()
         super().__init__(options=options, groups=groups)
         self.background_color = BLACK
         self.starting_progress = GameProgress.model_validate(

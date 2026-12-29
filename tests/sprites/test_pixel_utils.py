@@ -4,6 +4,7 @@ Tests bounding box computation, pixel transparency detection,
 envelope bounding box calculation, and the pixel-row rule (normalize_pixel_rows).
 """
 
+import pygame
 import pytest
 
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
@@ -15,13 +16,23 @@ from glitchygames.sprites.pixel_utils import (
     convert_pixels_to_rgba_if_needed,
     create_alpha_surface,
     create_indexed_surface,
+    create_surface_from_colors,
     extract_pixel_colors,
+    frame_pixels_from_rows,
     is_color_transparent,
     is_pixel_transparent,
     lookup_rgba_pixel_char,
     needs_alpha_channel,
     normalize_pixel_rows,
     palette_key_problems,
+)
+from tests.sprites.frame_surface_reference import (
+    CountingColorMap,
+    alpha_surface_pixel_by_pixel,
+    canvas_surface_pixel_by_pixel,
+    frame_pixels_per_pixel,
+    indexed_surface_pixel_by_pixel,
+    surface_identity,
 )
 
 
@@ -495,6 +506,214 @@ class TestSurfaceCreationClipsToTheFrame:
 
         assert surface.get_size() == (1, 1)
         assert tuple(surface.get_at((0, 0)))[:3] == (10, 20, 30)
+
+
+# Frames the two builders must agree on: (width, height, rows). The rows may be ragged, shorter
+# or longer than the frame, empty, or hold glyphs the palette lacks (the spec of the builders:
+# a pixel no row reaches keeps the fill, a glyph without a color is the key, characters outside
+# width x height are dropped)
+BUILDER_CASES = {
+    'rectangle': (3, 2, ['#.@', '@.#']),
+    'one-pixel': (1, 1, ['#']),
+    'wide': (9, 1, ['#.@#.@#.@']),
+    'tall': (1, 5, ['#', '.', '@', '.', '#']),
+    'missing-glyph': (2, 2, ['#?', '?.']),
+    'short-row': (3, 2, ['#.@', '#']),
+    'short-rows-all': (4, 3, ['#', '', '.']),
+    'fewer-rows-than-height': (2, 3, ['#.']),
+    'long-row': (2, 2, ['#.@@@', '.#@@@']),
+    'more-rows-than-height': (2, 1, ['#.', '.#', '@@']),
+    'padding-glyph': (2, 1, ['#\x00']),
+    'non-ascii-glyph': (2, 1, ['\u2588\u00e9']),
+    'empty-rows': (2, 2, []),
+}
+BUILDER_COLORS = {
+    '#': (10, 20, 30),
+    '.': (200, 100, 50, 255),
+    '@': (255, 0, 255),
+    '\u2588': TRANSPARENCY_KEY_COLOR,
+    '\u00e9': (1, 2, 3),
+}
+TRANSLUCENT_COLORS = {**BUILDER_COLORS, '.': (200, 100, 50, 77), '@': (255, 0, 255, 255)}
+
+
+@pytest.mark.parametrize('case_name', list(BUILDER_CASES))
+class TestArrayBuildersMatchThePerPixelOnes:
+    """create_alpha_surface and create_indexed_surface build what their set_at loops built."""
+
+    def test_alpha_surface_is_the_per_pixel_surface(self, case_name):
+        """The same pixels, alpha, flags and size, whatever the rows hold."""
+        width, height, rows = BUILDER_CASES[case_name]
+
+        built = create_alpha_surface(width, height, rows, dict(TRANSLUCENT_COLORS))
+        reference = alpha_surface_pixel_by_pixel(width, height, rows, TRANSLUCENT_COLORS)
+
+        assert surface_identity(built) == surface_identity(reference)
+        assert pygame.image.tobytes(built, 'RGBA') == pygame.image.tobytes(reference, 'RGBA')
+
+    def test_indexed_surface_is_the_per_pixel_surface(self, case_name):
+        """The same pixels, flags and size, whatever the rows hold."""
+        width, height, rows = BUILDER_CASES[case_name]
+
+        built = create_indexed_surface(width, height, rows, dict(BUILDER_COLORS))
+        reference = indexed_surface_pixel_by_pixel(width, height, rows, BUILDER_COLORS)
+
+        assert surface_identity(built) == surface_identity(reference)
+        assert pygame.image.tobytes(built, 'RGB') == pygame.image.tobytes(reference, 'RGB')
+
+
+# Canvas pixel lists the builder must agree with the set_at loops on: (width, height, colors)
+CANVAS_CASES = {
+    'rgba': (2, 2, [(1, 2, 3, 255), (4, 5, 6, 128), (7, 8, 9, 0), (255, 0, 255, 255)]),
+    'rgb': (2, 2, [(1, 2, 3), (4, 5, 6), (7, 8, 9), (255, 0, 255)]),
+    'mixed': (2, 2, [(1, 2, 3), (4, 5, 6, 77), (7, 8, 9, 0), (255, 0, 255)]),
+    'short-list': (3, 2, [(1, 2, 3, 255), (4, 5, 6, 128), (7, 8, 9)]),
+    'short-list-whole-rows': (2, 3, [(1, 2, 3, 255)] * 4),
+    'long-list': (2, 1, [(1, 2, 3, 255), (4, 5, 6, 128), (7, 8, 9), (7, 8, 9)]),
+    'one-pixel': (1, 1, [(9, 8, 7, 6)]),
+    'colors-as-lists': (2, 1, [[1, 2, 3], [4, 5, 6, 7]]),
+    'no-pixels': (3, 3, []),
+    'no-width': (0, 3, [(1, 2, 3)]),
+    'no-height': (3, 0, [(1, 2, 3)]),
+}
+
+
+@pytest.mark.parametrize('case_name', list(CANVAS_CASES))
+class TestSurfaceFromColorsMatchesThePerPixelLoop:
+    """create_surface_from_colors builds what Bitmappy's two set_at loops built."""
+
+    def test_surface_is_the_per_pixel_surface(self, case_name):
+        """The same pixels, alpha, flags and size, whatever the list holds."""
+        width, height, colors = CANVAS_CASES[case_name]
+
+        built = create_surface_from_colors(width=width, height=height, colors=colors)
+        reference = canvas_surface_pixel_by_pixel(width, height, colors)
+
+        assert surface_identity(built) == surface_identity(reference)
+        assert pygame.image.tobytes(built, 'RGBA') == pygame.image.tobytes(reference, 'RGBA')
+
+
+class TestUnreachedPixels:
+    """A pixel no row reaches is what the caller says (the transparency key unless told)."""
+
+    def test_default_is_the_transparency_key(self):
+        """Without a keyword the unreached pixel is the key, as it was."""
+        surface = create_alpha_surface(2, 1, ['#'], BUILDER_COLORS)
+
+        assert tuple(surface.get_at((1, 0))) == TRANSPARENCY_KEY_COLOR
+
+    def test_a_caller_may_leave_them_transparent_black(self):
+        """``BitmappySprite.inflate`` leaves an unreached pixel as a new surface has it."""
+        surface = create_alpha_surface(2, 1, ['#'], BUILDER_COLORS, unreached=(0, 0, 0, 0))
+
+        assert tuple(surface.get_at((1, 0))) == (0, 0, 0, 0)
+        assert tuple(surface.get_at((0, 0))) == (10, 20, 30, 255)
+
+
+class TestSurfaceBuildersLookUpEachGlyphOnce:
+    """The cost of a frame's image follows its glyphs, never its pixels (the cold-load cost).
+
+    The loops these builders replaced asked the color map once per pixel and wrote each pixel
+    with its own call; a 48 x 48 frame of three glyphs took 2,304 lookups and writes.
+    """
+
+    ROWS = ['#.@' * 16] * 48
+
+    def test_alpha_surface_asks_the_palette_once_per_distinct_glyph(self):
+        """Three glyphs in 2,304 pixels: three lookups."""
+        color_map = CountingColorMap(TRANSLUCENT_COLORS)
+
+        create_alpha_surface(48, 48, self.ROWS, color_map)
+
+        assert color_map.lookups == 3
+
+    def test_indexed_surface_asks_the_palette_once_per_distinct_glyph(self):
+        """Three glyphs in 2,304 pixels: three lookups."""
+        color_map = CountingColorMap(BUILDER_COLORS)
+
+        create_indexed_surface(48, 48, self.ROWS, color_map)
+
+        assert color_map.lookups == 3
+
+    def test_an_empty_frame_asks_nothing(self):
+        """A frame of no pixels builds an empty surface and reads no palette."""
+        color_map = CountingColorMap(BUILDER_COLORS)
+
+        alpha = create_alpha_surface(0, 0, [], color_map)
+        indexed = create_indexed_surface(0, 4, ['#'], color_map)
+
+        assert alpha.get_size() == (0, 0)
+        assert indexed.get_size() == (0, 4)
+        assert color_map.lookups == 0
+
+
+# The cases whose rows are a rectangle: what normalize_pixel_rows always gives the planner
+RECTANGULAR_CASES = [
+    name
+    for name, (case_width, case_height, case_rows) in BUILDER_CASES.items()
+    if len(case_rows) == case_height and all(len(row) == case_width for row in case_rows)
+]
+
+
+@pytest.mark.parametrize('color_map', [BUILDER_COLORS, TRANSLUCENT_COLORS], ids=['opaque', 'alpha'])
+class TestFramePixelsFromRows:
+    """The plan stage's pixels come from the glyphs: the per-pixel plan's, one lookup each."""
+
+    @pytest.mark.parametrize('case_name', RECTANGULAR_CASES)
+    def test_pixels_are_the_per_pixel_plan(self, case_name, color_map):
+        """The same pixels and the same alpha decision, tuple for tuple."""
+        width, height, rows = BUILDER_CASES[case_name]
+
+        planned = frame_pixels_from_rows(
+            rows=rows, width=width, height=height, color_map=dict(color_map)
+        )
+
+        assert planned == frame_pixels_per_pixel(rows, width, height, color_map)
+
+    @pytest.mark.parametrize('case_name', list(BUILDER_CASES))
+    def test_a_pixel_for_every_place_in_the_frame(self, case_name, color_map):
+        """However ragged the rows, the frame has width x height pixels (none dropped)."""
+        width, height, rows = BUILDER_CASES[case_name]
+
+        pixels, _needs_alpha = frame_pixels_from_rows(
+            rows=rows, width=width, height=height, color_map=dict(color_map)
+        )
+
+        assert len(pixels) == width * height
+
+    def test_asks_the_palette_once_per_distinct_glyph(self, color_map):
+        """Three glyphs in 2,304 pixels: three lookups (the loop it replaced took 2,304)."""
+        counting = CountingColorMap(color_map)
+
+        frame_pixels_from_rows(rows=['#.@' * 16] * 48, width=48, height=48, color_map=counting)
+
+        assert counting.lookups == 3
+
+    def test_every_pixel_of_a_color_shares_one_tuple(self, color_map):
+        """A frame holds one tuple per color, not one per pixel (the memory rule)."""
+        pixels, _needs_alpha = frame_pixels_from_rows(
+            rows=['##', '##'], width=2, height=2, color_map=dict(color_map)
+        )
+
+        assert all(pixel is pixels[0] for pixel in pixels)
+
+    def test_glyphs_of_one_color_share_one_tuple(self, color_map):
+        """Two glyphs that map to one color share the tuple too."""
+        pixels, _needs_alpha = frame_pixels_from_rows(
+            rows=['ab'], width=2, height=1, color_map={'a': (1, 2, 3), 'b': (1, 2, 3)}
+        )
+
+        assert pixels[0] is pixels[1]
+
+    def test_an_empty_frame_asks_nothing(self, color_map):
+        """No pixels, no alpha, and the palette is not read."""
+        counting = CountingColorMap(color_map)
+
+        assert frame_pixels_from_rows(rows=[], width=0, height=0, color_map=counting) == (
+            [],
+            False,
+        )
+        assert counting.lookups == 0
 
 
 class TestNormalizePixelRows:

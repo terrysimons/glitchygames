@@ -115,10 +115,16 @@ don't use (sticks, hats, trackballs, touchpads, sensors) and the mouse (motion, 
 wheel: the game has no mouse control), so `--no-unhandled-events` never trips on either. The raw device events need nothing: the engine's `Scene` handles them.
 
 While the card shows, it builds the coming stage's sprites (kids, TVs, zombies, zaps, neighbors,
-the gate) into a **sprite kit** (`sprite_kit.py`), one sprite a frame, and hands the kit to the
+the gate) into a **sprite kit** (`sprite_kit.py`), a slice of work a frame, and hands the kit to the
 stage, which takes each sprite out of it instead of loading its file: the stage begins in about
 2 ms instead of 0.35 s. Building only loads files; the stage still places everything and draws
-every random number, so a replay that starts on a stage rebuilds it exactly. A cleared stage
+every random number, so a replay that starts on a stage rebuilds it exactly. A slice is a fixed
+count of pieces of work (`PIECES_PER_SLICE` = 12: a frame built, a frame's drawn surface made),
+never a measured time, so it is the same on every machine and in every replay: a sprite file's
+compile is spread over frames (`AnimatedSprite.compile_file_in_slices`) and the sprite is then made
+from the cache. Before, one frame built a whole kid, 109 ms where a normal frame takes under 1 ms;
+now the largest slice is the parse of the largest sprite file's text (about 8 ms, `tomllib` cannot
+be cut), and the rest are about 5 ms. A cleared stage
 hands the kit on to the next card, and a scene given no kit (a replay's rebuilt stage) makes its
 own.
 

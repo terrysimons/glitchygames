@@ -1093,6 +1093,30 @@ def judged_without_the_scaled_size(
     return judged
 
 
+# Brave Adventurer's three scrolling parallax layers (ids #1 pyramids, #2 dunes, #3 near ground)
+# declare a band, so each one's rect became its band (ParallaxLayer's class docstring; the bands
+# are brave_adventurer_core.drawing's *_BAND_ROWS, spelled out here because engine tests never
+# import a game). Each entry accepts only that layer's own band, so any other rect still fails.
+BRAVE_PARALLAX_BAND_DIFFERENCES = [
+    ExpectedDifference(
+        frames=None,
+        sprite_pattern=f'ParallaxLayer#{layer_number}',
+        field='rect',
+        expected=list(band_rect),
+        reason=(
+            'Parallax bands (bugs/2026-12-28-parallax-layers-draw-less.md): the layer declares '
+            'the rows it draws in and is cleared and blitted there only, so its rect is its '
+            'band instead of the whole screen; its pixels are unchanged'
+        ),
+    )
+    for layer_number, band_rect in (
+        (1, (0, 180, 800, 300)),
+        (2, (0, 305, 800, 175)),
+        (3, (0, 384, 800, 16)),
+    )
+]
+
+
 EXPECTED_DIFFERENCES: dict[str, list[ExpectedDifference]] = {
     'clockwork_keep': [
         ExpectedDifference(
@@ -1172,6 +1196,7 @@ EXPECTED_DIFFERENCES: dict[str, list[ExpectedDifference]] = {
         ),
     ],
     'brave_adventurer': [
+        *BRAVE_PARALLAX_BAND_DIFFERENCES,
         ExpectedDifference(
             frames=None,
             sprite_pattern='*',
@@ -1255,6 +1280,7 @@ EXPECTED_DIFFERENCES: dict[str, list[ExpectedDifference]] = {
         ),
     ],
     'brave_adventurer_papyrus': [
+        *BRAVE_PARALLAX_BAND_DIFFERENCES,
         ExpectedDifference(
             frames=None,
             sprite_pattern='*',

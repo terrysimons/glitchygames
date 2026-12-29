@@ -10,6 +10,7 @@ import shutil
 import tempfile
 import tomllib
 import weakref
+from collections import UserDict
 from io import StringIO
 from pathlib import Path
 from typing import cast
@@ -24,7 +25,7 @@ from scripts.sprite_stack import (
 )
 
 import glitchygames.sprites.frame as frame_module
-from glitchygames.checks import required
+from glitchygames.checks import MissingValueError, required
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.display_mode import set_display_mode
 from glitchygames.events import KeyboardEvents, MouseEvents, MouseMotionEvent
@@ -53,6 +54,7 @@ from glitchygames.sprites.frame_surface import build_frame_surface
 from glitchygames.sprites.pixel_utils import (
     OPAQUE_FRAME_DEPTH,
     OPAQUE_FRAME_MASKS,
+    NormalizedPixelRows,
     convert_pixels_to_rgb_if_possible,
     convert_pixels_to_rgba_if_needed,
     create_alpha_surface,
@@ -65,6 +67,7 @@ from glitchygames.sprites.pixel_utils import (
     normalize_pixel_for_color_map,
 )
 from glitchygames.sprites.root_sprite import RootSprite
+from glitchygames.sprites.sprite_text import sprite_from_text
 from glitchygames.sprites.tint import Tint, tinted
 from tests.interrupted_writes import cut_writes_short
 
@@ -1014,6 +1017,40 @@ class TestFrameManagerEdgeCases:
         animated_sprite.frame_manager.add_observer(listening_observer)
         animated_sprite.frame_manager.current_frame = 1
         listening_observer.on_frame_change.assert_called_once_with('frame', 0, 1)
+
+
+class FixedImageAnimatedSprite(AnimatedSprite):
+    """An animated sprite that (wrongly) declares its image fixed while frames replace it."""
+
+    IMAGE_IS_FIXED = True
+
+
+class TestFixedImageDeclarationOnAnimatedSprite:
+    """AnimatedSprite replaces its image without RootSprite's setter: no stale bounds."""
+
+    @pytest.fixture(autouse=True)
+    def check_fixed_images(self, monkeypatch):
+        """The trap is on, as the harness runs every test."""
+        monkeypatch.setenv('GLITCHYGAMES_CHECK_FIXED_IMAGES', '1')
+
+    def test_a_frame_change_is_measured_not_served_from_the_old_frame(self):
+        """The new frame's surface is a different surface, so the kept bounds are not used."""
+        sprite = FixedImageAnimatedSprite()
+        first = pygame.Surface((20, 20), pygame.SRCALPHA)
+        first.fill((0, 255, 0, 255), pygame.Rect(2, 10, 6, 5))
+        second = pygame.Surface((20, 20), pygame.SRCALPHA)
+        second.fill((0, 255, 0, 255), pygame.Rect(0, 0, 9, 9))
+        sprite.add_animation('idle', [SpriteFrame(first), SpriteFrame(second)])
+        sprite.set_animation('idle')
+        assert sprite.fixed_image_opaque_bounds() == pygame.Rect(2, 10, 6, 5)
+
+        sprite.set_frame(1)
+
+        assert sprite.fixed_image_opaque_bounds() == pygame.Rect(0, 0, 9, 9)
+
+    def test_an_undeclared_animated_sprite_keeps_no_bounds(self):
+        """AnimatedSprite does not declare it: the frame path (SpriteFrame) answers as before."""
+        assert AnimatedSprite().fixed_image_opaque_bounds() is None
 
 
 class TestAnimatedSpriteProperties:
@@ -5432,6 +5469,34 @@ class TestSharedFrames:
         for sprite in sprites:
             assert all(frame.is_sharing for frame in self._frames(sprite))
 
+    def test_sprites_of_one_compile_measure_each_frame_once_between_them(self, tmp_path, mocker):
+        """Hitbox bounds are measured once per compiled frame, not once per sprite sharing it."""
+        sprites = [self._load(tmp_path) for _ in range(4)]
+        frame_count = sum(len(frames) for frames in sprites[0].animation_data.values())
+        measure_spy = mocker.spy(frame_module, 'measure_opaque_bounds')
+
+        for sprite in sprites:
+            for frames in sprite.animation_data.values():
+                for frame in frames:
+                    frame.opaque_bounds()
+
+        assert measure_spy.call_count == frame_count
+        for sprite in sprites:
+            assert all(frame.is_sharing for frame in self._frames(sprite))
+
+    def test_a_frame_that_stops_sharing_measures_its_own_surface(self, tmp_path):
+        """Bounds shared by the compile never follow a frame that drew into its own copy."""
+        sprites = [self._load(tmp_path), self._load(tmp_path)]
+        mine, theirs = (next(iter(sprite.animation_data.values()))[0] for sprite in sprites)
+        shared_bounds = mine.opaque_bounds()
+
+        mine.image.fill((0, 0, 0, 0))
+        mine.image.fill((9, 9, 9, 255), pygame.Rect(1, 1, 1, 1))
+
+        assert not mine.is_sharing
+        assert mine.opaque_bounds() == pygame.Rect(1, 1, 1, 1)
+        assert theirs.opaque_bounds() == shared_bounds
+
     def test_each_sprite_keeps_its_own_playback(self, tmp_path):
         """Two sprites from one file show different frames when set to."""
         first = self._load(tmp_path)
@@ -7148,3 +7213,217 @@ class TestAnimationNamesSurviveASave:
             loaded_names = save_and_reload_names(animation_names=names, directory=Path(directory))
 
         assert loaded_names == names
+
+
+class TestFramePlanLooksUpEachGlyphOnce:
+    """A frame's plan costs by its glyphs, never its pixels (the plan stage of the cold load).
+
+    The test gap: the plan looked up each pixel's color and rebuilt its tuple one pixel at a
+    time (extract_pixel_colors, needs_alpha_channel, convert_pixels_to_*), 112 ms of the 371 ms
+    the games' sprites take to load cold, and no test counted the lookups.
+    """
+
+    class CountingColors(UserDict):
+        """A color map that counts how often a glyph is looked up."""
+
+        def __init__(self, *args, **kwargs):
+            """Start counting from zero."""
+            super().__init__(*args, **kwargs)
+            self.lookups = 0
+
+        def __getitem__(self, key):
+            """Count the lookup, then answer it.
+
+            Returns:
+                The glyph's color.
+
+            """
+            self.lookups += 1
+            return super().__getitem__(key)
+
+    @pytest.mark.parametrize(
+        'colors',
+        [
+            {'a': (1, 2, 3), 'b': (4, 5, 6), 'c': (7, 8, 9, 40)},
+            {'a': (1, 2, 3), 'b': (4, 5, 6), 'c': (7, 8, 9)},
+        ],
+    )
+    def test_the_plan_asks_the_palette_once_per_distinct_glyph(self, colors):
+        """Three glyphs in 2,304 pixels: three lookups, not 2,304."""
+        counting = self.CountingColors(colors)
+        rows = ('abc' * 16,) * 48
+        normalized = NormalizedPixelRows(rows=rows, width=48, height=48, repairs=())
+
+        plan = AnimatedSprite._frame_plan(
+            normalized=normalized, color_map=counting, duration=0.1, hitbox=None
+        )
+
+        assert len(plan.pixels) == 48 * 48
+        assert counting.lookups == 3
+
+
+class TestFrameDurationsKeepTheFilesNumber:
+    """A frame's duration is the number the file wrote: an int stays an int, a float a float.
+
+    The test gap: ``FramePlan.duration`` was a pydantic ``float``, so a file's
+    ``frame_interval = 1`` loaded as ``1.0`` and a save wrote ``frame_interval = 1.0`` back
+    (Bundle 10's regression, found by two QuickLook golden frames). Nothing compared a loaded
+    frame's duration with the file's number by type.
+    """
+
+    TEXT = """
+[[animation]]
+namespace = "walk"
+frame_interval = 0.5
+
+[[animation.frame]]
+frame_index = 0
+frame_interval = 1
+pixels = "aa"
+
+[[animation.frame]]
+frame_index = 1
+frame_interval = 0.25
+pixels = "ab"
+
+[colors."a"]
+red = 200
+green = 10
+blue = 10
+
+[colors."b"]
+red = 10
+green = 200
+blue = 10
+"""
+
+    def _sprite(self):
+        return sprite_from_text(text=self.TEXT, source_name='whole-number-durations')
+
+    def test_an_int_frame_interval_loads_as_an_int(self):
+        """``frame_interval = 1`` is the int 1, ``0.25`` the float 0.25."""
+        durations = [frame.duration for frame in self._sprite().animations['walk']]
+
+        assert durations == [1, 0.25]
+        assert [type(duration) for duration in durations] == [int, float]
+
+    def test_a_save_after_a_load_writes_the_files_number(self):
+        """The saved text keeps ``frame_interval = 1`` (never ``1.0``) for the frame."""
+        text = self._sprite().to_text()
+
+        assert 'frame_interval = 1\n' in text
+        assert 'frame_interval = 1.0' not in text
+        assert 'frame_interval = 0.25\n' in text
+
+
+class TestAnimationStateCopyKeepsTheDurationsNumber:
+    """A copied animation state (Bitmappy's undo) keeps a whole-number duration an int.
+
+    The sibling of ``TestFrameDurationsKeepTheFilesNumber`` (the sweep of pydantic float fields):
+    ``FrameStateCopy.duration`` was a ``float``, so putting a state back turned an int duration
+    into a float and a later save wrote ``frame_interval = 1.0``.
+    """
+
+    def test_a_put_back_state_keeps_the_int_and_a_save_writes_it(self):
+        """Copy, change the duration, put the copy back: the int 1, and ``frame_interval = 1``."""
+        sprite = sprite_from_text(
+            text=TestFrameDurationsKeepTheFilesNumber.TEXT, source_name='whole-number-durations'
+        )
+        copy = sprite.copy_animation_state()
+        for frame in sprite.animations['walk']:
+            frame.duration = 9.5
+
+        sprite.put_animation_state_back(copy)
+
+        durations = [frame.duration for frame in sprite.animations['walk']]
+        assert durations == [1, 0.25]
+        assert [type(duration) for duration in durations] == [int, float]
+        assert 'frame_interval = 1\n' in sprite.to_text()
+
+
+class TestCompileFileInSlices:
+    """A sprite file compiles into the cache a few pieces at a time (a loading card's frames).
+
+    The test gap: the compile was one call, so a game could not spread it over frames, and a
+    kid's file stalled one frame for 109 ms (Zombies' loading card, the speed round of 2026-12-28).
+    """
+
+    @staticmethod
+    def _write(tmp_path: Path) -> str:
+        toml_file = tmp_path / 'walker.toml'
+        toml_file.write_text(TWO_ANIMATIONS_TOML, encoding='utf-8')
+        return str(toml_file)
+
+    def test_the_parse_costs_a_whole_slice_and_every_other_piece_one(self, tmp_path):
+        """Costs are counts, never times: the parse of the text first, then pieces of one."""
+        filename = self._write(tmp_path)
+        costs = list(AnimatedSprite.compile_file_in_slices(filename=filename))
+        frame_count = sum(
+            len(frames) for frames in AnimatedSprite(filename).animation_data.values()
+        )
+
+        assert costs[0] == animated_module.PIECES_IN_A_PARSE
+        assert set(costs[1:]) == {animated_module.ONE_PIECE}
+        # The parse, the checks, the colors, a build per frame, the finish, a surface per frame
+        assert len(costs) == 4 + 2 * frame_count
+
+    def test_a_load_after_the_slices_compiles_nothing(self, tmp_path, mocker):
+        """The sliced compile is the one a load finds, under the same key."""
+        filename = self._write(tmp_path)
+        compiles = mocker.spy(compiled_sprites_module, 'compile_sprite_text')
+
+        for _ in AnimatedSprite.compile_file_in_slices(filename=filename):
+            pass
+        AnimatedSprite(filename)
+
+        assert compiles.call_count == 0
+        assert len(ENGINE_SPRITE_CACHE) == 1
+
+    def test_a_file_already_compiled_has_nothing_to_do(self, tmp_path):
+        """A second compile of a file (another kid of one look) yields no piece."""
+        filename = self._write(tmp_path)
+        AnimatedSprite(filename)
+
+        assert list(AnimatedSprite.compile_file_in_slices(filename=filename)) == []
+
+    def test_slices_dropped_part_way_keep_nothing(self, tmp_path):
+        """Nothing is kept until the last piece: a half-made compile never serves a load."""
+        slices = AnimatedSprite.compile_file_in_slices(filename=self._write(tmp_path))
+        next(slices)
+        next(slices)
+        slices.close()
+
+        assert len(ENGINE_SPRITE_CACHE) == 0
+
+    def test_a_missing_file_is_refused_as_a_load_refuses_it(self, tmp_path):
+        """The same error, raised on the first piece."""
+        with pytest.raises(FileNotFoundError, match=r'missing\.toml'):
+            next(AnimatedSprite.compile_file_in_slices(filename=str(tmp_path / 'missing.toml')))
+
+    def test_a_result_asked_for_before_the_work_ends_is_refused(self):
+        """Only finished work has made anything."""
+        with pytest.raises(MissingValueError, match='has not finished'):
+            animated_module.SliceResult[int]().made()
+
+    @pytest.mark.parametrize(
+        'sprite_file',
+        SHIPPED_SPRITE_FILES,
+        ids=[str(path.relative_to(SHARED_SPRITES_ROOT)) for path in SHIPPED_SPRITE_FILES],
+    )
+    def test_sliced_and_whole_compiles_agree_for_every_shipped_sprite(self, sprite_file):
+        """The conservation property: the sliced compile makes the sprite the loader makes."""
+        for _ in AnimatedSprite.compile_file_in_slices(filename=str(sprite_file)):
+            pass
+        sliced = AnimatedSprite(str(sprite_file))
+        ENGINE_SPRITE_CACHE.clear()
+        whole = AnimatedSprite(str(sprite_file))
+
+        for field in SHARED_SPRITE_FIELDS:
+            assert getattr(sliced, field) == getattr(whole, field), field
+        assert list(sliced.animation_data) == list(whole.animation_data)
+        for name, frames in sliced.animation_data.items():
+            for mine, theirs in zip(frames, whole.animation_data[name], strict=True):
+                assert list(mine.read_only_pixels) == list(theirs.read_only_pixels)
+                assert pygame.image.tobytes(mine.read_only_image, 'RGBA') == (
+                    pygame.image.tobytes(theirs.read_only_image, 'RGBA')
+                )

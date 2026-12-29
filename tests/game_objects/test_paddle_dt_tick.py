@@ -70,7 +70,3 @@ def test_paddle_movement():
             distance,
             actual_speed,
         )
-
-
-if __name__ == '__main__':
-    test_paddle_movement()

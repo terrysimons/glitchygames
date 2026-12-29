@@ -706,6 +706,70 @@ def add_sprites_without_engine_hooks(*, scene: Scene) -> SpritesWithoutEngineHoo
     return SpritesWithoutEngineHooks(ghost=ghost, plain=plain)
 
 
+class TickingSprite(pygame.sprite.DirtySprite):
+    """A plain sprite that counts its ticks and may remove another sprite as it is ticked."""
+
+    def __init__(self) -> None:
+        """Make the sprite; ``victim`` is set by the test."""
+        super().__init__()
+        self.ticks = 0
+        self.last_dt = 0.0
+        self.victim: pygame.sprite.Sprite | None = None
+        image = pygame.Surface((FOREIGN_SPRITE_SIZE, FOREIGN_SPRITE_SIZE))
+        self.image = image
+        self.rect = image.get_rect()
+
+    def dt_tick(self, dt: float) -> None:
+        """Count the tick, note its dt, then remove the victim."""
+        self.ticks += 1
+        self.last_dt = dt
+        if self.victim is not None:
+            self.victim.kill()
+
+
+class RemoverAndVictim(BaseModel):
+    """Two ticking sprites in a scene's group: the first's tick removes the second.
+
+    Attributes:
+        remover: Ticked first (the lowest layer); its tick removes the victim.
+        victim: Ticked second, unless the remover's tick removed it first.
+
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid', arbitrary_types_allowed=True)
+
+    remover: TickingSprite
+    victim: TickingSprite
+
+
+def add_a_remover_and_its_victim(*, scene: Scene) -> RemoverAndVictim:
+    """Add two ticking sprites to a scene's group, the first removing the second as it is ticked.
+
+    The owner's rule (2026-12-28, "removed means skipped"): a sprite removed by an earlier
+    sprite's tick in the same frame gets no tick that frame, as a brick the ball broke.
+
+    Args:
+        scene: The running scene.
+
+    Returns:
+        The two sprites, the remover first in the group's walk order.
+
+    Raises:
+        AssertionError: When the group would walk the victim first (the test would mean nothing).
+
+    """
+    remover = TickingSprite()
+    victim = TickingSprite()
+    remover.victim = victim
+    scene.all_sprites.add(remover, layer=-1000)
+    scene.all_sprites.add(victim, layer=-999)
+    walk = list(scene.all_sprites)
+    if walk.index(remover) > walk.index(victim):
+        message = 'The remover must be walked before its victim for the test to mean anything'
+        raise AssertionError(message)
+    return RemoverAndVictim(remover=remover, victim=victim)
+
+
 class GameStart(BaseModel):
     """How a running game starts: the command line ``running_game_from`` gives the game.
 

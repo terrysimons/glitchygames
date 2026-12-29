@@ -25,6 +25,8 @@ class GoldScarab(Sprite):
     """
 
     COORDINATE_SPACE = CoordinateSpace.WORLD
+    # Its picture is drawn once, so the engine measures its hitbox once (RootSprite.IMAGE_IS_FIXED)
+    IMAGE_IS_FIXED = True
 
     def __init__(
         self,
@@ -53,6 +55,7 @@ class GoldScarab(Sprite):
 
         self.image = pygame.Surface((GOLD_SCARAB_SIZE, GOLD_SCARAB_SIZE), pygame.SRCALPHA)
         draw_gold_scarab(self.image)
+        # Drawn here and never again (the bob moves the sprite, not its pixels)
 
         self.world_x: float = world_x
         self.world_y: float = world_y

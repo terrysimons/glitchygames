@@ -43,6 +43,101 @@ class TestRedrawnGameSprites:
         assert striking_visible != idle_visible
         assert get_sprite_collision_rect(cobra).size == striking_visible.size
 
+    def test_gold_scarab_measures_its_drawn_image_once(self, mocker):
+        """The scarab declares its image fixed, so its visible bounds are measured once.
+
+        Its collision rect still equals the generic one (the image's visible pixels at the
+        snapped position), at any bob height.
+        """
+        from brave_adventurer.terrain import GoldScarab
+        from glitchygames.sprites import root_sprite
+
+        scarab = GoldScarab(500.0, 200.0, pygame.sprite.LayeredDirty())
+        measure_spy = mocker.spy(root_sprite, 'opaque_bounds')
+        visible = scarab.image.get_bounding_rect()
+
+        rects = []
+        for bob_timer in (0.0, 0.5, 1.0):
+            scarab.bob_timer = bob_timer
+            scarab.dt_tick(0.0)
+            rects.append(get_sprite_collision_rect(scarab))
+
+        assert GoldScarab.IMAGE_IS_FIXED is True
+        assert visible.size != scarab.image.get_size()  # drawn, not a blank image
+        assert measure_spy.call_count == 1  # once for the three, not once per collision
+        for rect in rects:
+            assert rect.size == visible.size
+        assert [rect.y for rect in rects] != [rects[0].y] * 3  # follows the bob
+        assert rects[0].x == 500 + visible.x
+
+    def test_gold_scarab_image_never_changes_while_it_bobs(self):
+        """The declaration holds: 600 frames of bobbing and collision never touch its pixels."""
+        from brave_adventurer.terrain import GoldScarab
+
+        scarab = GoldScarab(500.0, 200.0, pygame.sprite.LayeredDirty())
+        pixels_at_start = pygame.image.tobytes(scarab.image, 'RGBA')
+
+        for _ in range(600):
+            scarab.dt_tick(1 / 60)
+            get_sprite_collision_rect(scarab)  # the trap would raise on a changed image
+
+        assert pygame.image.tobytes(scarab.image, 'RGBA') == pixels_at_start
+
+
+class TestTerrainDeclaresItsImageFixed:
+    """Ground and walls are drawn once when made, so the engine measures their hitbox once."""
+
+    @pytest.fixture(autouse=True)
+    def real_display(self) -> None:
+        """Brave Adventurer's terrain converts against a real display."""
+        pygame.init()
+        if pygame.display.get_surface() is None:
+            set_display_mode(size=(800, 600))
+
+    @staticmethod
+    def make_terrain(kind: str):
+        """Build one ground segment or stone wall.
+
+        Args:
+            kind: 'ground' or 'wall'.
+
+        Returns:
+            The terrain sprite.
+        """
+        from brave_adventurer_core.terrain import GroundSegment, StoneWall
+
+        groups = pygame.sprite.LayeredDirty()
+        if kind == 'ground':
+            return GroundSegment(400.0, 300, groups)
+        return StoneWall(400.0, 60, groups)
+
+    @pytest.mark.parametrize('kind', ['ground', 'wall'])
+    def test_terrain_declares_a_fixed_image_and_is_measured_once(self, kind, mocker):
+        """Ground and walls say IMAGE_IS_FIXED: many collision rects measure the image once."""
+        from glitchygames.sprites import root_sprite
+
+        terrain = self.make_terrain(kind)
+        measure_spy = mocker.spy(root_sprite, 'opaque_bounds')
+
+        rects = [get_sprite_collision_rect(terrain) for _ in range(5)]
+
+        assert type(terrain).IMAGE_IS_FIXED is True
+        assert measure_spy.call_count == 1
+        assert {rect.size for rect in rects} == {terrain.image.get_bounding_rect().size}
+
+    @pytest.mark.parametrize('kind', ['ground', 'wall'])
+    def test_terrain_image_never_changes_over_frames(self, kind):
+        """The declaration holds: 600 frames of ticking and collision never touch the pixels."""
+        terrain = self.make_terrain(kind)
+        pixels_at_start = pygame.image.tobytes(terrain.image, 'RGBA')
+
+        for _ in range(600):
+            terrain.dt_tick(1 / 60)
+            terrain.update()
+            get_sprite_collision_rect(terrain)  # the harness's trap would raise on a change
+
+        assert pygame.image.tobytes(terrain.image, 'RGBA') == pixels_at_start
+
 
 class TestPapyrusHitboxScale:
     """Papyrus draws sprites at SPRITE_SCALE, so its TOML hitboxes must scale with them."""

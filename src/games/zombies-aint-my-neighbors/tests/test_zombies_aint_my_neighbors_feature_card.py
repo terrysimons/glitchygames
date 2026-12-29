@@ -479,6 +479,20 @@ def test_the_card_builds_the_coming_stage_before_it_ends():
     assert card.kit.is_ready_for(needs=coming_needs(card))
 
 
+def test_no_tick_of_the_card_builds_more_than_a_dozen_frames(mocker):
+    """The card's build is spread so no frame stalls: a whole kid in one tick was 109 ms."""
+    frames_built = mocker.spy(AnimatedSprite, '_create_toml_frame')
+    card = card_for(JoinRoster.empty().join(device=KEYBOARD))
+    largest = 0
+    for _ in range(100):
+        before = frames_built.call_count
+        card.dt_tick(1 / 60)
+        largest = max(largest, frames_built.call_count - before)
+
+    assert frames_built.call_count > 12
+    assert largest <= 12
+
+
 def test_a_stage_begun_after_the_whole_card_loads_no_sprite_file(mocker):
     """The pause the stage's build was (0.34 s) is gone: the card built it all."""
     card = card_for(JoinRoster.empty().join(device=KEYBOARD))

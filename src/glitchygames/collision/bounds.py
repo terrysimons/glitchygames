@@ -8,7 +8,11 @@ or instance.
 Bounds are measured on every call, never cached per surface: several games (Brave Adventurer,
 Clockwork Keep) create a blank image and redraw each frame's pose into that same surface, so
 a per-surface cache would keep the blank or first pose. AnimatedSprite frames, whose surfaces
-do not change, cache their bounds per frame (see SpriteFrame.opaque_bounds).
+do not change, cache their bounds per frame, and a frame still sharing a compile's surface
+keeps them with the compile (see SpriteFrame.opaque_bounds). A sprite whose one image is drawn
+once and never again declares ``IMAGE_IS_FIXED = True`` (RootSprite): its bounds are measured once
+(``sprite_opaque_bounds``) and kept while ``image`` is the same surface. Under
+GLITCHYGAMES_CHECK_FIXED_IMAGES=1 (the test harness sets it) a draw into such an image raises.
 """
 
 from __future__ import annotations
@@ -38,6 +42,29 @@ def opaque_bounds(image: pygame.Surface) -> pygame.Rect:
     if visible_bounds.width == 0 or visible_bounds.height == 0:
         return image.get_rect()
     return visible_bounds
+
+
+def sprite_opaque_bounds(sprite: object, *, image: pygame.Surface) -> pygame.Rect:
+    """Return the visible-pixel bounds of a sprite's image: kept if it declared the image fixed.
+
+    A sprite that says ``IMAGE_IS_FIXED = True`` (``RootSprite``) has them measured once; any
+    other sprite, with no such declaration, is measured on every call (see ``opaque_bounds``).
+
+    Args:
+        sprite (object): The sprite whose image it is.
+        image (pygame.Surface): The sprite's image.
+
+    Returns:
+        pygame.Rect: A new rect (callers may mutate it).
+
+    """
+    # Looked up by name: any object with an image is a sprite here, a plain stand-in included
+    fixed_bounds_of = getattr(sprite, 'fixed_image_opaque_bounds', None)
+    if fixed_bounds_of is not None:
+        fixed_bounds = fixed_bounds_of()
+        if fixed_bounds is not None:
+            return fixed_bounds
+    return opaque_bounds(image)
 
 
 def trims_transparent_hitbox(sprite: object) -> bool:

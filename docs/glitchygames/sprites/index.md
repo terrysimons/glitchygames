@@ -53,6 +53,30 @@
       inherited_members: false
       show_submodules: false
 
+## A fixed image: `IMAGE_IS_FIXED`
+
+A sprite whose image is drawn once and never changed afterwards says so on its class:
+`IMAGE_IS_FIXED = True` (a `RootSprite` attribute, `False` by default). The engine then works out
+what depends only on the image once: today the visible-pixel bounds a default hitbox uses, which
+are otherwise measured on every collision rect (`collision.bounds.sprite_opaque_bounds`, about
+1 us for 20x20 and 8 us for 64x64 each time). Brave Adventurer's collectibles are the pattern: the
+picture is drawn when the sprite is made and only its position moves.
+
+- **Replacing the image is always allowed.** Assigning a new surface to `image` (a frame change
+  of an `AnimatedSprite` included, which does not go through `RootSprite`'s setter) is noticed: a
+  kept answer is used only while `image` is the surface it was measured from, so the new surface
+  is measured once.
+- **Drawing into the surface is a breach**, and the declaration is checked, not trusted. With
+  `GLITCHYGAMES_CHECK_FIXED_IMAGES=1` the first use hashes the pixels and each later use compares
+  them: a draw raises `FixedImageChangedError` naming the sprite's class. The test harness
+  (`tests/harness.py`) sets it, so a wrong declaration fails the suite. It is read at each use,
+  never at import, and a player's run leaves it unset: nothing is hashed, and a breach is then
+  simply not seen (the kept bounds are stale), which is why a declaration needs a test.
+- **Declare it only for an image that really never changes.** A sprite that redraws its pose into
+  one surface (Brave's player, Clockwork's Tinker) must not: its hitbox is measured on every call
+  by design. Each declaring sprite has a test that draws frames and asserts the image's hash never
+  changes.
+
 ## Shared frames
 
 A sprite file's text compiles once per process and sprite class: every sprite of one class loaded
@@ -64,6 +88,27 @@ even for `SpriteFactory.load_sprite`'s content check, which the compile keeps. E
 its own playback and its own copies of everything else the load set, and an Arcade tile reuses
 what another game compiled. The compile's load logs the file's warnings (a skipped transition,
 say) once; the sprites loaded from it log none.
+
+A game that must not stall a frame on a big file compiles it a few pieces at a time with
+`AnimatedSprite.compile_file_in_slices(filename=...)`, a generator that yields each piece's cost
+(`ONE_PIECE` for a frame built or drawn, `PIECES_IN_A_PARSE` for the text's parse, which cannot be
+cut) and keeps the compile, under the key a load uses, when its last piece is done; the class's
+own load then finds it. The loader is written once as slices and a plain load runs them all, so
+the two compiles are the same (`tests/sprites/test_animated_sprite.py`, `TestCompileFileInSlices`,
+for every shipped sprite). Costs are counts, never times, so a replay slices as the live game did.
+
+A frame loads in two steps inside one piece: *text to plan* (`AnimatedSprite._frame_plan`: the
+normalized rows, each pixel's color and the tuple shape the frame keeps, as a `FramePlan` in
+`sprites/frame_plan.py`; `pixel_utils.frame_pixels_from_rows` reads the palette once per distinct
+glyph and shares one tuple per color, whatever the pixel count) and *plan to frame* (`frame_from_plan`: the frame's image and its
+`SpriteFrame`). The image is written in one array write (`pixel_utils.create_indexed_surface`,
+`create_alpha_surface`): the palette is read once per distinct glyph, never once per pixel, and the
+result is byte for byte what the per-pixel loops built; the plan's pixels are tuple for tuple what
+`extract_pixel_colors` and `convert_pixels_to_*` gave (both checked on every repository sprite frame,
+`tests/test_workspace_sprite_files.py`). `scripts/benchmark_sprite_cache.py` times a cold load
+stage by stage. A static sprite's image (`BitmappySprite.inflate`) and Bitmappy's canvas surfaces
+(`pixel_utils.create_surface_from_colors`, from a list of pixel colors: the editor's frame image
+and film-strip surface) are written the same way, and so is the alpha slider's border.
 
 A frame's `image` and `pixels` copy the shared surface and pixels on their first read
 (copy-on-write), so whatever a game or the editor then does with them, drawing into the surface

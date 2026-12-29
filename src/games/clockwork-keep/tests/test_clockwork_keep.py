@@ -96,6 +96,7 @@ from tests.running_game_support import (
     GHOST_SECOND_SAMPLE_SECONDS,
     GHOST_SECOND_SAMPLE_WORLD_X,
     RunningGame,
+    add_a_remover_and_its_victim,
     add_sprites_without_engine_hooks,
     look_after_each_logic,
     pad_button,
@@ -1055,6 +1056,26 @@ class TestMovingGear:
         assert tuple(gear.image.get_at((0, 0))) != tuple(gear.image.get_at((5, 0)))
         assert (gear.world_x, gear.world_y) == (100.0, 200.0)
 
+    def test_gear_declares_its_image_fixed_and_never_draws_into_it(self):
+        """The declaration holds: 600 frames of moving and collision leave its pixels as drawn.
+
+        The harness's trap (GLITCHYGAMES_CHECK_FIXED_IMAGES) would raise on any change, and the
+        gear's hitbox is the visible pixels at its snapped position, measured once.
+        """
+        gear = MovingGear(
+            world_x=100.0, world_y=200.0, groups=pygame.sprite.LayeredDirty(), move_range_x=30.0
+        )
+        pixels_at_start = pygame.image.tobytes(gear.image, 'RGBA')
+
+        rect = get_sprite_collision_rect(gear)
+        for _ in range(600):
+            gear.dt_tick(1 / 60)
+            rect = get_sprite_collision_rect(gear)
+
+        assert MovingGear.IMAGE_IS_FIXED is True
+        assert pygame.image.tobytes(gear.image, 'RGBA') == pixels_at_start
+        assert rect.size == gear.image.get_bounding_rect().size
+
     def test_gear_moves_on_a_sine_path_about_its_centre(self):
         gear = MovingGear(
             world_x=100.0,
@@ -1086,6 +1107,52 @@ class TestMovingGear:
 def _jump_height(*, jump_velocity):
     """Return how high a jump lifts the feet (pixels): v squared over 2g."""
     return jump_velocity**2 / (2.0 * GRAVITY)
+
+
+class TestStaticTerrainDeclaresItsImageFixed:
+    """Platforms and the elevator are drawn once when made: their hitbox is measured once."""
+
+    @staticmethod
+    def make_terrain(kind: str):
+        """Build one platform or elevator.
+
+        Args:
+            kind: 'platform' or 'elevator'.
+
+        Returns:
+            The terrain sprite.
+        """
+        groups = pygame.sprite.LayeredDirty()
+        if kind == 'platform':
+            return Platform(world_x=100.0, world_y=200.0, width=120, theme='gear', groups=groups)
+        return Elevator(world_x=100.0, world_y=200.0, groups=groups)
+
+    @pytest.mark.parametrize('kind', ['platform', 'elevator'])
+    def test_terrain_declares_a_fixed_image_and_is_measured_once(self, kind, mocker):
+        """Many collision rects measure the image once, and it equals the visible pixels."""
+        from glitchygames.sprites import root_sprite
+
+        terrain = self.make_terrain(kind)
+        measure_spy = mocker.spy(root_sprite, 'opaque_bounds')
+
+        rects = [get_sprite_collision_rect(terrain) for _ in range(5)]
+
+        assert type(terrain).IMAGE_IS_FIXED is True
+        assert measure_spy.call_count == 1
+        assert {rect.size for rect in rects} == {terrain.image.get_bounding_rect().size}
+
+    @pytest.mark.parametrize('kind', ['platform', 'elevator'])
+    def test_terrain_image_never_changes_over_frames(self, kind):
+        """The declaration holds: 600 frames of ticking and collision never touch the pixels."""
+        terrain = self.make_terrain(kind)
+        pixels_at_start = pygame.image.tobytes(terrain.image, 'RGBA')
+
+        for _ in range(600):
+            terrain.dt_tick(1 / 60)
+            terrain.update()
+            get_sprite_collision_rect(terrain)  # the harness's trap would raise on a change
+
+        assert pygame.image.tobytes(terrain.image, 'RGBA') == pixels_at_start
 
 
 class TestClockFaceMovingGear:
@@ -2386,3 +2453,15 @@ class TestSpritesWithoutEngineHooks:
             assert sprites.plain in scene.all_sprites
             plain_rect = required(sprites.plain.rect, what="the plain sprite's rect")
             assert plain_rect.topleft == (FOREIGN_SPRITE_SIZE, FOREIGN_SPRITE_SIZE)
+
+    @pytest.mark.draws_frames
+    def test_a_sprite_removed_by_an_earlier_sprites_tick_gets_no_tick_that_frame(self):
+        """The first sprite's tick removes the second: the second is not ticked that frame."""
+        with _running_floor() as (game, scene):
+            pair = add_a_remover_and_its_victim(scene=scene)
+
+            game.settle(frames=2)
+
+            assert pair.remover.ticks >= 1
+            assert pair.victim.ticks == 0
+            assert not pair.victim.alive()

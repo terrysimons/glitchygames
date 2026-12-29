@@ -297,9 +297,3 @@ class TestBallBoundaryPhysics:
 
         # Debug logging should be called
         assert mock_log.debug.called
-
-
-if __name__ == '__main__':
-    import pytest
-
-    pytest.main([__file__])

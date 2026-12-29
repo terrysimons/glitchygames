@@ -55,6 +55,11 @@ os.environ.update(font_cache_environment(folder=FILLED_FONT_CACHE_FOLDER))
 # tests/test_font_download_isolation_guard.py checks (glitchygames/fonts/downloads.py, rule 2)
 os.environ['GLITCHYGAMES_FONT_DOWNLOADS'] = 'never'
 
+# Every sprite that declares IMAGE_IS_FIXED is checked at each use: a draw into its image fails
+# the test (glitchygames/sprites/root_sprite.py, docs/glitchygames/sprites/index.md). Set, not
+# defaulted, like the font downloads' variable above
+os.environ['GLITCHYGAMES_CHECK_FIXED_IMAGES'] = '1'
+
 # Importing tests.sdl_defaults defaults the SDL drivers to dummy (keeping any value the invoker
 # set); it must come before pygame is imported/initialized in any test worker
 from tests.sdl_defaults import SDL_VARIABLES_DEFAULTED_AT_STARTUP  # isort: skip
@@ -114,6 +119,7 @@ from glitchygames.fonts.font_manager import (
 from glitchygames.fonts.resolver import PINNED_FONTS_SLOT, UNREADABLE_GAME_CATALOGS_SLOT
 from glitchygames.fonts.shaping import SHAPED_FONTS_SLOT
 from glitchygames.game_frames import GAME_FRAME_CLOCK_SLOT
+from glitchygames.hit_test_rects import HIT_TEST_RECTS_SLOT
 from glitchygames.input.state import reset_current_input
 from glitchygames.lighting.ambient import AMBIENT_DECLARATIONS_SLOT
 from glitchygames.lighting.materials import GLOW_DECLARATIONS_SLOT
@@ -552,6 +558,8 @@ def _reset_all_singleton_instances():
     default_context().reset_value(slot=FLAG_OPTIONS_SLOT)
     # A fresh performance manager each test (glitchygames.performance.adaptive_clamping)
     default_context().reset_value(slot=PERFORMANCE_MANAGERS_SLOT)
+    # ...and no mouse hit-test rect lists (glitchygames.hit_test_rects)
+    default_context().reset_value(slot=HIT_TEST_RECTS_SLOT)
 
     # Reset ResourceManager singleton instances (FontManager, event managers, etc.): the default
     # context's (glitchygames.events.base)

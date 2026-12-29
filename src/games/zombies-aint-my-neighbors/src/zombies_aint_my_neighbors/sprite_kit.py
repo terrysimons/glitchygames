@@ -2,7 +2,15 @@
 
 Feature plan 9 (plans/2026-11-15-zombies-aint-my-neighbors-9-sprite-kit.md). Building a stage
 loads about 340 ms of sprite files; the stage card's two idle seconds build them ahead instead,
-a sprite a frame, and the stage takes them as it is built.
+a slice of a sprite a frame, and the stage takes them as it is built.
+
+A slice is at most ``PIECES_PER_SLICE`` pieces of work: a part's sprite files are compiled a few
+frames at a time (``AnimatedSprite.compile_file_in_slices``: the parse of a file's text, each
+frame built, each frame's drawn surface made, each counted in pieces, never in time, so the
+slicing is the same on every machine and in every replay), and the part, whose files are then
+all in the engine's sprite cache, is made (``PIECES_TO_MAKE_A_PART`` pieces; a slice may make
+several small parts). Before, one frame built a
+whole kid: 109 ms where a normal frame takes under 1 ms (the speed round's finding, 2026-12-28).
 
 The rules:
 
@@ -40,22 +48,48 @@ from typing import TYPE_CHECKING, Any, Final, override
 import pygame
 from pydantic import BaseModel, ConfigDict
 
+from glitchygames.checks import required
 from zombies_aint_my_neighbors.art.palettes import KIDS
+from zombies_aint_my_neighbors.channel_changer import (
+    LASER_POINTER_SPRITE_NAME,
+    REMOTE_SPRITE_NAME,
+    ChannelChanger,
+    LaserPointer,
+)
+from zombies_aint_my_neighbors.exit_door import SPRITE_FILE as EXIT_DOOR_FILE
 from zombies_aint_my_neighbors.exit_door import ExitDoor
-from zombies_aint_my_neighbors.kid import Kid
-from zombies_aint_my_neighbors.neighbor import Neighbor
+from zombies_aint_my_neighbors.kid import SPRITES_DIRECTORY, Kid
+from zombies_aint_my_neighbors.laser import DOT_FILE, LaserDot
+from zombies_aint_my_neighbors.neighbor import (
+    LOST_EFFECT_NAME,
+    SAVED_EFFECT_NAME,
+    Neighbor,
+    NeighborEffect,
+)
 from zombies_aint_my_neighbors.run_state import NeighborKind
+from zombies_aint_my_neighbors.tv import SPRITE_NAME as TV_SPRITE_NAME
 from zombies_aint_my_neighbors.tv import Tv
+from zombies_aint_my_neighbors.zap import SPRITE_FILE as ZAP_FILE
 from zombies_aint_my_neighbors.zap import Zap
+from zombies_aint_my_neighbors.zombie import SPRITE_NAME as ZOMBIE_SPRITE_NAME
 from zombies_aint_my_neighbors.zombie import Zombie
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Iterator, Mapping
+
+    from glitchygames.sprites import AnimatedSprite
 
 # Every kid's look (its sprite file's name)
 KID_LOOKS: Final = frozenset(kid.name for kid in KIDS)
 # Where a part waits until its stage places it
 UNPLACED: Final = 0.0
+# The most pieces of work (``glitchygames.sprites.animated.ONE_PIECE``: a frame built, or a frame's
+# drawn surface made; a file's parse counts ``PIECES_IN_A_PARSE``, a whole slice) one slice does:
+# about 4 ms on the speed round's machine (a piece averages 0.35 ms there), under a frame's share
+PIECES_PER_SLICE: Final = 12
+# What making a part costs, once its files are compiled (the most measured: a kid's 1.1 ms, a TV's
+# 2.1 ms the first time, under 0.5 ms for the rest), so a slice may make several small parts
+PIECES_TO_MAKE_A_PART: Final = 3
 
 
 class PartKind(StrEnum):
@@ -96,6 +130,10 @@ class SpriteKit:
         self.storage: pygame.sprite.LayeredDirty[Any] = pygame.sprite.LayeredDirty()
         # Each part's built sprites, oldest first: each the part's sprite, then its companions
         self._ready: dict[Part, deque[list[pygame.sprite.Sprite]]] = {}
+        # The part being built a slice at a time, and the pieces of its sprite files still to
+        # compile (None once they are all compiled: its next slice makes the part)
+        self._building_part: Part | None = None
+        self._pieces_left: Iterator[int] | None = None
         self._builders: Mapping[PartKind, Callable[[str], pygame.sprite.Sprite]] = {
             PartKind.KID: self._build_kid,
             PartKind.TV: lambda _variant: Tv(groups=self.storage),
@@ -128,20 +166,72 @@ class SpriteKit:
         return all(self.ready(part) >= count for part, count in needs.items())
 
     def build_one_toward(self, *, needs: Counter[Part]) -> bool:
-        """Build the first part still missing for a stage, in the needs' order.
+        """Do one slice of work toward the first part still missing, in the stage's needs' order.
+
+        A part is built over several calls (a part begun is finished before the next is chosen):
+        its sprite files are compiled a few pieces at a time, then the part is made; a call does
+        pieces until it has done ``PIECES_PER_SLICE`` (the piece that crosses it included).
 
         Args:
             needs: Each part the stage takes, and how many.
 
         Returns:
-            True if a part was built; False when every one was ready already.
+            True if a slice of work was done; False when every part was ready already.
+
+        """
+        spent = 0
+        did_work = False
+        while spent < PIECES_PER_SLICE:
+            if self._building_part is None and not self._begin_next_part(needs=needs):
+                break
+            did_work = True
+            if self._pieces_left is not None:
+                spent += self._compile_next_piece(self._pieces_left)
+            else:
+                part = required(self._building_part, what='the part being built')
+                made = self._build(part)
+                self._ready.setdefault(part, deque()).append(made)
+                self._building_part = None
+                spent += PIECES_TO_MAKE_A_PART
+        return did_work
+
+    def _begin_next_part(self, *, needs: Counter[Part]) -> bool:
+        """Begin the first part still missing, in the stage's needs' order.
+
+        Returns:
+            True if there was one; False when every part is ready.
 
         """
         for part, count in needs.items():
             if self.ready(part) < count:
-                self._ready.setdefault(part, deque()).append(self._build(part))
+                self._building_part = part
+                self._pieces_left = self._compile_pieces(part)
                 return True
         return False
+
+    def _compile_next_piece(self, pieces_left: Iterator[int]) -> int:
+        """Do the next piece of the building part's sprite file compiles.
+
+        Returns:
+            The piece's cost in pieces (0 when they are all compiled: the part is made next).
+
+        """
+        try:
+            return next(pieces_left)
+        except StopIteration:
+            self._pieces_left = None
+            return 0
+
+    def _compile_pieces(self, part: Part) -> Iterator[int]:
+        """Compile every sprite file a part loads, a piece at a time.
+
+        Yields:
+            int: Each piece's cost (``glitchygames.sprites.animated.ONE_PIECE``...), after its
+            work is done.
+
+        """
+        for sprite_class, filename in _sprite_files(part):
+            yield from sprite_class.compile_file_in_slices(filename=filename)
 
     def take_kid(self, *, look_name: str, groups: pygame.sprite.LayeredDirty[Any]) -> Kid:
         """Hand over a kid (and its props), unplaced.
@@ -213,6 +303,10 @@ class SpriteKit:
 
         """
         waiting = self._ready.get(part)
+        if not waiting and self._building_part == part:
+            # Taken before it was finished: built now (a file compiled so far stays in the cache)
+            self._building_part = None
+            self._pieces_left = None
         sprites = waiting.popleft() if waiting else self._build(part)
         for sprite in sprites:
             self.storage.remove(sprite)
@@ -271,6 +365,41 @@ class SpriteKit:
         )
         zap.put_away()
         return zap
+
+
+def _sprite_files(part: Part) -> tuple[tuple[type[AnimatedSprite], str], ...]:
+    """Return every sprite file a part loads when it is built, as its classes pass them to load.
+
+    A file missing here is compiled whole inside the slice that makes the part, a hitch again
+    (tests: every sprite file a part loads is compiled in slices).
+
+    Returns:
+        Each file's loading class and file name, in the order the part loads them.
+
+    """
+    match part.kind:
+        case PartKind.KID:
+            return (
+                (Kid, str(SPRITES_DIRECTORY / f'{part.variant}.toml')),
+                (ChannelChanger, str(SPRITES_DIRECTORY / f'{REMOTE_SPRITE_NAME}.toml')),
+                (LaserPointer, str(SPRITES_DIRECTORY / f'{LASER_POINTER_SPRITE_NAME}.toml')),
+                (LaserDot, str(DOT_FILE)),
+            )
+        case PartKind.TV:
+            return ((Tv, str(SPRITES_DIRECTORY / f'{TV_SPRITE_NAME}.toml')),)
+        case PartKind.ZOMBIE:
+            return ((Zombie, str(SPRITES_DIRECTORY / f'{ZOMBIE_SPRITE_NAME}.toml')),)
+        case PartKind.ZAP:
+            return ((Zap, str(ZAP_FILE)),)
+        case PartKind.NEIGHBOR:
+            return (
+                (Neighbor, str(SPRITES_DIRECTORY / f'{part.variant}.toml')),
+                (NeighborEffect, str(SPRITES_DIRECTORY / f'{SAVED_EFFECT_NAME}.toml')),
+                (NeighborEffect, str(SPRITES_DIRECTORY / f'{LOST_EFFECT_NAME}.toml')),
+            )
+        case _:
+            # PartKind.DOOR, the last kind
+            return ((ExitDoor, str(EXIT_DOOR_FILE)),)
 
 
 def _as[T](kind: type[T], sprite: object) -> T:

@@ -30,8 +30,10 @@ from glitchygames.performance import AdaptiveClamping
 from glitchygames.performance import adaptive_clamping as adaptive_clamping_module
 from glitchygames.recording import post_input_event
 from glitchygames.scenes import Scene, SceneManager
+from glitchygames.scenes import scene as scene_module
 from glitchygames.scenes.scene import ACTIVE_SCENE, JITTER_SAMPLE_BUFFER_MAX_SIZE
 from glitchygames.sources import advance_frame_clock
+from glitchygames.sprite_calls import RemovalNotingGroup, SpriteHandlerPlans
 from glitchygames.sprites.animated import AnimatedSprite
 from glitchygames.sprites.frame import SpriteFrame
 from glitchygames.transitions.fade import FadeTransition
@@ -54,7 +56,7 @@ from tests.running_game_support import (
 from tests.ui.running_widgets_support import held_buttons, running_widgets
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Sequence
+    from collections.abc import Callable, Generator, Sequence
 
     from pytest_mock import MockType
 
@@ -3738,3 +3740,242 @@ class TestTransitionCaptureKeepsThePlayersMode:
         assert arriving.player.dirty == after
         assert leaving.player.visible
         assert arriving.player.visible
+
+
+class _TickingSprite(pygame.sprite.DirtySprite):
+    """A sprite that notes each tick, and may remove another sprite as it is ticked."""
+
+    def __init__(self, *, name: str, log: list[str]):
+        """Make the sprite; ``victim`` is set by the test."""
+        super().__init__()
+        self.name = name
+        self.log = log
+        self.victim: pygame.sprite.Sprite | None = None
+        self.on_tick: Callable[[], None] | None = None
+        image = pygame.Surface((1, 1))
+        self.image = image
+        self.rect = image.get_rect()
+
+    def dt_tick(self, dt: float) -> None:
+        """Note the tick, then remove the victim."""
+        self.log.append(f'{self.name}:{dt}')
+        if self.victim is not None:
+            self.victim.kill()
+        if self.on_tick is not None:
+            self.on_tick()
+
+
+class _AskCountingTickingSprite(_TickingSprite):
+    """A ticking sprite that counts how often a group's table hashes it (each question does)."""
+
+    def __init__(self, *, name: str, log: list[str]):
+        """Start with no question asked."""
+        super().__init__(name=name, log=log)
+        self.questions = 0
+
+    def __hash__(self) -> int:
+        """Count the question, then hash as the base class does (by identity)."""
+        self.questions += 1
+        return id(self)
+
+    def __eq__(self, other: object) -> bool:
+        """Equal only to itself, as the base class."""
+        return self is other
+
+
+class TestTickSpritesSkipRemovedSprites:
+    """A sprite removed by an earlier sprite's tick in the same frame gets no tick that frame.
+
+    The owner, 2026-12-28 ("removed means skipped", as for input and collisions): a ball that
+    breaks a brick leaves the brick no tick that frame
+    (bugs/2026-12-28-a-sprite-ticked-after-an-earlier-tick-removed-it.md). Test gap: no tick
+    test had a sprite whose tick removed another.
+    """
+
+    @staticmethod
+    def _scene_with(*sprites: pygame.sprite.Sprite) -> Scene:
+        scene = Scene()
+        scene.all_sprites.add(*sprites)
+        return scene
+
+    def test_a_sprite_removed_by_an_earlier_tick_gets_no_tick(self):
+        """The first sprite's tick removes the second: the second is not ticked."""
+        log: list[str] = []
+        remover = _TickingSprite(name='remover', log=log)
+        victim = _TickingSprite(name='victim', log=log)
+        remover.victim = victim
+        scene = self._scene_with(remover, victim)
+        # Walk order is the group's order: the remover must come first for the test to mean it
+        assert list(scene.all_sprites) == [remover, victim]
+
+        scene.tick_sprites(dt=0.25)
+
+        assert log == ['remover:0.25']
+        assert not victim.alive()
+
+    def test_a_sprite_removed_and_added_back_by_an_earlier_tick_is_ticked(self):
+        """Present when its turn comes, so it is ticked."""
+        log: list[str] = []
+        mover = _TickingSprite(name='mover', log=log)
+        other = _TickingSprite(name='other', log=log)
+        scene = self._scene_with(mover, other)
+
+        def move_other_out_and_back() -> None:
+            other.kill()
+            scene.all_sprites.add(other)
+
+        mover.on_tick = move_other_out_and_back
+        scene.tick_sprites(dt=0.5)
+
+        assert log == ['mover:0.5', 'other:0.5']
+
+    def test_a_sprite_added_by_a_tick_waits_for_the_next_frame(self):
+        """Not in the frame's snapshot, so not ticked until the next tick."""
+        log: list[str] = []
+        adder = _TickingSprite(name='adder', log=log)
+        newcomer = _TickingSprite(name='newcomer', log=log)
+        scene = self._scene_with(adder)
+
+        def add_the_newcomer() -> None:
+            scene.all_sprites.add(newcomer)
+
+        adder.on_tick = add_the_newcomer
+        scene.tick_sprites(dt=0.5)
+        assert log == ['adder:0.5']
+
+        scene.tick_sprites(dt=0.5)
+        assert 'newcomer:0.5' in log
+
+    def test_a_sprite_without_a_tick_is_passed_over(self):
+        """A sprite with no dt_tick (pygame's own) is passed over: the frame goes on."""
+        log: list[str] = []
+        ticking = _TickingSprite(name='ticking', log=log)
+        scene = self._scene_with(pygame.sprite.DirtySprite(), ticking)
+
+        scene.tick_sprites(dt=0.1)
+
+        assert log == ['ticking:0.1']
+
+    def test_the_tick_pass_does_not_ask_each_sprite_by_name_each_frame(self, mocker):
+        """The class decides once: no per-sprite, per-frame lookup of ``dt_tick`` by name.
+
+        The test gap (bugs/2026-12-28-tick-pass-asked-every-sprite-every-frame.md): tests checked
+        which ticks ran, never how the pass asked for them. On the base this made one
+        ``call_sprite_handler`` per sprite per frame (15 here).
+        """
+        log: list[str] = []
+        scene = self._scene_with(*(_TickingSprite(name=str(n), log=log) for n in range(5)))
+        asked = mocker.spy(scene_module, 'call_sprite_handler')
+
+        for _ in range(3):
+            scene.tick_sprites(dt=0.25)
+
+        assert len(log) == 15
+        assert asked.call_count == 0
+
+    def test_a_class_is_decided_once_however_many_sprites_and_frames(self, mocker):
+        """One decision for the class, not one per sprite or per frame."""
+        log: list[str] = []
+        scene = self._scene_with(*(_TickingSprite(name=str(n), log=log) for n in range(5)))
+        decided = mocker.spy(SpriteHandlerPlans, '_decide')
+
+        for _ in range(3):
+            scene.tick_sprites(dt=0.25)
+
+        assert decided.call_count == 1
+
+    def test_a_tick_walk_where_nothing_left_asks_the_group_nothing(self):
+        """No membership question per sprite when nothing was removed during the walk.
+
+        The test gap (bugs/2026-12-28-removal-hook-marks-who-left-during-a-walk.md): tests
+        checked what a walk skipped, never what it asked to decide that. On the base this made
+        one ``spritedict`` lookup per sprite (5 here).
+        """
+        log: list[str] = []
+        sprites = [_AskCountingTickingSprite(name=str(n), log=log) for n in range(5)]
+        scene = self._scene_with(*sprites)
+        for sprite in sprites:
+            sprite.questions = 0
+
+        scene.tick_sprites(dt=0.25)
+
+        assert len(log) == 5
+        assert [sprite.questions for sprite in sprites] == [0] * 5
+
+    @pytest.mark.parametrize(
+        'group_class',
+        [
+            pytest.param(RemovalNotingGroup, id='engine-group'),
+            pytest.param(pygame.sprite.LayeredDirty, id='plain-pygame-group'),
+        ],
+    )
+    def test_the_walk_keeps_its_semantics_on_the_engines_group_and_on_a_plain_one(
+        self, group_class
+    ):
+        """Removed skipped, removed and added back ticked, added waits: whichever group it is.
+
+        A game may hand a scene a group of its own (a plain ``LayeredDirty``), which is asked
+        per sprite as before; the engine's group notes who left.
+        """
+        log: list[str] = []
+        scene = Scene(groups=group_class())
+        actor = _TickingSprite(name='actor', log=log)
+        victim = _TickingSprite(name='victim', log=log)
+        mover = _TickingSprite(name='mover', log=log)
+        bystander = _TickingSprite(name='bystander', log=log)
+        newcomer = _TickingSprite(name='newcomer', log=log)
+        scene.all_sprites.add(actor, victim, mover, bystander)
+
+        def disturb_the_group() -> None:
+            victim.kill()
+            mover.kill()
+            scene.all_sprites.add(mover)
+            scene.all_sprites.add(newcomer)
+
+        actor.on_tick = disturb_the_group
+        scene.tick_sprites(dt=0.5)
+
+        assert log == ['actor:0.5', 'mover:0.5', 'bystander:0.5']
+        scene.tick_sprites(dt=0.25)
+        # The next frame ticks what is in the group now: the newcomer too
+        # (the re-added mover now stands after the bystander in the group's order)
+        assert log[3:] == ['actor:0.25', 'bystander:0.25', 'mover:0.25', 'newcomer:0.25']
+
+    def test_the_scenes_default_group_is_the_engines_and_a_given_one_is_kept(self):
+        """A scene made with no group notes removals; one handed a group uses it as it is."""
+        plain = pygame.sprite.LayeredDirty()
+
+        assert isinstance(Scene().all_sprites, RemovalNotingGroup)
+        assert Scene(groups=plain).all_sprites is plain
+
+    def test_a_tick_given_to_one_instance_is_still_called(self):
+        """A plain pygame sprite given its own ``dt_tick`` is ticked, as asking by name did."""
+        log: list[str] = []
+
+        class GivenItsOwnTick(pygame.sprite.DirtySprite):
+            def __init__(self) -> None:
+                super().__init__()
+                self.dt_tick: Callable[[float], None] = lambda dt: log.append(f'own:{dt}')
+
+        sprite = GivenItsOwnTick()
+        scene = self._scene_with(sprite)
+
+        scene.tick_sprites(dt=0.5)
+
+        assert log == ['own:0.5']
+
+    def test_the_tick_order_is_the_groups_order(self):
+        """Sprites of different classes are ticked in the group's order."""
+        log: list[str] = []
+
+        class OtherTicking(_TickingSprite):
+            pass
+
+        first = _TickingSprite(name='first', log=log)
+        second = OtherTicking(name='second', log=log)
+        third = _TickingSprite(name='third', log=log)
+        scene = self._scene_with(first, second, third)
+
+        scene.tick_sprites(dt=0.1)
+
+        assert log == ['first:0.1', 'second:0.1', 'third:0.1']

@@ -6,6 +6,7 @@ import dataclasses
 import math
 import random
 
+from drawing_fire import drivers
 from drawing_fire.battle import (
     MUZZLE_DISTANCE,
     PISTOL_COOLDOWN,
@@ -434,6 +435,27 @@ def test_he_switches_to_an_enemy_that_is_clearly_nearer():
     second.health = 0
     computer_intent(soldier=shooter, battle=battle, random=stream, mind=mind)
     assert mind.target_id == first.soldier_id
+
+
+def test_a_soldier_looks_along_the_line_to_each_target_once_in_a_frame(mocker):
+    """The line-of-sight walk for one soldier and one target runs once, however it is used.
+
+    Choosing the target (staying on the current one needs to see it) and deciding what to do about
+    it (stand, fire) ask the same question of the same pair of points; the answer is passed down.
+    """
+    battle = Battle(terrain=small_battle().terrain, soldiers_per_side=2, sandbag_xs=())
+    shooter = battle.soldiers[0]
+    first, second = battle.soldiers[2], battle.soldiers[3]
+    first.x, second.x = shooter.x + 200.0, shooter.x + 300.0
+    mind = ComputerSoldier()
+    stream = random.Random(5)
+    computer_intent(soldier=shooter, battle=battle, random=stream, mind=mind)
+    assert mind.target_id == first.soldier_id
+    sight = mocker.spy(drivers, '_can_see')
+    computer_intent(soldier=shooter, battle=battle, random=stream, mind=mind)
+    pairs = [(call.kwargs['start'], call.kwargs['end']) for call in sight.call_args_list]
+    assert len(pairs) == len(set(pairs))
+    assert len(pairs) == 1
 
 
 def test_each_soldier_draws_his_stand_off_once_from_his_own_stream():

@@ -35,6 +35,7 @@ from glitchygames.fonts import FontManager
 from glitchygames.fonts.font_manager import bundled_font
 from glitchygames.input.action_map import ActionMap
 from glitchygames.scenes import Scene
+from glitchygames.sprite_calls import RemovalNotingGroup
 
 # The physical keys that play the current row's eight notes: 1 to 8 (a scancode is the same place
 # on every keyboard layout)
@@ -140,7 +141,7 @@ class Game(Scene):
 
         """
         if groups is None:
-            groups = pygame.sprite.LayeredDirty()  # type: ignore[type-arg]
+            groups = RemovalNotingGroup()
 
         super().__init__(options=options, groups=groups)  # type: ignore[arg-type]
         self.rows = built_in_rows()

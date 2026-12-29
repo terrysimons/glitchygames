@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 import pygame
 import pytest
 
+from glitchygames import pixel_snap as pixel_snap_module
 from glitchygames.camera import Camera2D
 from glitchygames.collision.detection import snapped_world_position
 from glitchygames.display_mode import set_display_mode
@@ -698,3 +699,27 @@ def test_camera_snap_terms_are_the_camera_and_shake_snapped_with_the_mode(
         snap_to_pixel(shake_offset[0], mode),
         snap_to_pixel(shake_offset[1], mode),
     )
+
+
+# --- The frame reads the scene's default snap mode once, not once per sprite ---
+
+DEFAULT_MODE_SPRITE_COUNT = 50
+
+
+def test_frame_reads_the_default_snap_mode_once_for_the_whole_group(
+    camera: Camera2D, mocker: MockerFixture
+) -> None:
+    """Positioning N sprites reads the engine context's snap settings at most once.
+
+    The default mode is fixed for the frame, so reading the context per sprite is loop-invariant
+    work (a count of reads, not a time: the measure that fails on a per-sprite read).
+    """
+    sprites = [
+        WorldSprite(world_x=index + 0.5, world_y=index * 2.0)
+        for index in range(DEFAULT_MODE_SPRITE_COUNT)
+    ]
+    context_reads = mocker.spy(pixel_snap_module, 'current_context')
+
+    position_world_sprites(sprites=sprites, camera=camera, screen_size=SCREEN_SIZE)
+
+    assert context_reads.call_count <= 1

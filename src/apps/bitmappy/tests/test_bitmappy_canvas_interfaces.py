@@ -1,7 +1,6 @@
 """Tests for canvas interface functionality, coverage, and edge cases."""
 
 import hashlib
-import sys
 from types import SimpleNamespace
 from typing import cast
 
@@ -305,10 +304,6 @@ class TestAnimatedCanvasInterfaceEdgeCases:
 
         # Verify the canvas wasn't corrupted
         assert len(self.canvas.pixels) == SMALL_CANVAS_PIXEL_COUNT  # 4x4 = 16 pixels
-
-
-if __name__ == '__main__':
-    sys.exit(pytest.main([__file__, '-v']))
 
 
 class TestMockPixelEvent:

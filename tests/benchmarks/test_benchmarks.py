@@ -14,6 +14,8 @@ import pygame
 
 from glitchygames.ai_introspection import ReadOptions, plain_value, read_object
 from glitchygames.camera import Camera2D
+from glitchygames.collision import CollisionManager
+from glitchygames.events.mouse import MousePointer, sprites_under_pointer
 from glitchygames.game_objects.ball import (
     BallSprite,
     SpeedUpAxes,
@@ -40,8 +42,12 @@ from glitchygames.lighting.pipeline import (
 )
 from glitchygames.lighting.shape import DEFAULT_SHAPE_STRATEGY, DistanceBevelParameters
 from glitchygames.recording_history import frame_content_hash
+from glitchygames.scenes import Scene
+from glitchygames.sprite_calls import RemovalNotingGroup, skipping_removed_from_group
 from glitchygames.sprites import SpriteFactory
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
+from glitchygames.sprites.root_sprite import RootSprite
+from glitchygames.sprites.sprite import Sprite
 from glitchygames.tracing import read_trace_result
 from glitchygames.world import CoordinateSpace, position_world_sprites
 
@@ -251,6 +257,102 @@ def test_benchmark_position_world_sprites_for_one_hundred_sprites(benchmark):
     benchmark(position_world_sprites, sprites=sprites, camera=camera, screen_size=(320, 240))
 
 
+class _BenchmarkEngineSprite(RootSprite):
+    """An engine sprite with SpriteInterface's empty update_nested_sprites, as most games' are."""
+
+
+def test_benchmark_scene_update_over_two_hundred_fifty_five_sprites(benchmark):
+    """Benchmark Scene.update's passes: Mr. Muncher's scene holds about 255 clean sprites.
+
+    The nested-sprites pass and the animated check are decided once per class, not per sprite per
+    frame (bugs/2026-12-28-scene-update-asked-every-sprite-every-frame.md).
+    """
+    scene = Scene()
+    scene.dirty = 0
+    for _ in range(255):
+        sprite = _BenchmarkEngineSprite()
+        sprite.image = pygame.Surface((4, 4))
+        sprite.rect = sprite.image.get_rect()
+        sprite.dirty = 0
+        scene.all_sprites.add(sprite)
+    benchmark(scene.update)
+
+
+def test_benchmark_position_world_sprites_for_one_thousand_sprites(benchmark):
+    """Benchmark the positioning step at a crowd's size: the per-sprite cost shows at 1000."""
+    camera = Camera2D(320, 240)
+    camera.world_x = 123.4
+    camera.world_y = 5.6
+    sprites = [
+        _BenchmarkWorldSprite(world_x=index * 7.3 - 100.1, world_y=(index % 9) * 11.7)
+        for index in range(1000)
+    ]
+    benchmark(position_world_sprites, sprites=sprites, camera=camera, screen_size=(320, 240))
+
+
+def test_benchmark_scene_render_with_three_hundred_of_one_thousand_sprites_moving(benchmark):
+    """Benchmark Scene.render on a busy frame: 300 of 1000 scattered sprites move each frame.
+
+    A frame with more than DIRTY_SPRITE_LIMIT dirty sprites is covered by one rect, not pygame's
+    merge of a rect per sprite and old position
+    (bugs/2026-12-28-dirty-rect-draw-covers-a-busy-frame-at-once.md).
+    """
+    scene = Scene()
+    scene.dirty = 0
+    screen = pygame.Surface((800, 480))
+    sprites = []
+    for index in range(1000):
+        sprite = _BenchmarkEngineSprite()
+        sprite.image = pygame.Surface((16, 16))
+        sprite.rect = pygame.Rect((index * 37) % 780, (index * 53) % 460, 16, 16)
+        sprite.dirty = 1
+        sprites.append(sprite)
+        scene.all_sprites.add(sprite)
+    scene.render(screen)
+
+    def move_and_render() -> None:
+        for sprite in sprites[:300]:
+            sprite.rect = sprite.rect.move(1 if sprite.rect.x < 700 else -700, 0)
+            sprite.dirty = 1
+        scene.render(screen)
+
+    benchmark(move_and_render)
+
+
+class _BenchmarkTickingSprite(Sprite):
+    """An engine sprite with ``Sprite.dt_tick``, as the games' sprites have."""
+
+
+def test_benchmark_scene_tick_sprites_over_two_hundred_fifty_five_sprites(benchmark):
+    """Benchmark Scene.tick_sprites: Mr. Muncher's scene holds about 255 sprites.
+
+    The pass decides once per class what its sprites need, not per sprite per frame
+    (bugs/2026-12-28-tick-pass-asked-every-sprite-every-frame.md).
+    """
+    scene = Scene()
+    for _ in range(255):
+        scene.all_sprites.add(_BenchmarkTickingSprite(x=0, y=0, width=4, height=4))
+    benchmark(scene.tick_sprites, dt=0.016)
+
+
+def test_benchmark_dispatch_walk_over_two_hundred_fifty_five_sprites(benchmark):
+    """Benchmark the event dispatch walk (``skipping_removed_from_group``) on the engine's group.
+
+    Nothing leaves during the walk, so the group, which notes removals, is asked nothing per
+    sprite (bugs/2026-12-28-removal-hook-marks-who-left-during-a-walk.md).
+    """
+    scene = Scene()
+    for _ in range(255):
+        scene.all_sprites.add(_BenchmarkTickingSprite(x=0, y=0, width=4, height=4))
+    sprites = scene.all_sprites.sprites()
+
+    def walk() -> None:
+        for _ in skipping_removed_from_group(sprites, group=scene.all_sprites):
+            pass
+
+    benchmark(walk)
+
+
 # ---------------------------------------------------------------------------
 # Lighting benchmarks (the numbers are recorded in glitchygames.lighting.pipeline's docstring)
 # ---------------------------------------------------------------------------
@@ -422,3 +524,149 @@ def test_benchmark_the_path_rule_on_strings_that_are_not_paths(benchmark):
         return [plain_value(value=text, depth=1, sprite_ids=None) for text in strings]
 
     assert benchmark(send_each) == strings
+
+
+# ---------------------------------------------------------------------------
+# Mouse hit test (bugs/2026-12-28-the-mouse-hit-test-looped-over-every-sprite-per-event.md)
+# ---------------------------------------------------------------------------
+MOUSE_HIT_TEST_SPRITE_COUNT = 1000
+
+
+def _mouse_hit_test_group() -> pygame.sprite.LayeredDirty:
+    group = pygame.sprite.LayeredDirty()
+    for index in range(MOUSE_HIT_TEST_SPRITE_COUNT):
+        Sprite(x=(index * 37) % 2400, y=(index * 53) % 560, width=16, height=16, groups=group)
+    return group
+
+
+def test_benchmark_mouse_hit_test_cached_rect_list_for_one_thousand_sprites(benchmark):
+    """One mouse event's hit test through the group's rect list (a fifth of the old loop)."""
+    group = _mouse_hit_test_group()
+    sprites_under_pointer(group=group, pos=(100, 100))
+    benchmark(sprites_under_pointer, group=group, pos=(100, 100))
+
+
+def test_benchmark_mouse_hit_test_spritecollide_for_one_thousand_sprites(benchmark):
+    """The hit test before the rect list, for comparison: pygame's spritecollide loop."""
+    group = _mouse_hit_test_group()
+    benchmark(
+        pygame.sprite.spritecollide,
+        sprite=MousePointer(pos=(100, 100)),
+        group=group,
+        dokill=False,
+    )
+
+
+def test_benchmark_hitbox_bounds_of_sprites_sharing_one_compile(benchmark):
+    """What thirty-two sprites loaded from one file pay to read every frame's hitbox bounds.
+
+    The compile's frames are shared and never changed, so the bounds are measured once for all
+    of them (``SpriteFrame.opaque_bounds``), not once per sprite.
+    """
+    sprite_count = 32
+
+    def load_sprites():
+        return ([SpriteFactory.load_sprite() for _ in range(sprite_count)],), {}
+
+    def read_every_bounds(sprites):
+        for sprite in sprites:
+            for frames in sprite.animation_data.values():
+                for frame in frames:
+                    frame.opaque_bounds()
+
+    benchmark.pedantic(read_every_bounds, setup=load_sprites, rounds=50)
+
+
+def _collision_sprites(*, positions):
+    """Real sprites in a pygame group, as a game's bullets and enemies are, at the positions."""
+    group = pygame.sprite.Group()
+    sprites = []
+    for x, y in positions:
+        sprite = pygame.sprite.Sprite()
+        image = pygame.Surface((4, 4))
+        sprite.image = image
+        sprite.rect = image.get_rect(topleft=(x, y))
+        sprites.append(sprite)
+    group.add(*sprites)
+    return group, sprites
+
+
+def test_benchmark_a_collision_pass_where_every_bullet_hits_every_enemy(benchmark):
+    """10 bullets on 300 enemies: 3000 callbacks, so a pass that rescans per callback is slow.
+
+    The audit measured 1.4 ms before Bundle 9's removed-sprite skip, 108 ms with its rescan after
+    every callback; the pass now walks the layers again only after a callback changed one.
+    """
+    manager = CollisionManager()
+    bullets = manager.add_layer('bullets')
+    enemies = manager.add_layer('enemies')
+    _bullet_group, bullet_sprites = _collision_sprites(positions=[(0, 0)] * 10)
+    _enemy_group, enemy_sprites = _collision_sprites(positions=[(0, 0)] * 300)
+    for sprite in bullet_sprites:
+        bullets.add(sprite)
+    for sprite in enemy_sprites:
+        enemies.add(sprite)
+    hits = []
+
+    def count_hit(_bullet, _enemy):
+        hits.append(1)
+
+    manager.check_overlap('bullets', 'enemies', count_hit)
+    assert len(hits) == 10 * 300
+
+    benchmark(manager.check_overlap, 'bullets', 'enemies', count_hit)
+
+
+def test_benchmark_a_collision_pass_inside_one_crowded_layer(benchmark):
+    """300 sprites in one layer, each overlapping its neighbors: the same-layer pairs."""
+    manager = CollisionManager()
+    crowd = manager.add_layer('crowd')
+    _group, sprites = _collision_sprites(
+        positions=[((index % 50) * 3, (index // 50) * 3) for index in range(300)]
+    )
+    for sprite in sprites:
+        crowd.add(sprite)
+    hits = []
+
+    def count_hit(_first, _second):
+        hits.append(1)
+
+    manager.check_overlap('crowd', 'crowd', count_hit)
+    assert hits
+
+    benchmark(manager.check_overlap, 'crowd', 'crowd', count_hit)
+
+
+def test_benchmark_a_collision_pass_where_every_bullet_hits_every_enemy_in_engine_groups(benchmark):
+    """The same 10 x 300 pass with sprites in the engine's group, which says when one dies.
+
+    After the first callback a pass asks no sprite whether it is alive until one has left a group
+    (Bundle 10; a plain pygame group, benchmarked above, is still asked for every pair).
+    """
+    manager = CollisionManager()
+    bullets = manager.add_layer('bullets')
+    enemies = manager.add_layer('enemies')
+    group = RemovalNotingGroup()
+    bullet_sprites = []
+    enemy_sprites = []
+    for sprites, count in ((bullet_sprites, 10), (enemy_sprites, 300)):
+        for _ in range(count):
+            sprite = pygame.sprite.DirtySprite()
+            image = pygame.Surface((4, 4))
+            sprite.image = image
+            sprite.rect = image.get_rect(topleft=(0, 0))
+            sprites.append(sprite)
+    group.add(*bullet_sprites, *enemy_sprites)
+    for sprite in bullet_sprites:
+        bullets.add(sprite)
+    for sprite in enemy_sprites:
+        enemies.add(sprite)
+    hits = []
+
+    def count_hit(_bullet, _enemy):
+        hits.append(1)
+
+    manager.check_overlap('bullets', 'enemies', count_hit)
+    assert len(hits) == 10 * 300
+
+    benchmark(manager.check_overlap, 'bullets', 'enemies', count_hit)

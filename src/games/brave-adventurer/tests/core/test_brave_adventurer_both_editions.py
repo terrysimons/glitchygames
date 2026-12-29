@@ -8,6 +8,7 @@ hitboxes, world space, input, saves, the HUD, each game's main() and its level m
 import itertools
 import math
 import os
+import random
 import types
 from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
@@ -40,6 +41,7 @@ from brave_adventurer_core.constants import (
     SCREEN_WIDTH,
     STONE_WALL_WIDTH,
 )
+from brave_adventurer_core.drawing import draw_dunes_and_oasis, draw_sky
 from brave_adventurer_core.fonts import game_font
 from brave_adventurer_core.levels import LEVEL_1, ScreenData
 from brave_adventurer_core.terrain import GroundSegment, StoneWall
@@ -51,6 +53,7 @@ from brave_adventurer_papyrus.levels import PapyrusLevelManager
 from glitchygames.camera import FollowAxes
 from glitchygames.checks import required
 from glitchygames.collision.layers import collision_rect_offset, get_sprite_collision_rect
+from glitchygames.collision.solids import world_x_flush_left_of, world_x_flush_right_of
 from glitchygames.display_mode import set_display_mode
 from glitchygames.engine.game_engine import CURRENT_ENGINE_SLOT
 from glitchygames.engine_context import current_context
@@ -83,6 +86,7 @@ from tests.running_game_support import (
     GHOST_SECOND_SAMPLE_SECONDS,
     GHOST_SECOND_SAMPLE_WORLD_X,
     RunningGame,
+    add_a_remover_and_its_victim,
     add_sprites_without_engine_hooks,
     look_after_each_logic,
     pad_button,
@@ -2177,3 +2181,356 @@ class TestSpritesWithoutEngineHooks:
             assert sprites.plain in scene.all_sprites
             plain_rect = required(sprites.plain.rect, what="the plain sprite's rect")
             assert plain_rect.topleft == (FOREIGN_SPRITE_SIZE, FOREIGN_SPRITE_SIZE)
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('scene_class', GAME_SCENE_CLASSES, ids=lambda cls: cls.__name__)
+    def test_a_sprite_removed_by_an_earlier_sprites_tick_gets_no_tick_that_frame(self, scene_class):
+        """The first sprite's tick removes the second: the second is not ticked that frame."""
+        with _running_adventurer(scene_class) as (game, scene):
+            pair = add_a_remover_and_its_victim(scene=scene)
+
+            game.settle(frames=2)
+
+            assert pair.remover.ticks >= 1
+            assert pair.victim.ticks == 0
+            assert not pair.victim.alive()
+
+
+def _reference_resolve_enemy_terrain_collisions(scene):
+    """The scarab-terrain pass as it was before the nearby-terrain change (the oracle).
+
+    Every scarab checks every ground segment and every wall, asking each one's snapped left edge
+    every time (bugs/2026-12-28-brave-enemies-check-only-nearby-terrain.md).
+    """
+    scarab_class = scene._scarab_class()
+    for enemy in scene.enemy_sprites:
+        if not isinstance(enemy, scarab_class):
+            continue
+        scarab_rect = get_sprite_collision_rect(enemy)
+        _, scarab_offset_y = collision_rect_offset(enemy)
+        scarab_feet = scarab_offset_y + scarab_rect.height
+        scarab_bottom = enemy.world_y + scarab_feet
+        landed = False
+        if scene.ground_sprites:
+            scarab_center_x = get_sprite_collision_rect(enemy).centerx
+            for ground_segment in scene.ground_sprites:
+                segment_left = scene._snapped_terrain_left(ground_segment)
+                segment_right = segment_left + ground_segment.segment_width
+                over_segment = scarab_center_x >= segment_left and scarab_center_x < segment_right
+                if over_segment and scarab_bottom >= GROUND_Y and enemy.velocity_y >= 0:
+                    enemy.world_y = float(GROUND_Y - scarab_feet)
+                    enemy.velocity_y = 0.0
+                    enemy.on_ground = True
+                    landed = True
+                    break
+        pit_floor_y = scene.screen_height - scarab_feet
+        if not landed and scarab_bottom >= scene.screen_height:
+            enemy.world_y = float(pit_floor_y)
+            enemy.velocity_y = 0.0
+            enemy.on_ground = True
+        for wall in scene.wall_sprites:
+            wall_left = scene._snapped_terrain_left(wall)
+            wall_right = wall_left + STONE_WALL_WIDTH
+            scarab_rect = get_sprite_collision_rect(enemy)
+            scarab_offset_x, _ = collision_rect_offset(enemy)
+            if scarab_rect.right > wall_left and scarab_rect.left < wall_right:
+                if enemy.roll_speed < 0:
+                    enemy.world_x = world_x_flush_right_of(
+                        solid_right=wall_right, collision_offset_x=scarab_offset_x
+                    )
+                else:
+                    enemy.world_x = world_x_flush_left_of(
+                        solid_left=wall_left,
+                        collision_offset_x=scarab_offset_x,
+                        collision_width=scarab_rect.width,
+                    )
+                enemy.roll_speed = -enemy.roll_speed
+
+
+def _scarab_state(scarab):
+    return (
+        scarab.world_x,
+        scarab.world_y,
+        scarab.velocity_y,
+        scarab.on_ground,
+        scarab.roll_speed,
+    )
+
+
+def _terrain_row(scene, *, ground_lefts, wall_lefts, scarab_xs, scarab_ys):
+    """Put terrain and scarabs in the scene; return the scarabs."""
+    group = pygame.sprite.LayeredDirty()
+    scene.ground_sprites[:] = [
+        GroundSegment(world_x=float(left), segment_width=width, groups=group)
+        for left, width in ground_lefts
+    ]
+    scene.wall_sprites[:] = [
+        StoneWall(world_x=float(left), wall_height=60, groups=group) for left in wall_lefts
+    ]
+    scarabs = []
+    for scarab_x, scarab_y in zip(scarab_xs, scarab_ys, strict=True):
+        scarab = _make_scarab(scene)
+        scarab.world_x = float(scarab_x)
+        scarab.world_y = float(scarab_y)
+        scarab.velocity_y = 100.0
+        scarab.roll_speed = -80.0 if scarab_x % 2 else 80.0
+        scarabs.append(scarab)
+    scene.enemy_sprites[:] = scarabs
+    return scarabs
+
+
+class TestEnemiesCheckOnlyNearbyTerrain:
+    """A scarab's terrain pass asks each piece's edge once a frame and reads only what is near."""
+
+    def test_every_pieces_left_edge_is_asked_once_however_many_scarabs_there_are(
+        self, adventurer_scene, mocker
+    ):
+        scene = adventurer_scene
+        ground = [(index * 100, 90) for index in range(12)]
+        _terrain_row(
+            scene,
+            ground_lefts=ground,
+            wall_lefts=[150 + index * 100 for index in range(8)],
+            scarab_xs=[40, 330, 560, 905],
+            scarab_ys=[GROUND_Y - 10] * 4,
+        )
+        asked = mocker.spy(scene, '_snapped_terrain_left')
+
+        scene._resolve_enemy_terrain_collisions()
+
+        assert asked.call_count == len(scene.ground_sprites) + len(scene.wall_sprites)
+
+    @pytest.mark.parametrize('seed', range(40))
+    def test_results_match_the_every_piece_check(self, adventurer_scene, seed):
+        """Property: any terrain (sorted or not, overlapping or not) gives the old results."""
+        generator = random.Random(seed)
+        scene = adventurer_scene
+        ground = [
+            (generator.randrange(0, 1500), generator.choice([30, 90, 200, 600]))
+            for _ in range(generator.randrange(0, 9))
+        ]
+        walls = [generator.randrange(0, 1500) for _ in range(generator.randrange(0, 9))]
+        if generator.random() < 0.5:
+            ground.sort()
+            walls.sort()
+        scarab_xs = [generator.randrange(0, 1500) for _ in range(6)]
+        scarab_ys = [generator.choice([GROUND_Y - 30, GROUND_Y - 4, 470]) for _ in range(6)]
+        scarabs = _terrain_row(
+            scene,
+            ground_lefts=ground,
+            wall_lefts=walls,
+            scarab_xs=scarab_xs,
+            scarab_ys=scarab_ys,
+        )
+        reference_scarabs = [_make_scarab(scene) for _ in scarabs]
+        for reference, scarab in zip(reference_scarabs, scarabs, strict=True):
+            reference.world_x = scarab.world_x
+            reference.world_y = scarab.world_y
+            reference.velocity_y = scarab.velocity_y
+            reference.roll_speed = scarab.roll_speed
+
+        scene._resolve_enemy_terrain_collisions()
+        scene.enemy_sprites[:] = reference_scarabs
+        _reference_resolve_enemy_terrain_collisions(scene)
+
+        assert [_scarab_state(scarab) for scarab in scarabs] == [
+            _scarab_state(scarab) for scarab in reference_scarabs
+        ]
+
+    @pytest.mark.parametrize('scene_class', GAME_SCENE_CLASSES, ids=lambda cls: cls.__name__)
+    def test_the_levels_lists_are_sorted_by_their_snapped_left_edge(self, scene_class):
+        """The levels build ground and walls left to right, so the pass may bisect them."""
+        _start_display()
+        scene = scene_class(options={'input_mode': 'joystick'})
+
+        for terrain in (scene.ground_sprites, scene.wall_sprites):
+            lefts = [scene._snapped_terrain_left(piece) for piece in terrain]
+            assert lefts == sorted(lefts)
+
+
+def sweep_camera(camera, *, camera_xs) -> None:
+    """Snap the camera to each x in turn (every parallax layer redraws, checking its band)."""
+    for camera_x in camera_xs:
+        camera.snap_to(target_x=float(camera_x), target_y=0.0)
+
+
+class TestParallaxLayerBands:
+    """The parallax layers declare the rows they draw in, and draw nowhere else."""
+
+    @pytest.fixture(params=[BraveAdventurerScene, PapyrusBraveAdventurerScene])
+    def strict_scene(self, request: pytest.FixtureRequest) -> BraveAdventurerSceneBase:
+        """Each game's scene in strict mode (--no-unhandled-events, as the tests run it)."""
+        if not pygame.get_init():
+            pygame.init()
+        if pygame.display.get_surface() is None:
+            set_display_mode(size=(800, 480))
+        return request.param(options={'input_mode': 'joystick', 'no_unhandled_events': True})
+
+    def test_the_three_scrolling_layers_declare_a_band_and_verify_it(
+        self, strict_scene: BraveAdventurerSceneBase
+    ):
+        scrolling = [layer for layer in strict_scene.camera._parallax_layers if not layer.is_static]
+
+        assert len(scrolling) == 3
+        assert all(layer.band is not None and layer.verify_band for layer in scrolling)
+        assert all(layer.rect == layer.band == layer.source_rect for layer in scrolling)
+        assert all(layer.rect.height < strict_scene.screen_height for layer in scrolling)
+
+    def test_no_camera_position_draws_outside_a_band(self, strict_scene: BraveAdventurerSceneBase):
+        """Every whole-pixel camera x over the layers' repeats: a draw outside raises."""
+        sweep_camera(strict_scene.camera, camera_xs=(*range(3200), *range(3200, 30000, 41)))
+
+    def test_a_planted_wrong_band_is_caught(self, strict_scene: BraveAdventurerSceneBase):
+        """The check can fail: shrink the dunes' band by a row and a sweep raises."""
+        dunes = next(
+            layer
+            for layer in strict_scene.camera._parallax_layers
+            if layer.draw_function is draw_dunes_and_oasis
+        )
+        band = required(dunes.band, what='the dunes band')
+        dunes.band = pygame.Rect(0, band.top + 1, band.width, band.height - 1)
+
+        with pytest.raises(ValueError, match='outside its band'):
+            sweep_camera(strict_scene.camera, camera_xs=range(3200))
+
+    def test_banded_frames_equal_unbanded_frames(self, strict_scene: BraveAdventurerSceneBase):
+        """Blitting only the bands shows the same pixels as blitting whole layers."""
+        camera = strict_scene.camera
+        layers = [layer for layer in camera._parallax_layers if layer.band is not None]
+        group = pygame.sprite.LayeredDirty(layers)
+        banded = pygame.Surface(SCREEN_SIZE)
+        whole = pygame.Surface(SCREEN_SIZE)
+        for camera_x in range(0, 3000, 17):
+            camera.snap_to(target_x=float(camera_x), target_y=0.0)
+            banded.fill((9, 9, 9))
+            whole.fill((9, 9, 9))
+            for layer in sorted(layers, key=group.get_layer_of_sprite):
+                banded.blit(layer.image, layer.rect, layer.source_rect)
+                whole.blit(layer.image, (0, 0))
+            assert pygame.image.tobytes(banded, 'RGBA') == pygame.image.tobytes(whole, 'RGBA')
+
+    @pytest.mark.draws_frames
+    def test_the_sky_shows_above_the_bands_on_every_frame(
+        self, strict_scene: BraveAdventurerSceneBase
+    ):
+        """Rows above every band keep the sky's gradient, not the flat fill, frame after frame.
+
+        Only the bands are dirty, so the screen above the pyramids is whatever render() put
+        there before the layers drew: the sky gradient
+        (bugs/2026-12-28-parallax-layers-draw-less.md).
+        """
+        screen = required(pygame.display.get_surface(), what='the display')
+        sky = pygame.Surface(screen.get_size(), pygame.SRCALPHA)
+        draw_sky(sky, 0.0, 0.0)
+        for camera_x in range(6):
+            strict_scene.camera.snap_to(target_x=float(camera_x * 7), target_y=0.0)
+            strict_scene.render(screen)
+            for row in (60, 100, 170):
+                assert tuple(screen.get_at((100, row)))[:3] == tuple(sky.get_at((100, row)))[:3]
+
+
+class TestDunesReuseTiles:
+    """The dunes layer composes its frames from tiles, pixel for pixel what drawing them gives."""
+
+    @pytest.fixture(params=[BraveAdventurerScene, PapyrusBraveAdventurerScene])
+    def dunes_scene(self, request: pytest.FixtureRequest) -> BraveAdventurerSceneBase:
+        """Each game's scene in strict mode, so every tile drawn is checked against the band."""
+        if not pygame.get_init():
+            pygame.init()
+        if pygame.display.get_surface() is None:
+            set_display_mode(size=(800, 480))
+        return request.param(options={'input_mode': 'joystick', 'no_unhandled_events': True})
+
+    @staticmethod
+    def dunes_layer(scene: BraveAdventurerSceneBase):
+        return next(
+            layer
+            for layer in scene.camera._parallax_layers
+            if layer.draw_function is draw_dunes_and_oasis
+        )
+
+    @staticmethod
+    def positions_differing_from_a_redraw(*, scene, layer, camera_xs) -> list[int]:
+        """Return the camera positions where the layer's image is not a direct redraw."""
+        differing = []
+        for camera_x in camera_xs:
+            scene.camera.snap_to(target_x=float(camera_x), target_y=0.0)
+            direct = pygame.Surface(layer.image.get_size(), pygame.SRCALPHA)
+            layer.draw_function(direct, *required(layer._drawn_offset, what='the dunes offset'))
+            if pygame.image.tobytes(direct, 'RGBA') != pygame.image.tobytes(layer.image, 'RGBA'):
+                differing.append(camera_x)
+        return differing
+
+    def test_only_the_dunes_reuse_tiles(self, dunes_scene: BraveAdventurerSceneBase):
+        """Only the dunes: composed, the pyramids' wide band costs more than drawn.
+
+        The near ground's sixteen rows cost about the same either way
+        (bugs/2026-12-28-parallax-layers-draw-less.md).
+        """
+        reusing = [
+            layer.draw_function
+            for layer in dunes_scene.camera._parallax_layers
+            if layer.reuse_tiles is not None
+        ]
+
+        assert reusing == [draw_dunes_and_oasis]
+
+    def test_every_camera_position_of_the_level_equals_a_direct_redraw(
+        self, dunes_scene: BraveAdventurerSceneBase
+    ):
+        """Whole level (20 screens = 15200 px, past it too): each whole-pixel camera x, ties too.
+
+        The scroll factor 0.3 makes ten fractional phases, one a tie at 0.5 (round() to even).
+        """
+        layer = self.dunes_layer(dunes_scene)
+
+        assert (
+            self.positions_differing_from_a_redraw(
+                scene=dunes_scene, layer=layer, camera_xs=[*range(3200), *range(3200, 16100, 7)]
+            )
+            == []
+        )
+        assert layer.tile_hits > 4000
+
+    def test_a_planted_dunes_drawing_that_does_not_translate_is_caught(
+        self, dunes_scene: BraveAdventurerSceneBase
+    ):
+        """The comparison can fail: a marker that never scrolls is carried off by the tiles."""
+        layer = self.dunes_layer(dunes_scene)
+        scrolling_dunes = layer.draw_function
+
+        def dunes_with_a_fixed_marker(surface, offset_x, offset_y):
+            scrolling_dunes(surface, offset_x, offset_y)
+            surface.fill((255, 255, 255), (20, 400, 4, 4))
+
+        layer.draw_function = dunes_with_a_fixed_marker
+
+        assert (
+            self.positions_differing_from_a_redraw(
+                scene=dunes_scene, layer=layer, camera_xs=range(500, 1500)
+            )
+            != []
+        )
+
+    def test_a_walk_of_the_level_with_changing_speeds_hits_the_tiles_and_fits_the_cap(
+        self, dunes_scene: BraveAdventurerSceneBase
+    ):
+        """Count: jittered frame times and speeds; tiles are found 99% of the time within the cap.
+
+        The measured working set is 16 MiB (see DUNES_TILE_CACHE_BYTES); this walk covers the
+        level once.
+        """
+        layer = self.dunes_layer(dunes_scene)
+        sample = random.Random(20261228)
+        position, speed = 1000.0, 160.0
+        for _ in range(12000):
+            frame_seconds = sample.choice((1 / 60, 1 / 60, 1 / 55, 1 / 70, 1 / 30))
+            if sample.random() < 0.02:
+                speed = sample.choice((0, 80, 160, 240, 320, -120, 200))
+            position = max(0.0, min(15200.0, position + speed * frame_seconds))
+            dunes_scene.camera.snap_to(target_x=position, target_y=0.0)
+            assert layer._tile_bytes <= layer.tile_cache_bytes
+
+        lookups = layer.tile_hits + layer.tile_misses
+        assert lookups > 5000
+        assert layer.tile_hits / lookups > 0.99

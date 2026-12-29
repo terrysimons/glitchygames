@@ -62,6 +62,7 @@ from glitchygames.input.state import current_input
 from glitchygames.randomness import random_stream
 from glitchygames.recording import post_event
 from glitchygames.scenes import Scene
+from glitchygames.sprite_calls import RemovalNotingGroup
 
 if TYPE_CHECKING:
     from random import Random
@@ -227,7 +228,7 @@ class DrawingFireScene(Scene):
 
         """
         if groups is None:
-            groups = pygame.sprite.LayeredDirty()
+            groups = RemovalNotingGroup()
         super().__init__(options=options, groups=groups)
         self.background_color = PAPER_COLOR
         self.battle_number = 0

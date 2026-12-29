@@ -3,7 +3,7 @@
 import pygame
 import pytest
 
-from glitchygames.camera import Camera2D
+from glitchygames.camera import Camera2D, TileAxes
 from glitchygames.display_mode import set_display_mode
 from glitchygames.effects.shake import Shake, ShakeAxis, ShakeStyle
 
@@ -341,6 +341,399 @@ class TestParallaxLayerRedrawsOnlyOnChange:
         camera.snap_to(target_x=100.0, target_y=20.0)
 
         assert _rendered_pixels(group) != first_frame_pixels
+
+
+class BandedDrawFunction:
+    """A real layer draw function that draws a marker inside, and optionally outside, a band."""
+
+    def __init__(self, *, leak_outside: bool = False) -> None:
+        """Draw only inside the band, or also at the top row when leak_outside is set."""
+        self.leak_outside = leak_outside
+
+    def __call__(self, surface: pygame.Surface, offset_x: float, offset_y: float) -> None:
+        pygame.draw.rect(surface, (200, 40, 40), (round(offset_x) % 150, 60, 20, 20))
+        if self.leak_outside:
+            surface.set_at((3, 0), (40, 200, 40, 255))
+
+
+BAND = pygame.Rect(0, 50, 200, 40)
+
+
+def _add_banded_layer(*, camera, draw_function, verify_band=False, band=BAND, scroll_factor=0.5):
+    """Add a banded layer; return (layer, group)."""
+    if not pygame.get_init():
+        pygame.init()
+    if pygame.display.get_surface() is None:
+        set_display_mode(size=(200, 100))
+    group = pygame.sprite.LayeredDirty()
+    layer = camera.add_background_layer(
+        scroll_factor=scroll_factor,
+        draw_function=draw_function,
+        layer_depth=0,
+        groups=group,
+        band=band,
+        verify_band=verify_band,
+    )
+    return layer, group
+
+
+class TestParallaxLayerBand:
+    """A layer may declare the rows it ever draws into: only that band is cleared and blitted."""
+
+    def test_banded_layer_shows_the_same_pixels_as_an_unbanded_one(self):
+        banded_camera = Camera2D(screen_width=200, screen_height=100)
+        _banded, banded_group = _add_banded_layer(
+            camera=banded_camera, draw_function=BandedDrawFunction()
+        )
+        plain_camera = Camera2D(screen_width=200, screen_height=100)
+        plain_layer, _function, plain_group = _add_layer(camera=plain_camera, scroll_factor=0.5)
+        plain_layer.draw_function = BandedDrawFunction()
+        for camera_x in (0.0, 41.0, 133.0, 142.0):
+            banded_camera.snap_to(target_x=camera_x, target_y=0.0)
+            plain_camera.snap_to(target_x=camera_x, target_y=0.0)
+            assert _rendered_pixels(banded_group) == _rendered_pixels(plain_group)
+
+    def test_band_is_the_layers_rect_and_source_rect(self):
+        camera = Camera2D(screen_width=200, screen_height=100)
+        layer, _group = _add_banded_layer(camera=camera, draw_function=BandedDrawFunction())
+
+        assert layer.rect == BAND
+        assert layer.source_rect == BAND
+
+    def test_unbanded_layer_blits_its_whole_surface(self):
+        camera = Camera2D(screen_width=200, screen_height=100)
+        layer, _draw_function, _group = _add_layer(camera=camera, scroll_factor=0.5)
+
+        assert layer.rect == pygame.Rect(0, 0, 200, 100)
+        assert layer.source_rect is None
+
+    def test_update_scroll_never_touches_rows_outside_the_band(self):
+        camera = Camera2D(screen_width=200, screen_height=100)
+        layer, _group = _add_banded_layer(camera=camera, draw_function=BandedDrawFunction())
+        layer.image.set_at((5, 5), (1, 2, 3, 255))
+
+        camera.snap_to(target_x=40.0, target_y=0.0)
+
+        assert layer.image.get_at((5, 5)) == (1, 2, 3, 255)
+
+    def test_update_scroll_clears_the_band_before_drawing(self):
+        camera = Camera2D(screen_width=200, screen_height=100)
+        layer, _group = _add_banded_layer(camera=camera, draw_function=BandedDrawFunction())
+        camera.snap_to(target_x=40.0, target_y=0.0)
+        assert layer.image.get_at((20, 70)) == (200, 40, 40, 255)
+
+        camera.snap_to(target_x=100.0, target_y=0.0)
+
+        assert layer.image.get_at((20, 70)) == (0, 0, 0, 0)
+
+    def test_a_draw_outside_the_band_fails_loudly_when_verified(self):
+        """A static layer draws at construction, so the declaration is checked there."""
+        camera = Camera2D(screen_width=200, screen_height=100)
+
+        with pytest.raises(ValueError, match='outside its band'):
+            _add_banded_layer(
+                camera=camera,
+                draw_function=BandedDrawFunction(leak_outside=True),
+                verify_band=True,
+                scroll_factor=0.0,
+            )
+
+    def test_a_scrolling_draw_outside_the_band_fails_on_the_scroll(self):
+        camera = Camera2D(screen_width=200, screen_height=100)
+        layer, _group = _add_banded_layer(
+            camera=camera, draw_function=BandedDrawFunction(), verify_band=True
+        )
+        layer.draw_function = BandedDrawFunction(leak_outside=True)
+
+        with pytest.raises(ValueError, match='outside its band'):
+            camera.snap_to(target_x=40.0, target_y=0.0)
+
+    def test_an_unverified_draw_outside_the_band_is_not_checked(self):
+        camera = Camera2D(screen_width=200, screen_height=100)
+        layer, _group = _add_banded_layer(
+            camera=camera, draw_function=BandedDrawFunction(leak_outside=True)
+        )
+
+        camera.snap_to(target_x=40.0, target_y=0.0)
+
+        assert layer.image.get_at((3, 0)) == (40, 200, 40, 255)
+
+    def test_a_band_outside_the_surface_is_refused(self):
+        camera = Camera2D(screen_width=200, screen_height=100)
+
+        with pytest.raises(ValueError, match='band'):
+            _add_banded_layer(
+                camera=camera,
+                draw_function=BandedDrawFunction(),
+                band=pygame.Rect(0, 80, 200, 40),
+            )
+
+
+class TranslatingDrawFunction:
+    """A real layer draw function: a world of rectangles, a polygon and a half-clear tint.
+
+    Every shape is placed at round(world - offset), so a fractional offset of 0.5 puts its ties
+    at the mercy of round()'s half-to-even rule. ``scrolls_down`` moves the shapes with
+    offset_y too (a layer for TileAxes.BOTH); ``fixed_marker`` adds a dot that does not scroll
+    (a draw function that is NOT a translation, which tiles must not be used for).
+    """
+
+    def __init__(self, *, scrolls_down=False, fixed_marker=False) -> None:
+        """Start with no calls counted."""
+        self.scrolls_down = scrolls_down
+        self.fixed_marker = fixed_marker
+        self.calls = 0
+
+    def __call__(self, surface: pygame.Surface, offset_x: float, offset_y: float) -> None:
+        self.calls += 1
+        shift_y = offset_y if self.scrolls_down else 0.0
+        for world_x in range(-60, 700, 37):
+            for world_y in range(-60, 400, 53) if self.scrolls_down else (40,):
+                left = round(world_x - offset_x)
+                top = round(world_y - shift_y)
+                pygame.draw.rect(surface, (200, 40 + world_x % 200, 40, 255), (left, top, 23, 11))
+                pygame.draw.polygon(
+                    surface,
+                    (30, 90, 200, 140),
+                    [(left, top + 20), (left + 14, top + 20), (left + 7, top + 12)],
+                )
+        if self.fixed_marker:
+            surface.set_at((5, 40), (255, 255, 255, 255))
+
+
+def _pixels(surface: pygame.Surface) -> bytes:
+    return pygame.image.tobytes(surface, 'RGBA')
+
+
+def _tiled_layer(*, draw_function, axes, width=200, height=100, scroll_factor=0.5, **options):
+    """Return (camera, layer) with a tiled layer, and a function giving a direct redraw."""
+    if not pygame.get_init():
+        pygame.init()
+    if pygame.display.get_surface() is None:
+        set_display_mode(size=(200, 100))
+    camera = Camera2D(screen_width=width, screen_height=height)
+    layer = camera.add_background_layer(
+        scroll_factor=scroll_factor,
+        draw_function=draw_function,
+        layer_depth=0,
+        groups=pygame.sprite.LayeredDirty(),
+        reuse_tiles=axes,
+        **options,
+    )
+    return camera, layer
+
+
+def _tiles_differ_from_a_redraw(*, camera, layer, draw_function, camera_positions) -> int:
+    """Count the camera positions where the layer's tiled image is not a direct redraw."""
+    differing = 0
+    for camera_x, camera_y in camera_positions:
+        camera.snap_to(target_x=camera_x, target_y=camera_y)
+        direct = pygame.Surface(layer.image.get_size(), pygame.SRCALPHA)
+        offset_x, offset_y = layer._drawn_offset
+        draw_function(direct, offset_x, offset_y)
+        differing += _pixels(direct) != _pixels(layer.image)
+    return differing
+
+
+class TestParallaxLayerReusesTiles:
+    """A layer whose drawing is a translation composes frames from tiles, pixel for pixel."""
+
+    @pytest.mark.parametrize('scroll_factor', [0.5, 0.3, 0.7, 1.0, 0.1])
+    @pytest.mark.parametrize('width', [200, 203])
+    def test_x_tiles_equal_a_direct_redraw_at_every_position(self, scroll_factor, width):
+        draw_function = TranslatingDrawFunction()
+        camera, layer = _tiled_layer(
+            draw_function=draw_function,
+            axes=TileAxes.X,
+            width=width,
+            scroll_factor=scroll_factor,
+        )
+        positions = [(float(x), 7.0) for x in range(-30, 900, 1)]
+
+        assert (
+            _tiles_differ_from_a_redraw(
+                camera=camera,
+                layer=layer,
+                draw_function=TranslatingDrawFunction(),
+                camera_positions=positions,
+            )
+            == 0
+        )
+
+    @pytest.mark.parametrize('scroll_factor', [0.5, 0.3, 1.0])
+    def test_both_axes_tiles_equal_a_direct_redraw(self, scroll_factor):
+        draw_function = TranslatingDrawFunction(scrolls_down=True)
+        camera, layer = _tiled_layer(
+            draw_function=draw_function,
+            axes=TileAxes.BOTH,
+            height=101,
+            scroll_factor=scroll_factor,
+        )
+        positions = [(float(x * 3), float(y * 5)) for x in range(-5, 120) for y in range(-4, 40, 7)]
+
+        assert (
+            _tiles_differ_from_a_redraw(
+                camera=camera,
+                layer=layer,
+                draw_function=TranslatingDrawFunction(scrolls_down=True),
+                camera_positions=positions,
+            )
+            == 0
+        )
+
+    def test_a_banded_layer_tiles_only_its_band_and_still_equals_a_redraw(self):
+        band = pygame.Rect(0, 30, 200, 40)
+        draw_function = TranslatingDrawFunction()
+        camera, layer = _tiled_layer(
+            draw_function=draw_function, axes=TileAxes.X, band=band, verify_band=True
+        )
+
+        assert (
+            _tiles_differ_from_a_redraw(
+                camera=camera,
+                layer=layer,
+                draw_function=TranslatingDrawFunction(),
+                camera_positions=[(float(x), 0.0) for x in range(500)],
+            )
+            == 0
+        )
+        assert all(tile.get_height() == band.height for tile in layer._tiles.values())
+
+    def test_a_draw_that_does_not_translate_is_caught(self):
+        """The comparison can fail: a fixed marker is shifted by the tiles, a redraw keeps it."""
+        camera, layer = _tiled_layer(
+            draw_function=TranslatingDrawFunction(fixed_marker=True), axes=TileAxes.X
+        )
+
+        differing = _tiles_differ_from_a_redraw(
+            camera=camera,
+            layer=layer,
+            draw_function=TranslatingDrawFunction(fixed_marker=True),
+            camera_positions=[(float(x), 0.0) for x in range(400)],
+        )
+
+        assert differing > 0
+
+    def test_the_draw_function_is_called_for_misses_only(self):
+        """Count: a long walk draws a handful of tiles, not once per offset change."""
+        draw_function = TranslatingDrawFunction()
+        camera, layer = _tiled_layer(draw_function=draw_function, axes=TileAxes.X)
+        offset_changes = 0
+        for camera_x in range(0, 1000, 2):
+            before = layer._drawn_offset
+            camera.snap_to(target_x=float(camera_x), target_y=0.0)
+            offset_changes += layer._drawn_offset != before
+
+        assert offset_changes == 500
+        assert draw_function.calls == layer.tile_misses
+        assert layer.tile_misses < offset_changes / 10
+        assert layer.tile_hits > 10 * layer.tile_misses
+
+    def test_a_layer_without_tiles_draws_on_every_offset_change(self):
+        draw_function = TranslatingDrawFunction()
+        camera = Camera2D(screen_width=200, screen_height=100)
+        plain_layer, _function, _group = _add_layer(camera=camera, scroll_factor=0.5)
+        plain_layer.draw_function = draw_function
+        for camera_x in range(0, 1000, 2):
+            camera.snap_to(target_x=float(camera_x), target_y=0.0)
+
+        assert draw_function.calls == 500
+
+    def test_tiles_stay_within_the_byte_cap_oldest_first(self):
+        draw_function = TranslatingDrawFunction()
+        one_tile = 200 * 100 * 4
+        camera, layer = _tiled_layer(
+            draw_function=draw_function, axes=TileAxes.X, tile_cache_bytes=3 * one_tile
+        )
+
+        for camera_x in range(0, 3000, 5):
+            camera.snap_to(target_x=float(camera_x), target_y=0.0)
+            assert layer._tile_bytes <= 3 * one_tile
+            assert layer._tile_bytes == sum(
+                tile.get_width() * tile.get_height() * 4 for tile in layer._tiles.values()
+            )
+
+        assert len(layer._tiles) == 3
+
+    def test_a_cap_smaller_than_a_tile_still_composes_correctly(self):
+        camera, layer = _tiled_layer(
+            draw_function=TranslatingDrawFunction(), axes=TileAxes.X, tile_cache_bytes=1
+        )
+
+        assert (
+            _tiles_differ_from_a_redraw(
+                camera=camera,
+                layer=layer,
+                draw_function=TranslatingDrawFunction(),
+                camera_positions=[(float(x), 0.0) for x in range(0, 300, 3)],
+            )
+            == 0
+        )
+
+    def test_a_changed_offset_y_makes_new_tiles_for_x_tiles(self):
+        draw_function = TranslatingDrawFunction()
+        camera, layer = _tiled_layer(draw_function=draw_function, axes=TileAxes.X)
+        camera.snap_to(target_x=10.0, target_y=0.0)
+        misses = layer.tile_misses
+
+        camera.snap_to(target_x=10.0, target_y=8.0)
+
+        assert layer.tile_misses > misses
+
+    @pytest.mark.parametrize(
+        ('scroll_factor', 'camera_x'),
+        [
+            (1.0, -7),  # a negative offset: a tile's origin is farther from zero than the offset
+            (0.7, 45),  # offset 31.499999999999996: a fraction just under the tie at 0.5
+            (1.0000000000001, 3),  # 3.0000000000003: a fraction just over a whole number
+            (0.99999999999999, 3),  # 2.99999999999997: a fraction just under one
+        ],
+    )
+    def test_an_offset_at_a_rounding_threshold_is_drawn_directly(self, scroll_factor, camera_x):
+        draw_function = TranslatingDrawFunction()
+        camera, layer = _tiled_layer(
+            draw_function=draw_function, axes=TileAxes.X, scroll_factor=scroll_factor
+        )
+
+        camera.snap_to(target_x=float(camera_x), target_y=0.0)
+
+        assert draw_function.calls == 1
+        assert layer.tile_misses == 0
+        assert layer.tile_hits == 0
+
+    def test_an_offset_exactly_on_a_tie_uses_tiles_at_the_matching_parity(self):
+        """A fraction of exactly 0.5 (round() ties to even) is tiled per the parity of its whole."""
+        camera, layer = _tiled_layer(draw_function=TranslatingDrawFunction(), axes=TileAxes.X)
+        camera.snap_to(target_x=1.0, target_y=0.0)  # offset 0.5, whole 0
+        camera.snap_to(target_x=3.0, target_y=0.0)  # offset 1.5, whole 1
+
+        parities = {key[2] for key in layer._tiles}
+
+        assert parities == {0, 1}
+
+    def test_an_offset_whose_tile_origin_sum_is_inexact_is_drawn_directly(self):
+        """The second tile starts at 200: 200 + 0.4 is not exact, so the draw is direct."""
+        draw_function = TranslatingDrawFunction()
+        camera, layer = _tiled_layer(
+            draw_function=draw_function, axes=TileAxes.X, scroll_factor=0.7
+        )
+
+        camera.snap_to(target_x=2.0, target_y=0.0)  # offset 1.4: the window crosses 200
+
+        assert layer.tile_misses == 0
+        assert draw_function.calls == 1
+
+    def test_an_animated_layer_cannot_reuse_tiles(self):
+        with pytest.raises(ValueError, match='only from its offset'):
+            _tiled_layer(draw_function=TranslatingDrawFunction(), axes=TileAxes.X, animated=True)
+
+    def test_whole_tiles_cannot_have_a_band(self):
+        with pytest.raises(ValueError, match=r'TileAxes\.X'):
+            _tiled_layer(
+                draw_function=TranslatingDrawFunction(),
+                axes=TileAxes.BOTH,
+                band=pygame.Rect(0, 10, 200, 10),
+            )
 
 
 def _bounce(strength=10.0):
