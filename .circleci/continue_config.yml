@@ -793,6 +793,18 @@ commands:
       - restore_cache:
           keys:
             - << parameters.cache-owner >>-pygame-ce-pyodide-wheel-v1-{{ checksum ".pygame-ce-commit" }}
+      # The files the build fetches and checks against pins (PyScript, Pyodide and its packages:
+      # about 20 MB, so no fresh machine downloads them), each folder under a key that changes
+      # when its pins do: scripts/browser_runtime_pins.py for the first, uv.lock for the wheels
+      # it holds (tomlkit, the font download client). A key that never changed would keep an old
+      # pin's files and refetch the new ones every run, as a save never overwrites a key. A
+      # restored file is still checked against its pin by the build
+      - restore_cache:
+          keys:
+            - << parameters.cache-owner >>-browser-runtime-files-v1-{{ checksum "scripts/browser_runtime_pins.py" }}
+      - restore_cache:
+          keys:
+            - << parameters.cache-owner >>-browser-locked-wheels-v1-{{ checksum "uv.lock" }}
 
   save-browser-build-caches:
     parameters:
@@ -808,6 +820,15 @@ commands:
           key: << parameters.cache-owner >>-pygame-ce-pyodide-wheel-v1-{{ checksum ".pygame-ce-commit" }}
           paths:
             - third_party/pygame-ce/dist-pyodide
+      - save_cache:
+          key: << parameters.cache-owner >>-browser-runtime-files-v1-{{ checksum "scripts/browser_runtime_pins.py" }}
+          paths:
+            - ~/.cache/glitchygames-pyodide-build/pyscript
+            - ~/.cache/glitchygames-pyodide-build/pyodide-packages
+      - save_cache:
+          key: << parameters.cache-owner >>-browser-locked-wheels-v1-{{ checksum "uv.lock" }}
+          paths:
+            - ~/.cache/glitchygames-pyodide-build/download-client-wheels
 
   # Every browser game loads in headless Chrome and draws its first frame, with no page error
   # (scripts/check_browser_games_load.py): deploy-docs' before anything is published, and
@@ -815,7 +836,8 @@ commands:
   # cache missed (so a later build reuses it; UV_VENV_CLEAR as the deploy's step) and its own
   # copy of the games site (build/browser-load-check, never the published one). --in-container
   # runs Chrome without its sandbox (it needs user namespaces this container, run as a non-root
-  # user, lacks) and off /dev/shm (Docker's is 64 MB). A CDN it cannot reach fails it, naming
+  # user, lacks) and off /dev/shm (Docker's is 64 MB). Chrome cannot reach the CDNs a page used
+  # to load PyScript and Pyodide from (BLOCKED_HOSTS): a page that asks for one fails, naming
   # the address
   check-browser-games-load:
     steps:

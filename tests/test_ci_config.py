@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any, NoReturn
 import pytest
 import yaml
 from pydantic import BaseModel, ConfigDict
+from scripts import browser_runtime_pins, build_browser_bundle
 from scripts.workspace_packages import workspace_members
 
 from glitchygames.process import OutputCapture, run_command
@@ -1533,7 +1534,9 @@ def test_mains_deploy_never_restores_a_browser_build_a_branch_saved():
             ('restore-browser-build-caches', 'save-browser-build-caches'), 'branch'
         ),
     }
-    assert len(keys) == 4
+    # Four caches (toolchain, wheel, the fetched runtime files, uv.lock's wheels), each restored
+    # and saved
+    assert len(keys) == 8
     for key in keys:
         assert key.startswith('<< parameters.cache-owner >>-'), key
     for name in ('restore-browser-build-caches', 'save-browser-build-caches'):
@@ -8234,3 +8237,83 @@ def test_a_failing_basedpyright_run_without_an_emptying_fails_as_before(capsys):
         run_basedpyright_session(output=BASEDPYRIGHT_FALSE_ERROR, failing=True)
 
     assert BASEDPYRIGHT_FALSE_ERROR in capsys.readouterr().out
+
+
+def browser_cache_steps(*, command: str, step: str) -> list[dict[str, Any]]:
+    """Return a browser build cache command's restore_cache or save_cache steps' settings.
+
+    Returns:
+        Each step's settings (its key or keys, and for a save its paths).
+    """
+    configuration = yaml.safe_load(CIRCLECI_CONFIG_PATH.read_text(encoding='utf-8'))
+    return [entry[step] for entry in configuration['commands'][command]['steps'] if step in entry]
+
+
+def browser_runtime_cache_key(*, steps: list[dict[str, Any]]) -> str:
+    """Return the key of the step caching the fetched PyScript and Pyodide files.
+
+    Returns:
+        The key, of a save's ``key`` or of a restore's first of ``keys``.
+    """
+    keys = [step['key'] if 'key' in step else step['keys'][0] for step in steps]
+    (key,) = (key for key in keys if 'browser-runtime-files' in key)
+    return key
+
+
+def test_the_browser_runtime_cache_key_follows_the_pins():
+    """A changed pin changes the key, so the files fetched for the old pins are never reused.
+
+    The fetched PyScript, Pyodide and package files are cached under a key that is the checksum
+    of scripts/browser_runtime_pins.py, the one file holding every pin (the builder takes its
+    pins from it): the save and the restore name the same key, so a pin change makes a new key
+    and a miss, never an old pin's files kept under an unchanged key (a save never overwrites
+    one, so the new files would be refetched on every run).
+    """
+    pins_path = Path(inspect.getsourcefile(browser_runtime_pins) or '')
+    assert pins_path == PROJECT_ROOT / 'scripts' / 'browser_runtime_pins.py'
+    assert build_browser_bundle.PYSCRIPT_FILES is browser_runtime_pins.PYSCRIPT_FILES
+    assert build_browser_bundle.PYODIDE_PACKAGE_FILES is browser_runtime_pins.PYODIDE_PACKAGE_FILES
+    restore = browser_cache_steps(command='restore-browser-build-caches', step='restore_cache')
+    save = browser_cache_steps(command='save-browser-build-caches', step='save_cache')
+
+    restore_key = browser_runtime_cache_key(steps=restore)
+    save_key = browser_runtime_cache_key(steps=save)
+
+    assert restore_key == save_key
+    assert restore_key.endswith('{{ checksum "scripts/browser_runtime_pins.py" }}')
+    # The owner prefix keeps main's deploy from restoring what a branch saved (the command's note)
+    assert restore_key.startswith('<< parameters.cache-owner >>-')
+
+
+def test_the_browser_caches_hold_the_folders_the_build_fetches_into():
+    """Each folder the build keeps fetched files in is cached, under the key of its own pins."""
+    save = browser_cache_steps(command='save-browser-build-caches', step='save_cache')
+    paths_by_key = {step['key']: step['paths'] for step in save}
+    home = Path.home()
+
+    def cached(*, folder: Path) -> str:
+        return '~/' + folder.relative_to(home).as_posix()
+
+    (runtime_paths,) = (
+        paths for key, paths in paths_by_key.items() if 'browser-runtime-files' in key
+    )
+    (wheel_key,) = (key for key in paths_by_key if 'browser-locked-wheels' in key)
+
+    assert sorted(runtime_paths) == sorted([
+        cached(folder=build_browser_bundle.PYSCRIPT_CACHE),
+        cached(folder=build_browser_bundle.PYODIDE_PACKAGE_CACHE),
+    ])
+    assert paths_by_key[wheel_key] == [cached(folder=build_browser_bundle.LOCKED_WHEEL_CACHE)]
+    # The wheels come from uv.lock's pins, so a lock change (a new wheel) is a new key
+    assert wheel_key.endswith('{{ checksum "uv.lock" }}')
+    restore = browser_cache_steps(command='restore-browser-build-caches', step='restore_cache')
+    assert wheel_key in [step['keys'][0] for step in restore]
+
+
+def test_every_job_that_builds_browser_bundles_restores_and_saves_the_browser_caches():
+    """deploy-docs and browser-load-check build bundles: both use the one restore and save pair."""
+    jobs = circleci_jobs()
+    for name in ('deploy-docs', 'browser-load-check'):
+        steps = json.dumps(jobs[name]['steps'])
+        assert 'restore-browser-build-caches' in steps, name
+        assert 'save-browser-build-caches' in steps, name

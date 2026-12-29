@@ -509,9 +509,10 @@ def chrome_command(
     ``in_container=True`` (the load check in CircleCI's Docker image) adds ``--no-sandbox``, as
     Chrome's sandbox needs user namespaces a container run as a non-root user usually lacks, and
     ``--disable-dev-shm-usage``, as Docker gives /dev/shm 64 MB, which a WebAssembly tab can fill.
-    Each of ``blocked_hosts`` (``pyscript.net``, ``*.pyscript.net``) cannot be resolved by the
-    page, so a request to it fails at once (``--host-resolver-rules``): the load check's proof
-    that a page needs nothing from a host it no longer uses.
+    Each of ``blocked_hosts`` (the load check's ``BLOCKED_HOSTS``: pyscript.net, cdn.jsdelivr.net,
+    the package index) cannot be resolved by the page, so a request to it fails at once
+    (``--host-resolver-rules``): the load check's proof that a page needs nothing from a host it
+    no longer uses.
 
     Returns:
         The command.

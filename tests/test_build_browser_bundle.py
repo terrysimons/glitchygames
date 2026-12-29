@@ -28,7 +28,7 @@ import httpx2
 import pytest
 from packaging.requirements import Requirement
 from pydantic import BaseModel, ConfigDict
-from scripts import build_browser_bundle
+from scripts import browser_runtime_pins, build_browser_bundle
 from scripts.build_browser_bundle import (
     DOCS_COLOR_SCHEMES,
     GAMES,
@@ -40,7 +40,7 @@ from scripts.build_browser_bundle import (
     TOUCH_LAYOUTS,
     BundleRequestHandler,
     DistributionMetadata,
-    DownloadClientWheel,
+    PinnedWheel,
     PortUnavailableError,
     bind_server,
     boot_config,
@@ -372,14 +372,14 @@ def test_a_locked_package_without_one_pure_python_wheel_stops_the_build(tmp_path
         build_browser_bundle.download_client_wheels()
 
 
-def stand_in_client_wheels(*, contents: dict[str, bytes]) -> tuple[DownloadClientWheel, ...]:
+def stand_in_client_wheels(*, contents: dict[str, bytes]) -> tuple[PinnedWheel, ...]:
     """Describe stand-in client wheels whose bytes are ``contents`` (file name to bytes).
 
     Returns:
         The wheels, each pinned to its content's hash.
     """
     return tuple(
-        DownloadClientWheel(
+        PinnedWheel(
             name=file_name.partition('-')[0],
             version='1.0',
             file_name=file_name,
@@ -406,9 +406,10 @@ class TestTheClientWheelsAreFetchedWhenTheBundleIsBuilt:
             requested.append(str(request.url))
             return httpx2.Response(200, content=CLIENT_WHEEL_CONTENTS[request.url.path[1:]])
 
-        paths = build_browser_bundle.fetched_download_client_wheels(
+        paths = build_browser_bundle.fetched_pinned_wheels(
             wheels=stand_in_client_wheels(contents=CLIENT_WHEEL_CONTENTS),
             cache_directory=tmp_path / 'cache',
+            source='uv.lock',
             transport=httpx2.MockTransport(answer),
         )
 
@@ -426,9 +427,10 @@ class TestTheClientWheelsAreFetchedWhenTheBundleIsBuilt:
             message = f'asked for a kept wheel: {request.url}'
             raise AssertionError(message)
 
-        paths = build_browser_bundle.fetched_download_client_wheels(
+        paths = build_browser_bundle.fetched_pinned_wheels(
             wheels=stand_in_client_wheels(contents=CLIENT_WHEEL_CONTENTS),
             cache_directory=cache,
+            source='uv.lock',
             transport=httpx2.MockTransport(refuse),
         )
 
@@ -449,9 +451,10 @@ class TestTheClientWheelsAreFetchedWhenTheBundleIsBuilt:
         with pytest.raises(
             build_browser_bundle.WheelMismatchError, match=r'httpx2-1\.0-py3-none-any'
         ):
-            build_browser_bundle.fetched_download_client_wheels(
+            build_browser_bundle.fetched_pinned_wheels(
                 wheels=stand_in_client_wheels(contents=CLIENT_WHEEL_CONTENTS),
                 cache_directory=cache,
+                source='uv.lock',
                 transport=httpx2.MockTransport(answer),
             )
 
@@ -465,9 +468,10 @@ class TestTheClientWheelsAreFetchedWhenTheBundleIsBuilt:
         with pytest.raises(
             build_browser_bundle.WheelMismatchError, match=r'404.*files\.example\.com'
         ):
-            build_browser_bundle.fetched_download_client_wheels(
+            build_browser_bundle.fetched_pinned_wheels(
                 wheels=stand_in_client_wheels(contents=CLIENT_WHEEL_CONTENTS),
                 cache_directory=tmp_path / 'cache',
+                source='uv.lock',
                 transport=httpx2.MockTransport(answer),
             )
 
@@ -493,14 +497,24 @@ def test_the_page_loads_no_download_client_package():
 def stand_in_fetched_files(
     *, directory: Path, client_wheels: Sequence[Path] = ()
 ) -> build_browser_bundle.FetchedFiles:
-    """Return stand-in fetched files: the given client wheels and a stand-in PyScript folder.
+    """Return stand-in fetched files: the given client wheels, a start wheel, PyScript and Pyodide.
 
     Returns:
         The files.
     """
+    start_wheel = directory / 'tomlkit-1.0-py3-none-any.whl'
+    start_wheel.write_bytes(b'stand-in tomlkit')
+    package_folder = directory / 'stand-in-pyodide-packages'
+    package_folder.mkdir(exist_ok=True)
+    for name in build_browser_bundle.PYODIDE_PACKAGE_FILES:
+        (package_folder / name).write_bytes(f'stand-in {name}'.encode())
     return build_browser_bundle.FetchedFiles(
         download_client_wheel_paths=tuple(client_wheels),
+        start_wheel_paths=(start_wheel,),
         pyscript_directory=stand_in_pyscript_directory(directory=directory),
+        pyodide_package_paths=tuple(
+            package_folder / name for name in build_browser_bundle.PYODIDE_PACKAGE_FILES
+        ),
     )
 
 
@@ -513,11 +527,17 @@ def stand_in_pyscript_directory(*, directory: Path) -> Path:
     folder = directory / 'stand-in-pyscript'
     folder.mkdir(exist_ok=True)
     for name in build_browser_bundle.PYSCRIPT_FILES:
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
         (folder / name).write_bytes(f'stand-in {name}'.encode())
     return folder
 
 
-PYSCRIPT_CONTENTS = {'core.js': b'core', 'core.css': b'css', 'chunk-AbC.js': b'chunk'}
+PYSCRIPT_CONTENTS = {
+    'core.js': b'core',
+    'core.css': b'css',
+    'chunk-AbC.js': b'chunk',
+    'pyodide/pyodide.mjs': b'pyodide',
+}
 PYSCRIPT_PINS = {
     name: hashlib.sha256(content).hexdigest() for name, content in PYSCRIPT_CONTENTS.items()
 }
@@ -556,7 +576,11 @@ class TestPyScriptIsFetchedWhenTheBundleIsBuilt:
 
         folder = self.fetch(cache=tmp_path / 'cache', answer=answer)
 
-        assert {path.name: path.read_bytes() for path in folder.iterdir()} == PYSCRIPT_CONTENTS
+        assert {
+            path.relative_to(folder).as_posix(): path.read_bytes()
+            for path in folder.rglob('*')
+            if path.is_file()
+        } == PYSCRIPT_CONTENTS
         assert requested == [build_browser_bundle.PYSCRIPT_OFFLINE_URL]
 
     def test_the_pinned_release_is_the_one_the_url_names(self):
@@ -564,6 +588,13 @@ class TestPyScriptIsFetchedWhenTheBundleIsBuilt:
             f'/{PYSCRIPT_RELEASE}/offline_{PYSCRIPT_RELEASE}.zip'
         )
         assert {'core.js', 'core.css'} <= set(build_browser_bundle.PYSCRIPT_FILES)
+        assert {
+            'pyodide/pyodide.mjs',
+            'pyodide/pyodide.asm.mjs',
+            'pyodide/pyodide.asm.wasm',
+            'pyodide/pyodide-lock.json',
+            'pyodide/python_stdlib.zip',
+        } <= set(build_browser_bundle.PYSCRIPT_FILES)
         assert all(
             re.fullmatch(r'[0-9a-f]{64}', sha256)
             for sha256 in build_browser_bundle.PYSCRIPT_FILES.values()
@@ -610,6 +641,7 @@ class TestPyScriptIsFetchedWhenTheBundleIsBuilt:
 
     def test_a_file_the_release_lacks_is_refused_naming_it(self, tmp_path):
         without = {name: PYSCRIPT_CONTENTS[name] for name in ('core.js', 'core.css')}
+        without['pyodide/pyodide.mjs'] = PYSCRIPT_CONTENTS['pyodide/pyodide.mjs']
 
         def answer(request: httpx2.Request) -> httpx2.Response:
             return httpx2.Response(200, content=pyscript_offline_zip(contents=without))
@@ -634,64 +666,263 @@ class TestPyScriptIsFetchedWhenTheBundleIsBuilt:
             self.fetch(cache=tmp_path / 'cache', answer=answer)
 
 
-class TestNoPageLoadsFromPyScriptDotNet:
-    """A page, and everything the builder writes beside it, names no pyscript.net address.
+# Every host a page used to load its runtime from, or falls back to for a package Pyodide's lock
+# lacks: a page, and everything written beside it, names none of them (PR #436, jobs 9214 and
+# 9217: a CDN's failure failed a PR that touched nothing in the browser)
+OUTSIDE_RUNTIME_HOSTS = (
+    'pyscript.net',
+    'cdn.jsdelivr.net',
+    'pypi.org',
+    'files.pythonhosted.org',
+)
 
-    The defect class: a page whose load depends on a third-party CDN, which then fails a PR that
-    touched nothing in the browser (PR #436, jobs 9214 and 9217). The cure: every page loads
-    PyScript from its own folder, so the check holds for every game and every file written.
+
+def write_stand_in_bundle(*, game: str, tmp_path: Path, mocker) -> Path:
+    """Write ``game``'s bundle from stand-in fetched files.
+
+    Returns:
+        The bundle's folder.
+    """
+    mocker.patch.object(build_browser_bundle, 'write_engine_archive', return_value=0)
+    wheel_path = tmp_path / WHEEL_NAME
+    wheel_path.write_bytes(b'')
+    site = tmp_path / 'site'
+    build_browser_bundle.write_bundle(
+        game=game,
+        output_directory=site,
+        wheel_path=wheel_path,
+        fetched=stand_in_fetched_files(directory=tmp_path),
+        arguments=[],
+    )
+    return site
+
+
+class TestNoPageLoadsFromAnOutsideHost:
+    """A page, and everything the builder writes beside it, names no outside runtime host.
+
+    The defect class: a page whose load depends on a third-party host for a file the project
+    could ship (PyScript's CDN, then Pyodide's), which fails a PR that touched nothing in the
+    browser (PR #436, jobs 9214 and 9217). The cure: every page loads PyScript, Pyodide and its
+    packages from its own folder, so the check holds for every game and every file written.
     """
 
-    def test_the_page_template_names_no_pyscript_net_address(self):
+    @pytest.mark.parametrize('host', OUTSIDE_RUNTIME_HOSTS)
+    def test_the_page_template_names_no_outside_host(self, host):
         template = (build_browser_bundle.BROWSER_DIRECTORY / 'index.html').read_text(
             encoding='utf-8'
         )
 
-        assert 'pyscript.net' not in template
+        assert host not in template
 
     @pytest.mark.parametrize('game', sorted(GAMES))
-    def test_a_games_bundle_loads_pyscript_from_its_own_folder(self, game, tmp_path, mocker):
-        mocker.patch.object(build_browser_bundle, 'write_engine_archive', return_value=0)
-        wheel_path = tmp_path / WHEEL_NAME
-        wheel_path.write_bytes(b'')
-        site = tmp_path / 'site'
-
-        build_browser_bundle.write_bundle(
-            game=game,
-            output_directory=site,
-            wheel_path=wheel_path,
-            fetched=stand_in_fetched_files(directory=tmp_path),
-            arguments=[],
-        )
+    def test_a_games_bundle_names_no_outside_host_outside_the_runtime_files(
+        self, game, tmp_path, mocker
+    ):
+        site = write_stand_in_bundle(game=game, tmp_path=tmp_path, mocker=mocker)
 
         page = (site / 'index.html').read_text(encoding='utf-8')
         assert 'href="pyscript/core.css"' in page
         assert 'src="pyscript/core.js"' in page
+        checked = 0
         for path in site.rglob('*'):
-            is_pyscripts_own = path.is_relative_to(site / 'pyscript')
-            if path.is_file() and not is_pyscripts_own and path.suffix != '.whl':
-                assert 'pyscript.net' not in path.read_text(encoding='utf-8'), path
-        assert sorted(path.name for path in (site / 'pyscript').iterdir()) == sorted((
+            is_runtime = path.is_relative_to(site / 'pyscript')
+            if path.is_file() and not is_runtime and path.suffix not in {'.whl', '.zip'}:
+                text = path.read_text(encoding='utf-8')
+                for host in OUTSIDE_RUNTIME_HOSTS:
+                    assert host not in text, (host, path)
+                checked += 1
+        assert checked >= len(build_browser_bundle.BROWSER_MODULES)
+
+    @pytest.mark.parametrize('game', sorted(GAMES))
+    def test_a_games_pyscript_config_names_only_files_the_bundle_holds(
+        self, game, tmp_path, mocker
+    ):
+        """Its interpreter is the bundle's Pyodide; each package is local or Pyodide's own."""
+        site = write_stand_in_bundle(game=game, tmp_path=tmp_path, mocker=mocker)
+
+        config = tomllib.loads((site / 'pyscript.toml').read_text(encoding='utf-8'))
+
+        assert config['interpreter'] == './pyscript/pyodide/pyodide.mjs'
+        assert (site / config['interpreter']).is_file()
+        for package in config['packages']:
+            if package.startswith('./'):
+                assert (site / package).is_file(), package
+            else:
+                # Pyodide loads it from its lock, which lists it, from pyscript/pyodide/
+                assert package in build_browser_bundle.PYODIDE_LOCKED_PACKAGES
+                assert any(
+                    path.name.lower().startswith(package)
+                    for path in (site / 'pyscript' / 'pyodide').iterdir()
+                ), package
+
+    @pytest.mark.parametrize('game', sorted(GAMES))
+    def test_a_games_bundle_holds_pyscript_and_pyodide_in_their_own_folders(
+        self, game, tmp_path, mocker
+    ):
+        site = write_stand_in_bundle(game=game, tmp_path=tmp_path, mocker=mocker)
+
+        pyscript_files = {
+            path.relative_to(site / 'pyscript').as_posix()
+            for path in (site / 'pyscript').rglob('*')
+            if path.is_file()
+        }
+        assert pyscript_files == {
             *build_browser_bundle.PYSCRIPT_FILES,
+            *(f'pyodide/{name}' for name in build_browser_bundle.PYODIDE_PACKAGE_FILES),
             'LICENSE',
-        ))
+            'pyodide/LICENSE',
+        }
 
-    def test_the_licence_shipped_with_it_is_apache_2(self, tmp_path, mocker):
-        mocker.patch.object(build_browser_bundle, 'write_engine_archive', return_value=0)
-        wheel_path = tmp_path / WHEEL_NAME
-        wheel_path.write_bytes(b'')
+    def test_the_licences_shipped_with_them_are_apache_2_and_mpl_2(self, tmp_path, mocker):
+        site = write_stand_in_bundle(game='paddleslap', tmp_path=tmp_path, mocker=mocker)
 
-        build_browser_bundle.write_bundle(
-            game='paddleslap',
-            output_directory=tmp_path / 'site',
-            wheel_path=wheel_path,
-            fetched=stand_in_fetched_files(directory=tmp_path),
-            arguments=[],
+        pyscript_licence = (site / 'pyscript' / 'LICENSE').read_text(encoding='utf-8')
+        pyodide_licence = (site / 'pyscript' / 'pyodide' / 'LICENSE').read_text(encoding='utf-8')
+
+        assert pyscript_licence.lstrip().startswith('Apache License\n')
+        assert 'Version 2.0, January 2004' in pyscript_licence
+        assert pyodide_licence.startswith('Mozilla Public License Version 2.0\n')
+        assert '1. Definitions' in pyodide_licence
+        # MPL-2.0's own text lists the GNU licences it is compatible with: not software that
+        # ships. No bundled file is under one of them (the pins' licence note)
+        assert 'Affero' in pyodide_licence
+
+
+class TestPyodideIsPinnedAndFetchedWhenTheBundleIsBuilt:
+    """Pyodide's core comes with PyScript's zip; its packages are fetched one by one, checked."""
+
+    def test_the_pins_are_well_formed_and_name_the_pinned_pyodide(self):
+        for sha256 in (
+            *build_browser_bundle.PYSCRIPT_FILES.values(),
+            *build_browser_bundle.PYODIDE_PACKAGE_FILES.values(),
+        ):
+            assert re.fullmatch(r'[0-9a-f]{64}', sha256)
+        assert browser_runtime_pins.PYODIDE_PACKAGE_URL.endswith(
+            f'/v{browser_runtime_pins.PYODIDE_VERSION}/full/'
+        )
+        assert all(
+            f'-cp{browser_runtime_pins.PYODIDE_VERSION.split(".")[0]}-' in name
+            for name in build_browser_bundle.PYODIDE_PACKAGE_FILES
+            if not name.endswith('-py3-none-any.whl')
         )
 
-        licence = (tmp_path / 'site' / 'pyscript' / 'LICENSE').read_text(encoding='utf-8')
-        assert licence.lstrip().startswith('Apache License\n')
-        assert 'Version 2.0, January 2004' in licence
+    def test_the_builder_uses_the_pins_file_not_a_copy(self):
+        """CircleCI keys its cache on scripts/browser_runtime_pins.py: no pin may live elsewhere."""
+        assert build_browser_bundle.PYSCRIPT_FILES is browser_runtime_pins.PYSCRIPT_FILES
+        assert build_browser_bundle.PYODIDE_PACKAGE_FILES is (
+            browser_runtime_pins.PYODIDE_PACKAGE_FILES
+        )
+        assert (
+            build_browser_bundle.PYSCRIPT_OFFLINE_URL == browser_runtime_pins.PYSCRIPT_OFFLINE_URL
+        )
+
+    def test_every_package_the_page_installs_is_pinned(self):
+        """Micropip installs the page's wheels; the locked packages and what pydantic needs too."""
+        pinned = {
+            name.partition('-')[0].lower() for name in build_browser_bundle.PYODIDE_PACKAGE_FILES
+        }
+
+        assert {'micropip', 'numpy', 'pydantic', 'pydantic_core'} <= pinned
+        assert set(build_browser_bundle.PYODIDE_LOCKED_PACKAGES) <= pinned
+        assert set(build_browser_bundle.PYODIDE_PACKAGES) == {
+            *build_browser_bundle.PYODIDE_LOCKED_PACKAGES,
+            *build_browser_bundle.START_WHEEL_PACKAGES,
+        }
+
+    def test_the_package_wheels_are_described_from_the_pins(self):
+        wheels = build_browser_bundle.pyodide_package_wheels()
+
+        assert [wheel.file_name for wheel in wheels] == list(
+            build_browser_bundle.PYODIDE_PACKAGE_FILES
+        )
+        for wheel in wheels:
+            assert wheel.url == browser_runtime_pins.PYODIDE_PACKAGE_URL + wheel.file_name
+            assert wheel.sha256 == build_browser_bundle.PYODIDE_PACKAGE_FILES[wheel.file_name]
+
+    def test_a_package_with_other_bytes_is_refused_and_not_kept(self, tmp_path):
+        """The defect planted: a CDN that served other bytes for a pinned package."""
+        wheels = build_browser_bundle.pyodide_package_wheels()
+        requested: list[str] = []
+
+        def answer(request: httpx2.Request) -> httpx2.Response:
+            requested.append(str(request.url))
+            return httpx2.Response(200, content=b'bytes the pin does not name')
+
+        with pytest.raises(
+            build_browser_bundle.WheelMismatchError, match=re.escape(wheels[0].file_name)
+        ):
+            build_browser_bundle.fetched_pinned_wheels(
+                wheels=wheels,
+                cache_directory=tmp_path / 'cache',
+                source='scripts/browser_runtime_pins.py',
+                transport=httpx2.MockTransport(answer),
+            )
+
+        assert requested == [wheels[0].url]
+        assert not list((tmp_path / 'cache').iterdir())
+
+    def test_a_kept_package_whose_bytes_changed_is_fetched_again(self, tmp_path):
+        content = b'a pinned package'
+        wheel = build_browser_bundle.PinnedWheel(
+            name='numpy',
+            version='1',
+            file_name='numpy-1-py3-none-any.whl',
+            url='https://files.example.com/numpy-1-py3-none-any.whl',
+            sha256=hashlib.sha256(content).hexdigest(),
+        )
+        cache = tmp_path / 'cache'
+        cache.mkdir()
+        (cache / wheel.file_name).write_bytes(b'damaged')
+
+        (path,) = build_browser_bundle.fetched_pinned_wheels(
+            wheels=(wheel,),
+            cache_directory=cache,
+            source='scripts/browser_runtime_pins.py',
+            transport=httpx2.MockTransport(lambda request: httpx2.Response(200, content=content)),
+        )
+
+        assert path.read_bytes() == content
+
+    def test_the_start_wheels_are_uv_locks_own_wheels(self):
+        wheels = build_browser_bundle.start_wheels()
+
+        assert [wheel.name for wheel in wheels] == list(build_browser_bundle.START_WHEEL_PACKAGES)
+        for wheel in wheels:
+            (locked_wheel,) = locked_package(name=wheel.name)['wheels']
+            assert wheel.version == locked_version(name=wheel.name)
+            assert f'sha256:{wheel.sha256}' == locked_wheel['hash']
+
+    def test_every_fetch_cache_is_under_the_one_folder_circleci_caches(self):
+        for cache in (
+            build_browser_bundle.PYSCRIPT_CACHE,
+            build_browser_bundle.PYODIDE_PACKAGE_CACHE,
+            build_browser_bundle.LOCKED_WHEEL_CACHE,
+        ):
+            assert cache.parent == build_browser_bundle.FETCH_CACHE
+
+    def test_fetch_bundle_files_fetches_every_kind_of_file_into_its_cache(self, mocker):
+        wheel_fetches = mocker.patch.object(
+            build_browser_bundle,
+            'fetched_pinned_wheels',
+            side_effect=lambda **arguments: tuple(
+                arguments['cache_directory'] / wheel.file_name for wheel in arguments['wheels']
+            ),
+        )
+        pyscript_fetch = mocker.patch.object(
+            build_browser_bundle, 'fetched_pyscript_files', return_value=Path('pyscript-files')
+        )
+
+        fetched = build_browser_bundle.fetch_bundle_files()
+
+        pyscript_fetch.assert_called_once_with()
+        assert fetched.pyscript_directory == Path('pyscript-files')
+        assert [path.name for path in fetched.start_wheel_paths] == [
+            wheel.file_name for wheel in build_browser_bundle.start_wheels()
+        ]
+        assert [path.parent for path in fetched.pyodide_package_paths] == [
+            build_browser_bundle.PYODIDE_PACKAGE_CACHE
+        ] * len(build_browser_bundle.PYODIDE_PACKAGE_FILES)
+        assert wheel_fetches.call_count == 3
 
 
 def test_the_bundle_carries_the_client_wheels_and_its_config_names_them(tmp_path, mocker):
@@ -733,13 +964,26 @@ def top_level_imports(*, source: str) -> set[str]:
     return names
 
 
+TOMLKIT_WHEEL_NAME = 'tomlkit-0.15.3-py3-none-any.whl'
+
+
 class TestGeneratedFiles:
     """pyscript.toml, boot_config.json and index.html."""
 
     def test_pyscript_config_loads_our_wheel_and_the_engine(self):
-        config = tomllib.loads(pyscript_config(wheel_name=WHEEL_NAME))
+        config = tomllib.loads(
+            pyscript_config(wheel_name=WHEEL_NAME, start_wheel_names=(TOMLKIT_WHEEL_NAME,))
+        )
 
-        assert config['packages'] == [f'./wheels/{WHEEL_NAME}', 'numpy', 'pydantic', 'tomlkit']
+        # The page's own Pyodide, and every package local: tomlkit is not in Pyodide's lock, so
+        # a bare name would send PyScript to PyPI
+        assert config['interpreter'] == './pyscript/pyodide/pyodide.mjs'
+        assert config['packages'] == [
+            f'./wheels/{WHEEL_NAME}',
+            'numpy',
+            'pydantic',
+            f'./wheels/{TOMLKIT_WHEEL_NAME}',
+        ]
         assert config['files']['./glitchygames.zip'] == './*'
         assert config['files']['./boot_config.json'] == './boot_config.json'
         for module in (
@@ -1062,12 +1306,9 @@ class TestMain:
             (folder / file_name).write_bytes(content)
             paths.append(folder / file_name)
         mocker.patch.object(
-            build_browser_bundle, 'fetched_download_client_wheels', return_value=tuple(paths)
-        )
-        mocker.patch.object(
             build_browser_bundle,
-            'fetched_pyscript_files',
-            return_value=stand_in_pyscript_directory(directory=tmp_path),
+            'fetch_bundle_files',
+            return_value=stand_in_fetched_files(directory=tmp_path, client_wheels=paths),
         )
         return paths
 
@@ -1101,6 +1342,7 @@ class TestMain:
         assert sorted(path.name for path in (output / 'wheels').iterdir()) == sorted([
             WHEEL_NAME,
             *CLIENT_WHEEL_CONTENTS,
+            'tomlkit-1.0-py3-none-any.whl',
         ])
         assert json.loads((output / 'boot_config.json').read_text())['arguments'] == ['-x']
         page = (output / 'index.html').read_text()
