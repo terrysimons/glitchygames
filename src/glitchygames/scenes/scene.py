@@ -2304,8 +2304,9 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         The display surface always holds the clean frame between presents: a shaken or overlaid
         frame is copied, shifted and drawn on for the flip, then restored. Dirty-rect rendering,
         screenshots and transition captures therefore never see the shift, the black strips,
-        the debug overlay or the doors' own overlay (a watched replay's status bar, drawn last:
-        ``EngineSources.draw_overlay``).
+        the debug overlay or the doors' own overlays (``EngineSources.draw_under_overlays``, drawn
+        before the debug overlay: OLD's frame; ``draw_overlay``, drawn last: a watched replay's
+        status bar).
 
         An inner context's frame (glitchygames/render_target.py) is only made opaque: its host
         shows the render target, so nothing here touches the window (decision 6 of
@@ -2342,6 +2343,9 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             if pixel_offset != (0, 0):
                 self.screen.fill(SHAKE_BORDER_COLOR)
                 self.screen.blit(clean_frame, pixel_offset)
+            if sources_draw_overlay:
+                # Under the debug overlay, which stays readable over OLD's frame
+                sources.draw_under_overlays(surface=self.screen)
             if overlay_visible and self.active_scene is not None:
                 # A pause screen hands over the paused game, whose frozen picture it shows
                 debug_subject = self.active_scene.debug_subject

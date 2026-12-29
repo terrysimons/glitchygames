@@ -50,7 +50,7 @@ flowchart TD
 ```
 
 `run_frame_step` first asks the doors whether to hold (`hold_frame`): a paused watched replay
-holds, and the last frame is presented again with the doors' overlay; nothing runs and the frame
+holds, and the last frame is presented again with the doors' overlays; nothing runs and the frame
 clock stands still. Otherwise it asks `paced_frame_seconds` once (None: the target FPS; 0.0: no
 pacing; a positive number: that period), runs the frame (`_run_frame`), measures its processing
 time and ends it in `_finish_frame`. `_run_frame` marks the frame in progress around
@@ -128,7 +128,10 @@ Points that matter for replay:
   handed back in this step with such a change waiting leaves in the same step. All of it follows
   from the events and the logic, so nothing more is recorded.
 - Presenting asks the doors (`presents_frames`): a watched replay's inner frames are not
-  presented; the viewer's outer tick presents the latest one.
+  presented; the viewer's outer tick presents the latest one. A presented copy that has anything
+  drawn on it is drawn in this order: the doors' `draw_under_overlays` (`--compare-trace`'s OLD),
+  the debug overlay, then the doors' `draw_overlay` (a watched replay's status bar, the AI
+  console).
 - Lighting is one step of the render phase (`Scene.light_sprites()`, after `Scene.update()`,
   before `Scene.render`; the owner's decision, 2026-11-24): each lit sprite is lit at most once
   per frame, after all logic and movement, from where it is drawn. Until then, during `dt_tick`,

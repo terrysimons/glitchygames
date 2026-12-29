@@ -844,12 +844,6 @@ Stage D moved every recording, replay and measurement tool into the engine
 - **`tests/replay/tools/test_an_unseen_game.py` is slow:** about 94 s serial (20 s under
   `-n auto`), against a 60 s target. Share the built project and installed console script
   between cases, or run fewer `GAME` forms per tool.
-- **The debug overlay draws under OLD in `--compare-trace`.** `ReplaySources.draw_overlay` draws
-  the onion skin, and `SceneManager` draws the debug overlay before the doors' overlay, so OLD
-  covers it. A correct fix is a new doors hook called before the debug overlay, say
-  `EngineSources.draw_under_overlays(*, surface)`, implemented by the five `EngineSources`
-  (`LiveSources` as a no-op; `HostSources`, `RecordingSources` and `PlaybackSources` forwarding;
-  `ReplaySources` drawing the onion skin), with the onion skin moved from `draw_overlay` to it.
 - **`--compare-trace` in the browser.** It is not refused up front under Pyodide, where there are
   no child processes; today a browser path has no options to give it. If one ever does, add
   `sys.platform == 'emscripten'` to `compare.compare_trace_refusal`.

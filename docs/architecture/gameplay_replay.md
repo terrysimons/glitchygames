@@ -630,7 +630,8 @@ bookmarks survive restarts. In the restarted replay:
 `--replay-trace NEW --compare-trace OLD` watches NEW as usual, with OLD's items from the frame of
 the same number drawn over each frame shown, at `--compare-alpha PERCENT` opacity (default 50; 0
 to 100, anything else is refused by the parser). NEW itself stays fully opaque: OLD's background
-is never drawn. The status bar stays on top.
+is never drawn. The debug overlay (F3) and the status bar stay on top: OLD is drawn by the doors'
+`draw_under_overlays`, before the debug overlay, and the status bar by `draw_overlay`, after it.
 
 **What counts as one of OLD's items.** Each frame is judged on its own. OLD's background
 colors are the colors that cover at least 5% of OLD's frame: a floor, a wall. One of OLD's items
