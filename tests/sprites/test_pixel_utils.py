@@ -19,6 +19,7 @@ from glitchygames.sprites.pixel_utils import (
     create_alpha_surface,
     create_indexed_surface,
     extract_pixel_colors,
+    frame_pixels_from_rows,
     is_color_transparent,
     is_pixel_transparent,
     lookup_rgba_pixel_char,
@@ -28,6 +29,7 @@ from glitchygames.sprites.pixel_utils import (
 )
 from tests.sprites.frame_surface_reference import (
     alpha_surface_pixel_by_pixel,
+    frame_pixels_per_pixel,
     indexed_surface_pixel_by_pixel,
     surface_identity,
 )
@@ -610,6 +612,75 @@ class TestSurfaceBuildersLookUpEachGlyphOnce:
         assert alpha.get_size() == (0, 0)
         assert indexed.get_size() == (0, 4)
         assert color_map.lookups == 0
+
+
+# The cases whose rows are a rectangle: what normalize_pixel_rows always gives the planner
+RECTANGULAR_CASES = [
+    name
+    for name, (case_width, case_height, case_rows) in BUILDER_CASES.items()
+    if len(case_rows) == case_height and all(len(row) == case_width for row in case_rows)
+]
+
+
+@pytest.mark.parametrize('color_map', [BUILDER_COLORS, TRANSLUCENT_COLORS], ids=['opaque', 'alpha'])
+class TestFramePixelsFromRows:
+    """The plan stage's pixels come from the glyphs: the per-pixel plan's, one lookup each."""
+
+    @pytest.mark.parametrize('case_name', RECTANGULAR_CASES)
+    def test_pixels_are_the_per_pixel_plan(self, case_name, color_map):
+        """The same pixels and the same alpha decision, tuple for tuple."""
+        width, height, rows = BUILDER_CASES[case_name]
+
+        planned = frame_pixels_from_rows(
+            rows=rows, width=width, height=height, color_map=dict(color_map)
+        )
+
+        assert planned == frame_pixels_per_pixel(rows, width, height, color_map)
+
+    @pytest.mark.parametrize('case_name', list(BUILDER_CASES))
+    def test_a_pixel_for_every_place_in_the_frame(self, case_name, color_map):
+        """However ragged the rows, the frame has width x height pixels (none dropped)."""
+        width, height, rows = BUILDER_CASES[case_name]
+
+        pixels, _needs_alpha = frame_pixels_from_rows(
+            rows=rows, width=width, height=height, color_map=dict(color_map)
+        )
+
+        assert len(pixels) == width * height
+
+    def test_asks_the_palette_once_per_distinct_glyph(self, color_map):
+        """Three glyphs in 2,304 pixels: three lookups (the loop it replaced took 2,304)."""
+        counting = CountingColorMap(color_map)
+
+        frame_pixels_from_rows(rows=['#.@' * 16] * 48, width=48, height=48, color_map=counting)
+
+        assert counting.lookups == 3
+
+    def test_every_pixel_of_a_color_shares_one_tuple(self, color_map):
+        """A frame holds one tuple per color, not one per pixel (the memory rule)."""
+        pixels, _needs_alpha = frame_pixels_from_rows(
+            rows=['##', '##'], width=2, height=2, color_map=dict(color_map)
+        )
+
+        assert all(pixel is pixels[0] for pixel in pixels)
+
+    def test_glyphs_of_one_color_share_one_tuple(self, color_map):
+        """Two glyphs that map to one color share the tuple too."""
+        pixels, _needs_alpha = frame_pixels_from_rows(
+            rows=['ab'], width=2, height=1, color_map={'a': (1, 2, 3), 'b': (1, 2, 3)}
+        )
+
+        assert pixels[0] is pixels[1]
+
+    def test_an_empty_frame_asks_nothing(self, color_map):
+        """No pixels, no alpha, and the palette is not read."""
+        counting = CountingColorMap(color_map)
+
+        assert frame_pixels_from_rows(rows=[], width=0, height=0, color_map=counting) == (
+            [],
+            False,
+        )
+        assert counting.lookups == 0
 
 
 class TestNormalizePixelRows:

@@ -46,12 +46,10 @@ from .glyphs import sprite_glyphs
 from .pixel_utils import (
     PADDING_GLYPH,
     NormalizedPixelRows,
-    convert_pixels_to_rgb_if_possible,
-    convert_pixels_to_rgba_if_needed,
     extract_pixel_colors,
+    frame_pixels_from_rows,
     is_transparency_key_form,
     lookup_pixel_char,
-    needs_alpha_channel,
     normalize_pixel_for_color_map,
     normalize_pixel_rows,
     palette_key_problems,
@@ -69,7 +67,7 @@ from .tags import TAGS_KEY, normalize_sprite_tags
 from .tint import Tint, tinted
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Generator, Mapping
 
     from glitchygames.lighting.pipeline import LightingStages
     from glitchygames.lighting.scene import SpriteLighting
@@ -2659,7 +2657,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
     def _frame_plan(
         *,
         normalized: NormalizedPixelRows,
-        color_map: dict[str, tuple[int, ...]],
+        color_map: Mapping[str, tuple[int, ...]],
         duration: float,
         hitbox: pygame.Rect | None,
     ) -> FramePlan:
@@ -2673,12 +2671,9 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
 
         """
         width, height = normalized.width, normalized.height
-        raw_pixels = extract_pixel_colors(list(normalized.rows), width, height, color_map)
-        needs_alpha = needs_alpha_channel(raw_pixels)
-        if needs_alpha:
-            pixels = convert_pixels_to_rgba_if_needed(raw_pixels)
-        else:
-            pixels = convert_pixels_to_rgb_if_possible(raw_pixels)
+        pixels, needs_alpha = frame_pixels_from_rows(
+            rows=normalized.rows, width=width, height=height, color_map=color_map
+        )
         return FramePlan(
             rows=normalized.rows,
             kept_rows=AnimatedSprite._rows_to_keep(normalized=normalized),

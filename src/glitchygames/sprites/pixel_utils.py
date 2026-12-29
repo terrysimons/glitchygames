@@ -609,6 +609,55 @@ def glyph_codes_to_rgba(
     return palette[inverse.reshape(-1)]
 
 
+def frame_pixels_from_rows(
+    *,
+    rows: Sequence[str],
+    width: int,
+    height: int,
+    color_map: Mapping[str, tuple[int, ...]],
+) -> tuple[list[tuple[int, ...]], bool]:
+    """Return a frame's pixels and whether it needs alpha, from its rows, without a pixel loop.
+
+    The load's "plan" stage (``AnimatedSprite._frame_plan``): the same colors
+    ``extract_pixel_colors`` looks up, in the shape ``convert_pixels_to_rgba_if_needed`` (a pixel
+    has an alpha below 255: RGBA) or ``convert_pixels_to_rgb_if_possible`` (every pixel opaque:
+    RGB) gives, but the color map is read once per distinct glyph and the decision made once per
+    distinct color, so the cost follows the glyphs and not the pixels. Every pixel of a color
+    shares one tuple (bugs/2026-11-18-sprite-frames-held-a-tuple-per-pixel.md).
+
+    Args:
+        rows: The frame's normalized rows (``normalize_pixel_rows``), one glyph per pixel.
+        width: The frame's width.
+        height: The frame's height.
+        color_map: Glyph to color; a glyph it lacks is the transparency key.
+
+    Returns:
+        The row-major pixels, RGBA when the flag is true and RGB otherwise, and the flag: whether
+        any pixel has an alpha below 255 (a pixel no row reaches is the transparency key).
+
+    """
+    if not width * height:
+        return [], False
+    distinct_codes, inverse = np.unique(
+        _glyph_codes(width=width, height=height, pixel_lines=rows).reshape(-1),
+        return_inverse=True,
+    )
+    colors = [
+        TRANSPARENCY_KEY_COLOR
+        if code == NO_GLYPH_CODE
+        else color_map.get(chr(code), TRANSPARENCY_KEY_COLOR)
+        for code in distinct_codes.tolist()
+    ]
+    needs_alpha = needs_alpha_channel(colors)
+    convert = _with_alpha if needs_alpha else _without_alpha
+    one_tuple_per_color: dict[tuple[int, ...], tuple[int, ...]] = {}
+    table: list[tuple[int, ...]] = []
+    for color in colors:
+        converted = convert(color)
+        table.append(one_tuple_per_color.setdefault(converted, converted))
+    return list(map(table.__getitem__, inverse.reshape(-1).tolist())), needs_alpha
+
+
 def create_alpha_surface(
     width: int,
     height: int,

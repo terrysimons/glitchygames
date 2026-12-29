@@ -99,10 +99,12 @@ for every shipped sprite). Costs are counts, never times, so a replay slices as 
 
 A frame loads in two steps inside one piece: *text to plan* (`AnimatedSprite._frame_plan`: the
 normalized rows, each pixel's color and the tuple shape the frame keeps, as a `FramePlan` in
-`sprites/frame_plan.py`) and *plan to frame* (`frame_from_plan`: the frame's image and its
+`sprites/frame_plan.py`; `pixel_utils.frame_pixels_from_rows` reads the palette once per distinct
+glyph and shares one tuple per color, whatever the pixel count) and *plan to frame* (`frame_from_plan`: the frame's image and its
 `SpriteFrame`). The image is written in one array write (`pixel_utils.create_indexed_surface`,
 `create_alpha_surface`): the palette is read once per distinct glyph, never once per pixel, and the
-result is byte for byte what the per-pixel loops built (checked on every repository sprite frame,
+result is byte for byte what the per-pixel loops built; the plan's pixels are tuple for tuple what
+`extract_pixel_colors` and `convert_pixels_to_*` gave (both checked on every repository sprite frame,
 `tests/test_workspace_sprite_files.py`). `scripts/benchmark_sprite_cache.py` times a cold load
 stage by stage.
 

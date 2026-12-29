@@ -72,6 +72,7 @@ from tests.repository_sprite_files import (
     repository_sprite_file_id,
 )
 from tests.sprites.frame_surface_reference import (
+    frame_pixels_per_pixel,
     frame_surface_pixel_by_pixel,
     loaded_image_pixel_by_pixel,
     surface_identity,
@@ -765,3 +766,63 @@ def test_every_frame_image_of_the_sliced_compile_is_the_per_pixel_image(sprite_f
             assert surface_identity(frame.read_only_image) == surface_identity(reference), (
                 f'{repository_sprite_file_id(sprite_file)} {animation_name}[{frame_index}]'
             )
+
+
+def _compare_every_plan_with_the_per_pixel_plan(monkeypatch, *, load, label):
+    """Run ``load`` with every frame plan checked against the per-pixel plan it replaced.
+
+    Returns:
+        How many plans were compared.
+
+    """
+    real_plan = AnimatedSprite._frame_plan
+    compared = []
+
+    def checked_plan(*, normalized, color_map, duration, hitbox):
+        plan = real_plan(
+            normalized=normalized, color_map=color_map, duration=duration, hitbox=hitbox
+        )
+        pixels, needs_alpha = frame_pixels_per_pixel(
+            normalized.rows, normalized.width, normalized.height, color_map
+        )
+        assert (plan.pixels, plan.needs_alpha) == (pixels, needs_alpha), label
+        compared.append(plan)
+        return plan
+
+    monkeypatch.setattr(AnimatedSprite, '_frame_plan', staticmethod(checked_plan))
+    load()
+    return len(compared)
+
+
+@pytest.mark.usefixtures('display')
+@pytest.mark.parametrize('sprite_file', ACTUAL_SPRITE_FILES, ids=repository_sprite_file_id)
+def test_every_frame_plan_of_the_whole_load_is_the_per_pixel_plan(sprite_file, monkeypatch):
+    """The plan stage looks colors up once per glyph, and plans what the per-pixel loops did.
+
+    Every frame of every repository sprite: the same pixels (tuple for tuple, so the same
+    shapes, RGB or RGBA) and the same alpha decision as ``extract_pixel_colors``,
+    ``needs_alpha_channel`` and ``convert_pixels_to_*``, which stay as the reference.
+    """
+    compared = _compare_every_plan_with_the_per_pixel_plan(
+        monkeypatch,
+        load=lambda: AnimatedSprite(str(sprite_file)),
+        label=repository_sprite_file_id(sprite_file),
+    )
+
+    assert compared
+
+
+@pytest.mark.usefixtures('display')
+@pytest.mark.parametrize('sprite_file', ACTUAL_SPRITE_FILES, ids=repository_sprite_file_id)
+def test_every_frame_plan_of_the_sliced_compile_is_the_per_pixel_plan(sprite_file, monkeypatch):
+    """The loading card's compile (``compile_file_in_slices``) plans the same pixels."""
+
+    def compile_in_slices():
+        for _ in AnimatedSprite.compile_file_in_slices(filename=str(sprite_file)):
+            pass
+
+    compared = _compare_every_plan_with_the_per_pixel_plan(
+        monkeypatch, load=compile_in_slices, label=repository_sprite_file_id(sprite_file)
+    )
+
+    assert compared
