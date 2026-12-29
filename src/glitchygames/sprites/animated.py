@@ -1372,6 +1372,25 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         # Fallback to frame's existing surface
         return frame.read_only_image.copy()
 
+    @staticmethod
+    def freeze_frame_for_compile(frame: SpriteFrame) -> pygame.Surface:
+        """Make a compile's frame read-only and return its drawn surface at scale 1.
+
+        The one step every compile takes per frame, whether the loader made the frame from the
+        text or the disk layer made it from a file (``sprites/disk_cache.py``): the drawn surface
+        (``_create_optimized_surface``) is made from the frame's pixels, then the pixels become a
+        tuple (a compile's templates hold them so, shared by every sprite loaded from it).
+
+        Args:
+            frame: A frame built by ``frame_plan.frame_from_plan``, its pixels set.
+
+        Returns:
+            The frame's drawn surface; the frame's pixels are now a tuple.
+        """
+        drawn_surface = AnimatedSprite._create_optimized_surface(frame)
+        frame.pixels = tuple(frame.read_only_pixels)
+        return drawn_surface
+
     @property
     def source_name(self: Self) -> str:
         """What the sprite's text was loaded from, as the load was given it (its file name).
@@ -2324,8 +2343,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         drawn_surfaces: dict[tuple[str, int], pygame.Surface] = {}
         for name, frames in self._animations.items():
             for index, frame in enumerate(frames):
-                drawn_surfaces[name, index] = AnimatedSprite._create_optimized_surface(frame)
-                frame.pixels = tuple(frame.read_only_pixels)
+                drawn_surfaces[name, index] = AnimatedSprite.freeze_frame_for_compile(frame)
                 yield ONE_PIECE
             animations[name] = tuple(frames)
         compiled = CompiledSprite(

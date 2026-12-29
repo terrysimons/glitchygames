@@ -7,7 +7,13 @@ plans/future-work.md, "A persistent sprite compile cache".
 
 Build status (2026-12-28): step 0 (`scripts/benchmark_sprite_cache.py`) and step 1 (frame images by
 array write, the load split into plan and frame) are built and measured: cold load 27-32% shorter,
-bugs/2026-12-28-sprite-frame-images-were-built-pixel-by-pixel.md. Steps 2-6 are not started.
+bugs/2026-12-28-sprite-frame-images-were-built-pixel-by-pixel.md. Step 1b (the shared kit) is built.
+Step 2 (2026-12-29, branch `fix/sprite-cache-disk-layer-and-format`): `sprites/disk_cache.py`, the
+file format, its read and write, the game-then-engine lookup, `is_engine_file`, the compile-version
+guard (`tests/test_sprite_compile_version.py`) and docs/architecture/sprite_cache.md are built,
+behind a call nothing makes yet. Surfaces are rebuilt on read, not stored (step 4 measures). Not in
+step 2, left for step 3: the `ContextSlot` for a context's layers, the harness's root setting, the
+subclass check of decision 7, the `--sprite-cache` option. Steps 3-6 are not started.
 
 ## Intent
 
