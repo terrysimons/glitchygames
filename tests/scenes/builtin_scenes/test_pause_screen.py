@@ -763,6 +763,28 @@ class TestAPausedSceneStaysSetUp:
         _draw_the_active_scene(isolated_scene_manager)
 
     @pytest.mark.draws_frames
+    def test_every_pause_screen_in_a_stack_freezes_the_game_not_the_screen_below(
+        self, isolated_scene_manager
+    ):
+        """Whatever the depth, a pause screen's paused scene is the game, and resuming ends there.
+
+        bugs/2026-12-16-a-pause-screen-over-a-pause-screen-never-resumes-the-game.md
+        """
+        game = self._entered(isolated_scene_manager)
+        self._pause(isolated_scene_manager, game)
+        screens = []
+        for _ in range(3):
+            screen = PauseScene()
+            isolated_scene_manager.switch_to_scene(screen)
+            screens.append(screen)
+            assert screen.paused_scene is game
+            assert screen.debug_subject is game
+        _press_and_release(RunningGame(isolated_scene_manager), key=pygame.K_SPACE)
+        assert isolated_scene_manager.active_scene is game
+        assert game.calls == ENTERED
+        _draw_the_active_scene(isolated_scene_manager)
+
+    @pytest.mark.draws_frames
     def test_a_key_that_repeats_on_the_pause_screen_is_not_held_after(self, isolated_scene_manager):
         """Held before the pause, it repeats and is let go on the pause screen.
 
@@ -777,14 +799,6 @@ class TestAPausedSceneStaysSetUp:
 
         assert not game.actions.is_held(WALK_ACTION)
 
-    @pytest.mark.xfail(
-        strict=True,
-        raises=AssertionError,
-        reason=(
-            'The second pause screen takes the first for the paused game '
-            '(bugs/2026-12-16-a-pause-screen-over-a-pause-screen-never-resumes-the-game.md)'
-        ),
-    )
     @pytest.mark.draws_frames
     def test_a_pause_screen_over_a_pause_screen_resumes_the_game(self, isolated_scene_manager):
         game = _start_held_input_game(isolated_scene_manager)

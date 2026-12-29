@@ -487,8 +487,6 @@ local branches are deleted. The decisions made on the way, for the record:
     would write it often. The owner decides.
   - Not the way without a field (count a takeover's keys as the scene's when a new scene begins): it
     brings the lone release back to the live game.
-- **A pause screen over a pause screen never resumes the game** (found 2026-12-16, reproduced, a strict
-  xfail): bugs/2026-12-16-a-pause-screen-over-a-pause-screen-never-resumes-the-game.md.
 - ~~**A run stopped in mid-transition leaves its held stick, trigger and hat motion for the next run
   on the same scene manager**~~ Fixed 2026-12-16: `SceneManager.begin_run` clears it, with the
   leftover transition (`test_a_run_ended_during_a_transition_leaves_no_motion_for_the_next_run`).
