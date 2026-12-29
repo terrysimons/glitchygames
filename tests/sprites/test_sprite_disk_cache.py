@@ -790,6 +790,32 @@ def test_a_write_tells_the_observers_after_the_file_is_in_place(tmp_path: Path):
     assert seen == [(only_file(cache, STATIC_TOML), True)]
 
 
+@pytest.mark.usefixtures('display')
+def test_sprite_write_observers_hear_every_layer_made_later_until_they_stop(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """The page registers before the game's layers exist: each layer made later tells it.
+
+    The observers are held in the engine context (not module state), and a layer is told of
+    them as it is made, so an observer given first hears the game's folder and the engine's.
+    """
+    monkeypatch.setenv(disk_cache.SPRITE_CACHE_ROOT_VARIABLE, str(tmp_path))
+    seen: list[Path] = []
+    disk_cache.observe_sprite_writes(observer=seen.append)
+
+    load(STATIC_TOML)
+    layers = required(current_layers(), what='the layers')
+    disk_cache.stop_observing_sprite_writes(observer=seen.append)
+    layers.game.write(
+        text=ANIMATED_TOML,
+        sprite_class=AnimatedSprite,
+        compiled=compile_text(text=ANIMATED_TOML, source_name=SOURCE_NAME),
+    )
+
+    assert [path.suffix for path in seen] == ['.gsc']
+    assert seen[0].is_relative_to(layers.game.directory)
+
+
 @pytest.mark.expected_log('WARNING', 'game.sprites.disk_cache', 'was not written to the disk cache')
 def test_a_write_the_system_refuses_is_logged_and_not_raised(tmp_path: Path, mocker: MockerFixture):
     """Windows will not replace a file another process has open: the compile is used anyway."""

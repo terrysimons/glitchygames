@@ -1865,7 +1865,9 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
   bugs/2026-12-28-sprite-plan-stage-looked-up-every-pixel.md) are done; the disk cache's layer and
   file format (step 2), its use by every load (step 3: `--sprite-cache`) and the inventory API and
   the five `sprite-cache-*` tools with the sweep of older compile versions (step 5) are built;
-  steps 4 and 6 (the measurement of stored surfaces, the browser) are not started. Bitmappy's per-pixel `set_at` loops
+  step 6 (the browser: mount, observer, measurement) is built and the page runs with the cache off
+  (docs/architecture/sprite_cache.md, "In the browser"; the owner decides); step 4 (the measurement
+  of stored surfaces) is not started. Bitmappy's per-pixel `set_at` loops
   (`BitmappySprite.inflate`, the canvas's two surface builders, the alpha slider's border) are
   one array write each too (bugs/2026-12-28-bitmappy-pixel-loops-were-built-one-set-at-per-pixel.md).
   The editor's two glyph decoders (the save's kept-rows check and `_glyph_colors`) read the
@@ -1875,6 +1877,29 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
   (bugs/2026-12-28-editor-per-pixel-loops-sweep-two.md); the save-from-surface transparent-key
   step and the canvas's RGBA copies followed (bugs/2026-12-29-editor-save-pixel-loops-sweep-three.md,
   which lists what was measured and left).
+- **A sprite load step on the generic loading screen** (the owner, 2026-12-29: sprites can join it
+  later, as sound compiles do). The loader (`src/glitchygames/loading/`) runs pre-work as steps behind
+  one screen; compiling a game's declared sprites would be one more, in the slices the Zombies
+  loading card already takes (`compile_file_in_slices`). What the measurement suggests
+  (docs/architecture/sprite_cache.md, "In the browser"): in the browser a cached read saves little
+  (about 70 ms of frame work for Zombies' 12 sprites; the card is paced by pieces, so its wall time
+  is the same), so the step's value is a cold first visit showing the compile progress rather than a
+  stall, not the cache; decide with the step-4 measurement of stored surfaces. Do it with the
+  persistent cache's browser decision (off today).
+- **`sprite-cache-fill` does not cover a game's own `AnimatedSprite` subclasses** (the owner,
+  2026-12-29: to-do for now). A sprite's cache key includes the class that loads it, so a sprite a
+  game loads through its own subclass compiles on the first launch and hits from the second: `fill`
+  compiles as `SpriteFactory` loads (class `AnimatedSprite`). Covering them needs each game to
+  declare its sprite classes (a list in the game's package, read by `fill`).
+- **A headed-Chrome browser measurement that does not stall** (2026-12-29). In this session
+  `scripts/measure_browser_sprite_cache.py --headed` (it starts Chrome as
+  `measure_browser_frames.py` does) stalled after the engine's options block, three times of three,
+  with Chrome idle: probably
+  animation frames paused for a window the desktop session does not show. Headless worked (60 Hz
+  ticks). Find out whether a visible window on an unlocked desktop runs, and whether Chrome's
+  `--disable-renderer-backgrounding` / `--disable-backgrounding-occluded-windows` flags let the
+  tool run headed unattended.
+
 - **A faster ball-collision pass** (2026-12-28). The multi-ball tests' collision pass tests every
   pair of balls every frame (`MultiBallTestBase.handle_ball_collisions`), so its cost grows with
   the square of the ball count: about 3.4 seconds per simulated second at 500 balls. The extreme

@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 import httpx2
 import pygame
 import pytest
-from scripts import measure_browser_frames
+from scripts import measure_browser_frames, measure_browser_sprite_cache
 from scripts.build_browser_bundle import boot_config, pyscript_config
 from scripts.frame_phase_probe import LOADER_SCREEN_MARKER, LOADER_SCREENS, REPORT_MARKER
 from scripts.measure_browser_frames import (
@@ -43,6 +43,13 @@ from scripts.measure_browser_frames import (
     run_until_report,
     served,
     summary_lines,
+)
+from scripts.measure_browser_sprite_cache import (
+    VARIANTS,
+    load_seconds,
+    measure_visit,
+    medians,
+    visit_figures,
 )
 
 from glitchygames.browser_platform import BROWSER_PLATFORM
@@ -534,6 +541,23 @@ class TestThePageLoop:
             'Input.dispatchKeyEvent',
         ]
 
+    def test_the_start_click_is_reported_to_the_caller_once(self):
+        session = StandInSession(
+            events=[
+                console_event(f'Brave Adventurer{READY_TEXT}'),
+                console_event(REPORT_MARKER + '{"summary": {"frames": 1}}'),
+            ]
+        )
+        clicks: list[str] = []
+
+        asyncio.run(
+            run_until_report(
+                session=session, echo_console=False, on_start_click=lambda: clicks.append('click')
+            )
+        )
+
+        assert clicks == ['click']
+
     def test_a_page_error_ends_it_with_what_followed(self, mocker):
         mocker.patch.object(measure_browser_frames, 'ERROR_DETAIL_SECONDS', 0.0)
         session = StandInSession(
@@ -692,3 +716,110 @@ def test_a_killed_measurement_leaves_no_chrome():
             measurement.kill()
 
             chrome.wait_for_its_end()
+
+
+# --- scripts/measure_browser_sprite_cache.py: how it turns a probe's report into figures
+
+
+SPRITE_CACHE_ROWS: list[dict[str, Any]] = [
+    {'start': 10.0, 'duration': 0.03, 'scene': 'LoadingScene'},
+    {'start': 10.5, 'duration': 0.01, 'scene': 'LoadingScene'},
+    {'start': 12.5, 'duration': 0.5, 'scene': 'TitleScene'},
+]
+
+
+def sprite_cache_probe_report(*, hitches: int = 1) -> dict[str, Any]:
+    """Return a probe report with the fields the figures read.
+
+    Returns:
+        The report.
+    """
+    return {
+        'rows': SPRITE_CACHE_ROWS,
+        'summary': {
+            'frames': 3,
+            'interval_seconds': {'median': 0.0167, 'p99': 0.05, 'max': 0.2},
+            'hitches': [{}] * hitches,
+        },
+    }
+
+
+def test_the_load_time_is_the_click_to_report_wall_time_less_the_measured_span():
+    """Click to report, less the frames measured: what the game spent before them."""
+    assert load_seconds(clicked=100.0, reported=115.0, rows=SPRITE_CACHE_ROWS) == pytest.approx(
+        12.5
+    )
+
+
+def test_a_report_with_one_frame_has_no_span_to_take_off():
+    """One measured frame has no span."""
+    assert load_seconds(clicked=1.0, reported=4.0, rows=SPRITE_CACHE_ROWS[:1]) == pytest.approx(3.0)
+
+
+def test_the_figures_come_in_milliseconds_with_the_hitch_count():
+    """The figures a visit is compared by."""
+    assert visit_figures(probe_report=sprite_cache_probe_report(hitches=2), load=1.23456) == {
+        'load_seconds': 1.235,
+        'frames': 3,
+        'interval_median_ms': 16.7,
+        'interval_p99_ms': 50.0,
+        'interval_max_ms': 200.0,
+        'hitches': 2,
+        'first_frames_mean_ms': 20.0,
+        'first_frames_max_ms': 30.0,
+        'busy_ms_by_scene': {'LoadingScene': 40.0, 'TitleScene': 500.0},
+    }
+
+
+def test_the_medians_are_taken_per_figure_over_the_runs_and_skip_text():
+    """Medians over the runs, numbers only."""
+    visits = [
+        {'load_seconds': 3.0, 'hitches': 0, 'window': '1024x768', 'busy_ms_by_scene': {'A': 9.0}},
+        {'load_seconds': 1.0, 'hitches': 2, 'window': '1024x768', 'busy_ms_by_scene': {'B': 5.0}},
+        {'load_seconds': 2.0, 'hitches': 1, 'window': '1024x768', 'busy_ms_by_scene': {'A': 3.0}},
+    ]
+
+    assert medians(visits=visits) == {
+        'load_seconds': 2.0,
+        'hitches': 1.0,
+        'A busy_ms': 3.0,
+        'B busy_ms': 0.0,
+    }
+
+
+def test_the_summary_names_each_variant_visit_and_the_conditions_of_its_runs():
+    """Each variant and visit has a line, then its conditions."""
+    visit = {
+        'load_seconds': 1.0,
+        'load_average': 80.5,
+        'device_pixel_ratio': 2,
+        'window': '1024x768',
+        'inner_size': [1024, 700],
+        'busy_ms_by_scene': {'TitleScene': 5.0},
+    }
+    results = {variant: [[visit, visit]] for variant in VARIANTS}
+
+    lines = measure_browser_sprite_cache.summary_lines(results=results)
+
+    assert len(lines) == len(VARIANTS) * 2 * 2
+    assert [line.split(':')[0] for line in lines[::2]] == [
+        f'{variant} visit {number}' for variant in VARIANTS for number in (1, 2)
+    ]
+    assert lines[1] == (
+        '    load averages [80.5], device pixel ratio 2, window 1024x768 (inner [1024, 700])'
+    )
+
+
+def test_a_visit_is_timed_from_the_click_and_records_the_window_and_the_load():
+    """A visit navigates, clicks, and records its load and window."""
+    report_line = REPORT_MARKER + json.dumps(sprite_cache_probe_report(hitches=0))
+    session = StandInSession(
+        events=[console_event(f'Zombies{READY_TEXT}'), console_event(report_line)]
+    )
+
+    record = asyncio.run(measure_visit(session=session, url='http://x/', echo_console=False))
+
+    assert record['frames'] == 3
+    assert record['load_seconds'] >= SPRITE_CACHE_ROWS[0]['start'] - SPRITE_CACHE_ROWS[-1]['start']
+    assert record['window'] == '1024x768'
+    assert session.sent[0] == ('Page.navigate', {'url': 'http://x/'})

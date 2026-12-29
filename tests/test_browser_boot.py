@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import os
 import sys
 import types
 from typing import TYPE_CHECKING, Any
@@ -562,6 +563,8 @@ class StandInBootStorage(types.ModuleType):
         super().__init__('browser_storage')
         self.calls: list[str] = []
         self._events = events
+        # GLITCHYGAMES_SPRITE_CACHE_ROOT as the page's caches were mounted (None: unset)
+        self.sprite_root_when_caches_were_mounted: str | None = None
 
     def _record(self, call: str) -> None:
         self.calls.append(call)
@@ -583,6 +586,7 @@ class StandInBootStorage(types.ModuleType):
             One report.
         """
         self._record('mount caches')
+        self.sprite_root_when_caches_were_mounted = os.environ.get('GLITCHYGAMES_SPRITE_CACHE_ROOT')
         return [{'path': 'caches', 'mounted': True}]
 
     def flush_on_page_hide(self) -> None:
@@ -820,6 +824,38 @@ def test_the_boot_runs_in_order_canvas_storage_engine_then_the_final_flush(
         'engine ended',
         'flush',
     ]
+
+
+def test_the_sprite_cache_is_off_in_the_page_unless_the_build_asks_for_it(
+    boot_run: BootRun, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Decision 9 / open question 3: the root is empty (no disk layer) before the caches mount.
+
+    The Chrome measurement did not show the cache paying (docs/architecture/sprite_cache.md,
+    "In the browser"), so a normal bundle runs as ``--sprite-cache ram`` whatever the page's folder.
+    """
+    monkeypatch.delenv('GLITCHYGAMES_SPRITE_CACHE_ROOT', raising=False)
+
+    asyncio.run(boot_run.play())
+
+    mounted_with = boot_run.storage.sprite_root_when_caches_were_mounted
+    assert mounted_with is not None
+    assert not mounted_with
+
+
+def test_a_measurement_bundle_can_turn_the_sprite_cache_on(
+    boot_run: BootRun, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """``sprite_cache_in_the_browser`` in boot_config.json leaves the cache's root as it is."""
+    monkeypatch.delenv('GLITCHYGAMES_SPRITE_CACHE_ROOT', raising=False)
+    config_path = tmp_path / 'boot_config.json'
+    config_path.write_text(
+        json.dumps({**boot_run.config, 'sprite_cache_in_the_browser': True}), encoding='utf-8'
+    )
+
+    asyncio.run(boot_run.play())
+
+    assert boot_run.storage.sprite_root_when_caches_were_mounted is None
 
 
 def test_sdl_draws_on_the_pages_canvas_element(boot_run: BootRun) -> None:

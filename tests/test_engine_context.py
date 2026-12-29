@@ -179,7 +179,9 @@ from glitchygames.sprites.bitmappy_sprite import SINGLETONS_SLOT
 from glitchygames.sprites.disk_cache import (
     SPRITE_CACHE_ROOT_VARIABLE,
     SPRITE_DISK_LAYERS_SLOT,
+    SPRITE_WRITE_OBSERVERS_SLOT,
     current_layers,
+    observe_sprite_writes,
 )
 from glitchygames.sprites.sprite import SPRITE_COUNTERS_SLOT, SpriteCounters
 from glitchygames.state import MemorySaveManager, SaveManager, open_saves
@@ -1965,6 +1967,18 @@ def check_sprite_disk_layers(*, first: EngineContext, second: EngineContext) -> 
     assert dict(default_context().value(slot=SPRITE_DISK_LAYERS_SLOT)) == default_layers
 
 
+def check_sprite_write_observers(*, first: EngineContext, second: EngineContext) -> None:
+    """Each context holds its own sprite write observers: one told of a context's writes only."""
+    default_observers = list(default_context().value(slot=SPRITE_WRITE_OBSERVERS_SLOT))
+    heard: list[Path] = []
+    with first.active():
+        observe_sprite_writes(observer=heard.append)
+
+    assert list(first.value(slot=SPRITE_WRITE_OBSERVERS_SLOT)) == [heard.append]
+    assert list(second.value(slot=SPRITE_WRITE_OBSERVERS_SLOT)) == []
+    assert list(default_context().value(slot=SPRITE_WRITE_OBSERVERS_SLOT)) == default_observers
+
+
 ISOLATION_CHECKS: dict[str, Callable[..., None]] = {
     'glitchygames.hit_test_rects.lists': check_hit_test_rects,
     'glitchygames.pixel_snap.default_mode': check_default_snap_mode,
@@ -2003,6 +2017,7 @@ ISOLATION_CHECKS: dict[str, Callable[..., None]] = {
     'glitchygames.audio.live.live_streams': check_live_streams,
     'glitchygames.ui.checkerboard.transparency_backdrop': check_transparency_backdrop,
     'glitchygames.sprites.disk_cache.layers': check_sprite_disk_layers,
+    'glitchygames.sprites.disk_cache.write_observers': check_sprite_write_observers,
 }
 
 

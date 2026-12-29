@@ -339,6 +339,7 @@ def test_after_everything_settles_a_new_request_flushes_again(mocker: MockerFixt
 
 SOUND_CACHE_ROOT_VARIABLE = 'GLITCHYGAMES_SOUND_CACHE_ROOT'
 FONT_CACHE_ROOT_VARIABLE = 'GLITCHYGAMES_FONT_CACHE_ROOT'
+SPRITE_CACHE_ROOT_VARIABLE = 'GLITCHYGAMES_SPRITE_CACHE_ROOT'
 
 
 @pytest.fixture
@@ -350,12 +351,14 @@ def cache_observers() -> Iterator[list[types.ModuleType]]:
     """
     from glitchygames.audio.disk_cache import stop_observing_sound_writes
     from glitchygames.fonts.font_cache import stop_observing_font_writes
+    from glitchygames.sprites.disk_cache import stop_observing_sprite_writes
 
     loaded: list[types.ModuleType] = []
     yield loaded
     for storage in loaded:
         stop_observing_sound_writes(observer=storage.flush_after_cache_writes)
         stop_observing_font_writes(observer=storage.flush_after_cache_writes)
+        stop_observing_sprite_writes(observer=storage.flush_after_cache_writes)
 
 
 @pytest.fixture
@@ -487,6 +490,102 @@ def test_a_stored_font_is_flushed(
     stored = asyncio.run(mount_then_store())
 
     assert stored.is_file()
+    assert file_system.write_backs == 1
+
+
+@pytest.mark.usefixtures('writable_font_cache')
+def test_the_sprite_cache_is_mounted_and_loaded_when_it_is_its_own_folder(
+    mocker: MockerFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    cache_observers: list[types.ModuleType],
+):
+    """Decision 9: the sprite cache's root is mounted on IDBFS and loaded before the game starts."""
+    monkeypatch.setenv(SOUND_CACHE_ROOT_VARIABLE, str(tmp_path / 'sounds'))
+    monkeypatch.setenv(FONT_CACHE_ROOT_VARIABLE, str(tmp_path / 'fonts'))
+    monkeypatch.setenv(SPRITE_CACHE_ROOT_VARIABLE, str(tmp_path / 'sprites'))
+    storage, file_system = load_browser_storage(mocker=mocker)
+    cache_observers.append(storage)
+
+    asyncio.run(storage.mount_engine_caches())
+
+    assert file_system.mounted == [
+        str(tmp_path / 'sounds'),
+        str(tmp_path / 'fonts'),
+        str(tmp_path / 'sprites'),
+    ]
+    assert file_system.loads == 3
+
+
+@pytest.mark.usefixtures('writable_font_cache')
+def test_the_sprite_cache_shares_the_one_mount_with_the_others(
+    mocker: MockerFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    cache_observers: list[types.ModuleType],
+):
+    """The three caches default to one folder: one mount holds them, a disabled one adds none."""
+    shared = tmp_path / 'cache'
+    monkeypatch.setenv(SOUND_CACHE_ROOT_VARIABLE, str(shared))
+    monkeypatch.setenv(FONT_CACHE_ROOT_VARIABLE, str(shared))
+    monkeypatch.setenv(SPRITE_CACHE_ROOT_VARIABLE, str(shared))
+    storage, file_system = load_browser_storage(mocker=mocker)
+    cache_observers.append(storage)
+
+    asyncio.run(storage.mount_engine_caches())
+
+    assert file_system.mounted == [str(shared)]
+    assert file_system.loads == 1
+
+    monkeypatch.setenv(SPRITE_CACHE_ROOT_VARIABLE, '')
+    monkeypatch.setenv(SOUND_CACHE_ROOT_VARIABLE, '')
+    monkeypatch.setenv(FONT_CACHE_ROOT_VARIABLE, '')
+    storage, file_system = load_browser_storage(mocker=mocker)
+    cache_observers.append(storage)
+
+    asyncio.run(storage.mount_engine_caches())
+
+    assert file_system.mounted == []
+
+
+@pytest.mark.usefixtures('writable_font_cache')
+def test_a_written_sprite_is_flushed(
+    mocker: MockerFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    cache_observers: list[types.ModuleType],
+):
+    """Decision 9: each sprite the cache writes asks for a write-back, one per burst."""
+    from glitchygames.sprites.animated import AnimatedSprite
+    from glitchygames.sprites.disk_cache import current_layers
+    from tests.sprites.sprite_compile_comparison import compile_text
+
+    text = (
+        '[sprite]\nname = "still"\npixels = """\nab\n"""\n\n'
+        '[colors.a]\nred = 0\ngreen = 0\nblue = 0\n\n'
+        '[colors.b]\nred = 255\ngreen = 255\nblue = 255\n'
+    )
+    root = tmp_path / 'sprites'
+    monkeypatch.setenv(SOUND_CACHE_ROOT_VARIABLE, '')
+    monkeypatch.setenv(FONT_CACHE_ROOT_VARIABLE, '')
+    monkeypatch.setenv(SPRITE_CACHE_ROOT_VARIABLE, str(root))
+    storage, file_system = load_browser_storage(mocker=mocker)
+    cache_observers.append(storage)
+
+    async def mount_then_write() -> None:
+        await storage.mount_engine_caches()
+        layers = current_layers()
+        assert layers is not None
+        compiled = compile_text(text=text, source_name='still.toml')
+        layers.write(text=text, sprite_class=AnimatedSprite, compiled=compiled, source_path=None)
+        layers.write(
+            text=text + '\n', sprite_class=AnimatedSprite, compiled=compiled, source_path=None
+        )
+        await settle(storage=storage, file_system=file_system)
+
+    asyncio.run(mount_then_write())
+
+    assert len(list(root.rglob('*.gsc'))) == 2
     assert file_system.write_backs == 1
 
 
@@ -882,6 +981,37 @@ def test_clearing_removes_every_stored_file_and_keeps_the_mounted_folders(
     assert all(folder.is_dir() for folder in folders)
     # One write-back, started after the removal: IndexedDB stores the empty folders
     assert stored_when_written_back == [[]]
+
+
+@pytest.mark.usefixtures('writable_font_cache')
+def test_clearing_removes_the_sprite_cache_the_page_mounted(
+    mocker: MockerFixture,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    cache_observers: list[types.ModuleType],
+) -> None:
+    """Decision 9: "Clear saved data" empties the sprite cache's own folder like the others."""
+    sprite_root = tmp_path / 'sprites'
+    monkeypatch.setenv(SOUND_CACHE_ROOT_VARIABLE, '')
+    monkeypatch.setenv(FONT_CACHE_ROOT_VARIABLE, '')
+    monkeypatch.setenv(SPRITE_CACHE_ROOT_VARIABLE, str(sprite_root))
+    storage, file_system = load_browser_storage(mocker=mocker)
+    cache_observers.append(storage)
+    stored = sprite_root / 'no-game' / 'sprites' / '1' / 'ab' / ('ab' + 'c' * 62 + '.gsc')
+    stored.parent.mkdir(parents=True)
+    stored.write_bytes(b'a sprite')
+
+    async def mount_then_clear() -> None:
+        await storage.mount_engine_caches()
+        clearing = asyncio.ensure_future(storage.clear_stored_files())
+        await run_until(lambda: len(file_system.pending_callbacks) == 1)
+        file_system.finish_one()
+        await clearing
+
+    asyncio.run(mount_then_clear())
+
+    assert left_in([sprite_root]) == []
+    assert sprite_root.is_dir()
 
 
 def test_clearing_touches_only_the_folders_the_page_mounted(
