@@ -23,6 +23,8 @@ class GroundSegment(Sprite):
     """
 
     COORDINATE_SPACE = CoordinateSpace.WORLD
+    # Its picture is drawn once, so the engine measures its hitbox once (RootSprite.IMAGE_IS_FIXED)
+    IMAGE_IS_FIXED = True
 
     def __init__(
         self,
@@ -69,6 +71,8 @@ class StoneWall(Sprite):
     """
 
     COORDINATE_SPACE = CoordinateSpace.WORLD
+    # Its picture is drawn once, so the engine measures its hitbox once (RootSprite.IMAGE_IS_FIXED)
+    IMAGE_IS_FIXED = True
 
     def __init__(
         self,
