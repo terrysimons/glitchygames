@@ -98,14 +98,13 @@ from glitchygames.fonts.font_loader import (
     planned_download_bytes,
     progress_line,
 )
-from glitchygames.fonts.font_manager import render_line
+from glitchygames.fonts.font_manager import DEFAULT_FONT_NAME, FontManager, render_line
 from glitchygames.fonts.scripts import scripts_in_plain_words
 from glitchygames.loading.loading_screen import (
     BACKGROUND_COLOR,
     LINE_SIZE,
     TEXT_COLOR,
     LoadingScreen,
-    core_font,
 )
 from glitchygames.scenes.builtin_scenes.gamepad_choice import CONTINUE_BUTTONS, QUIT_BUTTONS
 
@@ -563,6 +562,33 @@ def fitted_report(
     return (*pieces[: fitting - 1], REPORT_CUT_NOTE)
 
 
+def core_font(*, size: int) -> TextFont:
+    """Return Vera at a size, through FontManager (glitchygames/loading/loading_screen.py, rule 1).
+
+    Returns:
+        The font.
+    """
+    return FontManager.text_font(
+        font_config={
+            'font_name': DEFAULT_FONT_NAME,
+            'font_size': size,
+            'font_bold': False,
+            'font_italic': False,
+        }
+    )
+
+
+def render_core_line(text: str) -> pygame.Surface:
+    """Draw a line of text with the core face at the progress line's size.
+
+    This is the generic ``LoadingScreen``'s ``render_line``: the engine hands it in.
+
+    Returns:
+        The line's surface.
+    """
+    return render_line(font=core_font(size=LINE_SIZE), text=text, color=TEXT_COLOR)
+
+
 class FontLoadingScreen(LoadingScreen):
     """The font flow's screens on one surface (rules in the module docstring)."""
 
@@ -576,7 +602,7 @@ class FontLoadingScreen(LoadingScreen):
             counter: Reads seconds for the click hold after a page turn (rule 3); None is
                 glitchygames/clock.py's raw counter, looked up when called.
         """
-        super().__init__(screen=screen)
+        super().__init__(screen=screen, render_line=render_core_line)
         self._counter = counter
         # The consent prompt: its buttons as last drawn, and the page of its text shown
         self.consent_labels: dict[ConsentButton, str] = {}

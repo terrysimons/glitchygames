@@ -113,6 +113,7 @@ from glitchygames.fonts.font_loading_screen import (
     SUBSTITUTE_NOTE,
     WIDEST_PAGED_TITLE,
     FontLoadingScreen,
+    core_font,
     download_list_lines,
     download_prompt_lines,
     fitted_report,
@@ -139,7 +140,7 @@ from glitchygames.loading.loader import (
     LoadOutcome,
     completed_without_suspending,
 )
-from glitchygames.loading.loading_screen import BACKGROUND_COLOR, TEXT_COLOR, core_font
+from glitchygames.loading.loading_screen import BACKGROUND_COLOR, TEXT_COLOR
 from glitchygames.recording import (
     DEVICE_ENUMERATION_FIELD,
     DEVICES_HEADER_FIELD,

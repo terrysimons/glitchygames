@@ -4950,7 +4950,7 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         startup_sounds = self._prepared_startup_sounds()
         if startup_sounds is None:
             return ()
-        from glitchygames.loading.loader import SoundLoadStep
+        from glitchygames.audio.startup import SoundLoadStep
 
         return (SoundLoadStep(sounds=startup_sounds),)
 
@@ -5130,13 +5130,16 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             The stages for ``GameHost.load_before_the_game``.
         """
         from glitchygames.fonts.font_loader import font_stage
-        from glitchygames.fonts.font_loading_screen import FontLoadingScreen
+        from glitchygames.fonts.font_loading_screen import FontLoadingScreen, render_core_line
         from glitchygames.loading.loader import steps_stage
         from glitchygames.loading.loading_screen import LoadingScreen
 
         return (
             font_stage(start=font_start, screens=FontLoadingScreen(screen=self.screen)),
-            steps_stage(steps=load_steps, screens=LoadingScreen(screen=self.screen)),
+            steps_stage(
+                steps=load_steps,
+                screens=LoadingScreen(screen=self.screen, render_line=render_core_line),
+            ),
         )
 
     def _loading_let_the_game_start(self: Self, *, outcome: LoadOutcome) -> bool:

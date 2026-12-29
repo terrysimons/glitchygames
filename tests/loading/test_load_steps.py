@@ -15,13 +15,13 @@ import pytest
 
 from glitchygames.audio.effects import Effect, Tone
 from glitchygames.audio.engine import AudioEngine
-from glitchygames.audio.startup import StartupSounds
+from glitchygames.audio.startup import SoundLoadStep, StartupSounds
 from glitchygames.audio.synth import Envelope, Waveform
 from glitchygames.audio.voices import ChannelPartition
 from glitchygames.fonts.font_loader import FontPlan, FontStart, MissingFontsPolicy, font_stage
+from glitchygames.fonts.font_loading_screen import render_core_line
 from glitchygames.loading.loader import (
     LoadOutcome,
-    SoundLoadStep,
     prepare,
     prepare_async,
     steps_stage,
@@ -449,7 +449,7 @@ class TestTheScreenDrawsALine:
     @pytest.mark.draws_frames
     def test_the_line_is_drawn_and_the_rest_is_the_background(self):
         surface = pygame.Surface((320, 200))
-        screen = LoadingScreen(screen=surface)
+        screen = LoadingScreen(screen=surface, render_line=render_core_line)
 
         screen.draw_line('Loading sounds: 3 of 12')
 
