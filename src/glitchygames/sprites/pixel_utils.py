@@ -593,7 +593,11 @@ def glyph_text_codes(text: str) -> np.ndarray:
     return np.frombuffer(text.encode('utf-32-le'), dtype=np.uint32).astype(np.int64)
 
 
-def surface_rgba_pixels(*, surface: pygame.Surface) -> list[tuple[int, int, int, int]]:
+def surface_rgba_pixels(
+    *,
+    surface: pygame.Surface,
+    transparent_pixel: tuple[int, int, int, int] | None = None,
+) -> list[tuple[int, int, int, int]]:
     """Read a surface's pixels as (red, green, blue, alpha), row by row, in array reads.
 
     The one reader of a surface's pixels (``SpriteFrame.get_pixel_data``,
@@ -604,6 +608,9 @@ def surface_rgba_pixels(*, surface: pygame.Surface) -> list[tuple[int, int, int,
 
     Args:
         surface: The surface to read.
+        transparent_pixel: When given, every pixel of alpha 0 reads as this pixel whatever its
+            color (the save-from-surface path's one transparent pixel), decided once per
+            distinct color, never per pixel.
 
     Returns:
         One tuple per pixel, row-major: the first row left to right, then the next.
@@ -620,8 +627,35 @@ def surface_rgba_pixels(*, surface: pygame.Surface) -> list[tuple[int, int, int,
     _, first_index, inverse = np.unique(
         rgba.view(np.uint32).reshape(-1), return_index=True, return_inverse=True
     )
-    table = [(red, green, blue, alpha) for red, green, blue, alpha in rgba[first_index].tolist()]
+    table = [
+        transparent_pixel
+        if transparent_pixel is not None and alpha == 0
+        else (red, green, blue, alpha)
+        for red, green, blue, alpha in rgba[first_index].tolist()
+    ]
     return list(map(table.__getitem__, inverse.reshape(-1).tolist()))
+
+
+def rgba_pixels_of(pixels: Sequence[tuple[int, ...]]) -> list[tuple[int, int, int, int]]:
+    """Return each pixel as (red, green, blue, alpha), an RGB pixel fully opaque.
+
+    Each distinct pixel is converted once, and every pixel of a color shares its tuple.
+
+    Args:
+        pixels: RGB or RGBA pixels, in any order.
+
+    Returns:
+        One RGBA tuple per pixel, in the same order.
+
+    """
+    table: dict[tuple[int, ...], tuple[int, int, int, int]] = {}
+    for pixel in dict.fromkeys(pixels):
+        table[pixel] = (
+            (pixel[0], pixel[1], pixel[2], pixel[3])
+            if len(pixel) == RGBA_COMPONENT_COUNT
+            else (pixel[0], pixel[1], pixel[2], MAX_COLOR_CHANNEL_VALUE)
+        )
+    return [table[pixel] for pixel in pixels]
 
 
 def colors_of_codes[ColorT](

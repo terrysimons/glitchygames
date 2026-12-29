@@ -11,6 +11,7 @@ from glitchygames.display_mode import set_display_mode
 from glitchygames.sprites import AnimatedSprite, SpriteFactory, animated, compiled_sprites
 from glitchygames.sprites.constants import SPRITE_GLYPHS
 from glitchygames.sprites.frame import SpriteFrame
+from glitchygames.sprites.pixel_utils import surface_rgba_pixels as pixel_surface_rgba_pixels
 from glitchygames.sprites.sprite_file_schema import SpriteFileError
 from glitchygames.sprites.sprite_text import (
     SpriteColorLimitError,
@@ -26,7 +27,10 @@ from glitchygames.sprites.sprite_toml import (
     write_sprite_toml,
 )
 from glitchygames.testing.sprite_files import check_text_and_file_loads_agree
-from tests.sprites.frame_surface_reference import CountingColorMap
+from tests.sprites.frame_surface_reference import (
+    CountingColorMap,
+    canonical_pixels_per_pixel,
+)
 
 # A static sprite whose second row is shorter than its first: the loader repairs it and says so
 SHORT_ROW_TEXT = """\
@@ -1585,3 +1589,22 @@ def test_a_sprite_whose_block_glyph_is_a_color_is_refused_at_load():
 
     with pytest.raises(ValueError, match='the block glyph is a color here'):
         sprite_from_text(text=text, source_name='block color')
+
+
+def test_a_surface_reads_its_transparent_pixels_as_the_key_as_the_per_pixel_loop_did():
+    """A 12 x 12 image of three colors (one transparent, any RGB) reads as the old loop made it.
+
+    Gap: only the written text of a few images was tested; the canonical step (alpha 0 is the
+    key) was one Python call per pixel (144 here) and had no test of its own.
+    """
+    surface = pygame.Surface((12, 12), pygame.SRCALPHA)
+    surface.fill((255, 0, 0, 255))
+    surface.fill((0, 0, 255, 255), pygame.Rect(0, 0, 12, 4))
+    surface.fill((9, 9, 9, 0), pygame.Rect(0, 4, 12, 4))
+    key = (255, 0, 255, 0)
+
+    read = pixel_surface_rgba_pixels(surface=surface, transparent_pixel=key)
+
+    assert read == canonical_pixels_per_pixel(surface_rgba_pixels(surface=surface))
+    assert read.count(key) == 48
+    assert len({id(pixel) for pixel in read}) == 3

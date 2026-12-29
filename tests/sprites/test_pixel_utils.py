@@ -25,6 +25,7 @@ from glitchygames.sprites.pixel_utils import (
     needs_alpha_channel,
     normalize_pixel_rows,
     palette_key_problems,
+    rgba_pixels_of,
 )
 from tests.sprites.frame_surface_reference import (
     CountingColorMap,
@@ -33,6 +34,7 @@ from tests.sprites.frame_surface_reference import (
     extract_pixel_colors_per_pixel,
     frame_pixels_per_pixel,
     indexed_surface_pixel_by_pixel,
+    rgba_pixels_per_pixel,
     surface_identity,
 )
 
@@ -908,3 +910,35 @@ class TestConvertedPixelsShareOneTuplePerColor:
 
         assert result == [(1, 2, 3, 128)] * 4
         assert len({id(pixel) for pixel in result}) == 1
+
+
+def test_rgba_pixels_of_equals_the_per_pixel_conversion_and_shares_one_tuple_per_color():
+    """RGB pixels become opaque RGBA, RGBA ones stay, empty input is empty, order is kept."""
+    pixels = [(1, 2, 3), (1, 2, 3, 255), (1, 2, 3, 0), (1, 2, 3), (4, 5, 6, 7), (1, 2, 3)]
+
+    result = rgba_pixels_of(pixels)
+
+    assert result == rgba_pixels_per_pixel(pixels)
+    assert rgba_pixels_of([]) == []
+    assert result[0] is result[3] is result[5]
+
+
+class _CountedPixel(tuple):
+    """A pixel that counts how often its length is asked (the conversion's first question)."""
+
+    __slots__ = ()
+    length_questions = 0
+
+    def __len__(self) -> int:
+        type(self).length_questions += 1
+        return super().__len__()
+
+
+def test_rgba_pixels_of_converts_each_distinct_pixel_once():
+    """A frame of 100 pixels of two colors asks about two pixels, not 100."""
+    _CountedPixel.length_questions = 0
+    pixels = [_CountedPixel((1, 2, 3))] * 50 + [_CountedPixel((4, 5, 6, 7))] * 50
+
+    rgba_pixels_of(pixels)
+
+    assert _CountedPixel.length_questions == 2
