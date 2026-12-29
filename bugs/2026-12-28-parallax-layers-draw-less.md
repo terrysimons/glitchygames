@@ -93,3 +93,35 @@
   jittered walk hit rate and cap).
 - **Defect class**: per-frame work repeated for a result that is a translation of one already
   made. Invariant: a tiled layer's image equals a direct redraw at every offset it can reach.
+
+## Regression of this fix: Brave's AI behaviour recording was not rebaselined
+
+- **What failed**: the whole-suite run found
+  `tests/test_ai_behaviour.py::test_every_ai_behaviour_recording_replays_to_its_end[brave-adventurer-hazards.jsonl.gz]`:
+  "Replay diverged at frame 0: sprite ParallaxLayer#1 rect expected [0, 0, 800, 480], got
+  [0, 180, 800, 300]". The band difference is the owner's approved one, so the recording, not the
+  game, was stale.
+- **Cause**: the rebaseline (4fde8c7d9) worked from the goldens and bundled demos of Brave (four
+  files). `scripts/ai_behaviour/recordings/` holds a fifth, neither a golden nor a demo, replayed
+  only by `tests/test_ai_behaviour.py`; no list the item's checks used held it.
+- **Test gap**: nothing tied "every recording of a game" together: each sweep names its own set
+  (`every_golden_and_bundled_demo`, `committed_recordings`, `recordings_replayed`), and the item's
+  targeted runs picked test files by name.
+- **Fix**: rebaselined it the same way (`brave-adventurer --replay-trace OLD --rebaseline NEW
+  --headless`: 2400 frames, 1488 differ, first at 0, sprites affected ParallaxLayer#1, #2, #3).
+  Field by field, old against new: 157,834 sprite records, the only field that differs is `rect`,
+  on ParallaxLayer#1..3; header differs in `measurement_runs` and `rebaselined_from` only; per frame
+  `processing_seconds` and `content_hash` hold the new run in front and the old entries one
+  deeper, unchanged, in all 2400 frames; frame 0 alone also holds new `audio_seconds` and
+  `audio_work` (measured cache-read timings, not content).
+- **Defect class**: a set of recordings kept in more than one place, each swept by a list of its
+  own, so a deliberate re-baseline of one game misses the copy in the place nobody listed.
+- **Invariant and sweep**: `tests/test_every_tracked_recording_has_a_known_home.py`: every
+  tracked `*.jsonl.gz` is in one of five known homes (tests/world/golden, tests/fixtures/provenance,
+  scripts/ai_behaviour/recordings, a member's `tests/fixtures/replays`, a package's `demos`), each
+  with what replays it; a recording anywhere else fails naming it (planted
+  `scripts/loose/x.jsonl.gz`: failed), and a home with nothing in it fails as a stale row. Covered:
+  all 26 tracked recordings. Not covered: the AI behaviour recordings are replayed only by
+  `tests/test_ai_behaviour.py`, which the per-item guard set does not include, so a future
+  rebaseline checked by that set alone would still miss one (the common builder rules' guard
+  command is the Ledger's to extend).
