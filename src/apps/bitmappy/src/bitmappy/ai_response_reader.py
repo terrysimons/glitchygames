@@ -34,6 +34,7 @@ import threading
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from multiprocessing.connection import Connection
 
     from .models import AIResponse
@@ -43,6 +44,8 @@ if TYPE_CHECKING:
 POLL_SECONDS = 0.05
 # How long ``stop`` waits for the thread to end
 STOP_JOIN_SECONDS = 5.0
+# How long ``stop`` waits again, once it has closed the source under a thread stuck in a read
+CLOSE_JOIN_SECONDS = 1.0
 
 LOG = logging.getLogger('game.tools.bitmappy.ai_response_reader')
 
@@ -73,14 +76,23 @@ class ResponseQueue(multiprocessing.queues.Queue[tuple[str, 'AIResponse']]):
 class AIResponseReader:
     """Takes the worker's responses off its queue on a thread, for the frame loop to poll."""
 
-    def __init__(self, *, source: TimedQueueReader[tuple[str, AIResponse]]) -> None:
+    def __init__(
+        self,
+        *,
+        source: TimedQueueReader[tuple[str, AIResponse]],
+        close_source: Callable[[], None] | None = None,
+    ) -> None:
         """Make the reader (not yet reading).
 
         Args:
             source: The worker's response queue.
+            close_source: What ends a read blocked on ``source`` (the queue's own ``close``, which
+                closes the pipe's read end); ``stop`` calls it when the thread has not ended in
+                ``STOP_JOIN_SECONDS``. None: a stuck thread is only reported.
 
         """
         self._source = source
+        self._close_source = close_source
         self.arrived: queue.Queue[tuple[str, AIResponse]] = queue.Queue()
         self._stopping = threading.Event()
         self._thread: threading.Thread | None = None
@@ -107,7 +119,8 @@ class AIResponseReader:
         """Deliver what the worker wrote, end the thread, and wait for it ``STOP_JOIN_SECONDS``.
 
         Safe to call more than once. A thread in the middle of a message waits for the worker's
-        end, so stop the worker first.
+        end, so stop the worker first; one still waiting after ``STOP_JOIN_SECONDS`` has the
+        source closed under it (``close_source``) and gets ``CLOSE_JOIN_SECONDS`` more.
 
         Returns:
             True when the thread has ended; False (after logging an error) when it is left running.
@@ -117,11 +130,20 @@ class AIResponseReader:
         if self._thread is None:
             return True
         self._thread.join(timeout=STOP_JOIN_SECONDS)
+        if self._thread.is_alive() and self._close_source is not None:
+            # The thread looks at ``_stopping`` only between reads, so a read that waits for the
+            # rest of a response cannot see it: closing the queue under it ends that read with the
+            # OSError / ValueError / EOFError the loop takes for the end of the pipe
+            # (glitchygames.worker_log_relay does the same; whether a close wakes a blocked read is
+            # the OS's: bugs/2026-12-29-log-relay-stop-could-not-end-a-thread-stuck-in-a-read.md)
+            self._close_source()
+            self._thread.join(timeout=CLOSE_JOIN_SECONDS)
         if self._thread.is_alive():
             LOG.error(
-                'The AI response reader thread did not end in %s s and is left running '
+                'The AI response reader thread did not end in %s s%s and is left running '
                 '(a worker still holds the pipe, in the middle of a response)',
                 STOP_JOIN_SECONDS,
+                '' if self._close_source is None else f', nor {CLOSE_JOIN_SECONDS} s after close',
             )
             return False
         self._thread = None

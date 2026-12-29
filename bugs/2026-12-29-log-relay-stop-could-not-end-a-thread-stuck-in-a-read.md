@@ -25,14 +25,20 @@
   (3 cases: a `recv` that blocks until `close` then raises `OSError`, `EOFError`, `ValueError`;
   failed first: reader never closed, ERROR logged, thread left) and
   `test_a_reader_that_stays_blocked_after_the_close_is_still_reported` (closing is an attempt: the
-  ERROR names both limits). The POSIX real-pipe test now asserts the contract both outcomes keep
-  (on macOS the close wakes the blocked read and the thread ends quietly; on Linux a `read` is not
-  woken by a close, so it still reports).
+  ERROR names both limits). The POSIX real-pipe test has one branch per platform, each
+  asserting what the platform does (measured: macOS wakes the blocked read on close and the thread
+  ends quietly with `OSError: got end of file during message`; Linux does not, so `stop` reports at
+  ERROR and the thread ends once the writer closes). Linux was measured with a stand-alone probe
+  (pipe, half a record, blocked `recv` on a thread, `close` from another) in a `python:3.13-slim`
+  Docker container (arm64 VM): `nox -s test-linux-ci` takes no pytest arguments and runs the whole
+  suite emulated, so the repository's test itself was not run on Linux. Windows is unverified.
 - **Class**: an unbounded blocking read that the stopper cannot reach, because the stop signal is
   checked only between reads. Sweep: `worker_log_relay.py` (fixed); `ai_response_reader.py`
   `AIResponseReader.stop` (same class: reads `Queue.get(timeout=...)`, whose timeout does not cover
-  a record cut short; its cleanup relies on "stop the worker first" and leaves the queue open when
-  the thread cannot end; NOT changed, uncovered: owner to decide whether it gets the same close);
+  a record cut short; FIXED in the same item: after its join times out it calls `close_source`
+  (the manager passes the response queue's `close`), joins `CLOSE_JOIN_SECONDS` more and reports
+  only a thread that still has not ended; forcing tests in
+  `test_bitmappy_ai_response_reader.py`);
   `ai_link.py` session `recv(timeout=...)` (bounded by its own timeout; covered);
   `ai_worker.py` request-queue `get()` (the worker is the killable process, ended with the editor;
   covered); `replay/tools/compare.py` `connection.recv` (tool, bounded by its caller's deadline;

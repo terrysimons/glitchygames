@@ -330,7 +330,8 @@ class AIManager:
         self._shutdown_ai_worker()
         self._cleanup_ai_process()
         # After the worker has ended, so the reader's read has ended too, and before the queue is
-        # closed: closing a pipe another thread is reading from does not wake it
+        # closed: closing a pipe another thread is reading from does not always wake it (macOS
+        # does, Linux does not; the reader's ``stop`` tries it, then reports)
         reader_has_ended = self._stop_response_reader()
         self._cleanup_queues(close_responses=reader_has_ended)
         # After the worker has ended, so its last lines (its shutdown) are delivered
@@ -1828,7 +1829,7 @@ class AIManager:
 
     def _abandon_worker_setup(self) -> None:
         """Drop what a failed ``setup`` made: close the queues, stop the log relay, forget all."""
-        # The reader first: closing a pipe under its blocked read does not wake it
+        # The reader first: closing a pipe under its blocked read does not always wake it
         self._stop_response_reader()
         # Close the queues before dropping them: each holds a pipe (BUGS.md #178 item 10)
         for unused_queue in (self.ai_request_queue, self.ai_response_queue):
@@ -1854,7 +1855,7 @@ class AIManager:
         """
         responses = required(self.ai_response_queue, what='the AI response queue')
         responses.close_editors_write_end()
-        reader = AIResponseReader(source=responses)
+        reader = AIResponseReader(source=responses, close_source=responses.close)
         self.ai_response_reader = reader
         self.arrived_responses = reader.arrived
         self.worker_end_reported = False
@@ -1909,7 +1910,7 @@ class AIManager:
 
         Args:
             close_responses: False leaves the response queue open: its reader thread is still
-                reading it (closing a pipe under a blocked read does not wake it).
+                reading it (closing a pipe under a blocked read does not always wake it).
 
         """
         if self.ai_request_queue:

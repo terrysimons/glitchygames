@@ -24,9 +24,11 @@
   and assert only whole, gap-free records arrived and the thread ended, with nothing reported at
   ERROR when the editor's end stayed open. The first test's logic also runs on every platform as
   `test_a_killed_real_writer_delivers_only_whole_records_and_the_thread_ends` (passes on macOS).
-  The second's Windows branch cannot run on POSIX: with the editor's end open, a POSIX reader does
-  hang in the half record (the 5 s stop limit is reported), which is exactly what that test's POSIX
-  branch asserts. The type check compares with the type `multiprocessing.Pipe()` gives; an autouse
+  The second's Windows branch cannot run on POSIX: with the editor's end open, a POSIX reader hangs
+  in the half record until `stop` closes the reader (2026-12-29, bugs/2026-12-29-log-relay-stop-could-not-end-a-thread-stuck-in-a-read.md):
+  measured, macOS then wakes (the thread ends, nothing is reported) and Linux does not (the 5 s
+  limit and the close's 1 s are reported); Windows is unverified. The POSIX branch asserts the
+  macOS and the Linux outcome separately. The type check compares with the type `multiprocessing.Pipe()` gives; an autouse
   fixture stops every relay a test made even when the test fails mid-way (proven by a planted
   `RuntimeError`: only that test failed, no thread left). B: `.as_posix()`.
 - **A2 (cause, about 80%: from CPython's source, not measured on Windows)**:

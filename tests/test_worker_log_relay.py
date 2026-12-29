@@ -404,16 +404,23 @@ def test_a_thread_stuck_in_a_cut_short_record_is_reported_not_hidden(
 ):
     """A worker end kept open (``worker_started`` never called) is the one way a read can hang.
 
-    Two branches, one per platform. POSIX: ``stop`` closes the reader under the stuck read; whether
-    that wakes the read is the OS's (measured: it does on macOS, the read stays blocked on Linux),
-    so the test asserts the one contract both outcomes keep: the thread ended and nothing was
-    reported, or it did not and ``stop`` said so at ERROR (that branch is forced on every
-    platform by ``test_a_reader_that_stays_blocked_after_the_close_is_still_reported``); the
-    thread ends once the end is closed either way. Windows: a message pipe cannot be read
-    half way by ``poll``, but CPython's read can still trip over a writer killed mid-record
-    (round 4: it raises ``AssertionError``, which the relay treats as end of pipe); a real writer
-    is killed mid-stream with the editor's end open, only whole records arrive, ``stop`` ends
-    the thread, and nothing is reported at ERROR.
+    One branch per platform, each asserting what that platform does when ``stop`` closes the
+    reader under a read stuck in half a record:
+
+    - macOS: the close wakes the blocked read (it fails with ``OSError: got end of file during
+      message``): the thread ends and nothing is reported (measured).
+    - Linux and other POSIX: the close does not wake a ``read`` blocked in the kernel: the thread
+      stays, ``stop`` says so at ERROR, and it ends once the end is closed (measured in a
+      ``python:3.13-slim`` container on Docker Desktop, 2026-12-29: an arm64 VM, not CircleCI's
+      3.15 amd64 image).
+    - Windows: a message pipe cannot be read half way by ``poll``, but CPython's read can still
+      trip over a writer killed mid-record (round 4: it raises ``AssertionError``, which the
+      relay treats as end of pipe); a real writer is killed mid-stream with the editor's end
+      open, only whole records arrive, and the expectation is that closing the reader ends a read
+      pending there, so nothing is reported at ERROR. UNVERIFIED: only a Windows run confirms it.
+
+    The still-blocked case is also forced, with no OS involved, by
+    ``test_a_reader_that_stays_blocked_after_the_close_is_still_reported``.
     """
     _logger, handler = worker_logger
     relay = WorkerLogRelay(context=SPAWN)
@@ -432,10 +439,12 @@ def test_a_thread_stuck_in_a_cut_short_record_is_reported_not_hidden(
         with caplog.at_level(logging.ERROR, logger='game.worker_log_relay'):
             relay.stop()
 
-        if relay.is_running:
-            assert 'did not end in 0.3 s' in caplog.text
-        else:
+        if sys.platform == 'darwin':
+            assert not relay.is_running
             assert relay_errors(caplog) == []
+        else:
+            assert relay.is_running
+            assert 'did not end in 0.3 s' in caplog.text
 
         relay.worker_started()
         relay.stop()

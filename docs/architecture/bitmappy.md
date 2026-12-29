@@ -185,7 +185,8 @@ queue, once per frame, and never waits. When the thread ends because the worker 
 a cut-short message, or on Windows CPython's bare `AssertionError`), `check_responses` logs one
 ERROR, drops the requests that will get no answer and shows "AI process not available"; the next
 request cleans up and starts a new worker. `cleanup()` stops the thread after the worker has
-ended and before it closes the queue.
+ended and before it closes the queue; a thread still in a read after `STOP_JOIN_SECONDS` has the
+queue closed under it (macOS wakes the read; Linux does not, and the ERROR says so).
 
 ### AI requests: seeds and failure logs
 

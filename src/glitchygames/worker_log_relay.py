@@ -33,11 +33,12 @@ short can make CPython's own read raise a bare ``AssertionError`` (``assert left
 too, silently. ``stop`` delivers everything the worker wrote before it ended, without sending
 anything through the pipe. A thread that has not ended within ``STOP_JOIN_SECONDS`` is stuck in a
 read (``stop`` sets a flag the loop reads only between reads), so ``stop`` closes the reader under
-it, which ends a read blocked in CPython's Windows ``PipeConnection`` (the pipe's wait is
-infinite there; CircleCI job 9272, #438), and waits ``CLOSE_JOIN_SECONDS`` more. Only a thread
-that still has not ended is logged at ERROR and left (closing is an attempt: a POSIX ``read``
-blocked in the middle of a record is not woken by a close, which only happens while a writer end
-stays open, as when ``worker_started`` was never called for a worker that was started).
+it and waits ``CLOSE_JOIN_SECONDS`` more; only a thread that still has not ended is logged at ERROR
+and left. Whether a close wakes a blocked read is the OS's: macOS does (measured); Linux does not
+(measured: the thread stays until the writer end closes); Windows is meant to (CPython's
+``PipeConnection`` read waits with no limit there, CircleCI job 9272, #438) but is unverified. It
+only matters while a writer end stays open, as when ``worker_started`` was never called for a
+worker that was started (bugs/2026-12-29-log-relay-stop-could-not-end-a-thread-stuck-in-a-read.md).
 
 The pre-start window (Windows, CircleCI job 9180, 2026-12-28): starting a spawned worker pickles
 the write end with ``multiprocessing.reduction.DupHandle`` and no process id, which duplicates the
