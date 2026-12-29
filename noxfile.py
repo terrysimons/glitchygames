@@ -3945,6 +3945,8 @@ _BENCHMARK_PATHS = [
     'tests/benchmarks',
     'src/apps/bitmappy/tests/test_bitmappy_benchmarks.py',
     'src/games/drawing-fire/tests/test_drawing_fire_benchmarks.py',
+    'src/games/brave-adventurer/tests/test_brave_adventurer_benchmarks.py',
+    'src/games/zombies-aint-my-neighbors/tests/test_zombies_aint_my_neighbors_sprite_kit.py',
 ]
 
 
