@@ -33,10 +33,9 @@ if TYPE_CHECKING:
     from glitchygames.audio.engine import AudioDiagnosticsSnapshot
     from glitchygames.audio.voices import ChannelState
     from glitchygames.camera import Camera2D
-    from glitchygames.debug.protocols import PhysicsState
     from glitchygames.collision.layers import CollisionManager
     from glitchygames.debug.overlay import DebugOverlay, DebugPanel
-    from glitchygames.debug.protocols import InspectedScene
+    from glitchygames.debug.protocols import InspectedScene, PhysicsState
     from glitchygames.lighting.parameters import LayeredParameters
     from glitchygames.lighting.pipeline import CacheTraffic, LightingStages
     from glitchygames.lighting.scene import LightingStepReport
