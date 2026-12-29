@@ -4,6 +4,9 @@
   lets a sprite skip re-measuring its hitbox. The owner's call, 2026-12-28 ("Yes, games opt in"):
   every game sprite whose image never changes after setup declares it.
 - **Status**: Fixed. **Result: no measurable speed gain**, and the audit says why.
+- **Stale premise**: the brief said no game declares it; Brave's `GoldScarab` and Clockwork's
+  `MovingGear` already did (bugs/2026-12-28-sprites-could-not-declare-a-fixed-image.md), and that
+  record already listed the four terrain classes as never measured.
 - **Confirmed on the base**: `GroundSegment`, `StoneWall` (Brave), `Platform`, `Elevator`
   (Clockwork) are drawn once and did not declare it (`IMAGE_IS_FIXED is False`); the new tests
   failed first (`assert False is True`, 4 cases). `GoldScarab` and `MovingGear` already declared it.
@@ -38,6 +41,6 @@
   (`GLITCHYGAMES_CHECK_FIXED_IMAGES=1`) fails the suite on any declaration that is wrong.
 - **Tests**: `TestTerrainDeclaresItsImageFixed` (Brave, `test_brave_adventurer_hitboxes.py`),
   `TestStaticTerrainDeclaresItsImageFixed` (Clockwork, `test_clockwork_keep.py`).
-- **Open for the owner**: the declarations are harmless but save nothing today; revert them if you
-  prefer no unused declarations. The real remaining target is the engine's ball and paddle
-  (9,687 measures in one PaddleSlap golden), which needs a per-instance declaration.
+- **Owner's decisions, 2026-12-28**: keep the four declarations; no per-instance flag for the
+  rectangle paddle for now (the ball recolors, so it cannot be declared). Kept as an idea in
+  plans/future-work.md ("Performance and pacing").
