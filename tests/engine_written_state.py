@@ -125,6 +125,22 @@ def show_mouse_cursor() -> None:
         pygame.mouse.set_visible(True)
 
 
+# The cursor every test starts with: a bitmap cursor, as the engine sets one. SDL's own default (a
+# system arrow) cannot be built again on the dummy driver ("Error while creating system cursor"),
+# so a test that changed the cursor could not be put back to it
+TEST_MOUSE_CURSOR = pygame.cursors.arrow
+
+
+def reset_mouse_cursor() -> None:
+    """Start the cursor as every test does: TEST_MOUSE_CURSOR (what the engine sets is reset).
+
+    Run by tests/leaked_state_guard.py after its checks, as ``show_mouse_cursor`` is, and before
+    the first test. A test that changed the cursor itself is failed by name there first.
+    """
+    if pygame.display.get_init() and pygame.mouse.get_cursor() != TEST_MOUSE_CURSOR:
+        pygame.mouse.set_cursor(TEST_MOUSE_CURSOR)
+
+
 def reset_engine_written_state(*, run_state: EngineWrittenState) -> None:
     """Put back what differs from the run's start; a test that changed nothing costs the reads.
 
