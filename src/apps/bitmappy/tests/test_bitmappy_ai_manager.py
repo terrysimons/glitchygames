@@ -25,7 +25,7 @@ import tomllib
 from collections import deque
 from pathlib import Path
 from types import SimpleNamespace
-from typing import IO, TYPE_CHECKING, override
+from typing import IO, TYPE_CHECKING, NoReturn, override
 
 import pygame
 import pytest
@@ -203,6 +203,37 @@ class FakeQueue[ItemT]:
     def cancel_join_thread(self) -> None:
         """Let the exit go on without the queue's writing."""
         self.exit_waits_for_it = False
+
+
+class StuckResponses(FakeQueue[tuple[str, AIResponse]]):
+    """A response queue whose read never ends until ``release`` (a worker holding the pipe)."""
+
+    def __init__(self) -> None:
+        """Start open, with the read not yet entered."""
+        super().__init__()
+        self.in_get = threading.Event()
+        self.release = threading.Event()
+        self.close_calls = 0
+
+    @override
+    def get(self, *, timeout: float | None = None) -> NoReturn:
+        """Block as a read waiting for the rest of a response does, then fail as a closed one.
+
+        Raises:
+            OSError: When released.
+
+        """
+        del timeout
+        self.in_get.set()
+        self.release.wait()
+        message = 'handle is closed'
+        raise OSError(message)
+
+    @override
+    def close(self) -> None:
+        """Count the close (the reader's stop and the manager's cleanup both make one)."""
+        self.close_calls += 1
+        super().close()
 
 
 class FakeProcess:
@@ -5031,7 +5062,7 @@ class TestResponseReader:
         assert reader_threads() == []
 
     def test_cleanup_stops_the_reader_before_it_closes_the_response_queue(self, mocker):
-        """The reader ends first: closing a pipe under a blocked read does not always wake it."""
+        """The reader's stop comes first: it ends a read before the queue goes, then the close."""
         manager = _manager_with_queues(_editor())
         steps: list[str] = []
         reader = AIResponseReader(source=_fake_responses(manager))
@@ -5045,19 +5076,35 @@ class TestResponseReader:
 
         assert steps == ['stop', 'close']
 
-    def test_a_reader_that_cannot_be_stopped_leaves_the_response_queue_open(self, mocker):
-        """A thread still blocked in a read keeps the queue it reads open for the manager."""
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_response_reader', 'did not end in 0.05 s'
+    )
+    def test_cleanup_closes_both_queues_when_the_reader_cannot_end(self, mocker):
+        """A reader stuck in a read: its own stop closed the queue, and the manager's close agrees.
+
+        The real reader, wired as ``setup`` wires it (``close_source`` is the response queue's
+        ``close``), against a response queue whose read never ends. ``stop`` closes the queue under
+        the read and reports; ``cleanup`` then still closes both queues and leaves nothing of the
+        worker's channels behind (the bug record about the
+        AI worker killed mid-result, dated 2026-12-28).
+        """
+        mocker.patch('bitmappy.ai_response_reader.STOP_JOIN_SECONDS', 0.05)
+        mocker.patch('bitmappy.ai_response_reader.CLOSE_JOIN_SECONDS', 0.05)
         manager = _manager_with_queues(_editor())
-        responses = _fake_responses(manager)
+        responses = StuckResponses()
+        manager.ai_response_queue = responses
         requests = _fake_requests(manager)
-        reader = AIResponseReader(source=responses)
-        manager.ai_response_reader = reader
-        mocker.patch.object(reader, 'stop', return_value=False)
+        manager._start_reading_responses()
+        assert responses.in_get.wait(timeout=5)
 
         manager.cleanup()
 
-        assert responses.closed is False
+        assert responses.close_calls >= 1
+        assert responses.closed is True
         assert requests.closed is True
+        assert (manager.ai_response_queue, manager.ai_request_queue) == (None, None)
+        responses.release.set()
+        wait_until(lambda: reader_threads() == [], what='the stuck reader thread to end')
 
     def test_a_failed_setup_stops_a_reader_before_closing_the_queues(self, mocker):
         """The same order when a setup is abandoned after the reader started."""

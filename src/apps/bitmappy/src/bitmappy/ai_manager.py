@@ -329,11 +329,12 @@ class AIManager:
         _RUNNING_AI_MANAGERS.discard(self)
         self._shutdown_ai_worker()
         self._cleanup_ai_process()
-        # After the worker has ended, so the reader's read has ended too, and before the queue is
-        # closed: closing a pipe another thread is reading from does not always wake it (macOS
-        # does, Linux does not; the reader's ``stop`` tries it, then reports)
-        reader_has_ended = self._stop_response_reader()
-        self._cleanup_queues(close_responses=reader_has_ended)
+        # After the worker has ended, so the reader's read has ended too. A read that has not ended
+        # in time has the queue closed under it by the reader's own ``stop`` (macOS wakes it,
+        # Linux does not; ``stop`` then reports), so the close below is only a second, harmless
+        # one for that thread: nothing is left open for it
+        self._stop_response_reader()
+        self._cleanup_queues()
         # After the worker has ended, so its last lines (its shutdown) are delivered
         self._stop_worker_log_relay()
         self.ai_process = None
@@ -1829,7 +1830,7 @@ class AIManager:
 
     def _abandon_worker_setup(self) -> None:
         """Drop what a failed ``setup`` made: close the queues, stop the log relay, forget all."""
-        # The reader first: closing a pipe under its blocked read does not always wake it
+        # The reader first, so its read ends (or is closed under) before the queues are dropped
         self._stop_response_reader()
         # Close the queues before dropping them: each holds a pipe (BUGS.md #178 item 10)
         for unused_queue in (self.ai_request_queue, self.ai_response_queue):
@@ -1861,16 +1862,16 @@ class AIManager:
         self.worker_end_reported = False
         reader.start()
 
-    def _stop_response_reader(self) -> bool:
+    def _stop_response_reader(self) -> None:
         """End the response reader's thread (a no-op with none).
 
-        Returns:
-            False when the thread is left running (it logged why), else True.
-
+        A thread that cannot end is left running after ``stop`` closed the response queue under it
+        and logged an ERROR: nothing more is done for it here.
         """
         reader = self.ai_response_reader
         self.ai_response_reader = None
-        return True if reader is None else reader.stop()
+        if reader is not None:
+            reader.stop()
 
     def _create_worker_channels(self) -> None:
         """Create the worker's two queues and its log pipe, and start delivering its log lines.
@@ -1905,14 +1906,8 @@ class AIManager:
             self.worker_log_relay.stop()
             self.worker_log_relay = None
 
-    def _cleanup_queues(self, *, close_responses: bool = True) -> None:
-        """Clean up AI queues.
-
-        Args:
-            close_responses: False leaves the response queue open: its reader thread is still
-                reading it (closing a pipe under a blocked read does not always wake it).
-
-        """
+    def _cleanup_queues(self) -> None:
+        """Close the AI request and response queues (closing a closed one is harmless)."""
         if self.ai_request_queue:
             try:
                 self.ai_request_queue.close()
@@ -1920,7 +1915,7 @@ class AIManager:
             except OSError, ValueError:
                 self.log.exception('Error closing request queue')
 
-        if self.ai_response_queue and close_responses:
+        if self.ai_response_queue:
             try:
                 self.ai_response_queue.close()
                 self.log.info('AI response queue closed')

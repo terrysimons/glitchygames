@@ -186,7 +186,7 @@ a cut-short message, or on Windows CPython's bare `AssertionError`), `check_resp
 ERROR, drops the requests that will get no answer and shows "AI process not available"; the next
 request cleans up and starts a new worker. `cleanup()` stops the thread after the worker has
 ended and before it closes the queue; a thread still in a read after `STOP_JOIN_SECONDS` has the
-queue closed under it (macOS wakes the read; Linux does not, and the ERROR says so).
+queue closed under it (macOS wakes the read; Linux does not, and the ERROR says so); `cleanup()` then closes both queues either way (a second close of a closed queue is harmless).
 
 ### AI requests: seeds and failure logs
 
