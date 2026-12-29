@@ -83,3 +83,33 @@
   `str(<Path>.relative_to(...))` compared with `/` literals (only `left_in`; the others are test ids,
   messages or dictionary labels never compared with a literal). No guard added: no sibling is left
   to guard.
+
+## Round 4: a killed writer makes CPython's Windows read raise a bare AssertionError
+
+- **Evidence**: CircleCI job 9200 (Windows machine 2, 2026-12-28; `.ledger/triage/436-windows-4/`):
+  `test_a_thread_stuck_in_a_cut_short_record_is_reported_not_hidden` failed with
+  `PytestUnhandledThreadExceptionWarning`: the relay thread died in `_deliver_until_stopped` at
+  `self._reader.recv()`, in `multiprocessing/connection.py` `_get_more_data`, `assert left > 0`.
+  Intermittent (passed on runs 9180 and 9191): it depends on where the kill lands in a
+  ~200,000-character record.
+- **Root cause**: after ERROR_MORE_DATA, CPython's `PipeConnection` asks `PeekNamedPipe` how much is
+  left; a writer killed mid-record leaves 0, and the library asserts instead of raising `EOFError`.
+  The relay caught only `EOFError`, `OSError` and `ValueError`, so the thread died. Real impact: in
+  the real editor the relay stopped forwarding logs and a traceback went to stderr.
+- **Test gap**: the test's docstring and the relay's reasoning said "a message pipe cannot be read
+  half way, so nothing can hang", trusted from the platform's semantics and never checked against
+  what the library does on a killed writer; the real-kill tests only reach this when the kill lands
+  there, so no test forced it.
+- **Fix** (owner, 2026-12-28: "Relay survives it"): `_deliver_until_stopped` treats an
+  `AssertionError` from the read as end of pipe (caught around the read only; silent, like EOF and
+  OSError). Forcing test on every platform:
+  `test_a_read_that_trips_cpythons_windows_assert_ends_the_thread_quietly` (a `StubReader` whose
+  `recv` raises `AssertionError`; it failed first with the thread exception reaching
+  `threading.excepthook`). The real-kill tests are kept. The false claim is corrected in the relay's
+  docstring and the test's docstring.
+- **Class**: a "can't happen" trusted from a platform's documented model instead of reading what the
+  library does when the peer dies mid-operation. Sweep: `Connection.recv`/`recv_bytes` reads in
+  `src/` (non-test): only `worker_log_relay.py` (covered). Uncovered: `multiprocessing.Queue.get`
+  in `bitmappy/ai_manager.py` and `ai_worker.py` reads through the same CPython connection code, but
+  a Queue read is guarded by its own lock and the parent holds the write end, so a killed worker
+  hangs it (a separate, known Queue weakness, not this assert); not changed here.

@@ -406,8 +406,10 @@ def test_a_thread_stuck_in_a_cut_short_record_is_reported_not_hidden(
 
     Two branches, one per platform. POSIX: ``stop`` then gives up after its limit, says so at
     ERROR, and the thread ends once the end is closed. Windows: a message pipe cannot be read
-    half way, so nothing can hang; a real writer is killed mid-stream with the editor's end open,
-    only whole records arrive, ``stop`` ends the thread, and nothing is reported at ERROR.
+    half way by ``poll``, but CPython's read can still trip over a writer killed mid-record
+    (round 4: it raises ``AssertionError``, which the relay treats as end of pipe); a real writer
+    is killed mid-stream with the editor's end open, only whole records arrive, ``stop`` ends
+    the thread, and nothing is reported at ERROR.
     """
     _logger, handler = worker_logger
     relay = WorkerLogRelay(context=SPAWN)
@@ -437,9 +439,19 @@ def test_a_thread_stuck_in_a_cut_short_record_is_reported_not_hidden(
 class StubReader:
     """A reader whose ``poll`` is scripted, so a branch is forced, not left to thread timing."""
 
-    def __init__(self, *, release: threading.Event | None = None, idle_polls: int = 0) -> None:
-        """Script the reader: block until ``release`` is set, or go idle ``idle_polls`` times."""
+    def __init__(
+        self,
+        *,
+        release: threading.Event | None = None,
+        idle_polls: int = 0,
+        recv_error: BaseException | None = None,
+    ) -> None:
+        """Script the reader: block until ``release``, go idle ``idle_polls`` times, or fail.
+
+        With ``recv_error`` the reader reports a record ready and ``recv`` raises that error.
+        """
         self.release = release
+        self.recv_error = recv_error
         self.idle_polls = idle_polls
         self.polls = 0
         self.timeouts: list[float] = []
@@ -449,16 +461,32 @@ class StubReader:
         """Report nothing ready, after waiting for ``release`` when there is one.
 
         Returns:
-            False always.
+            True when ``recv_error`` is scripted (a record is "ready"), else False.
 
         """
         self.polls += 1
         self.timeouts.append(timeout)
+        if self.recv_error is not None:
+            return True
         if self.release is not None:
             self.release.wait(timeout=30)
         elif self.polls >= self.idle_polls and self.on_last_idle_poll is not None:
             self.on_last_idle_poll()
         return False
+
+    def recv(self) -> object:
+        """Raise the scripted error, as a read cut short by a killed writer does.
+
+        The scripted error is raised as is.
+
+        Raises:
+            AssertionError: When no error was scripted (a misuse of the stub).
+
+        """
+        if self.recv_error is None:
+            message = 'StubReader.recv called with no recv_error scripted'
+            raise AssertionError(message)
+        raise self.recv_error
 
     def close(self) -> None:
         """Close nothing (the relay closes its reader at the end of ``stop``)."""
@@ -488,6 +516,36 @@ def test_a_thread_that_outlives_the_stop_wait_is_reported_on_every_platform(
         release.set()
         relay.stop()
 
+    assert relay_threads() == []
+
+
+def test_a_read_that_trips_cpythons_windows_assert_ends_the_thread_quietly(
+    caplog, mocker: MockerFixture
+):
+    """A killed writer mid-record makes CPython's Windows read raise a bare ``AssertionError``.
+
+    CircleCI job 9200 (2026-12-28): ``PipeConnection._get_more_data`` asserts ``left > 0`` after
+    ERROR_MORE_DATA, and ``PeekNamedPipe`` reported nothing left because the writer was killed
+    half way through a record. The relay treats it as the end of the pipe, as for ``EOFError``:
+    the thread ends by itself, ``stop`` returns, nothing is reported at ERROR and no exception
+    escapes the thread (pytest reports one as ``PytestUnhandledThreadExceptionWarning``).
+    """
+    thread_exceptions = mocker.patch('threading.excepthook')
+    relay = WorkerLogRelay(context=SPAWN)
+    mocker.patch.object(relay, '_reader', StubReader(recv_error=AssertionError()))
+
+    with caplog.at_level(logging.ERROR, logger='game.worker_log_relay'):
+        relay.start()
+        thread = relay._thread
+        assert thread is not None
+        thread.join(timeout=WORKER_SECONDS)
+        ended_by_itself = not thread.is_alive()
+        relay.stop()
+
+    assert ended_by_itself
+    assert not relay.is_running
+    assert 'game.worker_log_relay' not in {record.name for record in caplog.records}
+    thread_exceptions.assert_not_called()
     assert relay_threads() == []
 
 
