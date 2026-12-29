@@ -27,9 +27,11 @@ A game fails when:
 Each game's line names the loader screens it answered. ``--in-container`` runs Chrome as a
 Docker container needs it (no sandbox, no /dev/shm): CircleCI's deploy-docs.
 
-The page loads PyScript and Pyodide from their CDNs (pyscript.net, cdn.jsdelivr.net), and a
-prompted font from its own, so the check needs the network: offline, or with a CDN down, each
-game fails at once, naming the address it could not fetch; it never passes without loading.
+PyScript is served by the site itself (the bundle's pyscript/ folder), and Chrome cannot reach
+pyscript.net during the check (``BLOCKED_HOSTS``), so a page that asks it for anything fails. The
+page still loads Pyodide and its packages from cdn.jsdelivr.net, and a prompted font from its
+own, so the check needs the network: offline, or with that CDN down, each game fails at once,
+naming the address it could not fetch; it never passes without loading.
 
 It exits 0 only when every game reached its first frame as expected; 1 when any did not, when
 Chrome is missing, or when the site could not be built.
@@ -74,6 +76,10 @@ FIRST_FRAME_PROBE: Final[dict[str, object]] = {
     'warmup_seconds': 0.0,
     'scene_name': None,
 }
+# Hosts no game page may use: PyScript is served from the site itself (the bundle's pyscript/
+# folder), so a page that asks pyscript.net for anything fails here, as it would for a player
+# whose network blocks it, and a CDN outage there can no longer fail the check
+BLOCKED_HOSTS: Final = ('pyscript.net', '*.pyscript.net')
 # Seconds for one game to load and draw its first frame: Pyodide and the packages come from the
 # CDNs afresh for each game (a throwaway profile), and headless Chrome draws in software
 # (measured on an M-series Mac, 2026-12-19: 11 to 30 seconds a game)
@@ -338,6 +344,7 @@ def main(argv: list[str] | None = None) -> int:
             trace_path=None,
             echo_console=arguments.echo_console,
             in_container=arguments.in_container,
+            blocked_hosts=BLOCKED_HOSTS,
         ),
     )
     for line in summary_lines(loads=loads):

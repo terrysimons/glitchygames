@@ -1276,12 +1276,16 @@ only replays; Part 2 Task 1).
 
 Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
 
-- **Build and host PyScript and Pyodide ourselves** (the owner, 2026-10-28; needs a brainstorm
-  first).
-  - Today `browser/index.html` loads PyScript's `core.js` / `core.css` from `pyscript.net` (and
-    Pyodide comes from its CDN), so `play.glitchy.games` depends on third-party CDNs being up
-    and unchanged, and can't send cross-origin isolation headers (COOP/COEP): COEP would block
-    those CDN files.
+- **Build and host Pyodide ourselves** (the owner, 2026-10-28; needs a brainstorm first).
+  - Done (2026-12-28, the owner: "Serve PyScript ourselves"): PyScript's own files (`core.js`,
+    `core.css` and the chunks it loads, the pinned release 2026.7.3) are in every browser bundle
+    (`pyscript/`, with its Apache-2.0 licence), checked against pinned SHA-256s
+    (`PYSCRIPT_FILES`), and the load check blocks `pyscript.net`. Left: Pyodide and its packages
+    (numpy, pydantic, tomlkit) still come from `cdn.jsdelivr.net`; the release's offline zip
+    holds Pyodide itself (about 17 MB of wasm and stdlib), not the packages; the
+    Content-Security-Policy and COEP follow-ups below wait on that.
+  - Today `play.glitchy.games` therefore still depends on that CDN being up and unchanged, and
+    can't send cross-origin isolation headers (COOP/COEP): COEP would block its files.
   - Self-hosting them (built or vendored, served from our own S3/CloudFront) removes that
     dependency and makes COOP/COEP (SharedArrayBuffer, threads) and a strict
     Content-Security-Policy possible.
@@ -1295,9 +1299,9 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
     measurement's own loading path), run by CircleCI's deploy-docs before it publishes and,
     since 2026-12-19 (the owner), by the browser-load-check job in a branch's pipeline when
     the change touches a browser bundle's input (`scripts/ci_change_scope.py`).
-    Follow-ups: the page loads PyScript and Pyodide from their CDNs, so the check needs the
-    network (offline it fails naming the address; vendoring them would make it, and the site,
-    work offline); the check answers only a one-page font download prompt (a game whose
+    Follow-ups: the page loads Pyodide and its packages from cdn.jsdelivr.net (PyScript is
+    the bundle's own since 2026-12-28), so the check needs the network (offline it fails naming
+    the address; vendoring them would make it, and the site, work offline); the check answers only a one-page font download prompt (a game whose
     prompt pages, or that asks for a fetch-only face's consent, fails it until it pages or
     answers those too); each game loads in a fresh profile, so Pyodide is fetched seven times a
     run (about a minute on a Mac); a game's expected first-visit prompts are listed by hand in

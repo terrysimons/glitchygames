@@ -329,7 +329,9 @@ uv run nox -s browser-load-check -- --game <console-script>   # loads in headles
 The bundle built without serving must list `<package>.zip` in its `pyscript.toml`. The load
 check (`scripts/check_browser_games_load.py`) builds the game's bundle, loads it in headless
 Chrome as a player's first visit and fails unless it reaches its first frame with no page error;
-it needs Chrome and the network (the page loads PyScript and Pyodide from their CDNs).
+it needs Chrome and the network (the page loads Pyodide and its packages from cdn.jsdelivr.net;
+PyScript itself is the bundle's own `pyscript/` folder, and Chrome cannot reach `pyscript.net`
+during the check, so a page that asks it for anything fails).
 CircleCI runs it over every game in two places, with one definition (the `linux-browsers`
 executor and the `check-browser-games-load` command in `.circleci/continue_config.yml`):
 deploy-docs, before it publishes from main, and `browser-load-check`, in a branch's pipeline

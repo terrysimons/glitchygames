@@ -9,6 +9,7 @@ import functools
 import hashlib
 import html
 import importlib.metadata
+import io
 import json
 import os
 import re
@@ -21,7 +22,7 @@ import zipfile
 from html.parser import HTMLParser
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from typing import Any, Final
+from typing import TYPE_CHECKING, Any, Final
 
 import httpx2
 import pytest
@@ -87,6 +88,9 @@ pytestmark = pytest.mark.usefixtures('declared_warnings_only')
 
 COMMIT = 'a' * 40
 WHEEL_NAME = 'pygame_ce-2.5.8.post1-cp314-cp314-pyemscripten_2026_0_wasm32.whl'
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 
 def git(*, arguments: list[str], directory: Path) -> None:
@@ -486,6 +490,210 @@ def test_the_page_loads_no_download_client_package():
     assert not local & {name.replace('-', '_') for name in FONT_DOWNLOAD_CLIENT}
 
 
+def stand_in_fetched_files(
+    *, directory: Path, client_wheels: Sequence[Path] = ()
+) -> build_browser_bundle.FetchedFiles:
+    """Return stand-in fetched files: the given client wheels and a stand-in PyScript folder.
+
+    Returns:
+        The files.
+    """
+    return build_browser_bundle.FetchedFiles(
+        download_client_wheel_paths=tuple(client_wheels),
+        pyscript_directory=stand_in_pyscript_directory(directory=directory),
+    )
+
+
+def stand_in_pyscript_directory(*, directory: Path) -> Path:
+    """Write a stand-in for PyScript's fetched folder: every pinned file, with other bytes.
+
+    Returns:
+        The folder.
+    """
+    folder = directory / 'stand-in-pyscript'
+    folder.mkdir(exist_ok=True)
+    for name in build_browser_bundle.PYSCRIPT_FILES:
+        (folder / name).write_bytes(f'stand-in {name}'.encode())
+    return folder
+
+
+PYSCRIPT_CONTENTS = {'core.js': b'core', 'core.css': b'css', 'chunk-AbC.js': b'chunk'}
+PYSCRIPT_PINS = {
+    name: hashlib.sha256(content).hexdigest() for name, content in PYSCRIPT_CONTENTS.items()
+}
+
+
+def pyscript_offline_zip(*, contents: dict[str, bytes]) -> bytes:
+    """Return a stand-in for the release's offline zip, its files under offline/pyscript/.
+
+    Returns:
+        The zip's bytes.
+    """
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, 'w') as archive:
+        archive.writestr('offline/index.html', b'<html>')
+        for name, content in contents.items():
+            archive.writestr(build_browser_bundle.PYSCRIPT_OFFLINE_FOLDER + name, content)
+    return buffer.getvalue()
+
+
+class TestPyScriptIsFetchedWhenTheBundleIsBuilt:
+    """PyScript's files come from the release's offline zip, each checked against its pin."""
+
+    def fetch(self, *, cache: Path, answer, files=None) -> Path:
+        return build_browser_bundle.fetched_pyscript_files(
+            files=PYSCRIPT_PINS if files is None else files,
+            cache_directory=cache,
+            transport=httpx2.MockTransport(answer),
+        )
+
+    def test_the_pinned_files_are_fetched_checked_and_kept(self, tmp_path):
+        requested: list[str] = []
+
+        def answer(request: httpx2.Request) -> httpx2.Response:
+            requested.append(str(request.url))
+            return httpx2.Response(200, content=pyscript_offline_zip(contents=PYSCRIPT_CONTENTS))
+
+        folder = self.fetch(cache=tmp_path / 'cache', answer=answer)
+
+        assert {path.name: path.read_bytes() for path in folder.iterdir()} == PYSCRIPT_CONTENTS
+        assert requested == [build_browser_bundle.PYSCRIPT_OFFLINE_URL]
+
+    def test_the_pinned_release_is_the_one_the_url_names(self):
+        assert build_browser_bundle.PYSCRIPT_OFFLINE_URL.endswith(
+            f'/{PYSCRIPT_RELEASE}/offline_{PYSCRIPT_RELEASE}.zip'
+        )
+        assert {'core.js', 'core.css'} <= set(build_browser_bundle.PYSCRIPT_FILES)
+        assert all(
+            re.fullmatch(r'[0-9a-f]{64}', sha256)
+            for sha256 in build_browser_bundle.PYSCRIPT_FILES.values()
+        )
+
+    def test_kept_files_are_not_fetched_again(self, tmp_path):
+        def answer(request: httpx2.Request) -> httpx2.Response:
+            return httpx2.Response(200, content=pyscript_offline_zip(contents=PYSCRIPT_CONTENTS))
+
+        self.fetch(cache=tmp_path / 'cache', answer=answer)
+
+        def refuse(request: httpx2.Request) -> httpx2.Response:
+            message = f'asked for kept files: {request.url}'
+            raise AssertionError(message)
+
+        folder = self.fetch(cache=tmp_path / 'cache', answer=refuse)
+
+        assert (folder / 'core.js').read_bytes() == b'core'
+
+    def test_a_wrong_hash_is_refused_and_nothing_is_kept(self, tmp_path):
+        """A file whose bytes are not the pinned ones stops the build, naming it."""
+        tampered = {**PYSCRIPT_CONTENTS, 'core.js': b'tampered core'}
+
+        def answer(request: httpx2.Request) -> httpx2.Response:
+            return httpx2.Response(200, content=pyscript_offline_zip(contents=tampered))
+
+        cache = tmp_path / 'cache'
+        with pytest.raises(build_browser_bundle.PyScriptMismatchError, match=r'core\.js.*pinned'):
+            self.fetch(cache=cache, answer=answer)
+
+        assert not (cache / PYSCRIPT_RELEASE).exists()
+
+    def test_a_damaged_kept_file_is_fetched_again(self, tmp_path):
+        def answer(request: httpx2.Request) -> httpx2.Response:
+            return httpx2.Response(200, content=pyscript_offline_zip(contents=PYSCRIPT_CONTENTS))
+
+        cache = tmp_path / 'cache'
+        folder = self.fetch(cache=cache, answer=answer)
+        (folder / 'core.css').write_bytes(b'damaged')
+
+        folder = self.fetch(cache=cache, answer=answer)
+
+        assert (folder / 'core.css').read_bytes() == b'css'
+
+    def test_a_file_the_release_lacks_is_refused_naming_it(self, tmp_path):
+        without = {name: PYSCRIPT_CONTENTS[name] for name in ('core.js', 'core.css')}
+
+        def answer(request: httpx2.Request) -> httpx2.Response:
+            return httpx2.Response(200, content=pyscript_offline_zip(contents=without))
+
+        with pytest.raises(build_browser_bundle.PyScriptMismatchError, match=r'chunk-AbC\.js'):
+            self.fetch(cache=tmp_path / 'cache', answer=answer)
+
+    def test_a_failed_answer_is_refused_naming_the_url(self, tmp_path):
+        def answer(request: httpx2.Request) -> httpx2.Response:
+            return httpx2.Response(503)
+
+        with pytest.raises(
+            build_browser_bundle.PyScriptMismatchError, match=r'HTTP 503 from https'
+        ):
+            self.fetch(cache=tmp_path / 'cache', answer=answer)
+
+    def test_an_answer_that_is_not_a_zip_is_refused(self, tmp_path):
+        def answer(request: httpx2.Request) -> httpx2.Response:
+            return httpx2.Response(200, content=b'<html>a captive portal</html>')
+
+        with pytest.raises(build_browser_bundle.PyScriptMismatchError, match='not a zip'):
+            self.fetch(cache=tmp_path / 'cache', answer=answer)
+
+
+class TestNoPageLoadsFromPyScriptDotNet:
+    """A page, and everything the builder writes beside it, names no pyscript.net address.
+
+    The defect class: a page whose load depends on a third-party CDN, which then fails a PR that
+    touched nothing in the browser (PR #436, jobs 9214 and 9217). The cure: every page loads
+    PyScript from its own folder, so the check holds for every game and every file written.
+    """
+
+    def test_the_page_template_names_no_pyscript_net_address(self):
+        template = (build_browser_bundle.BROWSER_DIRECTORY / 'index.html').read_text(
+            encoding='utf-8'
+        )
+
+        assert 'pyscript.net' not in template
+
+    @pytest.mark.parametrize('game', sorted(GAMES))
+    def test_a_games_bundle_loads_pyscript_from_its_own_folder(self, game, tmp_path, mocker):
+        mocker.patch.object(build_browser_bundle, 'write_engine_archive', return_value=0)
+        wheel_path = tmp_path / WHEEL_NAME
+        wheel_path.write_bytes(b'')
+        site = tmp_path / 'site'
+
+        build_browser_bundle.write_bundle(
+            game=game,
+            output_directory=site,
+            wheel_path=wheel_path,
+            fetched=stand_in_fetched_files(directory=tmp_path),
+            arguments=[],
+        )
+
+        page = (site / 'index.html').read_text(encoding='utf-8')
+        assert 'href="pyscript/core.css"' in page
+        assert 'src="pyscript/core.js"' in page
+        for path in site.rglob('*'):
+            is_pyscripts_own = path.is_relative_to(site / 'pyscript')
+            if path.is_file() and not is_pyscripts_own and path.suffix != '.whl':
+                assert 'pyscript.net' not in path.read_text(encoding='utf-8'), path
+        assert sorted(path.name for path in (site / 'pyscript').iterdir()) == sorted((
+            *build_browser_bundle.PYSCRIPT_FILES,
+            'LICENSE',
+        ))
+
+    def test_the_licence_shipped_with_it_is_apache_2(self, tmp_path, mocker):
+        mocker.patch.object(build_browser_bundle, 'write_engine_archive', return_value=0)
+        wheel_path = tmp_path / WHEEL_NAME
+        wheel_path.write_bytes(b'')
+
+        build_browser_bundle.write_bundle(
+            game='paddleslap',
+            output_directory=tmp_path / 'site',
+            wheel_path=wheel_path,
+            fetched=stand_in_fetched_files(directory=tmp_path),
+            arguments=[],
+        )
+
+        licence = (tmp_path / 'site' / 'pyscript' / 'LICENSE').read_text(encoding='utf-8')
+        assert licence.lstrip().startswith('Apache License\n')
+        assert 'Version 2.0, January 2004' in licence
+
+
 def test_the_bundle_carries_the_client_wheels_and_its_config_names_them(tmp_path, mocker):
     """The wheels go beside pygame-ce's in wheels/, and boot_config.json lists them in order."""
     mocker.patch.object(build_browser_bundle, 'write_engine_archive', return_value=0)
@@ -500,7 +708,7 @@ def test_the_bundle_carries_the_client_wheels_and_its_config_names_them(tmp_path
         game='paddleslap',
         output_directory=tmp_path / 'site',
         wheel_path=wheel_path,
-        download_client_wheel_paths=client_wheels,
+        fetched=stand_in_fetched_files(directory=tmp_path, client_wheels=client_wheels),
         arguments=[],
     )
 
@@ -681,7 +889,7 @@ class TestGeneratedFiles:
             game='two-archive-game',
             output_directory=tmp_path / 'site',
             wheel_path=wheel_path,
-            download_client_wheel_paths=(),
+            fetched=stand_in_fetched_files(directory=tmp_path),
             arguments=[],
         )
 
@@ -706,7 +914,7 @@ class TestGeneratedFiles:
                 game='missing-package-game',
                 output_directory=tmp_path / 'site',
                 wheel_path=wheel_path,
-                download_client_wheel_paths=(),
+                fetched=stand_in_fetched_files(directory=tmp_path),
                 arguments=[],
             )
 
@@ -739,7 +947,7 @@ class TestGeneratedFiles:
             game='two-archive-game',
             output_directory=tmp_path / 'site',
             wheel_path=wheel_path,
-            download_client_wheel_paths=(),
+            fetched=stand_in_fetched_files(directory=tmp_path),
             arguments=[],
         )
 
@@ -763,10 +971,10 @@ class TestGeneratedFiles:
             'font_download_wheels': ['httpx2-1.0-py3-none-any.whl'],
         }
 
-    def test_render_page_fills_the_title_and_pyscript_release(self):
-        page = render_page(template='<title>$title</title> $pyscript_release', game='paddleslap')
+    def test_render_page_fills_the_title(self):
+        page = render_page(template='<title>$title</title>', game='paddleslap')
 
-        assert page == f'<title>Paddle Slap</title> {PYSCRIPT_RELEASE}'
+        assert page == '<title>Paddle Slap</title>'
 
     def test_every_game_module_has_its_scene_class(self):
         """The table names real modules and classes (what boot.py imports in the browser).
@@ -856,6 +1064,11 @@ class TestMain:
         mocker.patch.object(
             build_browser_bundle, 'fetched_download_client_wheels', return_value=tuple(paths)
         )
+        mocker.patch.object(
+            build_browser_bundle,
+            'fetched_pyscript_files',
+            return_value=stand_in_pyscript_directory(directory=tmp_path),
+        )
         return paths
 
     def test_main_writes_the_bundle_with_a_given_wheel(self, tmp_path):
@@ -879,6 +1092,7 @@ class TestMain:
             'glitchygames.zip',
             'index.html',
             'paddleslap.zip',
+            'pyscript',
             'pyscript.toml',
             'touch_controls.js',
             'wheels',
@@ -2721,7 +2935,9 @@ def test_the_games_site_is_stamped_with_its_commit_and_its_games(tmp_path, mocke
     site = tmp_path / 'site'
 
     build_browser_bundle.write_site(
-        output_directory=site, wheel_path=tmp_path / WHEEL_NAME, download_client_wheel_paths=()
+        output_directory=site,
+        wheel_path=tmp_path / WHEEL_NAME,
+        fetched=stand_in_fetched_files(directory=tmp_path),
     )
 
     stamp = json.loads((site / build_browser_bundle.SITE_STAMP_NAME).read_text())
@@ -2762,7 +2978,7 @@ def unpacked_bundle(*, game: str, directory: Path) -> Path:
         game=game,
         output_directory=site,
         wheel_path=wheel_path,
-        download_client_wheel_paths=(),
+        fetched=stand_in_fetched_files(directory=directory),
         arguments=[],
     )
     unpacked = directory / 'unpacked'
