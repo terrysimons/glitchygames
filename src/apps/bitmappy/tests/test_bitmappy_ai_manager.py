@@ -4356,6 +4356,14 @@ class TestStoppingAWatchedWorker:
 class TestNoSemaphoresAreLeaked:
     """What every real run is checked for: the resource tracker has nothing to unlink."""
 
+    @pytest.mark.skipif(
+        sys.platform == 'win32',
+        reason=(
+            "POSIX's named semaphores outlive a killed process and the resource tracker unlinks "
+            'them; on Windows they are kernel handles the system frees at exit (PR #437, CI job '
+            '9237)'
+        ),
+    )
     def test_a_child_that_ends_with_queues_open_is_reported_as_leaking_semaphores(self):
         """The check every real run has: a leak fails the test, as a worker's queues once did."""
         program = (
@@ -4366,6 +4374,22 @@ class TestNoSemaphoresAreLeaked:
 
         with pytest.raises(AssertionError, match=LEAKED_SEMAPHORES_WARNING):
             run_in_a_child(program=program, argument={})
+
+    @pytest.mark.skipif(
+        sys.platform != 'win32',
+        reason='the Windows half of the test above: POSIX reports the leak',
+    )
+    def test_on_windows_a_child_that_ends_with_queues_open_has_nothing_to_report(self):
+        """Windows frees a killed process's semaphores (kernel handles): the check stays quiet."""
+        program = (
+            'import json, multiprocessing, os; '
+            'queue = multiprocessing.Queue(); '
+            'print(json.dumps({}), flush=True); os._exit(0)'
+        )
+
+        exit_code, _result = run_in_a_child(program=program, argument={})
+
+        assert exit_code == ExitCode.SUCCESS
 
     def test_a_child_that_closes_its_queues_leaves_no_semaphores(self):
         """The same run, ended in an orderly way, has nothing to report."""
