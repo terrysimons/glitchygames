@@ -240,7 +240,7 @@ class DiskSoundCache:
         """
         path = self.path_for(identity_key=identity_key)
         try:
-            data = path.read_bytes()
+            data = disk_cache_files.read_whole(path=path)
         except OSError:
             return None
         cached = _parse(data=data, sample_rate=sample_rate, frame_count=frame_count)

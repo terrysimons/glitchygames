@@ -32,6 +32,7 @@ nav:
       - How We Test Playback: "architecture/playback/testing.md"
     - Engine Context: "architecture/engine_context.md"
     - Sound: "architecture/sound.md"
+    - Sprite Cache: "architecture/sprite_cache.md"
     - Multi-Controller System: "multi_controller_system.md"
     - Code Complexity: "quality/complexity.md"
     - Replay Performance: "quality/performance.md"

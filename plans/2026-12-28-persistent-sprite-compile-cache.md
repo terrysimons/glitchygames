@@ -7,7 +7,13 @@ plans/future-work.md, "A persistent sprite compile cache".
 
 Build status (2026-12-28): step 0 (`scripts/benchmark_sprite_cache.py`) and step 1 (frame images by
 array write, the load split into plan and frame) are built and measured: cold load 27-32% shorter,
-bugs/2026-12-28-sprite-frame-images-were-built-pixel-by-pixel.md. Steps 2-6 are not started.
+bugs/2026-12-28-sprite-frame-images-were-built-pixel-by-pixel.md. Step 1b (the shared kit) is built.
+Step 2 (2026-12-29, branch `fix/sprite-cache-disk-layer-and-format`): `sprites/disk_cache.py`, the
+file format, its read and write, the game-then-engine lookup, `is_engine_file`, the compile-version
+guard (`tests/test_sprite_compile_version.py`) and docs/architecture/sprite_cache.md are built,
+behind a call nothing makes yet. Surfaces are rebuilt on read, not stored (step 4 measures). Not in
+step 2, left for step 3: the `ContextSlot` for a context's layers, the harness's root setting, the
+subclass check of decision 7, the `--sprite-cache` option. Steps 3-6 are not started.
 
 ## Intent
 
@@ -220,6 +226,12 @@ browser's first visit, costs no disk, and the cache needs the same builder for d
    does not override a loader step (decision 7); the JSON block reads back equal to what was
    written (checked at write time, in memory, before the file is made); the compile is not empty
    by an error. A text the loader refuses raises every time and writes nothing, as today.
+
+   **Extension (owner, 2026-12-29), for step 3:** a compile that logged any ERROR (the skipped or
+   bad `[[transition]]` entries the state machine reports, `game.animation.state_machine`) is
+   never stored either, nor is one with any repair: otherwise a later launch would load it from
+   disk with no ERROR logged and the bad entry would go unnoticed after the first run. Step 3
+   detects it while the compile runs (it cannot be seen from the finished compile) and tests it.
 
 7. **Subclasses.** The loader steps a class may override are listed once (`build_color_map` and
    the others `compiled_sprites.py` names). The disk layer is used for a class only when none of
