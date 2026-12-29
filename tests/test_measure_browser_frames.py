@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import asyncio.constants
+import contextlib
 import io
 import json
 import socket
@@ -49,11 +50,14 @@ from scripts.measure_browser_frames import (
 )
 from scripts.measure_browser_sprite_cache import (
     VARIANTS,
+    largest_gaps,
     load_seconds,
     measure_visit,
     medians,
     visit_figures,
 )
+from websockets.asyncio.server import serve
+from websockets.exceptions import ConnectionClosed
 
 from glitchygames.browser_platform import BROWSER_PLATFORM
 from glitchygames.fonts.font_loading_screen import DOWNLOAD_CHOICE_KEYS
@@ -1013,6 +1017,57 @@ def test_the_figures_come_in_milliseconds_with_the_hitch_count():
         'first_frames_mean_ms': 20.0,
         'first_frames_max_ms': 30.0,
         'busy_ms_by_scene': {'LoadingScene': 40.0, 'TitleScene': 500.0},
+        'largest_gaps': [
+            {
+                'at_seconds': 0.5,
+                'scene_before': 'LoadingScene',
+                'scene_after': 'TitleScene',
+                'gap_ms': 2000.0,
+                'frame_ms': 10.0,
+                'slowest_phase': None,
+                'slowest_phase_ms': 0.0,
+            },
+            {
+                'at_seconds': 0.0,
+                'scene_before': 'LoadingScene',
+                'scene_after': 'LoadingScene',
+                'gap_ms': 500.0,
+                'frame_ms': 30.0,
+                'slowest_phase': None,
+                'slowest_phase_ms': 0.0,
+            },
+        ],
+    }
+
+
+def test_the_largest_gaps_name_the_frame_before_each_with_its_scene_and_slowest_phase():
+    """A maximum interval alone does not say what ran: the gap's frame and its slowest phase do.
+
+    The 2026-12-29 warm visit's 97 ms was FeatureCardScene's ``update_scene`` phase.
+    """
+    rows = [
+        {'start': 5.0, 'duration': 0.001, 'scene': 'A', 'phases': {'update_scene': 0.001}},
+        {
+            'start': 5.0167,
+            'duration': 0.097,
+            'scene': 'A',
+            'phases': {'dt_tick': 0.0005, 'update_scene': 0.0965},
+        },
+        {'start': 5.1137, 'duration': 0.001, 'scene': 'B', 'phases': {}},
+        {'start': 5.1304, 'duration': 0.001, 'scene': 'B', 'phases': {}},
+    ]
+
+    gaps = largest_gaps(rows=rows, count=2)
+
+    assert [gap['gap_ms'] for gap in gaps] == [97.0, 16.7]
+    assert gaps[0] == {
+        'at_seconds': 0.02,
+        'scene_before': 'A',
+        'scene_after': 'B',
+        'gap_ms': 97.0,
+        'frame_ms': 97.0,
+        'slowest_phase': 'update_scene',
+        'slowest_phase_ms': 96.5,
     }
 
 
@@ -1068,3 +1123,106 @@ def test_a_visit_is_timed_from_the_click_and_records_the_window_and_the_load():
     assert record['load_seconds'] >= SPRITE_CACHE_ROWS[0]['start'] - SPRITE_CACHE_ROWS[-1]['start']
     assert record['window'] == '1024x768'
     assert session.sent[0] == ('Page.navigate', {'url': 'http://x/'})
+
+
+# --- a headed Chrome's page runs: not hidden, not throttled (2026-12-29 triage)
+#
+# Evidence (a headed Chrome started as chrome_command did, three runs of a two-second
+# requestAnimationFrame count on about:blank): without the flags and without Page.bringToFront the
+# page's visibilityState was "hidden" and it ran 0 animation frames, so the game never ticked and
+# the tool waited at the font download prompt until its bound; with the three flags it ran 241
+# frames (120 Hz); bringToFront alone gave about 90, as the window was still treated as occluded.
+
+
+UNTHROTTLING_FLAGS = (
+    '--disable-backgrounding-occluded-windows',
+    '--disable-renderer-backgrounding',
+    '--disable-background-timer-throttling',
+)
+
+
+@pytest.mark.parametrize('headed', [True, False])
+def test_chrome_is_started_with_the_flags_that_keep_its_page_running(
+    tmp_path: Path, *, headed: bool
+):
+    """Both modes carry the flags: a window behind another (or the desktop's) must not pause."""
+    command = chrome_command(chrome='chrome', profile_directory=tmp_path, headed=headed)
+
+    for flag in UNTHROTTLING_FLAGS:
+        assert flag in command
+
+
+def test_keeping_a_page_running_brings_it_to_the_front_and_emulates_focus():
+    """The page is shown and focused before the game loads, as it is for a player."""
+    session = StandInSession(events=[])
+
+    asyncio.run(measure_browser_frames.keep_page_running(session=session))
+
+    assert session.sent == [
+        ('Page.bringToFront', {}),
+        ('Emulation.setFocusEmulationEnabled', {'enabled': True}),
+    ]
+
+
+class RecordingPageServer:
+    """A DevTools page target over a real WebSocket: answers every command, records the methods."""
+
+    def __init__(self) -> None:
+        """Start with no commands seen."""
+        self.methods: list[str] = []
+
+    async def handle(self, connection: Any) -> None:
+        """Answer each command with an empty result."""
+        # The client's bound ends the run mid-conversation: it closes the connection with an error
+        with contextlib.suppress(ConnectionClosed):
+            async for raw_message in connection:
+                message = json.loads(raw_message)
+                self.methods.append(message['method'])
+                await connection.send(json.dumps({'id': message['id'], 'result': {}}))
+
+
+async def methods_sent_before_the_page_loads(*, drive: Any, server: RecordingPageServer) -> None:
+    """Run ``drive(url)`` against the recording page target until its one-second bound."""
+    async with serve(server.handle, '127.0.0.1', 0) as listener:
+        port = listener.sockets[0].getsockname()[1]
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(1):
+                await drive(f'ws://127.0.0.1:{port}')
+
+
+def test_the_frame_measurement_shows_the_page_before_it_navigates(mocker):
+    """measure_page keeps the page running before Page.navigate (the game's first frame)."""
+    server = RecordingPageServer()
+
+    async def drive(address: str) -> None:
+        targets = mocker.AsyncMock(return_value=[{'type': 'page', 'webSocketDebuggerUrl': address}])
+        mocker.patch.object(measure_browser_frames, 'devtools_targets_when_answered', targets)
+        await measure_browser_frames.measure_page(
+            devtools_port=1, url='http://x/', trace_path=None, echo_console=False
+        )
+
+    asyncio.run(methods_sent_before_the_page_loads(drive=drive, server=server))
+
+    assert 'Page.bringToFront' in server.methods
+    assert server.methods.index('Page.bringToFront') < server.methods.index('Page.navigate')
+    assert 'Emulation.setFocusEmulationEnabled' in server.methods
+
+
+def test_the_sprite_cache_measurement_shows_the_page_before_it_navigates(mocker):
+    """measure_visits keeps the page running before the first visit's Page.navigate."""
+    server = RecordingPageServer()
+
+    async def drive(address: str) -> None:
+        port = mocker.AsyncMock(return_value=1)
+        targets = mocker.AsyncMock(return_value=[{'type': 'page', 'webSocketDebuggerUrl': address}])
+        mocker.patch.object(measure_browser_sprite_cache, 'devtools_port_when_listening', port)
+        mocker.patch.object(measure_browser_sprite_cache, 'devtools_targets_when_answered', targets)
+        await measure_browser_sprite_cache.measure_visits(
+            chrome_errors=io.StringIO(), visits=1, url='http://x/', echo_console=False, presses=()
+        )
+
+    asyncio.run(methods_sent_before_the_page_loads(drive=drive, server=server))
+
+    assert 'Page.bringToFront' in server.methods
+    assert server.methods.index('Page.bringToFront') < server.methods.index('Page.navigate')
+    assert 'Emulation.setFocusEmulationEnabled' in server.methods

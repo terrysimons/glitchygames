@@ -48,11 +48,17 @@ methods the compile runs, listed once in `LOADER_STEPS`; a test follows every `s
 from the compile and fails when the list and the loader differ, so a new step cannot be missed.
 
 The loading card's slices (`compile_file_in_slices`) read first too, and a compile that took
-slices is stored when the last one ends. A file read from disk does no work but yields the slices
-a compile yields: the file holds each slice's cost (`slice_costs`), so the card, which counts work
-in pieces and never in time, takes the same ticks cold and warm. Without that a warm launch's card
-would finish early and start building the next stage's sprites sooner, and what a recording holds
-could depend on the cache (the replay test caught exactly this).
+slices is stored when the last one ends. A file read from disk yields the slices a compile yields:
+the file holds each slice's cost (`slice_costs`), so the card, which counts work in pieces and
+never in time, takes the same ticks cold and warm. Without that a warm launch's card would finish
+early and start building the next stage's sprites sooner, and what a recording holds could depend
+on the cache (the replay test caught exactly this). The read's work is spread over those slices
+as a compile's is (`DiskSpriteCache.read_in_slices`): the file is checked and cut into frame rows
+before the first slice, then each slice builds one more frame. A read that did it all in its first
+slice was one frame the size of the whole sprite (Zombies' dex, 94 frames: 97 ms in the browser
+against the compile's largest slice of 41 ms;
+bugs/2026-12-29-warm-sprite-cache-read-was-one-frame.md). `read` is the same generator run to its
+end, for the loads that wait for nobody.
 
 ## Where the files are
 
@@ -199,14 +205,42 @@ first neighborhood (12 sprites cached; the title alone loads none):
 The first visit's writes cost nothing measurable (no extra stall). The second visit's read saves
 about 70 ms of frame work over a 12-second run (the loading card counts its work in pieces, never
 in time, so the wall time of the load is the same cold and warm: 0.12-0.14 s of load after the
-click on the second visit, either way), and every warm run had one frame of about 97 ms against
-50 ms without the cache (not explained: not diagnosed). Brave Adventurer, Mr. Muncher and the
-Zombies title load no cacheable sprite, so they show nothing. Two things not done: headed Chrome
-(it stalled before the first frame in this session, every time; headless ticks at 60 Hz, which
-hides 120 Hz judder, and it is what this comparison, same tool and window on both sides, used)
-and the Raspberry Pi. The owner decides whether it goes on; the way to measure again is
-`uv run python -m scripts.measure_browser_sprite_cache zombies-aint-my-neighbors --any-scene
---press-enter 3,5 --runs 3 -- --crt-power-on off` (add `--headed` on a desktop session).
+click on the second visit, either way). Every warm run also had one frame of about 97 ms against
+41-50 ms without the cache. That frame is the read of Zombies' `dex.toml` (94 frames), which did
+its whole rebuild in one slice (timed in the page: 93 ms of decode; the other eleven files 1-18
+ms); fixed by spreading the read over the slices (above). Brave Adventurer, Mr. Muncher and the
+Zombies title load no cacheable sprite, so they show nothing. Not done: the Raspberry Pi.
+
+**Headed, 2026-12-29, after that fix** (headed Chrome 159 on the Mac, window 1024x768 at device
+pixel ratio 2, so 60 Hz frames, the machine's load average 16-25 on a shared Mac, three runs per
+variant alternating, two visits per profile, `--any-scene --press-enter 3,5`, a build with
+`--crt-power-on off`; a first headed run before the fix, load 60-108, had 97.9 and 98.7 ms):
+
+| Visit | What | `ram` (cache off) | `disk` (cache on) |
+|---|---|---|---|
+| 1 (nothing stored) | longest frame interval, three runs | 42.9, 44.7, 43.3 ms | 43.0, 43.8, 42.9 ms |
+| 1 | Feature card scene frame time, median | 331.5 ms | 367.2 ms |
+| 1 | Neighborhood frame time, median | 404.2 ms | 400.5 ms |
+| 2 (stored) | longest frame interval, three runs | 41.1, 44.0, 41.0 ms | 47.7, 49.3, 48.0 ms |
+| 2 | Feature card scene frame time, median | 318.7 ms | 276.2 ms |
+| 2 | Neighborhood frame time, median | 240.2 ms | 236.0 ms |
+| 2 | Title scene frame time, median | 200.2 ms | 201.5 ms |
+| 2 | load after the click | 0.106 s | 0.108 s |
+
+(Frame time is the work inside frames, summed over a scene's frames in the 8-second window.) So on
+a warm visit the cache saves about 45 ms of frame work, a first visit pays about 32 ms of
+frame work for its writes (spread: its longest frame is the cache-off run's), and a warm visit's
+longest frame is 6-8 ms over the cache-off run's (the frame where the neighborhood begins; not
+diagnosed further). It is off by default
+(`browser_boot.set_the_sprite_cache`): the gain is small against the card's fixed length. The
+tool is `uv run python -m scripts.measure_browser_sprite_cache zombies-aint-my-neighbors
+--any-scene --press-enter 3,5 --runs 3 --headed -- --crt-power-on off`; each visit's record holds
+`largest_gaps` (the frames before its three longest gaps, their scene and slowest phase) and the
+figures file is `build/browser-measure/<game>-sprite-cache/figures.json` or `--output`. Headed
+Chrome is started with the flags that keep the page running behind other windows
+(`measure_browser_frames.UNTHROTTLED_FLAGS`) and brought to the front
+(`keep_page_running`); before 2026-12-29 it ran no frames at all in a window the desktop did not
+show (bugs/2026-12-29-headed-chrome-measurement-stalled.md).
 
 ## Sizes and times
 

@@ -450,7 +450,7 @@ class TestRunProbe:
         assert writer.call_args.kwargs['probe_settings'] is None
         assert writer.call_args.kwargs['game'] == 'paddleslap'
         run = runner.call_args.kwargs['run']
-        assert run.extra_arguments == browser_probe.UNTHROTTLED_FLAGS
+        assert run.extra_arguments == browser_probe.PROBE_WINDOW_FLAGS
         assert run.url == 'http://127.0.0.1:1/paddleslap/'
         assert run.timeout_seconds == 30.0 + steps_seconds(options=options_for(tmp_path=tmp_path))
 

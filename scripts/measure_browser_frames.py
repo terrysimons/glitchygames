@@ -110,6 +110,16 @@ TRACE_CATEGORIES: Final = (
     'cc',
     'gpu',
 )
+# Chrome flags that keep the page running at full speed whatever the desktop shows. A headed
+# Chrome started without them, behind another window or from a process that is not the desktop's
+# front app, reports the page ``visibilityState`` "hidden" and runs no animation frames at all
+# (measured 2026-12-29: 0 frames in two seconds, against 241 with them), so the game never ticks
+# and the run waits for its bound. They cost a headless run nothing.
+UNTHROTTLED_FLAGS: Final = (
+    '--disable-backgrounding-occluded-windows',
+    '--disable-renderer-backgrounding',
+    '--disable-background-timer-throttling',
+)
 # The key that answers the font loader's download prompt with Download (glitchygames/fonts/
 # font_loading_screen.py: D or 1), as DevTools' Input.dispatchKeyEvent takes it: its DOM key and
 # code, and the legacy keyCode Emscripten hands SDL
@@ -456,6 +466,17 @@ class DevToolsSession:
         return result.get('result', {}).get('value')
 
 
+async def keep_page_running(*, session: DevToolsSession) -> None:
+    """Show the page and give it focus, as a player's tab is, before the game loads.
+
+    Chrome's ``UNTHROTTLED_FLAGS`` stop it pausing a window it thinks is hidden; this also brings
+    the tab to the front and makes the page believe it is focused (no ``blur`` pause, a document
+    that ``hasFocus``). Every driver that loads a game in Chrome calls it before navigating.
+    """
+    await session.send('Page.bringToFront')
+    await session.send('Emulation.setFocusEmulationEnabled', enabled=True)
+
+
 async def click_start_overlay(*, session: DevToolsSession) -> None:
     """Click the middle of the page's start overlay (a real mouse click, as a player's).
 
@@ -547,6 +568,7 @@ async def measure_page(
             await session.send('Runtime.enable')
             await session.send('Page.enable')
             await session.send('Log.enable')
+            await keep_page_running(session=session)
             if trace_path is not None:
                 await session.send(
                     'Tracing.start',
@@ -659,6 +681,7 @@ def chrome_command(
             if blocked_hosts
             else []
         ),
+        *UNTHROTTLED_FLAGS,
         '--remote-debugging-port=0',
         f'--user-data-dir={profile_directory}',
         '--no-first-run',

@@ -25,7 +25,7 @@ from glitchygames.checks import required
 from glitchygames.display_mode import set_display_mode
 from glitchygames.engine_context import EngineContext, current_context
 from glitchygames.sprites import disk_cache, sprite_toml
-from glitchygames.sprites.animated import AnimatedSprite
+from glitchygames.sprites.animated import AnimatedSprite, SliceResult
 from glitchygames.sprites.compiled_sprites import (
     ENGINE_SPRITE_CACHE,
     SHARED_SPRITE_FIELDS,
@@ -738,8 +738,8 @@ def test_the_game_layer_is_read_before_the_engine_layer(tmp_path: Path, mocker: 
     layers = make_layers(tmp_path)
     kept(layers.game, text=STATIC_TOML)
     kept(layers.engine, text=STATIC_TOML)
-    engine_read = mocker.spy(layers.engine, 'read')
-    game_read = mocker.spy(layers.game, 'read')
+    engine_read = mocker.spy(layers.engine, 'read_in_slices')
+    game_read = mocker.spy(layers.game, 'read_in_slices')
 
     assert layers.read(text=STATIC_TOML, source_name='s', sprite_class=AnimatedSprite)
 
@@ -1348,6 +1348,104 @@ def test_a_compile_loaded_by_the_loading_cards_slices_is_stored_and_read_with_th
     loaded = AnimatedSprite(groups=None)
     loaded.load(str(sprite_file))
     assert 'walk' in loaded._animations
+
+
+@pytest.mark.usefixtures('display')
+def test_a_file_read_by_the_loading_cards_slices_does_its_work_across_the_slices(
+    disk_sprite_cache: Path, tmp_path: Path, mocker: MockerFixture
+):
+    """A warm read builds a frame a slice, as a compile does; it never does all of it in one.
+
+    Bug (2026-12-29): the read ran whole before the first slice, so a big sprite's (Zombies' dex,
+    94 frames) read was one 97 ms frame in the browser, against a compile's 41 ms largest slice.
+    The invariant: no slice holds more than one frame's work, and the first slice does not
+    finish the sprite.
+    """
+    sprite_file = tmp_path / 'walker.toml'
+    sprite_file.write_text(ANIMATED_TOML, encoding='utf-8')
+    list(AnimatedSprite.compile_file_in_slices(filename=str(sprite_file)))
+    a_new_launch()
+    frames_made = mocker.spy(AnimatedSprite, 'freeze_frame_for_compile')
+    frame_count = 3
+
+    frames_made_at_each_slice = [
+        frames_made.call_count
+        for _cost in AnimatedSprite.compile_file_in_slices(filename=str(sprite_file))
+    ]
+
+    assert frames_made.call_count == frame_count
+    assert frames_made_at_each_slice[0] < frame_count
+    steps = [
+        later - earlier
+        for earlier, later in zip(
+            [0, *frames_made_at_each_slice], frames_made_at_each_slice, strict=False
+        )
+    ]
+    assert max(steps) <= 1
+
+
+def test_a_read_that_finds_no_file_yields_no_slice_and_leaves_no_result(tmp_path: Path):
+    """A miss is known before the first slice: a loading card falls through to the compile."""
+    layers = make_layers(tmp_path)
+    result: SliceResult[CompiledSprite] = SliceResult()
+
+    slices = list(
+        layers.read_in_slices(
+            text=STATIC_TOML, source_name='s', sprite_class=AnimatedSprite, result=result
+        )
+    )
+
+    assert slices == []
+    assert not result.was_made()
+
+
+def test_a_read_in_slices_yields_the_stored_costs_and_makes_what_a_read_makes(tmp_path: Path):
+    """Sliced or whole, a read gives the same compile, and the slices are the stored costs."""
+    layers = make_layers(tmp_path)
+    compiled = compile_text(text=ANIMATED_TOML, source_name=SOURCE_NAME)
+    assert layers.game.write(text=ANIMATED_TOML, sprite_class=AnimatedSprite, compiled=compiled)
+    result: SliceResult[CompiledSprite] = SliceResult()
+
+    slices = list(
+        layers.read_in_slices(
+            text=ANIMATED_TOML,
+            source_name=SOURCE_NAME,
+            sprite_class=AnimatedSprite,
+            result=result,
+        )
+    )
+
+    assert result.was_made()
+    assert slices == list(compiled.slice_costs)
+    whole = layers.read(text=ANIMATED_TOML, source_name=SOURCE_NAME, sprite_class=AnimatedSprite)
+    assert whole is not None
+    assert compile_differences(expected=result.made(), actual=whole) == []
+
+
+def test_a_file_with_fewer_stored_slices_than_frames_still_reads_whole(tmp_path: Path):
+    """Work no stored slice carries is done after the last: the read never leaves a frame out.
+
+    A file's ``slice_costs`` come from a compile, so they outnumber its frames; this one is
+    written with none, as a file made by a future compiler that slices differently might be.
+    """
+    layers = make_layers(tmp_path)
+    compiled = compile_text(text=ANIMATED_TOML, source_name=SOURCE_NAME).model_copy(
+        update={'slice_costs': ()}
+    )
+    assert layers.game.write(text=ANIMATED_TOML, sprite_class=AnimatedSprite, compiled=compiled)
+    result: SliceResult[CompiledSprite] = SliceResult()
+
+    slices = list(
+        layers.read_in_slices(
+            text=ANIMATED_TOML,
+            source_name=SOURCE_NAME,
+            sprite_class=AnimatedSprite,
+            result=result,
+        )
+    )
+
+    assert slices == []
+    assert compile_differences(expected=compiled, actual=result.made()) == []
 
 
 @pytest.mark.usefixtures('display')

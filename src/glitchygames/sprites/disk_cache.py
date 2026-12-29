@@ -105,7 +105,12 @@ from glitchygames.engine_context import (
     capture_list_items,
     current_context,
 )
-from glitchygames.sprites.animated import AnimatedSprite, FrameAnchor
+from glitchygames.sprites.animated import (
+    AnimatedSprite,
+    FrameAnchor,
+    SliceResult,
+    run_slices_to_the_end,
+)
 from glitchygames.sprites.compiled_sprites import CompiledSprite, compiled_sprite_bytes, sprite_key
 from glitchygames.sprites.frame_plan import FramePlan, frame_from_plan
 from glitchygames.sprites.pixel_utils import frame_pixels_from_rows
@@ -652,24 +657,73 @@ def _glyph_planes(*, document: SpriteDocument, planes: bytes) -> list[list[tuple
     return rows_of_animations
 
 
-def _compiled_from(
-    *, document: SpriteDocument, planes: bytes, text: str, source_name: str
-) -> CompiledSprite:
-    """Build a compile from a file's parts: the plan read back, then the load's second half.
+class _ReadPlan(NamedTuple):
+    """What a good file holds, checked and ready to build frames from (``_read_plan``)."""
+
+    document: SpriteDocument
+    rows_of_animations: list[list[tuple[str, ...]]]
+    frame_anchor: FrameAnchor
+
+
+def _read_plan(*, data: bytes, key: str) -> _ReadPlan | None:
+    """Check a file for the read it is asked for (rule 5) and cut its planes into frame rows.
+
+    Everything that can refuse a file is here, before any frame is built: once a plan is
+    returned, ``_compiled_in_slices`` cannot fail, so a read that has begun yielding slices never
+    has to become a miss.
+
+    Returns:
+        The plan, or None for a file that is damaged, or was written under another format
+        version, compile version, pygame-ce or key.
+    """
+    container, _problem = split_file(data=data)
+    if container is None:
+        return None
+    if (
+        container.format_version != SPRITE_CACHE_FORMAT_VERSION
+        or container.compile_version != SPRITE_COMPILE_VERSION
+        or container.pygame_version != pygame.version.ver
+        or container.key_digest != bytes.fromhex(key)
+    ):
+        return None
+    try:
+        document = SpriteDocument.model_validate_json(container.document_json, strict=True)
+        return _ReadPlan(
+            document=document,
+            rows_of_animations=_glyph_planes(document=document, planes=container.planes),
+            frame_anchor=FrameAnchor[document.frame_anchor],
+        )
+    except ValueError, KeyError:
+        # A JSON block that is not a SpriteDocument, planes that do not fit it, or an animation
+        # anchor this build does not have
+        return None
+
+
+def _compiled_in_slices(
+    *, plan: _ReadPlan, text: str, source_name: str, result: SliceResult[CompiledSprite]
+) -> Generator[None]:
+    """Build a compile from a checked file: the plan read back, then the load's second half.
 
     The frames are made as a fresh compile makes them (rule 4): each frame's pixels from its
     rows and the color map (``frame_pixels_from_rows``), its image by ``frame_from_plan``, its
     drawn surface and frozen pixels by ``AnimatedSprite.freeze_frame_for_compile``.
 
-    Returns:
-        The compile.
+    Args:
+        plan: The checked file.
+        text: The sprite file's TOML text; the compile's ``loaded_text``.
+        source_name: What the text came from; the compile's ``pixel_rows_source``.
+        result: Where the compile is left, by the piece of work after the last frame's.
+
+    Yields:
+        None, after each frame is built: the read's pieces of work (``DiskSpriteCache.
+        read_in_slices`` spreads them over the slices the compile took).
     """
+    document = plan.document
     color_map = dict(document.color_map)
-    rows_of_animations = _glyph_planes(document=document, planes=planes)
     animations: dict[str, tuple[SpriteFrame, ...]] = {}
     drawn_surfaces: dict[tuple[str, int], pygame.Surface] = {}
     for (name, entries), rows_of_frames in zip(
-        document.animations.items(), rows_of_animations, strict=True
+        document.animations.items(), plan.rows_of_animations, strict=True
     ):
         frames: list[SpriteFrame] = []
         for index, (entry, rows) in enumerate(zip(entries, rows_of_frames, strict=True)):
@@ -691,15 +745,16 @@ def _compiled_from(
             )
             drawn_surfaces[name, index] = AnimatedSprite.freeze_frame_for_compile(frame)
             frames.append(frame)
+            yield
         animations[name] = tuple(frames)
-    return CompiledSprite(
+    compiled = CompiledSprite(
         name=document.name,
         description=document.description,
         tags=document.tags,
         default_hitbox=None
         if document.default_hitbox is None
         else pygame.Rect(document.default_hitbox),
-        frame_anchor=FrameAnchor[document.frame_anchor],
+        frame_anchor=plan.frame_anchor,
         color_budget=document.color_budget,
         color_palette=document.color_palette,
         animations=_read_only(animations),
@@ -721,6 +776,20 @@ def _compiled_from(
         ),
         slice_costs=document.slice_costs,
     )
+    result.make(compiled)
+
+
+def _advance(*, work: Generator[None]) -> bool:
+    """Run one piece of ``_compiled_in_slices``.
+
+    Returns:
+        Whether the work has ended (there was no piece left to run).
+    """
+    try:
+        next(work)
+    except StopIteration:
+        return True
+    return False
 
 
 def _read_only[KeyT, ValueT](mapping: dict[KeyT, ValueT]) -> MappingProxyType[KeyT, ValueT]:
@@ -778,7 +847,9 @@ class DiskSpriteCache:
         return disk_cache_files.file_path(directory=self._directory, key=key, suffix=SPRITE_SUFFIX)
 
     def read(self, *, text: str, source_name: str, sprite_class: type) -> CompiledSprite | None:
-        """Read a text's compile, if a good file holds it (rule 5).
+        """Read a text's compile, if a good file holds it (rule 5), all at once.
+
+        The same read as ``read_in_slices``, run to its end: for a load that waits for nobody.
 
         Args:
             text: The sprite file's TOML text; the compile's ``loaded_text``.
@@ -790,16 +861,61 @@ class DiskSpriteCache:
             format version, compile version, pygame-ce or key, is deleted so the next compile
             rewrites it. Nothing is written.
         """
+        result: SliceResult[CompiledSprite] = SliceResult()
+        run_slices_to_the_end(
+            self.read_in_slices(
+                text=text, source_name=source_name, sprite_class=sprite_class, result=result
+            )
+        )
+        return result.made() if result.was_made() else None
+
+    def read_in_slices(
+        self,
+        *,
+        text: str,
+        source_name: str,
+        sprite_class: type,
+        result: SliceResult[CompiledSprite],
+    ) -> Generator[int]:
+        """Read a text's compile a slice at a time, yielding the slices the compile took.
+
+        A file keeps what each slice of its compile cost (``slice_costs``), so a loading card
+        reading it takes the ticks a compile would, whatever the cache holds (decision 11). The
+        read's own work is spread over those slices, a frame's build to a slice: before the first
+        slice the file is checked and cut into frame rows (the zlib block, the JSON block, the
+        planes), then each slice builds one more frame, and the slices left over do nothing. A
+        read that did it all before its first slice was one frame the size of the whole sprite:
+        Zombies' dex (94 frames) took 97 ms in the browser's first warm frame against the
+        compile's largest slice of 41 ms (bugs/2026-12-29-warm-sprite-cache-read-was-one-frame.md).
+
+        Args:
+            text: The sprite file's TOML text; the compile's ``loaded_text``.
+            source_name: What the text came from; the compile's ``pixel_rows_source``.
+            sprite_class: The class of the sprite loading it.
+            result: Where the compile is left when the read ends; left empty for a miss, which
+                yields nothing (a damaged or foreign file is deleted, as ``read`` says).
+
+        Yields:
+            int: Each stored slice's cost, in pieces.
+        """
         key = disk_key(text=text, sprite_class=sprite_class)
         path = self.path_for(key=key)
         try:
             data = disk_cache_files.read_whole(path=path)
         except OSError:
-            return None
-        compiled = _read_compiled(data=data, key=key, text=text, source_name=source_name)
-        if compiled is None:
+            return
+        plan = _read_plan(data=data, key=key)
+        if plan is None:
             path.unlink(missing_ok=True)
-        return compiled
+            return
+        work = _compiled_in_slices(plan=plan, text=text, source_name=source_name, result=result)
+        ended = False
+        for cost in plan.document.slice_costs:
+            if not ended:
+                ended = _advance(work=work)
+            yield cost
+        while not ended:
+            ended = _advance(work=work)
 
     @contextlib.contextmanager
     def write_lock(self, *, text: str, sprite_class: type) -> Generator[bool]:
@@ -874,33 +990,6 @@ class DiskSpriteCache:
         )
 
 
-def _read_compiled(*, data: bytes, key: str, text: str, source_name: str) -> CompiledSprite | None:
-    """Read a file's compile, refusing anything rule 5 does not allow.
-
-    Returns:
-        The compile, or None.
-    """
-    container, _problem = split_file(data=data)
-    if container is None:
-        return None
-    if (
-        container.format_version != SPRITE_CACHE_FORMAT_VERSION
-        or container.compile_version != SPRITE_COMPILE_VERSION
-        or container.pygame_version != pygame.version.ver
-        or container.key_digest != bytes.fromhex(key)
-    ):
-        return None
-    try:
-        document = SpriteDocument.model_validate_json(container.document_json, strict=True)
-        return _compiled_from(
-            document=document, planes=container.planes, text=text, source_name=source_name
-        )
-    except ValueError, KeyError:
-        # A JSON block that is not a SpriteDocument, planes that do not fit it, or an animation
-        # anchor this build does not have
-        return None
-
-
 class SpriteDiskLayers:
     """A context's two layers: the game's folder and the engine's (rule 8)."""
 
@@ -916,7 +1005,7 @@ class SpriteDiskLayers:
         self.engine = engine
 
     def read(self, *, text: str, source_name: str, sprite_class: type) -> CompiledSprite | None:
-        """Read a text's compile from the game's folder, then the engine's.
+        """Read a text's compile from the game's folder, then the engine's, all at once.
 
         The text is the same compile in both, so the order changes only which copy is read, never
         the sprite: the game's copy wins when both exist.
@@ -929,11 +1018,40 @@ class SpriteDiskLayers:
         Returns:
             The compile, or None when neither folder has a good file.
         """
+        result: SliceResult[CompiledSprite] = SliceResult()
+        run_slices_to_the_end(
+            self.read_in_slices(
+                text=text, source_name=source_name, sprite_class=sprite_class, result=result
+            )
+        )
+        return result.made() if result.was_made() else None
+
+    def read_in_slices(
+        self,
+        *,
+        text: str,
+        source_name: str,
+        sprite_class: type,
+        result: SliceResult[CompiledSprite],
+    ) -> Generator[int]:
+        """Read as ``read`` does, a slice at a time (``DiskSpriteCache.read_in_slices``).
+
+        Args:
+            text: The sprite file's TOML text.
+            source_name: What the text came from.
+            sprite_class: The class of the sprite loading it.
+            result: Where the compile is left; empty when neither folder has a good file (which
+                yields nothing).
+
+        Yields:
+            int: Each stored slice's cost, in pieces, of the first folder that has a good file.
+        """
         for layer in (self.game, self.engine):
-            compiled = layer.read(text=text, source_name=source_name, sprite_class=sprite_class)
-            if compiled is not None:
-                return compiled
-        return None
+            yield from layer.read_in_slices(
+                text=text, source_name=source_name, sprite_class=sprite_class, result=result
+            )
+            if result.was_made():
+                return
 
     def layer_for(self, *, source_path: Path | str | None) -> DiskSpriteCache:
         """Pick the layer a compile of a source file is written to (rule 8).
