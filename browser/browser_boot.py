@@ -13,10 +13,11 @@ pyscript.toml lists them) into the working directory. ``main`` then:
    compiled sounds and downloaded fonts are kept (and the sprite cache's, when a build turns it on:
    ``set_the_sprite_cache``, off in a normal bundle), so a later visit reads them instead of
    compiling or downloading again; loads what earlier visits stored, and flushes after every
-   save (``observe_disk_save_changes``), after each burst of written sounds and stored fonts
-   (``observe_sound_writes``, ``observe_font_writes``) and when the page is hidden; enables the
-   page's "Clear saved data" button (``browser_storage.install_clear_saved_data_button``: it
-   empties those folders and reloads); installs the page's clipboard
+   save (``observe_disk_save_changes``), after each burst of files any engine cache kind writes
+   (``engine_cache_kinds.ENGINE_CACHE_KINDS``: sound, font, sprite) and when the
+   page is hidden; enables the page's "Clear saved data" button
+   (``browser_storage.install_clear_saved_data_button``: it empties those
+   folders and reloads); installs the page's clipboard
    (browser_clipboard.py), the player's own files (browser_user_files.py: a file picker to
    open, downloads to save) and the font download client's installer (browser_font_client.py:
    the client's wheels, in the bundle, are installed only after the player presses Download);
