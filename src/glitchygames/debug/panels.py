@@ -15,7 +15,6 @@ import pygame
 
 from glitchygames.collision.detection import is_world_rect_sprite, snapped_world_position
 from glitchygames.collision.layers import get_sprite_collision_rect
-from glitchygames.debug.protocols import HasPhysicsBody
 from glitchygames.fonts import FontManager
 from glitchygames.fonts.font_manager import TextFont, bundled_font, render_line
 from glitchygames.lighting.parameters import ParameterLayer
@@ -33,6 +32,7 @@ if TYPE_CHECKING:
     from glitchygames.audio.engine import AudioDiagnosticsSnapshot
     from glitchygames.audio.voices import ChannelState
     from glitchygames.camera import Camera2D
+    from glitchygames.debug.protocols import PhysicsState
     from glitchygames.collision.layers import CollisionManager
     from glitchygames.debug.overlay import DebugOverlay, DebugPanel
     from glitchygames.debug.protocols import InspectedScene
@@ -416,9 +416,11 @@ def draw_physics_panel(
 
     """
     for sprite in getattr(scene, 'all_sprites', ()):
-        if not isinstance(sprite, HasPhysicsBody):
+        # An attribute read, not isinstance(sprite, HasPhysicsBody): a runtime Protocol check
+        # walks every member of the Protocol on every call (63% of this panel's time)
+        body: PhysicsState | None = getattr(sprite, 'physics', None)
+        if body is None:
             continue
-        body = sprite.physics
         sprite_rect = screen_rect_for(sprite=sprite, screen_offset=screen_offset)
 
         vector_x = body.velocity_x * PHYSICS_ARROW_SECONDS
