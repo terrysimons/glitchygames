@@ -25,7 +25,7 @@ sequenceDiagram
 
     INIT->>PARSER: ArgumentParser("Bitmappy version 1.0")
     INIT->>ENGINE: GameEngine.args(parser)
-    Note over ENGINE: Layer 1<br/>Graphics Options (19)<br/>Diagnostics Options (70, 4 hidden)<br/>Feature Flags (2)
+    Note over ENGINE: Layer 1<br/>Graphics Options (20)<br/>Diagnostics Options (70, 4 hidden)<br/>Feature Flags (2)
     loop for each of the 12
         ENGINE->>MANAGERS: manager.args(parser)
     end
@@ -58,7 +58,7 @@ flowchart TB
     L1 --> L2 --> L3
 ```
 
-In `--help` (Bitmappy's or Paddle Slap's) the groups hold 19 Graphics, 66 Diagnostics (4 more
+In `--help` (Bitmappy's or Paddle Slap's) the groups hold 20 Graphics, 66 Diagnostics (4 more
 hidden), 2 Feature Flags, 2 Controller, 7 Font, 5 Game and 2 Midi options, then the game's own; the
 eight empty groups are left out. Most of the Diagnostics options are the recording, replay and
 measurement tools' ([Tool flags](#tool-flags)). The
@@ -303,6 +303,7 @@ Added by `GameEngine.args()` in `src/glitchygames/engine/game_engine.py`.
 - `--live-voice-pool LIVE_VOICE_POOL` (`int`): mixer channels reserved for real-time synth voices (default: 4)
 - `--sound-channels SOUND_CHANNELS` (`int`): mixer channels reserved for the sound library (scene_manager.audio) (default: 32)
 - `--sound-cache {none,ram,disk}` (`choice`, default `disk`): how compiled sounds are kept: none (compiled again at every play), ram (in memory) or disk (in memory and in the game's own cache folder, `<root>/<game package>/sounds/<render version>/`, so a later launch compiles nothing; `GLITCHYGAMES_SOUND_CACHE_ROOT` names the root: unset is the platform's cache folder, empty is no disk layer, which runs as ram; in the browser the root is IndexedDB-backed, so sounds outlive the page). Replay-local: a recording replays under any mode
+- `--sprite-cache {ram,disk}` (`choice`, default `disk`): how compiled sprites are kept: ram (in memory) or disk (in memory and in the game's own cache folder, `<root>/<game package>/sprites/<compile version>/`, with the engine's own sprites once in `<root>/engine/`, so a later launch skips most of the sprite loading; `GLITCHYGAMES_SPRITE_CACHE_ROOT` names the root: unset is the platform's cache folder, empty is no disk layer, which runs as ram). The memory layer is never optional, so there is no `none`. Replay-local: a recording replays under either mode ([Sprite cache](sprite_cache.md))
 - `--sound-cache-memory MB` (`int`, default `256`): megabytes the ram sound cache may hold before the least recently played idle sounds go
 - `--crt-power-on-sound {on,off}` (`choice`, default `on`): play the CRT power-on sequence with its sound
 - `--crt-power-on {auto,on,off}` (`choice`): show the game's canvas switching on like a CRT before the game starts: auto (when someone can see it, so not on SDL's dummy driver or before a replay, audit, rebaseline or recording), on (always; refused with a replay or a recording) or off. Not given: the `GLITCHYGAMES_CRT_POWER_ON` environment variable (the test harness sets it to `off`, `tests/sdl_defaults.py`), else auto

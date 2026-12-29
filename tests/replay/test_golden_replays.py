@@ -28,6 +28,7 @@ pause (``GAMES_WITHOUT_A_PAUSE``) is exempt from pausing, with its reason.
 
 from __future__ import annotations
 
+import os
 from typing import TYPE_CHECKING, Any
 
 import pygame
@@ -40,11 +41,13 @@ from scripts.record_scripted_session import (
 )
 from scripts.workspace_packages import members_in_layer, workspace_members
 
+from glitchygames.exit_codes import ExitCode
 from glitchygames.logical_names import logical_name
 from glitchygames.recording import EVENT_BATCHES_FIELD, EXTERNAL_ORIGIN, INTERNAL_ORIGIN
 from glitchygames.replay.driver import GAME_HEADER_FIELD
-from glitchygames.replay.tools.children import recording_console_script
+from glitchygames.replay.tools.children import recording_console_script, replay_recording_headless
 from glitchygames.scenes.builtin_scenes.pause_scene import PauseScene
+from glitchygames.sprites.disk_cache import SPRITE_CACHE_ROOT_VARIABLE, SPRITE_SUFFIX
 from glitchygames.tracing import TraceReader, read_trace_result
 from tests.replay.golden_replay_controls import (
     ENGINE_SCENE_CONTROLS,
@@ -56,7 +59,7 @@ from tests.replay.golden_replay_controls import (
     _controls_from_action_maps,
 )
 from tests.workspace_expectations import EXPECTED_GAME_CONSOLE_SCRIPTS, GAMES_LAYER
-from tests.workspace_goldens import every_games_golden
+from tests.workspace_goldens import every_games_golden, every_golden_and_bundled_demo
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -274,3 +277,95 @@ def test_every_golden_replay_pauses_resumes_and_ends_with_the_games_own_quit(gam
     assert quits, f'{game} golden replay never quits'
     assert {origin for _frame_number, origin in quits} == {INTERNAL_ORIGIN}
     assert {frame_number for frame_number, _origin in quits} == {frames[-1]['frame']}
+
+
+# --- The sprite cache (plans/2026-12-28-persistent-sprite-compile-cache.md, build step 3) ------
+
+# A file's time, set before the warm run (1970-01-12): a read leaves it, a rewrite would not
+LONG_AGO = 1_000_000.0
+RECORDINGS = every_golden_and_bundled_demo(project_root=PROJECT_ROOT)
+# Where each recording's replay keeps its compiled sprites under ``--sprite-cache disk``: the
+# game's folder (its scene class's top-level package), plus the engine's when the replay loads one
+# of the engine's own sprite files, or None when it loads no sprite file (Brave Adventurer's
+# Classic and Mr. Muncher draw their art in code; the demos draw text and shapes). Written out by
+# hand, so a recording that stops writing, or starts, fails
+SPRITE_FOLDERS: dict[tuple[str, str], tuple[str, ...] | None] = {
+    ('brave-adventurer', 'golden-classic.jsonl.gz'): None,
+    ('brave-adventurer', 'golden-papyrus.jsonl.gz'): ('brave_adventurer_papyrus',),
+    ('brave-adventurer', 'classic.jsonl.gz'): None,
+    ('brave-adventurer', 'papyrus.jsonl.gz'): ('brave_adventurer_papyrus',),
+    ('clockwork-keep', 'golden.jsonl.gz'): ('clockwork_keep',),
+    ('clockwork-keep', 'climb.jsonl.gz'): ('clockwork_keep',),
+    ('mr-muncher', 'golden.jsonl.gz'): None,
+    ('mr-muncher', 'chase.jsonl.gz'): None,
+    ('drawing-fire', 'golden.jsonl.gz'): ('drawing_fire',),
+    ('drawing-fire', 'battle.jsonl.gz'): ('drawing_fire',),
+    ('paddleslap', 'golden.jsonl.gz'): ('paddleslap',),
+    ('paddleslap', 'rally.jsonl.gz'): ('paddleslap',),
+    ('bitmappy', 'drawing.jsonl.gz'): ('bitmappy', 'engine'),
+    ('dt-demo', 'timing.jsonl.gz'): None,
+    ('joystick-demo', 'pad.jsonl.gz'): None,
+    ('text-input-demo', 'typing.jsonl.gz'): None,
+    ('zombies-aint-my-neighbors', 'golden.jsonl.gz'): ('zombies_aint_my_neighbors',),
+    ('zombies-aint-my-neighbors', 'golden-neighborhood.jsonl.gz'): ('zombies_aint_my_neighbors',),
+    ('zombies-aint-my-neighbors', 'neighborhood_four_kids.jsonl.gz'): (
+        'zombies_aint_my_neighbors',
+    ),
+}
+
+
+def test_every_golden_and_bundled_demo_has_its_sprite_folders_written_down():
+    """A new recording must say where its sprites go (or that it caches none)."""
+    assert {(console_script, path.name) for console_script, path in RECORDINGS} == set(
+        SPRITE_FOLDERS
+    )
+
+
+@pytest.mark.parametrize(
+    ('console_script', 'recording'),
+    RECORDINGS,
+    ids=[f'{console_script}-{path.name}' for console_script, path in RECORDINGS],
+)
+def test_every_recording_writes_its_sprites_cold_and_reads_them_back_warm_with_equal_frames(
+    console_script, recording, tmp_path, monkeypatch
+):
+    """The sprite cache's replay proof: cold writes, warm reads, no frame moves.
+
+    Run in children, so the option and the cache root (inherited from the environment) both
+    reach the replayed game. A miss on the warm run would compile and write its sprite again,
+    which replaces the file (a new inode) and gives it a new time; a hit writes nothing. So every
+    file keeping the time set before the warm run and its inode, and none added, means every
+    sprite was read back and none compiled again. Both runs match the recording, frame for
+    frame, with equal digests (``--replay-digest``): caching changes how long a load takes and
+    nothing else.
+    """
+    folders = SPRITE_FOLDERS[console_script, recording.name]
+    root = tmp_path / 'sprite-cache'
+    root.mkdir()
+    monkeypatch.setenv(SPRITE_CACHE_ROOT_VARIABLE, str(root))
+    digests = {run: tmp_path / f'{run}.digest' for run in ('cold', 'warm')}
+
+    def replay(run):
+        arguments = ('--sprite-cache', 'disk', '--replay-digest', str(digests[run]))
+        return replay_recording_headless(
+            console_script=console_script, path=recording, game_arguments=arguments
+        )
+
+    cold = replay('cold')
+    written = sorted(root.rglob(f'*{SPRITE_SUFFIX}'))
+    inodes = {path: path.stat().st_ino for path in written}
+    for path in written:
+        os.utime(path, (LONG_AGO, LONG_AGO))
+    warm = replay('warm')
+
+    assert cold.returncode == ExitCode.SUCCESS, cold.stdout
+    assert warm.returncode == ExitCode.SUCCESS, warm.stdout
+    assert digests['cold'].read_bytes()
+    assert digests['warm'].read_bytes() == digests['cold'].read_bytes()
+    if folders is None:
+        assert not written, 'a recording that loads no sprite file wrote one'
+        return
+    assert {path.relative_to(root).parts[0] for path in written} == set(folders)
+    assert sorted(root.rglob(f'*{SPRITE_SUFFIX}')) == written
+    assert all(path.stat().st_mtime == LONG_AGO for path in written), 'a sprite was written again'
+    assert {path: path.stat().st_ino for path in written} == inodes

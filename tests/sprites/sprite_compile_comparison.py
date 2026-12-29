@@ -72,6 +72,8 @@ def compile_differences(*, expected: CompiledSprite, actual: CompiledSprite) -> 
         for field in PLAIN_FIELDS
         if getattr(expected, field) != getattr(actual, field)
     ]
+    if expected.slice_costs != actual.slice_costs:
+        problems.append(f'slice_costs: {expected.slice_costs!r} != {actual.slice_costs!r}')
     if list(expected.animations) != list(actual.animations):
         return [*problems, 'animation names or order differ']
     for name, frames in expected.animations.items():

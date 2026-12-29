@@ -1,7 +1,8 @@
 """The disk layer of the sprite compile cache: compiled sprites kept between launches.
 
 plans/2026-12-28-persistent-sprite-compile-cache.md, build step 2: the layer and its file format,
-behind a call nothing makes yet (step 3 wires ``AnimatedSprite.load_text`` to it). It is the sound
+and, since step 3, the layers ``AnimatedSprite.load_text`` consults between the memory cache and the
+compile (``current_layers``). It is the sound
 cache's model (``audio/disk_cache.py``, the owner, 2026-12-28: "do it the same way we do for
 sound") and shares its code (``disk_cache_files``, ``cache_inventory_kinds``): the root variable's
 three states, the game folder rule, the atomic write, the write lock, the prune and the write
@@ -40,19 +41,29 @@ observers are the shared kit's, not copies. What is a sprite's is here:
    the system refuses is logged, never raised. Writers in several processes take the file's lock
    first (``DiskSpriteCache.write_lock``) and read again under it.
 7. What is never written (decision 6): a compile that repaired its text (``pixel_row_repairs``
-   is not empty: those are the warnings that name the source), a frame whose rows the load did
-   not keep, a compile the file cannot hold, and one whose JSON block does not read back equal
-   to what was written (checked in memory before the file is made: a ``game_tables`` value JSON
-   cannot give back, such as a TOML date). ``write`` then returns False and makes no file.
+   is not empty: those are the warnings that name the source), one that skipped a
+   ``[[transition]]`` entry (``skipped_transitions``: the state machine logged each as a warning
+   or an error, and a later launch loading the file would log nothing; the owner, 2026-12-29), a
+   frame whose rows the load did not keep, a compile the file cannot hold, and one whose JSON
+   block does not read back equal to what was written (checked in memory before the file is made:
+   a ``game_tables`` value JSON cannot give back, such as a TOML date). ``write`` then returns
+   False and makes no file.
 8. Lookup (decision 8): ``SpriteDiskLayers.read`` looks in the game's folder, then the engine's;
    ``write`` writes one file, into the engine's folder when the sprite's source file is inside
    the engine package's directory (``is_engine_file``), else into the game's. No other input
    decides the folder.
 
-Not here yet, by the plan's order: the call that makes ``load_text`` use this (step 3), the context
-slot that holds a context's layers (step 3), the folder sweeps and the tools (step 5), the browser
-mount (step 6). The write observers are held by each cache object, so this module has no module
-state.
+9. Which layers a load uses (``current_layers``, read at call time): none when
+   ``GLITCHYGAMES_SPRITE_CACHE_ROOT`` is empty or the running game's ``--sprite-cache`` is
+   ``ram``; else the layers of the running game's folder (its scene class's top-level package,
+   as the sound cache's, ``no-game`` with no game running) under the root, made once per root and
+   game in the engine context's ``SPRITE_DISK_LAYERS_SLOT`` and pruned to their limits as they
+   are made. A class that overrides a loader step (``LOADER_STEPS``) uses none
+   (``class_may_use_the_disk``, decision 7).
+
+Not here yet, by the plan's order: the folder sweeps of older compile versions and the tools
+(step 5), the browser mount (step 6). The write observers are held by each cache object, so the
+only module state is the context slot.
 
 This module imports numpy, pydantic, pygame, the standard library and
 ``glitchygames.disk_cache_files``, which imports ``filelock`` only when it takes a write lock
@@ -62,6 +73,7 @@ outside the browser.
 from __future__ import annotations
 
 import contextlib
+import enum
 import hashlib
 import logging
 import struct
@@ -78,6 +90,7 @@ import glitchygames
 from glitchygames import disk_cache_files
 from glitchygames.cache_inventory_kinds import CacheKind
 from glitchygames.checks import required
+from glitchygames.engine_context import ContextSlot, capture_dict_items, current_context
 from glitchygames.sprites.animated import AnimatedSprite, FrameAnchor
 from glitchygames.sprites.compiled_sprites import CompiledSprite, compiled_sprite_bytes, sprite_key
 from glitchygames.sprites.frame_plan import FramePlan, frame_from_plan
@@ -103,6 +116,9 @@ SPRITE_SUFFIX: Final[str] = '.gsc'
 SPRITE_CACHE_KIND: Final[CacheKind] = CacheKind(
     folder_name=SPRITES_FOLDER, file_suffix=SPRITE_SUFFIX
 )
+# The folder of a sprite loaded with no game running (a tool, a test, a script): the sound cache's
+# own name for it (audio.engine.NO_GAME_CACHE_FOLDER; a test checks they agree)
+NO_GAME_CACHE_FOLDER: Final[str] = 'no-game'
 # The limits of a game's folder (the owner's 64 MB: the whole shipped library is about 5 MB
 # compressed and mascot-demo's 43 sprites, the largest, 4.4 MB) and of the engine's
 DISK_CACHE_LIMIT_BYTES: Final[int] = 64 * 1024 * 1024
@@ -126,6 +142,74 @@ LENGTHS_SIZE: Final[int] = 12  # struct.calcsize(LENGTHS_LAYOUT), checked by its
 GLYPH_INDEX_DTYPES: Final[dict[int, str]] = {1: '<u1', 2: '<u2', 4: '<u4'}
 UTF32: Final[str] = 'utf-32-le'
 BYTES_PER_CODE_POINT: Final[int] = 4
+
+
+class SpriteCacheMode(enum.StrEnum):
+    """What ``--sprite-cache`` keeps compiled sprites in.
+
+    There is no ``none``: the memory layer is how sprites share their frames, so it is never
+    optional.
+    """
+
+    RAM = 'ram'
+    DISK = 'disk'
+
+
+# --sprite-cache's default (the owner, 2026-12-28: "do it the same way we do for sound")
+DEFAULT_SPRITE_CACHE: Final[SpriteCacheMode] = SpriteCacheMode.DISK
+
+# Rule 9, decision 7: the AnimatedSprite methods a compile runs (found from compile_text_in_slices
+# by following every ``self.<name>`` call; tests/sprites/test_sprite_disk_cache.py repeats that
+# search and fails on a method missing here or listed without being run). A class that defines
+# any of them in its own body loads as it always did, memory cache only
+LOADER_STEPS: Final[frozenset[str]] = frozenset({
+    '_apply_animation_loop_flag',
+    '_compile_of_this_load_in_slices',
+    '_convert_static_sprite',
+    '_create_optimized_surface',
+    '_create_toml_frame',
+    '_finish_load',
+    '_forget_what_an_editor_noted',
+    '_frame_logic_image',
+    '_get_current_surface',
+    '_load_text_in_slices',
+    '_load_toml_animations_in_slices',
+    '_log_animation_metadata',
+    '_log_frame_debug_info',
+    '_log_toml_load_results',
+    '_plan_toml_frame',
+    '_process_toml_animation_in_slices',
+    '_record_pixel_row_repairs',
+    '_set_initial_animation',
+    '_tinted',
+    '_update_surface_and_mark_dirty',
+    '_with_tint_and_alpha',
+    'build_color_map',
+    'compile_text_in_slices',
+    'get_current_frame',
+    'image',
+    'rect',
+})
+
+
+def class_may_use_the_disk(*, sprite_class: type) -> bool:
+    """Say whether a sprite class's compiles may be stored and read (decision 7).
+
+    Args:
+        sprite_class: The class of the sprite loading.
+
+    Returns:
+        False when the class, or a class between it and ``AnimatedSprite`` in its method
+        resolution order, defines a loader step (``LOADER_STEPS``): the compile is then that
+        class's own and stays in memory. True otherwise. Read at the call: classes are not kept.
+    """
+    for klass in sprite_class.__mro__:
+        if klass is AnimatedSprite:
+            return True
+        if not LOADER_STEPS.isdisjoint(klass.__dict__):
+            return False
+    # Not an AnimatedSprite at all: nothing here knows how it loads
+    return False
 
 
 def sprite_cache_root() -> Path | None:
@@ -230,7 +314,9 @@ class SpriteDocument(BaseModel):
     ``loaded_text`` is the caller's (the key's hash proves it is the same text) and
     ``pixel_rows_source`` the caller's source name; both are given to a read, not stored. The
     glyph table (``glyphs``, code points) and its index width (``glyph_bytes``) say how to read
-    the planes. Strict and ``extra='forbid'``: a stored file is validated like a request.
+    the planes; ``slice_costs`` is what each slice of the compile cost, so a loading card reading
+    the file takes the ticks a compile would. Strict and ``extra='forbid'``: a stored file is
+    validated like a request.
     """
 
     model_config = ConfigDict(frozen=True, extra='forbid', strict=True)
@@ -254,6 +340,7 @@ class SpriteDocument(BaseModel):
     is_one_sprite: bool
     glyphs: tuple[int, ...]
     glyph_bytes: int
+    slice_costs: tuple[int, ...]
 
     @field_validator('frame_anchor')
     @classmethod
@@ -354,6 +441,7 @@ def _document_and_planes(*, compiled: CompiledSprite) -> tuple[SpriteDocument, b
         is_one_sprite=compiled.is_one_sprite,
         glyphs=tuple(glyphs.tolist()),
         glyph_bytes=glyph_bytes,
+        slice_costs=compiled.slice_costs,
     )
     return document, planes
 
@@ -366,10 +454,11 @@ def sprite_file_bytes(*, key: str, compiled: CompiledSprite) -> bytes | None:
         compiled: The compile.
 
     Returns:
-        The file's bytes, or None when the compile is never written: it repaired its text, a
-        frame's rows were not kept, or its JSON block does not read back equal.
+        The file's bytes, or None when the compile is never written: it repaired its text or
+        skipped a transition (it logged an error or a warning), a frame's rows were not kept, or
+        its JSON block does not read back equal.
     """
-    if compiled.pixel_row_repairs:
+    if compiled.pixel_row_repairs or compiled.skipped_transitions:
         return None
     try:
         split = _document_and_planes(compiled=compiled)
@@ -616,6 +705,7 @@ def _compiled_from(
         byte_count=compiled_sprite_bytes(
             animations=animations, drawn_surfaces=drawn_surfaces, text=text
         ),
+        slice_costs=document.slice_costs,
     )
 
 
@@ -743,6 +833,18 @@ class DiskSpriteCache:
             self._write_observers.notify(path=path)
         return written
 
+    def has(self, *, text: str, sprite_class: type) -> bool:
+        """Say whether a compile's file is in this folder (not whether it reads back).
+
+        Args:
+            text: The sprite file's TOML text.
+            sprite_class: The class of the sprite loading it.
+
+        Returns:
+            Whether the file exists.
+        """
+        return self.path_for(key=disk_key(text=text, sprite_class=sprite_class)).is_file()
+
     def size_bytes(self) -> int:
         """Total the folder's sprite files.
 
@@ -853,6 +955,35 @@ class SpriteDiskLayers:
             text=text, sprite_class=sprite_class, compiled=compiled
         )
 
+    def store(
+        self,
+        *,
+        text: str,
+        sprite_class: type,
+        compiled: CompiledSprite,
+        source_path: Path | str | None,
+    ) -> bool:
+        """Keep a fresh compile for later launches, if no other process just did (rule 8b).
+
+        The write lock of the file's folder is taken first, and the file looked for again under
+        it: a second process loading the same text at once writes nothing more.
+
+        Args:
+            text: The sprite file's TOML text.
+            sprite_class: The class of the sprite that compiled it.
+            compiled: The compile.
+            source_path: The path the text was read from, or None for a text with no file.
+
+        Returns:
+            Whether this call wrote the file (False when the compile is never written, another
+            process wrote it first, the lock timed out, or the system refused the write).
+        """
+        layer = self.layer_for(source_path=source_path)
+        with layer.write_lock(text=text, sprite_class=sprite_class) as held:
+            if not held or layer.has(text=text, sprite_class=sprite_class):
+                return False
+            return layer.write(text=text, sprite_class=sprite_class, compiled=compiled)
+
 
 def layers_in(*, root: Path, game: str) -> SpriteDiskLayers:
     """Make a game's two layers under a cache root, at this build's compile version.
@@ -880,3 +1011,85 @@ def layers_in(*, root: Path, game: str) -> SpriteDiskLayers:
             limit_bytes=ENGINE_DISK_CACHE_LIMIT_BYTES,
         ),
     )
+
+
+# Each engine context's layers, by (cache root, game folder): made on the first load that asks
+# for them, so a context's sprites go to its own game's folder (an Arcade tile's too). The layers
+# hold paths and limits only; a root a test points elsewhere is another entry
+SPRITE_DISK_LAYERS_SLOT: ContextSlot[dict[tuple[Path, str], SpriteDiskLayers | None]] = ContextSlot(
+    name='glitchygames.sprites.disk_cache.layers',
+    factory=dict,
+    capture=capture_dict_items,
+)
+
+
+def _running_game_folder_and_mode() -> tuple[str, SpriteCacheMode]:
+    """Read the engine context's game folder and ``--sprite-cache`` mode, at the call.
+
+    Returns:
+        The game's folder name (its scene class's top-level package, as the sound cache's: the
+        class the context's engine was given), or ``no-game`` with none running, and the mode
+        (``DEFAULT_SPRITE_CACHE`` with no engine).
+    """
+    # Imported here: the engine and the replay package import the sprites
+    from glitchygames.engine.game_engine import CURRENT_ENGINE_SLOT
+    from glitchygames.replay.tools.identity import game_package
+
+    game_engine = current_context().value(slot=CURRENT_ENGINE_SLOT).engine
+    if game_engine is None:
+        return NO_GAME_CACHE_FOLDER, DEFAULT_SPRITE_CACHE
+    mode = SpriteCacheMode(game_engine.options.get('sprite_cache', DEFAULT_SPRITE_CACHE.value))
+    game = game_engine.game
+    return (NO_GAME_CACHE_FOLDER if game is None else game_package(game=game)), mode
+
+
+def current_layers() -> SpriteDiskLayers | None:
+    """Find the layers a load now uses (rule 9), making them on the first ask.
+
+    Returns:
+        The running game's two layers, or None for no disk layer: ``--sprite-cache ram``, or
+        ``GLITCHYGAMES_SPRITE_CACHE_ROOT`` empty (the test harness's setting). New layers are
+        pruned to their limits as they are made; nothing is written by asking.
+    """
+    root = sprite_cache_root()
+    if root is None:
+        return None
+    game, mode = _running_game_folder_and_mode()
+    if mode is SpriteCacheMode.RAM:
+        return None
+    layers_by_folder = current_context().value(slot=SPRITE_DISK_LAYERS_SLOT)
+    if (root, game) not in layers_by_folder:
+        layers_by_folder[root, game] = _new_layers(root=root, game=game)
+    return layers_by_folder[root, game]
+
+
+def _new_layers(*, root: Path, game: str) -> SpriteDiskLayers | None:
+    """Make a game's layers and prune them to their limits.
+
+    Returns:
+        The layers, or None when the cache refuses the game's name (``engine``, or not one plain
+        name): that game's sprites then load as ``--sprite-cache ram`` does, said once.
+    """
+    try:
+        layers = layers_in(root=root, game=game)
+    except ValueError as error:
+        log.warning('--sprite-cache disk runs as ram for the game %r: %s', game, error)
+        return None
+    layers.game.prune()
+    layers.engine.prune()
+    return layers
+
+
+def disk_layers_for(*, sprite_class: type) -> SpriteDiskLayers | None:
+    """Find the layers a load by a class of sprite uses (rule 9, decision 7).
+
+    Args:
+        sprite_class: The class of the sprite loading.
+
+    Returns:
+        ``current_layers()``, or None when the class overrides a loader step (its compile stays
+        in memory) or there is no disk layer.
+    """
+    if not class_may_use_the_disk(sprite_class=sprite_class):
+        return None
+    return current_layers()

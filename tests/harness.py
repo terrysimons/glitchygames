@@ -31,6 +31,11 @@ os.environ.pop('GLITCHYGAMES_AI_USER_ROOT', None)
 # disk_sound_cache fixture (tests/disk_sound_cache.py), which points it at the test's own folder
 os.environ['GLITCHYGAMES_SOUND_CACHE_ROOT'] = ''
 
+# Likewise no test writes to the user's sprite cache folder (glitchygames/sprites/disk_cache.py):
+# an empty root turns --sprite-cache disk's disk layer off. A test of the disk layer asks for the
+# disk_sprite_cache fixture (tests/disk_sprite_cache.py)
+os.environ['GLITCHYGAMES_SPRITE_CACHE_ROOT'] = ''
+
 # Likewise no test writes to the user's font cache folder. The suite reads the folder
 # `glitchygames font-cache-fill` filled before it (nox's test sessions run the fill first; `nox -s
 # font-cache` alone; GLITCHYGAMES_FILLED_FONT_CACHE_FOLDER names it, default .cache/font-cache),
@@ -131,6 +136,7 @@ from glitchygames.render_target import RENDER_TARGET_SLOT
 from glitchygames.scenes import Scene, SceneManager
 from glitchygames.sprites.bitmappy_sprite import SINGLETONS_SLOT
 from glitchygames.sprites.compiled_sprites import ENGINE_SPRITE_CACHE
+from glitchygames.sprites.disk_cache import SPRITE_DISK_LAYERS_SLOT
 from glitchygames.sprites.sprite import SPRITE_COUNTERS_SLOT
 from glitchygames.ui.checkerboard import TRANSPARENCY_BACKDROP_SLOT
 from glitchygames.user_files import install_user_files
@@ -591,6 +597,10 @@ def _reset_all_singleton_instances():
 
     # The default context's singletons (glitchygames.sprites.bitmappy_sprite; audit C15)
     default_context().reset_value(slot=SINGLETONS_SLOT)
+
+    # No sprite cache folders are held (glitchygames.sprites.disk_cache): the next load finds its
+    # game's folder and the root again
+    default_context().reset_value(slot=SPRITE_DISK_LAYERS_SLOT)
 
     # Transparency shows as the checkerboard again (glitchygames.ui.checkerboard; an editor's
     # held key may have asked for magenta)

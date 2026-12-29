@@ -10,10 +10,19 @@ array write, the load split into plan and frame) are built and measured: cold lo
 bugs/2026-12-28-sprite-frame-images-were-built-pixel-by-pixel.md. Step 1b (the shared kit) is built.
 Step 2 (2026-12-29, branch `fix/sprite-cache-disk-layer-and-format`): `sprites/disk_cache.py`, the
 file format, its read and write, the game-then-engine lookup, `is_engine_file`, the compile-version
-guard (`tests/test_sprite_compile_version.py`) and docs/architecture/sprite_cache.md are built,
-behind a call nothing makes yet. Surfaces are rebuilt on read, not stored (step 4 measures). Not in
-step 2, left for step 3: the `ContextSlot` for a context's layers, the harness's root setting, the
-subclass check of decision 7, the `--sprite-cache` option. Steps 3-6 are not started.
+guard (`tests/test_sprite_compile_version.py`) and docs/architecture/sprite_cache.md are built.
+Surfaces are rebuilt on read, not stored (step 4 measures).
+Step 3 (2026-12-29, branch `fix/sprite-cache-wired-into-loading`): built. `AnimatedSprite.load_text`
+(and the loading card's `compile_file_in_slices`) consult the disk layer between the memory cache
+and the compile; `--sprite-cache {ram,disk}` (replay-local, default `disk`);
+`GLITCHYGAMES_SPRITE_CACHE_ROOT` (the harness sets it empty); the `disk_sprite_cache` fixture; the
+`SPRITE_DISK_LAYERS_SLOT` (layers by cache root and game folder, with its isolation check); decision
+7's `LOADER_STEPS` and the test that follows every `self.<name>` call of the compile; a compile that
+skipped a `[[transition]]` entry (counted by the state machine, whether or not it logged) is never
+stored, as the owner's rule of 2026-12-29 says; every golden and bundled demo replays cold then
+warm under `disk` with equal frame digests (`tests/replay/test_golden_replays.py`). Not in step 3,
+left for steps 4-6: the sweep of older compile versions' folders and the inventory (step 5), the
+tools (step 5), the browser (step 6). Steps 4-6 are not started.
 
 ## Intent
 

@@ -8,12 +8,50 @@ design is in
 [the persistent sprite compile cache plan](https://github.com/terrysimons/glitchygames/blob/main/plans/2026-12-28-persistent-sprite-compile-cache.md);
 it is the sound cache's model ([Sound](sound.md)), and shares its code.
 
-!!! warning "Built so far: the layer and its file format (build step 2)"
-    `src/glitchygames/sprites/disk_cache.py` reads and writes the files, but **nothing calls it yet**:
-    `AnimatedSprite.load_text` does not consult it, `--sprite-cache` and the harness's root
-    setting do not exist, and no file is written by running a game. What follows describes what
-    the module does when called. The later steps (the `load_text` call, the measurements, the
-    inventory and tools, the browser) are in the plan's build order.
+!!! note "Built so far: the layer, its file format and the load (build steps 2 and 3)"
+    `AnimatedSprite.load_text` consults the disk layer between the memory cache and the compile,
+    and the loading card's `compile_file_in_slices` does too. Not built yet: the inventory and the
+    five tools, the sweep of older compile versions' folders, the browser mount, and the
+    measurement of whether storing surfaces reads faster (the plan's steps 4-6).
+
+## Turning it on and off
+
+`--sprite-cache {ram,disk}` (default `disk`; no `none`: the memory layer is how sprites share
+their frames, so it is never optional). `ram` never reads or writes a file. The root is the
+environment variable below, so golden replays and demos run as child processes inherit it; the
+test harness sets it empty (no disk layer, as for sounds), and a test wanting the disk asks for
+the `disk_sprite_cache` fixture (`tests/disk_sprite_cache.py`), which points the root at a fresh
+folder and fails the test if nothing was written or read there. The option is replay-local
+([Gameplay replay](gameplay_replay.md)): a recording replays under either mode with the same
+frames.
+
+## What a load does
+
+On a miss in the memory cache, a load asks the layers for the text's compile; a hit goes to the
+memory cache like a compile (`ENGINE_SPRITE_CACHE.keep`), so sprites loaded from it share frames
+and copy on first read exactly as before. On a miss in both, the loader compiles as it always did,
+the memory cache keeps the compile, and the compile is stored: under the file's write lock, and
+only if no other process wrote it while this one compiled.
+
+Which layers a load uses (`current_layers`, read at the call, never at import): none when the root
+is empty or `--sprite-cache` is `ram`; else the running game's folder, named by the scene class's
+top-level package as the sound cache's is (`no-game` when no game is running: a tool, a script, a
+test), and the engine's. They are made once per root and game in the engine context's own slot
+(`'glitchygames.sprites.disk_cache.layers'`), so two games in one process, an Arcade's tiles, each
+write only under their own folder, and pruned to their limits as they are made. A game whose name
+the cache refuses (`engine`) runs as `ram`, said once.
+
+A class that overrides a step of the loader keeps today's behavior, memory cache only
+(`class_may_use_the_disk`: it is in the key, but its steps may do anything). The steps are the
+methods the compile runs, listed once in `LOADER_STEPS`; a test follows every `self.<name>` call
+from the compile and fails when the list and the loader differ, so a new step cannot be missed.
+
+The loading card's slices (`compile_file_in_slices`) read first too, and a compile that took
+slices is stored when the last one ends. A file read from disk does no work but yields the slices
+a compile yields: the file holds each slice's cost (`slice_costs`), so the card, which counts work
+in pieces and never in time, takes the same ticks cold and warm. Without that a warm launch's card
+would finish early and start building the next stage's sprites sooner, and what a recording holds
+could depend on the cache (the replay test caught exactly this).
 
 ## Where the files are
 
@@ -78,9 +116,19 @@ compile rewrites it. A read writes nothing.
 ## What is never written
 
 `write` returns False and makes no file for a compile that repaired its text
-(`pixel_row_repairs`), a frame whose rows the load did not keep, a compile the file cannot hold,
-or one whose JSON block does not read back equal to what was written (a `game_tables` value JSON
-cannot return, such as a TOML date). Those stay in the memory cache and compile every launch.
+(`pixel_row_repairs`), **one that skipped a `[[transition]]` entry**, a frame whose rows the load
+did not keep, a compile the file cannot hold, or one whose JSON block does not read back equal to
+what was written (a `game_tables` value JSON cannot return, such as a TOML date). Those stay in the
+memory cache and compile every launch.
+
+The skipped transitions are the reason for the rule the owner gave on 2026-12-29: the state
+machine logs each incomplete or unparsable transition (a warning, or an error for an expression
+that does not parse) while the compile runs, and a sprite loaded from the memory cache or a disk
+file logs nothing. A compile stored with one would load from the disk on the next launch with no
+error, and the bad entry would go unnoticed after the first run. So the state machine counts what
+it skips (`AnimationStateMachine.skipped_transition_count`, whether or not it logs, so a quiet log
+level cannot hide one), the compile carries the count (`CompiledSprite.skipped_transitions`), and
+a count that is not 0 is never stored: the sprite logs the same error on every launch.
 
 ## Sizes and times
 
