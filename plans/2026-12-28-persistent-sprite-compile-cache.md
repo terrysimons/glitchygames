@@ -43,6 +43,8 @@ with the cache off** (decision 9's condition, open question 3). The sprite root 
 about 70 ms of frame work over 12 s but has one 97 ms frame in every warm run (50 ms without); the
 loading card is paced by pieces, so the load's wall time is unchanged. Details and the way to
 re-measure: docs/architecture/sprite_cache.md, "In the browser". The owner decides on or off.
+The 97 ms frame was a warm read doing a 94-frame sprite's work in one slice; fixed 2026-12-29
+(`read_in_slices`), and headed numbers are in the same section (the cache stays off).
 
 
 ## Intent

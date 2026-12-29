@@ -94,6 +94,15 @@ class SliceResult[Result]:
         """Keep what the work made."""
         self._made = value
 
+    def was_made(self) -> bool:
+        """Say whether the work has set its result.
+
+        Returns:
+            False for work that ended without one (a disk read that found no good file).
+
+        """
+        return self._made is not None
+
     def made(self) -> Result:
         """Return what the work made.
 
@@ -2359,18 +2368,18 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         key = sprite_key(text=text, source_name=filename, sprite_class=cls)
         if ENGINE_SPRITE_CACHE.compiled(key=key) is not None:
             return
-        # The disk layer, as load_text consults it. A file read from it is compiled already, but it
-        # yields the slices a compile yields (stored with it, doing no work): a loading card takes
-        # the same ticks cold and warm, so what a recording holds never depends on the cache
+        # The disk layer, as load_text consults it. A file read from it yields the slices a compile
+        # yields (stored with it), its frames built one to a slice: a loading card takes the same
+        # ticks cold and warm, so what a recording holds never depends on the cache, and no tick
+        # holds the whole sprite's read
         layers = disk_layers_for(sprite_class=cls)
-        from_disk = (
-            None
-            if layers is None
-            else layers.read(text=text, source_name=filename, sprite_class=cls)
-        )
-        if from_disk is not None:
-            yield from from_disk.slice_costs
-            ENGINE_SPRITE_CACHE.keep(key=key, compiled=from_disk)
+        from_disk: SliceResult[CompiledSprite] = SliceResult()
+        if layers is not None:
+            yield from layers.read_in_slices(
+                text=text, source_name=filename, sprite_class=cls, result=from_disk
+            )
+        if from_disk.was_made():
+            ENGINE_SPRITE_CACHE.keep(key=key, compiled=from_disk.made())
             return
         blank = cls.__new__(cls)
         cls._set_up_without_a_file(blank)

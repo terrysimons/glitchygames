@@ -1913,14 +1913,6 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
   game loads through its own subclass compiles on the first launch and hits from the second: `fill`
   compiles as `SpriteFactory` loads (class `AnimatedSprite`). Covering them needs each game to
   declare its sprite classes (a list in the game's package, read by `fill`).
-- **A headed-Chrome browser measurement that does not stall** (2026-12-29). In this session
-  `scripts/measure_browser_sprite_cache.py --headed` (it starts Chrome as
-  `measure_browser_frames.py` does) stalled after the engine's options block, three times of three,
-  with Chrome idle: probably
-  animation frames paused for a window the desktop session does not show. Headless worked (60 Hz
-  ticks). Find out whether a visible window on an unlocked desktop runs, and whether Chrome's
-  `--disable-renderer-backgrounding` / `--disable-backgrounding-occluded-windows` flags let the
-  tool run headed unattended.
 - **A faster ball-collision pass** (2026-12-28). The multi-ball tests' collision pass tests every
   pair of balls every frame (`MultiBallTestBase.handle_ball_collisions`), so its cost grows with
   the square of the ball count: about 3.4 seconds per simulated second at 500 balls. The extreme

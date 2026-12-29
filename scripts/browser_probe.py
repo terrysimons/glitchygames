@@ -82,6 +82,7 @@ from scripts.measure_browser_frames import (
     devtools_targets_when_answered,
     find_chrome,
     in_daemon_thread,
+    keep_page_running,
     loader_screen_from_console,
     page_problem,
     report_from_console,
@@ -100,13 +101,9 @@ HOOKS_PATH: Final = Path(__file__).with_name('browser_probe_hooks.js')
 MARK_CALL: Final = 'window.__probe.mark'
 SNAPSHOT_EXPRESSION: Final = 'window.__probe.snapshot()'
 CALIBRATE_EXPRESSION: Final = 'window.__probe.calibrate()'
-# Chrome flags that keep a window's page running at full speed when it is behind another window
-UNTHROTTLED_FLAGS: Final = (
-    '--window-size=1100,900',
-    '--disable-backgrounding-occluded-windows',
-    '--disable-renderer-backgrounding',
-    '--disable-background-timer-throttling',
-)
+# The window the probe's Chrome opens (larger than measure_browser_frames.chrome_command's, which
+# also carries the flags that keep the page running: Chrome reads the last --window-size)
+PROBE_WINDOW_FLAGS: Final = ('--window-size=1100,900',)
 # The keys the probe presses, as DevTools' Input.dispatchKeyEvent takes them
 KEYS: Final = {
     'space': {'key': ' ', 'code': 'Space', 'windowsVirtualKeyCode': 32},
@@ -474,8 +471,7 @@ async def probe_connected(
     await session.send(
         'Page.addScriptToEvaluateOnNewDocument', source=HOOKS_PATH.read_text(encoding='utf-8')
     )
-    await session.send('Page.bringToFront')
-    await session.send('Emulation.setFocusEmulationEnabled', enabled=True)
+    await keep_page_running(session=session)
     if options.trace_path is not None:
         await session.send(
             'Tracing.start',
@@ -588,7 +584,7 @@ def run_probe(*, options: ProbeOptions) -> dict[str, Any]:
                 timeout_seconds=options.timeout_seconds + steps_seconds(options=options),
                 trace_path=options.trace_path,
                 echo_console=False,
-                extra_arguments=UNTHROTTLED_FLAGS,
+                extra_arguments=PROBE_WINDOW_FLAGS,
             ),
             drive=drive,
         )

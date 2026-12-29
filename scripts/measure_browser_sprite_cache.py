@@ -34,7 +34,9 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import itertools
 import json
+import operator
 import os
 import statistics
 import sys
@@ -55,6 +57,7 @@ from scripts.measure_browser_frames import (
     devtools_port_when_listening,
     devtools_targets_when_answered,
     find_chrome,
+    keep_page_running,
     run_until_report,
     served,
     write_measurement_bundle,
@@ -122,6 +125,39 @@ def busy_milliseconds_by_scene(*, rows: Sequence[dict[str, Any]]) -> dict[str, f
     return {scene: round(total, 1) for scene, total in totals.items()}
 
 
+def largest_gaps(*, rows: Sequence[dict[str, Any]], count: int = 3) -> list[dict[str, Any]]:
+    """Name the frames that sit before a visit's longest gaps between frame starts.
+
+    A maximum interval alone (the 2026-12-29 warm visit's 97 ms against 50 ms) does not say
+    whether the frame itself ran long (work inside it) or the page lost time between frames
+    (outside the game), nor which scene it fell in.
+
+    Args:
+        rows: The probe's measured frames, each with ``start``, ``duration``, ``scene``,
+            ``phases`` and ``game_time``.
+        count: How many gaps to report.
+
+    Returns:
+        The longest gaps, longest first: the seconds since the first measured frame, the scene
+        before and after the gap, the gap and the frame before it in milliseconds, and that
+        frame's slowest phase.
+    """
+    gaps: list[dict[str, Any]] = []
+    for earlier, later in itertools.pairwise(rows):
+        phases: dict[str, float] = earlier.get('phases') or {}
+        slowest = max(phases, key=phases.__getitem__) if phases else None
+        gaps.append({
+            'at_seconds': round(earlier['start'] - rows[0]['start'], 2),
+            'scene_before': earlier['scene'],
+            'scene_after': later['scene'],
+            'gap_ms': round((later['start'] - earlier['start']) * 1000, 1),
+            'frame_ms': round(earlier['duration'] * 1000, 1),
+            'slowest_phase': slowest,
+            'slowest_phase_ms': round(phases[slowest] * 1000, 1) if slowest else 0.0,
+        })
+    return sorted(gaps, key=operator.itemgetter('gap_ms'), reverse=True)[:count]
+
+
 def visit_figures(*, probe_report: dict[str, Any], load: float) -> dict[str, Any]:
     """Pick the figures a visit is compared by from its probe report.
 
@@ -155,6 +191,7 @@ def visit_figures(*, probe_report: dict[str, Any], load: float) -> dict[str, Any
         'first_frames_mean_ms': round(statistics.fmean(first), 2),
         'first_frames_max_ms': round(max(first), 2),
         'busy_ms_by_scene': busy_milliseconds_by_scene(rows=rows),
+        'largest_gaps': largest_gaps(rows=rows),
     }
 
 
@@ -274,6 +311,7 @@ async def measure_visits(
         try:
             for command in ('Runtime.enable', 'Page.enable', 'Log.enable'):
                 await session.send(command)
+            await keep_page_running(session=session)
             for _ in range(visits):
                 records.append(
                     await measure_visit(
