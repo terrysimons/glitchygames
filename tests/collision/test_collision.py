@@ -13,7 +13,11 @@ from glitchygames.collision import (
     get_collision_rect,
     get_collision_rect_with_margin,
 )
-from glitchygames.collision.bounds import opaque_bounds, trims_transparent_hitbox
+from glitchygames.collision.bounds import (
+    opaque_bounds,
+    sprite_opaque_bounds,
+    trims_transparent_hitbox,
+)
 from glitchygames.collision.detection import snapped_world_position
 from glitchygames.collision.layers import get_sprite_collision_rect
 from glitchygames.pixel_snap import PixelSnapMode, set_active_default_snap_mode
@@ -744,6 +748,42 @@ class TestSpritesCanDeclareAFixedImage:
             get_sprite_collision_rect(sprite)
 
         assert sprite.counted_image.measure_count == 10
+
+    def test_a_sprite_that_does_not_declare_it_is_never_asked_for_fixed_bounds(self, mocker):
+        """Declared or not is read from the class, so a sprite that does not say it costs no call.
+
+        Most sprites redraw, and every frame's hitbox asks about each; a method call to be told
+        "not fixed" is a fixed cost the small scenes pay for the declaration
+        (bugs/2026-12-28-small-scenes-paid-for-the-speed-round.md). A count of calls, not time.
+        """
+        redrawn = RedrawnWorldSprite(image=_counting_image(visible=pygame.Rect(2, 10, 6, 5)))
+        fixed = FixedImageWorldSprite(image=_counting_image(visible=pygame.Rect(2, 10, 6, 5)))
+        asked = mocker.spy(RootSprite, 'fixed_image_opaque_bounds')
+
+        for _ in range(10):
+            get_sprite_collision_rect(redrawn)
+        asked_for_the_redrawn = asked.call_count
+        for _ in range(10):
+            get_sprite_collision_rect(fixed)
+
+        assert asked_for_the_redrawn == 0
+        assert asked.call_count == 10
+
+    def test_a_declaring_stand_in_that_cannot_say_its_bounds_is_measured(self):
+        """A sprite that says it is fixed but gives no fixed bounds is measured like any other."""
+        image = _counting_image(visible=pygame.Rect(2, 10, 6, 5))
+
+        class NoMethod:
+            IMAGE_IS_FIXED = True
+
+        class AnswersNone:
+            IMAGE_IS_FIXED = True
+
+            def fixed_image_opaque_bounds(self):
+                return None
+
+        assert sprite_opaque_bounds(NoMethod(), image=image) == pygame.Rect(2, 10, 6, 5)
+        assert sprite_opaque_bounds(AnswersNone(), image=image) == pygame.Rect(2, 10, 6, 5)
 
     def test_a_screen_sprite_with_a_fixed_image_is_measured_once(self):
         """The rect-only path (no world position) uses the same declaration."""

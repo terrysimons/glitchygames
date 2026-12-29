@@ -507,6 +507,21 @@ class TestRemovalNotingGroup:
         assert outer == [(first, True), (second, True), (second, False)]
         assert inner == [(second, True)]
 
+    def test_a_walk_closed_out_of_order_closes_only_itself(self):
+        group = RemovalNotingGroup()
+        first, second = _sprites(2)
+        group.add(first, second)
+        outer = group.begin_walk()
+        inner = group.begin_walk()
+
+        group.end_walk(outer)
+        first.kill()
+        group.end_walk(inner)
+        second.kill()
+
+        assert outer == []
+        assert inner == [(first, True)]
+
     def test_closing_a_log_that_is_not_open_changes_nothing(self):
         group = RemovalNotingGroup()
         sprite = pygame.sprite.DirtySprite()
@@ -734,6 +749,50 @@ class TestCallOnEachPresentOnAGroup:
         )
 
         assert _questions(sprites) == len(sprites)
+
+    def test_a_walk_no_sprite_answers_opens_no_walk_log(self, mocker):
+        """No sprite has the handler, so no code runs in the walk and nothing can leave in it.
+
+        The log is a fixed cost of every walk (a list, an entry in the group's open walks, a
+        close), and most frames' nested-sprites pass finds nothing to call
+        (bugs/2026-12-28-small-scenes-paid-for-the-speed-round.md). A count, not a time.
+        """
+        group = RemovalNotingGroup()
+        group.add(*_sprites(3), _EmptyHookSprite())
+        plans = _plans()
+        # The first walk decides each class (running the code that decides), so it opens a log
+        plans.call_on_each_present(present=group, handler_name=HOOK)
+        opened = mocker.spy(RemovalNotingGroup, 'begin_walk')
+
+        for _ in range(2):
+            plans.call_on_each_present(present=group, handler_name=HOOK)
+
+        assert opened.call_count == 0
+
+    def test_a_walk_opens_its_log_before_the_first_sprite_that_runs_code(self, mocker):
+        """Sprites passed over come first; the sprite that kills a later one is still noted.
+
+        The log opens at the first call, so a removal made by it is in the log and the victim,
+        later in the same walk, is passed over.
+        """
+        log: list[str] = []
+        group = RemovalNotingGroup()
+        passed_over = pygame.sprite.DirtySprite()
+        victim = _RecordingSprite(log=log)
+
+        class Killer(_RecordingSprite):
+            def tick(self, amount):
+                super().tick(amount)
+                victim.kill()
+
+        killer = Killer(log=log)
+        group.add(passed_over, killer, victim)
+        opened = mocker.spy(RemovalNotingGroup, 'begin_walk')
+
+        _plans().call_on_each_present(present=group, handler_name='tick', arguments=(1,))
+
+        assert log == [f'{id(killer)}:1']
+        assert opened.call_count == 1
 
     def test_a_handler_that_raises_leaves_no_walk_open(self):
         group = RemovalNotingGroup()

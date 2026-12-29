@@ -58,12 +58,16 @@ def sprite_opaque_bounds(sprite: object, *, image: pygame.Surface) -> pygame.Rec
         pygame.Rect: A new rect (callers may mutate it).
 
     """
-    # Looked up by name: any object with an image is a sprite here, a plain stand-in included
-    fixed_bounds_of = getattr(sprite, 'fixed_image_opaque_bounds', None)
-    if fixed_bounds_of is not None:
-        fixed_bounds = fixed_bounds_of()
-        if fixed_bounds is not None:
-            return fixed_bounds
+    # Looked up by name: any object with an image is a sprite here, a plain stand-in included.
+    # The declaration is read first, a plain attribute read: a sprite that does not make it (most
+    # do not) is never asked for fixed bounds, which would be a call to be told "not fixed" on
+    # every hitbox of every frame (bugs/2026-12-28-small-scenes-paid-for-the-speed-round.md)
+    if getattr(sprite, 'IMAGE_IS_FIXED', False):
+        fixed_bounds_of = getattr(sprite, 'fixed_image_opaque_bounds', None)
+        if fixed_bounds_of is not None:
+            fixed_bounds = fixed_bounds_of()
+            if fixed_bounds is not None:
+                return fixed_bounds
     return opaque_bounds(image)
 
 

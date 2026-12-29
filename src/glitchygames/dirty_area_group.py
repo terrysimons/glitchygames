@@ -24,7 +24,7 @@ Every scene's group is one of these (``Scene.all_sprites``).
 from __future__ import annotations
 
 import math
-from typing import Any, Final, Protocol, cast
+from typing import Any, Final, Protocol
 
 import pygame
 
@@ -61,61 +61,61 @@ class DirtyAreaGroup(pygame.sprite.LayeredDirty[Any]):
         super().__init__(*sprites, **kwargs)
         self.set_timing_threshold(math.inf)
 
-    def _find_dirty_area(self, *pygame_arguments: object) -> None:
+    def _find_dirty_area(self, *pygame_arguments: Any) -> None:
         """Put the rects to clear and redraw into the pending list (pygame's step, from draw).
 
         pygame's ``draw`` calls this with seven positional arguments, in this order: the clip (the
         group's, else the surface's), where each sprite was last drawn (``spritedict``), the Rect
         type, every sprite back to front, the pending rects (a removed sprite's; this step adds to
-        them), their ``append`` and the marker for a sprite never drawn. The Rect type and
-        ``append`` are not used: this reads ``pygame.Rect`` and ``list.append`` itself.
+        them), their ``append`` and the marker for a sprite never drawn. They are taken as ``Any``
+        and unpacked, not typed one by one with ``cast``, which is a call each frame.
+
+        A quiet frame (at most ``dirty_sprite_limit`` dirty sprites, which every golden replay's
+        frames are) is pygame's own loop, written out the way pygame writes it, with no call per
+        sprite: a group of at most the limit's sprites cannot have more dirty ones, so it does not
+        even count them. This step is the fixed cost a small scene pays for the busy frame's fix,
+        so it makes no Python call of its own
+        (bugs/2026-12-28-small-scenes-paid-for-the-speed-round.md).
 
         Args:
             *pygame_arguments: The seven arguments above.
 
         """
-        clip, old_rects, _rect_type, sprites, pending, _pending_append, init_rect = pygame_arguments
-        clip = cast('pygame.Rect', clip)
-        old_rects = cast('dict[_DrawnSprite, pygame.Rect]', old_rects)
-        sprites = cast('list[_DrawnSprite]', sprites)
-        pending = cast('list[pygame.Rect]', pending)
-        init_rect = cast('pygame.Rect', init_rect)
-        dirty_sprites = [sprite for sprite in sprites if sprite.dirty > 0]
-        if len(dirty_sprites) > self.dirty_sprite_limit:
-            self._cover_with_one_rect(
-                clip=clip,
-                old_rects=old_rects,
-                dirty_sprites=dirty_sprites,
-                pending=pending,
-                init_rect=init_rect,
-            )
-            return
-        # pygame-ce's LayeredDirty._find_dirty_area (sprite.py), unchanged but for walking only
-        # the dirty sprites it would have picked out itself: tests/scenes/test_dirty_rect_drawing.py
-        # compares its rects with pygame's own
-        for sprite in dirty_sprites:
-            union_rect = (
-                pygame.Rect(sprite.rect.topleft, sprite.source_rect.size)
-                if sprite.source_rect
-                else pygame.Rect(sprite.rect)
-            )
-            self._merge_into_pending(union_rect=union_rect, clip=clip, pending=pending)
-            if old_rects[sprite] is not init_rect:
-                self._merge_into_pending(
-                    union_rect=pygame.Rect(old_rects[sprite]), clip=clip, pending=pending
+        clip, old_rects, rect_type, sprites, pending, pending_append, init_rect = pygame_arguments
+        to_draw = sprites
+        if len(sprites) > self.dirty_sprite_limit:
+            to_draw = [sprite for sprite in sprites if sprite.dirty > 0]
+            if len(to_draw) > self.dirty_sprite_limit:
+                self._cover_with_one_rect(
+                    clip=clip,
+                    old_rects=old_rects,
+                    dirty_sprites=to_draw,
+                    pending=pending,
+                    init_rect=init_rect,
                 )
-
-    @staticmethod
-    def _merge_into_pending(
-        *, union_rect: pygame.Rect, clip: pygame.Rect, pending: list[pygame.Rect]
-    ) -> None:
-        """Fold every pending rect touching a rect into it, then add it, clipped."""
-        collide_index = union_rect.collidelist(pending)
-        while collide_index > -1:
-            union_rect.union_ip(pending[collide_index])
-            del pending[collide_index]
-            collide_index = union_rect.collidelist(pending)
-        pending.append(union_rect.clip(clip))
+                return
+        # pygame-ce's LayeredDirty._find_dirty_area (sprite.py), unchanged:
+        # tests/scenes/test_dirty_rect_drawing.py compares its rects with pygame's own
+        for sprite in to_draw:
+            if sprite.dirty > 0:
+                if sprite.source_rect:
+                    union_rect = rect_type(sprite.rect.topleft, sprite.source_rect.size)
+                else:
+                    union_rect = rect_type(sprite.rect)
+                collide_index = union_rect.collidelist(pending)
+                while collide_index > -1:
+                    union_rect.union_ip(pending[collide_index])
+                    del pending[collide_index]
+                    collide_index = union_rect.collidelist(pending)
+                pending_append(union_rect.clip(clip))
+                if old_rects[sprite] is not init_rect:
+                    union_rect = rect_type(old_rects[sprite])
+                    collide_index = union_rect.collidelist(pending)
+                    while collide_index > -1:
+                        union_rect.union_ip(pending[collide_index])
+                        del pending[collide_index]
+                        collide_index = union_rect.collidelist(pending)
+                    pending_append(union_rect.clip(clip))
 
     @staticmethod
     def _cover_with_one_rect(

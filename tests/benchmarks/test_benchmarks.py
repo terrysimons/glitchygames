@@ -335,6 +335,52 @@ def test_benchmark_scene_tick_sprites_over_two_hundred_fifty_five_sprites(benchm
     benchmark(scene.tick_sprites, dt=0.016)
 
 
+def _small_scene() -> Scene:
+    """A scene of PaddleSlap's size: four sprites, all clean but for what a frame moves."""
+    scene = Scene()
+    scene.dirty = 0
+    for index in range(4):
+        sprite = _BenchmarkTickingSprite(x=index * 40, y=10, width=20, height=20)
+        sprite.image = pygame.Surface((20, 20))
+        sprite.rect = pygame.Rect(index * 40, 10, 20, 20)
+        sprite.dirty = 0
+        scene.all_sprites.add(sprite)
+        sprite.dirty = 0
+    return scene
+
+
+def test_benchmark_small_scene_tick_sprites(benchmark):
+    """Benchmark Scene.tick_sprites on four sprites: the fixed cost of the pass shows here.
+
+    Every golden replay is a small scene, and a pass's own set-up is paid by every frame of it
+    (bugs/2026-12-28-small-scenes-paid-for-the-speed-round.md).
+    """
+    scene = _small_scene()
+    benchmark(scene.tick_sprites, dt=0.016)
+
+
+def test_benchmark_small_scene_update(benchmark):
+    """Benchmark Scene.update on four clean sprites (the nested-sprites pass finds no handler)."""
+    scene = _small_scene()
+    benchmark(scene.update)
+
+
+def test_benchmark_small_scene_render_with_two_sprites_moving(benchmark):
+    """Benchmark Scene.render on a quiet frame: two of four sprites move, far under the limit."""
+    scene = _small_scene()
+    screen = pygame.Surface((320, 240))
+    scene.render(screen)
+    moving = scene.all_sprites.sprites()[:2]
+
+    def move_and_render() -> None:
+        for sprite in moving:
+            sprite.rect = sprite.rect.move(1, 0)
+            sprite.dirty = 1
+        scene.render(screen)
+
+    benchmark(move_and_render)
+
+
 def test_benchmark_dispatch_walk_over_two_hundred_fifty_five_sprites(benchmark):
     """Benchmark the event dispatch walk (``skipping_removed_from_group``) on the engine's group.
 
