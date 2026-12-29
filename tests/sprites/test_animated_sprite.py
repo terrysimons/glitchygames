@@ -67,6 +67,7 @@ from glitchygames.sprites.pixel_utils import (
     normalize_pixel_for_color_map,
 )
 from glitchygames.sprites.root_sprite import RootSprite
+from glitchygames.sprites.sprite_text import sprite_from_text
 from glitchygames.sprites.tint import Tint, tinted
 from tests.interrupted_writes import cut_writes_short
 
@@ -7259,6 +7260,85 @@ class TestFramePlanLooksUpEachGlyphOnce:
 
         assert len(plan.pixels) == 48 * 48
         assert counting.lookups == 3
+
+
+class TestFrameDurationsKeepTheFilesNumber:
+    """A frame's duration is the number the file wrote: an int stays an int, a float a float.
+
+    The test gap: ``FramePlan.duration`` was a pydantic ``float``, so a file's
+    ``frame_interval = 1`` loaded as ``1.0`` and a save wrote ``frame_interval = 1.0`` back
+    (Bundle 10's regression, found by two QuickLook golden frames). Nothing compared a loaded
+    frame's duration with the file's number by type.
+    """
+
+    TEXT = """
+[[animation]]
+namespace = "walk"
+frame_interval = 0.5
+
+[[animation.frame]]
+frame_index = 0
+frame_interval = 1
+pixels = "aa"
+
+[[animation.frame]]
+frame_index = 1
+frame_interval = 0.25
+pixels = "ab"
+
+[colors."a"]
+red = 200
+green = 10
+blue = 10
+
+[colors."b"]
+red = 10
+green = 200
+blue = 10
+"""
+
+    def _sprite(self):
+        return sprite_from_text(text=self.TEXT, source_name='whole-number-durations')
+
+    def test_an_int_frame_interval_loads_as_an_int(self):
+        """``frame_interval = 1`` is the int 1, ``0.25`` the float 0.25."""
+        durations = [frame.duration for frame in self._sprite().animations['walk']]
+
+        assert durations == [1, 0.25]
+        assert [type(duration) for duration in durations] == [int, float]
+
+    def test_a_save_after_a_load_writes_the_files_number(self):
+        """The saved text keeps ``frame_interval = 1`` (never ``1.0``) for the frame."""
+        text = self._sprite().to_text()
+
+        assert 'frame_interval = 1\n' in text
+        assert 'frame_interval = 1.0' not in text
+        assert 'frame_interval = 0.25\n' in text
+
+
+class TestAnimationStateCopyKeepsTheDurationsNumber:
+    """A copied animation state (Bitmappy's undo) keeps a whole-number duration an int.
+
+    The sibling of ``TestFrameDurationsKeepTheFilesNumber`` (the sweep of pydantic float fields):
+    ``FrameStateCopy.duration`` was a ``float``, so putting a state back turned an int duration
+    into a float and a later save wrote ``frame_interval = 1.0``.
+    """
+
+    def test_a_put_back_state_keeps_the_int_and_a_save_writes_it(self):
+        """Copy, change the duration, put the copy back: the int 1, and ``frame_interval = 1``."""
+        sprite = sprite_from_text(
+            text=TestFrameDurationsKeepTheFilesNumber.TEXT, source_name='whole-number-durations'
+        )
+        copy = sprite.copy_animation_state()
+        for frame in sprite.animations['walk']:
+            frame.duration = 9.5
+
+        sprite.put_animation_state_back(copy)
+
+        durations = [frame.duration for frame in sprite.animations['walk']]
+        assert durations == [1, 0.25]
+        assert [type(duration) for duration in durations] == [int, float]
+        assert 'frame_interval = 1\n' in sprite.to_text()
 
 
 class TestCompileFileInSlices:

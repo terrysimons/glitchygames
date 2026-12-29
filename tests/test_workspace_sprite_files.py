@@ -857,3 +857,86 @@ def test_every_frame_plan_of_the_sliced_compile_is_the_per_pixel_plan(sprite_fil
     )
 
     assert compared
+
+
+def _durations_the_file_wrote(*, document):
+    """Each animation's frame durations as the file wrote them, as (type name, value) pairs.
+
+    Returns:
+        Animation name to the sorted pairs: a frame's own ``frame_interval``, else its
+        animation's, else the 0.5 s default.
+
+    """
+    durations = {}
+    for animation in document.get('animation', []):
+        animation_interval = animation.get('frame_interval', 0.5)
+        durations[animation.get('namespace', 'default')] = sorted(
+            (type(number).__name__, number)
+            for number in (
+                frame.get('frame_interval', animation_interval)
+                for frame in animation.get('frame', [])
+            )
+        )
+    return durations
+
+
+def _durations_the_frames_hold(*, sprite, names):
+    """Return the loaded frames' durations in ``_durations_the_file_wrote``'s shape."""
+    return {
+        name: sorted(
+            (type(frame.duration).__name__, frame.duration) for frame in sprite.animations[name]
+        )
+        for name in names
+    }
+
+
+# QuickLook's golden sprites are left out of ACTUAL_SPRITE_FILES (edge cases), and two of them
+# (ragged-animated, rows-edge-cases) have a whole-number frame_interval. Each one's repaired rows
+# log a warning apiece (tests/test_quicklook_golden_frames.py declares the same counts); the
+# static ones are skipped before they load.
+QUICKLOOK_GOLDEN_DIRECTORY = (
+    Path(__file__).resolve().parents[1] / 'src/quicklook/Tests/SpriteCoreTests/Golden'
+)
+QUICKLOOK_REPAIRED_ROWS = {
+    'ragged-animated.toml': 1,
+    'rows-edge-cases.toml': 8,
+}
+QUICKLOOK_GOLDEN_SPRITE_CASES = tuple(
+    pytest.param(
+        path,
+        marks=pytest.mark.expected_log(
+            'WARNING',
+            'game.sprites.animated',
+            'pixel rows repaired',
+            count=QUICKLOOK_REPAIRED_ROWS[path.name],
+        ),
+    )
+    if path.name in QUICKLOOK_REPAIRED_ROWS
+    else path
+    for path in sorted(QUICKLOOK_GOLDEN_DIRECTORY.glob('*.toml'))
+)
+
+
+@pytest.mark.usefixtures('display', 'declared_warnings_only')
+@pytest.mark.parametrize(
+    'sprite_file',
+    [*ACTUAL_SPRITE_FILES, *QUICKLOOK_GOLDEN_SPRITE_CASES],
+    ids=repository_sprite_file_id,
+)
+def test_every_loaded_frame_keeps_the_durations_number_in_type_and_value(sprite_file):
+    """A frame's duration is the file's number exactly (an int stays an int), whole load and slices.
+
+    The test gap: ``FramePlan`` converted a ``frame_interval = 1`` to ``1.0``, and a save wrote it
+    back as ``1.0``. Every animated repository sprite, loaded whole and compiled in slices.
+    """
+    document = tomllib.loads(sprite_file.read_text(encoding='utf-8'))
+    expected = _durations_the_file_wrote(document=document)
+    if not expected:
+        pytest.skip('a still picture: its one frame has no frame_interval to keep')
+
+    for _ in AnimatedSprite.compile_file_in_slices(filename=str(sprite_file)):
+        pass
+    for sprite in (AnimatedSprite(str(sprite_file)), AnimatedSprite(str(sprite_file))):
+        assert _durations_the_frames_hold(sprite=sprite, names=expected) == expected, (
+            repository_sprite_file_id(sprite_file)
+        )

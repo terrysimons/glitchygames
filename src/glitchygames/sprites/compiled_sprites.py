@@ -119,7 +119,7 @@ class CompiledSprite(BaseModel):
     color_budget: str | None
     color_palette: str | None
     animations: MappingProxyType[str, tuple[SpriteFrame, ...]]
-    animation_frame_intervals: MappingProxyType[str, float]
+    animation_frame_intervals: MappingProxyType[str, int | float]
     loop_flags: MappingProxyType[str, bool]
     animations_without_frame_index: frozenset[str]
     unchosen_animation_name: str | None = None

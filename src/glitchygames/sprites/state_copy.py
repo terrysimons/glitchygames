@@ -33,7 +33,7 @@ class FrameStateCopy(BaseModel):
     # The frame's pixel list, empty when the frame has none (then ``surface`` is its picture)
     pixels: SkipValidation[list[tuple[int, ...]]]
     surface: pygame.Surface | None
-    duration: float
+    duration: int | float
     hitbox: pygame.Rect | None
 
 
@@ -54,7 +54,7 @@ class AnimatedSpriteStateCopy(BaseModel):
 
     animations: tuple[AnimationStateCopy, ...]
     loop_flags: SkipValidation[dict[str, bool]]
-    frame_intervals: SkipValidation[dict[str, float]]
+    frame_intervals: SkipValidation[dict[str, int | float]]
     animations_without_frame_index: SkipValidation[set[str]]
     transition_data: SkipValidation[list[dict[str, Any]]]
     unchosen_animation_name: str | None
