@@ -30,6 +30,7 @@ from tests.sprites.frame_surface_reference import (
     CountingColorMap,
     alpha_surface_pixel_by_pixel,
     canvas_surface_pixel_by_pixel,
+    extract_pixel_colors_per_pixel,
     frame_pixels_per_pixel,
     indexed_surface_pixel_by_pixel,
     surface_identity,
@@ -714,6 +715,40 @@ class TestFramePixelsFromRows:
             False,
         )
         assert counting.lookups == 0
+
+
+@pytest.mark.parametrize('color_map', [BUILDER_COLORS, TRANSLUCENT_COLORS], ids=['opaque', 'alpha'])
+class TestExtractPixelColorsReadsEachGlyphOnce:
+    """extract_pixel_colors is the per-pixel lookup's answer, from one lookup per distinct glyph.
+
+    The test gap: the save-side check and the plan reference decoded rows one pixel at a time,
+    and no test counted the palette lookups of ``extract_pixel_colors``.
+    """
+
+    @pytest.mark.parametrize('case_name', list(BUILDER_CASES))
+    def test_the_colors_are_the_per_pixel_lookups(self, case_name, color_map):
+        """Every case, ragged rows and missing glyphs too: the same colors in the same order."""
+        width, height, rows = BUILDER_CASES[case_name]
+
+        colors = extract_pixel_colors(rows, width, height, dict(color_map))
+
+        assert colors == extract_pixel_colors_per_pixel(rows, width, height, color_map)
+
+    def test_asks_the_palette_once_per_distinct_glyph(self, color_map):
+        """Three glyphs in 2,304 pixels: three lookups (the loop took 2,304)."""
+        counting = CountingColorMap(color_map)
+
+        colors = extract_pixel_colors(['#.@' * 16] * 48, 48, 48, counting)
+
+        assert len(colors) == 48 * 48
+        assert counting.lookups == 3
+
+    def test_a_color_is_the_palettes_own_tuple(self, color_map):
+        """The frame holds the palette's tuples, as the loop gave (no copy per pixel)."""
+        colors = extract_pixel_colors(['##'], 2, 1, dict(color_map))
+
+        assert colors[0] is color_map['#']
+        assert colors[1] is color_map['#']
 
 
 class TestNormalizePixelRows:

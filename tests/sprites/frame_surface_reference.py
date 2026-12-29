@@ -27,7 +27,6 @@ from glitchygames.sprites.pixel_utils import (
     _with_alpha,
     convert_pixels_to_rgb_if_possible,
     convert_pixels_to_rgba_if_needed,
-    extract_pixel_colors,
     is_color_transparent,
     needs_alpha_channel,
     opaque_surface,
@@ -243,6 +242,54 @@ def loaded_image_pixel_by_pixel(
     return indexed_surface_pixel_by_pixel(width, height, rows, color_map)
 
 
+def extract_pixel_colors_per_pixel(
+    pixel_lines: Sequence[str],
+    width: int,
+    height: int,
+    color_map: Mapping[str, tuple[int, ...]],
+) -> list[tuple[int, ...]]:
+    """Look up each glyph's color one pixel at a time, as ``extract_pixel_colors`` did.
+
+    ``extract_pixel_colors`` now reads the palette once per distinct glyph; the conservation
+    tests compare the two on synthetic rows and on every repository sprite.
+
+    Returns:
+        One color per character of the rows, the key outside width x height.
+
+    """
+    pixels: list[tuple[int, ...]] = []
+    for y, row in enumerate(pixel_lines):
+        for x, char in enumerate(row):
+            if x < width and y < height:
+                pixels.append(color_map.get(char, TRANSPARENCY_KEY_COLOR))
+            else:
+                pixels.append(TRANSPARENCY_KEY_COLOR)
+    return pixels
+
+
+def glyph_colors_per_pixel(
+    rows: Sequence[str], color_map: Mapping[str, object]
+) -> tuple[list[list[object]], set[str]]:
+    """Give each row's colors one glyph at a time, as Bitmappy's ``_glyph_colors`` did.
+
+    Returns:
+        The colors row by row (an unknown glyph is the key) and the unknown glyphs found.
+
+    """
+    unknown_glyphs: set[str] = set()
+    colors: list[list[object]] = []
+    for row in rows:
+        row_colors: list[object] = []
+        for glyph in row:
+            if glyph in color_map:
+                row_colors.append(color_map[glyph])
+            else:
+                unknown_glyphs.add(glyph)
+                row_colors.append(TRANSPARENCY_KEY_COLOR)
+        colors.append(row_colors)
+    return colors, unknown_glyphs
+
+
 def frame_pixels_per_pixel(
     rows: Sequence[str], width: int, height: int, color_map: Mapping[str, tuple[int, ...]]
 ) -> tuple[list[tuple[int, ...]], bool]:
@@ -255,7 +302,7 @@ def frame_pixels_per_pixel(
         The pixels (RGBA when a pixel has an alpha below 255, else RGB) and whether alpha is needed.
 
     """
-    raw_pixels = extract_pixel_colors(list(rows), width, height, dict(color_map))
+    raw_pixels = extract_pixel_colors_per_pixel(list(rows), width, height, dict(color_map))
     needs_alpha = needs_alpha_channel(raw_pixels)
     if needs_alpha:
         return convert_pixels_to_rgba_if_needed(raw_pixels), needs_alpha
