@@ -491,6 +491,8 @@ REPLAY_LOCAL_OPTIONS: frozenset[str] = frozenset({
     # watched, never what the game does, so a recording replays under any cache mode
     'sound_cache',
     'sound_diagnostics',
+    # How compiled sprites are kept (the memory layer always is): only how long a load takes
+    'sprite_cache',
     # What a live start does with a declared font still missing after the wrapper's loader. The
     # loader never runs in a replay: a replay pins its recorded fonts or refuses (rule 1)
     'missing_fonts',

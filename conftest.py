@@ -16,7 +16,7 @@ suite needs are declared here; the shared test harness (tests/harness.py) is one
 # tests.collection_logger_levels stops a run whose collected imports set a project logger's level
 # or disabled logging (BUGS.md #235, #236)
 # tests.disk_sound_cache gives a test the sound cache's disk layer (the harness turns it off) and
-# fails one that never used it
+# fails one that never used it; tests.disk_sprite_cache does the same for the sprite cache
 # tests.circleci_test_split collects only one CircleCI machine's share of the suite (its own test
 # files, and its deal of the heavy files' tests) when GLITCHYGAMES_TEST_SPLIT is set (the split CI
 # jobs); unset, it does nothing
@@ -41,6 +41,7 @@ pytest_plugins = [
     'tests.memory_guard',
     'tests.collection_logger_levels',
     'tests.disk_sound_cache',
+    'tests.disk_sprite_cache',
     'tests.circleci_test_split',
     'tests.per_test_limit',
     'tests.import_failure_threads',

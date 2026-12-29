@@ -512,6 +512,16 @@ golden tests) finds the disk cache where `GLITCHYGAMES_SOUND_CACHE_ROOT` says, f
 environment it inherits; the test harness sets it empty, so no test writes to a player's cache
 folder (`docs/architecture/sound.md`, Cache modes).
 
+### Sprites in a replay
+
+How compiled sprites are kept changes only how long a load takes: a disk hit builds the same
+`CompiledSprite` a compile does. So `--sprite-cache` is replay-local too: a recording replays under
+`ram` or `disk` (the default) with the same frames. Every golden and bundled demo is replayed under
+`disk` twice in the test suite, cold then warm, with equal frame digests
+(`tests/test_sprite_cache_goldens.py`). A replay run in a child process finds the disk cache where
+`GLITCHYGAMES_SPRITE_CACHE_ROOT` says, from the environment it inherits; the test harness sets it
+empty (`docs/architecture/sprite_cache.md`).
+
 ### Watching a replay
 
 A replay without `--headless` is watched: a read-only game inside a game

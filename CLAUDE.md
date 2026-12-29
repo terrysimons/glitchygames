@@ -212,10 +212,9 @@ git, a git archive, or a build stamp; held by every recorded run.
   version 1 (v0 still loads).
 - Voice ends follow played time (the served `dt`), never the device, so replays match.
 - Mixer: 44100 Hz, signed 16-bit, stereo, 512-sample buffer.
-- Instrument catalog (`audio/instruments/`): `instruments.get(name)` returns an `Instrument`
-  built once per process; `instruments.entry(name)` gives family and range; `CATALOG` and
-  `ALIASES` are read-only. `tests/audio/test_instrument_catalog.py` renders and pitch-checks
-  every entry.
+- Instrument catalog (`audio/instruments/`): `instruments.get(name)` returns an `Instrument` built
+  once per process; `instruments.entry(name)` gives family and range; `CATALOG` and `ALIASES` are
+  read-only. `tests/audio/test_instrument_catalog.py` renders and pitch-checks every entry.
 - `--sound-cache disk` is the default: compiled sounds are also files in the game's own folder
   (`<root>/<game package>/sounds/<render version>/`; engine sounds once in `<root>/engine/`; no game: `no-game`), read
   back on later launches; a read writes nothing. `GLITCHYGAMES_SOUND_CACHE_ROOT` names the root
@@ -268,10 +267,11 @@ present. Check rendering on the real driver with `SDL_VIDEODRIVER=cocoa uv run p
   (`tests/test_sprite_classes_are_root_sprites.py`). Load sprites with
   `SpriteFactory.load_sprite(filename=...)`, not `BitmappySprite` directly.
 - Sprites of one class loaded from the same text share one compile's frames
-  (`sprites/compiled_sprites.py`, `ENGINE_SPRITE_CACHE`, emptied by the harness around each test).
-  A frame's `image` and `pixels` copy on first read; engine code reads `read_only_image`/
+  (`sprites/compiled_sprites.py`, `ENGINE_SPRITE_CACHE`, emptied by the harness around each test). A
+  frame's `image` and `pixels` copy on first read; engine code reads `read_only_image`/
   `read_only_pixels`, never the public ones, or every sprite silently stops sharing. Never change
-  `unlit_frame_surface()` in place.
+  `unlit_frame_surface()` in place. `--sprite-cache disk` also keeps compiles in the game's folder
+  (`GLITCHYGAMES_SPRITE_CACHE_ROOT`, `disk_sprite_cache`; docs/architecture/sprite_cache.md).
 - Sprite files are TOML only, version 2 (glyph-to-color map, optional alpha, the key
   `[colors."█"]` = (255, 0, 255, 0), `color_budget`/`color_palette`, `[[animation]]`, the
   `[glitchygames]` header; older versions upgrade at load: `sprites/sprite_toml.py`); see

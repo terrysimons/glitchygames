@@ -15,6 +15,7 @@ import importlib.util
 import random
 import re
 import sys
+import tempfile
 import threading
 from datetime import date
 from pathlib import Path
@@ -175,6 +176,11 @@ from glitchygames.sources import (
 )
 from glitchygames.sprites import AnimatedSprite, Singleton, Sprite
 from glitchygames.sprites.bitmappy_sprite import SINGLETONS_SLOT
+from glitchygames.sprites.disk_cache import (
+    SPRITE_CACHE_ROOT_VARIABLE,
+    SPRITE_DISK_LAYERS_SLOT,
+    current_layers,
+)
 from glitchygames.sprites.sprite import SPRITE_COUNTERS_SLOT, SpriteCounters
 from glitchygames.state import MemorySaveManager, SaveManager, open_saves
 from glitchygames.ui.input_settings import (
@@ -189,6 +195,7 @@ from tests import harness
 from tests.ast_scanning import PROJECT_ROOT
 from tests.engine_source import ENGINE_DIRECTORY
 from tests.input.test_input_state import snapshot_with
+from tests.sprites.running_engine_double import run_engine_double
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -1922,6 +1929,24 @@ def test_hit_test_capture_restore_drops_lists_when_a_rect_was_replaced_during_th
     assert hits(group=group, pointer_rect=pygame.Rect(0, 0, 1, 1)) == []
 
 
+def check_sprite_disk_layers(*, first: EngineContext, second: EngineContext) -> None:
+    """Each context holds the layers of its own game's folder, and the default context its own."""
+    default_layers = dict(default_context().value(slot=SPRITE_DISK_LAYERS_SLOT))
+    with tempfile.TemporaryDirectory() as folder, pytest.MonkeyPatch.context() as patch:
+        patch.setenv(SPRITE_CACHE_ROOT_VARIABLE, folder)
+        root = Path(folder)
+        for context, package in ((first, 'first_game'), (second, 'second_game')):
+            run_engine_double(context=context, package=package)
+            with context.active():
+                layers = current_layers()
+            assert layers is not None
+            assert layers.game.directory.parent.parent == root / package
+
+    assert {game for _root, game in first.value(slot=SPRITE_DISK_LAYERS_SLOT)} == {'first_game'}
+    assert {game for _root, game in second.value(slot=SPRITE_DISK_LAYERS_SLOT)} == {'second_game'}
+    assert dict(default_context().value(slot=SPRITE_DISK_LAYERS_SLOT)) == default_layers
+
+
 ISOLATION_CHECKS: dict[str, Callable[..., None]] = {
     'glitchygames.hit_test_rects.lists': check_hit_test_rects,
     'glitchygames.pixel_snap.default_mode': check_default_snap_mode,
@@ -1958,6 +1983,7 @@ ISOLATION_CHECKS: dict[str, Callable[..., None]] = {
     'glitchygames.feature_flags.options': check_flag_options,
     'glitchygames.audio.live.live_streams': check_live_streams,
     'glitchygames.ui.checkerboard.transparency_backdrop': check_transparency_backdrop,
+    'glitchygames.sprites.disk_cache.layers': check_sprite_disk_layers,
 }
 
 

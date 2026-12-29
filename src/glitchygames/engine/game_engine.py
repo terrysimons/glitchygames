@@ -1635,6 +1635,21 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             ),
             default=DEFAULT_SOUND_CACHE.value,
         )
+        # The sprite compile cache's option (glitchygames/sprites/disk_cache.py), imported here as
+        # the sound engine's are: the sprites package imports the engine's modules
+        from glitchygames.sprites.disk_cache import DEFAULT_SPRITE_CACHE, SpriteCacheMode
+
+        group.add_argument(
+            '--sprite-cache',
+            choices=[mode.value for mode in SpriteCacheMode],
+            help=(
+                'how compiled sprites are kept: ram (in memory) or disk (in memory and in the '
+                "game's cache folder, so a later launch skips most of the sprite loading: "
+                'GLITCHYGAMES_SPRITE_CACHE_ROOT names the root, empty for none) '
+                f'(default: {DEFAULT_SPRITE_CACHE.value})'
+            ),
+            default=DEFAULT_SPRITE_CACHE.value,
+        )
         group.add_argument(
             '--sound-cache-memory',
             metavar='MB',

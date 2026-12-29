@@ -8,6 +8,8 @@ folder is pruned alone, and a read looks in the game's folder before the engine'
 
 from __future__ import annotations
 
+import ast
+import logging
 import os
 import struct
 import sys
@@ -21,11 +23,22 @@ import pytest
 from glitchygames.browser_platform import BROWSER_PLATFORM
 from glitchygames.checks import required
 from glitchygames.display_mode import set_display_mode
-from glitchygames.sprites import disk_cache
+from glitchygames.engine_context import EngineContext, current_context
+from glitchygames.sprites import disk_cache, sprite_toml
 from glitchygames.sprites.animated import AnimatedSprite
+from glitchygames.sprites.compiled_sprites import (
+    ENGINE_SPRITE_CACHE,
+    SHARED_SPRITE_FIELDS,
+    sprite_key,
+)
 from glitchygames.sprites.disk_cache import (
+    LOADER_STEPS,
+    SPRITE_DISK_LAYERS_SLOT,
     DiskSpriteCache,
+    SpriteCacheMode,
     SpriteDiskLayers,
+    class_may_use_the_disk,
+    current_layers,
     disk_key,
     engine_sprites_directory,
     file_problem,
@@ -35,12 +48,14 @@ from glitchygames.sprites.disk_cache import (
     sprite_file_bytes,
     sprites_directory,
 )
+from glitchygames.sprites.factory import SpriteFactory
 from tests.repository_sprite_files import (
     QUICKLOOK_EDGE_CASE_SPRITE_FILES,
     REPOSITORY_ACTUAL_SPRITE_FILES,
     REPOSITORY_SPRITE_FILES,
     repository_sprite_file_id,
 )
+from tests.sprites.running_engine_double import run_engine_double
 from tests.sprites.sprite_compile_comparison import compile_differences, compile_text
 
 if TYPE_CHECKING:
@@ -844,3 +859,562 @@ def test_the_header_sizes_are_the_layouts_sizes():
     """The sizes are written as numbers (no computed module state); the layouts' own say so."""
     assert struct.calcsize(disk_cache.FIXED_HEADER_LAYOUT) == disk_cache.FIXED_HEADER_SIZE
     assert struct.calcsize(disk_cache.LENGTHS_LAYOUT) == disk_cache.LENGTHS_SIZE
+
+
+# --- Loading uses the disk layer (build step 3) -------------------------------------------------
+
+ANIMATED_SOURCE = Path(disk_cache.glitchygames.__file__).parent / 'animated_source_marker'
+BAD_TRANSITION_TOML = f'{ANIMATED_TOML}[[transition]]\nfrom = "walk"\nto = "rest"\nwhen = "("\n\n'
+INCOMPLETE_TRANSITION_TOML = f'{ANIMATED_TOML}[[transition]]\nfrom = "walk"\nto = "rest"\n\n'
+RAGGED_ROWS_TOML = ANIMATED_TOML.replace('pixels = """\nab\nta\n"""', 'pixels = """\nab\nt\n"""', 1)
+
+
+def sprite_files(root: Path) -> list[Path]:
+    """List the sprite files under a cache root.
+
+    Returns:
+        Their paths, sorted.
+    """
+    return sorted(root.rglob(f'*{disk_cache.SPRITE_SUFFIX}'))
+
+
+def a_new_launch() -> None:
+    """Forget what this process compiled: the next load is a later launch's."""
+    ENGINE_SPRITE_CACHE.clear()
+
+
+def load(text: str, *, sprite_class: type[AnimatedSprite] = AnimatedSprite) -> AnimatedSprite:
+    """Load a text into a new sprite, as a console or a game's own code does.
+
+    Returns:
+        The sprite.
+    """
+    sprite = sprite_class(groups=None)
+    sprite.load_text(text=text, source_name=SOURCE_NAME)
+    return sprite
+
+
+@pytest.mark.usefixtures('display')
+def test_a_load_is_written_and_a_later_launch_reads_it_without_a_parse(
+    disk_sprite_cache: Path, mocker: MockerFixture
+):
+    """The cold launch writes one file; the warm one builds no TOML parse and writes nothing."""
+    load(ANIMATED_TOML)
+    (written,) = sprite_files(disk_sprite_cache)
+    first = ENGINE_SPRITE_CACHE.compiled(
+        key=sprite_key(text=ANIMATED_TOML, source_name=SOURCE_NAME, sprite_class=AnimatedSprite)
+    )
+    before = (written.stat().st_mtime_ns, written.stat().st_ino)
+    a_new_launch()
+    parse = mocker.patch.object(
+        sprite_toml, 'parse_sprite_toml_with_repairs', side_effect=AssertionError('parsed')
+    )
+
+    load(ANIMATED_TOML)
+
+    parse.assert_not_called()
+    assert sprite_files(disk_sprite_cache) == [written]
+    assert (written.stat().st_mtime_ns, written.stat().st_ino) == before
+    second = ENGINE_SPRITE_CACHE.compiled(
+        key=sprite_key(text=ANIMATED_TOML, source_name=SOURCE_NAME, sprite_class=AnimatedSprite)
+    )
+    assert first is not None
+    assert second is not None
+    assert second is not first
+    assert compile_differences(expected=first, actual=second) == []
+
+
+@pytest.mark.usefixtures('display')
+@pytest.mark.parametrize('text', [ANIMATED_TOML, STATIC_TOML, TRANSITION_TOML, EMPTY_TOML])
+def test_a_sprite_loaded_from_the_disk_is_the_sprite_a_compile_makes(
+    text: str, disk_sprite_cache: Path
+):
+    """Every field a load sets from the text, and every frame's pixels and surfaces, are equal."""
+    compiled_sprite = load(text)
+    assert sprite_files(disk_sprite_cache)
+    a_new_launch()
+    read_sprite = load(text)
+
+    for field in SHARED_SPRITE_FIELDS:
+        assert getattr(read_sprite, field) == getattr(compiled_sprite, field), field
+    assert list(read_sprite._animations) == list(compiled_sprite._animations)
+    for name, frames in compiled_sprite._animations.items():
+        others = read_sprite._animations[name]
+        assert [frame.duration for frame in frames] == [frame.duration for frame in others]
+        assert [frame.read_only_pixels for frame in frames] == [
+            frame.read_only_pixels for frame in others
+        ]
+        assert [pygame.image.tobytes(frame.read_only_image, 'RGBA') for frame in frames] == [
+            pygame.image.tobytes(frame.read_only_image, 'RGBA') for frame in others
+        ]
+    assert read_sprite.transition_data == compiled_sprite.transition_data
+
+
+@pytest.mark.usefixtures('display')
+def test_sprites_loaded_from_a_disk_read_share_frames_and_change_nothing(disk_sprite_cache: Path):
+    """The memory cache keeps a hit like a compile: frames shared, copy on first read."""
+    load(ANIMATED_TOML)
+    assert sprite_files(disk_sprite_cache)
+    a_new_launch()
+
+    first = load(ANIMATED_TOML)
+    second = load(ANIMATED_TOML)
+
+    frame_one = first._animations['walk'][0]
+    frame_two = second._animations['walk'][0]
+    assert frame_one.read_only_image is frame_two.read_only_image
+    assert frame_one.image is not frame_two.read_only_image
+    assert ENGINE_SPRITE_CACHE.changed_entries() == []
+
+
+@pytest.mark.usefixtures('display')
+def test_an_engine_asset_is_stored_in_the_engines_folder_and_a_games_file_in_the_games(
+    disk_sprite_cache: Path, tmp_path: Path
+):
+    """The file's real path decides (the loader passes it); a text with no file is the game's."""
+    SpriteFactory.load_sprite()
+    games_file = tmp_path / 'player.toml'
+    games_file.write_text(STATIC_TOML, encoding='utf-8')
+    SpriteFactory.load_sprite(filename=str(games_file))
+    load(ANIMATED_TOML)
+
+    by_folder = {
+        path.relative_to(disk_sprite_cache).parts[0] for path in sprite_files(disk_sprite_cache)
+    }
+    engine_files = sprite_files(disk_sprite_cache / 'engine')
+    game_files = sprite_files(disk_sprite_cache / disk_cache.NO_GAME_CACHE_FOLDER)
+    assert by_folder == {'engine', disk_cache.NO_GAME_CACHE_FOLDER}
+    assert len(engine_files) == 1
+    assert len(game_files) == 2
+    # And a later launch of the engine's asset is read from the engine's folder
+    a_new_launch()
+    before = [path.stat().st_mtime_ns for path in engine_files]
+    SpriteFactory.load_sprite()
+    assert sprite_files(disk_sprite_cache / 'engine') == engine_files
+    assert [path.stat().st_mtime_ns for path in engine_files] == before
+
+
+@pytest.mark.usefixtures('display')
+def test_a_load_from_a_file_gives_the_same_sprite_with_and_without_the_disk(
+    disk_sprite_cache: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """A file loaded cold (written) and warm (read) matches one loaded with no disk layer."""
+    sprite_file = tmp_path / 'walker.toml'
+    sprite_file.write_text(TRANSITION_TOML, encoding='utf-8')
+    cold = AnimatedSprite(groups=None)
+    cold.load(str(sprite_file))
+    a_new_launch()
+    warm = AnimatedSprite(groups=None)
+    warm.load(str(sprite_file))
+    monkeypatch.setenv(disk_cache.SPRITE_CACHE_ROOT_VARIABLE, '')
+    a_new_launch()
+    plain = AnimatedSprite(groups=None)
+    plain.load(str(sprite_file))
+
+    for field in SHARED_SPRITE_FIELDS:
+        assert getattr(warm, field) == getattr(plain, field) == getattr(cold, field), field
+    assert warm.source_path == plain.source_path == cold.source_path
+
+
+@pytest.mark.usefixtures('display')
+def test_a_class_overriding_a_loader_step_loads_as_it_always_did_in_either_order(
+    disk_sprite_cache: Path,
+):
+    """Its compile is its own and stays in memory; the base class's is written and read as usual."""
+    builds: list[str] = []
+
+    class RecoloringSprite(AnimatedSprite):
+        @staticmethod
+        def build_color_map(data):
+            builds.append('recolored')
+            return AnimatedSprite.build_color_map(data)
+
+    assert not class_may_use_the_disk(sprite_class=RecoloringSprite)
+    assert class_may_use_the_disk(sprite_class=AnimatedSprite)
+    for order in ((RecoloringSprite, AnimatedSprite), (AnimatedSprite, RecoloringSprite)):
+        a_new_launch()
+        for sprite_class in order:
+            builds.clear()
+            load(ANIMATED_TOML, sprite_class=sprite_class)
+            # The override's loader ran on every launch: its compile is never read from a file
+            assert bool(builds) is (sprite_class is RecoloringSprite)
+    assert len(sprite_files(disk_sprite_cache)) == 1
+
+
+@pytest.mark.usefixtures('display')
+def test_a_class_that_adds_a_method_the_loader_never_runs_still_uses_the_disk(
+    disk_sprite_cache: Path,
+):
+    """Only the loader's own steps matter."""
+
+    class TalkingSprite(AnimatedSprite):
+        def talk(self) -> str:
+            return 'hello'
+
+    load(ANIMATED_TOML, sprite_class=TalkingSprite)
+
+    assert class_may_use_the_disk(sprite_class=TalkingSprite)
+    assert len(sprite_files(disk_sprite_cache)) == 1
+
+
+def test_a_class_that_is_not_a_sprite_never_uses_the_disk():
+    """Nothing here knows how an unrelated class loads."""
+    assert not class_may_use_the_disk(sprite_class=dict)
+
+
+def test_a_mixin_before_the_sprite_class_that_overrides_a_step_is_seen():
+    """The method resolution order is searched, not only the class itself."""
+
+    class Mixin:
+        @staticmethod
+        def build_color_map(data):
+            return AnimatedSprite.build_color_map(data)
+
+    class MixedSprite(Mixin, AnimatedSprite):
+        pass
+
+    assert not class_may_use_the_disk(sprite_class=MixedSprite)
+
+
+def methods_the_compile_runs() -> set[str]:
+    """Find every AnimatedSprite method the compile runs, by following ``self.<name>`` calls.
+
+    Starts at ``compile_text_in_slices`` and follows each name that is a method of
+    ``AnimatedSprite`` itself.
+
+    Returns:
+        The method names, the first included.
+    """
+    source = Path(sys.modules[AnimatedSprite.__module__].__file__ or '').read_text(encoding='utf-8')
+    tree = ast.parse(source)
+    sprite_class = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.ClassDef) and node.name == 'AnimatedSprite'
+    )
+    methods = {node.name: node for node in sprite_class.body if isinstance(node, ast.FunctionDef)}
+    seen: set[str] = set()
+    pending = ['compile_text_in_slices']
+    while pending:
+        name = pending.pop()
+        if name in seen or name not in methods:
+            continue
+        seen.add(name)
+        pending.extend(
+            node.attr
+            for node in ast.walk(methods[name])
+            if isinstance(node, ast.Attribute)
+            and isinstance(node.value, ast.Name)
+            and node.value.id in {'self', 'cls'}
+        )
+    return seen
+
+
+def test_a_new_loader_step_must_join_the_list_of_steps_a_subclass_may_not_override():
+    """Decision 7's guard: the list is exactly what the compile runs, so a new step fails here."""
+    assert methods_the_compile_runs() == set(LOADER_STEPS)
+
+
+def test_the_guard_of_the_loader_steps_can_fail(mocker: MockerFixture):
+    """Plant a step missing from the list and the comparison fails."""
+    mocker.patch.object(disk_cache, 'LOADER_STEPS', frozenset(LOADER_STEPS - {'build_color_map'}))
+
+    assert methods_the_compile_runs() != set(disk_cache.LOADER_STEPS)
+
+
+@pytest.mark.usefixtures('display')
+@pytest.mark.parametrize(
+    ('text', 'problem'),
+    [
+        pytest.param(
+            BAD_TRANSITION_TOML,
+            ('ERROR', 'game.animation.state_machine', 'Failed to parse transition expression'),
+            id='unparsable-transition',
+        ),
+        pytest.param(
+            INCOMPLETE_TRANSITION_TOML,
+            ('WARNING', 'game.animation.state_machine', 'Skipping incomplete transition'),
+            id='incomplete-transition',
+        ),
+        pytest.param(
+            RAGGED_ROWS_TOML,
+            ('WARNING', 'game.sprites.animated', 'pixel rows repaired'),
+            id='repaired-pixel-rows',
+        ),
+    ],
+)
+def test_a_compile_that_logged_a_problem_is_never_stored_and_logs_on_every_launch(
+    text: str,
+    problem: tuple[str, str, str],
+    disk_sprite_cache: Path,
+    caplog: pytest.LogCaptureFixture,
+    request: pytest.FixtureRequest,
+):
+    """Otherwise a later launch would load it from the disk with the problem gone unnoticed."""
+    level, logger, message_piece = problem
+    request.node.add_marker(pytest.mark.expected_log(level, logger, message_piece, count=3))
+    load(EMPTY_TOML)  # something for the fixture to find: it fails a test that stored nothing
+    stored_before = sprite_files(disk_sprite_cache)
+
+    with caplog.at_level(logging.WARNING):
+        for _launch in range(3):
+            a_new_launch()
+            load(text)
+
+    problems = [record for record in caplog.records if message_piece in record.getMessage()]
+    assert len(problems) == 3
+    assert {record.levelname for record in problems} == {level}
+    assert sprite_files(disk_sprite_cache) == stored_before
+
+
+@pytest.mark.usefixtures('display')
+@pytest.mark.expected_log('ERROR', 'game.animation.state_machine', 'Failed to parse', count=1)
+def test_the_state_machine_counts_every_skipped_transition_even_when_it_logs_none(
+    disk_sprite_cache: Path,
+):
+    """The count does not depend on the log level, so a quiet launch never stores one either."""
+    load(EMPTY_TOML)
+    sprite = load(BAD_TRANSITION_TOML)
+    machine = sprite.state_machine
+
+    assert machine is not None
+    assert machine.skipped_transition_count == 1
+    again = sprite.state_machine
+    assert again is not None
+    again.load_from_toml([{'from': 'a'}, {'from': 'a', 'to': 'b', 'when': '('}], log_skipped=False)
+    assert again.skipped_transition_count == 3
+
+
+@pytest.mark.usefixtures('display')
+def test_a_clean_compile_is_stored_and_read_with_nothing_logged(
+    disk_sprite_cache: Path, caplog: pytest.LogCaptureFixture
+):
+    """The invariant's other half: a compile that logged nothing is the one that is stored."""
+    with caplog.at_level(logging.DEBUG):
+        load(TRANSITION_TOML)
+        a_new_launch()
+        load(TRANSITION_TOML)
+
+    assert len(sprite_files(disk_sprite_cache)) == 1
+    assert not [record for record in caplog.records if record.levelno >= logging.WARNING]
+
+
+@pytest.mark.usefixtures('display')
+def test_an_empty_root_means_no_disk_layer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """The harness's setting: nothing is written and no layers are made."""
+    monkeypatch.setenv(disk_cache.SPRITE_CACHE_ROOT_VARIABLE, '')
+
+    load(ANIMATED_TOML)
+
+    assert current_layers() is None
+    assert not list(tmp_path.rglob('*'))
+    assert current_context().value(slot=SPRITE_DISK_LAYERS_SLOT) == {}
+
+
+@pytest.mark.usefixtures('display')
+def test_sprite_cache_ram_never_reads_or_writes_the_disk(
+    disk_sprite_cache: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """``--sprite-cache ram`` keeps the memory layer alone, whatever the root says."""
+    run_engine_double(context=current_context(), package='zombies', sprite_cache='ram')
+
+    load(ANIMATED_TOML)
+
+    assert current_layers() is None
+    assert sprite_files(disk_sprite_cache) == []
+    # The fixture fails a test that never used the disk: use it, once, outside the ram engine
+    monkeypatch.undo()
+    (disk_sprite_cache / 'used').write_text('x', encoding='utf-8')
+
+
+@pytest.mark.usefixtures('display')
+def test_a_running_games_sprites_go_to_its_own_folder(
+    disk_sprite_cache: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """The folder is the scene class's top-level package, as the sound cache's is."""
+    run_engine_double(context=current_context(), package='zombies_stand_in', sprite_cache='disk')
+
+    load(ANIMATED_TOML)
+
+    (written,) = sprite_files(disk_sprite_cache)
+    assert written.is_relative_to(
+        sprites_directory(
+            root=disk_sprite_cache,
+            game='zombies_stand_in',
+            compile_version=disk_cache.SPRITE_COMPILE_VERSION,
+        )
+    )
+
+
+@pytest.mark.usefixtures('display')
+def test_two_engine_contexts_each_write_only_under_their_own_game(disk_sprite_cache: Path):
+    """An Arcade tile's sprites go to its own game's folder; the same text is two files."""
+    first = EngineContext(name='first game')
+    second = EngineContext(name='second game')
+    run_engine_double(context=first, package='first_game', sprite_cache='disk')
+    run_engine_double(context=second, package='second_game', sprite_cache='disk')
+
+    with first.active():
+        load(ANIMATED_TOML)
+        load(STATIC_TOML)
+    a_new_launch()
+    with second.active():
+        load(ANIMATED_TOML)
+
+    folders = {
+        folder: len(sprite_files(disk_sprite_cache / folder))
+        for folder in ('first_game', 'second_game')
+    }
+    assert folders == {'first_game': 2, 'second_game': 1}
+    assert {
+        path.relative_to(disk_sprite_cache).parts[0] for path in sprite_files(disk_sprite_cache)
+    } == {
+        'first_game',
+        'second_game',
+    }
+
+
+@pytest.mark.usefixtures('display')
+@pytest.mark.expected_log('WARNING', 'game.sprites.disk_cache', 'runs as ram', count=1)
+def test_a_game_named_engine_loads_with_no_disk_layer_and_says_so_once(
+    disk_sprite_cache: Path, monkeypatch: pytest.MonkeyPatch
+):
+    """Its folder would be the engine's: refused, never a failed load."""
+    run_engine_double(context=current_context(), package='engine')
+
+    load(ANIMATED_TOML)
+    load(STATIC_TOML)
+
+    assert sprite_files(disk_sprite_cache) == []
+    monkeypatch.undo()
+    (disk_sprite_cache / 'used').write_text('x', encoding='utf-8')
+
+
+def test_the_no_game_folder_is_the_sound_caches():
+    """One name for a cache folder no game owns."""
+    from glitchygames.audio.engine import NO_GAME_CACHE_FOLDER
+
+    assert disk_cache.NO_GAME_CACHE_FOLDER == NO_GAME_CACHE_FOLDER
+
+
+def test_the_default_mode_is_disk_and_there_is_no_none_mode():
+    """Like sound's default, and the memory layer is never optional."""
+    assert disk_cache.DEFAULT_SPRITE_CACHE is SpriteCacheMode.DISK
+    assert {mode.value for mode in SpriteCacheMode} == {'ram', 'disk'}
+
+
+@pytest.mark.usefixtures('display')
+def test_a_compile_loaded_by_the_loading_cards_slices_is_stored_and_read_with_the_same_slices(
+    disk_sprite_cache: Path, tmp_path: Path
+):
+    """A file read from disk does no work but yields the slices a compile yields (decision 11)."""
+    sprite_file = tmp_path / 'walker.toml'
+    sprite_file.write_text(ANIMATED_TOML, encoding='utf-8')
+
+    cold_costs = list(AnimatedSprite.compile_file_in_slices(filename=str(sprite_file)))
+    (written,) = sprite_files(disk_sprite_cache)
+    a_new_launch()
+    warm_costs = list(AnimatedSprite.compile_file_in_slices(filename=str(sprite_file)))
+
+    assert cold_costs
+    assert warm_costs == cold_costs
+    assert sprite_files(disk_sprite_cache) == [written]
+    loaded = AnimatedSprite(groups=None)
+    loaded.load(str(sprite_file))
+    assert 'walk' in loaded._animations
+
+
+@pytest.mark.usefixtures('display')
+def test_a_slice_dropped_part_way_leaves_the_memory_cache_as_it_was(
+    disk_sprite_cache: Path, tmp_path: Path
+):
+    """Nothing is kept until the last slice, for a file read from disk too."""
+    sprite_file = tmp_path / 'walker.toml'
+    sprite_file.write_text(ANIMATED_TOML, encoding='utf-8')
+    list(AnimatedSprite.compile_file_in_slices(filename=str(sprite_file)))
+    assert sprite_files(disk_sprite_cache)
+    a_new_launch()
+
+    slices = AnimatedSprite.compile_file_in_slices(filename=str(sprite_file))
+    next(slices)
+    slices.close()
+
+    assert len(ENGINE_SPRITE_CACHE) == 0
+
+
+@pytest.mark.usefixtures('display')
+@pytest.mark.parametrize(
+    'sprite_file',
+    REPOSITORY_ACTUAL_SPRITE_FILES,
+    ids=repository_sprite_file_id,
+)
+def test_the_slices_a_compile_yields_are_the_costs_it_keeps_for_every_sprite_in_the_repository(
+    sprite_file: Path,
+):
+    """What ``compile_file_in_slices`` yields is exactly the compile's ``slice_costs``."""
+    ENGINE_SPRITE_CACHE.clear()
+    costs = list(AnimatedSprite.compile_file_in_slices(filename=str(sprite_file)))
+    compiled = ENGINE_SPRITE_CACHE.compiled(
+        key=sprite_key(
+            text=sprite_file.read_text(encoding='utf-8'),
+            source_name=str(sprite_file),
+            sprite_class=AnimatedSprite,
+        )
+    )
+
+    assert compiled is not None
+    assert costs == list(compiled.slice_costs)
+
+
+@pytest.mark.usefixtures('display')
+def test_two_loads_of_one_text_at_once_write_one_file(
+    disk_sprite_cache: Path, mocker: MockerFixture
+):
+    """Another process wrote the file while this one compiled: nothing more is written."""
+    layers = layers_in(root=disk_sprite_cache, game='zombies')
+    compiled = compile_text(text=ANIMATED_TOML, source_name=SOURCE_NAME)
+    assert layers.store(
+        text=ANIMATED_TOML, sprite_class=AnimatedSprite, compiled=compiled, source_path=None
+    )
+    (written,) = sprite_files(disk_sprite_cache)
+    before = written.stat().st_mtime_ns
+
+    again = layers.store(
+        text=ANIMATED_TOML, sprite_class=AnimatedSprite, compiled=compiled, source_path=None
+    )
+
+    assert not again
+    assert written.stat().st_mtime_ns == before
+
+
+@pytest.mark.usefixtures('display')
+def test_a_store_that_could_not_take_the_lock_writes_nothing(tmp_path: Path, mocker: MockerFixture):
+    """A lock held elsewhere past the timeout: the compile stays in memory only."""
+    layers = layers_in(root=tmp_path, game='zombies')
+    compiled = compile_text(text=ANIMATED_TOML, source_name=SOURCE_NAME)
+    mocker.patch.object(disk_cache, 'WRITE_LOCK_TIMEOUT_SECONDS', 0.0)
+    held = layers.game.write_lock(text=ANIMATED_TOML, sprite_class=AnimatedSprite)
+
+    with held as taken:
+        assert taken
+        stored = layers.store(
+            text=ANIMATED_TOML, sprite_class=AnimatedSprite, compiled=compiled, source_path=None
+        )
+
+    assert not stored
+    assert sprite_files(tmp_path) == []
+
+
+@pytest.mark.usefixtures('display')
+def test_a_compile_that_skipped_a_transition_is_not_written_whatever_the_log_level(
+    tmp_path: Path,
+):
+    """The refusal reads the compile's own count, not a log record."""
+    layers = layers_in(root=tmp_path, game='zombies')
+    compiled = compile_text(text=TRANSITION_TOML, source_name=SOURCE_NAME)
+    assert layers.game.write(text=TRANSITION_TOML, sprite_class=AnimatedSprite, compiled=compiled)
+
+    skipped = compiled.model_copy(update={'skipped_transitions': 1})
+
+    assert sprite_file_bytes(key='0' * 64, compiled=skipped) is None
+    assert sprite_file_bytes(key='0' * 64, compiled=compiled) is not None
