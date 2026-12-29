@@ -288,6 +288,7 @@ def _setup_ai_state(editor, mocker):
     ai_integration.ai_process = None
     ai_integration.last_successful_sprite_content = None
     ai_integration.last_conversation_history = None
+    ai_integration.glyph_for_color = {}
     editor._ai_integration = ai_integration
 
     editor.slider_input_format = '%d'
@@ -3190,13 +3191,11 @@ class TestGetGlyphForColor:
         result2 = mock_editor._ai_integration._get_glyph_for_color((100, 200, 50))
         assert result1 == result2
 
-    def test_different_colors_may_differ(self, mock_editor):
-        """Different colors can return different glyphs."""
+    def test_different_colors_get_different_glyphs(self, mock_editor):
+        """Two colors never share a glyph."""
         result1 = mock_editor._ai_integration._get_glyph_for_color((0, 0, 0))
         result2 = mock_editor._ai_integration._get_glyph_for_color((255, 255, 255))
-        # They could potentially hash to the same slot, but likely different
-        assert isinstance(result1, str)
-        assert isinstance(result2, str)
+        assert result1 != result2
 
 
 # ===========================================================================

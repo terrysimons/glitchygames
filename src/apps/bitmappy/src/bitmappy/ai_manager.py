@@ -44,10 +44,7 @@ from glitchygames.ai_link import (
 from glitchygames.checks import required
 from glitchygames.engine import NoRunningEngineError, current_engine
 from glitchygames.sources import is_replaying
-from glitchygames.sprites import (
-    SPRITE_GLYPHS,
-    SpriteFactory,
-)
+from glitchygames.sprites import SpriteFactory, glyphs_for_color_count
 from glitchygames.sprites.constants import DEFAULT_FILE_FORMAT
 from glitchygames.sprites.pixel_utils import is_color_transparent
 from glitchygames.sprites.sprite_toml import (
@@ -210,6 +207,8 @@ class AIManager:
         self.worker_log_relay: WorkerLogRelay | None = None
         self.last_successful_sprite_content: str | None = None
         self.last_conversation_history: list[dict[str, str]] | None = None
+        # Each color's glyph, assigned in first-asked order (_get_glyph_for_color)
+        self.glyph_for_color: dict[tuple[int, int, int] | int, str] = {}
 
     def setup(self) -> None:
         """Initialize AI processing components and start the worker process.
@@ -1236,20 +1235,24 @@ class AIManager:
         )
 
     def _get_glyph_for_color(self, color: tuple[int, int, int] | int) -> str:
-        """Get a glyph for a specific color.
+        """Get the glyph for a color: its own, never shared, the same on every call.
+
+        Colors take the glyph list's glyphs in the order they are first asked for (the core
+        glyphs first), the shared generator's assignment (``glyphs_for_color_count``), so two
+        colors never share a glyph. This manager remembers each assignment. Past the glyph list the
+        generator's ``SpriteGlyphLimitError`` propagates.
 
         Args:
             color: RGB color tuple or integer color value
 
         Returns:
-            Single character glyph from first 64 characters of SPRITE_GLYPHS
+            Single character glyph, one per color
 
         """
-        # Use only first 64 characters for consistent, manageable palette
-        available_glyphs = SPRITE_GLYPHS[:64]
-        # Simple hash-based assignment to ensure consistent glyph for same color
-        color_hash = hash(color) % len(available_glyphs)
-        return available_glyphs[color_hash]
+        if color not in self.glyph_for_color:
+            # The new color's glyph is the last of the glyphs for one more color than known
+            self.glyph_for_color[color] = glyphs_for_color_count(len(self.glyph_for_color) + 1)[-1]
+        return self.glyph_for_color[color]
 
     def _load_temp_toml_as_example(self, temp_toml_path: str) -> dict[str, Any] | None:
         """Load a temporary TOML file as a training example.

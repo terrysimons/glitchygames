@@ -75,7 +75,13 @@ from glitchygames.process import (
     stop_command,
 )
 from glitchygames.sources import pop_scoped_sources, push_scoped_sources
-from glitchygames.sprites import SPRITE_GLYPHS, SpriteFactory
+from glitchygames.sprites import (
+    CORE_SPRITE_GLYPHS,
+    SPRITE_GLYPHS,
+    SpriteFactory,
+    SpriteGlyphLimitError,
+    sprite_glyphs,
+)
 from glitchygames.sprites.animated import AnimatedSprite
 from glitchygames.sprites.constants import DEFAULT_FILE_FORMAT
 from glitchygames.sprites.sprite_text import sprite_from_text, sprite_to_text
@@ -3025,6 +3031,34 @@ class TestSmallHelpers:
 
         assert glyph == manager._get_glyph_for_color((1, 2, 3))
         assert glyph in SPRITE_GLYPHS[:64]
+
+    def test_colors_that_hashed_to_one_slot_get_distinct_glyphs(self):
+        """(2, 0, 0) and (14, 0, 0) shared a glyph under ``hash(color) % 64``: now they differ."""
+        manager = AIManager(_editor())
+
+        first = manager._get_glyph_for_color((2, 0, 0))
+        second = manager._get_glyph_for_color((14, 0, 0))
+
+        assert first != second
+        assert manager._get_glyph_for_color((2, 0, 0)) == first
+
+    def test_every_color_gets_its_own_glyph_in_first_seen_order(self):
+        """65 colors get 65 distinct glyphs, the core glyphs first, in the order first asked."""
+        manager = AIManager(_editor())
+
+        glyphs = [manager._get_glyph_for_color((red, 0, 0)) for red in range(65)]
+
+        assert len(set(glyphs)) == 65
+        assert ''.join(glyphs)[:64] == CORE_SPRITE_GLYPHS
+
+    def test_more_colors_than_the_glyph_list_raises(self):
+        """Past the glyph list the shared generator's refusal is raised, not wrapped."""
+        manager = AIManager(_editor())
+        for red in range(len(sprite_glyphs())):
+            manager._get_glyph_for_color((red, 0, 0))
+
+        with pytest.raises(SpriteGlyphLimitError, match='glyph list holds'):
+            manager._get_glyph_for_color((len(sprite_glyphs()), 0, 0))
 
     def test_debug_text_change_becomes_the_sprite_description(self, tmp_path):
         """Editing the prompt text updates the loaded sprite's description."""

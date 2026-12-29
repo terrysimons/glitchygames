@@ -256,6 +256,7 @@ def mock_editor(mocker):  # ruff: ignore[too-many-statements]
     ai_integration.ai_process = None
     ai_integration.last_successful_sprite_content = None
     ai_integration.last_conversation_history = None
+    ai_integration.glyph_for_color = {}
     editor._ai_integration = ai_integration
 
     # -- Film strips --
