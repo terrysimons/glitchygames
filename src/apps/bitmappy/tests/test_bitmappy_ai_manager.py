@@ -3585,9 +3585,9 @@ REAL_RUN_PROGRAM = textwrap.dedent("""
 
 # One run with the game's logging in a file, as game_engine.py's basicConfig makes it, whose real
 # worker is started and shut down: what the file holds, and the threads left at the end. At INFO
-# the shutdown waits for the worker's first relayed record (a bounded wait): shut down at once, a
-# worker still importing on a loaded machine is terminated after the 2 s join before it logs
-# anything (2026-12-29, load ~165: importing the worker alone took 2.4-3.3 s).
+# the shutdown waits (bounded) for the worker to finish starting: shut down sooner, a worker
+# still importing or making its client on a loaded machine is terminated after the 2 s join
+# before its shutdown line (2026-12-29, load ~165: importing the worker alone took 2.4-3.3 s).
 LOGGING_RUN_PROGRAM = textwrap.dedent("""
     import json
     import logging
@@ -3600,14 +3600,22 @@ LOGGING_RUN_PROGRAM = textwrap.dedent("""
     arguments = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
     sys.argv = ['bitmappy', '--no-unhandled-events', *arguments['command_line']]
 
+    # The worker's last start-up lines: after either it waits on its request queue, so the
+    # shutdown is read at once. Its first line alone is not enough: a loaded machine was seen
+    # still starting the AI client past the 2 s join, so the shutdown line never came.
+    WORKER_READY_MESSAGES = (
+        'AI client initialized',
+        'AI features disabled: the local AI service is not installed',
+    )
+
     class WorkerSpoke(logging.Handler):
-        # Set by the worker's first relayed record
+        # Set once the worker has started (its client is made, or AI is off)
         def __init__(self):
             super().__init__()
             self.event = threading.Event()
 
         def emit(self, record):
-            if record.name == 'game.ai':
+            if record.name == 'game.ai' and record.getMessage() in WORKER_READY_MESSAGES:
                 self.event.set()
 
     if __name__ == '__main__':
