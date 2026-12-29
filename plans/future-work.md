@@ -1498,11 +1498,6 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
   model sleep), and what it returns while a model sleeps (a 503 would read as "gone" to the
   watcher, which cancels a pending wait; the next poll arms it again).
 
-- **Ctrl-C is slow to end a browser measurement whose Chrome never starts listening** (found
-  2026-12-16): `scripts/measure_browser_frames.py` reads Chrome's standard error in a thread, and
-  `asyncio.run` waits for that thread before the `finally` that stops Chrome runs. `--timeout` waits
-  the same way. Stop Chrome first, which ends the read.
-
 - **Keep the game, the mirror and the AI apart on macOS too** (the owner, 2026-11-18), as
   plans/lucid-circuit-linux.md 6.2 does on Linux (game on the fastest core, mirror on the next, the
   AI on the rest). macOS has no hard CPU affinity: `thread_policy_set` with

@@ -65,7 +65,7 @@ from scripts.build_browser_bundle import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Sequence
+    from collections.abc import Callable, Generator, Sequence
 
     from websockets.asyncio.client import ClientConnection
 
@@ -120,6 +120,8 @@ LOGGED_ERROR_TEXT: Final = ' - ERROR - '
 # After a console error, how long and how many more console lines are gathered into the failure
 # (a Python traceback follows its error line, one console line each)
 ERROR_DETAIL_SECONDS: Final = 2.0
+# The socket timeout of the DevTools target lookup (a Chrome that accepts and never answers)
+DEVTOOLS_REQUEST_SECONDS: Final = 10.0
 ERROR_DETAIL_LINES: Final = 40
 # The scene each game's measurement waits for by default (its first scene class)
 DEFAULT_SCENES: Final = {'zombies-aint-my-neighbors': 'TitleScene'}
@@ -421,7 +423,7 @@ async def measure_page(
         RuntimeError: When Chrome has no page target.
 
     """
-    targets = await asyncio.to_thread(devtools_targets, devtools_port=devtools_port)
+    targets = await devtools_targets_when_answered(devtools_port=devtools_port)
     page = next((target for target in targets if target.get('type') == 'page'), None)
     if page is None:
         message = 'Chrome has no page target'
@@ -458,7 +460,7 @@ def devtools_targets(*, devtools_port: int) -> list[dict[str, Any]]:
 
     """
     url = f'http://127.0.0.1:{devtools_port}/json/list'
-    with urllib.request.urlopen(url) as response:
+    with urllib.request.urlopen(url, timeout=DEVTOOLS_REQUEST_SECONDS) as response:
         return json.loads(response.read())
 
 
@@ -814,39 +816,60 @@ def run_chrome(*, run: ChromeRun) -> dict[str, Any]:
             stop_command(process=chrome_process)
 
 
-async def devtools_port_when_listening(*, chrome_errors: IO[str]) -> int:
-    """Wait for Chrome to say where its DevTools listen (``read_devtools_port``), cancellably.
+async def in_daemon_thread[Result](function: Callable[[], Result]) -> Result:
+    """Run a blocking ``function`` in a daemon thread of its own, and wait for it cancellably.
 
-    The read blocks on Chrome's standard error, so it runs in a daemon thread of its own, not
-    asyncio's default executor: when the caller's bound ends the wait, ``asyncio.run`` would
-    otherwise wait up to ``THREAD_JOIN_TIMEOUT`` (300 s) for that read before Chrome could be
-    stopped. The thread ends once Chrome is stopped (its pipe closes).
+    Not asyncio's default executor: when the caller's bound ends the wait, ``asyncio.run`` would
+    otherwise wait up to ``THREAD_JOIN_TIMEOUT`` (300 s) for the blocked call before Chrome could
+    be stopped. The thread ends once Chrome is stopped (its pipe or connection closes).
 
     Returns:
-        The port.
+        What ``function`` returned.
 
     """
     loop = asyncio.get_running_loop()
-    answer: asyncio.Future[int] = loop.create_future()
+    answer: asyncio.Future[Result] = loop.create_future()
 
-    def answer_port(port: int) -> None:
+    def answer_result(result: Result) -> None:
         if not answer.done():  # done: the wait was given up (the bound ended)
-            answer.set_result(port)
+            answer.set_result(result)
 
     def answer_error(error: BaseException) -> None:
         if not answer.done():
             answer.set_exception(error)
 
-    def read() -> None:
+    def run() -> None:
         try:
-            settle = functools.partial(answer_port, read_devtools_port(chrome_errors=chrome_errors))
+            settle = functools.partial(answer_result, function())
         except (RuntimeError, OSError, ValueError) as error:  # the waiting coroutine raises it
             settle = functools.partial(answer_error, error)
         with contextlib.suppress(RuntimeError):  # the loop closed: nobody waits any more
             loop.call_soon_threadsafe(settle)
 
-    threading.Thread(target=read, daemon=True).start()
+    threading.Thread(target=run, daemon=True).start()
     return await answer
+
+
+async def devtools_port_when_listening(*, chrome_errors: IO[str]) -> int:
+    """Wait for Chrome to say where its DevTools listen (``read_devtools_port``), cancellably.
+
+    Returns:
+        The port.
+
+    """
+    return await in_daemon_thread(
+        functools.partial(read_devtools_port, chrome_errors=chrome_errors)
+    )
+
+
+async def devtools_targets_when_answered(*, devtools_port: int) -> list[dict[str, Any]]:
+    """Ask Chrome for its DevTools targets (``devtools_targets``), cancellably.
+
+    Returns:
+        The targets.
+
+    """
+    return await in_daemon_thread(functools.partial(devtools_targets, devtools_port=devtools_port))
 
 
 async def measure_with_chrome(*, chrome_errors: IO[str], run: ChromeRun) -> dict[str, Any]:

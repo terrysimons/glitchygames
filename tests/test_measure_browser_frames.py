@@ -11,6 +11,7 @@ import asyncio
 import asyncio.constants
 import io
 import json
+import socket
 import sys
 import threading
 from typing import TYPE_CHECKING, Any
@@ -243,6 +244,68 @@ def test_a_chrome_that_never_says_where_devtools_listen_ends_at_the_bound(mocker
             )
     finally:
         chrome_errors.released.set()
+
+
+class UnansweringDevToolsServer:
+    """A localhost listener that accepts a connection and never answers (a hung DevTools)."""
+
+    def __init__(self) -> None:
+        """Listen on a free port; ``release`` ends every held connection."""
+        self.listener = socket.socket()
+        self.listener.bind(('127.0.0.1', 0))
+        self.listener.listen()
+        self.port: int = self.listener.getsockname()[1]
+        self.released = threading.Event()
+        self.thread = threading.Thread(target=self.accept_and_hold, daemon=True)
+        self.thread.start()
+
+    def accept_and_hold(self) -> None:
+        """Accept one connection, say nothing, and hold it until released."""
+        try:
+            connection, _address = self.listener.accept()
+        except OSError:  # released before anyone connected: the listener was closed
+            return
+        self.released.wait()
+        connection.close()
+
+    def release(self) -> None:
+        """End the held connection and the listener."""
+        self.released.set()
+        self.listener.close()
+        self.thread.join()
+
+
+def test_a_chrome_that_never_answers_its_target_list_ends_at_the_bound(mocker):
+    """The DevTools target lookup holds the run's bound, with no executor thread left to join.
+
+    Before, the lookup ran in asyncio's default executor: at the bound, asyncio.run waited up to
+    THREAD_JOIN_TIMEOUT (300 s) for the blocked HTTP read, warning, before Chrome could be stopped.
+    """
+    mocker.patch.object(asyncio.constants, 'THREAD_JOIN_TIMEOUT', 0.01)
+    server = UnansweringDevToolsServer()
+
+    async def lookup_until_the_bound() -> None:
+        async with asyncio.timeout(0):
+            await measure_browser_frames.measure_page(
+                devtools_port=server.port, url='', trace_path=None, echo_console=False
+            )
+
+    try:
+        with pytest.raises(TimeoutError):
+            asyncio.run(lookup_until_the_bound())
+    finally:
+        server.release()
+
+
+def test_devtools_targets_gives_up_on_a_chrome_that_never_answers(mocker):
+    """The HTTP read has its own socket timeout, so the lookup's thread ends without Chrome."""
+    mocker.patch.object(measure_browser_frames, 'DEVTOOLS_REQUEST_SECONDS', 0.05)
+    server = UnansweringDevToolsServer()
+    try:
+        with pytest.raises(OSError, match='timed out'):
+            measure_browser_frames.devtools_targets(devtools_port=server.port)
+    finally:
+        server.release()
 
 
 def test_served_serves_the_directory_until_the_block_ends(tmp_path: Path):
