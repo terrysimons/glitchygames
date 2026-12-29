@@ -35,6 +35,40 @@
   Invariant that catches the class: the lookup-count test, which fails for any builder whose cost
   follows pixels instead of glyphs.
 
+## Regression of this fix: frame durations became floats (fixed 2026-12-28)
+
+- **Description**: the new `FramePlan` declared `duration: float`; pydantic's lax mode turned a
+  file's `frame_interval = 1` into `1.0`. Two QuickLook golden frames
+  (`tests/test_quicklook_golden_frames.py` `[ragged-animated.toml]`, `[rows-edge-cases.toml]`,
+  `"duration": 1` vs `1.0`) failed on bundle/10, and saving an edited sprite wrote
+  `frame_interval = 1.0` where the base wrote `1`. Timing and replays were unaffected (1 == 1.0).
+- **Owner's decision** (2026-12-28): keep the value as read.
+- **Confirmed on bundle/10 (6f445e82e)**: `TestFrameDurationsKeepTheFilesNumber` (int loads as
+  int; save writes `frame_interval = 1`) and the two QuickLook goldens failed first.
+- **Fix**: `FramePlan.duration` is `int | float`: in pydantic's smart mode an exact-type match
+  wins, so an int stays an int and a float a float, and the field stays validated (a string or
+  None is still refused), with no `SkipValidation`.
+- **Test gap**: no test compared a loaded frame's duration with the file's number by type; the
+  repository sprite files declare only floats (the whole-number case lives in QuickLook's edge-case
+  fixtures, which `ACTUAL_SPRITE_FILES` leaves out). New:
+  `test_every_loaded_frame_keeps_the_durations_number_in_type_and_value` (every animated repository
+  sprite plus QuickLook's golden sprites, the whole load, the sliced compile and the cache's
+  second load; failed first on the two fixtures).
+- **Defect class**: a pydantic numeric field fed from a file or user value that silently changes
+  the number's type, then is written back or compared by type. Sweep (every `BaseModel` with a
+  float-typed field in `src/`, non-test): sprite fields fixed: `FrameStateCopy.duration` (a sibling,
+  failed first: a Bitmappy undo/redo turned an int duration into a float; `TestAnimationStateCopy
+  KeepsTheDurationsNumber`), `AnimatedSpriteStateCopy.frame_intervals` and `CompiledSprite.
+  animation_frame_intervals` (annotations only: neither converts, they hold the dict as given).
+  Not sprite, left as is (none is read from a file and written back, or compared by type, as far as
+  read): the sound models (`audio/mix.py` `MixPart.volume`, `loop_seconds`, `live_controls.py`
+  parameter ranges and defaults, `audio/library.py` `pan`), `lighting/*` parameters, `tint.py`
+  `strength`, `scene_start.py`, `events/sprite_spawn.py` `world_x`/`world_y`,
+  `api/models/sprite_models.py` `animation_duration`, the games' `sound_rig`/`levels`/`music`, the
+  replay and recording-history models. Uncovered by a test: all of those (listed for the owner;
+  a sound or level file with a whole-number float field would show the same `1` to `1.0` change
+  if it is ever written back).
+
 ## Cold load, before and after (indicative, not queued)
 
 `scripts/benchmark_sprite_cache.py --runs 2` (best of 2 per file, 154 shipped sprites in two

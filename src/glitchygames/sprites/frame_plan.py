@@ -36,7 +36,10 @@ class FramePlan(BaseModel):
         needs_alpha: Whether a pixel has an alpha below 255, so the frame's image is per-pixel
             alpha rather than opaque.
         pixels: The frame's pixels, RGBA when ``needs_alpha`` and RGB otherwise.
-        duration: How long the frame shows, in seconds.
+        duration: How long the frame shows, in seconds, exactly the number the file wrote (an int
+            stays an int: a plain ``float`` field would turn ``frame_interval = 1`` into ``1.0``,
+            and a save would write that back). ``int | float`` is exact-type in pydantic's smart
+            mode, so it stays validated.
         hitbox: The frame's own hitbox, or None.
 
     """
@@ -49,7 +52,7 @@ class FramePlan(BaseModel):
     height: int
     needs_alpha: bool
     pixels: SkipValidation[list[tuple[int, ...]]]
-    duration: float
+    duration: int | float
     hitbox: pygame.Rect | None
 
 
