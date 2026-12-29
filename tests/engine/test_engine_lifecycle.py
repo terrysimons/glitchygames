@@ -1601,16 +1601,12 @@ class TestCrtPowerOnBeforeEveryGame:
 
         assert run_log == ['power on (async)', 'game built']
 
-    @pytest.mark.draws_frames
-    def test_start_async_compiles_the_declared_sounds_before_the_power_on_sound_starts(
-        self, mocker
-    ):
-        """A browser's mixer runs on the page's one thread: no compile may overlap the CRT sound.
+    @staticmethod
+    def game_declaring_a_sound() -> type[FirstFrameGame]:
+        """Return a game class that declares one sound.
 
-        A compile longer than the mixer's buffer (about 24 ms) starves the audio callback, and the
-        playing power-on sound pops (the web audio triage, 2026-12-29: Zombies' 750 ms compile
-        slice at 0.7 s). So the sounds a game declares compile before the sequence, one slice of
-        spare time a tick, and the power-on gets no idle work.
+        Returns:
+            The class.
         """
         from glitchygames.audio.effects import Effect, Tone
         from glitchygames.audio.synth import Envelope, Waveform
@@ -1623,53 +1619,105 @@ class TestCrtPowerOnBeforeEveryGame:
 
             SOUNDS = (Effect(name='declared_tone', tones=(tone,)),)
 
-        engine = build_engine(
-            mocker, game=GameDeclaringASound, extra_arguments=('--crt-power-on', 'on')
-        )
-        seen: dict[str, Any] = {}
-
-        async def play_async(**arguments):
-            await asyncio.sleep(0)
-            startup_sounds = engine._startup_sounds
-            seen['remaining_when_the_sequence_began'] = startup_sounds.remaining
-            seen['idle_work'] = arguments['idle_work']
-            seen['sound_cues'] = arguments['sound_cues']
-            return PowerOnOutcome.FINISHED
-
-        mocker.patch.object(game_engine_module, 'play_power_on_async', side_effect=play_async)
-        ticks, wait_for_tick = async_ticks()
-
-        asyncio.run(engine.start_async(wait_for_tick=wait_for_tick))
-
-        assert isinstance(seen['sound_cues'], CrtPowerOnSound)
-        assert seen['remaining_when_the_sequence_began'] == 0
-        assert seen['idle_work'] is None
-        assert ticks  # the compile gave the page its ticks back; it did not hold the thread
+        return GameDeclaringASound
 
     @pytest.mark.draws_frames
-    def test_start_async_without_the_power_on_sound_still_compiles_in_idle_time(self, mocker):
-        """With no sound to disturb, the sounds compile in the picture's idle time."""
-        from glitchygames.audio.effects import Effect, Tone
-        from glitchygames.audio.synth import Envelope, Waveform
+    def test_start_async_compiles_nothing_under_the_power_on_sound(self, mocker):
+        """A browser's mixer runs on the page's one thread: no compile may overlap the CRT sound.
 
-        envelope = Envelope(attack=0.001, decay=0.0, sustain_level=1.0, release=0.01)
-        tone = Tone(waveform=Waveform.SINE, start_frequency=330.0, duration=0.02, envelope=envelope)
-
-        class GameDeclaringASound(FirstFrameGame):
-            """Declares one sound."""
-
-            SOUNDS = (Effect(name='declared_tone', tones=(tone,)),)
-
+        A compile longer than the mixer's buffer (about 24 ms) starves the audio callback, and the
+        playing power-on sound pops (the web audio triage, 2026-12-29: Zombies' 750 ms compile
+        slice at 0.7 s). So the power-on's sound gets no idle work, and the sounds the game
+        declares wait for the loading screen.
+        """
         engine = build_engine(
-            mocker,
-            game=GameDeclaringASound,
-            extra_arguments=('--crt-power-on', 'on', '--crt-power-on-sound', 'off'),
+            mocker, game=self.game_declaring_a_sound(), extra_arguments=('--crt-power-on', 'on')
         )
         seen: dict[str, Any] = {}
 
         async def play_async(**arguments):
             await asyncio.sleep(0)
             seen['remaining_when_the_sequence_began'] = engine._startup_sounds.remaining
+            seen['idle_work'] = arguments['idle_work']
+            seen['sound_cues'] = arguments['sound_cues']
+            return PowerOnOutcome.FINISHED
+
+        mocker.patch.object(game_engine_module, 'play_power_on_async', side_effect=play_async)
+        _, wait_for_tick = async_ticks()
+
+        asyncio.run(engine.start_async(wait_for_tick=wait_for_tick))
+
+        assert isinstance(seen['sound_cues'], CrtPowerOnSound)
+        assert seen['remaining_when_the_sequence_began'] == 1
+        assert seen['idle_work'] is None
+
+    @pytest.mark.draws_frames
+    def test_start_async_hands_the_loading_screen_the_sounds_after_the_power_on(self, mocker):
+        """The sounds are a load step, handed to the host after the power-on has returned."""
+        engine = build_engine(
+            mocker, game=self.game_declaring_a_sound(), extra_arguments=('--crt-power-on', 'on')
+        )
+        run_log: list[str] = []
+        lines_when_loading: list[str] = []
+
+        async def play_async(**_arguments):
+            await asyncio.sleep(0)
+            run_log.append('power on')
+            return PowerOnOutcome.FINISHED
+
+        async def prepare_async(**arguments):
+            from glitchygames.loading.loader import FontStartOutcome
+
+            await asyncio.sleep(0)
+            run_log.append('loading screen')
+            lines_when_loading.extend(step.line for step in arguments['steps'])
+            return FontStartOutcome.START
+
+        mocker.patch.object(game_engine_module, 'play_power_on_async', side_effect=play_async)
+        mocker.patch.object(engine.host, 'prepare_fonts_async', side_effect=prepare_async)
+        _, wait_for_tick = async_ticks()
+
+        asyncio.run(engine.start_async(wait_for_tick=wait_for_tick))
+
+        assert run_log == ['power on', 'loading screen']
+        assert lines_when_loading == ['Loading sounds: 0 of 1']
+
+    @pytest.mark.draws_frames
+    def test_start_hands_the_loading_screen_the_sounds_after_the_power_on(self, mocker):
+        """The blocking start does the same: no idle work under the sound, the sounds a step."""
+        engine = build_engine(
+            mocker, game=self.game_declaring_a_sound(), extra_arguments=('--crt-power-on', 'on')
+        )
+        player = mocker.patch.object(
+            game_engine_module, 'play_power_on', return_value=PowerOnOutcome.FINISHED
+        )
+        from glitchygames.loading.loader import FontStartOutcome
+
+        lines_when_loading: list[str] = []
+
+        def prepare(**arguments):
+            lines_when_loading.extend(step.line for step in arguments['steps'])
+            return FontStartOutcome.START
+
+        mocker.patch.object(engine.host, 'prepare_fonts', side_effect=prepare)
+
+        engine.start()
+
+        assert player.call_args.kwargs['idle_work'] is None
+        assert lines_when_loading == ['Loading sounds: 0 of 1']
+
+    @pytest.mark.draws_frames
+    def test_a_silent_power_on_still_compiles_in_its_idle_time(self, mocker):
+        """With no sound to disturb, the sounds compile in the picture's idle time."""
+        engine = build_engine(
+            mocker,
+            game=self.game_declaring_a_sound(),
+            extra_arguments=('--crt-power-on', 'on', '--crt-power-on-sound', 'off'),
+        )
+        seen: dict[str, Any] = {}
+
+        async def play_async(**arguments):
+            await asyncio.sleep(0)
             seen['idle_work'] = arguments['idle_work']
             return PowerOnOutcome.FINISHED
 
@@ -1678,8 +1726,22 @@ class TestCrtPowerOnBeforeEveryGame:
 
         asyncio.run(engine.start_async(wait_for_tick=wait_for_tick))
 
-        assert seen['remaining_when_the_sequence_began'] == 1
         assert seen['idle_work'] == engine._startup_sounds.compile_for
+
+    @pytest.mark.draws_frames
+    def test_no_power_on_means_no_load_step(self, mocker):
+        """A run without the power-on (a replay, a recording, dummy) compiles in the build."""
+        engine = build_engine(mocker, game=self.game_declaring_a_sound())
+        from glitchygames.loading.loader import FontStartOutcome
+
+        prepare = mocker.patch.object(
+            engine.host, 'prepare_fonts', return_value=FontStartOutcome.START
+        )
+
+        engine.start()
+
+        assert prepare.call_args.kwargs['steps'] == ()
+        assert engine._startup_sounds.remaining == 0
 
     @pytest.mark.draws_frames
     def test_the_game_is_handed_its_screen_and_doors(self, mocker):

@@ -9,7 +9,9 @@ polish are sub-plan 8's). ``LoadingScreen`` is the loader's ``FontScreens``
    the screen can draw before anything arrives), then made opaque (glitchygames/opacity.py) and
    presented. One call is one frame.
 2. The progress screen is one centered line (``loader.progress_line``), and below it a note while
-   the session is waiting for its first byte or a stalled host (``WAITING_NOTE``).
+   the session is waiting for its first byte or a stalled host (``WAITING_NOTE``). Any other
+   step's progress is the same centered line, with no note (``draw_line``: ``Loading sounds: 3 of
+   12``); the screen shows the step that is running.
 3. The consent prompt for a fetch-only face names the face, describes it as the browser's prompt
    does (``font_character_lines``, the one shared description: its description, the scripts it
    covers, its designer and the copyright line of its pinned ``copyright`` artifact), then the
@@ -617,6 +619,14 @@ class LoadingScreen:
             self.screen.blit(
                 note, note.get_rect(center=(width // 2, int(height * NOTE_HEIGHT_FRACTION)))
             )
+        self._present()
+
+    def draw_line(self, line: str) -> None:
+        """Draw one step's progress line on the plain background (rule 2; the loader's rule 8)."""
+        self.screen.fill(BACKGROUND_COLOR)
+        width, height = self.screen.get_size()
+        text = render_line(font=core_font(size=LINE_SIZE), text=line, color=TEXT_COLOR)
+        self.screen.blit(text, text.get_rect(center=(width // 2, height // 2)))
         self._present()
 
     @staticmethod

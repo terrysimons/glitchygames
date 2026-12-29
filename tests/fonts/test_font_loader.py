@@ -1340,6 +1340,7 @@ class RecordedScreens:
         self.download_choices = list(download_choices)
         self.substitute_choices = list(substitute_choices)
         self.progress: list[FetchProgress] = []
+        self.lines: list[str] = []
         self.prompts: list[str] = []
         self.download_prompts: list[tuple[str, ...]] = []
         self.reports: list[tuple[str, ...]] = []
@@ -1347,6 +1348,9 @@ class RecordedScreens:
 
     def draw_progress(self, progress: FetchProgress) -> None:
         self.progress.append(progress)
+
+    def draw_line(self, line: str) -> None:
+        self.lines.append(line)
 
     def consent_answer(
         self, *, request: FontRequest, events: Sequence[pygame.event.Event]

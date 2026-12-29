@@ -238,7 +238,7 @@ if TYPE_CHECKING:
     from glitchygames.crt_power_on_sound import CrtPowerOnSound
     from glitchygames.input.devices import OpenedController, ReplayDeviceRegistry
     from glitchygames.input.state import InputSnapshot
-    from glitchygames.loading.loader import FontStart, FontStartOutcome
+    from glitchygames.loading.loader import FontStart, FontStartOutcome, LineLoadStep
     from glitchygames.sources import EngineSources
 
 LOG: logging.Logger = logging.getLogger('game.engine')
@@ -4645,31 +4645,26 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             if self._begin_run():
                 font_start = self._font_start()
                 self._open_input_devices_for_a_live_run()
+                load_steps: tuple[LineLoadStep, ...] = ()
                 if self._power_on_plays():
                     sound_cues = self._power_on_sound_cues()
-                    startup_sounds = self._prepared_startup_sounds()
-                    idle_work = None if startup_sounds is None else startup_sounds.compile_for
-                    if startup_sounds is not None and sound_cues is not None:
-                        # The mixer shares the page's one thread: a compile slice during the
-                        # power-on sound starves it and the sound pops (audio/startup.py, rule
-                        # 5), so the sounds compile first, silent
-                        await startup_sounds.compile_between_ticks(wait_for_tick=wait_for_tick)
-                        idle_work = None
                     self._hand_back_power_on(
                         outcome=await play_power_on_async(
                             screen=self.screen,
                             sources=self._pump_before_the_game(inner=active_sources()),
                             wait_for_tick=wait_for_tick,
                             sound_cues=sound_cues,
-                            idle_work=idle_work,
+                            idle_work=self._power_on_idle_work(sound_cues=sound_cues),
                         )
                     )
+                    load_steps = self._load_steps_after_the_power_on()
                 if self.host is not None and not self._fonts_let_the_game_start(
                     outcome=await self.host.prepare_fonts_async(
                         start=font_start,
                         screen=self.screen,
                         wait_for_tick=wait_for_tick,
                         pump_events=self._pump_before_the_game(inner=self.host.sources).pump_events,
+                        steps=load_steps,
                     )
                 ):
                     return
@@ -4843,22 +4838,24 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             return
         font_start = self._font_start()
         self._open_input_devices_for_a_live_run()
+        load_steps: tuple[LineLoadStep, ...] = ()
         if self._power_on_plays():
             sound_cues = self._power_on_sound_cues()
-            startup_sounds = self._prepared_startup_sounds()
             self._hand_back_power_on(
                 outcome=play_power_on(
                     screen=self.screen,
                     sources=self._pump_before_the_game(inner=active_sources()),
                     sound_cues=sound_cues,
-                    idle_work=None if startup_sounds is None else startup_sounds.compile_for,
+                    idle_work=self._power_on_idle_work(sound_cues=sound_cues),
                 )
             )
+            load_steps = self._load_steps_after_the_power_on()
         if self.host is not None and not self._fonts_let_the_game_start(
             outcome=self.host.prepare_fonts(
                 start=font_start,
                 screen=self.screen,
                 pump_events=self._pump_before_the_game(inner=self.host.sources).pump_events,
+                steps=load_steps,
             )
         ):
             return
@@ -4906,6 +4903,44 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             video_driver=pygame.display.get_driver(),
             options=self.options,
         )
+
+    def _power_on_idle_work(
+        self: Self, *, sound_cues: CrtPowerOnSound | None
+    ) -> Callable[[float], None] | None:
+        """Return the work the power-on does in its spare time: none while its own sound plays.
+
+        A compile slice under the sound starves the mixer where it shares the page's one thread
+        (a browser) and the sound pops (glitchygames/audio/startup.py, rule 5). So with a sound the
+        declared sounds wait for the loading screen, after the sound has fully ended; a silent
+        power-on compiles them in its idle time as before.
+
+        Args:
+            sound_cues: The power-on's sound, or None when it plays silently.
+
+        Returns:
+            The compile slice to run in idle frames, or None.
+        """
+        startup_sounds = self._prepared_startup_sounds()
+        if startup_sounds is None or sound_cues is not None:
+            return None
+        return startup_sounds.compile_for
+
+    def _load_steps_after_the_power_on(self: Self) -> tuple[LineLoadStep, ...]:
+        """Return the pre-game work the loading screen runs after the power-on, in order.
+
+        The declared sounds' compile (glitchygames/loading/loader.py, rule 8). Only where the
+        power-on played: a run without it (a replay, a recording, the dummy driver) compiles them
+        in ``_build_game`` where it always did.
+
+        Returns:
+            The steps; none when the game declares no sounds.
+        """
+        startup_sounds = self._prepared_startup_sounds()
+        if startup_sounds is None:
+            return ()
+        from glitchygames.loading.loader import SoundLoadStep
+
+        return (SoundLoadStep(sounds=startup_sounds),)
 
     def _power_on_sound_cues(self: Self) -> CrtPowerOnSound | None:
         """Make the power-on's sound, compiling it, unless ``--crt-power-on-sound off``.

@@ -20,13 +20,12 @@ Rules:
 4. No thread: the work runs in the power-on's own frames, so engine contexts and the GIL need no
    care, and the browser's awaited ticks take the same slices.
 5. A browser mixes on the page's one thread (SDL's ScriptProcessor, 512 frames, about 11 ms), so a
-   task longer than about 24 ms while a sound plays starves it and the sound pops. A sound
+   task longer than about 24 ms while a sound plays starves it and the sound pops, and a sound
    cannot be compiled in pieces smaller than itself (Zombies' mixes take about 350 ms each in
-   Chrome), so where the power-on's own sound plays (``start_async``), the sounds compile
-   *before* the sequence begins, silent, a slice and then a tick at a time
-   (``compile_between_ticks``); the power-on then gets no idle work. Where no sound plays they
-   still compile in the picture's idle time. A later launch reads each sound from the disk cache
-   and has little to compile.
+   Chrome). So where the power-on plays its own sound the sounds are not compiled under it: the
+   loading screen compiles them once the sound has fully ended (glitchygames/loading/loader.py,
+   ``SoundLoadStep``), a sound at a time. A later launch reads each sound from the disk cache and
+   has little to compile.
 """
 
 from __future__ import annotations
@@ -38,15 +37,10 @@ from typing import TYPE_CHECKING
 from glitchygames import clock
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Sequence
+    from collections.abc import Callable, Sequence
 
     from glitchygames.audio.engine import AudioEngine
     from glitchygames.audio.library import SoundSource
-
-
-# The time of one slice between awaited ticks: three quarters of a 60 Hz frame, as the power-on's
-# idle work gets (glitchygames/crt_power_on.py ``IDLE_WORK_SECONDS``)
-SLICE_SECONDS = 0.75 / 60
 
 
 class StartupSounds:
@@ -87,23 +81,6 @@ class StartupSounds:
             self._audio.sound(self._pending.popleft())
             if self._now() - started >= budget:
                 return
-
-    async def compile_between_ticks(
-        self, *, wait_for_tick: Callable[[], Awaitable[float]], seconds: float = SLICE_SECONDS
-    ) -> None:
-        """Compile every declared sound, a slice of ``seconds`` and then one awaited tick at a time.
-
-        The browser's way (rule 5): the page keeps drawing and answering between slices, and
-        nothing is audible while it runs. A sound that takes longer than the slice holds the
-        thread for its own compile, as in ``compile_for``.
-
-        Args:
-            wait_for_tick: Waits for the next outer tick (a browser animation frame).
-            seconds: The time each slice may use (``compile_for``'s).
-        """
-        while self._pending:
-            self.compile_for(seconds)
-            await wait_for_tick()
 
     def finish(self) -> None:
         """Compile every declared sound still pending."""
