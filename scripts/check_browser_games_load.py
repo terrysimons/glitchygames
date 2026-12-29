@@ -27,9 +27,13 @@ A game fails when:
 Each game's line names the loader screens it answered. ``--in-container`` runs Chrome as a
 Docker container needs it (no sandbox, no /dev/shm): CircleCI's deploy-docs.
 
-The page loads PyScript and Pyodide from their CDNs (pyscript.net, cdn.jsdelivr.net), and a
-prompted font from its own, so the check needs the network: offline, or with a CDN down, each
-game fails at once, naming the address it could not fetch; it never passes without loading.
+PyScript, Pyodide and Pyodide's packages are served by the site itself (the bundle's pyscript/
+folder), and Chrome cannot reach any host a page used to load them from (``BLOCKED_HOSTS``:
+pyscript.net, cdn.jsdelivr.net, and the package index PyScript falls back to for a package
+Pyodide does not list), so a page that asks one for anything fails, as it would for a player
+whose network blocks it, and a CDN outage cannot fail the check. The one exception is a game that
+prompts for a font download (Brave Adventurer's Tiny5): the check answers Download, and that font
+comes from cdn.jsdelivr.net, so that game's page may reach it (``blocked_hosts_for``).
 
 It exits 0 only when every game reached its first frame as expected; 1 when any did not, when
 Chrome is missing, or when the site could not be built.
@@ -74,6 +78,24 @@ FIRST_FRAME_PROBE: Final[dict[str, object]] = {
     'warmup_seconds': 0.0,
     'scene_name': None,
 }
+# Hosts no game page may use: PyScript, Pyodide and its packages are served from the site itself
+# (the bundle's pyscript/ folder and the site's shared pyodide/), so a page that asks one for
+# anything fails here, as it would for a player whose network blocks it, and a CDN outage there
+# can no longer fail the check.
+# pypi.org and files.pythonhosted.org: where PyScript looks for a package Pyodide's lock lacks
+# (tomlkit, before the bundle carried its wheel)
+BLOCKED_HOSTS: Final = (
+    'pyscript.net',
+    '*.pyscript.net',
+    'cdn.jsdelivr.net',
+    'pypi.org',
+    'files.pythonhosted.org',
+)
+# The host a prompted font comes from (src/glitchygames/fonts/catalog.py): the player presses
+# Download, and the check answers it, so a game that prompts must reach it
+FONT_DOWNLOAD_HOST: Final = 'cdn.jsdelivr.net'
+# The font loader screen that answers Download
+FONT_DOWNLOAD_SCREEN: Final = 'download_answer'
 # Seconds for one game to load and draw its first frame: Pyodide and the packages come from the
 # CDNs afresh for each game (a throwaway profile), and headless Chrome draws in software
 # (measured on an M-series Mac, 2026-12-19: 11 to 30 seconds a game)
@@ -149,6 +171,20 @@ def loader_screens_problem(*, game: str, loader_screens: Sequence[str]) -> str |
     )
 
 
+def blocked_hosts_for(*, game: str) -> tuple[str, ...]:
+    """Return the hosts ``game``'s page may not reach: ``BLOCKED_HOSTS``, less its font host.
+
+    A game whose first visit prompts for a font download (``first_visit_loader_screens`` holds
+    ``FONT_DOWNLOAD_SCREEN``) is answered Download, so the font's host stays reachable for it.
+
+    Returns:
+        The hosts.
+
+    """
+    prompts = FONT_DOWNLOAD_SCREEN in build_browser_bundle.GAMES[game].first_visit_loader_screens
+    return tuple(host for host in BLOCKED_HOSTS if not (prompts and host == FONT_DOWNLOAD_HOST))
+
+
 def load_game(*, game: str, run: ChromeRun) -> GameLoad:
     """Load one game's page in Chrome: whether it reached its first frame, and what it asked.
 
@@ -213,7 +249,10 @@ def check_site(
         for game in games:
             page = f'{url}{game}/'
             report(f'{game}: loading {page}')
-            load = load_game(game=game, run=run_template.model_copy(update={'url': page}))
+            run = run_template.model_copy(
+                update={'url': page, 'blocked_hosts': blocked_hosts_for(game=game)}
+            )
+            load = load_game(game=game, run=run)
             report(
                 f'{game}: ' + ('FAILED' if load.problem is not None else outcome_text(load=load))
             )
@@ -338,6 +377,7 @@ def main(argv: list[str] | None = None) -> int:
             trace_path=None,
             echo_console=arguments.echo_console,
             in_container=arguments.in_container,
+            blocked_hosts=BLOCKED_HOSTS,
         ),
     )
     for line in summary_lines(loads=loads):

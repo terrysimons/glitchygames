@@ -723,3 +723,40 @@ def test_frame_reads_the_default_snap_mode_once_for_the_whole_group(
     position_world_sprites(sprites=sprites, camera=camera, screen_size=SCREEN_SIZE)
 
     assert context_reads.call_count <= 1
+
+
+def test_frame_reads_no_default_snap_mode_when_every_sprite_declares_its_own(
+    camera: Camera2D, mocker: MockerFixture
+) -> None:
+    """A group whose sprites all choose their snap mode never reads the context's default.
+
+    PaddleSlap's world sprites are of this kind, and a read made for a default nobody uses is a
+    fixed cost every frame of a small scene pays
+    (bugs/2026-12-28-small-scenes-paid-for-the-speed-round.md). A count of reads, not a time.
+    """
+    sprites = [FloorSnappedWorldSprite(world_x=index + 0.5, world_y=2.5) for index in range(3)]
+    context_reads = mocker.spy(pixel_snap_module, 'current_context')
+
+    position_world_sprites(sprites=sprites, camera=camera, screen_size=SCREEN_SIZE)
+
+    assert context_reads.call_count == 0
+    assert [sprite.rect.topleft for sprite in sprites] == [(0, 2), (1, 2), (2, 2)]
+
+
+def test_frame_reads_the_default_snap_mode_once_when_some_sprites_need_it(
+    camera: Camera2D, mocker: MockerFixture
+) -> None:
+    """The default is read when the first sprite without a mode of its own needs it, once."""
+    sprites = [
+        FloorSnappedWorldSprite(world_x=0.5, world_y=2.5),
+        WorldSprite(world_x=1.5, world_y=2.5),
+        WorldSprite(world_x=2.5, world_y=2.5),
+        WorldSprite(world_x=3.5, world_y=2.5),
+    ]
+    set_active_default_snap_mode(PixelSnapMode.CEIL)
+    context_reads = mocker.spy(pixel_snap_module, 'current_context')
+
+    position_world_sprites(sprites=sprites, camera=camera, screen_size=SCREEN_SIZE)
+
+    assert context_reads.call_count == 1
+    assert [sprite.rect.topleft for sprite in sprites] == [(0, 2), (2, 3), (3, 3), (4, 3)]

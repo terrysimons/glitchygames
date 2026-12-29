@@ -1276,17 +1276,26 @@ only replays; Part 2 Task 1).
 
 Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
 
-- **Build and host PyScript and Pyodide ourselves** (the owner, 2026-10-28; needs a brainstorm
-  first).
-  - Today `browser/index.html` loads PyScript's `core.js` / `core.css` from `pyscript.net` (and
-    Pyodide comes from its CDN), so `play.glitchy.games` depends on third-party CDNs being up
-    and unchanged, and can't send cross-origin isolation headers (COOP/COEP): COEP would block
-    those CDN files.
-  - Self-hosting them (built or vendored, served from our own S3/CloudFront) removes that
-    dependency and makes COOP/COEP (SharedArrayBuffer, threads) and a strict
-    Content-Security-Policy possible.
-  - To brainstorm: build from source or vendor release files; where the build runs (CircleCI
-    beside the pygame-ce WebAssembly wheel); version pinning; the bundle size it adds to the site.
+- **Build and host Pyodide ourselves** (the owner, 2026-10-28): Done (2026-12-28, the owner:
+  "Serve PyScript ourselves", then "Bundle Pyodide and its packages next" and "Cache it in
+  CircleCI").
+  - Every browser bundle carries PyScript 2026.7.3 (`pyscript/`, Apache-2.0) and tomlkit's wheel
+    (`wheels/`, from uv.lock); every game of a site shares one Pyodide 314.0.3 (`<site>/pyodide/`:
+    its runtime, standard library, the packages numpy, pydantic and what it needs, and micropip;
+    MPL-2.0), each file checked
+    against a pinned SHA-256 (`scripts/browser_runtime_pins.py`). The load check blocks
+    `pyscript.net`, `cdn.jsdelivr.net`, `pypi.org` and `files.pythonhosted.org`; all seven games
+    load with them blocked. CircleCI caches the fetched files, keyed on the pins' checksum.
+  - Left: a strict Content-Security-Policy and COOP/COEP (SharedArrayBuffer, threads) are now
+    possible for the page's own files; the font to-do below blocks them.
+- **Ship the browser-promptable fonts in the bundle** (the owner, 2026-12-28, "to-do for later"):
+  after a player presses Download, Brave Adventurer's Tiny5 and the engine's Noto faces still
+  come from `cdn.jsdelivr.net` (and a GitHub-sourced font from `raw.githubusercontent.com`), so
+  the load check must leave jsdelivr reachable for that game (`blocked_hosts_for`) and a strict
+  Content-Security-Policy or COEP would have to allow those hosts. Shipping these fonts in the
+  bundle (or the shared folder) means no page needs either host, as no page needs pyscript.net
+  or jsdelivr for its runtime now. Check each font's licence (font license policy) and the
+  size it adds; then drop `FONT_DOWNLOAD_HOST` from the check and the font-prompt exception.
 - **Ideas from pygodide** (the owner, 2026-11-22; PyPI 0.1.0, github.com/Elan456/pygodide; we
   don't need the tool itself: it is build tooling over Pyodide, which we already run on through
   PyScript, and its 2.5x frame-rate claim is against pygbag's runtime, not Pyodide's).
@@ -1295,9 +1304,9 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
     measurement's own loading path), run by CircleCI's deploy-docs before it publishes and,
     since 2026-12-19 (the owner), by the browser-load-check job in a branch's pipeline when
     the change touches a browser bundle's input (`scripts/ci_change_scope.py`).
-    Follow-ups: the page loads PyScript and Pyodide from their CDNs, so the check needs the
-    network (offline it fails naming the address; vendoring them would make it, and the site,
-    work offline); the check answers only a one-page font download prompt (a game whose
+    Follow-ups: the page loads Pyodide and its packages from cdn.jsdelivr.net (PyScript is
+    the bundle's own since 2026-12-28), so the check needs the network (offline it fails naming
+    the address; vendoring them would make it, and the site, work offline); the check answers only a one-page font download prompt (a game whose
     prompt pages, or that asks for a fetch-only face's consent, fails it until it pages or
     answers those too); each game loads in a fresh profile, so Pyodide is fetched seven times a
     run (about a minute on a Mac); a game's expected first-visit prompts are listed by hand in
@@ -1899,6 +1908,10 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
   (steps 2-6) is not started. Bitmappy's per-pixel `set_at` loops
   (`BitmappySprite.inflate`, the canvas's two surface builders, the alpha slider's border) are
   one array write each too (bugs/2026-12-28-bitmappy-pixel-loops-were-built-one-set-at-per-pixel.md).
+  The editor's two glyph decoders (the save's kept-rows check and `_glyph_colors`) read the
+  palette once per glyph too (bugs/2026-12-28-editor-glyph-decoders-looked-up-every-pixel.md); its
+  "not covered" list (the by-color save writer, `SpriteFrame.get_pixel_data`, the editor's pan and
+  pixel-op loops) is the next sweep.
 - **A faster ball-collision pass** (2026-12-28). The multi-ball tests' collision pass tests every
   pair of balls every frame (`MultiBallTestBase.handle_ball_collisions`), so its cost grows with
   the square of the ball count: about 3.4 seconds per simulated second at 500 balls. The extreme

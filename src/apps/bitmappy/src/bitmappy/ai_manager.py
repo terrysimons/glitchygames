@@ -59,6 +59,7 @@ from glitchygames.sprites.sprite_toml import (
 from glitchygames.sprites.tags import TAGS_KEY, normalize_sprite_tags
 from glitchygames.worker_log_relay import WorkerLogRelay
 
+from .ai_response_reader import AIResponseReader, ResponseQueue
 from .ai_worker import (
     ai_call_parameters,
     build_retry_prompt,
@@ -82,7 +83,13 @@ if TYPE_CHECKING:
 
     from glitchygames.sprites.animated import AnimatedSprite
 
-    from .protocols import AIEditorContext, WorkerProcess, WorkerQueue
+    from .protocols import (
+        AIEditorContext,
+        ArrivedResponses,
+        WorkerProcess,
+        WorkerQueue,
+        WorkerResponseQueue,
+    )
 
 
 # How long cleanup waits for the worker to exit on its shutdown message before terminating it
@@ -191,7 +198,13 @@ class AIManager:
         # The worker's queues and process (multiprocessing's; any WorkerQueue or WorkerProcess)
         # None is the request queue's shutdown sentinel
         self.ai_request_queue: WorkerQueue[AIRequest | None] | None = None
-        self.ai_response_queue: WorkerQueue[tuple[str, AIResponse]] | None = None
+        self.ai_response_queue: WorkerResponseQueue[tuple[str, AIResponse]] | None = None
+        # Reads the response queue on a thread and hands whole responses to ``arrived_responses``,
+        # which the frame loop polls: reading the queue itself could block the frame loop for good
+        # when the worker is killed in the middle of a response (ai_response_reader.py)
+        self.ai_response_reader: AIResponseReader | None = None
+        self.arrived_responses: ArrivedResponses[tuple[str, AIResponse]] | None = None
+        self.worker_end_reported = False
         self.ai_process: WorkerProcess | None = None
         # Delivers the worker's log lines to this process's logging (None while no worker runs)
         self.worker_log_relay: WorkerLogRelay | None = None
@@ -232,7 +245,7 @@ class AIManager:
                 )
 
                 self.ai_process.start()
-                relay.worker_started()
+                self._once_the_worker_has_started(relay=relay)
             except OSError, RuntimeError:
                 self.log.exception('Error initializing AI worker process')
                 self._abandon_worker_setup()
@@ -248,21 +261,63 @@ class AIManager:
             self.log.warning('Not in main process, AI processing not available')
 
     def check_responses(self) -> None:
-        """Check for AI responses from the worker process (called from update loop)."""
-        if not self.ai_response_queue:
+        """Process the AI responses that have arrived (called from the update loop).
+
+        Never waits: the responses are read off the worker's queue by ``ai_response_reader``'s
+        thread. Once every response the worker sent is processed and the reader has ended because
+        the worker did (killed, say), says so once (``_report_the_worker_end``).
+        """
+        if not self.arrived_responses:
             return
 
         try:
             # An answer that must ask first (unsaved changes) holds the later ones in the queue:
             # they are processed once the player has answered
             while not self.editor.replacement_is_waiting:
-                request_id, response = self.ai_response_queue.get_nowait()
+                request_id, response = self.arrived_responses.get_nowait()
                 self.log.info('Received AI response for request %s', request_id)
                 self._process_ai_response(request_id, response)
         except Empty:
-            pass
+            self._report_the_worker_end()
         except OSError, ValueError, AttributeError, TypeError:
             self.log.exception('Error checking AI responses')
+
+    def _worker_has_ended(self) -> bool:
+        """Say whether the response reader ended because the worker did.
+
+        Returns:
+            True when the reader ended by itself (the pipe ended or broke): the worker is gone.
+
+        """
+        reader = self.ai_response_reader
+        return reader is not None and reader.end_reason is not None
+
+    def _report_the_worker_end(self) -> None:
+        """Report, once, that the worker ended on its own, and drop the requests it will not answer.
+
+        Shows what a dead worker shows at a request ("AI process not available"). The next
+        request starts a new worker (``_restart_an_ended_worker``).
+        """
+        reader = self.ai_response_reader
+        if reader is None or reader.end_reason is None or self.worker_end_reported:
+            return
+        self.worker_end_reported = True
+        self.log.error(
+            'The AI worker ended while the editor was waiting for it (%s): %s request(s) '
+            'get no answer; the next request starts a new worker',
+            reader.end_reason,
+            len(self.pending_ai_requests),
+        )
+        self.pending_ai_requests.clear()
+        self._show_ai_text('AI process not available')
+
+    def _restart_an_ended_worker(self) -> None:
+        """Start a new worker when the last one ended on its own (a no-op while one is running)."""
+        if not self._worker_has_ended():
+            return
+        self._report_the_worker_end()
+        self.cleanup()
+        self.setup()
 
     def cleanup(self) -> None:
         """Shut down AI worker and clean up resources.
@@ -275,12 +330,17 @@ class AIManager:
         _RUNNING_AI_MANAGERS.discard(self)
         self._shutdown_ai_worker()
         self._cleanup_ai_process()
-        self._cleanup_queues()
+        # After the worker has ended, so the reader's read has ended too, and before the queue is
+        # closed: closing a pipe another thread is reading from does not wake it
+        reader_has_ended = self._stop_response_reader()
+        self._cleanup_queues(close_responses=reader_has_ended)
         # After the worker has ended, so its last lines (its shutdown) are delivered
         self._stop_worker_log_relay()
         self.ai_process = None
         self.ai_request_queue = None
         self.ai_response_queue = None
+        self.arrived_responses = None
+        self.worker_end_reported = False
 
     def _on_debug_text_change(self, new_text: str) -> None:
         """Handle debug text change.
@@ -516,6 +576,8 @@ class AIManager:
 
         if self._refuse_while_the_ai_is_off():
             return
+
+        self._restart_an_ended_worker()
 
         if not self.ai_request_queue:
             self.log.error('AI request queue is not available')
@@ -1763,6 +1825,8 @@ class AIManager:
 
     def _abandon_worker_setup(self) -> None:
         """Drop what a failed ``setup`` made: close the queues, stop the log relay, forget all."""
+        # The reader first: closing a pipe under its blocked read does not wake it
+        self._stop_response_reader()
         # Close the queues before dropping them: each holds a pipe (BUGS.md #178 item 10)
         for unused_queue in (self.ai_request_queue, self.ai_response_queue):
             if unused_queue is not None:
@@ -1771,6 +1835,38 @@ class AIManager:
         self.ai_request_queue = None
         self.ai_response_queue = None
         self.ai_process = None
+        self.arrived_responses = None
+
+    def _once_the_worker_has_started(self, *, relay: WorkerLogRelay) -> None:
+        """Close the editor's copies of the worker's pipe ends, and start reading its responses."""
+        relay.worker_started()
+        self._start_reading_responses()
+
+    def _start_reading_responses(self) -> None:
+        """Close the editor's copy of the response pipe's write end, and start reading it.
+
+        The write end first (the owner's yes, 2026-12-28, to ``ResponseQueue``'s private
+        ``_writer``): the worker's copy is then the only one, so a worker killed in the middle of a
+        response ends the read at once instead of leaving it waiting for good.
+        """
+        responses = required(self.ai_response_queue, what='the AI response queue')
+        responses.close_editors_write_end()
+        reader = AIResponseReader(source=responses)
+        self.ai_response_reader = reader
+        self.arrived_responses = reader.arrived
+        self.worker_end_reported = False
+        reader.start()
+
+    def _stop_response_reader(self) -> bool:
+        """End the response reader's thread (a no-op with none).
+
+        Returns:
+            False when the thread is left running (it logged why), else True.
+
+        """
+        reader = self.ai_response_reader
+        self.ai_response_reader = None
+        return True if reader is None else reader.stop()
 
     def _create_worker_channels(self) -> None:
         """Create the worker's two queues and its log pipe, and start delivering its log lines.
@@ -1785,7 +1881,7 @@ class AIManager:
         # cleanup waits for it. Here, not in cleanup, which a signal can end or prevent
         # (bugs/2026-12-15-bitmappy-quit-hangs-with-ai-requests-unread.md)
         self.ai_request_queue.cancel_join_thread()
-        self.ai_response_queue = multiprocessing.Queue()
+        self.ai_response_queue = ResponseQueue()
 
     @staticmethod
     def _start_worker_log_relay() -> WorkerLogRelay:
@@ -1805,8 +1901,14 @@ class AIManager:
             self.worker_log_relay.stop()
             self.worker_log_relay = None
 
-    def _cleanup_queues(self) -> None:
-        """Clean up AI queues."""
+    def _cleanup_queues(self, *, close_responses: bool = True) -> None:
+        """Clean up AI queues.
+
+        Args:
+            close_responses: False leaves the response queue open: its reader thread is still
+                reading it (closing a pipe under a blocked read does not wake it).
+
+        """
         if self.ai_request_queue:
             try:
                 self.ai_request_queue.close()
@@ -1814,7 +1916,7 @@ class AIManager:
             except OSError, ValueError:
                 self.log.exception('Error closing request queue')
 
-        if self.ai_response_queue:
+        if self.ai_response_queue and close_responses:
             try:
                 self.ai_response_queue.close()
                 self.log.info('AI response queue closed')

@@ -14,8 +14,12 @@ import pytest
 from scripts import build_browser_bundle, check_browser_games_load
 from scripts.build_browser_bundle import SITE_STAMP_NAME, boot_config, pyscript_config
 from scripts.check_browser_games_load import (
+    BLOCKED_HOSTS,
     FIRST_FRAME_PROBE,
+    FONT_DOWNLOAD_HOST,
+    FONT_DOWNLOAD_SCREEN,
     GameLoad,
+    blocked_hosts_for,
     check_site,
     first_frame_problem,
     load_game,
@@ -25,6 +29,8 @@ from scripts.check_browser_games_load import (
 )
 from scripts.frame_phase_probe import LOADER_SCREENS
 from scripts.measure_browser_frames import ChromeRun
+
+from glitchygames.fonts.browser_hosts import BROWSER_READABLE_HOSTS
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -301,6 +307,9 @@ class TestMain:
         assert built_site == [['all', '--output', str(tmp_path / 'site'), '--wheel', 'pygame.whl']]
         assert len(runs) == 2
         assert all(not run.in_container and not run.headed for run in runs)
+        # PyScript, Pyodide and its packages are the site's own: a page asking a CDN (or the
+        # package index) for anything fails the check
+        assert all(run.blocked_hosts == BLOCKED_HOSTS for run in runs)
 
     def test_one_failing_game_exits_one(self, tmp_path: Path, mocker, built_site):
         del built_site
@@ -370,3 +379,37 @@ class TestMain:
 
         assert main(['--output', str(tmp_path / 'site')]) == 1
         build.assert_not_called()
+
+
+class TestBlockedHosts:
+    """The hosts a page may not reach during the check: those it used to load its runtime from."""
+
+    @pytest.mark.parametrize(
+        'host',
+        [
+            'pyscript.net',
+            '*.pyscript.net',
+            'cdn.jsdelivr.net',
+            'pypi.org',
+            'files.pythonhosted.org',
+        ],
+    )
+    def test_each_host_a_page_used_to_load_its_runtime_from_is_blocked(self, host):
+        assert host in BLOCKED_HOSTS
+
+    def test_a_game_with_no_font_prompt_may_reach_none_of_them(self):
+        assert blocked_hosts_for(game='paddleslap') == BLOCKED_HOSTS
+
+    def test_a_game_that_prompts_for_a_font_may_reach_only_the_fonts_host(self):
+        """Brave Adventurer's Tiny5 is answered Download, and comes from cdn.jsdelivr.net."""
+        assert set(BLOCKED_HOSTS) - set(blocked_hosts_for(game='brave-adventurer')) == {
+            FONT_DOWNLOAD_HOST
+        }
+
+    def test_only_the_games_that_prompt_get_the_fonts_host(self):
+        for game, specification in build_browser_bundle.GAMES.items():
+            prompts = FONT_DOWNLOAD_SCREEN in specification.first_visit_loader_screens
+            assert (FONT_DOWNLOAD_HOST in blocked_hosts_for(game=game)) is not prompts
+
+    def test_the_fonts_host_is_the_one_the_font_catalog_downloads_from(self):
+        assert FONT_DOWNLOAD_HOST in BROWSER_READABLE_HOSTS

@@ -14,11 +14,13 @@ from glitchygames.sprites import (
     SingletonBitmappySprite,
 )
 from glitchygames.sprites.animated import AnimatedSprite
+from glitchygames.sprites.bitmappy_sprite import _glyph_colors
 from glitchygames.sprites.frame import SpriteFrame
 from glitchygames.sprites.sprite_text import sprite_to_text
 from glitchygames.sprites.sprite_toml import CURRENT_SPRITE_FORMAT_VERSION
 from tests.interrupted_writes import cut_writes_short
 from tests.logged_messages import logged_message
+from tests.sprites.frame_surface_reference import CountingColorMap, glyph_colors_per_pixel
 
 
 class TestBitmappySprite:
@@ -735,3 +737,74 @@ def test_pixels_drawn_into_a_loaded_empty_sprite_save_with_its_comments(tmp_path
     saved = path.read_text(encoding='utf-8')
     assert saved.startswith('# Drawn later\n[glitchygames]\n')
     assert BitmappySprite(x=0, y=0, filename=str(path)).pixels == [(1, 2, 3)]
+
+
+GLYPH_COLORS_CASES = {
+    'rectangle': (['ab', 'ba'], {'a': (1, 2, 3), 'b': (4, 5, 6, 7)}),
+    'ragged': (['abab', 'a', '', 'ba'], {'a': (1, 2, 3), 'b': (4, 5, 6)}),
+    'non-ascii': (['\u2588\u00e9'], {'\u2588': (255, 0, 255, 0), '\u00e9': (9, 9, 9)}),
+    'no-rows': ([], {'a': (1, 2, 3)}),
+    'empty-rows': (['', ''], {'a': (1, 2, 3)}),
+    'colors-as-lists': (['ab'], {'a': [1, 2, 3], 'b': [4, 5, 6]}),
+}
+
+
+class TestGlyphColorsReadsEachGlyphOnce:
+    """The legacy color-list builder costs by its glyphs, not its pixels.
+
+    The test gap: ``_glyph_colors`` tested each pixel's glyph in the color map and read it again,
+    one pixel at a time, and no test counted the lookups or compared it with an independent loop.
+    """
+
+    @pytest.mark.parametrize('case_name', list(GLYPH_COLORS_CASES))
+    def test_the_colors_are_the_per_pixel_loops(self, case_name):
+        """The same colors row by row, whatever the rows hold, and no warning when none unknown."""
+        rows, color_map = GLYPH_COLORS_CASES[case_name]
+        expected, unknown_glyphs = glyph_colors_per_pixel(rows, color_map)
+        assert not unknown_glyphs
+
+        assert _glyph_colors(rows, color_map) == expected
+
+    @pytest.mark.expected_log('WARNING', 'game.sprites', 'Pixel glyphs')
+    def test_unknown_glyphs_are_the_key_and_warned_about_once(self, caplog):
+        """Glyphs the palette lacks draw as the key and are named once, sorted."""
+        rows, color_map = (['a?', '?z', '??'], {'a': (1, 2, 3)})
+        expected, unknown_glyphs = glyph_colors_per_pixel(rows, color_map)
+
+        with caplog.at_level(logging.WARNING, logger='game.sprites'):
+            colors = _glyph_colors(rows, color_map)
+
+        assert colors == expected
+        assert unknown_glyphs == {'?', 'z'}
+        warned = [record.getMessage() for record in caplog.records]
+        message = (
+            "Pixel glyphs ['?', 'z'] are not in the sprite's colors; "
+            'drawing them transparent (the key)'
+        )
+        assert warned == [message]
+
+    def test_asks_the_color_map_once_per_distinct_glyph(self):
+        """Three glyphs in 2,304 pixels: three reads (the loop made 2,304 tests and reads)."""
+        counting = CountingColorMap({'a': (1, 2, 3), 'b': (4, 5, 6), 'c': (7, 8, 9)})
+
+        colors = _glyph_colors(['abc' * 16] * 48, counting)
+
+        assert sum(len(row) for row in colors) == 48 * 48
+        assert counting.lookups == 3
+
+    def test_a_loaded_sprite_has_the_per_pixel_loops_pixels(self, tmp_path):
+        """The static loader's pixel list is the glyphs' colors, row by row."""
+        path = tmp_path / 'two_by_two.toml'
+        path.write_text(
+            '[sprite]\nname = "two_by_two"\npixels = """\nRG\nGR\n"""\n'
+            '[colors.R]\nred = 255\ngreen = 0\nblue = 0\n'
+            '[colors.G]\nred = 0\ngreen = 255\nblue = 0\n',
+            encoding='utf-8',
+        )
+
+        data = BitmappySprite(x=0, y=0, filename=str(path))._sprite_data_from_toml_data(
+            data=tomllib.loads(path.read_text(encoding='utf-8'))
+        )
+
+        assert data['pixels'] == [(255, 0, 0), (0, 255, 0), (0, 255, 0), (255, 0, 0)]
+        assert (data['width'], data['height']) == (2, 2)

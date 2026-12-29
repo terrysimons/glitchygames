@@ -33,7 +33,13 @@ from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.engine_context import ContextSlot, capture_dict_items, current_context
 
 from .constants import DEFAULT_FILE_FORMAT
-from .pixel_utils import PADDING_GLYPH, create_alpha_surface, normalize_pixel_rows
+from .pixel_utils import (
+    PADDING_GLYPH,
+    colors_of_codes,
+    create_alpha_surface,
+    glyph_text_codes,
+    normalize_pixel_rows,
+)
 from .sprite import Sprite
 from .sprite_file_schema import validate_sprite_file
 from .sprite_text import surface_rgba_pixels
@@ -47,7 +53,7 @@ from .sprite_toml import (
 LOG = logging.getLogger('game.sprites')
 
 
-def _glyph_colors(rows: list[str], color_map: dict[str, Any]) -> list[list[Any]]:
+def _glyph_colors(rows: list[str], color_map: Mapping[str, Any]) -> list[list[Any]]:
     """Return each row's pixel colors, drawing a glyph missing from color_map as magenta.
 
     Magenta is the TOML transparency key, so an unknown glyph draws a transparent pixel. Both
@@ -63,16 +69,21 @@ def _glyph_colors(rows: list[str], color_map: dict[str, Any]) -> list[list[Any]]
 
     """
     unknown_glyphs: set[str] = set()
+
+    def color_of_glyph(glyph: str) -> object:
+        if glyph in color_map:
+            return color_map[glyph]
+        unknown_glyphs.add(glyph)
+        return TRANSPARENCY_KEY_COLOR
+
+    flat_colors = colors_of_codes(
+        codes=glyph_text_codes(''.join(rows)), color_of_glyph=color_of_glyph
+    )
     colors: list[list[Any]] = []
+    start = 0
     for row in rows:
-        row_colors: list[Any] = []
-        for glyph in row:
-            if glyph in color_map:
-                row_colors.append(color_map[glyph])
-            else:
-                unknown_glyphs.add(glyph)
-                row_colors.append(TRANSPARENCY_KEY_COLOR)
-        colors.append(row_colors)
+        colors.append(flat_colors[start : start + len(row)])
+        start += len(row)
     _warn_unknown_glyphs(unknown_glyphs)
     return colors
 

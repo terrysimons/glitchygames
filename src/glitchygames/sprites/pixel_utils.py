@@ -7,7 +7,7 @@ detection, and color map lookups used by the animation system.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
@@ -326,26 +326,35 @@ def normalize_pixel_for_color_map(
 
 
 def extract_pixel_colors(
-    pixel_lines: list[str],
+    pixel_lines: Sequence[str],
     width: int,
     height: int,
-    color_map: dict[str, tuple[int, ...]],
+    color_map: Mapping[str, tuple[int, ...]],
 ) -> list[tuple[int, ...]]:
     """Extract pixel colors from pixel lines using the color map.
 
+    The color map is read once per distinct glyph, never once per pixel (the cost follows the
+    glyphs). A character outside width x height is the transparency key, and so is a glyph the
+    palette lacks (a stray glyph, padding). Every pixel of a color is the palette's own tuple.
+
     Returns:
-        List of color tuples.
+        One color per character of the lines, row by row.
 
     """
-    pixels: list[tuple[int, ...]] = []
-    for y, row in enumerate(pixel_lines):
-        for x, char in enumerate(row):
-            if x < width and y < height:
-                # A glyph the palette lacks (a stray glyph, padding) is transparent
-                pixels.append(color_map.get(char, TRANSPARENCY_KEY_COLOR))
-            else:
-                pixels.append(TRANSPARENCY_KEY_COLOR)
-    return pixels
+    text = ''.join(pixel_lines)
+    if not text:
+        return []
+    codes = glyph_text_codes(text)
+    line_lengths = np.fromiter(map(len, pixel_lines), dtype=np.int64, count=len(pixel_lines))
+    row_of_pixel = np.repeat(np.arange(len(line_lengths)), line_lengths)
+    column_of_pixel = np.arange(len(codes)) - np.repeat(
+        np.cumsum(line_lengths) - line_lengths, line_lengths
+    )
+    inside = (column_of_pixel < width) & (row_of_pixel < height)
+    return colors_of_codes(
+        codes=np.where(inside, codes, NO_GLYPH_CODE),
+        color_of_glyph=lambda glyph: color_map.get(glyph, TRANSPARENCY_KEY_COLOR),
+    )
 
 
 def is_pixel_transparent(
@@ -572,6 +581,42 @@ def _glyph_codes(*, width: int, height: int, pixel_lines: Sequence[str]) -> np.n
         if visible:
             codes[y, : len(visible)] = np.frombuffer(visible.encode('utf-32-le'), dtype=np.uint32)
     return codes
+
+
+def glyph_text_codes(text: str) -> np.ndarray:
+    """Return each character of the text as a code point, in one conversion.
+
+    Returns:
+        A one-dimensional array of code points.
+
+    """
+    return np.frombuffer(text.encode('utf-32-le'), dtype=np.uint32).astype(np.int64)
+
+
+def colors_of_codes[ColorT](
+    *,
+    codes: np.ndarray,
+    color_of_glyph: Callable[[str], ColorT],
+) -> list[ColorT]:
+    """Return a color for each code point, asking for each distinct glyph once.
+
+    Args:
+        codes: Glyph code points in any shape (flattened row by row); ``NO_GLYPH_CODE`` is
+            the transparency key without asking.
+        color_of_glyph: Gives a glyph's color; called once per distinct glyph in the codes.
+
+    Returns:
+        The colors, one per code point, sharing one object per glyph.
+
+    """
+    distinct_codes, inverse = np.unique(codes.reshape(-1), return_inverse=True)
+    table = [
+        cast('ColorT', TRANSPARENCY_KEY_COLOR)
+        if code == NO_GLYPH_CODE
+        else color_of_glyph(chr(code))
+        for code in distinct_codes.tolist()
+    ]
+    return list(map(table.__getitem__, inverse.reshape(-1).tolist()))
 
 
 def glyph_codes_to_rgba(

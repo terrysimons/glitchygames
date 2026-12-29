@@ -383,10 +383,6 @@ class WorkerQueue[ItemT](Protocol):
         """Put an item on the queue."""
         ...
 
-    def get_nowait(self) -> ItemT:
-        """Take an item without waiting (queue.Empty when there is none)."""
-        ...
-
     def close(self) -> None:
         """Close the queue: nothing more is put on it from this process."""
         ...
@@ -425,6 +421,33 @@ class QueueReader[ItemT](Protocol):
 
     def get(self) -> ItemT:
         """Take the next item, waiting for one."""
+        ...
+
+
+class TimedQueueReader[ItemT](Protocol):
+    """Where the editor's response reader takes the worker's responses from.
+
+    ``multiprocessing.Queue`` satisfies it.
+    """
+
+    def get(self, *, timeout: float | None = None) -> ItemT:
+        """Take the next item, waiting at most ``timeout`` seconds (``queue.Empty`` after)."""
+        ...
+
+
+class WorkerResponseQueue[ItemT](WorkerQueue[ItemT], TimedQueueReader[ItemT], Protocol):
+    """The queue the AI worker's responses come on (``ai_response_reader.ResponseQueue``)."""
+
+    def close_editors_write_end(self) -> None:
+        """Close the editor's copy of the pipe's write end, once the worker has started."""
+        ...
+
+
+class ArrivedResponses[ItemT](Protocol):
+    """The responses that have arrived, which the frame loop polls (a ``queue.Queue``)."""
+
+    def get_nowait(self) -> ItemT:
+        """Take the oldest item without waiting (``queue.Empty`` when there is none)."""
         ...
 
 

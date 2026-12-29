@@ -145,7 +145,7 @@ def _queue_answers(
     for request_id in request_ids:
         ai_manager.pending_ai_requests[request_id] = AIRequestState(original_prompt='a ball')
         answers.put((request_id, AIResponse(content=content)))
-    ai_manager.ai_response_queue = answers
+    ai_manager.arrived_responses = answers
     return answers
 
 

@@ -26,18 +26,36 @@ It writes, into the output directory:
                       and its services, test helpers, project templates, the large PNG assets,
                       and Bitmappy unless the build is Bitmappy itself); unpacked by PyScript
                       into Python's working directory
-  wheels/             the pygame-ce wheel, and the font download client's wheels (httpx2,
-                      httpx2-jsfetch, idna: uv.lock's own wheels, checked against its hashes),
-                      which the page installs only after the player presses Download
+  wheels/             the pygame-ce wheel, tomlkit's (uv.lock's own wheel, which a page installs
+                      at start), and the font download client's wheels (httpx2, httpx2-jsfetch,
+                      idna: uv.lock's own wheels, checked against its hashes), which the page
+                      installs only after the player presses Download
                       (browser/browser_font_client.py); boot_config.json names them
-  pyscript.toml       packages (our wheel, numpy, pydantic, tomlkit) and the engine archive
+  pyscript.toml       the interpreter (the shared ../pyodide/pyodide.mjs), packages (our wheel,
+                      numpy, pydantic, tomlkit) and the engine archive
+  pyscript/           PyScript's own core (core.js, core.css and the chunks it loads), the pinned
+                      release's files checked against their SHA-256
+                      (scripts/browser_runtime_pins.py), with its Apache-2.0 licence
+                      (pyscript/LICENSE); a page loads nothing from pyscript.net
+  ../pyodide/         not in the bundle: the folder beside it that every game of a site shares
+                      (``write_pyodide``: ``<site>/pyodide/``, published as play/pyodide/). It
+                      holds Pyodide itself (its Python 3.14 runtime, WebAssembly and standard
+                      library) and the packages it loads (numpy, pydantic and what it needs,
+                      micropip), each checked against its SHA-256, with its MPL-2.0 licence
+                      (LICENSE): a page loads nothing from cdn.jsdelivr.net. A bundle built
+                      alone is written as ``<output>`` with ``pyodide/`` beside it and served
+                      from the parent, so it works the same
 
 The wheel is reused when ``dist-pyodide/build-info.json`` in the submodule says it was built
 from the submodule's current commit with no uncommitted changes; otherwise it is built with the
 submodule's ``buildconfig/glitchygames/build_pyodide_wheel.sh`` (about 2 GB of toolchain, cached
-under ~/.cache/glitchygames-pyodide-build; the first build takes several minutes). The client
-wheels are fetched from uv.lock's URLs the first time and kept, checked, in that cache's
-``download-client-wheels`` folder (``fetched_download_client_wheels``). Without
+under ~/.cache/glitchygames-pyodide-build; the first build takes several minutes). The
+wheels from uv.lock (tomlkit, the font download client's) are fetched from its URLs the first
+time and kept, checked, in that cache's ``download-client-wheels`` folder
+(``fetched_pinned_wheels``); PyScript's files and Pyodide's core are fetched from the release's
+offline bundle once and kept, checked, in its ``pyscript`` folder (``fetched_pyscript_files``);
+Pyodide's packages are fetched one by one and kept, checked, in its ``pyodide-packages`` folder
+(``fetched_pinned_wheels``). Every pin is in scripts/browser_runtime_pins.py. Without
 ``--wheel``, a submodule not checked out yet (``git worktree add`` leaves it empty) is checked
 out first, at the commit the repository records (``check_out_submodule``).
 
@@ -64,7 +82,9 @@ import functools
 import hashlib
 import html
 import importlib.metadata
+import io
 import json
+import os
 import re
 import shutil
 import string
@@ -80,6 +100,18 @@ from typing import TYPE_CHECKING, override
 import httpx2
 from pydantic import BaseModel, ConfigDict
 
+from scripts.browser_runtime_pins import (
+    PYODIDE_CORE_FILES,
+    PYODIDE_FOLDER_NAME,
+    PYODIDE_PACKAGE_FILES,
+    PYODIDE_PACKAGE_URL,
+    PYSCRIPT_BUNDLE_FOLDER,
+    PYSCRIPT_FILES,
+    PYSCRIPT_OFFLINE_FOLDER,
+    PYSCRIPT_OFFLINE_URL,
+    PYSCRIPT_OWN_FILES,
+    PYSCRIPT_RELEASE,
+)
 from scripts.git_checkout import files_not_ignored, run_git
 from scripts.workspace_packages import workspace_members
 
@@ -93,10 +125,19 @@ PYGAME_CE_DIRECTORY = REPOSITORY_DIRECTORY / 'third_party' / 'pygame-ce'
 WHEEL_BUILD_SCRIPT = Path('buildconfig') / 'glitchygames' / 'build_pyodide_wheel.sh'
 WHEEL_OUTPUT_DIRECTORY_NAME = 'dist-pyodide'
 
-# The PyScript release whose pinned Pyodide (314.0.3) our wheel is built for: change both together
-PYSCRIPT_RELEASE = '2026.7.3'
-# Pyodide packages the engine imports (numpy for surfarray and the synth, pydantic, tomlkit)
-PYODIDE_PACKAGES = ('numpy', 'pydantic', 'tomlkit')
+# Apache-2.0, the PyScript release's licence (the tag's LICENSE file, unchanged): copied beside
+# its files; MPL-2.0, Pyodide's (its tag's LICENSE file, unchanged): beside Pyodide's
+PYSCRIPT_LICENSE_PATH = Path(__file__).resolve().parent.parent / 'browser' / 'PYSCRIPT-LICENSE.txt'
+PYODIDE_LICENSE_PATH = Path(__file__).resolve().parent.parent / 'browser' / 'PYODIDE-LICENSE.txt'
+FETCH_CACHE = Path.home() / '.cache' / 'glitchygames-pyodide-build'
+PYSCRIPT_CACHE = FETCH_CACHE / 'pyscript'
+PYODIDE_PACKAGE_CACHE = FETCH_CACHE / 'pyodide-packages'
+# What a page installs at start, by the name Pyodide's own lock lists them under (numpy for
+# surfarray and the synth, pydantic) or from uv.lock's wheel (tomlkit, which Pyodide's lock does
+# not list: PyScript would ask PyPI for it, a host a page may not use)
+PYODIDE_LOCKED_PACKAGES = ('numpy', 'pydantic')
+START_WHEEL_PACKAGES = ('tomlkit',)
+PYODIDE_PACKAGES = (*PYODIDE_LOCKED_PACKAGES, *START_WHEEL_PACKAGES)
 # The font download client (Task 17 of plans/2026-12-06-font-library-3-fetcher-and-cache-tools.md):
 # httpx2 and what it needs under Emscripten, httpx2-jsfetch (the page's fetch as its transport)
 # and idna. Their uv.lock wheels ship in the bundle; the page installs them only after the
@@ -105,9 +146,7 @@ FONT_DOWNLOAD_PACKAGES = ('httpx2', 'httpx2-jsfetch', 'idna')
 LOCK_FILE = REPOSITORY_DIRECTORY / 'uv.lock'
 # The only wheels a page installs from its bundle: pure Python, for any Python 3
 PURE_PYTHON_WHEEL_SUFFIX = '-py3-none-any.whl'
-DOWNLOAD_CLIENT_WHEEL_CACHE = (
-    Path.home() / '.cache' / 'glitchygames-pyodide-build' / ('download-client-wheels')
-)
+LOCKED_WHEEL_CACHE = FETCH_CACHE / 'download-client-wheels'
 WHEEL_FETCH_TIMEOUT_SECONDS = 60.0
 
 # The game argument that builds every game into one site
@@ -717,15 +756,15 @@ def member_distribution(*, import_package: str) -> DistributionMetadata | None:
     return None
 
 
-class DownloadClientWheel(BaseModel):
-    """One of the font download client's wheels, as uv.lock pins it.
+class PinnedWheel(BaseModel):
+    """One wheel a bundle carries, with the SHA-256 its bytes must have.
 
     Attributes:
         name: The package's name (``httpx2``).
         version: Its locked version.
         file_name: The wheel's file name.
-        url: Where uv.lock says the wheel is.
-        sha256: The wheel's SHA-256, as uv.lock records it (hex).
+        url: Where the wheel is fetched from at build time.
+        sha256: The wheel's SHA-256 (hex): uv.lock's record, or Pyodide's lock's.
     """
 
     model_config = ConfigDict(frozen=True, extra='forbid')
@@ -738,14 +777,21 @@ class DownloadClientWheel(BaseModel):
 
 
 class WheelMismatchError(RuntimeError):
-    """A client wheel could not be fetched, or its bytes are not the ones uv.lock pins."""
+    """A wheel could not be fetched, or its bytes are not the pinned ones."""
 
 
-def download_client_wheels() -> tuple[DownloadClientWheel, ...]:
-    """Read the font download client's wheels from uv.lock.
+class PyScriptMismatchError(RuntimeError):
+    """PyScript's release could not be fetched, or a file's bytes are not the pinned ones."""
+
+
+def locked_wheels(*, names: Sequence[str]) -> tuple[PinnedWheel, ...]:
+    """Read pure-Python wheels from uv.lock.
+
+    Args:
+        names: The packages.
 
     Returns:
-        One wheel per ``FONT_DOWNLOAD_PACKAGES`` entry, in order.
+        One wheel per name, in order.
 
     Raises:
         KeyError: If uv.lock holds no version of one of them.
@@ -753,12 +799,12 @@ def download_client_wheels() -> tuple[DownloadClientWheel, ...]:
     """
     lock = tomllib.loads(LOCK_FILE.read_text(encoding='utf-8'))
     packages = {package['name']: package for package in lock['package']}
-    missing = [name for name in FONT_DOWNLOAD_PACKAGES if name not in packages]
+    missing = [name for name in names if name not in packages]
     if missing:
         message = f'uv.lock holds no version of {", ".join(missing)}'
         raise KeyError(message)
-    wheels: list[DownloadClientWheel] = []
-    for name in FONT_DOWNLOAD_PACKAGES:
+    wheels: list[PinnedWheel] = []
+    for name in names:
         package = packages[name]
         pure = [
             wheel
@@ -772,7 +818,7 @@ def download_client_wheels() -> tuple[DownloadClientWheel, ...]:
             raise ValueError(message)
         (wheel,) = pure
         wheels.append(
-            DownloadClientWheel(
+            PinnedWheel(
                 name=name,
                 version=package['version'],
                 file_name=wheel['url'].rpartition('/')[2],
@@ -783,38 +829,78 @@ def download_client_wheels() -> tuple[DownloadClientWheel, ...]:
     return tuple(wheels)
 
 
-def fetched_download_client_wheels(
+def download_client_wheels() -> tuple[PinnedWheel, ...]:
+    """Read the font download client's wheels from uv.lock.
+
+    Returns:
+        One wheel per ``FONT_DOWNLOAD_PACKAGES`` entry, in order.
+    """
+    return locked_wheels(names=FONT_DOWNLOAD_PACKAGES)
+
+
+def start_wheels() -> tuple[PinnedWheel, ...]:
+    """Read the wheels a page installs at start from uv.lock (``START_WHEEL_PACKAGES``).
+
+    Returns:
+        One wheel per package, in order.
+    """
+    return locked_wheels(names=START_WHEEL_PACKAGES)
+
+
+def pyodide_package_wheels() -> tuple[PinnedWheel, ...]:
+    """Describe the Pyodide packages a page loads (``PYODIDE_PACKAGE_FILES``), as pinned.
+
+    Returns:
+        One wheel per pinned file, in order; its name and version are the file name's.
+    """
+    wheels: list[PinnedWheel] = []
+    for file_name, sha256 in PYODIDE_PACKAGE_FILES.items():
+        name, version, *_ = file_name.split('-')
+        wheels.append(
+            PinnedWheel(
+                name=name,
+                version=version,
+                file_name=file_name,
+                url=PYODIDE_PACKAGE_URL + file_name,
+                sha256=sha256,
+            )
+        )
+    return tuple(wheels)
+
+
+def fetched_pinned_wheels(
     *,
-    wheels: tuple[DownloadClientWheel, ...] | None = None,
-    cache_directory: Path = DOWNLOAD_CLIENT_WHEEL_CACHE,
+    wheels: tuple[PinnedWheel, ...],
+    cache_directory: Path,
+    source: str,
     transport: httpx2.BaseTransport | None = None,
 ) -> tuple[Path, ...]:
-    """Return the client wheels' files, fetching each the first time and checking its hash.
+    """Return the wheels' files, fetching each the first time and checking its hash.
 
     Args:
-        wheels: The wheels; None reads them from uv.lock (``download_client_wheels``).
+        wheels: The wheels, each with its URL and SHA-256.
         cache_directory: Where fetched wheels are kept between builds.
+        source: The file holding the pins (``uv.lock``), for the messages.
         transport: The HTTP transport (a test's); None is the network.
 
     Returns:
-        Each wheel's file, in order, its bytes the ones uv.lock pins.
+        Each wheel's file, in order, its bytes the pinned ones.
 
     Raises:
         WheelMismatchError: If a wheel cannot be fetched, or its bytes are not the pinned ones
             (nothing is kept then).
     """
-    pinned = download_client_wheels() if wheels is None else wheels
     cache_directory.mkdir(parents=True, exist_ok=True)
     paths: list[Path] = []
     with httpx2.Client(
         transport=transport, follow_redirects=True, timeout=WHEEL_FETCH_TIMEOUT_SECONDS
     ) as client:
-        for wheel in pinned:
+        for wheel in wheels:
             path = cache_directory / wheel.file_name
             if path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest() == wheel.sha256:
                 paths.append(path)
                 continue
-            report(f'Fetching {wheel.file_name} (the font download client, uv.lock)')
+            report(f'Fetching {wheel.file_name} (pinned in {source})')
             response = client.get(wheel.url)
             if not response.is_success:
                 message = f'{wheel.file_name}: HTTP {response.status_code} from {wheel.url}'
@@ -822,7 +908,7 @@ def fetched_download_client_wheels(
             content = response.content
             if hashlib.sha256(content).hexdigest() != wheel.sha256:
                 message = (
-                    f'{wheel.file_name}: the bytes from {wheel.url} are not the ones uv.lock pins'
+                    f'{wheel.file_name}: the bytes from {wheel.url} are not the ones {source} pins'
                 )
                 raise WheelMismatchError(message)
             temporary = path.with_name(f'{path.name}.partial')
@@ -832,16 +918,146 @@ def fetched_download_client_wheels(
     return tuple(paths)
 
 
+def pyscript_files_are_kept(*, directory: Path, files: dict[str, str]) -> bool:
+    """Return whether ``directory`` holds every pinned file with its pinned bytes.
+
+    Returns:
+        True when each file is there and hashes as pinned.
+    """
+    return all(
+        (directory / name).is_file()
+        and hashlib.sha256((directory / name).read_bytes()).hexdigest() == sha256
+        for name, sha256 in files.items()
+    )
+
+
+def fetched_pyscript_files(
+    *,
+    files: dict[str, str] | None = None,
+    cache_directory: Path = PYSCRIPT_CACHE,
+    url: str = PYSCRIPT_OFFLINE_URL,
+    transport: httpx2.BaseTransport | None = None,
+) -> Path:
+    """Return the folder of PyScript's pinned files, fetching the release the first time.
+
+    The release's offline zip is fetched, each pinned file is read from it and checked against
+    its SHA-256, and only when every file matches are they kept (in a folder named for the
+    release, under ``cache_directory``). A kept folder whose files all still hash as pinned is
+    reused without a request.
+
+    Args:
+        files: File name to SHA-256; None is ``PYSCRIPT_FILES``.
+        cache_directory: Where the release's files are kept between builds.
+        url: The offline zip's address.
+        transport: The HTTP transport (a test's); None is the network.
+
+    Returns:
+        The folder holding every pinned file.
+
+    Raises:
+        PyScriptMismatchError: If the zip cannot be fetched or read, lacks a pinned file, or
+            holds a file whose bytes are not the pinned ones (nothing is kept then).
+    """
+    pinned = PYSCRIPT_FILES if files is None else files
+    directory = cache_directory / PYSCRIPT_RELEASE
+    if pyscript_files_are_kept(directory=directory, files=pinned):
+        return directory
+    report(f'Fetching PyScript {PYSCRIPT_RELEASE} (its files are served from each page)')
+    with httpx2.Client(
+        transport=transport, follow_redirects=True, timeout=WHEEL_FETCH_TIMEOUT_SECONDS
+    ) as client:
+        response = client.get(url)
+    if not response.is_success:
+        message = f'PyScript {PYSCRIPT_RELEASE}: HTTP {response.status_code} from {url}'
+        raise PyScriptMismatchError(message)
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(response.content))
+    except zipfile.BadZipFile as error:
+        message = f'PyScript {PYSCRIPT_RELEASE}: {url} is not a zip file'
+        raise PyScriptMismatchError(message) from error
+    contents: dict[str, bytes] = {}
+    with archive:
+        for name, sha256 in pinned.items():
+            try:
+                content = archive.read(PYSCRIPT_OFFLINE_FOLDER + name)
+            except KeyError as error:
+                message = f'PyScript {PYSCRIPT_RELEASE}: {name} is not in {url}'
+                raise PyScriptMismatchError(message) from error
+            if hashlib.sha256(content).hexdigest() != sha256:
+                message = f'PyScript {PYSCRIPT_RELEASE}: {name} from {url} is not the pinned bytes'
+                raise PyScriptMismatchError(message)
+            contents[name] = content
+    if directory.exists():
+        shutil.rmtree(directory)
+    directory.mkdir(parents=True)
+    for name, content in contents.items():
+        (directory / name).parent.mkdir(parents=True, exist_ok=True)
+        (directory / name).write_bytes(content)
+    return directory
+
+
+class FetchedFiles(BaseModel):
+    """What a bundle's build fetches (each checked against a pin), apart from the wheel.
+
+    Attributes:
+        download_client_wheel_paths: The font download client's wheels (``download_client_wheels``).
+        start_wheel_paths: The wheels a page installs at start, from uv.lock (``start_wheels``).
+        pyscript_directory: The folder of PyScript's pinned files and Pyodide's core
+            (``fetched_pyscript_files``).
+        pyodide_package_paths: The Pyodide packages a page loads (``pyodide_package_wheels``).
+    """
+
+    model_config = ConfigDict(frozen=True, extra='forbid')
+
+    download_client_wheel_paths: tuple[Path, ...]
+    start_wheel_paths: tuple[Path, ...] = ()
+    pyscript_directory: Path
+    pyodide_package_paths: tuple[Path, ...] = ()
+
+
+def fetch_bundle_files() -> FetchedFiles:
+    """Fetch (or reuse, checked) every file a bundle carries that is not our own.
+
+    The wheels from uv.lock (the font download client's, tomlkit), PyScript's files and
+    Pyodide's core (one offline zip), and Pyodide's packages: each checked against its pin.
+
+    Returns:
+        The fetched files.
+    """
+    return FetchedFiles(
+        download_client_wheel_paths=fetched_pinned_wheels(
+            wheels=download_client_wheels(), cache_directory=LOCKED_WHEEL_CACHE, source='uv.lock'
+        ),
+        start_wheel_paths=fetched_pinned_wheels(
+            wheels=start_wheels(), cache_directory=LOCKED_WHEEL_CACHE, source='uv.lock'
+        ),
+        pyscript_directory=fetched_pyscript_files(),
+        pyodide_package_paths=fetched_pinned_wheels(
+            wheels=pyodide_package_wheels(),
+            cache_directory=PYODIDE_PACKAGE_CACHE,
+            source='scripts/browser_runtime_pins.py',
+        ),
+    )
+
+
 def pyscript_config(
     *,
     wheel_name: str,
+    start_wheel_names: tuple[str, ...] = (),
     member_packages: tuple[str, ...] = (),
     browser_modules: tuple[str, ...] = (),
+    pyodide_url: str = f'../{PYODIDE_FOLDER_NAME}',
 ) -> str:
-    """Return pyscript.toml: our pygame-ce wheel, the engine's packages and its archive.
+    """Return pyscript.toml: the interpreter, our pygame-ce wheel, the packages and the archive.
+
+    The interpreter is the site's own Pyodide (``<pyodide_url>/pyodide.mjs``), which loads
+    Pyodide's packages from its own folder: nothing comes from a CDN.
 
     Args:
         wheel_name: The pygame-ce wheel's file name.
+        pyodide_url: The shared Pyodide folder, relative to the page (``write_pyodide``).
+        start_wheel_names: The file names (in wheels/) of the other wheels installed at start
+            (tomlkit's), listed with the wheel.
         member_packages: The import packages of a workspace member game, each listed as its
             own archive beside the engine's, in the order given (dependencies first).
         browser_modules: The game's own page modules (``GameSpecification.browser_modules``),
@@ -851,7 +1067,11 @@ def pyscript_config(
         The TOML text.
 
     """
-    packages = [f'./wheels/{wheel_name}', *PYODIDE_PACKAGES]
+    packages = [
+        f'./wheels/{wheel_name}',
+        *PYODIDE_LOCKED_PACKAGES,
+        *(f'./wheels/{name}' for name in start_wheel_names),
+    ]
     package_lines = ''.join(f'  "{package}",\n' for package in packages)
     member_lines = ''.join(f'"./{package}.zip" = "./*"\n' for package in member_packages)
     module_lines = ''.join(
@@ -859,6 +1079,7 @@ def pyscript_config(
     )
     return (
         '# Written by scripts/build_browser_bundle.py\n'
+        f'interpreter = "{pyodide_url}/pyodide.mjs"\n'
         f'packages = [\n{package_lines}]\n'
         '\n'
         '[files]\n'
@@ -907,7 +1128,6 @@ def render_page(*, template: str, game: str) -> str:
     # The template has each block on a line of its own, which ends it
     return string.Template(template).substitute(
         title=GAMES[game].title,
-        pyscript_release=PYSCRIPT_RELEASE,
         tab_icon_link=TAB_ICON_LINK,
         saved_scheme_script=saved_scheme_script(docs_root=GAME_PAGE_DOCS_ROOT).removesuffix('\n'),
         docs_color_styles=docs_color_styles().removesuffix('\n'),
@@ -1030,25 +1250,66 @@ def member_package_directory(*, import_package: str) -> Path:
     raise LookupError(message)
 
 
+def shared_pyodide_directory(*, bundle_directory: Path) -> Path:
+    """Return the folder holding the Pyodide a bundle shares with its site: beside the bundle.
+
+    One layout for a site (``<site>/<game>``, ``<site>/pyodide``) and for a bundle built alone
+    (``<output>``, ``<output>/../pyodide``, served from the parent).
+
+    Returns:
+        The folder.
+    """
+    return bundle_directory.parent / PYODIDE_FOLDER_NAME
+
+
+def write_pyodide(*, directory: Path, fetched: FetchedFiles) -> None:
+    """Write the Pyodide folder every game of a site shares, with its licence.
+
+    Pyodide's core (from PyScript's offline zip) and the packages the games load, each checked
+    against its pin when fetched (``fetch_bundle_files``). Every game's ``pyscript.toml`` names
+    ``../pyodide/pyodide.mjs``, so a player downloads it once for all the games.
+
+    Args:
+        directory: The folder to write (replaced if it exists): ``<site>/pyodide``.
+        fetched: What the build fetched.
+    """
+    if directory.exists():
+        shutil.rmtree(directory)
+    directory.mkdir(parents=True)
+    for name in PYODIDE_CORE_FILES:
+        shutil.copy2(fetched.pyscript_directory / PYODIDE_FOLDER_NAME / name, directory / name)
+    for package_path in fetched.pyodide_package_paths:
+        shutil.copy2(package_path, directory / package_path.name)
+    shutil.copy2(PYODIDE_LICENSE_PATH, directory / 'LICENSE')
+
+
 def write_bundle(
     *,
     game: str,
     output_directory: Path,
     wheel_path: Path,
-    download_client_wheel_paths: Sequence[Path],
+    fetched: FetchedFiles,
     arguments: list[str],
 ) -> None:
     """Write the browser site for ``game`` into ``output_directory`` (replacing what was there).
 
-    ``download_client_wheel_paths`` are the font download client's checked wheels
-    (``fetched_download_client_wheels``), copied into wheels/ beside pygame-ce's.
+    ``fetched`` holds what the build fetched (``fetch_bundle_files``): the checked wheels from
+    uv.lock (the font download client's, tomlkit), copied into wheels/ beside pygame-ce's;
+    and PyScript's pinned files, copied into pyscript/ with the licence, which the page loads
+    instead of pyscript.net. The shared Pyodide folder (``shared_pyodide_directory``, written once
+    by the caller with ``write_pyodide``) is beside the bundle, and ``pyscript.toml`` names it.
     """
     if output_directory.exists():
         shutil.rmtree(output_directory)
     (output_directory / 'wheels').mkdir(parents=True)
     shutil.copy2(wheel_path, output_directory / 'wheels' / wheel_path.name)
-    for client_wheel in download_client_wheel_paths:
-        shutil.copy2(client_wheel, output_directory / 'wheels' / client_wheel.name)
+    for locked_wheel in (*fetched.download_client_wheel_paths, *fetched.start_wheel_paths):
+        shutil.copy2(locked_wheel, output_directory / 'wheels' / locked_wheel.name)
+    pyscript_output = output_directory / PYSCRIPT_BUNDLE_FOLDER
+    pyscript_output.mkdir()
+    for pyscript_name in PYSCRIPT_OWN_FILES:
+        shutil.copy2(fetched.pyscript_directory / pyscript_name, pyscript_output / pyscript_name)
+    shutil.copy2(PYSCRIPT_LICENSE_PATH, pyscript_output / 'LICENSE')
     shutil.copy2(BROWSER_DIRECTORY / 'boot.py', output_directory / 'boot.py')
     for file_name in (*BROWSER_MODULES, *GAMES[game].browser_modules, *BROWSER_PAGE_SCRIPTS):
         shutil.copy2(BROWSER_DIRECTORY / file_name, output_directory / file_name)
@@ -1059,8 +1320,14 @@ def write_bundle(
     (output_directory / 'pyscript.toml').write_text(
         pyscript_config(
             wheel_name=wheel_path.name,
+            start_wheel_names=tuple(path.name for path in fetched.start_wheel_paths),
             member_packages=GAMES[game].member_packages,
             browser_modules=GAMES[game].browser_modules,
+            pyodide_url=Path(
+                os.path.relpath(
+                    shared_pyodide_directory(bundle_directory=output_directory), output_directory
+                )
+            ).as_posix(),
         ),
         encoding='utf-8',
     )
@@ -1069,7 +1336,7 @@ def write_bundle(
             boot_config(
                 game=game,
                 arguments=arguments,
-                font_download_wheels=[path.name for path in download_client_wheel_paths],
+                font_download_wheels=[path.name for path in fetched.download_client_wheel_paths],
             ),
             indent=2,
         )
@@ -1179,10 +1446,16 @@ def bind_server(
     raise PortUnavailableError(errno.EADDRINUSE, message)
 
 
-def serve(*, server: ThreadingHTTPServer, directory: Path, open_browser: bool) -> None:
-    """Serve on ``server`` until interrupted, opening the page in the default browser."""
+def serve(
+    *, server: ThreadingHTTPServer, directory: Path, open_browser: bool, page_path: str = ''
+) -> None:
+    """Serve on ``server`` until interrupted, opening the page in the default browser.
+
+    ``page_path`` is the page's path below the served directory (a lone bundle is served from
+    the folder holding it and the Pyodide beside it).
+    """
     with server:
-        url = f'http://127.0.0.1:{server.server_address[1]}/'
+        url = f'http://127.0.0.1:{server.server_address[1]}/{page_path}'
         report(f'Serving {directory} at {url} (Ctrl-C to stop)')
         if open_browser:
             webbrowser.open(url)
@@ -1279,22 +1552,27 @@ def repository_commit() -> str:
 
 
 def write_site(
-    *, output_directory: Path, wheel_path: Path, download_client_wheel_paths: Sequence[Path]
+    *,
+    output_directory: Path,
+    wheel_path: Path,
+    fetched: FetchedFiles,
 ) -> None:
     """Write every game's bundle, an index linking them, and the site's stamp.
 
-    Each game goes to ``output_directory/<game>``; the stamp (``SITE_STAMP_NAME``) holds the
-    commit the site was built from and its games.
+    Each game goes to ``output_directory/<game>``, and the Pyodide they share to
+    ``output_directory/pyodide``; the stamp (``SITE_STAMP_NAME``) holds the commit the site was
+    built from and its games.
     """
     if output_directory.exists():
         shutil.rmtree(output_directory)
     output_directory.mkdir(parents=True)
+    write_pyodide(directory=output_directory / PYODIDE_FOLDER_NAME, fetched=fetched)
     for game in GAMES:
         write_bundle(
             game=game,
             output_directory=output_directory / game,
             wheel_path=wheel_path,
-            download_client_wheel_paths=download_client_wheel_paths,
+            fetched=fetched,
             arguments=[],
         )
     (output_directory / 'index.html').write_text(site_index_page(), encoding='utf-8')
@@ -1353,28 +1631,39 @@ def main(argv: list[str] | None = None) -> int:
                 f'Building the pygame-ce wheel for {commit[:9]} (several minutes the first time)'
             )
             wheel_path = build_wheel(pygame_ce_directory=PYGAME_CE_DIRECTORY)
-    download_client_wheel_paths = fetched_download_client_wheels()
+    fetched = fetch_bundle_files()
     if builds_site:
         write_site(
             output_directory=output_directory,
             wheel_path=wheel_path,
-            download_client_wheel_paths=download_client_wheel_paths,
+            fetched=fetched,
         )
+        serve_directory, page_path = output_directory, ''
     else:
+        # A lone bundle works as a site's game does: the Pyodide every game shares is beside it
+        write_pyodide(
+            directory=shared_pyodide_directory(bundle_directory=output_directory), fetched=fetched
+        )
         write_bundle(
             game=arguments.game,
             output_directory=output_directory,
             wheel_path=wheel_path,
-            download_client_wheel_paths=download_client_wheel_paths,
+            fetched=fetched,
             arguments=arguments.game_arguments,
         )
+        serve_directory, page_path = output_directory.parent, f'{output_directory.name}/'
     if arguments.serve:
         try:
-            server = bind_server(directory=output_directory, port=arguments.port)
+            server = bind_server(directory=serve_directory, port=arguments.port)
         except PortUnavailableError as error:
             report(f'Cannot serve the bundle: {error.strerror}')
             return 1
-        serve(server=server, directory=output_directory, open_browser=not arguments.no_open)
+        serve(
+            server=server,
+            directory=serve_directory,
+            open_browser=not arguments.no_open,
+            page_path=page_path,
+        )
     return 0
 
 

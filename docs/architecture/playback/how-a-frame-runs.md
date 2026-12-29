@@ -170,7 +170,9 @@ dirty, and the background under where they were:
   `DIRTY_SPRITE_LIMIT` dirty sprites the group clears and redraws the one clipped box around all of
   them instead. The limit is a count, never a time (BUGS.md #190), and the pixels are the same either
   way: only more of them are redrawn
-  (bugs/2026-12-28-dirty-rect-draw-covers-a-busy-frame-at-once.md).
+  (bugs/2026-12-28-dirty-rect-draw-covers-a-busy-frame-at-once.md). A quiet frame (at or under the
+  limit) is pygame's own loop with no call per sprite, so a small scene pays nothing for the cover
+  (bugs/2026-12-28-small-scenes-paid-for-the-speed-round.md).
 - **`Scene.rects`** decides only what the present sends (None: the whole screen, for a scene that
   draws outside its sprites; a list: those rects). Every window the engine opens is SCALED, and
   the browser's canvas shows the whole surface on any update, so it never changes the window's

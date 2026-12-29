@@ -123,6 +123,41 @@ class TestBundle:
             add_probe_to_pyscript_files(pyscript_path=pyscript_path)
 
 
+class TestMeasurementBundle:
+    """The measured bundle is written as a site's game is: with the shared Pyodide beside it."""
+
+    def test_the_bundle_and_the_pyodide_it_names_are_written_side_by_side(self, tmp_path, mocker):
+        events: list[tuple[str, Path]] = []
+        fetched = mocker.Mock()
+        mocker.patch.object(measure_browser_frames, 'fetch_bundle_files', return_value=fetched)
+        mocker.patch.object(
+            measure_browser_frames, 'resolve_wheel', return_value=tmp_path / 'x.whl'
+        )
+        mocker.patch.object(
+            measure_browser_frames,
+            'write_pyodide',
+            side_effect=lambda **arguments: events.append(('pyodide', arguments['directory'])),
+        )
+        mocker.patch.object(
+            measure_browser_frames,
+            'write_bundle',
+            side_effect=lambda **arguments: events.append((
+                'bundle',
+                arguments['output_directory'],
+            )),
+        )
+        mocker.patch.object(measure_browser_frames, 'add_frame_probe')
+
+        measure_browser_frames.write_measurement_bundle(
+            game='paddleslap',
+            output_directory=tmp_path / 'site',
+            game_arguments=[],
+            probe_settings={},
+        )
+
+        assert events == [('pyodide', tmp_path / 'pyodide'), ('bundle', tmp_path / 'site')]
+
+
 class TestFrameProbeInABuiltBundle:
     """add_frame_probe: the probe beside boot.py, switched on, and fetched by PyScript."""
 
@@ -477,6 +512,22 @@ class TestChrome:
         assert '--disable-dev-shm-usage' not in default
         assert '--no-sandbox' in in_container
         assert '--disable-dev-shm-usage' in in_container
+
+    def test_blocked_hosts_cannot_be_resolved_by_the_page(self, tmp_path: Path):
+        """The load check's proof a page needs nothing from pyscript.net: Chrome cannot reach it."""
+        blocked = chrome_command(
+            chrome='chrome',
+            profile_directory=tmp_path,
+            headed=False,
+            blocked_hosts=('pyscript.net', '*.pyscript.net'),
+        )
+        default = chrome_command(chrome='chrome', profile_directory=tmp_path, headed=False)
+
+        assert (
+            '--host-resolver-rules=MAP pyscript.net ~NOTFOUND, MAP *.pyscript.net ~NOTFOUND'
+            in blocked
+        )
+        assert not [argument for argument in default if 'host-resolver' in argument]
 
     def test_find_chrome_takes_the_first_existing_path(self, tmp_path: Path):
         chrome = tmp_path / 'chrome'

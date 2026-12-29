@@ -4,6 +4,8 @@ import contextlib
 import gc
 import logging
 import re
+import sys
+import typing
 import weakref
 from typing import TYPE_CHECKING
 
@@ -2994,6 +2996,37 @@ class TestSceneUpdate:
         assert clean_sprite.nested_update_count == 1
         assert dirty_sprite.update_count == 1
         assert clean_sprite.update_count == 0
+
+    def test_a_frames_update_makes_no_per_frame_typing_or_lookup_calls(self, mocker):
+        """Nothing the update pass needs about a class is rebuilt per frame: no cast, no lookup.
+
+        A ``typing.cast`` is a Python call, and so is asking the plans for the animated-class
+        table; both ran every frame, a fixed cost a one-sprite scene pays
+        (bugs/2026-12-28-small-scenes-paid-for-the-speed-round.md). A count of calls, not a time.
+        """
+        scene = Scene()
+        scene.dirty = 0
+        sprite = RecordingSprite()
+        scene.all_sprites.add(sprite)
+        sprite.dirty = 0
+        scene.update()
+        table_asked = mocker.spy(SpriteHandlerPlans, 'kind_answers')
+        typing_calls = 0
+
+        def count_typing_calls(frame, event, argument):
+            nonlocal typing_calls
+            del argument
+            if event == 'call' and frame.f_code.co_filename == typing.__file__:
+                typing_calls += 1
+
+        sys.setprofile(count_typing_calls)
+        try:
+            scene.update()
+        finally:
+            sys.setprofile(None)
+
+        assert typing_calls == 0
+        assert table_asked.call_count == 0
 
     def test_update_forces_redraw_when_scene_dirty(self, mocker):
         """Test update forces redraw on all sprites when scene is dirty."""

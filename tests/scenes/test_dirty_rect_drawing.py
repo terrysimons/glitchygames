@@ -11,15 +11,21 @@ from __future__ import annotations
 import itertools
 import math
 import random
+import sys
+import typing
 
 import pygame
 import pytest
 
+from glitchygames import dirty_area_group
 from glitchygames.dirty_area_group import DIRTY_SPRITE_LIMIT, DirtyAreaGroup
 from glitchygames.scenes import Scene
 from glitchygames.scenes.scene import pin_dirty_rect_drawing
 from glitchygames.sprite_calls import RemovalNotingGroup
 from glitchygames.testing import regressed_seeds
+
+if typing.TYPE_CHECKING:
+    import types
 
 # A clock where every draw seems to take 100 ms, far past pygame's 1000/80 ms threshold
 SLOW_DRAW_MILLISECONDS = 100
@@ -182,6 +188,74 @@ def test_a_scenes_group_keeps_pygames_rects_up_to_the_limit():
 
     assert scene.rects is not None
     assert len(scene.rects) == DIRTY_SPRITE_LIMIT
+
+
+def _python_calls_made_by_the_dirty_area_step(
+    group: pygame.sprite.LayeredDirty, *, surface: pygame.Surface
+) -> int:
+    """Count the Python functions of the engine's own ``_find_dirty_area`` calls in one frame.
+
+    Only calls made from inside the step itself count (a profile hook sees each Python function
+    called with the step's frame as its caller), and only those defined in the step's own module
+    or in ``typing`` (a helper per sprite, a ``cast`` per argument). A sprite's own ``rect``
+    property is the sprite's, and pygame's calls into C are not Python calls.
+
+    Returns:
+        The number of such functions the step called.
+
+    """
+    calls = 0
+
+    def count_calls(frame: types.FrameType, event: str, argument: object) -> None:
+        nonlocal calls
+        del argument
+        caller = frame.f_back
+        if event != 'call' or caller is None or caller.f_code.co_name != '_find_dirty_area':
+            return
+        if frame.f_code.co_filename in {dirty_area_group.__file__, typing.__file__}:
+            calls += 1
+
+    _drawn(group, surface=surface)
+    for sprite in group.sprites():
+        sprite.dirty = 1
+    group.clear(surface, _background())
+    sys.setprofile(count_calls)
+    try:
+        group.draw(surface)
+    finally:
+        sys.setprofile(None)
+    return calls
+
+
+@pytest.mark.parametrize('sprite_count', [1, 4, DIRTY_SPRITE_LIMIT])
+def test_a_quiet_frames_dirty_area_step_calls_no_python_function(sprite_count):
+    """At or under the limit the step is pygame's own loop: no helper is called per sprite.
+
+    Every golden replay's frames are quiet, so a call per dirty sprite (a helper to merge each
+    rect, a cast per argument) is a fixed cost the small scenes pay for the busy frame's fix
+    (bugs/2026-12-29-small-scenes-paid-for-the-speed-round.md). The rects themselves are held to
+    pygame's by the comparison tests below.
+    """
+    group = DirtyAreaGroup()
+    group.add(*_spread_sprites(count=sprite_count))
+
+    calls = _python_calls_made_by_the_dirty_area_step(group, surface=pygame.Surface(SCREEN_SIZE))
+
+    assert calls == 0
+
+
+def test_a_sprite_with_a_source_rect_dirties_the_size_of_that_source_rect():
+    """The rects of a sprite drawn from part of its image are pygame's, as for any other."""
+    surface = pygame.Surface(SCREEN_SIZE)
+    rects = []
+    for group in (pygame.sprite.LayeredDirty(), DirtyAreaGroup()):
+        sprite = _sprite(x=10, y=10, color=(9, 9, 9), layer=0)
+        sprite.source_rect = pygame.Rect(0, 0, 3, 3)
+        group.add(sprite)
+        rects.append(_second_draw(group, surface=surface))
+
+    assert rects[0] == rects[1]
+    assert pygame.Rect(10, 10, 3, 3) in rects[1]
 
 
 def test_every_scene_group_is_a_dirty_area_group_however_it_is_given():

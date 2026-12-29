@@ -8,7 +8,7 @@ import pytest
 
 from glitchygames.color import RGBA_COMPONENT_COUNT, TRANSPARENCY_KEY_COLOR
 from glitchygames.display_mode import set_display_mode
-from glitchygames.sprites import AnimatedSprite, SpriteFactory, compiled_sprites
+from glitchygames.sprites import AnimatedSprite, SpriteFactory, animated, compiled_sprites
 from glitchygames.sprites.constants import SPRITE_GLYPHS
 from glitchygames.sprites.frame import SpriteFrame
 from glitchygames.sprites.sprite_file_schema import SpriteFileError
@@ -26,6 +26,7 @@ from glitchygames.sprites.sprite_toml import (
     write_sprite_toml,
 )
 from glitchygames.testing.sprite_files import check_text_and_file_loads_agree
+from tests.sprites.frame_surface_reference import CountingColorMap
 
 # A static sprite whose second row is shorter than its first: the loader repairs it and says so
 SHORT_ROW_TEXT = """\
@@ -1246,6 +1247,55 @@ def test_a_save_decides_each_frames_kept_rows_once(mocker):
     sprite_to_text(sprite=sprite)
 
     assert decide.call_count == len(sprite.animations['spare'])
+
+
+class TestTheSaveCheckReadsEachGlyphOnce:
+    """A save's check that a frame still matches its loaded rows costs by glyphs, not pixels.
+
+    The test gap: ``_rows_kept_from_load`` decoded each frame's rows one pixel at a time
+    (``extract_pixel_colors``) and converted every pixel, once per saved frame in the editor, and
+    no test counted the palette lookups of a save.
+    """
+
+    @staticmethod
+    def wide_sprite_text() -> str:
+        """Return a 48 x 48 sprite of three glyphs (2,304 pixels).
+
+        Returns:
+            The sprite's TOML text.
+
+        """
+        rows = '\n'.join(['abc' * 16] * 48)
+        return (
+            f'[sprite]\nname = "wide"\npixels = """\n{rows}\n"""\n'
+            '[colors.a]\nred = 255\ngreen = 0\nblue = 0\n'
+            '[colors.b]\nred = 0\ngreen = 255\nblue = 0\n'
+            '[colors.c]\nred = 0\ngreen = 0\nblue = 255\n'
+        )
+
+    def test_the_check_asks_the_palette_once_per_distinct_glyph(self, mocker):
+        """Three glyphs in 2,304 pixels: the lookups follow the glyphs (the loop took 2,304)."""
+        sprite = sprite_from_text(text=self.wide_sprite_text(), source_name='wide')
+        counting = CountingColorMap(sprite._color_map)
+        mocker.patch.object(sprite, '_color_map', counting)
+        (frame,) = only_animation_frames(sprite)
+
+        kept = sprite._rows_kept_from_load(frame=frame)
+
+        assert kept is not None
+        distinct_glyphs = 3
+        assert counting.lookups <= 2 * distinct_glyphs
+
+    def test_the_check_converts_each_distinct_color_once(self, mocker):
+        """The as-written form is worked out once per color, not once per pixel."""
+        sprite = sprite_from_text(text=self.wide_sprite_text(), source_name='wide')
+        (frame,) = only_animation_frames(sprite)
+        convert = mocker.spy(animated, '_as_written_rgba')
+
+        sprite._rows_kept_from_load(frame=frame)
+
+        distinct_colors = 3
+        assert convert.call_count <= 2 * distinct_colors
 
 
 def test_text_with_a_value_out_of_range_is_refused_naming_the_text():

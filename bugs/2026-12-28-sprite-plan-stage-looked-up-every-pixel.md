@@ -31,7 +31,8 @@
   colors. Sweep (`git grep` for `extract_pixel_colors`, `needs_alpha_channel`, `convert_pixels_to_`):
   covered: the load's plan. Not covered: `AnimatedSprite`'s save-side check that a frame still
   matches its loaded rows (`animated.py`, `extract_pixel_colors` once per saved frame; editor path,
-  not the load) and the Bitmappy editor's per-pixel loops (their own item). Invariant that catches
+  not the load) and the Bitmappy editor's per-pixel loops (their own item). Both since done: bugs/2026-12-28-editor-glyph-decoders-looked-up-every-pixel.md and
+  bugs/2026-12-28-bitmappy-pixel-loops-were-built-one-set-at-per-pixel.md. Invariant that catches
   the class: the lookup-count tests, which fail for any stage whose cost follows pixels.
 
 ## Cold load, before and after (indicative, not queued)
