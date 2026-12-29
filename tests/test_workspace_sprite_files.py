@@ -32,10 +32,12 @@ import pygame
 import pytest
 
 from glitchygames.display_mode import set_display_mode
-from glitchygames.sprites import BitmappySprite, sprite_toml
+from glitchygames.sprites import BitmappySprite, animated, sprite_toml
 from glitchygames.sprites.animated import AnimatedSprite
+from glitchygames.sprites.bitmappy_sprite import _glyph_colors
 from glitchygames.sprites.frame_surface import build_frame_surface
-from glitchygames.sprites.pixel_utils import create_surface_from_colors
+from glitchygames.sprites.pixel_utils import create_surface_from_colors, extract_pixel_colors
+from glitchygames.sprites.sprite_text import sprite_to_text
 from glitchygames.sprites.sprite_toml import (
     parse_sprite_toml,
     split_sprite_text,
@@ -74,8 +76,10 @@ from tests.repository_sprite_files import (
 )
 from tests.sprites.frame_surface_reference import (
     canvas_surface_pixel_by_pixel,
+    extract_pixel_colors_per_pixel,
     frame_pixels_per_pixel,
     frame_surface_pixel_by_pixel,
+    glyph_colors_per_pixel,
     glyph_rows_of_pixels,
     inflate_pixel_by_pixel,
     loaded_image_pixel_by_pixel,
@@ -776,6 +780,50 @@ def test_every_frame_inflates_and_paints_as_the_per_pixel_loops_did(sprite_file)
             assert surface_identity(painted) == surface_identity(
                 canvas_surface_pixel_by_pixel(width, height, pixels)
             ), where
+
+
+@pytest.mark.usefixtures('display')
+@pytest.mark.parametrize('sprite_file', ACTUAL_SPRITE_FILES, ids=repository_sprite_file_id)
+def test_every_frames_glyph_colors_are_the_per_pixel_lookups(sprite_file):
+    """The editor's two glyph decoders match their per-pixel loops on every repository frame.
+
+    ``extract_pixel_colors`` (the save-side check) and Bitmappy's ``_glyph_colors`` (the legacy
+    color-list builder) read the palette once per glyph; each frame's rows are decoded both ways.
+    """
+    sprite = AnimatedSprite(str(sprite_file))
+    for animation_name, frames in sprite.animations.items():
+        for frame_index, frame in enumerate(frames):
+            width, height = frame.get_size()
+            rows, color_map = glyph_rows_of_pixels(width, height, frame.read_only_pixels)
+            where = f'{repository_sprite_file_id(sprite_file)} {animation_name}[{frame_index}]'
+            assert extract_pixel_colors(rows, width, height, color_map) == (
+                extract_pixel_colors_per_pixel(rows, width, height, color_map)
+            ), where
+            assert _glyph_colors(rows, color_map) == glyph_colors_per_pixel(rows, color_map)[0], (
+                where
+            )
+
+
+@pytest.mark.usefixtures('display')
+@pytest.mark.parametrize('sprite_file', ACTUAL_SPRITE_FILES, ids=repository_sprite_file_id)
+def test_every_sprite_saves_the_text_the_per_pixel_check_saved(sprite_file, monkeypatch):
+    """A save's kept-rows check decides as the per-pixel one did: the saved text is the same.
+
+    Every repository sprite is written once with the engine's check and once with the per-pixel
+    decoding and per-pixel as-written conversion it replaced; the two texts must be identical,
+    byte for byte (a different decision would write a frame's rows by color instead).
+    """
+    sprite = AnimatedSprite(str(sprite_file))
+    text = sprite_to_text(sprite=sprite)
+
+    monkeypatch.setattr(animated, 'extract_pixel_colors', extract_pixel_colors_per_pixel)
+    monkeypatch.setattr(
+        animated,
+        '_as_written_pixels',
+        lambda *, pixels: [animated._as_written_rgba(pixel=pixel) for pixel in pixels],
+    )
+
+    assert sprite_to_text(sprite=sprite) == text
 
 
 @pytest.mark.usefixtures('display')

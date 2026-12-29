@@ -67,7 +67,7 @@ from .tags import TAGS_KEY, normalize_sprite_tags
 from .tint import Tint, tinted
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Mapping
+    from collections.abc import Generator, Mapping, Sequence
 
     from glitchygames.lighting.pipeline import LightingStages
     from glitchygames.lighting.scene import SpriteLighting
@@ -147,6 +147,24 @@ def _as_written_rgba(*, pixel: tuple[int, ...]) -> tuple[int, int, int, int]:
     red, green, blue = pixel[:3]
     alpha = pixel[3] if len(pixel) == RGBA_COMPONENT_COUNT else MAX_COLOR_CHANNEL_VALUE
     return (red, green, blue, alpha)
+
+
+def _as_written_pixels(*, pixels: Sequence[tuple[int, ...]]) -> list[tuple[int, int, int, int]]:
+    """Give every pixel its written RGBA form, working each distinct color out once.
+
+    A frame holds few colors in many pixels, so the form is found per distinct color (the cost
+    follows the colors, not the pixels) and taken by pixel from there.
+
+    Args:
+        pixels: The frame's RGB or RGBA pixels.
+
+    Returns:
+        One written pixel per pixel, in order.
+
+    """
+    hashable_pixels = list(map(tuple, pixels))
+    written = {pixel: _as_written_rgba(pixel=pixel) for pixel in set(hashable_pixels)}
+    return list(map(written.__getitem__, hashable_pixels))
 
 
 class FrameAnchor(Enum):
@@ -3696,9 +3714,7 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             return None
         loaded_pixels = extract_pixel_colors(list(loaded_rows), width, height, self._color_map)
         current_pixels = frame.get_pixel_data()
-        if [_as_written_rgba(pixel=pixel) for pixel in current_pixels] != [
-            _as_written_rgba(pixel=pixel) for pixel in loaded_pixels
-        ]:
+        if _as_written_pixels(pixels=current_pixels) != _as_written_pixels(pixels=loaded_pixels):
             return None
         return loaded_rows
 
