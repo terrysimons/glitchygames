@@ -15,7 +15,10 @@ and app name. The rules:
    does not (a flipped byte, a truncated write) is replaced from the bundled file; a bundled file
    that does not match raises ``CorruptBundledFontError``, because nothing can repair it.
 4. A write goes to a temporary file in the same folder and is then moved into place with
-   ``os.replace``, so a reader never sees half a file. A cache folder that cannot be written
+   ``os.replace``, so a reader never sees half a file. That write is the one every disk cache
+   shares (``disk_cache_files.write_whole_or_raise``); the root variable's three states, the
+   observers' list and the removal of an emptied folder are the shared code's too, as the sound
+   cache's are. A cache folder that cannot be written
    logs one warning per call and the verified bundled file is used instead. The cache's text
    records (the loader's consent file) share this write through ``write_text_atomically``.
    Once a file is in place, each observer ``observe_font_writes`` registered is told its path:
@@ -115,21 +118,18 @@ the tests all call these functions, so they never disagree. Results are frozen p
 
 from __future__ import annotations
 
-import contextlib
 import hashlib
 import logging
 import os
 import re
-import tempfile
 from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING, Final, get_args
 
 from pydantic import BaseModel, ConfigDict
 
-from glitchygames import clock
+from glitchygames import cache_inventory_kinds, clock, disk_cache_files
 from glitchygames.fonts.catalog import FONT_ID_PATTERN, FontFormat
-from glitchygames.state.paths import CACHE_APP_NAME, get_cache_directory
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -148,7 +148,6 @@ FONT_CACHE_READ_ONLY_ROOT_VARIABLE: Final[str] = 'GLITCHYGAMES_FONT_CACHE_READ_O
 FONTS_FOLDER: Final[str] = 'fonts'
 # Rule 1: how many hex digits of the SHA-256 name a cached file
 HASH_PREFIX_LENGTH: Final[int] = 16
-TEMPORARY_MARKER: Final[str] = '.writing-'
 # Rule 7: the two shapes of a cache file's name (the face folder's name is a catalog id)
 FONT_ID_NAME: Final[re.Pattern[str]] = re.compile(FONT_ID_PATTERN)
 FONT_FILE_NAME: Final[re.Pattern[str]] = re.compile(
@@ -168,7 +167,7 @@ FILL_PAUSE_SECONDS: Final[float] = 0.012
 
 # Rule 4: told the path of each cache file written, once it is in place (observe_font_writes):
 # the browser's page flushes its IndexedDB-backed cache folder there
-_FONT_WRITE_OBSERVERS: list[Callable[[Path], None]] = []
+_FONT_WRITE_OBSERVERS = disk_cache_files.WriteObservers()
 
 
 class CorruptBundledFontError(ValueError):
@@ -193,7 +192,7 @@ def observe_font_writes(*, observer: Callable[[Path], None]) -> None:
     Args:
         observer: Called with the written file's path.
     """
-    _FONT_WRITE_OBSERVERS.append(observer)
+    _FONT_WRITE_OBSERVERS.observe(observer=observer)
 
 
 def stop_observing_font_writes(*, observer: Callable[[Path], None]) -> None:
@@ -202,14 +201,7 @@ def stop_observing_font_writes(*, observer: Callable[[Path], None]) -> None:
     Args:
         observer: An observer given to ``observe_font_writes``.
     """
-    with contextlib.suppress(ValueError):
-        _FONT_WRITE_OBSERVERS.remove(observer)
-
-
-def _notify_font_written(*, path: Path) -> None:
-    # A copy: an observer may stop observing while it is told
-    for observer in _FONT_WRITE_OBSERVERS.copy():
-        observer(path)
+    _FONT_WRITE_OBSERVERS.stop_observing(observer=observer)
 
 
 def font_cache_root() -> Path | None:
@@ -219,10 +211,7 @@ def font_cache_root() -> Path | None:
         Path | None: The platform cache folder when ``GLITCHYGAMES_FONT_CACHE_ROOT`` is unset,
             its path when it is set, or None (no disk cache) when it is empty.
     """
-    configured = os.environ.get(FONT_CACHE_ROOT_VARIABLE)
-    if configured is None:
-        return get_cache_directory(CACHE_APP_NAME)
-    return Path(configured) if configured else None
+    return disk_cache_files.cache_root(variable=FONT_CACHE_ROOT_VARIABLE)
 
 
 def read_only_root() -> Path | None:
@@ -418,29 +407,8 @@ def _write_atomically(*, destination: Path, content: bytes | str) -> None:
     made (rule 11).
     """
     _refuse_a_read_only_path(path=destination, what='write')
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary_name = tempfile.mkstemp(
-        dir=destination.parent, prefix=f'{destination.name}{TEMPORARY_MARKER}'
-    )
-    temporary_path = Path(temporary_name)
-    try:
-        _write_descriptor(descriptor=descriptor, content=content)
-        temporary_path.replace(destination)
-    except BaseException:
-        with contextlib.suppress(OSError):
-            temporary_path.unlink()
-        raise
-    _notify_font_written(path=destination)
-
-
-def _write_descriptor(*, descriptor: int, content: bytes | str) -> None:
-    """Write bytes as they are, or text in plain text mode (UTF-8, the platform's line ends)."""
-    if isinstance(content, bytes):
-        with os.fdopen(descriptor, 'wb') as binary_file:
-            binary_file.write(content)
-    else:
-        with os.fdopen(descriptor, 'w', encoding='utf-8') as text_file:
-            text_file.write(content)
+    disk_cache_files.write_whole_or_raise(path=destination, content=content)
+    _FONT_WRITE_OBSERVERS.notify(path=destination)
 
 
 def require_cache_root(*, root: Path | None, purpose: str) -> Path:
@@ -791,7 +759,9 @@ def _files_named(*, folder: Path, pattern: re.Pattern[str]) -> list[Path]:
     return sorted(
         child
         for child in folder.iterdir()
-        if child.is_file() and pattern.fullmatch(child.name) and TEMPORARY_MARKER not in child.name
+        if child.is_file()
+        and pattern.fullmatch(child.name)
+        and disk_cache_files.TEMPORARY_MARKER not in child.name
     )
 
 
@@ -914,10 +884,10 @@ def clear(
         item.path.unlink(missing_ok=True)
     for font_id in sorted({item.font_id for item in chosen}):
         face_folder = root / FONTS_FOLDER / font_id
-        _remove_if_empty(face_folder / ARTIFACTS_FOLDER)
-        _remove_if_empty(face_folder)
+        cache_inventory_kinds.remove_if_empty(face_folder / ARTIFACTS_FOLDER)
+        cache_inventory_kinds.remove_if_empty(face_folder)
     if chosen:
-        _remove_if_empty(root / FONTS_FOLDER)
+        cache_inventory_kinds.remove_if_empty(root / FONTS_FOLDER)
     return FontClearReport(
         removed_files=len(chosen), freed_bytes=sum(item.size_bytes for item in chosen)
     )
@@ -930,12 +900,6 @@ def _wanted_faces(*, font_ids: Iterable[str] | None) -> set[str] | None:
         The ids, or None for every face.
     """
     return None if font_ids is None else {font_id.lower() for font_id in font_ids}
-
-
-def _remove_if_empty(folder: Path) -> None:
-    """Remove a folder clearing left empty (one with anything else in it stays)."""
-    if folder.is_dir() and not any(folder.iterdir()):
-        folder.rmdir()
 
 
 def _is_kept(*, root: Path, request: FontRequest) -> bool:
