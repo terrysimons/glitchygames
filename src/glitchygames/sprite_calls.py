@@ -119,9 +119,14 @@ class RemovalNotingGroup(DirtyAreaGroup):
             log: What ``begin_walk`` returned.
 
         """
-        for index in range(len(self._walk_logs) - 1, -1, -1):
-            if self._walk_logs[index] is log:
-                del self._walk_logs[index]
+        walk_logs = self._walk_logs
+        # The usual close is of the innermost walk, the last opened: no search
+        if walk_logs and walk_logs[-1] is log:
+            walk_logs.pop()
+            return
+        for index in range(len(walk_logs) - 1, -1, -1):
+            if walk_logs[index] is log:
+                del walk_logs[index]
                 return
 
     @override
@@ -325,19 +330,7 @@ class SpriteHandlerPlans:
                     'give no sprites'
                 )
                 raise ValueError(message)
-            # The engine's group notes who leaves: while nothing has, `left` is empty and no
-            # sprite is asked about
-            left = present.begin_walk()
-            try:
-                self._call_each_noting(
-                    sprites=present.sprites(),
-                    present=present.spritedict,
-                    left=left,
-                    handler_name=handler_name,
-                    arguments=arguments,
-                )
-            finally:
-                present.end_walk(left)
+            self._call_each_noting(group=present, handler_name=handler_name, arguments=arguments)
             return
         if isinstance(present, pygame.sprite.AbstractGroup):
             group = cast('pygame.sprite.AbstractGroup[Any]', present)
@@ -399,42 +392,54 @@ class SpriteHandlerPlans:
     def _call_each_noting(
         self,
         *,
-        sprites: Iterable[object],
-        present: Container[Any],
-        left: list[tuple[Any, bool]],
+        group: RemovalNotingGroup,
         handler_name: str,
         arguments: tuple[object, ...],
     ) -> None:
-        """Walk the group's own snapshot, asking about a sprite only once something has left.
+        """Walk the engine group's own snapshot, asking about a sprite only once something left.
+
+        The walk opens the group's log only at the first sprite that runs code: nothing can leave
+        before code runs, so a log opened then misses no removal, and a pass in which no sprite
+        has the handler (most frames' nested-sprites pass) opens none, as it asks nothing. That
+        fixed cost is paid by every pass of every frame, so a small scene feels it
+        (bugs/2026-12-28-small-scenes-paid-for-the-speed-round.md).
 
         Args:
-            sprites: The group's own snapshot (every sprite in it when the walk began).
-            present: The group's sprite table.
-            left: The walk's log (``RemovalNotingGroup.begin_walk``): while it is empty, nothing
-                has left or joined, so nothing is asked.
+            group: The engine's group, walked as it is when called.
             handler_name: The handler or hook.
             arguments: What it takes.
 
         """
         reach_by_class = self._reach_by_handler.setdefault(handler_name, {})
+        # One C-level call per sprite: look the handler up on it and call it with the arguments
         call_handler = methodcaller(handler_name, *arguments)
         defined = _Reach.DEFINED
         none = _Reach.NONE
         none_unless_own = _Reach.NONE_UNLESS_INSTANCE_HAS_ONE
-        for sprite in sprites:
-            if left and sprite not in present:
-                continue
-            reach = reach_by_class.get(type(sprite))
-            if reach is defined:
-                call_handler(sprite)
-            elif reach is none or (
-                reach is none_unless_own and handler_name not in sprite.__dict__
-            ):
-                continue
-            else:
-                handler = self.handler_for_sprite(sprite, handler_name)
-                if handler is not None:
-                    handler(*arguments)
+        table = group.spritedict
+        # Named as objects: the group's sprites are Any, and type(sprite) would read as unknown
+        walked_sprites: list[object] = group.sprites()
+        left: list[tuple[Any, bool]] | None = None
+        try:
+            for sprite in walked_sprites:
+                reach = reach_by_class.get(type(sprite))
+                if reach is none or (
+                    reach is none_unless_own and handler_name not in sprite.__dict__
+                ):
+                    continue
+                if left is None:
+                    left = group.begin_walk()
+                if left and sprite not in table:
+                    continue
+                if reach is defined:
+                    call_handler(sprite)
+                else:
+                    handler = self.handler_for_sprite(sprite, handler_name)
+                    if handler is not None:
+                        handler(*arguments)
+        finally:
+            if left is not None:
+                group.end_walk(left)
 
     def is_kind_of[Kind](self, sprite: object, kind: type[Kind]) -> TypeIs[Kind]:
         """Return whether the sprite is of the kind (``isinstance``), decided once per class.

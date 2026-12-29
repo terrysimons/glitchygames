@@ -15,6 +15,7 @@ from glitchygames.pixel_snap import (
     HALF_PIXEL,
     PixelSnapMode,
     active_default_snap_mode,
+    resolve_snap_mode,
     snap_to_pixel,
 )
 
@@ -156,15 +157,16 @@ def _screen_position_with_terms(
     sprite: object,
     camera: Camera2D,
     camera_snap_terms_by_mode: dict[PixelSnapMode, _CameraSnapTerms],
-    default_mode: PixelSnapMode,
+    mode: PixelSnapMode,
 ) -> tuple[int, int]:
     """Compute screen_position_for, filling camera_snap_terms_by_mode as modes are first seen.
 
     Args:
         sprite: A sprite declaring CoordinateSpace.WORLD.
         camera: The camera whose position and WORLD shake place the sprite.
-        default_mode: The snap mode of a sprite that does not choose its own (the active
-            default, read once by the caller: it cannot change while the caller loops).
+        mode: The snap mode to place the sprite with, resolved by the caller (the sprite's own,
+            else the active default, which the caller reads only when a sprite needs it and
+            then once: it cannot change while the caller loops).
         camera_snap_terms_by_mode: Camera terms already snapped this frame, by snap mode. The
             caller keeps the camera and its shake unchanged while it reuses the dictionary.
 
@@ -183,11 +185,6 @@ def _screen_position_with_terms(
     if world_x is None or world_y is None:
         raise TypeError(_not_a_world_sprite_message(sprite=sprite))
 
-    # The same rule as pixel_snap.resolve_snap_mode, with the default read once by the caller
-    # instead of once per sprite (a context-variable read). Looked up by name: any sprite may
-    # be positioned, and only some declare a mode
-    sprite_mode = getattr(sprite, 'pixel_snap_mode', None)
-    mode = sprite_mode if isinstance(sprite_mode, PixelSnapMode) else default_mode
     terms = camera_snap_terms_by_mode.get(mode)
     if terms is None:
         terms = camera_snap_terms(camera=camera, mode=mode)
@@ -244,7 +241,7 @@ def screen_position_for(*, sprite: object, camera: Camera2D) -> tuple[int, int]:
         sprite=sprite,
         camera=camera,
         camera_snap_terms_by_mode={},
-        default_mode=active_default_snap_mode(),
+        mode=resolve_snap_mode(sprite=sprite),
     )
 
 
@@ -269,16 +266,24 @@ def position_world_sprites(
     )
     # The camera and its shake are fixed for the frame: snap them once per snap mode
     camera_snap_terms_by_mode: dict[PixelSnapMode, _CameraSnapTerms] = {}
-    # The scene's default snap mode is fixed for the frame too: read it once, not per sprite
-    default_mode = active_default_snap_mode()
+    # The scene's default snap mode is fixed for the frame too: read once, when the first sprite
+    # that has no mode of its own needs it, not per sprite and not when every sprite has one
+    default_mode: PixelSnapMode | None = None
     for sprite in sprites:
         if not is_world_positioned(sprite):
             continue
+        # The same rule as pixel_snap.resolve_snap_mode. Looked up by name: any sprite may be
+        # positioned, and only some declare a mode
+        mode = getattr(sprite, 'pixel_snap_mode', None)
+        if not isinstance(mode, PixelSnapMode):
+            if default_mode is None:
+                default_mode = active_default_snap_mode()
+            mode = default_mode
         new_topleft = _screen_position_with_terms(
             sprite=sprite,
             camera=camera,
             camera_snap_terms_by_mode=camera_snap_terms_by_mode,
-            default_mode=default_mode,
+            mode=mode,
         )
         positioned_sprite = cast('_PositionedSprite', sprite)
         if positioned_sprite.rect.topleft != new_topleft:
