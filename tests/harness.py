@@ -137,7 +137,7 @@ from glitchygames.render_target import RENDER_TARGET_SLOT
 from glitchygames.scenes import Scene, SceneManager
 from glitchygames.sprites.bitmappy_sprite import SINGLETONS_SLOT
 from glitchygames.sprites.compiled_sprites import ENGINE_SPRITE_CACHE
-from glitchygames.sprites.disk_cache import SPRITE_DISK_LAYERS_SLOT
+from glitchygames.sprites.disk_cache import SPRITE_DISK_LAYERS_SLOT, SPRITE_WRITE_OBSERVERS_SLOT
 from glitchygames.sprites.sprite import SPRITE_COUNTERS_SLOT
 from glitchygames.ui.checkerboard import TRANSPARENCY_BACKDROP_SLOT
 from glitchygames.user_files import install_user_files
@@ -605,6 +605,7 @@ def _reset_all_singleton_instances():
     # No sprite cache folders are held (glitchygames.sprites.disk_cache): the next load finds its
     # game's folder and the root again
     default_context().reset_value(slot=SPRITE_DISK_LAYERS_SLOT)
+    default_context().reset_value(slot=SPRITE_WRITE_OBSERVERS_SLOT)
 
     # Transparency shows as the checkerboard again (glitchygames.ui.checkerboard; an editor's
     # held key may have asked for magenta)

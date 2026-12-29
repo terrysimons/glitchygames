@@ -65,8 +65,14 @@ A game's first load sweeps its own folders of older compile versions, and the en
 its own version and the newest other (``_sweep_older_versions``, through ``cache_inventory``, which
 holds the inventory, ``verify`` and ``fill`` the ``sprite-cache-*`` tools call).
 
-Not here yet, by the plan's order: the browser mount (step 6). The write observers are held by
-each cache object, so the only module state is the context slot.
+10. The browser (decision 9): the page mounts the sprite root on IndexedDB with the sound and font
+   roots and registers ``observe_sprite_writes``'s observer (its flush) before any layer exists.
+   The observers are the engine context's own list (``SPRITE_WRITE_OBSERVERS_SLOT``), and each
+   layer, as ``_new_layers`` makes it, tells that list of its writes, so a layer made after the
+   page registered is heard. There is no module-level list.
+
+The write observers of one cache object are its own (``DiskSpriteCache.observe_writes``); the only
+module state is the context slots.
 
 This module imports numpy, pydantic, pygame, the standard library and
 ``glitchygames.disk_cache_files``, which imports ``filelock`` only when it takes a write lock
@@ -93,7 +99,12 @@ import glitchygames
 from glitchygames import disk_cache_files
 from glitchygames.cache_inventory_kinds import CacheKind
 from glitchygames.checks import required
-from glitchygames.engine_context import ContextSlot, capture_dict_items, current_context
+from glitchygames.engine_context import (
+    ContextSlot,
+    capture_dict_items,
+    capture_list_items,
+    current_context,
+)
 from glitchygames.sprites.animated import AnimatedSprite, FrameAnchor
 from glitchygames.sprites.compiled_sprites import CompiledSprite, compiled_sprite_bytes, sprite_key
 from glitchygames.sprites.frame_plan import FramePlan, frame_from_plan
@@ -1026,6 +1037,37 @@ SPRITE_DISK_LAYERS_SLOT: ContextSlot[dict[tuple[Path, str], SpriteDiskLayers | N
 )
 
 
+# Each engine context's observers of its sprite layers' writes (observe_sprite_writes), told the
+# path of each file written once it is in place: the browser's page flushes its IndexedDB-backed
+# files there. A slot, not module state, so the page may register before any layer is made
+SPRITE_WRITE_OBSERVERS_SLOT: ContextSlot[list[Callable[[Path], None]]] = ContextSlot(
+    name='glitchygames.sprites.disk_cache.write_observers',
+    factory=list,
+    capture=capture_list_items,
+)
+
+
+def observe_sprite_writes(*, observer: Callable[[Path], None]) -> None:
+    """Call ``observer`` with each sprite file's path after a layer of this context writes it.
+
+    Args:
+        observer: Called with the written file's path, once it is in place. It hears the layers
+            made later too (``_new_layers``).
+    """
+    current_context().value(slot=SPRITE_WRITE_OBSERVERS_SLOT).append(observer)
+
+
+def stop_observing_sprite_writes(*, observer: Callable[[Path], None]) -> None:
+    """Stop calling ``observer`` (nothing if it was not observing).
+
+    Args:
+        observer: An observer given to ``observe_sprite_writes``.
+    """
+    observers = current_context().value(slot=SPRITE_WRITE_OBSERVERS_SLOT)
+    with contextlib.suppress(ValueError):
+        observers.remove(observer)
+
+
 def _running_game_folder_and_mode() -> tuple[str, SpriteCacheMode]:
     """Read the engine context's game folder and ``--sprite-cache`` mode, at the call.
 
@@ -1078,6 +1120,15 @@ def _new_layers(*, root: Path, game: str) -> SpriteDiskLayers | None:
     except ValueError as error:
         log.warning('--sprite-cache disk runs as ram for the game %r: %s', game, error)
         return None
+    observers = current_context().value(slot=SPRITE_WRITE_OBSERVERS_SLOT)
+
+    def tell_the_observers(path: Path) -> None:
+        # A copy: an observer may stop observing while it is told
+        for observer in observers.copy():
+            observer(path)
+
+    layers.game.observe_writes(observer=tell_the_observers)
+    layers.engine.observe_writes(observer=tell_the_observers)
     _sweep_older_versions(root=root, game=game)
     layers.game.prune()
     layers.engine.prune()

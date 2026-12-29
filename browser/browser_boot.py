@@ -10,7 +10,8 @@ pyscript.toml lists them) into the working directory. ``main`` then:
 2. mounts IndexedDB-backed storage over ~/.local/share, where glitchygames.state keeps saves on
    this platform, and over the sound cache's and the font cache's roots
    (``browser_storage.mount_engine_caches``: both ~/.cache/glitchygames here, one mount), where
-   compiled sounds and downloaded fonts are kept, so a later visit reads them instead of
+   compiled sounds and downloaded fonts are kept (and the sprite cache's, when a build turns it on:
+   ``set_the_sprite_cache``, off in a normal bundle), so a later visit reads them instead of
    compiling or downloading again; loads what earlier visits stored, and flushes after every
    save (``observe_disk_save_changes``), after each burst of written sounds and stored fonts
    (``observe_sound_writes``, ``observe_font_writes``) and when the page is hidden; enables the
@@ -42,6 +43,7 @@ import asyncio
 import importlib
 import json
 import logging
+import os
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NotRequired, TypedDict
@@ -83,6 +85,9 @@ class BootConfig(TypedDict):
     font_download_wheels: list[str]
     # Only a measurement build has it (scripts/measure_browser_frames.py)
     frame_probe: NotRequired[dict[str, Any]]
+    # True leaves the sprite compile cache on in the page; only a measurement build has it
+    # (scripts/measure_browser_sprite_cache.py), as the page runs without it by default
+    sprite_cache_in_the_browser: NotRequired[bool]
 
 
 class AnimationFrameTicks:
@@ -204,6 +209,23 @@ def install_masterhub_bridge() -> MasterHubBridge | None:
     return bridge
 
 
+def set_the_sprite_cache(*, config: BootConfig) -> None:
+    """Run the page without the sprite compile cache unless the build asks for it.
+
+    The Chrome measurement of the sprite compile cache plan (decision 9, open question 3) found
+    the cache does not pay in the browser (docs/architecture/sprite_cache.md, "In the
+    browser"), so the root is empty: no disk layer is made, and
+    ``browser_storage.mount_engine_caches`` mounts and observes nothing for sprites. Only a
+    measurement build (``sprite_cache_in_the_browser``) leaves it on. Called before the caches
+    are mounted.
+    """
+    # Here, not at the top: the engine is imported once the page has its canvas (``main``)
+    from glitchygames.sprites.disk_cache import SPRITE_CACHE_ROOT_VARIABLE
+
+    if not config.get('sprite_cache_in_the_browser', False):
+        os.environ[SPRITE_CACHE_ROOT_VARIABLE] = ''
+
+
 def install_frame_probe(*, config: BootConfig) -> None:
     """Install the frame-phase probe when boot_config.json asks for one (a measurement build).
 
@@ -258,6 +280,7 @@ async def main() -> None:
     pyodide_js.canvas.setCanvas2D(required_element(element_id='canvas'))
     clear_button = required_element(element_id='clear-saved-data')
 
+    set_the_sprite_cache(config=config)
     storage_report = await browser_storage.mount_persistent_directory(str(SAVE_ROOT))
     LOG.info('Save storage: %s', storage_report)
     for cache_report in await browser_storage.mount_engine_caches():

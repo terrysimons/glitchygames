@@ -576,11 +576,22 @@ def devtools_targets(*, devtools_port: int) -> list[dict[str, Any]]:
         return json.loads(response.read())
 
 
-async def run_until_report(*, session: DevToolsSession, echo_console: bool) -> dict[str, Any]:
+async def run_until_report(
+    *,
+    session: DevToolsSession,
+    echo_console: bool,
+    on_start_click: Callable[[], None] | None = None,
+) -> dict[str, Any]:
     """Read page events: click the start overlay when the game is ready, return the report.
 
     The font loader's download prompt, when the probe announces it, is answered with Download
     (``answer_loader_screen``).
+
+    Args:
+        session: The page's DevTools session.
+        echo_console: Whether the page's console lines are printed as they come.
+        on_start_click: Called once the start overlay has been clicked (the sprite cache
+            measurement times a visit's loading from it).
 
     Returns:
         The report.
@@ -606,6 +617,8 @@ async def run_until_report(*, session: DevToolsSession, echo_console: bool) -> d
             report(f'console: {text[:300]}')
         if text.endswith(READY_TEXT):
             await click_start_overlay(session=session)
+            if on_start_click is not None:
+                on_start_click()
         screen = loader_screen_from_console(text=text)
         if screen is not None:
             await answer_loader_screen(session=session, screen=screen)

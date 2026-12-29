@@ -32,7 +32,18 @@ versions on a game's first load (`disk_cache._sweep_older_versions`: its own gam
 engine folder's but its own version and the newest other). "Declared" for `fill` is every sprite
 file the game's package holds, found by content (the plan's "Where sprites differ", item 2), plus
 the engine package's own, compiled as `SpriteFactory` loads them (class `AnimatedSprite`, so a
-game's own subclass keyed by its class is not covered). Steps 4 and 6 are not started.
+game's own subclass keyed by its class is not covered). Step 4 is not started.
+Step 6 (2026-12-29, branch `fix/sprite-cache-in-the-browser`): built, and measured; **the page runs
+with the cache off** (decision 9's condition, open question 3). The sprite root joins
+`mount_engine_caches`; writes flush through `observe_sprite_writes`, held in the engine context
+(`SPRITE_WRITE_OBSERVERS_SLOT`, no allowlist row); "Clear saved data" empties it;
+`browser_boot.set_the_sprite_cache` sets the root empty unless a measurement build asks
+(`sprite_cache_in_the_browser`). `scripts/measure_browser_sprite_cache.py` is the tool. Numbers
+(headless Chrome, three runs, load 11-56): first visit's writes no stall; second visit's read saves
+about 70 ms of frame work over 12 s but has one 97 ms frame in every warm run (50 ms without); the
+loading card is paced by pieces, so the load's wall time is unchanged. Details and the way to
+re-measure: docs/architecture/sprite_cache.md, "In the browser". The owner decides on or off.
+
 
 ## Intent
 
@@ -342,7 +353,8 @@ browser's first visit, costs no disk, and the cache needs the same builder for d
      `filelock` is not imported. On by default if the build's headed-Chrome measurement
      (`scripts/measure_browser_frames.py --headed`, 2-3 runs) shows the first visit's writes cost
      no frame stall and the second visit's read is faster than the compile; otherwise the page
-     sets the root empty (open question 3). The new observer list is module state: it gets the
+     sets the root empty (open question 3; built as `browser_boot.set_the_sprite_cache`, the step 6
+     result is in the Build status above). The new observer list is module state: it gets the
      same audit row as the sound and font ones (`tests/test_process_state_guard.py`), or the
      observers are held by the cache object instead (decided in the build; no allowlist row for
      anything else).

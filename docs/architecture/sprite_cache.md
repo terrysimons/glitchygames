@@ -8,11 +8,12 @@ design is in
 [the persistent sprite compile cache plan](https://github.com/terrysimons/glitchygames/blob/main/plans/2026-12-28-persistent-sprite-compile-cache.md);
 it is the sound cache's model ([Sound](sound.md)), and shares its code.
 
-!!! note "Built so far: the layer, its file format, the load, the inventory and the tools (build steps 2, 3 and 5)"
+!!! note "Built so far: the layer, its file format, the load, the inventory, the tools and the browser mount (build steps 2, 3, 5 and 6)"
     `AnimatedSprite.load_text` consults the disk layer between the memory cache and the compile,
     and the loading card's `compile_file_in_slices` does too; the cache's operations are one API
-    and five tools (below). Not built yet: the browser mount, and the measurement of whether
-    storing surfaces reads faster (the plan's steps 4 and 6).
+    and five tools (below). The browser mount is built too, but the page runs with the cache off
+    ([In the browser](#in-the-browser)). Not built yet: the measurement of whether storing
+    surfaces reads faster (the plan's step 4).
 
 ## Turning it on and off
 
@@ -161,6 +162,48 @@ error, and the bad entry would go unnoticed after the first run. So the state ma
 it skips (`AnimationStateMachine.skipped_transition_count`, whether or not it logs, so a quiet log
 level cannot hide one), the compile carries the count (`CompiledSprite.skipped_transitions`), and
 a count that is not 0 is never stored: the sprite logs the same error on every launch.
+
+## In the browser
+
+The code is the same, in Pyodide's in-memory files. `browser/browser_storage.py`'s
+`mount_engine_caches` mounts the sprite root on IndexedDB with the sound and font roots (one mount
+when they share a folder, as they do by default: `~/.cache/glitchygames`), loads what earlier
+visits stored, and flushes after each burst of written sprites (`observe_sprite_writes`, wired as
+`observe_sound_writes` is). The observers are the engine context's own list
+(`SPRITE_WRITE_OBSERVERS_SLOT`; each layer tells it as `_new_layers` makes the layer), so the page
+registers before any layer exists and no module-level list was added. "Clear saved data" empties
+the mounted sprite folder with the rest. `zlib` and `numpy` are in Pyodide; `filelock` is never
+imported there.
+
+**The page runs with the cache off.** `browser_boot.set_the_sprite_cache` sets
+`GLITCHYGAMES_SPRITE_CACHE_ROOT` empty before the caches mount (no disk layer, nothing mounted or
+observed for sprites), unless the build's `boot_config.json` has `sprite_cache_in_the_browser`
+(only `scripts/measure_browser_sprite_cache.py` writes it). The plan's condition for turning it on
+was a first visit whose writes cost no frame stall and a second visit whose read is faster than the
+compile. Measured 2026-12-29 (headless Chrome, 1024x768, device pixel ratio 1, three runs per
+variant, alternating `--sprite-cache ram` and `disk` builds in one Chrome profile each, two visits
+per profile, load average 11-56 on a shared Mac), Zombies Ain't My Neighbors from the title to the
+first neighborhood (12 sprites cached; the title alone loads none):
+
+| Visit | What | `ram` | `disk` |
+|---|---|---|---|
+| 1 (nothing stored) | Neighborhood frames' own time, median of 3 | 1,624 ms | 1,603 ms |
+| 1 | longest frame interval | 50.6 ms | 49.7 ms |
+| 2 (stored) | Neighborhood frames' own time | 1,451 ms | 1,434 ms |
+| 2 | Feature card frames' own time | 305 ms | 253 ms |
+| 2 | longest frame interval, all three runs | 49.9 ms | 96.6-97.2 ms |
+
+The first visit's writes cost nothing measurable (no extra stall). The second visit's read saves
+about 70 ms of frame work over a 12-second run (the loading card counts its work in pieces, never
+in time, so the wall time of the load is the same cold and warm: 0.12-0.14 s of load after the
+click on the second visit, either way), and every warm run had one frame of about 97 ms against
+50 ms without the cache (not explained: not diagnosed). Brave Adventurer, Mr. Muncher and the
+Zombies title load no cacheable sprite, so they show nothing. Two things not done: headed Chrome
+(it stalled before the first frame in this session, every time; headless ticks at 60 Hz, which
+hides 120 Hz judder, and it is what this comparison, same tool and window on both sides, used)
+and the Raspberry Pi. The owner decides whether it goes on; the way to measure again is
+`uv run python -m scripts.measure_browser_sprite_cache zombies-aint-my-neighbors --any-scene
+--press-enter 3,5 --runs 3 -- --crt-power-on off` (add `--headed` on a desktop session).
 
 ## Sizes and times
 
