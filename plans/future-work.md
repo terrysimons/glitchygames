@@ -490,14 +490,9 @@ local branches are deleted. The decisions made on the way, for the record:
 - ~~**A run stopped in mid-transition leaves its held stick, trigger and hat motion for the next run
   on the same scene manager**~~ Fixed 2026-12-16: `SceneManager.begin_run` clears it, with the
   leftover transition (`test_a_run_ended_during_a_transition_leaves_no_motion_for_the_next_run`).
-- **An ordinary `next_scene` switch can still quit on a one-frame Escape** (found 2026-12-15): a scene
-  that leaves on Escape's press through `next_scene` stays active until the frame's end, so a release
-  in the same frame reaches its `on_key_up_event`, which quits by default. Only a takeover's hand-back
-  to the scene waiting behind it was fixed
-  (bugs/2026-12-15-escape-pressed-and-let-go-in-one-frame-closes-the-dialog-and-the-game.md).
-  Measured: an input dialog opened over another dialog quits this way when Escape takes it back to
-  the first one (no workspace app opens one so). The games' own `next_scene` switches on a press are
-  not swept.
+- ~~**An ordinary `next_scene` switch can still quit on a one-frame Escape**~~ Fixed 2026-12-29: a scene
+  that asked to leave in an event gets none of the frame's later releases
+  (bugs/2026-12-29-a-one-frame-escape-quits-after-a-next-scene-switch.md).
 - **A scene change asked for by a kept release is lost** (found 2026-12-15 in review; older than
   `SceneManager.deliver_event`): a key is held, a takeover opens, the key is let go there, and the
   takeover closes. The release is delivered during the hand-back, and if the game's release handler
