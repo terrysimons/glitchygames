@@ -3582,9 +3582,6 @@ class TestTheHandBackDelivery:
         assert game.touchable.releases == [('left', 1), ('generic', 1)] * 2
 
     @pytest.mark.draws_frames
-    @pytest.mark.unhandled_events_allowed(
-        reason='with the flag a kept release raises, as no sprite gets it; this is who gets it'
-    )
     @pytest.mark.parametrize('button', [1, 6], ids=['left', 'extra-button'])
     def test_the_generic_handler_does_not_hit_test_a_kept_release_either(
         self, isolated_scene_manager, button
