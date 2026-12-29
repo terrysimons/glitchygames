@@ -315,9 +315,6 @@ local branches are deleted. The decisions made on the way, for the record:
   with the route at `editor.py:764` removed; its docstring describes the old path. Three
   animated-canvas tests still reach the route, none naming #120. Give #120 a test whose stroke
   starts off the canvas (or name it in those tests), and decide whether the route is still needed.
-- **Each sprite load adds another up scroll arrow** (bugs/2026-12-17-each-load-adds-another-up-scroll-arrow.md):
-  `_create_scroll_arrows` makes a new one per load and never kills the old; one left visible by a
-  scrolled strip list stays drawn. Fix with the sweep the record names.
 - **A wheel notch is still a click in every scene but Bitmappy's and the dialogs** (found 2026-12-16):
   one off a text box being edited ends the edit, and the text input demo's box opens on it. Setting
   `Scene.WHEEL_NOTCHES_ARE_CLICKS` to False by default would end that for all. It changes what a game

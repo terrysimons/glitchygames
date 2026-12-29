@@ -428,7 +428,11 @@ class FilmStripCoordinator:  # ruff: ignore[too-many-public-methods]
         ]
 
     def _create_scroll_arrows(self) -> None:
-        """Create scroll arrow sprites."""
+        """Create scroll arrow sprites, taking the one a previous load made out of the scene."""
+        # A load rebuilds the arrow: the old one is killed, or it stays in the group (and, if the
+        # strip list was scrolled, stays drawn at the top)
+        if self.editor.scroll_up_arrow is not None:
+            self.editor.scroll_up_arrow.kill()
         # Film strip left x = color well right x + 1; strips start level with the canvas
         film_strip_x = self.editor.color_well.rect.right + 1
         film_strip_y_start = self.editor.canvas.rect.y
