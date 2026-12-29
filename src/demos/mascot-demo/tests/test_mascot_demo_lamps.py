@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import tomllib
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -227,6 +228,28 @@ def test_an_art_glyph_with_no_color_is_refused() -> None:
     )
     with pytest.raises(LampGridError, match='no color for q'):
         lamp_sprite_text(design=design)
+
+
+def test_a_lamp_with_quotes_and_backslashes_in_its_name_and_glyphs_writes_valid_toml() -> None:
+    """The lamp's name and each glyph go through the shared TOML escaping, whatever they hold.
+
+    Test gap closed: the writer built ``name = "{name}"`` and ``[colors."{glyph}"]`` by hand.
+    """
+    design = LampDesign(
+        name='a"b\\c',
+        pixels=('"\\',),
+        colors=(('"', (1, 2, 3)), ('\\', (4, 5, 6))),
+        light='DD',
+        glowing=('"',),
+        native_x=0,
+        native_y=0,
+    )
+
+    document = tomllib.loads(lamp_sprite_text(design=design))
+
+    assert document['sprite']['name'] == 'a"b\\c'
+    assert document['colors']['"'] == {'red': 1, 'green': 2, 'blue': 3}
+    assert document['colors']['\\'] == {'red': 4, 'green': 5, 'blue': 6}
 
 
 def test_the_lamps_stand_on_their_bases_on_the_floor_layer() -> None:

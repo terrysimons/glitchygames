@@ -206,6 +206,8 @@ def mock_editor(mocker):  # ruff: ignore[too-many-statements]
     editor.canvas.pixel_width = 10
     editor.canvas.pixel_height = 10
     editor.canvas.rect = pygame.Rect(0, 24, 320, 320)
+    # Nothing unsaved (the canvas answers one fingerprint every time): a new canvas asks nothing
+    editor._saved_content_fingerprint = editor.canvas.content_fingerprint()
 
     # -- Animated sprite on canvas --
     editor.canvas.animated_sprite = mocker.Mock()
@@ -1116,7 +1118,7 @@ class TestHandleCopyFrame:
         assert clipboard['width'] == 4
         assert clipboard['height'] == 4
         assert clipboard['pixels'] == frame.get_pixel_data()
-        assert (clipboard['animation'], clipboard['frame']) == ('default', 0)
+        assert set(clipboard) == {'pixels', 'width', 'height', 'duration'}
 
 
 class TestHandlePasteFrame:
@@ -1142,8 +1144,6 @@ class TestHandlePasteFrame:
             'width': 4,
             'height': 4,
             'duration': 1.0,
-            'animation': 'default',
-            'frame': 0,
         }
 
         editor._frame_operations.handle_paste_frame()

@@ -34,22 +34,27 @@ class TestSetupAIWorkerLogging:
         assert isinstance(log, logging.Logger)
         assert log.name == 'game.ai'
 
-    def test_logger_has_handlers(self, mocker):
-        """Test that logger has at least one handler after setup."""
+    def test_setup_adds_no_handler_of_its_own(self, mocker):
+        """The worker's records go to the editor through the log relay, not to a handler here.
+
+        (bugs/2026-12-28-ai-worker-logs-did-not-reach-the-game-log.md: a handler set up here
+        wrote the worker's lines to its own standard error.)
+        """
         mocker.patch.object(logging.getLogger('game.ai'), 'handlers', new=[])
 
         log = _setup_ai_worker_logging()
-        assert len(log.handlers) > 0
 
-    def test_a_second_setup_adds_no_second_handler(self, mocker):
-        """Setting up twice leaves one handler (the already-set-up branch, in any test order)."""
+        assert log.handlers == []
+
+    def test_a_second_setup_returns_the_same_logger_and_adds_no_handler(self, mocker):
+        """Setting up twice leaves the logger as it was."""
         mocker.patch.object(logging.getLogger('game.ai'), 'handlers', new=[])
 
         first_log = _setup_ai_worker_logging()
         second_log = _setup_ai_worker_logging()
 
         assert second_log is first_log
-        assert len(second_log.handlers) == 1
+        assert second_log.handlers == []
 
 
 class TestInitializeAIClient:

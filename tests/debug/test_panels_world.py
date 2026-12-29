@@ -226,7 +226,11 @@ class TestScreenRectFor:
         sprite.world_y = 40.0
         draw_offset_x, draw_offset_y = sprite.draw_offset
         assert (draw_offset_x, draw_offset_y) == (0, 6)
-        sprite.rect.topleft = (100 + draw_offset_x, 40 + draw_offset_y)  # as a game places it
+        # The engine places it, draw_offset included, as it does before every render
+        position_world_sprites(
+            sprites=[sprite], camera=Camera2D(*SURFACE_SIZE), screen_size=SURFACE_SIZE
+        )
+        assert sprite.rect.topleft == (100 + draw_offset_x, 40 + draw_offset_y)
 
         outline = screen_rect_for(sprite=sprite, screen_offset=(0, 0))
 

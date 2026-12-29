@@ -945,3 +945,120 @@ class TestAPlainSpriteUnderAMenuItem:
             assert (moved.call_count, pressed.call_count, released.call_count) == (1, 1, 1)
             assert plain_sprite.motions_taken == 0
             assert plain_sprite in stage.scene.all_sprites
+
+
+class TestAMenuItemRemovedDuringTheDispatchGetsNoMoreOfIt:
+    """Removed means skipped (the owner, 2026-12-28): the menus' own sprite loops follow it.
+
+    A choice's callback may close a menu (remove its items). The loops over the sprites under
+    the pointer in ``MenuBar`` and ``MenuItem`` must not hand the rest of the same press or
+    release to an item an earlier one removed.
+    """
+
+    @pytest.mark.draws_frames
+    def test_a_choice_callback_that_removes_another_item_stops_its_choice(self, mocker):
+        """An item removed by an earlier item's callback is not chosen by the same release."""
+        with running_widgets() as stage:
+            chosen_item = _create_menu_item(stage.groups, name='A', position=(0, 100))
+            removed_item = _create_menu_item(stage.groups, name='B', position=(0, 100))
+            stage.run_frame()
+            removed_callback = mocker.Mock()
+            chosen_item.callbacks = {'on_menu_item_event': lambda menu, event: removed_item.kill()}
+            removed_item.callbacks = {'on_menu_item_event': removed_callback}
+            stage.mouse_down(chosen_item.rect.center)
+
+            stage.mouse_up(chosen_item.rect.center)
+
+            assert not removed_item.alive()
+            removed_callback.assert_not_called()
+
+    @pytest.mark.draws_frames
+    def test_a_press_the_bar_hands_on_skips_an_item_an_earlier_one_removed(self, mocker):
+        """The bar hands a press to each item under it; one an earlier item removed gets none."""
+        with running_widgets(scene_class=MenusGame) as stage:
+            first_item, second_item, _third_item = stage.scene.items
+            second_item.rect.center = first_item.rect.center
+            stage.run_frame()
+            mocker.patch.object(
+                first_item,
+                'on_left_mouse_button_down_event',
+                side_effect=lambda event: second_item.kill(),
+            )
+            second_pressed = mocker.spy(second_item, 'on_left_mouse_button_down_event')
+
+            stage.mouse_down(first_item.rect.center)
+
+            assert not second_item.alive()
+            second_pressed.assert_not_called()
+
+    @staticmethod
+    def _stacked_sub_items(stage, *, parent_on_top):
+        """Make a menu item with two sub-items stacked on one place, the parent over them.
+
+        Returns:
+            The parent, the first sub-item and the second, which the first's handler removes.
+        """
+        parent = _create_menu_item(stage.groups, name='Parent', position=(0, 100))
+        first = _create_menu_item(stage.groups, name='First', position=(0, 100))
+        second = _create_menu_item(stage.groups, name='Second', position=(0, 100))
+        parent.add_menu(first)
+        parent.add_menu(second)
+        for sub_item in (first, second):
+            sub_item.rect.topleft = parent.rect.topleft
+            sub_item.menu_up_rect.topleft = parent.rect.topleft
+            sub_item.menu_down_rect.topleft = parent.rect.topleft
+        if parent_on_top:
+            # The mouse manager hands a motion to the topmost sprite under the pointer
+            stage.groups.change_layer(parent, 100)
+        stage.run_frame()
+        return parent, first, second
+
+    @pytest.mark.draws_frames
+    def test_a_motion_the_item_hands_on_skips_a_sub_item_an_earlier_one_removed(self, mocker):
+        """The menu item hands a motion to each sub-item under it; a removed one gets none."""
+        with running_widgets() as stage:
+            _parent, first, second = self._stacked_sub_items(stage, parent_on_top=True)
+            mocker.patch.object(
+                first, 'on_mouse_motion_event', side_effect=lambda event: second.kill()
+            )
+            second_moved = mocker.spy(second, 'on_mouse_motion_event')
+
+            stage.move_mouse(first.rect.center)
+
+            assert not second.alive()
+            second_moved.assert_not_called()
+
+    @pytest.mark.draws_frames
+    def test_a_press_the_item_hands_on_skips_a_sub_item_an_earlier_one_removed(self, mocker):
+        """The menu item hands a press to each sub-item under it; a removed one gets none."""
+        with running_widgets() as stage:
+            _parent, first, second = self._stacked_sub_items(stage, parent_on_top=False)
+            mocker.patch.object(
+                first, 'on_left_mouse_button_down_event', side_effect=lambda event: second.kill()
+            )
+            second_pressed = mocker.spy(second, 'on_left_mouse_button_down_event')
+
+            stage.mouse_down(first.rect.center)
+
+            assert not second.alive()
+            second_pressed.assert_not_called()
+
+    @pytest.mark.draws_frames
+    def test_a_release_the_bar_hands_on_skips_an_item_an_earlier_one_removed(self, mocker):
+        """The bar hands a release's press to each item under it; a removed one gets none."""
+        with running_widgets(scene_class=MenusGame) as stage:
+            first_item, second_item, _third_item = stage.scene.items
+            second_item.rect.center = first_item.rect.center
+            stage.run_frame()
+            stage.mouse_down(first_item.rect.center)
+            mocker.patch.object(
+                first_item,
+                'on_left_mouse_button_down_event',
+                side_effect=lambda event: second_item.kill(),
+            )
+            second_pressed = mocker.spy(second_item, 'on_left_mouse_button_down_event')
+
+            stage.mouse_up(first_item.rect.center)
+
+            assert not second_item.alive()
+            second_pressed.assert_not_called()

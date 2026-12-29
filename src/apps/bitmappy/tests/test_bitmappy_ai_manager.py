@@ -20,6 +20,7 @@ import struct
 import sys
 import tempfile
 import textwrap
+import threading
 import tomllib
 from collections import deque
 from pathlib import Path
@@ -35,6 +36,7 @@ from src.apps.bitmappy.tests.ai_worker_stand_ins import (
     REPORT,
     SERVICE_PORT_ENVIRONMENT_VARIABLE,
 )
+from src.apps.bitmappy.tests.replacement_guard_support import EditorWithNothingUnsaved
 from src.apps.bitmappy.tests.running_editor_support import UndoingEditor, running_editor_manager
 from src.apps.bitmappy.tests.training_library_support import use_training_library
 
@@ -383,7 +385,7 @@ class StandInTextBox:
         self.text = ''
 
 
-class StandInEditor:
+class StandInEditor(EditorWithNothingUnsaved):
     """An editor with only what AIManager reads (``protocols.AIEditorContext``).
 
     No canvas or no text box is None, as an editor still being built has none.
@@ -499,6 +501,16 @@ def temporary_files_in_tmp_path(mocker, tmp_path):
     return temporary_directory
 
 
+def relay_threads() -> list[threading.Thread]:
+    """Return the AI worker's log relay threads that are alive.
+
+    Returns:
+        The threads.
+
+    """
+    return [thread for thread in threading.enumerate() if thread.name == 'worker-log-relay']
+
+
 @pytest.fixture(autouse=True)
 def toml_training_state(mocker):
     """Use the TOML training format with no training examples."""
@@ -539,9 +551,62 @@ class TestSetup:
         assert _fake_process(manager).started is True
         assert _fake_process(manager).daemon is True
         assert _fake_process(manager).target is run_ai_worker_process
-        assert _fake_process(manager).args == (manager.ai_request_queue, manager.ai_response_queue)
+        assert manager.worker_log_relay is not None
+        assert _fake_process(manager).args == (
+            manager.ai_request_queue,
+            manager.ai_response_queue,
+            manager.worker_log_relay.log_connection,
+            manager.worker_log_relay.worker_level,
+        )
         assert manager in ai_manager_module._RUNNING_AI_MANAGERS
         manager.cleanup()
+
+    def test_the_editors_copy_of_the_log_pipe_is_closed_once_the_worker_started(
+        self, fake_process_class
+    ):
+        """Else a worker killed in the middle of a record leaves the relay thread blocked."""
+        manager = AIManager(_editor())
+
+        manager.setup()
+
+        assert manager.worker_log_relay is not None
+        assert manager.worker_log_relay.log_connection.closed
+        manager.cleanup()
+
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'already running, setup() skipped'
+    )
+    def test_a_second_setup_leaves_the_running_worker_and_its_relay_alone(self, fake_process_class):
+        """The first worker's queues and log relay are not overwritten (and left running)."""
+        manager = AIManager(_editor())
+        manager.setup()
+        process = manager.ai_process
+        relay = manager.worker_log_relay
+        queues = (manager.ai_request_queue, manager.ai_response_queue)
+
+        manager.setup()
+
+        assert manager.ai_process is process
+        assert manager.worker_log_relay is relay
+        assert (manager.ai_request_queue, manager.ai_response_queue) == queues
+        manager.cleanup()
+
+    def test_a_failure_of_any_kind_stops_the_relay_and_goes_on(self, fake_process_class):
+        """Not only OSError and RuntimeError: nothing of the setup is left running."""
+        fake_process_class.start_error = ValueError('cannot pickle the queue')
+        manager = AIManager(_editor())
+
+        with pytest.raises(ValueError, match='cannot pickle the queue'):
+            manager.setup()
+
+        assert (
+            manager.ai_request_queue,
+            manager.ai_response_queue,
+            manager.ai_process,
+            manager.worker_log_relay,
+        ) == (None, None, None, None)
+        assert relay_threads() == []
+        assert manager not in ai_manager_module._RUNNING_AI_MANAGERS
 
     def test_the_exit_does_not_wait_for_unread_requests_to_be_written(self, fake_process_class):
         """From the start, so an exit that never reaches cleanup does not hang either."""
@@ -2114,6 +2179,7 @@ class TestAnAnswerTheCanvasRefuses:
                 encoding='utf-8',
             )
             editor.scene.load_opened_file(saved)
+            editor.discard_changes_if_asked()
             editor.settle()
             editor.paint(x=3, y=3, color=(200, 0, 0))
 
@@ -2137,7 +2203,9 @@ class TestAnAnswerTheCanvasRefuses:
             mocker.patch.object(tempfile, 'tempdir', str(answers))
             if before_the_answer is not None:
                 before_the_answer()
-            manager._load_ai_sprite('request-1', answer)
+            # The answer's own load, as set-up: the asking is tested in test_bitmappy_replace_prompt
+            with editor.scene.replacing_content():
+                manager._load_ai_sprite('request-1', answer)
             editor.settle()
             return before, what_the_editor_holds(), manager, editor.scene.debug_text.text
 
@@ -3447,6 +3515,161 @@ REAL_RUN_PROGRAM = textwrap.dedent("""
         print(json.dumps(result))
 """)
 
+# One run with the game's logging in a file, as game_engine.py's basicConfig makes it, whose real
+# worker is started and shut down: what the file holds, and the threads left at the end
+LOGGING_RUN_PROGRAM = textwrap.dedent("""
+    import json
+    import logging
+    import multiprocessing
+    import sys
+    import threading
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    arguments = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
+    sys.argv = ['bitmappy', '--no-unhandled-events', *arguments['command_line']]
+
+    if __name__ == '__main__':
+        from bitmappy.ai_manager import AIManager
+        from bitmappy.editor import BitmapEditorScene
+        from glitchygames.engine import GameEngine
+
+        multiprocessing.set_start_method('spawn')
+        GameEngine(game=BitmapEditorScene)
+        log_path = Path(arguments['log_path'])
+        logging.basicConfig(
+            filename=log_path, level=arguments['level'],
+            format='%(name)s %(levelname)s %(message)s', force=True,
+        )
+        editor = SimpleNamespace(canvas=None, debug_text=SimpleNamespace(text=''), all_sprites=[])
+        manager = AIManager(editor)
+        manager.setup()
+        relay_threads_running = sum(t.name == 'worker-log-relay' for t in threading.enumerate())
+        manager.cleanup()
+        logging.shutdown()
+        print(json.dumps({
+            'log': log_path.read_text(encoding='utf-8').splitlines(),
+            'relay_threads_running': relay_threads_running,
+            'relay_threads_left': sum(t.name == 'worker-log-relay' for t in threading.enumerate()),
+            'children_left': len(multiprocessing.active_children()),
+        }))
+""")
+
+
+# A real worker, killed: whether the editor's copy of the log pipe is closed and the relay's thread
+# ends by itself (a bounded wait), then the cleanup. ``wait_for_worker`` says whether the kill
+# waits for the worker's first relayed record (the worker has started and closed the editor's
+# duplicate of the pipe's write end) or comes right after the setup (the pre-start window).
+KILLED_WORKER_PROGRAM = textwrap.dedent("""
+    import ctypes
+    import json
+    import logging
+    import multiprocessing
+    import sys
+    import threading
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    arguments = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
+    sys.argv = ['bitmappy', '--no-unhandled-events', *arguments['command_line']]
+
+    def relay_threads():
+        return [t for t in threading.enumerate() if t.name == 'worker-log-relay']
+
+    def handle_count():
+        # Windows only: how many handles this process holds (the pipe's write end is duplicated
+        # into the editor to start a spawned worker, and closed in the worker once it unpickles)
+        if sys.platform != 'win32':
+            return None
+        count = ctypes.c_ulong()
+        ctypes.windll.kernel32.GetProcessHandleCount(
+            ctypes.windll.kernel32.GetCurrentProcess(), ctypes.byref(count)
+        )
+        return count.value
+
+    class Watch(logging.Handler):
+        # The worker's first relayed record, and every record at ERROR or above
+        def __init__(self):
+            super().__init__()
+            self.worker_spoke = threading.Event()
+            self.errors = []
+
+        def emit(self, record):
+            if record.name == 'game.ai':
+                self.worker_spoke.set()
+            if record.levelno >= logging.ERROR:
+                self.errors.append(f'{record.name}: {record.getMessage()}')
+
+    if __name__ == '__main__':
+        from bitmappy.ai_manager import AIManager
+        from bitmappy.editor import BitmapEditorScene
+        from glitchygames.engine import GameEngine
+
+        multiprocessing.set_start_method('spawn')
+        GameEngine(game=BitmapEditorScene)
+        watch = Watch()
+        logging.basicConfig(level=logging.INFO, handlers=[watch], force=True)
+        handles = {'before_setup': handle_count()}
+        editor = SimpleNamespace(canvas=None, debug_text=SimpleNamespace(text=''), all_sprites=[])
+        manager = AIManager(editor)
+        manager.setup()
+        handles['after_setup'] = handle_count()
+        thread = relay_threads()[0]
+        closed = manager.worker_log_relay.log_connection.closed
+        reader = manager.worker_log_relay._reader
+        worker_spoke = arguments['wait_for_worker'] and watch.worker_spoke.wait(timeout=120)
+        handles['after_the_worker_spoke'] = handle_count()
+        manager.ai_process.kill()
+        manager.ai_process.join(timeout=60)
+        handles['after_the_kill'] = handle_count()
+        # Evidence for a failure on Windows (CircleCI job 9157, 2026-12-28: the thread was still
+        # alive 30 s after the kill, and ended at the cleanup): the thread's state every 50 ms,
+        # what the reader's poll does, the worker's exit code, and the process's handle counts
+        # (the duplicate of the write end sits in the editor until the worker has started). The
+        # assertions below do not read it; a failing test prints it.
+        pause = threading.Event()
+        polls = 0
+        timeline = []
+        while polls < arguments['wait_polls']:
+            alive = thread.is_alive()
+            if not timeline or timeline[-1][1] != alive:
+                timeline.append([polls * 0.05, alive])
+            if not alive:
+                break
+            pause.wait(0.05)
+            polls += 1
+        try:
+            poll = repr(reader.poll(0))
+        except BaseException as error:
+            poll = 'raised ' + repr(error)
+        diagnostics = {
+            'waited_seconds': round(polls * 0.05, 2),
+            'thread_alive_changes_at_seconds': timeline,
+            'reader_poll_after_the_wait': poll,
+            'reader_closed': reader.closed,
+            'worker_exit_code': manager.ai_process.exitcode,
+            'worker_alive': manager.ai_process.is_alive(),
+            'worker_spoke_before_the_kill': worker_spoke,
+            'editor_write_end_closed': closed,
+            'editor_write_end_closed_now': manager.worker_log_relay.log_connection.closed,
+            'child_processes_alive': [p.name for p in multiprocessing.active_children()],
+            'relay_threads_now': [t.name for t in relay_threads()],
+            'process_handle_counts': handles,
+        }
+        result = {
+            'editor_write_end_closed': closed,
+            'relay_thread_alive_after_the_kill': thread.is_alive(),
+        }
+        manager.cleanup()
+        result['worker_spoke_before_the_kill'] = worker_spoke
+        result['relay_threads_after_cleanup'] = len(relay_threads())
+        result['errors'] = watch.errors
+        result['diagnostics'] = diagnostics
+        print(json.dumps(result))
+""")
+# 30 s of the program's 50 ms waits
+KILLED_WORKER_WAIT_POLLS = 600
+
 # The bug's reproduction: the whole command, with each real process start counted
 WHOLE_COMMAND_PROGRAM = textwrap.dedent("""
     import json
@@ -4098,6 +4321,62 @@ class TestStoppingAWatchedWorker:
         kill.assert_not_called()
 
 
+class TestAKilledRealWorkerAndTheLogRelay:
+    """A real spawned worker, killed: what happens to the log relay (worker_log_relay.py)."""
+
+    def test_a_killed_real_worker_ends_the_relay_thread(self):
+        """Once the worker has started, the editor holds no copy of the write end.
+
+        Else the thread waits for ever for a record the editor itself could still write. The kill
+        waits for the worker's first relayed record: on Windows, starting a spawned worker
+        duplicates the pipe's write end into the editor, and the worker closes that duplicate only
+        when it unpickles its arguments (CPython's ``reduction.DupHandle`` with no process id), so
+        a worker killed before it started leaves the duplicate open (see
+        ``test_a_worker_killed_before_it_started_does_not_outlive_the_cleanup``). The failure's
+        diagnostics hold the process's handle counts on Windows.
+        """
+        exit_code, result = run_in_a_child(
+            program=KILLED_WORKER_PROGRAM,
+            argument={
+                'command_line': WINDOWED_ARGUMENTS,
+                'wait_for_worker': True,
+                'wait_polls': KILLED_WORKER_WAIT_POLLS,
+            },
+        )
+
+        diagnostics = result.pop('diagnostics')
+        assert exit_code == ExitCode.SUCCESS
+        assert result == {
+            'editor_write_end_closed': True,
+            'worker_spoke_before_the_kill': True,
+            'relay_thread_alive_after_the_kill': False,
+            'relay_threads_after_cleanup': 0,
+            'errors': [],
+        }, f'the relay thread outlived the killed worker; diagnostics: {diagnostics}'
+
+    def test_a_worker_killed_before_it_started_does_not_outlive_the_cleanup(self):
+        """A worker killed right after the setup (Windows takes about 1 s to boot it) is cleaned up.
+
+        On Windows the editor's duplicate of the pipe's write end stays open until the worker
+        starts, so the relay thread may outlive the kill: that is not asserted (it depends on the
+        platform). What holds everywhere: the cleanup ends the thread, and nothing is logged at
+        ERROR (the relay's "did not end" error included).
+        """
+        exit_code, result = run_in_a_child(
+            program=KILLED_WORKER_PROGRAM,
+            argument={
+                'command_line': WINDOWED_ARGUMENTS,
+                'wait_for_worker': False,
+                'wait_polls': 0,
+            },
+        )
+
+        diagnostics = result.pop('diagnostics')
+        assert exit_code == ExitCode.SUCCESS
+        assert result['relay_threads_after_cleanup'] == 0, diagnostics
+        assert result['errors'] == [], diagnostics
+
+
 class TestRealWorker:
     """With real processes: a live run starts one, and no other run starts any.
 
@@ -4176,6 +4455,35 @@ class TestRealWorker:
         assert result['queues'] is True
         assert str(result['shown']).startswith('Processing AI request')
         assert result['children_after_cleanup'] == 0
+
+    @pytest.mark.parametrize('level', ['INFO', 'ERROR'])
+    def test_the_workers_lines_reach_the_games_log_file(self, tmp_path, level):
+        """The real spawned worker's lines are in the file the game logs to, at the game's level.
+
+        bugs/2026-12-28-ai-worker-logs-did-not-reach-the-game-log.md.
+        """
+        log_path = tmp_path / 'game.log'
+
+        exit_code, result = run_in_a_child(
+            program=LOGGING_RUN_PROGRAM,
+            argument={
+                'command_line': WINDOWED_ARGUMENTS,
+                'log_path': str(log_path),
+                'level': level,
+            },
+        )
+
+        assert exit_code == ExitCode.SUCCESS
+        worker_lines = [line for line in result['log'] if line.startswith('game.ai ')]
+        if level == 'INFO':
+            assert worker_lines[0] == 'game.ai INFO AI worker process initializing...'
+            assert worker_lines[-1] == 'game.ai INFO Received shutdown signal, closing AI worker'
+        else:
+            # The editor's level decides: the worker's INFO lines are not written
+            assert [line for line in worker_lines if line.split()[1] != 'ERROR'] == []
+        assert result['relay_threads_running'] == 1
+        assert result['relay_threads_left'] == 0
+        assert result['children_left'] == 0
 
     @pytest.mark.parametrize(
         ('prompts', 'quits_once_written_to'),

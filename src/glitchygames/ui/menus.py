@@ -14,6 +14,7 @@ from glitchygames import events
 from glitchygames.color import WHITE
 from glitchygames.events.mouse import MousePointer, sprites_under_pointer
 from glitchygames.recording import post_event
+from glitchygames.sprite_calls import skipping_removed
 from glitchygames.sprites import (
     BitmappySprite,
     FocusableSingletonBitmappySprite,
@@ -251,7 +252,9 @@ class MenuBar(FocusableSingletonBitmappySprite):
 
         collided_sprites = sprites_under_pointer(group=self.all_sprites, pos=event.pos)
 
-        for collided_sprite in collided_sprites:
+        for collided_sprite in skipping_removed(
+            collided_sprites, still_present=lambda candidate: candidate in self.all_sprites
+        ):
             # Click the menu item.
             #
             # Don't click sub menus.
@@ -280,7 +283,9 @@ class MenuBar(FocusableSingletonBitmappySprite):
 
         collided_sprites = sprites_under_pointer(group=self.all_sprites, pos=event.pos)
 
-        for collided_sprite in collided_sprites:
+        for collided_sprite in skipping_removed(
+            collided_sprites, still_present=lambda candidate: candidate in self.all_sprites
+        ):
             # Click the menu item.
             #
             # Don't click sub menus.
@@ -309,7 +314,9 @@ class MenuBar(FocusableSingletonBitmappySprite):
 
         sprites = sprites_under_pointer(group=self.all_sprites, pos=event.pos)
 
-        for sprite in sprites:
+        for sprite in skipping_removed(
+            sprites, still_present=lambda candidate: candidate in self.all_sprites
+        ):
             # Click the menu item.
             #
             # Don't click sub menus.
@@ -333,7 +340,9 @@ class MenuBar(FocusableSingletonBitmappySprite):
 
         sprites = sprites_under_pointer(group=self.all_sprites, pos=event.pos)
 
-        for sprite in sprites:
+        for sprite in skipping_removed(
+            sprites, still_present=lambda candidate: candidate in self.all_sprites
+        ):
             # Click the menu item.
             #
             # Don't click sub menus.
@@ -717,7 +726,9 @@ class MenuItem(BitmappySprite):
 
         collided_sprites = sprites_under_pointer(group=self.all_sprites, pos=event.pos)
 
-        for collided_sprite in collided_sprites:
+        for collided_sprite in skipping_removed(
+            collided_sprites, still_present=lambda candidate: candidate in self.all_sprites
+        ):
             # Asked by type first: a sprite of pygame's own under the pointer may have no name
             if isinstance(collided_sprite, MenuItem) and collided_sprite.name in self.menu_items:
                 self.log.debug(
@@ -749,7 +760,9 @@ class MenuItem(BitmappySprite):
 
         collided_sprites = sprites_under_pointer(group=self.all_sprites, pos=event.pos)
 
-        for collided_sprite in collided_sprites:
+        for collided_sprite in skipping_removed(
+            collided_sprites, still_present=lambda candidate: candidate in self.all_sprites
+        ):
             # Click the menu item.
             #
             # Don't click sub menus.
@@ -781,7 +794,9 @@ class MenuItem(BitmappySprite):
 
         collided_sprites = sprites_under_pointer(group=self.all_sprites, pos=event.pos)
 
-        for collided_sprite in collided_sprites:
+        for collided_sprite in skipping_removed(
+            collided_sprites, still_present=lambda candidate: candidate in self.all_sprites
+        ):
             # Click the menu item.
             #
             # Don't click sub menus.
@@ -835,7 +850,9 @@ class MenuItem(BitmappySprite):
 
         sprites = sprites_under_pointer(group=self.all_sprites, pos=event.pos)
 
-        for sprite in sprites:
+        for sprite in skipping_removed(
+            sprites, still_present=lambda candidate: candidate in self.all_sprites
+        ):
             # Click the menu item.
             #
             # Don't click sub menus.
@@ -905,7 +922,9 @@ class MenuItem(BitmappySprite):
 
         collided_sprites = sprites_under_pointer(group=self.all_sprites, pos=event.pos)
 
-        for collided_sprite in collided_sprites:
+        for collided_sprite in skipping_removed(
+            collided_sprites, still_present=lambda candidate: candidate in self.all_sprites
+        ):
             # Click the menu item.
             #
             # Don't click sub menus.

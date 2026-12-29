@@ -16,9 +16,11 @@ next chunk, and ``Channel.play`` on a fading channel replaces the fading sound a
 (the fade is never heard). None of them meets the metric; the criteria that are not met are
 strict xfails below, so a mixer that starts ramping inside a chunk shows up as an XPASS.
 
-The recordings are real time (the disk driver sleeps a buffer's length per chunk), but nothing
-here asserts on time: only on the recorded samples, with several trials per recording so a
-result never rests on one phase of the tone, and only what holds however the machine is loaded
+The recordings are real time (the disk driver sleeps a buffer's length per chunk), but the probe
+keeps its own time in mixer chunks (``device_clock.DeviceClock``), so a loaded machine that
+starves the driver slows a recording and never shortens it. Nothing here asserts on time: only
+on the recorded samples, with several trials per recording so a result never rests on one phase
+of the tone, and only what holds however the machine is loaded
 (where a level changes, which levels a fade passes through, how many plateaus a fade has). What
 depends on when the mixer thread runs (whether ``play`` lands in the fading chunk, whether a
 frame's wait spans a chunk) is in tests/benchmarks/test_channel_fade_relations.py, run only under
@@ -52,7 +54,7 @@ from tests.audio.channel_fade_analysis import (
     MAXIMUM_CRT_FADE_PLATEAUS,
     MINIMUM_DELAYED_STEAL_TRIALS,
     MINIMUM_ON_TIME_STEAL_TRIALS,
-    RECORDING_ATTEMPTS,
+    ProbeRun,
     action_chunk,
     check_no_chunk_louder_than_its_gains,
     check_on_the_chunk_grid,
@@ -67,6 +69,7 @@ from tests.audio.channel_fade_analysis import (
     recording_directory,
     recording_kept_on_failure,
     recording_path,
+    run_probe,
     shared_recording,
     steal_cut_the_stolen_voice,
     trial_chunks,
@@ -987,45 +990,75 @@ class ScriptedRecorder:
         return None
 
 
-def test_a_recording_that_lost_a_trial_is_made_again(tmp_path):
-    """A stall that merges two trials (CircleCI Windows, 2026-11-13: job 3303) costs an attempt.
+def test_a_recording_that_lost_a_trial_fails_naming_its_count(tmp_path):
+    """A recording of fewer trials fails for every waiting worker and is never moved into place.
 
-    The disk driver writes nothing while its thread is starved, so a silence between trials can
-    vanish and two trials record as one. The recording is made again, and only a recording of
-    every trial is moved into place: the tests' exact trial count stays exact.
+    The probe keeps its time in mixer chunks, so a short recording is a defect, not a stall:
+    it is not made again (the ``.failed`` file is what ``shared_recording``'s other workers
+    wait on).
     """
+    path = tmp_path / f'{CRT_SKIP}.raw'
+    failed = tmp_path / f'{CRT_SKIP}.failed'
+    recorder = ScriptedRecorder([TRIAL_COUNT - 1, TRIAL_COUNT])
+
+    with pytest.raises(AssertionError, match=f'holds {TRIAL_COUNT - 1} trials'):
+        record(CRT_SKIP, path=path, failed=failed, attempt=recorder)
+
+    assert recorder.attempts == 1
+    assert f'holds {TRIAL_COUNT - 1} trials' in failed.read_text(encoding='utf-8')
+    assert not path.exists()
+    assert not path.with_suffix('.partial').exists()
+
+
+def test_a_recording_of_every_trial_is_moved_into_place(tmp_path):
+    """A recording of all the trials is the one kept, after one attempt."""
     path = tmp_path / f'{BUS_FADE}.raw'
     failed = tmp_path / f'{BUS_FADE}.failed'
-    recorder = ScriptedRecorder([TRIAL_COUNT - 1, TRIAL_COUNT])
+    recorder = ScriptedRecorder([TRIAL_COUNT])
 
     record(BUS_FADE, path=path, failed=failed, attempt=recorder)
 
-    assert recorder.attempts == 2
+    assert recorder.attempts == 1
     assert len(trial_chunks(read_recording(path), case=BUS_FADE)) == TRIAL_COUNT
     assert not failed.exists()
     assert not path.with_suffix('.partial').exists()
 
 
-def test_recordings_that_keep_losing_trials_fail_naming_each_count(tmp_path):
-    """A machine that stalls every attempt fails the recording, for every waiting worker.
+@pytest.mark.parametrize('case', [CRT_SKIP, STEAL_DELAYED])
+def test_a_disk_driver_far_slower_than_real_time_still_records_every_trial(tmp_path, case):
+    """The probe's waits are mixer chunks, so a starved disk driver thread cannot shorten them.
 
-    The ``.failed`` file (what ``shared_recording``'s other workers wait on) names each
-    attempt's trial count, and no recording is moved into place.
+    SDL's disk driver sleeps ``SDL_DISKAUDIODELAY`` ms after each chunk (11 by default, a chunk's
+    length). A driver starved by a loaded machine is as if that delay were longer: at 30 ms the
+    old probe, which slept on the wall clock, recorded one trial of six (the silences between
+    trials were gone). The recording must hold every trial and the whole length the probe waited.
     """
-    path = tmp_path / f'{CRT_SKIP}.raw'
-    failed = tmp_path / f'{CRT_SKIP}.failed'
-    counts = [TRIAL_COUNT - 1, TRIAL_COUNT - 2, TRIAL_COUNT - 1][:RECORDING_ATTEMPTS]
-    recorder = ScriptedRecorder(list(counts))
+    partial = tmp_path / f'{case}.raw'
 
-    with pytest.raises(AssertionError, match='lost a trial'):
-        record(CRT_SKIP, path=path, failed=failed, attempt=recorder)
+    # Windows CI (job 9157, 2026-12-28): the child exited 0 and left no file, with no word why:
+    # SDL's Windows getenv shares one buffer, so with both variables set it wrote a file named by
+    # the delay ("30"); the recording is the file SDL names (tests/audio/disk_driver_recording.py)
+    probe = run_probe(case, partial=partial, extra_environment={'SDL_DISKAUDIODELAY': '30'})
 
-    assert recorder.attempts == RECORDING_ATTEMPTS
-    message = failed.read_text(encoding='utf-8')
-    assert f'{RECORDING_ATTEMPTS} recordings of {CRT_SKIP}' in message
-    assert ', '.join(str(count) for count in counts) in message
-    assert not path.exists()
-    assert not path.with_suffix('.partial').exists()
+    assert probe.failure is None, probe.failure
+    recording = probe.recording
+    assert recording is not None
+    samples = read_recording(recording)
+    assert len(trial_chunks(samples, case=case)) == TRIAL_COUNT
+    # The probe's waits are 5.4 s (about 465 chunks); on the wall clock at 30 ms: about 180
+    assert samples.size // DEFAULT_BUFFER_SAMPLES > 400
+
+
+@pytest.mark.parametrize(
+    ('returncode', 'output', 'failure'),
+    [(0, 'fine', None), (1, 'boom', 'boom'), (3, '', 'exit 3')],
+)
+def test_a_probe_run_fails_only_on_a_nonzero_exit_and_says_why(returncode, output, failure):
+    """The output is kept on success too; a failure is the output, or the status when none."""
+    probe = ProbeRun(returncode=returncode, output=output, sdl_environment={}, recording=None)
+
+    assert probe.failure == failure
+    assert probe.output == output
 
 
 def test_a_probe_that_fails_is_not_recorded_again(tmp_path):

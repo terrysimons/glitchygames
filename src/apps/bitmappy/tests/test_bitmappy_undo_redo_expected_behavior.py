@@ -191,6 +191,78 @@ class TestUndoAndRedoWalkBackAndForth:
         ])
 
 
+def _strips_without_their_own_animation(editor: UndoingEditor) -> list[str]:
+    """The film strips that name no animation of their own, or lack their delete tab.
+
+    Every strip is its animation's, whether or not the editor is on it: it names that animation
+    and, while there are several, has its delete tab (a strip with no current animation builds no
+    tabs). The animation is found by the name the strip is kept under.
+
+    Returns:
+        list[str]: What is wrong, one entry per strip and fault.
+
+    """
+    animations = editor.scene.canvas.animated_sprite.animation_data
+    found = []
+    for name, strip_sprite in editor.scene.film_strip_sprites.items():
+        widget = strip_sprite.film_strip_widget
+        if widget.current_animation not in animations:
+            found.append(f'{name} names {widget.current_animation!r}, not an animation')
+        elif widget.current_animation != name:
+            found.append(f'{name} names {widget.current_animation!r}')
+        has_delete_tab = any(type(tab).__name__ == 'FilmStripDeleteTab' for tab in widget.film_tabs)
+        if len(animations) > 1 and not has_delete_tab:
+            found.append(f'{name} has no delete tab')
+    return found
+
+
+class TestEveryStripKeepsItsOwnAnimation:
+    """A strip the editor is not on still names its own animation and has its tabs."""
+
+    @staticmethod
+    def _editor_with_two_animations(editor: UndoingEditor) -> None:
+        editor.click_tab(animation=FIRST_ANIMATION, tab_class_name='FilmStripTab')
+        editor.settle()
+
+    @staticmethod
+    @pytest.mark.draws_frames
+    def test_after_an_add_a_delete_an_undo_and_a_redo():
+        """Every strip has its delete tab after each of the moves that change the selection."""
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            checks = []
+            TestEveryStripKeepsItsOwnAnimation._editor_with_two_animations(editor)
+            checks.append(('add', _strips_without_their_own_animation(editor)))
+            editor.press_with_control(pygame.K_z)
+            editor.press_with_control(pygame.K_y)
+            checks.append(('undo then redo', _strips_without_their_own_animation(editor)))
+            added = editor.scene.selected_animation
+            editor.scene.film_strip_coordinator.delete_animation(added, confirmed=True)
+            editor.settle()
+            checks.append(('delete', _strips_without_their_own_animation(editor)))
+            editor.press_with_control(pygame.K_z)
+            checks.append(('undo of the delete', _strips_without_their_own_animation(editor)))
+            editor.press_with_control(pygame.K_y)
+            checks.append(('redo of the delete', _strips_without_their_own_animation(editor)))
+        assert [(move, found) for move, found in checks if found] == []
+
+    @staticmethod
+    @pytest.mark.draws_frames
+    def test_after_a_file_is_loaded(tmp_path):
+        """Opening a file of two animations gives each strip its own animation and tabs."""
+        with running_editor_manager() as manager:
+            editor = UndoingEditor(manager)
+            editor.settle()
+            TestEveryStripKeepsItsOwnAnimation._editor_with_two_animations(editor)
+            saved = tmp_path / 'two.toml'
+            editor.scene.canvas.on_save_file_event(str(saved))
+            editor.scene.load_opened_file(saved)
+            editor.settle()
+            found = _strips_without_their_own_animation(editor)
+        assert found == []
+
+
 # ---------------------------------------------------------------------------
 # Seeded random walks, checked against a model of what the editor should hold
 # ---------------------------------------------------------------------------
@@ -464,6 +536,7 @@ class _Walk:
                 )
             self.editor.scene.canvas.on_save_file_event(str(self.saved))
             self.editor.scene.load_opened_file(self.saved)
+            self.editor.discard_changes_if_asked()
             self.editor.settle()
         (frames,) = self.model.animations.values()
         self.model = _SpriteModel(
@@ -746,6 +819,8 @@ class _Walk:
             if widget.preview_frame_durations.get(name) != durations:
                 played = widget.preview_frame_durations.get(name)
                 found.append(f"{name}'s preview plays {played}, not {durations}")
+        # Every strip names its own animation and has its tabs, whether or not the editor is on it
+        found += _strips_without_their_own_animation(self.editor)
         if self.editor.selection() != (model.selected_animation, model.selected_frame):
             found.append(f'selection {self.editor.selection()} != {model.selected_animation}')
         return found

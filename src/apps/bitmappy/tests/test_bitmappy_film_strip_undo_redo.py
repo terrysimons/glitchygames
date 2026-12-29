@@ -778,6 +778,79 @@ class TestARenameMovesWhatIsKeptUnderTheName:
 # (bugs/2026-12-16-a-strip-after-a-delete-counted-its-frames-as-one.md).
 
 
+class TestACopiedFrameIsASnapshotNotAReferenceToItsAnimation:
+    """A copied frame holds its pixels, size and duration, and no name of the animation it is from.
+
+    Nothing reads where a copy came from (a paste goes to the selected frame), so a name kept
+    there only went stale when the animation was renamed or deleted
+    (bugs/2026-12-28-a-copied-frame-kept-its-animations-old-name.md).
+    """
+
+    COPIED_COLOR = (200, 40, 90)
+
+    @staticmethod
+    def _copy_a_painted_frame(editor: _UndoingEditor) -> None:
+        """Paint pixel (0, 0) of strip_1's frame 0, then Ctrl+C it."""
+        editor.click_frame(animation='strip_1', frame=0)
+        editor.paint(
+            x=0, y=0, color=TestACopiedFrameIsASnapshotNotAReferenceToItsAnimation.COPIED_COLOR
+        )
+        editor.press_with_control(pygame.K_c)
+
+    def _paste_into_a_blank_frame_of(self, editor: _UndoingEditor, *, animation: str) -> None:
+        """Select a frame of ``animation`` whose pixel (0, 0) is not the copied color, Ctrl+V."""
+        editor.click_frame(animation=animation, frame=0)
+        assert editor.pixel_at(x=0, y=0) != self.COPIED_COLOR
+        editor.press_with_control(pygame.K_v)
+
+    @pytest.mark.draws_frames
+    def test_the_clipboard_holds_no_animation_name_after_a_rename(self):
+        with running_editor_with_posted_input(_UndoingEditor) as editor:
+            editor.settle()
+            editor.click_tab(animation='strip_1', tab_class_name='FilmTabWidget')
+            self._copy_a_painted_frame(editor)
+
+            editor.scene.film_strip_coordinator.on_animation_rename('strip_1', 'renamed')
+            editor.settle()
+
+            clipboard = editor.scene._frame_operations._frame_clipboard
+            assert clipboard is not None
+            assert set(clipboard) == {'pixels', 'width', 'height', 'duration'}
+
+    @pytest.mark.draws_frames
+    def test_a_copy_pastes_after_its_animation_is_renamed(self):
+        with running_editor_with_posted_input(_UndoingEditor) as editor:
+            editor.settle()
+            editor.click_tab(animation='strip_1', tab_class_name='FilmTabWidget')
+            self._copy_a_painted_frame(editor)
+            editor.click_frame(animation='strip_1', frame=1)
+            assert editor.pixel_at(x=0, y=0) != self.COPIED_COLOR
+
+            editor.scene.film_strip_coordinator.on_animation_rename('strip_1', 'renamed')
+            editor.settle()
+            editor.click_frame(animation='renamed', frame=1)
+            editor.press_with_control(pygame.K_v)
+
+            assert editor.pixel_at(x=0, y=0) == self.COPIED_COLOR
+
+    @pytest.mark.draws_frames
+    def test_a_copy_pastes_after_its_animation_is_deleted_and_another_takes_its_name(self):
+        with running_editor_with_posted_input(_UndoingEditor) as editor:
+            editor.settle()
+            editor.click_tab(animation='strip_1', tab_class_name='FilmStripTab')
+            self._copy_a_painted_frame(editor)
+            coordinator = editor.scene.film_strip_coordinator
+
+            coordinator.delete_animation('strip_1', confirmed=True)
+            editor.settle()
+            coordinator.on_animation_rename('strip_2', 'strip_1')
+            editor.settle()
+            assert list(editor.scene.canvas.animated_sprite.animation_data) == ['strip_1']
+            self._paste_into_a_blank_frame_of(editor, animation='strip_1')
+
+            assert editor.pixel_at(x=0, y=0) == self.COPIED_COLOR
+
+
 class TestAnUnselectedStripShowsItsOwnFrameCount:
     """The counters on a strip's thumbnails do not depend on which strip is selected."""
 
@@ -811,10 +884,10 @@ class TestAnUnselectedStripShowsItsOwnFrameCount:
             editor.scene.film_strip_coordinator.delete_animation('strip_4', confirmed=True)
 
             # strip_2 has two frames and is not the selected strip (strip_1 is): after the delete
-            # its widget has no current animation of its own
+            # its widget still names its own animation
             assert editor.scene.selected_animation == 'strip_1'
             strip = editor.strip_sprite('strip_2').film_strip_widget
-            assert not strip.current_animation
+            assert strip.current_animation == 'strip_2'
             frames = strip.animated_sprite.animation_data['strip_2']
             counters.clear()
             for index, frame in enumerate(frames):

@@ -14,8 +14,6 @@ import dataclasses
 import logging
 import os
 import shutil
-import sys
-from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
@@ -27,7 +25,6 @@ from glitchygames.audio.diagnostics import (
     find_discontinuities,
     find_silent_gaps,
 )
-from glitchygames.process import OutputCapture, run_command
 from tests.audio import channel_fade_probe
 from tests.audio.channel_fade_probe import (
     TONE_AMPLITUDE,
@@ -35,12 +32,17 @@ from tests.audio.channel_fade_probe import (
     own_largest_step,
     tones_for,
 )
+from tests.audio.disk_driver_recording import (
+    REPOSITORY_ROOT,
+    DiskRecording,
+    record_with_disk_driver,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Generator
+    from pathlib import Path
 
 LOG = logging.getLogger(__name__)
-REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 # Where the steal benchmarks write each run's per-trial reports (test-results/ is untracked, as
 # for every test artifact; the same place as tests/benchmarks/test_logging_cost.py's report)
 TRIAL_REPORT_DIRECTORY = REPOSITORY_ROOT / 'test-results'
@@ -100,10 +102,6 @@ STEALER_SUSTAIN_CHUNKS = 8
 
 # How often a worker waiting for another worker's recording looks for it
 WAIT_POLL_SECONDS = 0.05
-# How many times a case is recorded before a lost trial fails it (record). A stall long enough to
-# swallow a 200 ms silence between trials is rare (seen twice, both on CircleCI's Windows job:
-# 2026-11-11 and 2026-11-13), so three short recordings in a row point at the machine
-RECORDING_ATTEMPTS = 3
 
 
 class RecordingAttempt(Protocol):
@@ -172,47 +170,71 @@ def shared_recording(case: str, directory: Path) -> np.ndarray:
 
 
 def record(case: str, *, path: Path, failed: Path, attempt: RecordingAttempt | None = None) -> None:
-    """Record a probe case through SDL's disk audio driver, again when a trial was lost.
+    """Record a probe case through SDL's disk audio driver, once.
 
     The child writes beside ``path``; the file is moved into place only when it finished and
-    holds all TRIAL_COUNT trials. The disk driver writes nothing while its thread is starved, so
-    on a loaded machine a silence between two trials can vanish and the two record as one
-    (CircleCI Windows: the CRT skip 2026-11-11, job 3303's bus fade 2026-11-13, each 5 of 6).
-    Such a recording is made again, up to RECORDING_ATTEMPTS times; the callers' exact trial
-    count stays, so a merged trial is never analysed as one. A failure (the child's, or every
-    attempt short) leaves its message in ``failed`` for the waiting workers.
+    holds all TRIAL_COUNT trials. The probe keeps its time in the mixer's own chunks
+    (``device_clock.DeviceClock``), so a starved disk driver thread makes it slower and
+    never shortens a silence between trials: a recording that lost a trial is a defect to
+    report, not a stall to record again (CircleCI Windows 2026-11-11 and 2026-11-13 and the
+    ledger's 2026-12-28 gate, where the old wall-clock probe's silences vanished and a retry
+    loop of three attempts failed too). The callers' exact trial count stays. A failure (the
+    child's, or a short recording) leaves its message in ``failed`` for the waiting workers.
 
     Args:
         case: The probe case.
         path: Where the finished recording goes.
         failed: Where a failure's message goes.
-        attempt: Makes one recording into the partial file (tests pass a stand-in); None is
+        attempt: Makes the recording into the partial file (tests pass a stand-in); None is
             ``record_attempt``, the probe's child process.
 
     Raises:
-        AssertionError: The child failed, or every attempt lost a trial.
+        AssertionError: The child failed, or the recording lost a trial.
 
     """
     attempt = record_attempt if attempt is None else attempt
     partial = path.with_suffix('.partial')
-    trial_counts: list[int] = []
-    for _ in range(RECORDING_ATTEMPTS):
-        child_failure = attempt(case, partial=partial)
-        if child_failure is not None:
-            failed.write_text(child_failure, encoding='utf-8')
-        assert child_failure is None, child_failure
-        trial_counts.append(len(trial_chunks(read_recording(partial), case=case)))
-        if trial_counts[-1] == TRIAL_COUNT:
-            partial.replace(path)
-            return
-        partial.unlink()
+    child_failure = attempt(case, partial=partial)
+    if child_failure is not None:
+        failed.write_text(child_failure, encoding='utf-8')
+    assert child_failure is None, child_failure
+    trial_count = len(trial_chunks(read_recording(partial), case=case))
+    if trial_count == TRIAL_COUNT:
+        partial.replace(path)
+        return
+    partial.unlink()
     message = (
-        f'{RECORDING_ATTEMPTS} recordings of {case} each lost a trial (trial counts '
-        f'{", ".join(str(count) for count in trial_counts)}, of {TRIAL_COUNT}): the disk audio '
-        "driver's thread stalled through a silence between trials on every attempt"
+        f'the recording of {case} holds {trial_count} trials, not {TRIAL_COUNT}: two trials '
+        'merged or one was never recorded, though the probe keeps its time in mixer chunks'
     )
     failed.write_text(message, encoding='utf-8')
     raise AssertionError(message)
+
+
+# What one probe run left (tests/audio/disk_driver_recording.py reads the file SDL names)
+ProbeRun = DiskRecording
+
+
+def run_probe(
+    case: str, *, partial: Path, extra_environment: dict[str, str] | None = None
+) -> ProbeRun:
+    """Run a probe case once, through SDL's disk audio driver in a child process.
+
+    The output is kept whether or not the child failed: on Windows (CircleCI job 9157,
+    2026-12-28) the child exited 0 and left no recording, and its output was thrown away. The
+    recording is the file SDL names (``ProbeRun.recording``), which is ``partial`` unless SDL
+    wrote another (see tests/audio/disk_driver_recording.py).
+
+    Returns:
+        The child's exit status, its output, the SDL_* variables it was given and its recording.
+    """
+    return record_with_disk_driver(
+        module=channel_fade_probe.__name__,
+        arguments=[case],
+        requested=partial,
+        timeout_seconds=RECORDING_TIMEOUT_SECONDS,
+        extra_environment=extra_environment,
+    )
 
 
 def record_attempt(case: str, *, partial: Path) -> str | None:
@@ -223,22 +245,10 @@ def record_attempt(case: str, *, partial: Path) -> str | None:
         None: the recording is in ``partial``.
 
     """
-    environment = {
-        **os.environ,
-        'SDL_AUDIODRIVER': 'disk',
-        'SDL_DISKAUDIOFILE': str(partial),
-        'SDL_VIDEODRIVER': 'dummy',
-    }
-    result = run_command(
-        command=[sys.executable, '-m', channel_fade_probe.__name__, case],
-        environment=environment,
-        timeout_seconds=RECORDING_TIMEOUT_SECONDS,
-        capture_output=OutputCapture.TOGETHER,
-        working_directory=REPOSITORY_ROOT,
-    )
-    if result.returncode != 0:
-        return result.stdout or f'exit {result.returncode}'
-    return None
+    probe = run_probe(case, partial=partial)
+    if probe.failure is None and probe.recording != partial:
+        return f'SDL wrote {probe.recording}, not the {partial} it was asked for:\n{probe.output}'
+    return probe.failure
 
 
 def read_recording(path: Path) -> np.ndarray:
@@ -651,7 +661,7 @@ def recording_kept_on_failure(
     (CircleCI job 7461 kept nothing:
     bugs/2026-12-13-channel-fade-trials-split-at-a-silence-inside-a-trial.md). The failure is
     raised again with a note naming the copy. A failure before the recording is finished (the
-    child failed, or every attempt lost a trial: ``record``) leaves no file to keep, only its
+    child failed, or the recording lost a trial: ``record``) leaves no file to keep, only its
     ``<case>.failed`` message; the note says so.
 
     Args:

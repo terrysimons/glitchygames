@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 if TYPE_CHECKING:
     import logging
-    from collections.abc import Iterable, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
     from contextlib import AbstractContextManager
 
     import pygame
@@ -59,6 +59,15 @@ class CanvasEditorServices(Protocol):
 
     def remember_content_as_saved(self) -> None:
         """Note the sprite as it is now as saved (after a save, a load or a new canvas)."""
+        ...
+
+    @property
+    def content_replacement_is_open(self) -> bool:
+        """Whether the sprite may be replaced now (only inside the editor's replace guard)."""
+        ...
+
+    def replacing_content(self) -> AbstractContextManager[None]:
+        """Open the replacement of the sprite for a ``with`` block (the guard's ``proceed``)."""
         ...
 
     def converted_picture(self, file_path: str) -> str:
@@ -321,7 +330,31 @@ class AICanvas(Protocol):
         ...
 
 
-class AIEditorContext(Protocol):
+class ReplacesContentAfterAsking(Protocol):
+    """The editor's one guard on replacing the sprite (``replace_content_after_asking``)."""
+
+    @property
+    def replacement_is_waiting(self) -> bool:
+        """Whether a replacement of the sprite waits for the player's answer."""
+        ...
+
+    def replace_content_after_asking(
+        self,
+        *,
+        what: str,
+        proceed: Callable[[], object],
+        declined: Callable[[], object] | None = None,
+        replaces_ai_result: bool = False,
+    ) -> None:
+        """Run ``proceed`` (which replaces the sprite) once unsaved changes are dealt with."""
+        ...
+
+    def remember_content_as_ai_result(self) -> None:
+        """Note the sprite as it is now as the AI's latest result (an untouched one is replaced)."""
+        ...
+
+
+class AIEditorContext(ReplacesContentAfterAsking, Protocol):
     """What AIManager needs from the editor: its canvas, its debug text box and its sprites.
 
     The canvas and the text box may be absent while the editor is being built.
@@ -464,45 +497,27 @@ class DropCanvas(Protocol):
         ...
 
 
-class AnimationSource(Protocol):
-    """A loaded sprite's animations by name (AnimatedSprite satisfies it)."""
-
-    @property
-    def animations(self) -> Mapping[str, Sequence[SpriteFrame]]:
-        """Each animation's frames, by name."""
-        ...
-
-
-class MiniView(Protocol):
-    """The canvas's mini view: its pixels, its dirty mark and a redraw (AnimatedCanvasSprite)."""
-
-    pixels: list[tuple[int, ...]]
-    dirty: int
-
-    def force_redraw(self) -> None:
-        """Repaint the mini view now."""
-        ...
-
-
 class LoadingCanvas(Protocol):
-    """The sprite FileIOManager loads a dropped file into (AnimatedCanvasSprite satisfies it)."""
+    """The sprite FileIOManager loads a dropped file into (AnimatedCanvasSprite satisfies it).
 
-    pixels: list[tuple[int, ...]]
+    Only what the manager calls: the canvas's load sets its own pixels and sprite up.
+    """
 
-    @property
-    def animated_sprite(self) -> AnimationSource | None:
-        """The sprite the canvas edits, once one is loaded."""
-        ...
-
-    @property
-    def mini_view(self) -> MiniView | None:
-        """The canvas's mini view, when it has one."""
-        ...
-
-    def on_load_file_event(self, event: HashableEvent | str) -> bool:
+    def on_load_file_event(
+        self, event: HashableEvent | str, *, read_sprite: AnimatedSprite | None = None
+    ) -> bool:
         """Load a sprite file (an event whose text is the file, or the file) into the canvas.
 
+        ``read_sprite`` is what ``read_file_for_loading`` answered for the file: taken, not read
+        again.
         True when it loaded; False when it failed, and the canvas has shown why.
+        """
+        ...
+
+    def read_file_for_loading(self, event: HashableEvent | str) -> AnimatedSprite | None:
+        """Read and check a sprite file or picture, touching nothing.
+
+        The sprite it holds; None when it was refused, and the canvas has shown why.
         """
         ...
 
@@ -527,7 +542,7 @@ class FileIOCanvas(DropCanvas, LoadingCanvas, Protocol):
     """The editor's canvas as FileIOManager uses it: a drop target and what loads the file."""
 
 
-class FileIOEditorContext(Protocol):
+class FileIOEditorContext(ReplacesContentAfterAsking, Protocol):
     """What FileIOManager needs from the editor: its canvas and its film strips.
 
     The canvas may be absent while the editor is being built.

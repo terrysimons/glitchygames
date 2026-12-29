@@ -30,6 +30,7 @@ from src.apps.bitmappy.tests.training_library_support import use_training_librar
 from bitmappy.editor import BitmapEditorScene
 from glitchygames.checks import required
 from glitchygames.input.input_devices import InputMode
+from glitchygames.sprites.animated import SpriteFrame
 from glitchygames.ui.dialogs import (
     CONFIRMATION_BUTTON_COLOR,
     CONFIRMATION_FOCUSED_BUTTON_COLOR,
@@ -220,11 +221,13 @@ class TestWithNothingToLose:
 
     @pytest.mark.draws_frames
     def test_a_dropped_picture_is_a_fresh_start(self, tmp_path):
-        """Dropping a picture on the canvas loads it: the earlier changes are gone, no prompt."""
+        """Dropping a picture on the canvas (changes discarded) loads it: no quit prompt."""
         with running_editor_with_posted_input(UndoingEditor) as editor:
             _painted(editor)
             picture = editor.write_picture(tmp_path / 'green.png', color=(0, 160, 0))
             editor.drop_file_at(picture, position=editor.scene.canvas.rect.center)
+            # The drop asks first (test_bitmappy_replace_prompt.py); the changes are discarded
+            _choose(editor, keys=[pygame.K_RIGHT, pygame.K_RETURN])
 
             _request_quit(editor, 'escape')
 
@@ -233,11 +236,13 @@ class TestWithNothingToLose:
 
     @pytest.mark.draws_frames
     def test_a_new_canvas_after_changes_is_a_fresh_start(self):
-        """New (a canvas size) replaces the sprite: no prompt."""
+        """New (a canvas size) replaces the sprite, the changes discarded: no quit prompt."""
         with running_editor_with_posted_input(UndoingEditor) as editor:
             _painted(editor)
             editor.scene.on_new_file_event('8x8')
             editor.settle()
+            # New asks first (test_bitmappy_replace_prompt.py); the changes are discarded
+            _choose(editor, keys=[pygame.K_RIGHT, pygame.K_RETURN])
 
             _request_quit(editor, 'escape')
 
@@ -653,6 +658,73 @@ FILE_COLOR = (0, 0, 200)
 STARTING_CANVAS_SIZE = 32
 
 
+def _set_a_sprite_hitbox(sprite) -> None:
+    """Give the sprite a default hitbox, a field Save writes that no pixel shows."""
+    sprite.default_hitbox = pygame.Rect(0, 0, 1, 1)
+
+
+def _set_a_frame_hitbox(sprite) -> None:
+    """Give the first frame an explicit hitbox."""
+    next(iter(sprite._animations.values()))[0].hitbox = pygame.Rect(0, 0, 1, 1)
+
+
+def _tag_the_sprite(sprite) -> None:
+    """Add a tag."""
+    sprite.tags = [*sprite.tags, 'edited']
+
+
+class TestAChangeThatNoPixelShowsStillAsks:
+    """Save writes more than pixels, so a change to any of it asks before the editor quits.
+
+    The unsaved check used to digest a hand-picked set (pixels, durations, animation names), so
+    an edit to a hitbox or a loop flag was lost with no prompt
+    (bugs/2026-12-28-the-unsaved-check-missed-what-a-save-writes.md).
+    """
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('route', QUIT_ROUTES)
+    @pytest.mark.parametrize(
+        'change',
+        [_set_a_sprite_hitbox, _set_a_frame_hitbox, _tag_the_sprite],
+        ids=lambda change: change.__name__,
+    )
+    def test_a_quit_asks(self, route, change):
+        """With only that field changed the editor has unsaved changes and the quit prompts."""
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            editor.settle()
+            assert not editor.scene.has_unsaved_changes()
+
+            change(editor.scene.canvas.animated_sprite)
+
+            assert editor.scene.has_unsaved_changes()
+            _request_quit(editor, route)
+            assert _quit_prompt(editor) is not None
+            assert editor.manager.quit_requested is False
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('route', QUIT_ROUTES)
+    def test_a_loop_flag_of_an_animation_of_two_frames_asks(self, route):
+        """Only the loop flag changes: with two frames, flipping it does not change the layout.
+
+        A one-frame sprite is a still picture, and its loop flag changes which layout is written;
+        two frames pin the flag alone.
+        """
+        with running_editor_with_posted_input(UndoingEditor) as editor:
+            editor.settle()
+            sprite = editor.scene.canvas.animated_sprite
+            name = next(iter(sprite._animations))
+            sprite.add_frame(name, SpriteFrame.sharing(sprite._animations[name][0]))
+            editor.scene.remember_content_as_saved()
+            assert not editor.scene.has_unsaved_changes()
+
+            sprite._loop_flags[name] = not sprite._loop_flags.get(name, True)
+
+            assert editor.scene.has_unsaved_changes()
+            _request_quit(editor, route)
+            assert _quit_prompt(editor) is not None
+            assert editor.manager.quit_requested is False
+
+
 @contextlib.contextmanager
 def _editor_with_a_file_opened(tmp_path: Path) -> Generator[UndoingEditor]:
     """Run the editor on a picture opened with --file, painted once (so unsaved).
@@ -813,7 +885,8 @@ class TestWhereALoadedSpriteCameFrom:
             # The AI's temp file lands here (the harness's own temp folders are made before)
             mocker.patch.object(tempfile, 'tempdir', str(tmp_path))
 
-            editor.scene._ai_integration._load_ai_sprite('request-1', SMALL_SPRITE_TOML)
+            with editor.scene.replacing_content():
+                editor.scene._ai_integration._load_ai_sprite('request-1', SMALL_SPRITE_TOML)
             editor.settle()
 
             assert _screen_rgb(_canvas_point(editor, x=0, y=0)) == SMALL_SPRITE_COLOR
@@ -839,6 +912,8 @@ class TestWhereALoadedSpriteCameFrom:
 
             _click(editor, load_dialog.dialog.confirm_button.rect.center)
             editor.settle(SETTLE_FRAMES)
+            # Load asks first (test_bitmappy_replace_prompt.py); the changes are discarded
+            _choose(editor, keys=[pygame.K_RIGHT, pygame.K_RETURN])
 
             assert editor.manager.active_scene is editor.scene
             assert _screen_rgb(_canvas_point(editor, x=0, y=0)) == SMALL_SPRITE_COLOR

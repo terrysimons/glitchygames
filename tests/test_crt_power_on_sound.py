@@ -142,7 +142,6 @@ class RecordingAudioEngine(AudioEngine):
         self.plays: list[dict[str, Any]] = []
         self.updates: list[dict[str, Any]] = []
         self.frame_accounts_taken = 0
-        self.fades_at_next_update: list[tuple[SoundHandle, float]] = []
 
     @override
     def _play_sound(self, sound: Sound, **playback: Unpack[_Playback]) -> SoundHandle:
@@ -180,12 +179,6 @@ class RecordingAudioEngine(AudioEngine):
         """
         self.frame_accounts_taken += 1
         return super().take_frame_account(processing_seconds=processing_seconds)
-
-    @override
-    def fade_out_at_next_update(self, handle: SoundHandle, *, fade: float) -> None:
-        """Record the pending fade, then queue it."""
-        self.fades_at_next_update.append((handle, fade))
-        super().fade_out_at_next_update(handle, fade=fade)
 
     def started_names(self, cues: CrtPowerOnSound) -> list[str]:
         """The names of the sounds played, in order (each sound is the cues' by identity).
@@ -372,7 +365,7 @@ def test_a_late_frame_starts_every_sound_it_passed_once_in_order():
 
 
 def test_only_the_tail_persists_and_loops():
-    """The tone (or hiss) is carried into the game; everything else ends on its own."""
+    """The tone (or hiss) loops until the power-on fades it; everything else ends on its own."""
     audio = recording_audio_engine()
     cues = CrtPowerOnSound(audio=audio, background=BackgroundPattern.TEST_PATTERN)
 
@@ -522,7 +515,7 @@ def test_offline_render_of_the_sequence_puts_onsets_within_10_ms_of_their_cues(t
 
 
 def test_a_skip_fades_every_voice_over_20_ms_and_cues_nothing_more(mocker):
-    """Each started voice is asked for a 20 ms fade; later cues and the tail's carry do nothing."""
+    """Each started voice is asked for a 20 ms fade; later cues and the tail's fade do nothing."""
     stops = mocker.spy(SoundHandle, 'stop')
     audio = recording_audio_engine()
     cues = CrtPowerOnSound(audio=audio, background=BackgroundPattern.TEST_PATTERN)
@@ -530,13 +523,13 @@ def test_a_skip_fades_every_voice_over_20_ms_and_cues_nothing_more(mocker):
 
     cues.skip()
     cues.at_progress(1.0)
-    cues.carry_tail_into_the_game()
+    cues.finish()
 
     assert SKIP_FADE_MILLISECONDS == 20
     assert [fades_asked_of(play['handle'], stops=stops) for play in audio.plays] == [[0.02]] * 3
     assert audio.started_names(cues) == [POWER_CLICK, DEGAUSS, FLYBACK_WHINE]
-    # Nothing is left to carry into the game
-    assert audio.fades_at_next_update == []
+    # Nothing more to play out: the skip's fades are all there is
+    assert not cues.is_sounding()
 
 
 def sdl_mixer_fade_out_gains(
@@ -701,7 +694,7 @@ def test_a_skip_fades_a_pure_tone_without_a_step_above_threshold():
     )
 
 
-# --- On a real audio engine: the tail into frame 0 ---
+# --- On a real audio engine: the tail plays out on the intro screen ---
 
 
 @pytest.fixture
@@ -716,48 +709,49 @@ def channel_calls(mocker):
     return RecordingChannel.calls
 
 
-class GameScene(Scene):
-    """A stand-in game's first scene."""
+def busy_channels(audio: AudioEngine) -> list[int]:
+    """The channels that are not idle: playing, fading or paused.
 
-    NAME = 'GameScene'
+    Returns:
+        Their indices.
+    """
+    return [channel.index for channel in audio.snapshot().channels if channel.state != 'idle']
 
 
-def test_the_tail_persists_into_frame_zero_then_fades(channel_calls):
-    """The tone is the engine's own voice; frame 0's first audio update fades it over 500 ms."""
-    audio = AudioEngine(partition=start_reserved_mixer())
-    cues = CrtPowerOnSound(audio=audio, background=BackgroundPattern.TEST_PATTERN)
+def settle_the_picture(cues: CrtPowerOnSound) -> None:
+    """Drive the cues through every frame of the sequence, the settled moment last."""
     for progress in frame_progresses():
         cues.at_progress(float(progress))
         cues.frame(FRAME_SECONDS)
-    tail = cues.tail_handle
-    assert tail is not None
+
+
+def test_the_tail_fades_over_500_ms_of_the_power_ons_own_frames(channel_calls):
+    """``finish`` fades the tone on the device at once; the frames it serves play the fade out."""
+    audio = AudioEngine(partition=start_reserved_mixer())
+    cues = CrtPowerOnSound(audio=audio, background=BackgroundPattern.TEST_PATTERN)
+    settle_the_picture(cues)
+    tail = required(cues.tail_handle, what='the tail')
+    assert tail.is_playing
+    assert not cues.is_sounding()
     fades_before = len(calls_named(channel_calls, 'fadeout'))
 
-    cues.carry_tail_into_the_game()
-    # Building the game takes as long as it takes: nothing fades before frame 0
-    assert tail.is_playing
-    game_scene = GameScene()
-    audio.update(
-        dt=FRAME_SECONDS,
-        active_scene=game_scene,
-        previous_scene=None,
-        active_transitions=(None, None),
-        paused_owners=(),
-    )
+    cues.finish()
 
     assert TAIL_FADE_MILLISECONDS == 500
     assert calls_named(channel_calls, 'fadeout')[fades_before:] == [
         (tail_channel(audio), (TAIL_FADE_MILLISECONDS,))
     ]
-    assert not tail.is_playing
-    # Once only: later frames fade nothing more
-    audio.update(
-        dt=FRAME_SECONDS,
-        active_scene=game_scene,
-        previous_scene=None,
-        active_transitions=(None, None),
-        paused_owners=(),
-    )
+    assert cues.is_sounding()
+    frames = 0
+    while cues.is_sounding():
+        cues.frame(FRAME_SECONDS)
+        frames += 1
+    fade_seconds = TAIL_FADE_MILLISECONDS / MILLISECONDS_PER_SECOND
+    # 30 frames of 1/60 s, or 31 when the running sum falls a hair short of 0.5 s
+    assert frames == pytest.approx(fade_seconds / FRAME_SECONDS, abs=1)
+    assert busy_channels(audio) == []
+    # Once only: a second finish fades nothing more
+    cues.finish()
     assert len(calls_named(channel_calls, 'fadeout')) == fades_before + 1
     audio.close(wait_seconds=0.0)
 
@@ -792,6 +786,120 @@ def test_a_skip_on_the_engine_fades_each_voice_with_the_device_fade(channel_call
     assert [arguments for _index, arguments in fades][-playing:] == [
         (SKIP_FADE_MILLISECONDS,)
     ] * playing
+    assert audio.diagnostics().voices_playing == 0
+    audio.close(wait_seconds=0.0)
+
+
+# --- The hand-back: nothing the power-on started is sounding when the game's steps begin ---
+
+
+class QuietDoors:
+    """The doors' event pump: nothing happens, except what a test scripts (a press, a QUIT)."""
+
+    def __init__(self, *, events_at_pump: Mapping[int, pygame.event.Event] | None = None) -> None:
+        """Answer each numbered pump with its scripted event, else with nothing."""
+        self.events_at_pump = dict(events_at_pump or {})
+        self.pumps = 0
+
+    def pump_events(self) -> list[pygame.event.Event]:
+        """Return the scripted event for this pump, if any."""
+        self.pumps += 1
+        event = self.events_at_pump.get(self.pumps)
+        return [] if event is None else [event]
+
+
+def measured_sixty_frames_a_second(mocker) -> None:
+    """The power-on's measured clock reads one 60 fps frame more at each reading."""
+    mocker.patch(
+        'glitchygames.clock.measured_seconds',
+        side_effect=itertools.count(start=0.0, step=FRAME_SECONDS),
+    )
+
+
+def play_for_real(*, background: BackgroundPattern, doors: QuietDoors, run_async: bool):
+    """Play the real power-on with its real sound on a real audio engine, no waiting.
+
+    Returns:
+        The audio engine, the cues and the outcome.
+    """
+    audio = AudioEngine(partition=start_reserved_mixer())
+    cues = CrtPowerOnSound(audio=audio, background=background)
+    screen = required(pygame.display.get_surface(), what='the display')
+    if run_async:
+
+        async def wait_for_tick() -> float:
+            await asyncio.sleep(0)
+            return 0.0
+
+        outcome = asyncio.run(
+            crt_power_on.play_power_on_async(
+                screen=screen, sources=doors, wait_for_tick=wait_for_tick, sound_cues=cues
+            )
+        )
+    else:
+        outcome = crt_power_on.play_power_on(
+            screen=screen, sources=doors, sleep=lambda _seconds: None, sound_cues=cues
+        )
+    return audio, cues, outcome
+
+
+@pytest.mark.draws_frames
+@pytest.mark.parametrize('run_async', [False, True], ids=['blocking', 'async'])
+@pytest.mark.parametrize(
+    'background', [BackgroundPattern.TEST_PATTERN, BackgroundPattern.CHANNEL_THREE]
+)
+def test_no_voice_the_power_on_started_sounds_when_it_hands_back(mocker, background, run_async):
+    """The bars tone and the channel 3 hiss both loop and persist: both end before the hand-back.
+
+    The font prompt, the consent screen and the game build run no audio update, so a voice still
+    sounding at the hand-back would sound for as long as they take (the browser's font prompt:
+    a steady 1 kHz tone, bugs/2026-12-28-power-on-tone-outlasts-the-intro.md).
+    """
+    measured_sixty_frames_a_second(mocker)
+
+    audio, cues, outcome = play_for_real(
+        background=background, doors=QuietDoors(), run_async=run_async
+    )
+
+    assert outcome is PowerOnOutcome.FINISHED
+    assert cues.tail_handle is not None
+    assert audio.diagnostics().voices_playing == 0
+    assert busy_channels(audio) == []
+    audio.close(wait_seconds=0.0)
+
+
+@pytest.mark.draws_frames
+@pytest.mark.parametrize('run_async', [False, True], ids=['blocking', 'async'])
+def test_a_skipped_power_on_leaves_no_voice_sounding_either(mocker, run_async):
+    """A press fades everything over 20 ms: no voice is playing when the sequence hands back."""
+    measured_sixty_frames_a_second(mocker)
+    press = pygame.event.Event(pygame.KEYDOWN, key=pygame.K_SPACE)
+
+    audio, _cues, outcome = play_for_real(
+        background=BackgroundPattern.TEST_PATTERN,
+        doors=QuietDoors(events_at_pump={30: press}),
+        run_async=run_async,
+    )
+
+    assert outcome is PowerOnOutcome.SKIPPED
+    assert audio.diagnostics().voices_playing == 0
+    audio.close(wait_seconds=0.0)
+
+
+@pytest.mark.draws_frames
+@pytest.mark.parametrize('run_async', [False, True], ids=['blocking', 'async'])
+def test_closing_the_window_during_the_play_out_leaves_no_voice_sounding(mocker, run_async):
+    """A QUIT while the tail fades is the outcome, and the sound is silenced with it."""
+    measured_sixty_frames_a_second(mocker)
+    sequence_frames = math.ceil(SEQUENCE_SECONDS / FRAME_SECONDS)
+
+    audio, _cues, outcome = play_for_real(
+        background=BackgroundPattern.TEST_PATTERN,
+        doors=QuietDoors(events_at_pump={sequence_frames + 3: pygame.event.Event(pygame.QUIT)}),
+        run_async=run_async,
+    )
+
+    assert outcome is PowerOnOutcome.QUIT
     assert audio.diagnostics().voices_playing == 0
     audio.close(wait_seconds=0.0)
 
@@ -882,7 +990,7 @@ class TestInRealRuns:
     """The engine plays the sound with the picture, and only then (AUD-CRT-002)."""
 
     @pytest.mark.draws_frames
-    def test_the_power_on_plays_its_sound_and_carries_the_tail_into_the_game(
+    def test_the_power_on_plays_its_sound_and_fades_the_tail_on_the_intro_screen(
         self, mocker, channel_calls
     ):
         engine = build_engine(mocker, extra_arguments=('--crt-power-on', 'on'))
@@ -894,6 +1002,27 @@ class TestInRealRuns:
         assert system_voices_started(voice_plays) == 5
         fades = [arguments for _index, arguments in calls_named(channel_calls, 'fadeout')]
         assert (TAIL_FADE_MILLISECONDS,) in fades
+
+    @pytest.mark.draws_frames
+    def test_nothing_the_power_on_started_is_sounding_when_the_game_is_built(
+        self, mocker, channel_calls
+    ):
+        """The build (like the font prompt) runs no audio update: the power-on left silence."""
+        engine = build_engine(mocker, extra_arguments=('--crt-power-on', 'on'))
+        play_the_real_sequence_without_waiting(mocker)
+        sounding_at_the_build: list[int] = []
+        real_build = game_engine_module.GameEngine._build_game
+
+        def build_and_look(game_engine, **arguments):
+            audio = game_engine.scene_manager.audio_for(game_engine=game_engine)
+            sounding_at_the_build.append(audio.diagnostics().voices_playing)
+            return real_build(game_engine, **arguments)
+
+        mocker.patch.object(game_engine_module.GameEngine, '_build_game', build_and_look)
+
+        engine.start()
+
+        assert sounding_at_the_build == [0]
 
     @pytest.mark.draws_frames
     def test_the_power_ons_audio_engine_is_the_games(self, mocker):

@@ -608,8 +608,9 @@ recorded `dt` in a replay [Fact]) only while the voice is **not paused**:
 - **Before frame 0:** voices started by the engine itself (the CRT) belong to the engine's
   *system owner*, not a scene. During the power-on, the power-on's frame loop calls
   `audio.update(dt=frame_seconds)` with its own measured frame time. Those voices are never
-  game-visible, so measured time is acceptable for them. After the power-on they persist into the
-  first scene (§10.1).
+  game-visible, so measured time is acceptable for them. The power-on plays its own tail out
+  (fades it over 500 ms of its own frames) before it hands back, so no system voice it started
+  persists into the first scene or into the steps before it (§10.1; the owner, 2026-12-28).
 
 ### 7.4 Buses
 
@@ -959,10 +960,14 @@ def render_to_file(sound: Sound, path: Path | str, *, sample_rate: int | None = 
   `start_async` (the browser's) call it, and pass the cues to the power-on, when
   `_power_on_plays()` (`should_play`) is true. The headless, replay,
   recording, audit and rebaseline rules are inherited from `should_play` [Fact].
-- **Carrying into the game:** the bars tone (or channel 3 hiss) is a system-owned, persisting
-  voice. `AudioEngine` holds a pending "fade the CRT tail" action, which the first
-  `AudioEngine.update` of frame 0 performs (`fadeout(500)`). No scene owns the voice, so scene
-  cleanup never stops it early.
+- **Playing the tail out (the owner, 2026-12-28; it replaced carrying the tail into frame 0):**
+  the bars tone (or channel 3 hiss) is a system-owned, persisting, looping voice. When the
+  sequence ran its length, `CrtPowerOnSound.finish()` fades it (`fadeout(500)`) and the power-on
+  keeps running its own frames (`frame(dt)`, which updates the audio engine) until
+  `is_sounding()` is False; only then does `play_power_on` return. The font prompt, the consent
+  screen and the game build run no audio update, so a tail carried to frame 0 sounded for as long
+  as they took (bugs/2026-12-28-power-on-tone-outlasts-the-intro.md). A QUIT during the play-out
+  skips the sound and is the outcome; a skip has already faded everything over 20 ms.
 - **Browser:** `boot.py` waits for a click before the game starts [Fact], so the audio context is
   running when the power-on plays. **[Open]** This needs a real-browser listening check
   (AUD-PORT-003), the owner's: `nox -s browser -- mr-muncher`, then click the page in Chrome and

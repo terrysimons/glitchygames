@@ -28,18 +28,6 @@ LOG = logging.getLogger('test.ai_worker')
 
 
 @pytest.fixture(autouse=True)
-def isolate_the_ai_worker_logger(mocker):
-    """Keep the stderr handler a worker run adds to 'game.ai' out of later tests.
-
-    run_ai_worker is a child process's entry point and adds its own stderr handler to the
-    'game.ai' logger (_setup_ai_worker_logging). Run in the test process, that handler would
-    outlive the test and print every later 'game.ai' record past pytest's log capture.
-    """
-    worker_logger = logging.getLogger('game.ai')
-    mocker.patch.object(worker_logger, 'handlers', new=[])
-
-
-@pytest.fixture(autouse=True)
 def an_api_call_that_takes_a_quarter_second(mocker):
     """The call's duration is read from a clock the test controls, so the logged text is exact.
 

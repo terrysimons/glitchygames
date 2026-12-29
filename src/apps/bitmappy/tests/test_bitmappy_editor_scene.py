@@ -30,6 +30,7 @@ from src.apps.bitmappy.tests.real_editor_support import open_sprite
 from src.apps.bitmappy.tests.running_editor_support import (
     RunningEditor,
     UndoingEditor,
+    load_sprite_into_open_canvas,
     running_editor_manager,
     running_editor_with_devices,
     running_editor_with_posted_input,
@@ -360,6 +361,8 @@ def mock_editor(mocker):
 
     _setup_sliders(editor, mocker)
     _setup_canvas(editor, mocker)
+    # Nothing unsaved (the canvas answers one fingerprint every time): a new canvas asks nothing
+    editor._saved_content_fingerprint = editor.canvas.content_fingerprint()
     _setup_editor_state(editor, mocker)
     _setup_ai_state(editor, mocker)
 
@@ -3577,6 +3580,8 @@ class TestOnLeftMouseButtonDownEvent:
         )
         other_sprite = mocker.Mock(spec=['on_left_mouse_button_down_event'])
         mock_editor.sprites_at_position = mocker.Mock(return_value=[other_sprite])
+        # The press asks whether each sprite is still in the scene: a real group, not a mock
+        mock_editor.all_sprites = pygame.sprite.LayeredDirty()
         mock_editor.film_strip_scroll_offset = 3
         event = _make_event(pos=(15, 562), button=1)
 
@@ -4481,6 +4486,7 @@ class TestCanvasRedrawInTheRealEditor:
         assert _drawn_rgb_at(idle_editor.scene, x=0, y=0) == PAINT_RGB
 
         idle_editor.scene.on_new_file_event('3x2')
+        idle_editor.discard_changes_if_asked()
 
         canvas = idle_editor.scene.canvas
         assert (canvas.pixels_across, canvas.pixels_tall) == (3, 2)
@@ -4679,11 +4685,11 @@ class TestUndoHistoryStartsOverInTheRealEditor:
             tmp_path / 'second.toml',
             dark_color=GREEN_RGB,
         )
-        idle_editor.scene.canvas.on_load_file_event(first_sprite)
+        load_sprite_into_open_canvas(idle_editor.scene.canvas, first_sprite)
         _paint_pixel(idle_editor, x=0, y=0, color=(*PAINT_RGB, 255))
         assert idle_editor.undo_steps() > 0, 'precondition: the paint is undoable'
 
-        idle_editor.scene.canvas.on_load_file_event(second_sprite)
+        load_sprite_into_open_canvas(idle_editor.scene.canvas, second_sprite)
         loaded_pixels = _frame_pixel_data(idle_editor.scene)
         idle_editor.scene.handle_undo()
 
@@ -4699,14 +4705,14 @@ class TestUndoHistoryStartsOverInTheRealEditor:
             tmp_path / 'second.toml',
             dark_color=GREEN_RGB,
         )
-        idle_editor.scene.canvas.on_load_file_event(first_sprite)
+        load_sprite_into_open_canvas(idle_editor.scene.canvas, first_sprite)
         _paint_pixel(idle_editor, x=1, y=1, color=(*PAINT_RGB, 255))
         idle_editor.scene.handle_undo()
         assert any(idle_editor.scene.undo_redo_manager.frame_redo_stacks.values()), (
             'precondition: the paint is redoable'
         )
 
-        idle_editor.scene.canvas.on_load_file_event(second_sprite)
+        load_sprite_into_open_canvas(idle_editor.scene.canvas, second_sprite)
         loaded_pixels = _frame_pixel_data(idle_editor.scene)
         idle_editor.scene.handle_redo()
 
@@ -4727,7 +4733,7 @@ class TestUndoHistoryStartsOverInTheRealEditor:
         until every step A recorded would have been undone.
         """
         first_sprite = _write_two_animation_sprite(tmp_path / 'first.toml', dark_color=DARK_RGB)
-        bitmap_editor.canvas.on_load_file_event(first_sprite)
+        load_sprite_into_open_canvas(bitmap_editor.canvas, first_sprite)
         bitmap_editor.film_strip_coordinator.add_new_animation()
         assert 'strip_3' in bitmap_editor.canvas.animated_sprite.animations
         second_sprite = tmp_path / 'second.toml'
@@ -4738,7 +4744,7 @@ class TestUndoHistoryStartsOverInTheRealEditor:
 
         steps_recorded_for_the_first_sprite = len(bitmap_editor.undo_redo_manager.undo_stack)
 
-        bitmap_editor.canvas.on_load_file_event(str(second_sprite))
+        load_sprite_into_open_canvas(bitmap_editor.canvas, str(second_sprite))
         for _ in range(steps_recorded_for_the_first_sprite):
             bitmap_editor.handle_undo()
 
@@ -4750,7 +4756,8 @@ class TestUndoHistoryStartsOverInTheRealEditor:
         tmp_path,
     ):
         """The new history still knows the frame the load showed, so a selection undoes to it."""
-        bitmap_editor.canvas.on_load_file_event(
+        load_sprite_into_open_canvas(
+            bitmap_editor.canvas,
             _write_two_animation_sprite(tmp_path / 'loaded.toml', dark_color=GREEN_RGB),
         )
 
@@ -4770,7 +4777,7 @@ class TestUndoHistoryStartsOverInTheRealEditor:
         _paint_pixel(idle_editor, x=1, y=1, color=(*PAINT_RGB, 255))
         assert idle_editor.undo_steps() > 0, 'precondition: the paint is undoable'
 
-        idle_editor.scene.canvas.on_load_file_event(str(tmp_path / 'missing.toml'))
+        load_sprite_into_open_canvas(idle_editor.scene.canvas, str(tmp_path / 'missing.toml'))
         idle_editor.scene.handle_undo()
 
         idle_editor.scene.canvas.force_redraw()
@@ -4796,7 +4803,8 @@ class TestUndoHistoryStartsOverInTheRealEditor:
         )
 
         second_sprite = tmp_path / 'second.toml'
-        idle_editor.scene.canvas.on_load_file_event(
+        load_sprite_into_open_canvas(
+            idle_editor.scene.canvas,
             _write_two_animation_sprite(second_sprite, dark_color=GREEN_RGB),
         )
 
@@ -4823,7 +4831,7 @@ class TestUndoHistoryStartsOverInTheRealEditor:
         idle_editor.choose_color(PAINT_RGB)
         idle_editor.mouse_down((canvas.rect.x + 1, canvas.rect.y + 1))
 
-        scene.canvas.on_load_file_event(str(second_sprite))
+        load_sprite_into_open_canvas(scene.canvas, str(second_sprite))
         idle_editor.mouse_up((0, 0))
 
         assert not scene.undo_redo_manager.frame_undo_stacks
@@ -4836,6 +4844,7 @@ class TestUndoHistoryStartsOverInTheRealEditor:
         assert idle_editor.undo_steps() > 0, 'precondition: the paint is undoable'
 
         idle_editor.scene.on_new_file_event('32x32')
+        idle_editor.discard_changes_if_asked()
         new_canvas_pixels = _frame_pixel_data(idle_editor.scene)
         idle_editor.scene.handle_undo()
 
@@ -6680,3 +6689,104 @@ class TestAWidgetPressedInTheEditorAndLetGoOfElsewhere:
             ] == expected_choices
             assert [item.name for item in items if item.is_active] == []
             assert scene.has_keyboard_focus() is False
+
+
+class _EditorEventWatcher(pygame.sprite.DirtySprite):
+    """A pygame sprite taking the editor's motion, drag and release, noting what it was handed.
+
+    ``removes`` is the sprite it takes out of the scene while handling the event named by
+    ``removing_in``.
+    """
+
+    def __init__(self, *, rect: pygame.Rect, layer: int) -> None:
+        super().__init__()
+        self.image = pygame.Surface(rect.size)
+        self.rect = rect
+        self._layer = layer
+        self.removes: _EditorEventWatcher | None = None
+        self.removing_in: str | None = None
+        self.handed: list[str] = []
+
+    def _take(self, handler_name: str) -> None:
+        self.handed.append(handler_name)
+        if self.removing_in == handler_name and self.removes is not None:
+            self.removes.kill()
+
+    def on_mouse_motion_event(self, event: object) -> None:
+        """Note the motion."""
+        self._take('on_mouse_motion_event')
+
+    def on_mouse_drag_event(self, event: object, trigger: object) -> None:
+        """Note the drag."""
+        self._take('on_mouse_drag_event')
+
+    def on_mouse_button_up_event(self, event: object) -> None:
+        """Note the release."""
+        self._take('on_mouse_button_up_event')
+
+
+@pytest.mark.draws_frames
+@pytest.mark.parametrize(
+    'handler_name', ['on_mouse_motion_event', 'on_mouse_drag_event', 'on_mouse_button_up_event']
+)
+def test_a_sprite_the_editor_removed_during_an_event_gets_no_more_of_it(handler_name):
+    """Removed means skipped (the owner, 2026-12-28): the editor's own sprite loops follow it.
+
+    The first watcher removes the second while it handles the event, so the second, already out
+    of the scene, is not handed the rest of that same event.
+    """
+    with running_editor_with_posted_input(UndoingEditor) as editor:
+        place = editor.empty_place()
+        rect = pygame.Rect(place[0] - 3, place[1] - 3, 6, 6)
+        remover = _EditorEventWatcher(rect=rect, layer=50)
+        victim = _EditorEventWatcher(rect=rect.copy(), layer=51)
+        remover.removes = victim
+        remover.removing_in = handler_name
+        editor.scene.all_sprites.add(remover, victim)
+        editor.run_frame()
+
+        editor.mouse_down(place)
+        editor.move_mouse(place, buttons=(1, 0, 0))
+        editor.mouse_up(place)
+
+        assert handler_name in remover.handed
+        assert not victim.alive()
+        assert handler_name not in victim.handed
+
+
+class _RightReleaseWatcher(pygame.sprite.DirtySprite):
+    """A pygame sprite taking only the right release, which it does not take (returns False)."""
+
+    def __init__(self, *, rect: pygame.Rect, layer: int) -> None:
+        super().__init__()
+        self.image = pygame.Surface(rect.size)
+        self.rect = rect
+        self._layer = layer
+        self.removes: _RightReleaseWatcher | None = None
+        self.released = 0
+
+    def on_right_mouse_button_up_event(self, event: object) -> bool:
+        """Note the release, remove the other sprite, and leave the release to the next."""
+        self.released += 1
+        if self.removes is not None:
+            self.removes.kill()
+        return False
+
+
+@pytest.mark.draws_frames
+def test_a_sprite_removed_by_an_earlier_right_release_handler_is_not_asked():
+    """The editor asks each sprite under a right release in turn; a removed one is skipped."""
+    with running_editor_with_posted_input(UndoingEditor) as editor:
+        place = editor.empty_place()
+        rect = pygame.Rect(place[0] - 3, place[1] - 3, 6, 6)
+        remover = _RightReleaseWatcher(rect=rect, layer=50)
+        victim = _RightReleaseWatcher(rect=rect.copy(), layer=51)
+        remover.removes = victim
+        editor.scene.all_sprites.add(remover, victim)
+        editor.run_frame()
+
+        editor.press_button(place, button=3)
+
+        assert remover.released >= 1
+        assert not victim.alive()
+        assert victim.released == 0

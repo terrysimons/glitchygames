@@ -20,7 +20,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterable, Iterator
 
 
 def sprite_method(sprite: object, method_name: str) -> Callable[..., object] | None:
@@ -62,3 +62,33 @@ def call_sprite_handler(sprite: object, handler_name: str, *arguments: object) -
         return False
     handler(*arguments)
     return True
+
+
+def skipping_removed[Item](
+    items: Iterable[Item], *, still_present: Callable[[Item], bool]
+) -> Iterator[Item]:
+    """Walk a snapshot of items, skipping each one a callback removed since the walk began.
+
+    The rule for every dispatch that calls handlers while walking a copy of a list (the owner,
+    2026-12-28, "removed means skipped", as for collisions): an item that was present when the
+    walk began and no longer is, is not reached; one removed and added back is present when
+    reached, so it is; one added during the walk is not in the snapshot, so it waits for the
+    next event. An item that was not present at the start (a sprite handed an event without
+    being in the scene's group) is reached, as it was before.
+
+    Presence is asked as each item is reached, so a callback's removal of a later item is seen.
+
+    Args:
+        items: What to walk: a snapshot is taken when the walk starts (its first item).
+        still_present: Whether an item is still where it was (``sprite in group``).
+
+    Yields:
+        Each item of the snapshot not removed since the walk began.
+
+    """
+    snapshot = list(items)
+    present_at_start = {id(item) for item in snapshot if still_present(item)}
+    for item in snapshot:
+        if id(item) in present_at_start and not still_present(item):
+            continue
+        yield item

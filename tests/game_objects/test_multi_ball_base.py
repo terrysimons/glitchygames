@@ -11,15 +11,21 @@ processed multiple times while balls are still overlapping.
 import logging
 import math
 import random
-import time
 
-import pygame
-
-from glitchygames.display_mode import set_display_mode
+from glitchygames import clock
 from glitchygames.game_objects.ball import BallSprite
-from tests.game_objects.ball_helpers import drawn_position
+from tests.game_objects.ball_helpers import drawn_position, place_ball, separate_balls
 
 LOG = logging.getLogger(__name__)
+
+# The three scenarios the multi-ball sweeps run: (name, ball collisions on, ball bouncing on)
+WALL_ONLY = ('Wall Bounce Only', False, False)
+COLLISION_BOUNCE = ('Wall Bounce + Ball Collision Bounce', True, True)
+COLLISION_CLIP = ('Wall Bounce + Ball Collision Clip', True, False)
+SCENARIOS = (WALL_ONLY, COLLISION_BOUNCE, COLLISION_CLIP)
+
+# Float rounding over thousands of collisions stays far below this fraction of the energy
+ENERGY_TOLERANCE = 1e-9
 
 # Number of frames to suppress re-detection of the same ball pair after a collision.
 # This prevents duplicate collision processing when bounding boxes overlap across
@@ -37,9 +43,12 @@ class MultiBallTestBase:
         *,
         enable_ball_collisions=False,
         enable_ball_bouncing=False,
+        seed=42,
     ):
         """Initialize multi-ball test base with configuration parameters."""
         self.test_name = test_name
+        # Its own generator: the global one would move, and the balls differ, with the test order
+        self.draws = random.Random(seed)
         self.num_balls = num_balls
         self.enable_ball_collisions = enable_ball_collisions
         self.enable_ball_bouncing = enable_ball_bouncing
@@ -62,14 +71,26 @@ class MultiBallTestBase:
                 bounce_top_bottom=True,
                 bounce_left_right=True,
             )
-            assert ball.rect is not None
-            ball.rect.x = random.randint(50, 750)
-            ball.rect.y = random.randint(50, 550)
-            ball.speed.x = random.uniform(-150, 150)
-            ball.speed.y = random.uniform(-150, 150)
+            place_ball(
+                ball, world_x=self.draws.randint(50, 750), world_y=self.draws.randint(50, 550)
+            )
+            ball.speed.x = self.draws.uniform(-150, 150)
+            ball.speed.y = self.draws.uniform(-150, 150)
             self.balls.append(ball)
 
         self.initial_energy = self._compute_total_energy()
+
+    def energy_drift_fraction(self):
+        """Return how far the balls' total energy moved from its start, as a fraction of it.
+
+        Walls and elastic collisions flip and exchange velocity components and clipping balls
+        keep theirs, so the total never changes but for float rounding.
+
+        Returns:
+            float: abs(final - initial) / initial.
+
+        """
+        return abs(self._compute_total_energy() - self.initial_energy) / self.initial_energy
 
     def _compute_total_energy(self):
         """Compute total kinetic energy (proportional) for all alive balls.
@@ -222,11 +243,7 @@ class MultiBallTestBase:
         overlap = collision_distance - distance
         if overlap > 0:
             separation_distance = overlap + 2.0
-            half_separation = separation_distance * 0.5
-            ball1.rect.x -= round(nx * half_separation)
-            ball1.rect.y -= round(ny * half_separation)
-            ball2.rect.x += round(nx * half_separation)
-            ball2.rect.y += round(ny * half_separation)
+            separate_balls(ball1, ball2, normal_x=nx, normal_y=ny, distance=separation_distance)
 
         return True
 
@@ -279,10 +296,9 @@ class MultiBallTestBase:
         LOG.debug('=== %s ===', self.test_name)
         LOG.debug('Testing at %s FPS for %s seconds...', fps, duration_seconds)
 
-        # Initialize pygame
-        pygame.init()
-        set_display_mode(size=(800, 600))
-
+        # The harness already gives every test an 800x600 display showing the canvas pattern: a
+        # new mode here would blank it (and pygame.quit() at the end hid that from the black-frame
+        # check)
         # Set up balls
         self.setup_balls()
         self.print_initial_state()
@@ -300,7 +316,7 @@ class MultiBallTestBase:
         )
 
         # Track statistics
-        start_time = time.time()
+        start_time = clock.measured_seconds()
         total_wall_bounces = 0
         total_ball_collisions = 0
         frame_count = 0
@@ -332,7 +348,7 @@ class MultiBallTestBase:
                     total_ball_collisions,
                 )
 
-        total_time = time.time() - start_time
+        total_time = clock.measured_seconds() - start_time
         final_alive = sum(1 for ball in self.balls if ball.alive())
 
         self.print_results(
@@ -342,8 +358,6 @@ class MultiBallTestBase:
             total_wall_bounces,
             total_ball_collisions,
         )
-
-        pygame.quit()
 
         return final_alive, total_wall_bounces, total_ball_collisions
 
@@ -402,3 +416,50 @@ class MultiBallTestBase:
                     '  Ball-to-ball collision clipping working (%s collisions)',
                     ball_collisions,
                 )
+
+
+def run_scenario(*, scenario, num_balls, fps, duration_seconds, seed):
+    """Run one multi-ball scenario and check what the sweep scripts claimed of every run.
+
+    The claims (the scripts printed ball deaths as failures): every ball survives, and the
+    balls' total energy is conserved (see ``energy_drift_fraction``).
+
+    Returns:
+        tuple: The test (to read more from) and (alive, wall_bounces, ball_collisions).
+
+    """
+    scenario_name, enable_collisions, enable_bouncing = scenario
+    test = MultiBallTestBase(
+        test_name=f'{scenario_name} - {num_balls} balls @ {fps} FPS',
+        num_balls=num_balls,
+        enable_ball_collisions=enable_collisions,
+        enable_ball_bouncing=enable_bouncing,
+        seed=seed,
+    )
+    alive, wall_bounces, ball_collisions = test.run_test(fps, duration_seconds)
+    assert alive == num_balls, f'{scenario_name}: {alive}/{num_balls} balls alive (seed {seed})'
+    assert test.energy_drift_fraction() < ENERGY_TOLERANCE, (
+        f'{scenario_name}: energy drifted by {test.energy_drift_fraction():.3e} (seed {seed})'
+    )
+    return test, (alive, wall_bounces, ball_collisions)
+
+
+def test_setup_balls_puts_each_ball_where_the_test_drew_it():
+    """Each ball starts at the position the setup drew for it, not at its serve position.
+
+    A ball is a world sprite: its position is world_x/world_y and the engine rebuilds its rect
+    from them, so a start position written to rect never took effect and every ball started
+    where reset() served it (plans/future-work.md, the multi-ball tests' row).
+    """
+    seed = 20261228
+    test = MultiBallTestBase('placement', num_balls=5, seed=seed)
+    test.setup_balls()
+
+    expected_draws = random.Random(seed)
+    for ball in test.balls:
+        drawn_x = expected_draws.randint(50, 750)
+        drawn_y = expected_draws.randint(50, 550)
+        expected_draws.uniform(-150, 150)
+        expected_draws.uniform(-150, 150)
+        assert (ball.world_x, ball.world_y) == (drawn_x, drawn_y)
+        assert drawn_position(ball) == (drawn_x, drawn_y)

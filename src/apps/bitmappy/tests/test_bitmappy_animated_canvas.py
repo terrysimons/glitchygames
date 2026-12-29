@@ -5,6 +5,7 @@ to work with animated sprites, including frame selection, editing, and film stri
 """
 
 import sys
+import tomllib
 from typing import cast
 
 import pygame
@@ -335,3 +336,38 @@ class TestAnimatedCanvasSpriteEdgeCases:
 
 if __name__ == '__main__':
     sys.exit(pytest.main([__file__, '-v']))
+
+
+# Names a player can type into the film strip: each holds a character TOML text must escape
+HOSTILE_ANIMATION_NAMES = [
+    pytest.param('say "hi"', id='quote'),
+    pytest.param('back\\slash', id='backslash'),
+    pytest.param('two\nlines', id='newline'),
+    pytest.param('tab\there', id='tab'),
+    pytest.param('\u2588 block \u00fcn\u00ef \u2603', id='block-and-unicode'),
+    pytest.param('"\\\n"', id='all-three'),
+    pytest.param('', id='empty'),
+]
+
+
+class TestBitmappySavesAnimationNamesAsTheyAre:
+    """Bitmappy's save writes any animation name as TOML that loads back to the same name.
+
+    Test gap closed: no test saved a hostile name through the editor's own save path (the Save
+    dialog's callback), so a writer building ``namespace = "{name}"`` by hand would have passed.
+    """
+
+    @pytest.mark.parametrize('name', HOSTILE_ANIMATION_NAMES)
+    def test_the_saved_file_loads_back_with_the_name(self, bitmap_editor, tmp_path, name):
+        """A renamed animation is saved with the name's own text,."""
+        sprite = bitmap_editor.canvas.animated_sprite
+        (original_name,) = sprite.animations
+        sprite.rename_animation(old_name=original_name, new_name=name)
+        assert list(sprite.animations) == [name]
+        saved_file = tmp_path / 'hostile.toml'
+
+        bitmap_editor.save_to_named_file(str(saved_file))
+
+        written = tomllib.loads(saved_file.read_text(encoding='utf-8'))
+        assert [animation.get('namespace') for animation in written['animation']] == [name]
+        assert list(AnimatedSprite(str(saved_file)).animation_data) == [name]

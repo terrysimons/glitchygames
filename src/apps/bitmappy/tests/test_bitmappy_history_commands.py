@@ -9,6 +9,7 @@ tests check what execute and undo do to the frames, pixels and controller state.
 import pygame
 import pytest
 from src.apps.bitmappy.tests.real_editor_support import open_sprite
+from src.apps.bitmappy.tests.running_editor_support import load_sprite_into_open_canvas
 
 from bitmappy.controllers.modes import ControllerMode, ModeSwitcher
 from bitmappy.history.commands import (
@@ -236,7 +237,7 @@ def two_frame_editor(bitmap_editor, tmp_path):
         '[colors."."]\nred = 255\ngreen = 255\nblue = 255\n',
         encoding='utf-8',
     )
-    bitmap_editor.canvas.on_load_file_event(str(sprite_path))
+    load_sprite_into_open_canvas(bitmap_editor.canvas, str(sprite_path))
     return bitmap_editor
 
 

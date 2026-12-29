@@ -16,7 +16,7 @@ import pygame
 
 from glitchygames.display_mode import set_display_mode
 from glitchygames.game_objects.ball import BallSprite
-from tests.game_objects.ball_helpers import drawn_position
+from tests.game_objects.ball_helpers import drawn_position, place_ball, separate_balls
 
 # Tolerance for floating-point energy comparison.
 # The collision math (normal decomposition + exchange) is exact in theory.
@@ -112,11 +112,7 @@ def _handle_elastic_collision(ball1, ball2):
     overlap = collision_distance - distance
     if overlap > 0:
         separation_distance = overlap + 2.0  # Extra buffer to prevent sticking
-        half_separation = separation_distance * 0.5
-        ball1.rect.x -= round(nx * half_separation)
-        ball1.rect.y -= round(ny * half_separation)
-        ball2.rect.x += round(nx * half_separation)
-        ball2.rect.y += round(ny * half_separation)
+        separate_balls(ball1, ball2, normal_x=nx, normal_y=ny, distance=separation_distance)
 
     return True
 
@@ -136,9 +132,7 @@ def _create_random_balls(num_balls):
             bounce_top_bottom=True,
             bounce_left_right=True,
         )
-        assert ball.rect is not None
-        ball.rect.x = draws.randint(100, 700)
-        ball.rect.y = draws.randint(100, 500)
+        place_ball(ball, world_x=draws.randint(100, 700), world_y=draws.randint(100, 500))
         ball.speed.x = draws.uniform(-150, 150)
         ball.speed.y = draws.uniform(-150, 150)
         balls.append(ball)

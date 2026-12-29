@@ -24,6 +24,7 @@ from glitchygames.checks import required
 from glitchygames.process import end_with_the_parent
 from glitchygames.sprites.pixel_utils import normalize_pixel_rows
 from glitchygames.sprites.sprite_toml import NOT_VALID_TOML
+from glitchygames.worker_log_relay import send_logs_to_parent
 
 from .constants import (
     AI_BASE_DELAY,
@@ -44,6 +45,7 @@ from .training_library import ai_training_library
 if TYPE_CHECKING:
     import multiprocessing
     from collections.abc import Callable
+    from multiprocessing.connection import Connection
 
     import tenacity
 
@@ -52,19 +54,16 @@ if TYPE_CHECKING:
 
 
 def _setup_ai_worker_logging() -> logging.Logger:
-    """Set up logging for AI worker process.
+    """Name the AI worker's logger and log its start.
+
+    The records are not written here: ``run_ai_worker_process`` sends everything the worker logs
+    to the editor's logging (``send_logs_to_parent``), so the worker's lines reach the game's log.
 
     Returns:
         logging.Logger: The result.
 
     """
     log = logging.getLogger('game.ai')
-
-    if not log.handlers:
-        handler = logging.StreamHandler()
-        formatter = logging.Formatter('%(name)s - %(levelname)s - %(message)s')
-        handler.setFormatter(formatter)
-        log.addHandler(handler)
 
     log.info('AI worker process initializing...')
     log.debug('AI_MODEL: %s', AI_MODEL)
@@ -615,6 +614,8 @@ def _extract_response_content(response: ChatResponse, log: logging.Logger) -> AI
 def run_ai_worker_process(
     request_queue: multiprocessing.Queue[AIRequest | None],
     response_queue: multiprocessing.Queue[tuple[str, AIResponse]],
+    log_connection: Connection,
+    log_level: int,
 ) -> None:
     """Run the AI worker as the editor's background process (AIManager's Process target).
 
@@ -625,12 +626,18 @@ def run_ai_worker_process(
     An editor that was killed sends no message, so the worker also ends as soon as the editor
     has, whatever it is doing (``end_with_the_parent``).
 
+    Everything the worker logs goes to the editor's logging through ``log_connection``
+    (glitchygames/worker_log_relay.py), not to the worker's own standard error.
+
     Args:
         request_queue: Queue to receive requests from (None asks the worker to exit).
         response_queue: Queue to send responses to.
+        log_connection: The editor's ``WorkerLogRelay`` pipe, which the worker's records go into.
+        log_level: The relay's ``worker_level``: the worker sends nothing below it.
 
     """
     end_with_the_parent()
+    send_logs_to_parent(log_connection, level=log_level)
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     run_ai_worker(request_queue, response_queue)
 

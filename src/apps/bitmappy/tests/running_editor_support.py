@@ -24,12 +24,14 @@ from glitchygames import events
 from glitchygames.checks import required
 from glitchygames.input.devices import ReplayController, ReplayJoystick
 from glitchygames.input.input_devices import ConnectedInputDevice, InputMode
+from glitchygames.ui.dialogs import ConfirmationDialogScene
 from tests.running_game_support import RunningGame
 
 if TYPE_CHECKING:
     from collections.abc import Generator, Sequence
     from pathlib import Path
 
+    from bitmappy.animated_canvas import AnimatedCanvasSprite
     from glitchygames.input.devices import DeviceDescriptor
     from glitchygames.replay.tools.golden_traces import GoldenTraceEngine
     from glitchygames.replay.tools.scripted_sessions import PostedPolledInput
@@ -57,6 +59,21 @@ class RunningEditor(RunningGame):
         return len(undo_redo.undo_stack) + sum(
             len(stack) for stack in undo_redo.frame_undo_stacks.values()
         )
+
+    def discard_changes_if_asked(self) -> None:
+        """Answer the replace prompt with Discard changes, when a replacement of the sprite asked.
+
+        For a test about what a load, drop, New or AI sprite does, not about the prompt (its own
+        tests are test_bitmappy_replace_prompt.py): over unsaved changes the editor asks first,
+        and the player lets the replacement go ahead. Nothing asked: nothing happens. A frame
+        runs first: the prompt is the active scene from the frame after the one that asked.
+        """
+        self.settle()
+        if isinstance(self.manager.active_scene, ConfirmationDialogScene):
+            for key in (pygame.K_RIGHT, pygame.K_RETURN):
+                self.key_down(key)
+                self.key_up(key)
+            self.settle()
 
     def strip_sprite(self, animation: str):
         """The film strip sprite kept under an animation's name.
@@ -384,6 +401,31 @@ class UndoingEditor(RunningEditor):
             for name, frames in self.scene.canvas.animated_sprite.animation_data.items()
         }
         return frames_by_animation, (self.scene.selected_animation, self.scene.selected_frame)
+
+
+def load_sprite_into_open_canvas(
+    canvas: AnimatedCanvasSprite, source: events.HashableEvent | str
+) -> bool:
+    """Load a sprite file straight into a real editor's canvas, as test set-up.
+
+    The canvas refuses a load unless the editor's replace guard is open (the guard's ``proceed``
+    opens it), so this opens it for the one load: a test that sets a sprite up, or one that is
+    about the load itself, not about asking. Tests of the asking go through the editor's own
+    entry points with posted input (test_bitmappy_replace_prompt.py).
+
+    Args:
+        canvas: The editor's canvas.
+        source: The file's path, or the load event naming it.
+
+    Returns:
+        bool: What the canvas's load answered (True when it loaded).
+
+    """
+    editor = canvas.parent_scene
+    if editor is None:
+        return canvas.on_load_file_event(source)
+    with editor.replacing_content():
+        return canvas.on_load_file_event(source)
 
 
 @contextlib.contextmanager

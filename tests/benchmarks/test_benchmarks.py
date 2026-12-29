@@ -83,9 +83,8 @@ class TestBallPhysicsBenchmarks:
 
         """
         ball = BallSprite()
-        assert ball.rect is not None
-        ball.rect.x = 400
-        ball.rect.y = 300
+        ball.world_x = 400.0
+        ball.world_y = 300.0
         ball.speed.x = 200.0
         ball.speed.y = 150.0
         return ball
@@ -132,8 +131,7 @@ class TestBallPhysicsBenchmarks:
         """Benchmark boundary collision detection when ball hits a wall."""
         ball = self._create_ball_at_center()
         # Position ball at top boundary to trigger bounce
-        assert ball.rect is not None
-        ball.rect.y = 0
+        ball.world_y = 0.0
         ball.speed.y = -100.0
 
         benchmark(ball.dt_tick, DT_60FPS)

@@ -178,3 +178,16 @@ re-recorded, and review the diff: `uv run python -m scripts.record_sprite_finger
 sprite file to git first). A tomlkit upgrade that changes its layout fails the writer-text test
 with no art change: re-take then too. Never re-take them to make an unintended change pass.
 Details: docs/architecture/playback/testing.md.
+
+## A world sprite is placed by `world_x`/`world_y`, never by its rect
+
+The engine rebuilds a world sprite's `rect` from its `world_x`/`world_y` before every render, so a
+test that writes the rect places nothing the sprite moves from (the multi-ball tests started
+every ball at its serve position that way:
+bugs/2026-12-28-multi-ball-tests-wrote-the-rect-of-world-balls.md).
+`tests/test_world_sprite_rect_writes_guard.py` fails any write to the rect of a world sprite under
+a `tests/` folder (found from the source; its docstring lists what it misses).
+Place a ball with `tests/game_objects/ball_helpers.py` (`place_ball`, `place_ball_image_center`,
+`place_ball_center`, `separate_balls`) and read where it is drawn with `drawn_position`. A test
+about a stale rect leaves the rect alone and asserts that it is stale; one about a missing rect
+uses `mocker.patch.object`.

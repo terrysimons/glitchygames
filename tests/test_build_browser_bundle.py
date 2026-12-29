@@ -18,6 +18,7 @@ import threading
 import tomllib
 import urllib.request
 import zipfile
+from html.parser import HTMLParser
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Final
@@ -1465,6 +1466,13 @@ BROWSER_UNREACHED_STARTS: Final[dict[str, UnreachedStart]] = {
         gate=(
             'create_link makes no link while Lucid Circuit is off, and it is unavailable in '
             'the browser'
+        ),
+    ),
+    'glitchygames.worker_log_relay:WorkerLogRelay.start': UnreachedStart(
+        calls=('threading.Thread',),
+        gate=(
+            'only AIManager.setup makes a relay, after ai_off_reason(): Lucid Circuit is '
+            'unavailable in the browser (feature_flags.lucid_circuit_availability)'
         ),
     ),
     'glitchygames.ai_link:AiLink._start_service': UnreachedStart(
@@ -2977,3 +2985,62 @@ class TestTheSubmoduleIsCheckedOut:
         assert 'Could not check out third_party/pygame-ce' in output
         assert 'git submodule update --init third_party/pygame-ce' in output
         assert '--wheel' in output
+
+
+class PageChrome(HTMLParser):
+    """What a game's page holds beside its canvas: each element's tag, id, attributes, parents."""
+
+    def __init__(self) -> None:
+        """Start with an empty page."""
+        super().__init__()
+        self.open_ids: list[str] = []
+        self.elements: list[tuple[str, dict[str, str | None], tuple[str, ...], str]] = []
+        self._open_elements: list[int] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        """Note the element and which ids it is inside."""
+        attributes = dict(attrs)
+        if tag in {'meta', 'link', 'br', 'img', 'input'}:
+            return  # void elements have no end tag
+        self._open_elements.append(len(self.elements))
+        self.elements.append((tag, attributes, tuple(self.open_ids), ''))
+        self.open_ids.append(attributes.get('id') or '')
+
+    def handle_endtag(self, tag: str) -> None:
+        """Leave the element."""
+        del tag
+        self.open_ids.pop()
+        self._open_elements.pop()
+
+    def handle_data(self, data: str) -> None:
+        """Add text to the innermost open element."""
+        if self._open_elements:
+            index = self._open_elements[-1]
+            tag, attributes, parents, text = self.elements[index]
+            self.elements[index] = (tag, attributes, parents, text + data)
+
+
+@pytest.mark.parametrize('game', sorted(GAMES))
+def test_every_game_page_has_the_clear_saved_data_button_beside_the_title(game: str) -> None:
+    """Each game's built page has one disabled button, outside the canvas, by the game's title.
+
+    The owner (2026-12-28): a button on each game's page that deletes the glitchygames data in
+    the browser, for testing. It is page chrome (never inside the canvas's frame), starts
+    disabled (the page enables it once the storage is mounted: browser_storage.py) and sits in
+    the same header as the game's title.
+    """
+    template = (build_browser_bundle.BROWSER_DIRECTORY / 'index.html').read_text(encoding='utf-8')
+    chrome = PageChrome()
+    chrome.feed(render_page(template=template, game=game))
+
+    buttons = [element for element in chrome.elements if element[1].get('id') == 'clear-saved-data']
+    assert len(buttons) == 1
+    tag, attributes, parents, text = buttons[0]
+    assert tag == 'button'
+    assert attributes.get('type') == 'button'
+    assert 'disabled' in attributes
+    assert text == 'Clear saved data'
+    assert 'frame' not in parents
+    (title,) = [element for element in chrome.elements if element[1].get('id') == 'game-title']
+    assert title[3] == GAMES[game].title
+    assert title[2] == parents

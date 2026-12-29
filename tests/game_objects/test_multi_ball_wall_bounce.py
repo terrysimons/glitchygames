@@ -10,7 +10,7 @@ import pygame
 
 from glitchygames.display_mode import set_display_mode
 from glitchygames.game_objects.ball import BallSprite
-from tests.game_objects.ball_helpers import drawn_position
+from tests.game_objects.ball_helpers import drawn_position, place_ball
 
 LOG = logging.getLogger(__name__)
 
@@ -30,9 +30,11 @@ def _create_wall_bouncing_balls(num_balls, screen_width=800, screen_height=600):
             bounce_top_bottom=True,
             bounce_left_right=True,
         )
-        assert ball.rect is not None
-        ball.rect.x = draws.randint(50, screen_width - 50)
-        ball.rect.y = draws.randint(50, screen_height - 50)
+        place_ball(
+            ball,
+            world_x=draws.randint(50, screen_width - 50),
+            world_y=draws.randint(50, screen_height - 50),
+        )
         ball.speed.x = draws.uniform(-200, 200)
         ball.speed.y = draws.uniform(-200, 200)
         balls.append(ball)
