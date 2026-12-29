@@ -186,7 +186,7 @@ def is_transparency_key_form(pixel: tuple[int, ...]) -> bool:
 
 def lookup_pixel_char(
     pixel: tuple[int, ...],
-    color_map: dict[tuple[int, ...], str],
+    color_map: Mapping[tuple[int, ...], str],
     *,
     map_uses_alpha: bool,
 ) -> str:
@@ -221,7 +221,7 @@ def lookup_pixel_char(
 
 def lookup_rgba_pixel_char(
     pixel: tuple[int, ...],
-    color_map: dict[tuple[int, ...], str],
+    color_map: Mapping[tuple[int, ...], str],
     *,
     map_uses_alpha: bool,
 ) -> str:
@@ -260,7 +260,7 @@ def lookup_rgba_pixel_char(
     return lookup_in_map((r, g, b), color_map)
 
 
-def _lookup_magenta_char(color_map: dict[tuple[int, ...], str]) -> str:
+def _lookup_magenta_char(color_map: Mapping[tuple[int, ...], str]) -> str:
     """Look up the transparency key's character: the map's entry for the key itself.
 
     Since version 2 opaque magenta is a color of its own, so neither it nor RGB magenta stands
@@ -280,7 +280,7 @@ def _lookup_magenta_char(color_map: dict[tuple[int, ...], str]) -> str:
     )
 
 
-def lookup_in_map(lookup: tuple[int, ...], color_map: dict[tuple[int, ...], str]) -> str:
+def lookup_in_map(lookup: tuple[int, ...], color_map: Mapping[tuple[int, ...], str]) -> str:
     """Look up a color tuple in the color map.
 
     Returns:
@@ -591,6 +591,37 @@ def glyph_text_codes(text: str) -> np.ndarray:
 
     """
     return np.frombuffer(text.encode('utf-32-le'), dtype=np.uint32).astype(np.int64)
+
+
+def surface_rgba_pixels(*, surface: pygame.Surface) -> list[tuple[int, int, int, int]]:
+    """Read a surface's pixels as (red, green, blue, alpha), row by row, in array reads.
+
+    The one reader of a surface's pixels (``SpriteFrame.get_pixel_data``,
+    ``sprite_text.surface_rgba_pixels``): the color and alpha planes are read whole, each
+    distinct color becomes its tuple once, and every pixel of a color shares it. A surface with no
+    alpha channel reads as fully opaque, and a colorkey is not applied: what ``Surface.get_at``
+    answers.
+
+    Args:
+        surface: The surface to read.
+
+    Returns:
+        One tuple per pixel, row-major: the first row left to right, then the next.
+
+    """
+    # pygame-ce has no surfarray.array4d (BUGS.md #87), so read the color and alpha planes
+    # separately; both are indexed [x, y], so each is turned to row-major
+    color_planes = pygame.surfarray.array3d(surface)
+    alpha_plane = pygame.surfarray.array_alpha(surface)
+    rgba = np.ascontiguousarray(
+        np.concatenate([color_planes, alpha_plane[:, :, np.newaxis]], axis=2).transpose(1, 0, 2)
+    ).reshape(-1, RGBA_COMPONENT_COUNT)
+    # Four uint8 channels are one uint32, so finding the distinct colors is one sort
+    _, first_index, inverse = np.unique(
+        rgba.view(np.uint32).reshape(-1), return_index=True, return_inverse=True
+    )
+    table = [(red, green, blue, alpha) for red, green, blue, alpha in rgba[first_index].tolist()]
+    return list(map(table.__getitem__, inverse.reshape(-1).tolist()))
 
 
 def colors_of_codes[ColorT](

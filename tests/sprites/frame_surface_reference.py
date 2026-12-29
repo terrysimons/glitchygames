@@ -28,6 +28,7 @@ from glitchygames.sprites.pixel_utils import (
     convert_pixels_to_rgb_if_possible,
     convert_pixels_to_rgba_if_needed,
     is_color_transparent,
+    lookup_pixel_char,
     needs_alpha_channel,
     opaque_surface,
 )
@@ -307,6 +308,55 @@ def frame_pixels_per_pixel(
     if needs_alpha:
         return convert_pixels_to_rgba_if_needed(raw_pixels), needs_alpha
     return convert_pixels_to_rgb_if_possible(raw_pixels), needs_alpha
+
+
+def toml_chars_per_pixel(
+    pixels: Sequence[tuple[int, ...]],
+    width: int,
+    height: int,
+    color_map: Mapping[tuple[int, ...], str],
+) -> list[str]:
+    """Write each pixel's glyph one lookup at a time, as ``_convert_pixels_to_toml_chars`` did.
+
+    ``AnimatedSprite._convert_pixels_to_toml_chars`` now finds each distinct pixel's glyph once;
+    the conservation tests compare the two on synthetic pixels and every repository sprite frame.
+
+    Returns:
+        One string per row; a place past the last pixel is a dot.
+
+    """
+    map_uses_alpha = (
+        any(len(key) == RGBA_COMPONENT_COUNT for key in color_map) if color_map else False
+    )
+    rows: list[str] = []
+    for y in range(height):
+        row_chars: list[str] = []
+        for x in range(width):
+            pixel_index = y * width + x
+            if pixel_index < len(pixels):
+                row_chars.append(
+                    lookup_pixel_char(pixels[pixel_index], color_map, map_uses_alpha=map_uses_alpha)
+                )
+            else:
+                row_chars.append('.')
+        rows.append(''.join(row_chars))
+    return rows
+
+
+def surface_pixels_per_pixel(surface: pygame.Surface) -> list[tuple[int, int, int, int]]:
+    """Read a surface one ``get_at`` at a time, as ``SpriteFrame.get_pixel_data`` did.
+
+    Returns:
+        The surface's (red, green, blue, alpha) pixels, row by row.
+
+    """
+    width, height = surface.get_size()
+    pixels: list[tuple[int, int, int, int]] = []
+    for y in range(height):
+        for x in range(width):
+            color = surface.get_at((x, y))
+            pixels.append((color.r, color.g, color.b, color.a))
+    return pixels
 
 
 def surface_identity(surface: pygame.Surface) -> tuple[object, ...]:

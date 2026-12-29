@@ -110,7 +110,12 @@ stage by stage. A static sprite's image (`BitmappySprite.inflate`) and Bitmappy'
 (`pixel_utils.create_surface_from_colors`, from a list of pixel colors: the editor's frame image
 and film-strip surface) are written the same way, and so is the alpha slider's border. The editor's two glyph decoders
 (`extract_pixel_colors`, the save's check that a frame still matches its loaded rows, and Bitmappy's
-`_glyph_colors`) read the palette once per distinct glyph too (`pixel_utils.colors_of_codes`).
+`_glyph_colors`) read the palette once per distinct glyph too (`pixel_utils.colors_of_codes`). So does
+the by-color save writer (`AnimatedSprite._convert_pixels_to_toml_chars`: each distinct pixel's glyph
+once), and a surface's pixels are read whole (`pixel_utils.surface_rgba_pixels`, behind
+`SpriteFrame.get_pixel_data` and `sprite_text.surface_rgba_pixels`). Bitmappy's pan
+(`panning.shift_pixels`, a slice per row), ASCII view and pixel-string writer (`pixel_ops`,
+`toml_processing`) work each distinct pixel once.
 
 A frame's `image` and `pixels` copy the shared surface and pixels on their first read
 (copy-on-write), so whatever a game or the editor then does with them, drawing into the surface

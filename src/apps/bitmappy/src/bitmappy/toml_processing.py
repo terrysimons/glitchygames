@@ -6,6 +6,7 @@ and TOML generation used by both the file I/O and AI integration modules.
 
 from __future__ import annotations
 
+from functools import partial
 from typing import TYPE_CHECKING
 
 from glitchygames.color import (
@@ -31,7 +32,7 @@ from .constants import (
 
 if TYPE_CHECKING:
     import logging
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -209,14 +210,16 @@ def collect_unique_colors_from_pixels(pixels: Sequence[Sequence[int]]) -> set[Sp
         are skipped.
 
     """
-    return {sprite_color(pixel) for pixel in pixels if len(pixel) >= RGB_COMPONENT_COUNT}
+    # Each distinct pixel is read once: a frame holds few colors in many pixels
+    distinct_pixels = dict.fromkeys(map(tuple, pixels))
+    return {sprite_color(pixel) for pixel in distinct_pixels if len(pixel) >= RGB_COMPONENT_COUNT}
 
 
 def build_pixel_string_from_pixels(
     pixels: Sequence[Sequence[int]],
     width: int,
     height: int,
-    color_to_glyph: dict[SpriteColor, str],
+    color_to_glyph: Mapping[SpriteColor, str],
 ) -> str:
     """Build a glyph pixel string from a flat list of pixel colors.
 
@@ -230,23 +233,20 @@ def build_pixel_string_from_pixels(
         The pixel string with newlines between rows.
 
     """
-    rows: list[str] = []
-    for y in range(height):
-        row_chars: list[str] = []
-        for x in range(width):
-            pixel_index = y * width + x
-            if pixel_index >= len(pixels):
-                # Out of bounds: transparent
-                row_chars.append(TRANSPARENT_GLYPH)
-                continue
-            color = sprite_color(pixels[pixel_index])
-            if color not in color_to_glyph:
-                # A quantized-away color takes its closest mapped color's glyph
-                color = min(color_to_glyph, key=lambda mapped: color_distance(color, mapped))
-            row_chars.append(color_to_glyph[color])
-        rows.append(''.join(row_chars))
-
-    return '\n'.join(rows)
+    # Each distinct pixel's glyph is found once and taken by pixel (a frame holds few colors in
+    # many pixels); a pixel the data lacks is transparent
+    visible_pixels = list(map(tuple, pixels[: width * height]))
+    glyph_of_pixel: dict[tuple[int, ...], str] = {}
+    for pixel in dict.fromkeys(visible_pixels):
+        color = sprite_color(pixel)
+        if color not in color_to_glyph:
+            # A quantized-away color takes its closest mapped color's glyph
+            color = min(color_to_glyph, key=partial(color_distance, color))
+        glyph_of_pixel[pixel] = color_to_glyph[color]
+    glyphs = ''.join(map(glyph_of_pixel.__getitem__, visible_pixels)).ljust(
+        width * height, TRANSPARENT_GLYPH
+    )
+    return '\n'.join(glyphs[row * width : (row + 1) * width] for row in range(height))
 
 
 def color_definitions(color_to_glyph: dict[SpriteColor, str]) -> dict[str, dict[str, int]]:

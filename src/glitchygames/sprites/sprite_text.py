@@ -9,7 +9,7 @@ temporary file is involved.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, overload
+from typing import TYPE_CHECKING, overload
 
 import pygame
 
@@ -18,6 +18,7 @@ from glitchygames.color import MAGENTA_TRANSPARENCY_KEY
 from .animated import STILL_PICTURE_DURATION, AnimatedSprite
 from .frame import SpriteFrame
 from .glyphs import sprite_glyphs
+from .pixel_utils import surface_rgba_pixels as pixel_utils_surface_rgba_pixels
 from .sprite_toml import CURRENT_SPRITE_FORMAT_VERSION
 
 if TYPE_CHECKING:
@@ -139,17 +140,7 @@ def surface_rgba_pixels(*, surface: pygame.Surface) -> list[tuple[int, int, int,
         One tuple per pixel, row-major: the first row left to right, then the next.
 
     """
-    width, height = surface.get_size()
-    # pygame-ce has no surfarray.array4d (BUGS.md #87), so read the color and alpha planes
-    # separately; both are indexed [x, y]
-    color_planes: Any = pygame.surfarray.array3d(surface)
-    alpha_plane: Any = pygame.surfarray.array_alpha(surface)
-    pixels: list[tuple[int, int, int, int]] = []
-    for y in range(height):
-        for x in range(width):
-            red, green, blue = color_planes[x, y]
-            pixels.append((int(red), int(green), int(blue), int(alpha_plane[x, y])))
-    return pixels
+    return pixel_utils_surface_rgba_pixels(surface=surface)
 
 
 # The one color the sprite format writes with its transparency key's own glyph (version 2: an

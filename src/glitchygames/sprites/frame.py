@@ -15,6 +15,7 @@ import pygame
 from glitchygames.collision.bounds import opaque_bounds as measure_opaque_bounds
 
 from .frame_surface import build_frame_surface, filled_with_transparency
+from .pixel_utils import surface_rgba_pixels
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -406,15 +407,9 @@ class SpriteFrame:
         """
         if self._pixels:
             return list(self._pixels)
-        # Extract pixels from the surface
-        width, height = self._image.get_size()
-        extracted_pixels: list[tuple[int, int, int, int]] = []
-        for y in range(height):
-            for x in range(width):
-                # Surface.get_at always returns an RGBA Color
-                color = self._image.get_at((x, y))
-                extracted_pixels.append((color.r, color.g, color.b, color.a))
-        return extracted_pixels  # ty: ignore[invalid-explicit-return]
+        # A surface's pixels are read whole, never one get_at at a time
+        surface_pixels: list[tuple[int, ...]] = list(surface_rgba_pixels(surface=self._image))
+        return surface_pixels
 
     def set_pixel_data(self, pixels: Sequence[tuple[int, ...]]) -> None:
         """Set pixel data from a sequence of RGB or RGBA tuples.
