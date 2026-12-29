@@ -4498,10 +4498,11 @@ class TestCanvasRedrawInTheRealEditor:
 
     @pytest.mark.draws_frames
     def test_a_drag_released_outside_the_canvas_is_finished(self, idle_editor):
-        """Releasing a canvas drag off the canvas still flushes the stroke (BUGS.md #120).
+        """A stroke begun on the canvas and released off it is finished.
 
-        The release went only to sprites under the mouse, so the stroke was never written to
-        the frame or submitted to undo, and the canvas stayed in its drag.
+        The press on the canvas gives it pointer capture, so the canvas gets the release
+        wherever it is let go (the route of BUGS.md #120 is not reached here: the next test
+        reaches it).
         """
         scene = idle_editor.scene
         canvas = scene.canvas
@@ -4517,6 +4518,44 @@ class TestCanvasRedrawInTheRealEditor:
         outside_the_canvas = (canvas.rect.right + 5, canvas.rect.y + 1)
         assert not canvas.rect.collidepoint(outside_the_canvas)
         # The hand drags off the canvas, then lets go there
+        idle_editor.move_mouse(outside_the_canvas, buttons=(1, 0, 0))
+
+        idle_editor.mouse_up(outside_the_canvas)
+
+        assert canvas._drag_active is False
+        frame = canvas.animated_sprite.animation_data[canvas.current_animation][
+            canvas.current_frame
+        ]
+        frame_pixels = frame.get_pixel_data()
+        assert [tuple(color)[:3] for color in frame_pixels[:3]] == [PAINT_RGB] * 3
+        # The whole stroke undoes in one step
+        idle_editor.press_with_control(pygame.K_z)
+        assert all(_cell_rgb_colors(scene, x=x, y=0) == CHECKERBOARD_COLORS for x in range(3))
+
+    @pytest.mark.draws_frames
+    def test_a_stroke_begun_off_the_canvas_and_released_outside_it_is_finished(self, idle_editor):
+        """A drag pressed off the canvas, across it and released off it still ends (BUGS.md #120).
+
+        No press on the canvas gave it pointer capture, so only the editor's release route hands
+        it the release: without it the stroke is never written to the frame or submitted to undo
+        and the canvas stays in its drag.
+        """
+        scene = idle_editor.scene
+        canvas = scene.canvas
+        idle_editor.choose_color(PAINT_RGB)
+        start_off_the_canvas = idle_editor.empty_place()
+        assert not canvas.rect.collidepoint(start_off_the_canvas)
+        assert canvas not in scene.sprites_at_position(pos=start_off_the_canvas)
+
+        def pixel_position(x):
+            return (canvas.rect.x + x * canvas.pixel_width + 1, canvas.rect.y + 1)
+
+        idle_editor.mouse_down(start_off_the_canvas)
+        for pixel_x in (0, 1, 2):
+            idle_editor.move_mouse(pixel_position(pixel_x), buttons=(1, 0, 0))
+        assert canvas._drag_active is True
+        outside_the_canvas = (canvas.rect.right + 5, canvas.rect.y + 1)
+        assert not canvas.rect.collidepoint(outside_the_canvas)
         idle_editor.move_mouse(outside_the_canvas, buttons=(1, 0, 0))
 
         idle_editor.mouse_up(outside_the_canvas)
