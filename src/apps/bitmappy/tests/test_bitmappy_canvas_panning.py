@@ -835,7 +835,7 @@ class ReadCountingPixels(UserList):
 
     reads = 0
 
-    def __getitem__(self, key):
+    def __getitem__(self, i):
         """Count the read, then answer it.
 
         Returns:
@@ -843,7 +843,7 @@ class ReadCountingPixels(UserList):
 
         """
         self.reads += 1
-        return super().__getitem__(key)
+        return super().__getitem__(i)
 
 
 class TestShiftPixelsWorksARowAtATime:

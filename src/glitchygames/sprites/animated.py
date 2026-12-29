@@ -3720,10 +3720,10 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
 
     @staticmethod
     def _convert_pixels_to_toml_chars(
-        pixels: list[tuple[int, ...]],
+        pixels: Sequence[tuple[int, ...]],
         width: int,
         height: int,
-        color_map: dict[tuple[int, ...], str],
+        color_map: Mapping[tuple[int, ...], str],
     ) -> list[str]:
         """Convert pixels to TOML character representation.
 

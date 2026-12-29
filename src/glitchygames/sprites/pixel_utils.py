@@ -186,7 +186,7 @@ def is_transparency_key_form(pixel: tuple[int, ...]) -> bool:
 
 def lookup_pixel_char(
     pixel: tuple[int, ...],
-    color_map: dict[tuple[int, ...], str],
+    color_map: Mapping[tuple[int, ...], str],
     *,
     map_uses_alpha: bool,
 ) -> str:
@@ -221,7 +221,7 @@ def lookup_pixel_char(
 
 def lookup_rgba_pixel_char(
     pixel: tuple[int, ...],
-    color_map: dict[tuple[int, ...], str],
+    color_map: Mapping[tuple[int, ...], str],
     *,
     map_uses_alpha: bool,
 ) -> str:
@@ -260,7 +260,7 @@ def lookup_rgba_pixel_char(
     return lookup_in_map((r, g, b), color_map)
 
 
-def _lookup_magenta_char(color_map: dict[tuple[int, ...], str]) -> str:
+def _lookup_magenta_char(color_map: Mapping[tuple[int, ...], str]) -> str:
     """Look up the transparency key's character: the map's entry for the key itself.
 
     Since version 2 opaque magenta is a color of its own, so neither it nor RGB magenta stands
@@ -280,7 +280,7 @@ def _lookup_magenta_char(color_map: dict[tuple[int, ...], str]) -> str:
     )
 
 
-def lookup_in_map(lookup: tuple[int, ...], color_map: dict[tuple[int, ...], str]) -> str:
+def lookup_in_map(lookup: tuple[int, ...], color_map: Mapping[tuple[int, ...], str]) -> str:
     """Look up a color tuple in the color map.
 
     Returns:

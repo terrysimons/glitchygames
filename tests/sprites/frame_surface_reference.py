@@ -314,7 +314,7 @@ def toml_chars_per_pixel(
     pixels: Sequence[tuple[int, ...]],
     width: int,
     height: int,
-    color_map: dict[tuple[int, ...], str],
+    color_map: Mapping[tuple[int, ...], str],
 ) -> list[str]:
     """Write each pixel's glyph one lookup at a time, as ``_convert_pixels_to_toml_chars`` did.
 

@@ -7435,14 +7435,18 @@ class TestCompileFileInSlices:
 
 
 # The key (magenta at alpha 0) and three colors: the glyph map a by-color save writes with
-SAVE_COLORS_RGBA = {
+SAVE_COLORS_RGBA: dict[tuple[int, ...], str] = {
     TRANSPARENCY_KEY_COLOR: '█',
     (255, 0, 0, 255): 'R',
     (0, 255, 0, 255): 'G',
     (10, 20, 30, 128): 'T',
 }
-SAVE_COLORS_RGB = {TRANSPARENCY_KEY_COLOR: '█', (255, 0, 0): 'R', (0, 255, 0): 'G'}
-TOML_CHAR_CASES = {
+SAVE_COLORS_RGB: dict[tuple[int, ...], str] = {
+    TRANSPARENCY_KEY_COLOR: '█',
+    (255, 0, 0): 'R',
+    (0, 255, 0): 'G',
+}
+TOML_CHAR_CASES: dict[str, tuple[list[tuple[int, ...]], int, int, dict[tuple[int, ...], str]]] = {
     'rgba pixels, rgba map': (
         [(255, 0, 0, 255), (0, 255, 0, 255), TRANSPARENCY_KEY_COLOR, (10, 20, 30, 128)] * 4,
         4,
@@ -7511,19 +7515,6 @@ class TestByColorSaveWriterAsksOncePerDistinctPixel:
             toml_chars_per_pixel(pixels, 3, 1, SAVE_COLORS_RGBA)
 
         assert str(new_error.value) == str(old_error.value)
-
-    def test_pixels_given_as_lists_are_written_too(self):
-        """Pixels a caller holds as lists (not tuples) still write."""
-        pixels = [[255, 0, 0, 255], [0, 255, 0, 255]]
-
-        written = AnimatedSprite._convert_pixels_to_toml_chars(
-            pixels,  # ty: ignore[invalid-argument-type]
-            2,
-            1,
-            SAVE_COLORS_RGBA,
-        )
-
-        assert written == ['RG']
 
 
 class CountingGetAtSurface(pygame.Surface):

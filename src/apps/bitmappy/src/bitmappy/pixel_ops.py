@@ -189,7 +189,7 @@ def _build_ascii_grid(
     pixels: Sequence[tuple[int, ...]],
     width: int,
     height: int,
-    color_map: dict[tuple[int, ...], str],
+    color_map: Mapping[tuple[int, ...], str],
 ) -> str:
     """Build an ASCII grid string from pixel data and a color-to-glyph map.
 

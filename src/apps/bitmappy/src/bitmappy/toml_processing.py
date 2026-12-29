@@ -32,7 +32,7 @@ from .constants import (
 
 if TYPE_CHECKING:
     import logging
-    from collections.abc import Sequence
+    from collections.abc import Mapping, Sequence
 
 
 # ──────────────────────────────────────────────────────────────────────────────
@@ -219,7 +219,7 @@ def build_pixel_string_from_pixels(
     pixels: Sequence[Sequence[int]],
     width: int,
     height: int,
-    color_to_glyph: dict[SpriteColor, str],
+    color_to_glyph: Mapping[SpriteColor, str],
 ) -> str:
     """Build a glyph pixel string from a flat list of pixel colors.
 
