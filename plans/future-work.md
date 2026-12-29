@@ -3050,14 +3050,6 @@ Its own branch after `feature/zombies-aint-my-neighbors`. Decided in conversatio
     - Appending is the only change ever allowed (a new chunk, or a range extended at its end), so
       no existing file's glyphs change.
   - Clamped by profile: more colors than the profile or the list allows raises, naming both.
-- **A bug it fixes: Bitmappy's terminal preview gives two colors one glyph above 64.**
-  `_build_color_to_glyph_map` (`src/apps/bitmappy/src/bitmappy/pixel_ops.py:264`) picks
-  `SPRITE_GLYPHS[char_index % len(SPRITE_GLYPHS)]`: reproduced 2026-11-16, 65 colors gave
-  `(0,0,0)` and `(64,0,0)` both `.`, so `sprite_inspection.py`'s preview draws one in the other's
-  color (preview only: saving refuses above 64). The test gap: nothing renders a preview with more
-  colors than glyphs; write that test first. Sweep the same assignment at `animated.py:2037`,
-  `bitmappy_sprite.py:709` and `toml_processing.py:828` (not checked yet) and move all of them to
-  the generator.
 - **Palette features: what the indexed format makes cheap.** A sprite file's pixels are glyphs and
   its `[colors]` map says what each means, so changing the map recolors the art. In order of
   value (my recommendation; the owner agreed to record them, 2026-11-16, order not decided):
