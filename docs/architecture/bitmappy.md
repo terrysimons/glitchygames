@@ -171,6 +171,19 @@ levels (`--log-level`) decide. `AIManager.cleanup()` stops the thread after the 
 the thread also ends by itself when the worker dies, and a record cut short by a kill is lost. The
 AI is off in the browser, so nothing starts there.
 
+The worker's answers come back on a second queue, which the frame loop never reads itself: a read
+of a `multiprocessing.Queue` waits for the whole message, and a worker killed in the middle of a
+large answer would leave the editor waiting for good (bugs/2026-12-28-the-editor-froze-when-the-ai-worker-was-killed-mid-result.md).
+`AIManager.setup()` closes the editor's copy of that queue's write end once the worker has started
+(`ResponseQueue.close_editors_write_end`), so the worker's death, whole or mid-message, ends the
+read, and starts an `AIResponseReader` thread (`ai_response_reader.py`, desktop only, like the
+log relay) that reads whole answers into an in-process queue. `check_responses` polls only that
+queue, once per frame, and never waits. When the thread ends because the worker did (end of file,
+a cut-short message, or on Windows CPython's bare `AssertionError`), `check_responses` logs one
+ERROR, drops the requests that will get no answer and shows "AI process not available"; the next
+request cleans up and starts a new worker. `cleanup()` stops the thread after the worker has
+ended and before it closes the queue.
+
 ### AI requests: seeds and failure logs
 
 Every AI sprite request has a seed, and every failed attempt logs what it asked and what came back

@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from bitmappy import ai_worker
+from bitmappy.models import AIResponse
 from glitchygames.ai.chat_models import ChatChoice, ChatCompletion, ChatMessage
 from glitchygames.process import end_with_the_parent
 
@@ -23,7 +24,7 @@ if TYPE_CHECKING:
     from multiprocessing.connection import Connection
     from multiprocessing.process import BaseProcess
 
-    from bitmappy.models import AIRequest, AIResponse
+    from bitmappy.models import AIRequest
 
 # The loopback port the test listens on: for the worker it stands in for the AI service
 # (StandInServiceClient), and it tells the editor when to end (wait_to_be_told_to_end)
@@ -46,6 +47,26 @@ def read_nothing(
     As a worker still starting, or one waiting for an answer, leaves what is queued behind it.
     """
     threading.Event().wait()
+
+
+# How long an answer ``answer_with_a_large_response`` sends: many times what a pipe holds, so
+# its write blocks, in the middle of the message, until the editor reads it
+LARGE_ANSWER_CHARACTERS = 8_000_000
+
+
+def answer_with_a_large_response(
+    request_queue: multiprocessing.Queue[AIRequest | None],
+    response_queue: multiprocessing.Queue[tuple[str, AIResponse]],
+    _log_connection: object,
+    _log_level: int,
+) -> None:
+    """Answer each request with a large response, until the shutdown message.
+
+    The response is written by the queue's own thread, which waits whenever the pipe is full: a
+    worker killed then dies in the middle of a message.
+    """
+    while (request := request_queue.get()) is not None:
+        response_queue.put((request.request_id, AIResponse(content='x' * LARGE_ANSWER_CHARACTERS)))
 
 
 def never_connect(
