@@ -148,15 +148,9 @@ browser's first visit, costs no disk, and the cache needs the same builder for d
      state.
    - **The engine's own sprites** (`glitchygames/assets/`: the raspberry, the eraser, the
      Christmas tree; later UI art) have an engine folder, `<root>/engine/sprites/<compile
-     version>/`, with its own limit (8 MB, as the engine sound folder). **Lookup is the game's
-     first, then the engine's** (the owner, 2026-12-28; decision 8): a load looks for its key in
-     the loading game's folder, and when it is not there, in the engine folder. No keyword and no
-     "is engine" flag on a load: a text is the same compile wherever the file was found, so which
-     folder answers changes only which copy is read, never the sprite. A miss in both compiles
-     and writes into the loading game's folder; the engine folder is filled by
-     `sprite-cache-fill` (decision 13: it compiles the engine's own sprite files into it once,
-     as `sound-cache-fill` does for the engine's sounds), so a launch after a fill reads the
-     engine's raspberry from `engine/` and writes nothing.
+     version>/`, with its own limit (8 MB, as the engine sound folder). Which folder a load reads
+     and writes is decision 8 (read the game's, then the engine's; write the engine's for a file
+     inside the engine package's directory, else the game's).
    - **No running game** (a tool, a test, a script, QuickLook): the layers use `no-game`,
      `<root>/no-game/sprites/...`, as the sound cache's `NO_GAME_CACHE_FOLDER`. The test harness sets
      the root empty, so tests have no disk layer anyway; the cache tools that name no game act on
@@ -234,21 +228,62 @@ browser's first visit, costs no disk, and the cache needs the same builder for d
    today's memory-only behavior. A test fails if a new step is added to the loader without joining
    the list.
 
-8. **Lookup: the game's first, then the engine's, with no engine flag** (the owner, 2026-12-28,
-   16:13, changing the earlier `engine_owned` keyword, now withdrawn: "I want it to work the same
-   way as the sound caching, where if a sound exists or a sprite exists that is part of the game,
-   that takes precedence. If it doesn't exist, it checks the engine. If the engine has it, it loads
-   that one. That way, we don't need that is engine or engine sprite variable or whatever."). The
-   audit below found that the sound cache does **not** work that way today: a sound's folder is
-   chosen by a flag on the sound (`is_engine_sound`) and names are looked up in the game's
-   directory only. The rule taken for sprites is the one the owner describes, which fonts already
-   have (`fonts/resolver.py`: "the game's catalog first, then the engine's"): the disk layer reads
-   the loading game's folder, then the engine folder; it writes the loading game's folder; the
-   engine folder is filled by `sprite-cache-fill` (decision 2). `SpriteFactory.load_sprite`,
-   `AnimatedSprite.load` and `load_text` get no new keyword. Finding a sprite *file* stays by path,
-   as today (there is no sprite directory or name lookup); a game-first-then-engine lookup of
-   sprite files by name is a separate feature the audit raises as a question, not part of this
-   plan.
+8. **Lookup: the cache reads the game's folder, then the engine's; a file inside the engine
+   package's directory is written to the engine's; no keyword, no name lookup** (the owner,
+   2026-12-28). The owner's words, 16:13: "I want it to work the same way as the sound caching,
+   where if a sound exists or a sprite exists that is part of the game, that takes precedence. If
+   it doesn't exist, it checks the engine. If the engine has it, it loads that one. That way, we
+   don't need that is engine or engine sprite variable or whatever." The audit below found that
+   sound does **not** work that way (a flag on the sound, `is_engine_sound`, picks its folder, and
+   names are looked up in the game's directory only); the owner was told so and chose, for
+   sprites, "Cache: game then engine", with an engine sprite recognized by its path. The earlier
+   `engine_owned` keyword is withdrawn. The rule:
+   - **Finding a sprite file is unchanged: by path.** No `SPRITE_DIRECTORY`, no short name, no new
+     parameter on `SpriteFactory.load_sprite` or `AnimatedSprite.load`.
+   - **Reading.** For every load that reaches the disk layer the key is looked up in the loading
+     game's folder first, then in the engine's folder. The text is the same compile in both, so
+     precedence changes only which copy is read, never the sprite; the game's copy wins when both
+     exist.
+   - **Writing.** A miss in both compiles and writes **one** file: into the engine's folder when
+     the sprite's source file is inside the engine package's directory (the path test below), else
+     into the loading game's folder. No other input decides the folder.
+   - **The path test**, one function (`sprites/disk_cache.py`, `is_engine_file(source_path)`), true
+     when the source file's real path is inside the engine package's real directory. Both sides
+     are `Path.resolve()`d at the call (never cached in module state): the file's path is the one
+     the loader read the text from, and the engine's directory is the parent of
+     `glitchygames.__file__`, the same base `SpriteFactory._get_default_sprite_path` already builds
+     the assets path from (`sprites/factory.py:198-200`), so the engine's own files are inside it by
+     construction. The loader passes the path it read the text from to `load_text` as one
+     optional internal argument, `source_path` (information about the text, not an engine flag;
+     only `_load_toml` has one); a text with no file (a console, a string) has none and is never the
+     engine's. The test is consistent across:
+     - *Symlinks*: decided by the resolved real path on both sides. A link outside the engine
+       directory pointing at an engine asset is the engine's; a link inside it pointing at a file
+       outside is not.
+     - *Editable and wheel installs*: the engine directory is `src/glitchygames/` in a checkout
+       and `site-packages/glitchygames/` in a wheel, whichever `glitchygames.__file__` says. The
+       games and apps are members beside it (`src/games/...`), never inside it, so their sprites
+       are not the engine's in either layout. `nox -s test` installs a non-editable copy, so the
+       suite runs the wheel layout as well as the checkout's.
+     - *Frozen apps*: the bundle's `glitchygames/` directory holds the engine's assets and
+       `glitchygames.__file__` points into it, so the test holds; a one-file bundle unpacks to a
+       new folder each launch, which only moves both sides together (the folder is not in any
+       key). Cache files themselves are in the platform cache folder, never in the bundle.
+     - *The browser*: Pyodide unpacks `glitchygames.zip` into the working directory, so the
+       engine's directory and its assets are ordinary paths there and the same test holds; checked
+       by the step 6 headed-Chrome run, not assumed.
+     - *A volume that ignores case*: a differently cased spelling of the engine's path may not
+       compare inside it; that is a miss of the test, never a wrong result (the file is then
+       stored in the game's folder, which is always correct, as the cache is keyed by content).
+   - **A file outside both** (a game's own package, another game's, Bitmappy's library, a player's
+     file from anywhere) is not the engine's, so it is written to the loading game's folder
+     (decision 2, "whoever loads it"); with no running game, `no-game`. It is never an error and
+     never refused. A test failing for any reason (an unresolvable path) is the same: not the
+     engine's.
+   - **`sprite-cache-fill`** warms the engine's folder by loading the engine's asset files, which
+     the path test then sends to `engine/`: no separate engine mode in the loader or the tool.
+   - A by-name lookup of sprite files, game's directory then the engine's assets (as fonts do), is
+     a separate feature, not in this plan.
 
 8b. **Writes and safety, as sounds do it** (`audio/disk_cache.py` rules 3-5a): every read checks
    the magic, both versions, pygame-ce's version, the key, every length, the zlib block's size and
@@ -438,22 +473,15 @@ section agrees. Gaps, to report not fix:
   exist to be copied.
 - The cache, though, is keyed by the text's hash, so game-first-then-engine applies cleanly to
   the **cache folder**: read the game's folder, then the engine's; the text is the same compile
-  in both, so precedence changes which copy is read, never the sprite (decision 8). An engine
-  sprite loaded by a game is read from `engine/` when `sprite-cache-fill` put it there, and
-  otherwise compiled and written to the **game's** folder (the loader cannot know it is the
-  engine's without a flag or a path test).
+  in both, so precedence changes which copy is read, never the sprite (decision 8). What the
+  loader can decide on is the source file's path, which sound has no equivalent of: an engine
+  sprite is a file inside the engine package's directory, so it is written to `engine/` (once for
+  every game), and read from there by any game.
 
-**Gaps the owner picks from** (none fixed here):
-- *Sound code vs docs:* the four above (1-3 are one-line doc fixes; 4 needs no change if sounds
-  keep their flag).
-- *Sprites:* (a) with no flag, an engine sprite first loaded by a game is stored in that game's
-  folder (raspberry once per game) until a fill runs; accept it, or let the loader treat a file
-  under the engine package's directory as the engine's by its path (derived, no keyword, but still
-  a decision made inside the loader). (b) Whether to add by-name sprite lookup, game's directory
-  then the engine's assets, as a separate feature (it would be a real game-first-then-engine
-  lookup, like fonts, and would need a `SPRITE_DIRECTORY` and docs). (c) The engine-assets
-  loaders (the default raspberry, Bitmappy's icon) stay paths today, so no code change is needed
-  for (a)'s default.
+**Gaps the owner picks from** (the owner's answers, 2026-12-28, are in decision 8 and the "Owner
+decisions" below): the sound docs' gaps 1-3 are fixed in their own item, not in this plan; sprites
+keep loading by path with the cache reading the game's folder then the engine's and an engine file
+recognized by its path; by-name sprite lookup is not added.
 
 ## Where sprites differ from sounds
 
@@ -462,9 +490,10 @@ and its three states, the harness setting, the fixture, the lock and atomic writ
 writes nothing, the limits (64 MB a game, 8 MB the engine), the five tools, the browser mount,
 replay-local mode, a version folder per compile. Where it cannot:
 
-0. **Lookup, not a flag, picks the engine folder.** Sounds choose it by a flag on the sound
-   (`is_engine_sound`); sprites read the game's folder, then the engine's, because the owner asked
-   for that and sprites have no `engine_sound` call (decision 8).
+0. **A path, not a flag, picks the engine folder.** Sounds choose it by a flag on the sound
+   (`is_engine_sound`) because engine sounds are code; sprites are files, so a source file inside
+   the engine package's directory is the engine's, and reads go game's folder then engine's
+   (decision 8).
 1. **A sprite is not always the loading game's own.** A game's sounds come from its own declared
    `SOUNDS`, so its folder always holds that game's sounds. A sprite file can come from
    anywhere: another package's file, Bitmappy's library (`bitmappy/resources/sprites/`, app data
@@ -525,7 +554,7 @@ replay-local mode, a version folder per compile. Where it cannot:
 - Disk size for large sprite sets (mascot-demo is 71 MB raw): compression is the answer, and each
   game's 64 MB limit prunes its own folder only; a game that outgrows it would thrash, so the
   limit is a constant in one place and `list` shows it. A sprite two games load is stored twice
-  (the owner's choice); the engine's own sprites are stored once in `engine/` after a `sprite-cache-fill`, and per game before it.
+  (the owner's choice); the engine's own sprites are stored once in `engine/` (the path test, decision 8).
 - A load made where the slot was never set (a library caller in a thread or context the engine did
   not build) would write to `no-game`: harmless, and `list` shows it.
 - A silent mismatch between the file and the compile: the equality test over every sprite in the
@@ -565,12 +594,15 @@ The owner approved the plan as written, with these answers to its open questions
 6. **zlib level 1** on the stored planes.
 7. **Bitmappy's library sprites follow the loading game**, not a folder of their own (a library
    sprite opened from Zombies is stored in Zombies' folder, opened in Bitmappy in Bitmappy's).
-8. **No `engine_owned` keyword; lookup is the game's first, then the engine's** (the owner, by voice,
-   2026-12-28 16:13: "I want it to work the same way as the sound caching, where if a sound exists
-   or a sprite exists that is part of the game, that takes precedence. If it doesn't exist, it
-   checks the engine. If the engine has it, it loads that one. That way, we don't need that is
-   engine or engine sprite variable or whatever."). The keyword the owner had accepted earlier the
-   same day is withdrawn. The sound audit found sound does not work that way (a flag chooses its
-   engine folder); fonts do. See "Sound audit".
+8. **Cache lookup: game's folder, then the engine's; an engine sprite is recognized by its path**
+   (the owner, by voice, 2026-12-28 16:13: "I want it to work the same way as the sound caching,
+   where if a sound exists or a sprite exists that is part of the game, that takes precedence. If
+   it doesn't exist, it checks the engine. If the engine has it, it loads that one. That way, we
+   don't need that is engine or engine sprite variable or whatever."). Told by the audit that
+   sound does not work game-first (a flag picks its folder; fonts do), the owner chose "Cache:
+   game then engine": sprites keep loading by path, the cache reads the game's folder then the
+   engine's and writes the game's, and a file inside the engine package's directory goes to
+   `engine/` by the path test. No keyword, no name lookup, no `SPRITE_DIRECTORY`. The
+   `engine_owned` keyword accepted earlier the same day is withdrawn.
 9. **The shared-code refactor (step 1b) is its own item and PR, first**, proven by the sound
    cache's tests passing unchanged.
