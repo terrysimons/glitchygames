@@ -21,6 +21,7 @@ import pytest
 from glitchygames.exit_codes import ExitCode
 from glitchygames.process import OutputCapture, run_command
 from glitchygames.worker_log_relay import (
+    POLL_SECONDS,
     ParentLoggerForwarder,
     PipeHandler,
     WorkerLogRelay,
@@ -32,7 +33,7 @@ from tests.ast_scanning import PROJECT_ROOT
 from tests.worker_log_relay_stand_ins import WORKER_LOGGER_NAME
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Callable, Generator
     from pathlib import Path
 
     from pytest_mock import MockerFixture
@@ -431,6 +432,80 @@ def test_a_thread_stuck_in_a_cut_short_record_is_reported_not_hidden(
         relay.stop()
 
     assert relay_threads() == []
+
+
+class StubReader:
+    """A reader whose ``poll`` is scripted, so a branch is forced, not left to thread timing."""
+
+    def __init__(self, *, release: threading.Event | None = None, idle_polls: int = 0) -> None:
+        """Script the reader: block until ``release`` is set, or go idle ``idle_polls`` times."""
+        self.release = release
+        self.idle_polls = idle_polls
+        self.polls = 0
+        self.timeouts: list[float] = []
+        self.on_last_idle_poll: Callable[[], None] | None = None
+
+    def poll(self, timeout: float) -> bool:
+        """Report nothing ready, after waiting for ``release`` when there is one.
+
+        Returns:
+            False always.
+
+        """
+        self.polls += 1
+        self.timeouts.append(timeout)
+        if self.release is not None:
+            self.release.wait(timeout=30)
+        elif self.polls >= self.idle_polls and self.on_last_idle_poll is not None:
+            self.on_last_idle_poll()
+        return False
+
+    def close(self) -> None:
+        """Close nothing (the relay closes its reader at the end of ``stop``)."""
+
+
+def test_a_thread_that_outlives_the_stop_wait_is_reported_on_every_platform(
+    caplog, mocker: MockerFixture
+):
+    """``stop`` logs at ERROR and returns when the thread has not ended within its limit.
+
+    The thread is held in its read by a reader that blocks until released, so the thread is
+    alive at the join on every OS (no killed worker, no platform pipe behavior, no timing).
+    """
+    release = threading.Event()
+    relay = WorkerLogRelay(context=SPAWN)
+    mocker.patch.object(relay, '_reader', StubReader(release=release))
+    mocker.patch('glitchygames.worker_log_relay.STOP_JOIN_SECONDS', 0.05)
+    relay.start()
+
+    try:
+        with caplog.at_level(logging.ERROR, logger='game.worker_log_relay'):
+            relay.stop()
+
+        assert 'did not end in 0.05 s' in caplog.text
+        assert relay.is_running
+    finally:
+        release.set()
+        relay.stop()
+
+    assert relay_threads() == []
+
+
+def test_an_idle_poll_is_repeated_until_the_relay_is_stopped(mocker: MockerFixture):
+    """A poll that finds nothing, with no stop asked for, polls again; the stop ends the loop.
+
+    The reader reports nothing ready a counted number of times, then the stop is set: the loop
+    must have polled once per idle report, with no waiting.
+    """
+    relay = WorkerLogRelay(context=SPAWN)
+    reader = StubReader(idle_polls=3)
+    reader.on_last_idle_poll = relay._stopping.set
+    mocker.patch.object(relay, '_reader', reader)
+
+    relay._deliver_until_stopped()
+
+    assert reader.polls == 3
+    assert reader.timeouts == [POLL_SECONDS] * 3
 
 
 def test_a_record_that_cannot_be_pickled_is_reported_and_the_worker_and_relay_go_on(
