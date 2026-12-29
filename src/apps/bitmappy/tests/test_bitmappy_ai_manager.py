@@ -50,6 +50,7 @@ from bitmappy.ai_manager import (
     ai_off_reason,
     shut_down_running_ai_workers,
 )
+from bitmappy.ai_response_reader import AIResponseReader
 from bitmappy.ai_worker import run_ai_worker_process
 from bitmappy.animated_canvas import AnimatedCanvasSprite
 from bitmappy.constants import (
@@ -125,6 +126,9 @@ CHILD_TIMEOUT_SECONDS = 120.0
 QUIT_TIMEOUT_SECONDS = 60.0
 # What a multiprocessing pipe holds on each platform: more than this unread, and a write waits
 PIPE_BYTES = 64 * 1024
+# How long the frame loop's check of the responses may take in a test: it never waits, so any
+# wait is the bug; the test's backstop for a call that never returns
+FRAME_LOOP_SECONDS = 10.0
 # The longest command line Windows starts a process with
 WINDOWS_COMMAND_LINE_CHARACTERS = 32_767
 REPOSITORY_ROOT = Path(__file__).resolve().parents[4]
@@ -142,6 +146,7 @@ class FakeQueue[ItemT]:
         """Start empty and open."""
         self.items: deque[ItemT] = deque()
         self.closed = False
+        self.editors_write_end_closed = False
         self.exit_waits_for_it = True
         self.put_error: BaseException | None = None
         self.get_error: BaseException | None = None
@@ -168,6 +173,20 @@ class FakeQueue[ItemT]:
         if not self.items:
             raise queue.Empty
         return self.items.popleft()
+
+    def get(self, *, timeout: float | None = None) -> ItemT:
+        """Take the oldest item, as the response reader's thread does (queue.Empty when none).
+
+        Returns:
+            The oldest item.
+
+        """
+        del timeout
+        return self.get_nowait()
+
+    def close_editors_write_end(self) -> None:
+        """Close the editor's copy of the pipe's write end (there is no pipe)."""
+        self.editors_write_end_closed = True
 
     def close(self) -> None:
         """Close the queue, or raise the configured error."""
@@ -484,6 +503,8 @@ def _manager_with_queues(editor: StandInEditor) -> AIManager:
     manager = AIManager(editor)
     manager.ai_request_queue = FakeQueue[AIRequest | None]()
     manager.ai_response_queue = FakeQueue[tuple[str, AIResponse]]()
+    # The frame loop polls what the reader thread delivered; the fake holds it directly
+    manager.arrived_responses = manager.ai_response_queue
     return manager
 
 
@@ -499,6 +520,16 @@ def temporary_files_in_tmp_path(mocker, tmp_path):
     temporary_directory.mkdir()
     mocker.patch.object(tempfile, 'tempdir', str(temporary_directory))
     return temporary_directory
+
+
+def reader_threads() -> list[threading.Thread]:
+    """Return the editor's AI response reader threads that are alive.
+
+    Returns:
+        The threads.
+
+    """
+    return [thread for thread in threading.enumerate() if thread.name == 'ai-response-reader']
 
 
 def relay_threads() -> list[threading.Thread]:
@@ -527,6 +558,7 @@ def fake_process_class(mocker):
     """
     mocker.patch.object(ai_manager_module.multiprocessing, 'Process', FakeProcess)
     mocker.patch.object(ai_manager_module.multiprocessing, 'Queue', FakeQueue)
+    mocker.patch.object(ai_manager_module, 'ResponseQueue', FakeQueue)
     FakeProcess.start_error = None
     yield FakeProcess
     FakeProcess.start_error = None
@@ -648,6 +680,7 @@ class TestSetup:
             return created_queue
 
         mocker.patch.object(ai_manager_module.multiprocessing, 'Queue', recording_queue)
+        mocker.patch.object(ai_manager_module, 'ResponseQueue', recording_queue)
         manager = AIManager(_editor())
 
         manager.setup()
@@ -670,6 +703,7 @@ class TestSetup:
             return created_queue
 
         mocker.patch.object(ai_manager_module.multiprocessing, 'Queue', queue_then_failure)
+        mocker.patch.object(ai_manager_module, 'ResponseQueue', queue_then_failure)
         manager = AIManager(_editor())
 
         manager.setup()
@@ -3596,6 +3630,118 @@ KILLED_WORKER_PROGRAM = textwrap.dedent("""
         print(json.dumps(result))
 """)
 
+# A real worker killed in the middle of a large response, with the editor's reader thread not yet
+# started, as a reader busy elsewhere, so that the worker is blocked in its write (a bounded wait
+# for the first bytes, then a settle, and the pipe, 64 KiB, is full): whether the frame loop's
+# ``check_responses`` waits for it, whether the reader's thread ends, what is reported, and
+# whether the next request starts a new worker
+KILLED_MID_RESPONSE_PROGRAM = textwrap.dedent("""
+    import json
+    import logging
+    import multiprocessing
+    import os
+    import sys
+    import threading
+    import time
+    from pathlib import Path
+    from types import SimpleNamespace
+
+    arguments = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
+    sys.argv = ['bitmappy', '--no-unhandled-events', *arguments['command_line']]
+
+    class Messages(logging.Handler):
+        def __init__(self):
+            super().__init__(level=logging.ERROR)
+            self.lines = []
+
+        def emit(self, record):
+            self.lines.append(record.getMessage())
+
+    def reader_threads():
+        return [t for t in threading.enumerate() if t.name == 'ai-response-reader']
+
+    if __name__ == '__main__':
+        from bitmappy import ai_manager
+        from bitmappy.editor import BitmapEditorScene
+        from bitmappy.sprite_inspection import load_ai_training_data
+        from glitchygames.engine import GameEngine
+        from src.apps.bitmappy.tests.ai_worker_stand_ins import answer_with_a_large_response
+
+        multiprocessing.set_start_method('spawn')
+        ai_manager.run_ai_worker_process = answer_with_a_large_response
+        try:
+            from bitmappy.ai_response_reader import AIResponseReader
+        except ImportError:
+            # Before the reader thread: the frame loop reads the queue itself
+            real_start = None
+        else:
+            real_start = AIResponseReader.start
+            AIResponseReader.start = lambda reader: None
+        GameEngine(game=BitmapEditorScene)
+        load_ai_training_data()
+        editor = SimpleNamespace(
+            canvas=None,
+            debug_text=SimpleNamespace(text=''),
+            all_sprites=[],
+            replacement_is_waiting=False,
+        )
+        errors = Messages()
+        ai_manager.AI_INTEGRATION_LOG.addHandler(errors)
+        manager = ai_manager.AIManager(editor)
+        manager.setup()
+        first_worker = manager.ai_process
+        responses = manager.ai_response_queue
+        manager.on_text_submit_event('a ball')
+        first_bytes_arrived = responses._reader.poll(60)
+        time.sleep(1)
+        first_worker.kill()
+        first_worker.join(timeout=60)
+        if real_start is not None and hasattr(manager, 'ai_response_reader'):
+            AIResponseReader.start = real_start
+            manager.ai_response_reader.start()
+
+        # The frame loop's call, on a thread so that a call that never returns is seen
+        frame = threading.Thread(target=manager.check_responses, daemon=True)
+        started = time.monotonic()
+        frame.start()
+        frame.join(timeout=arguments['frame_seconds'])
+        result = {
+            'first_bytes_arrived': first_bytes_arrived,
+            'worker_exit_signal': first_worker.exitcode,
+            'frame_loop_blocked': frame.is_alive(),
+            'frame_seconds': time.monotonic() - started,
+        }
+        if result['frame_loop_blocked']:
+            # The thread is stuck in its read, a daemon: the run ends without it
+            print(json.dumps(result), flush=True)
+            sys.exit(0)
+        for _ in range(600):
+            if not reader_threads():
+                break
+            time.sleep(0.05)
+        result['reader_threads_after_the_kill'] = len(reader_threads())
+        manager.check_responses()
+        result['errors'] = list(errors.lines)
+        result['shown'] = editor.debug_text.text
+        result['pending_requests'] = len(manager.pending_ai_requests)
+        manager.check_responses()
+        result['errors_after_a_second_check'] = len(errors.lines)
+        errors.lines.clear()
+        manager.on_text_submit_event('another ball')
+        result['new_worker'] = (
+            manager.ai_process is not None
+            and manager.ai_process is not first_worker
+            and manager.ai_process.is_alive()
+        )
+        result['new_reader_thread'] = len(reader_threads())
+        result['errors_at_the_next_request'] = list(errors.lines)
+        result['pending_after_the_next_request'] = len(manager.pending_ai_requests)
+        manager.cleanup()
+        result['reader_threads_after_cleanup'] = len(reader_threads())
+        result['children_after_cleanup'] = len(multiprocessing.active_children())
+        print(json.dumps(result))
+""")
+
 # The bug's reproduction: the whole command, with each real process start counted
 WHOLE_COMMAND_PROGRAM = textwrap.dedent("""
     import json
@@ -3700,7 +3846,7 @@ ASK_AND_QUIT_PROGRAM = textwrap.dedent("""
         manager.setup()
         worker = manager.ai_process
         requests = manager.ai_request_queue
-        responses = manager.ai_response_queue
+        responses = manager.ai_response_reader.arrived
 
         request_bytes = []
         real_put = requests.put
@@ -3940,7 +4086,7 @@ WATCHED_WORKER_PROGRAM = textwrap.dedent("""
         manager = ai_manager.AIManager(editor)
         manager.setup()
         worker = manager.ai_process
-        responses = manager.ai_response_queue
+        responses = manager.ai_response_reader.arrived
         for _ in range(arguments['requests']):
             manager.on_text_submit_event('a ball')
         ai_worker_stand_ins.wait_to_be_told_to_end(lines=test, worker=worker)
@@ -3952,7 +4098,9 @@ WATCHED_WORKER_PROGRAM = textwrap.dedent("""
             print(json.dumps({'answers': answers, 'worker_exit_code': worker.exitcode}))
         else:
             if arguments['leaves_an_answer_unread']:
-                responses._reader.poll(None)
+                # The editor's reader thread takes the answer whole off the pipe: the editor ends
+                # with it arrived and not yet handled
+                responses.get(timeout=60)
             os._exit(arguments['exit_code'])
 """)
 # What the program above exits with when it ends with no cleanup: no other end gives it (1 is an
@@ -4118,7 +4266,8 @@ def editor_with_a_watched_worker(
         quits: Told to end, it reads an answer to each and quits; False ends it with ``os._exit``,
             which leaves its queues' semaphores to the resource tracker (its warning is filtered
             out of that run's log: a run that quits must leave none, and its log is checked).
-        leaves_an_answer_unread: It ends only once the worker is writing an answer.
+        leaves_an_answer_unread: It ends only once the worker's answer has arrived whole (the
+            reader thread takes it off the pipe; the frame loop has not handled it).
         worker_connects: False starts a worker that does nothing, for the failure it gives.
         worker_seconds: The hang backstop for the worker connecting.
 
@@ -4570,3 +4719,265 @@ class TestRealWorker:
         assert recorded_text.startswith('Processing AI request')
         assert exit_code == ExitCode.SUCCESS
         assert replayed == {'shown': [off_message(reason=REPLAY_REASON)], 'children': [0]}
+
+
+class TestKilledRealWorker:
+    """A real worker killed while it writes a response: the editor goes on.
+
+    Test gap that let the bug exist: every test of ``check_responses`` read a fake queue, and the
+    real-worker tests killed an idle worker or ended the editor, never a worker in the middle of
+    a message.
+    """
+
+    def test_a_worker_killed_in_the_middle_of_a_response_does_not_freeze_the_frame_loop(self):
+        """The frame loop never waits for a response; the worker's end is reported, once.
+
+        bugs/2026-12-28-the-editor-froze-when-the-ai-worker-was-killed-mid-result.md: the frame
+        loop's read waited for ever for the rest of a response that would never come (the editor
+        held the pipe's write end). The reader thread ends with the worker's end, and the next
+        request starts a new worker.
+        """
+        exit_code, result = run_in_a_child(
+            program=KILLED_MID_RESPONSE_PROGRAM,
+            argument={'command_line': WINDOWED_ARGUMENTS, 'frame_seconds': FRAME_LOOP_SECONDS},
+        )
+
+        assert exit_code == ExitCode.SUCCESS
+        assert result['first_bytes_arrived'] is True
+        assert result['frame_loop_blocked'] is False
+        assert result['frame_seconds'] < FRAME_LOOP_SECONDS
+        assert result['reader_threads_after_the_kill'] == 0
+        assert [error.split(' (')[0] for error in result['errors']] == [
+            'The AI worker ended while the editor was waiting for it'
+        ]
+        assert 'got end of file during message' in result['errors'][0]
+        assert result['shown'] == 'AI process not available'
+        assert result['pending_requests'] == 0
+        assert result['errors_after_a_second_check'] == 1
+        assert result['errors_at_the_next_request'] == []
+        assert result['new_worker'] is True
+        assert result['new_reader_thread'] == 1
+        assert result['pending_after_the_next_request'] == 1
+        assert result['reader_threads_after_cleanup'] == 0
+        assert result['children_after_cleanup'] == 0
+
+
+# ---------------------------------------------------------------------------
+# The response reader, and a worker that ends on its own
+# ---------------------------------------------------------------------------
+
+
+class ScriptedResponseSource:
+    """A response queue whose ``get`` raises an error, as a pipe that ended does."""
+
+    def __init__(self, error: BaseException) -> None:
+        """Take the error to raise."""
+        self.error = error
+
+    def get(self, *, timeout: float | None = None) -> tuple[str, AIResponse]:
+        """Raise the configured error (the read of a pipe that ended)."""
+        del timeout
+        raise self.error
+
+
+def _manager_whose_reader_has_ended(error: BaseException) -> tuple[AIManager, StandInEditor]:
+    """Build a manager whose response reader ended by itself with ``error``.
+
+    Returns:
+        The manager, and its editor.
+
+    """
+    editor = _editor()
+    manager = _manager_with_queues(editor)
+    reader = AIResponseReader(source=ScriptedResponseSource(error))
+    manager.ai_response_reader = reader
+    manager.arrived_responses = reader.arrived
+    reader.start()
+    wait_until(lambda: not reader.is_running, what='the reader thread to end')
+    return manager, editor
+
+
+class TestResponseReader:
+    """The manager's use of the reader thread."""
+
+    @pytest.mark.usefixtures('live_run_with_the_ai_on')
+    def test_setup_closes_the_editors_write_end_and_starts_the_reader(self, fake_process_class):
+        """The worker's copy is the only write end, and its responses are read on a thread."""
+        manager = AIManager(_editor())
+
+        manager.setup()
+
+        assert _fake_responses(manager).editors_write_end_closed
+        assert manager.ai_response_reader is not None
+        assert manager.ai_response_reader.is_running
+        assert manager.arrived_responses is manager.ai_response_reader.arrived
+        manager.cleanup()
+        assert manager.ai_response_reader is None
+        assert manager.arrived_responses is None
+        assert reader_threads() == []
+
+    @pytest.mark.usefixtures('live_run_with_the_ai_on')
+    def test_a_failed_setup_leaves_no_reader(self, fake_process_class):
+        """Nothing of the setup is left running (the reader starts after the worker)."""
+        fake_process_class.start_error = ValueError('cannot pickle the queue')
+        manager = AIManager(_editor())
+
+        with pytest.raises(ValueError, match='cannot pickle the queue'):
+            manager.setup()
+
+        assert (manager.ai_response_reader, manager.arrived_responses) == (None, None)
+        assert reader_threads() == []
+
+    def test_cleanup_stops_the_reader_before_it_closes_the_response_queue(self, mocker):
+        """Closing a pipe under a blocked read does not wake it, so the reader ends first."""
+        manager = _manager_with_queues(_editor())
+        steps: list[str] = []
+        reader = AIResponseReader(source=_fake_responses(manager))
+        manager.ai_response_reader = reader
+        mocker.patch.object(reader, 'stop', side_effect=lambda: steps.append('stop') or True)
+        mocker.patch.object(
+            _fake_responses(manager), 'close', side_effect=lambda: steps.append('close')
+        )
+
+        manager.cleanup()
+
+        assert steps == ['stop', 'close']
+
+    def test_a_reader_that_cannot_be_stopped_leaves_the_response_queue_open(self, mocker):
+        """A thread still blocked in a read keeps the queue it reads: closing would not wake it."""
+        manager = _manager_with_queues(_editor())
+        responses = _fake_responses(manager)
+        requests = _fake_requests(manager)
+        reader = AIResponseReader(source=responses)
+        manager.ai_response_reader = reader
+        mocker.patch.object(reader, 'stop', return_value=False)
+
+        manager.cleanup()
+
+        assert responses.closed is False
+        assert requests.closed is True
+
+    def test_a_failed_setup_stops_a_reader_before_closing_the_queues(self, mocker):
+        """The same order when a setup is abandoned after the reader started."""
+        manager = _manager_with_queues(_editor())
+        reader = AIResponseReader(source=_fake_responses(manager))
+        manager.ai_response_reader = reader
+        stop = mocker.patch.object(reader, 'stop', return_value=True)
+
+        manager._abandon_worker_setup()
+
+        stop.assert_called_once_with()
+        assert (manager.ai_response_reader, manager.arrived_responses) == (None, None)
+
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'The AI worker ended while the editor'
+    )
+    @pytest.mark.parametrize(
+        'error',
+        [
+            pytest.param(EOFError(), id='end-of-file'),
+            pytest.param(OSError('got end of file during message'), id='cut-short'),
+            pytest.param(AssertionError(), id='windows-assert'),
+        ],
+    )
+    def test_a_worker_that_ended_is_reported_once_with_what_a_dead_worker_shows(
+        self, error, caplog
+    ):
+        """The player is told as at any dead worker, and the requests it will not answer go."""
+        manager, editor = _manager_whose_reader_has_ended(error)
+        manager.pending_ai_requests['request-1'] = AIRequestState(original_prompt='ball')
+
+        with caplog.at_level(logging.ERROR, logger='game.tools.bitmappy.ai_integration'):
+            manager.check_responses()
+            manager.check_responses()
+
+        reports = [
+            message for message in caplog.messages if message.startswith('The AI worker ended')
+        ]
+        assert len(reports) == 1
+        assert '1 request(s) get no answer' in reports[0]
+        assert _text_box(editor).text == 'AI process not available'
+        assert manager.pending_ai_requests == {}
+
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'AI response content is None'
+    )
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'AI worker reported error: no credit'
+    )
+    @pytest.mark.expected_log(
+        'WARNING', 'game.tools.bitmappy.ai_integration', 'AI request failed: no credit'
+    )
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'The AI worker ended while the editor'
+    )
+    def test_responses_that_arrived_before_the_end_are_processed_first(self):
+        """The end is reported only once everything the worker wrote is handled."""
+        manager, editor = _manager_whose_reader_has_ended(EOFError())
+        manager.pending_ai_requests['request-1'] = AIRequestState(original_prompt='ball')
+        reader = required(manager.ai_response_reader, what='the reader')
+        reader.arrived.put(('request-1', AIResponse(content=None, error='no credit')))
+
+        manager.check_responses()
+
+        # The answer's own failure was shown, then the end replaced it
+        assert _text_box(editor).text == 'AI process not available'
+        assert manager.worker_end_reported
+        assert manager.pending_ai_requests == {}
+
+    def test_an_answer_that_waits_for_the_player_holds_the_report_back(self):
+        """While a replace prompt waits nothing is read, and nothing is reported either."""
+        manager, editor = _manager_whose_reader_has_ended(EOFError())
+        editor.replacement_is_waiting = True
+
+        manager.check_responses()
+
+        assert not manager.worker_end_reported
+        assert not _text_box(editor).text
+
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_integration', 'The AI worker ended while the editor'
+    )
+    @pytest.mark.usefixtures('live_run_with_the_ai_on')
+    def test_the_next_request_starts_a_new_worker_after_one_ended(self, mocker, fake_process_class):
+        """The player's next request is served: the old worker is cleaned up, a new one started."""
+        manager = AIManager(_editor())
+        manager.setup()
+        first_process = _fake_process(manager)
+        reader = required(manager.ai_response_reader, what='the reader')
+        reader.end_reason = 'EOFError'
+
+        class RunningProcess(FakeProcess):
+            """The new worker: alive at the request, ended at the cleanup."""
+
+            def __init__(
+                self, *, target: object = None, args: tuple = (), daemon: bool = False
+            ) -> None:
+                super().__init__(target=target, args=args, daemon=daemon)
+                self.alive_answers.append(True)
+
+        mocker.patch.object(ai_manager_module.multiprocessing, 'Process', RunningProcess)
+
+        manager.on_text_submit_event('a ball')
+
+        second_process = _fake_process(manager)
+        assert second_process is not first_process
+        assert second_process.started
+        assert manager.ai_response_reader is not reader
+        assert manager.worker_end_reported is False
+        assert len(_queued_requests(manager)) == 1
+        manager.cleanup()
+
+    @pytest.mark.usefixtures('live_run_with_the_ai_on')
+    def test_a_running_worker_is_not_restarted_by_a_request(self, fake_process_class):
+        """Only an ended worker is replaced."""
+        manager = AIManager(_editor())
+        manager.setup()
+        process = _fake_process(manager)
+        process.alive_answers.append(True)
+
+        manager.on_text_submit_event('a ball')
+
+        assert manager.ai_process is process
+        assert len(_queued_requests(manager)) == 1
+        manager.cleanup()
