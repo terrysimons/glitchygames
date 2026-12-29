@@ -1464,6 +1464,24 @@ def check_ink_extents(*, first: EngineContext, second: EngineContext) -> None:
     assert default_context().value(slot=INK_EXTENTS_SLOT) == default_entries
 
 
+def check_rendered_overlay_text(*, first: EngineContext, second: EngineContext) -> None:
+    """Each context keeps its own rendered overlay text for the same font (the default too)."""
+    from glitchygames.debug.panels import RENDERED_TEXT_SLOT, _rendered_text
+    from glitchygames.fonts.font_manager import bundled_font
+
+    default_entries = dict(default_context().value(slot=RENDERED_TEXT_SLOT))
+    font = bundled_font(bold=False, size=12)
+    with first.active():
+        first_line = _rendered_text(font=font, text='isolated', color=(255, 255, 255))
+    assert [line for _font, line in first.value(slot=RENDERED_TEXT_SLOT).values()] == [first_line]
+    assert second.value(slot=RENDERED_TEXT_SLOT) == {}
+    with second.active():
+        second_line = _rendered_text(font=font, text='isolated', color=(255, 255, 255))
+
+    assert second_line is not first_line
+    assert default_context().value(slot=RENDERED_TEXT_SLOT) == default_entries
+
+
 # A face the fallback chain answers for: Vera's license, a downloadable file never on disk
 UNAVAILABLE_FACE_ID = 'standin-unavailable'
 
@@ -1943,6 +1961,7 @@ ISOLATION_CHECKS: dict[str, Callable[..., None]] = {
     'glitchygames.fonts.font_manager.system_font_fallbacks': check_system_font_fallbacks,
     'glitchygames.fonts.shaping.fonts': check_shaped_fonts,
     'glitchygames.fonts.font_manager.ink_extents': check_ink_extents,
+    'glitchygames.debug.panels.rendered_text': check_rendered_overlay_text,
     'glitchygames.fonts.fallback.answers': check_fallback_answers,
     'glitchygames.fonts.resolver.unreadable_game_catalogs': check_unreadable_game_catalogs,
     'glitchygames.fonts.resolver.pinned_fonts': check_pinned_fonts,

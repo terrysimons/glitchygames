@@ -27,6 +27,7 @@ from glitchygames.debug.panels import (
     draw_mode_line,
     draw_performance_panel,
 )
+from glitchygames.engine_context import current_context
 
 SURFACE_SIZE = (400, 300)
 BLACK = (0, 0, 0, 255)
@@ -711,6 +712,59 @@ class TestOverlayDraw:
         )
         assert after == before
         assert camera.has_been_applied is False
+
+
+class TestRenderedTextCache:
+    """A line of overlay text is rendered once, then redrawn from the cache until it changes."""
+
+    def test_an_unchanged_frame_renders_no_text_again(self, surface, font):
+        """Drawing the same panel twice renders each line once (a browser pays for each render)."""
+        overlay = DebugOverlay(visible=True)
+        draw_performance(surface=surface, overlay=overlay, font=font, audio=audio_snapshot(live=3))
+        first_frame_renders = font.render.call_count
+        assert first_frame_renders > 0
+
+        draw_performance(surface=surface, overlay=overlay, font=font, audio=audio_snapshot(live=3))
+
+        assert font.render.call_count == first_frame_renders
+
+    def test_changed_text_is_rendered_again(self, surface, font):
+        """A line whose text changed (the voice count) renders; the lines that did not do not."""
+        overlay = DebugOverlay(visible=True)
+        draw_performance(surface=surface, overlay=overlay, font=font, audio=audio_snapshot(live=3))
+        font.render.reset_mock()
+
+        draw_performance(surface=surface, overlay=overlay, font=font, audio=audio_snapshot(live=4))
+
+        assert rendered_texts(font) == ['voices: 4']
+
+    def test_same_text_in_another_color_is_a_different_line(self, font):
+        """The color is part of the key: the same words in two colors render twice."""
+        red = panels_module._rendered_text(font=font, text='hit', color=(255, 0, 0))
+        green = panels_module._rendered_text(font=font, text='hit', color=(0, 255, 0))
+        again = panels_module._rendered_text(font=font, text='hit', color=(255, 0, 0))
+
+        assert font.render.call_count == len(('red', 'green'))
+        assert again is red
+        assert green is not red
+
+    def test_another_font_is_a_different_line(self, font, mocker):
+        """The font is part of the key: two fonts never share a rendered line."""
+        other_font = mocker.Mock()
+        other_font.render.side_effect = lambda *args, **kwargs: pygame.Surface((4, 4))
+
+        first = panels_module._rendered_text(font=font, text='hit', color=(255, 0, 0))
+        second = panels_module._rendered_text(font=other_font, text='hit', color=(255, 0, 0))
+
+        assert first is not second
+
+    def test_the_cache_is_bounded(self, font):
+        """Text that changes every frame (a counter) cannot grow the cache without limit."""
+        for number in range(panels_module.RENDERED_TEXT_CACHE_LIMIT * 3):
+            panels_module._rendered_text(font=font, text=f'frame {number}', color=(255, 0, 0))
+
+        cache = current_context().value(slot=panels_module.RENDERED_TEXT_SLOT)
+        assert len(cache) <= panels_module.RENDERED_TEXT_CACHE_LIMIT
 
 
 class TestBackingSurfaceCache:
