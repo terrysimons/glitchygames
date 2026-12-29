@@ -33,6 +33,7 @@ if TYPE_CHECKING:
     from glitchygames.audio.engine import AudioDiagnosticsSnapshot
     from glitchygames.audio.voices import ChannelState
     from glitchygames.camera import Camera2D
+    from glitchygames.debug.protocols import PhysicsState
     from glitchygames.collision.layers import CollisionManager
     from glitchygames.debug.overlay import DebugOverlay, DebugPanel
     from glitchygames.debug.protocols import InspectedScene
@@ -465,7 +466,7 @@ def draw_physics_panel(
         # Not isinstance(sprite, HasPhysicsBody): a runtime Protocol check walks every member
         # through inspect.getattr_static, about 55 microseconds a sprite in the browser, once
         # per sprite per frame (63% of the All panel's time with Mr. Muncher's 267 sprites)
-        body = getattr(sprite, 'physics', None)
+        body: PhysicsState | None = getattr(sprite, 'physics', None)
         if body is None:
             continue
         sprite_rect = screen_rect_for(sprite=sprite, screen_offset=screen_offset)

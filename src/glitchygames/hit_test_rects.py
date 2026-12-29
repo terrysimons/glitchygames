@@ -32,7 +32,7 @@ share it.
 from __future__ import annotations
 
 import weakref
-from typing import TYPE_CHECKING, Any, ClassVar, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any
 
 from glitchygames.engine_context import ContextSlot, SlotRestore, current_context
 
@@ -40,13 +40,6 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     import pygame
-
-
-@runtime_checkable
-class ReportsRectReplacement(Protocol):
-    """A sprite whose rect setter calls ``note_rect_replaced`` (``RootSprite`` and its kin)."""
-
-    REPORTS_RECT_REPLACEMENT: ClassVar[bool]
 
 
 class _GroupRects:
@@ -135,7 +128,10 @@ def _read_group(*, group: pygame.sprite.AbstractGroup[Any], replacement_count: i
     """
     ordered_sprites: list[Any] = group.sprites()
     rects: list[pygame.Rect | pygame.FRect] | None = None
-    if all(isinstance(sprite, ReportsRectReplacement) for sprite in ordered_sprites):
+    # A sprite reports it by carrying the class marker REPORTS_RECT_REPLACEMENT (RootSprite and
+    # its kin). An attribute test, not a runtime Protocol isinstance, which walks the Protocol's
+    # members for every sprite each time a list is read
+    if all(hasattr(sprite, 'REPORTS_RECT_REPLACEMENT') for sprite in ordered_sprites):
         rects = [sprite.rect for sprite in ordered_sprites]
     return _GroupRects(
         ordered_sprites=ordered_sprites, rects=rects, replacement_count=replacement_count
