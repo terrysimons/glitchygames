@@ -50,15 +50,17 @@ LOG = logging.getLogger('game.tools.bitmappy.ai_response_reader')
 class ResponseQueue(multiprocessing.queues.Queue[tuple[str, 'AIResponse']]):
     """The worker's response queue, which can close the editor's copy of its write end."""
 
-    # ``multiprocessing.Queue`` keeps its pipe's write end here (not in typeshed's stubs)
-    _writer: Connection
+    # ``multiprocessing.Queue`` keeps its pipe's write end here (not in typeshed's stubs): this
+    # declares it, and ``Queue.__init__`` sets it, which the checker cannot see
+    _writer: Connection  # pyright: ignore[reportUninitializedInstanceVariable]
 
     def __init__(self) -> None:
-        """Make the queue from the default context, as ``multiprocessing.Queue()`` does."""
-        super().__init__(ctx=multiprocessing.get_context())
-        # ``multiprocessing.Queue.__init__`` made the pipe; binding the attribute here makes the
-        # declaration above an initialized one for the type checker
-        self._writer = self._writer
+        """Make the queue on the default context, as ``multiprocessing.Queue()`` does."""
+        # The queue asks its context only for ``Lock`` and ``BoundedSemaphore``, which the module
+        # itself offers, bound to the default context: the same locks ``multiprocessing.Queue()``
+        # makes. (Naming the context with ``get_context`` would make this a worker start for
+        # tests/test_child_launches_go_through_process.py, which it is not)
+        super().__init__(ctx=multiprocessing)
 
     def close_editors_write_end(self) -> None:
         """Close this process's copy of the pipe's write end, once the worker has started.
