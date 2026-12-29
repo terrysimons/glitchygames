@@ -2125,6 +2125,12 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
   fenced: `asyncio.sleep` (the package has none today; its async loops wait for the host's tick)
   and third-party code's own clock reads (tenacity stamps each retry's start with
   `time.monotonic()`; only its sleep is ours, through `sleep=`).
+- [ ] A per-instance fixed-image declaration for the engine's rectangle paddle (idea, the owner,
+  2026-12-28: "not worth it" for now). A `BasePaddle` drawn as a rectangle never changes its image,
+  but `IMAGE_IS_FIXED` is a class setting and the same class animates when loaded from a sprite
+  file, so the class cannot say which instance. The PaddleSlap golden (622 frames) measures the
+  paddle's bounds about 1,100 times; the ball recolors, so it cannot be declared
+  (bugs/2026-12-28-games-did-not-declare-their-fixed-images.md).
 
 ## Sprite tags (user request, 2026-11-02)
 

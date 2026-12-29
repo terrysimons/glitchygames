@@ -1109,6 +1109,52 @@ def _jump_height(*, jump_velocity):
     return jump_velocity**2 / (2.0 * GRAVITY)
 
 
+class TestStaticTerrainDeclaresItsImageFixed:
+    """Platforms and the elevator are drawn once when made: their hitbox is measured once."""
+
+    @staticmethod
+    def make_terrain(kind: str):
+        """Build one platform or elevator.
+
+        Args:
+            kind: 'platform' or 'elevator'.
+
+        Returns:
+            The terrain sprite.
+        """
+        groups = pygame.sprite.LayeredDirty()
+        if kind == 'platform':
+            return Platform(world_x=100.0, world_y=200.0, width=120, theme='gear', groups=groups)
+        return Elevator(world_x=100.0, world_y=200.0, groups=groups)
+
+    @pytest.mark.parametrize('kind', ['platform', 'elevator'])
+    def test_terrain_declares_a_fixed_image_and_is_measured_once(self, kind, mocker):
+        """Many collision rects measure the image once, and it equals the visible pixels."""
+        from glitchygames.sprites import root_sprite
+
+        terrain = self.make_terrain(kind)
+        measure_spy = mocker.spy(root_sprite, 'opaque_bounds')
+
+        rects = [get_sprite_collision_rect(terrain) for _ in range(5)]
+
+        assert type(terrain).IMAGE_IS_FIXED is True
+        assert measure_spy.call_count == 1
+        assert {rect.size for rect in rects} == {terrain.image.get_bounding_rect().size}
+
+    @pytest.mark.parametrize('kind', ['platform', 'elevator'])
+    def test_terrain_image_never_changes_over_frames(self, kind):
+        """The declaration holds: 600 frames of ticking and collision never touch the pixels."""
+        terrain = self.make_terrain(kind)
+        pixels_at_start = pygame.image.tobytes(terrain.image, 'RGBA')
+
+        for _ in range(600):
+            terrain.dt_tick(1 / 60)
+            terrain.update()
+            get_sprite_collision_rect(terrain)  # the harness's trap would raise on a change
+
+        assert pygame.image.tobytes(terrain.image, 'RGBA') == pixels_at_start
+
+
 class TestClockFaceMovingGear:
     """The Clock Face's final approach rides a moving gear platform from the centre step."""
 
