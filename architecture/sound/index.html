@@ -1786,6 +1786,8 @@
       
         
       
+        
+      
     
     
     
@@ -1881,6 +1883,34 @@
     
   
     glitchygames.audio
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../glitchygames/camera/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    glitchygames.camera
   
 
     
@@ -2335,7 +2365,7 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_18" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_19" >
         
           
           <div class="md-nav__link md-nav__container">
@@ -2357,14 +2387,14 @@
             </a>
             
               
-              <label class="md-nav__link " for="__nav_5_18" id="__nav_5_18_label" tabindex="0">
+              <label class="md-nav__link " for="__nav_5_19" id="__nav_5_19_label" tabindex="0">
                 <span class="md-nav__icon md-icon"></span>
               </label>
             
           </div>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_18_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_5_18">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_19_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_19">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -3568,7 +3598,11 @@ gameplay compile, so you can add it to <code>SOUNDS</code>. A setup whose compil
 one INFO line naming its slowest sounds.</p>
 <h2 id="short-names-and-paths">Short names and paths<a class="headerlink" href="#short-names-and-paths" title="Permanent link">#</a></h2>
 <p>A short name (<code>'coin'</code>) is looked up in the active scene's <code>SOUND_DIRECTORY</code> (a class attribute,
-<code>'sounds'</code> by default), relative to the scene's package directory. Every sound file there
+<code>'sounds'</code> by default), relative to the scene's package directory (an absolute path is used as
+it is). A short name is looked up only there and never falls back to the engine: the engine's
+own sounds (the <abbr title="Cathode-ray tube: the old television the power-on sequence imitates">CRT</abbr> power-on's and the like, built from instruments through <code>engine_sound</code>) are
+not findable by name, and their disk files go to the engine cache folder because each such sound
+carries an <code>is_engine_sound</code> flag. Every sound file there
 contributes its <code>[sounds.*]</code> and <code>[effects.*]</code> tables by name (a version 0 file, its
 <code>[recipes.*]</code>); two files defining the same name are an error naming both. A
 recorded file is a short name too: <code>sounds/sfx_slap.wav</code> is <code>'sfx_slap'</code>.</p>
@@ -3787,7 +3821,7 @@ mode):</p>
 </tr>
 <tr>
 <td><code>disk</code> (default)</td>
-<td>As <code>ram</code>, and each compiled sound is also kept as a file in the game's own folder, <code>&lt;root&gt;/&lt;game package&gt;/sounds/&lt;render version&gt;/&lt;key[:2]&gt;/&lt;key&gt;.wav</code> (the engine's own sounds, those <code>engine_sound</code> asks for, once for every game in the engine folder, <code>&lt;root&gt;/engine/sounds/&lt;render version&gt;/</code>, limited to 8 MB, where a launch keeps its own render version and the newest other; plans/2026-12-03-engine-sound-cache.md), so a later launch reads it back instead of compiling (faster on every machine measured, a Raspberry Pi's SD card included: <code>scripts/benchmark_sound_cache.py</code>). A read writes nothing; each game's folder is limited to 64 MB, oldest written files pruned at startup. <code>GLITCHYGAMES_SOUND_CACHE_ROOT</code> names the root (unset: the platform's cache folder; empty: no disk layer, so <code>ram</code>; the test harness sets it empty). In the browser it works the same way: the page mounts IndexedDB at the cache root (<code>browser/browser_boot.py</code>) and writes each burst of new sounds back to it, so a later visit reads them instead of compiling (Zombies Ain't My Neighbors' title setup: about 0.6-0.7 s of compiling on a first visit, under 50 ms on the next, in Chromium and WebKit). Compiled sounds are also shared by every engine context in a process (an Arcade tile's restart compiles nothing).</td>
+<td>As <code>ram</code>, and each compiled sound is also kept as a file in the game's own folder, <code>&lt;root&gt;/&lt;game package&gt;/sounds/&lt;render version&gt;/&lt;key[:2]&gt;/&lt;key&gt;.wav</code> (the engine's own sounds, those <code>engine_sound</code> asks for, once for every game in the engine folder, <code>&lt;root&gt;/engine/sounds/&lt;render version&gt;/</code>, limited to 8 MB, where a launch keeps its own render version and the newest other; plans/2026-12-03-engine-sound-cache.md; an audio engine that no game names, a tool's or a test's, uses the game folder <code>no-game</code>), so a later launch reads it back instead of compiling (faster on every machine measured, a Raspberry Pi's SD card included: <code>scripts/benchmark_sound_cache.py</code>). A read writes nothing; each game's folder is limited to 64 MB, oldest written files pruned at startup. <code>GLITCHYGAMES_SOUND_CACHE_ROOT</code> names the root (unset: the platform's cache folder; empty: no disk layer, so <code>ram</code>; the test harness sets it empty). In the browser it works the same way: the page mounts IndexedDB at the cache root (<code>browser/browser_boot.py</code>) and writes each burst of new sounds back to it, so a later visit reads them instead of compiling (Zombies Ain't My Neighbors' title setup: about 0.6-0.7 s of compiling on a first visit, under 50 ms on the next, in Chromium and WebKit). Compiled sounds are also shared by every engine context in a process (an Arcade tile's restart compiles nothing).</td>
 </tr>
 </tbody>
 </table>
@@ -3840,6 +3874,15 @@ when <code>GLITCHYGAMES_SOUND_CACHE_ROOT</code> is empty, since there is then no
 <p>The logic is one engine <abbr title="Application programming interface">API</abbr>, <code>glitchygames.audio.cache_inventory</code> (<code>inventory</code>, <code>clear</code>,
 <code>verify</code>, <code>fill</code>, returning frozen models), which the tools, the tests and the sound editor all
 call.</p>
+<p>The parts of the disk layer that are not about sound are not copied for each cache: the root
+variable, the one-plain-name game folder rule (and no game named <code>engine</code>), the write-aside-then-
+replace write, the cross-process write lock (none in the browser), the prune and the write
+observers are <code>glitchygames.disk_cache_files</code>, and the folder walk behind <code>inventory</code> and <code>clear</code>
+is <code>glitchygames.cache_inventory_kinds</code>. The sound cache calls them with its own <code>CacheKind</code>
+(<code>sounds</code>, <code>.wav</code>) and keeps the <abbr title="Waveform Audio File Format">WAV</abbr> file, its peak chunk, the listening folders and its names
+and limits. A test (<code>tests/test_disk_cache_shared_code.py</code>) fails if a cache module defines its
+own lock, prune or folder rule, so the sprite cache
+(<code>plans/2026-12-28-persistent-sprite-compile-cache.md</code>) uses the same code.</p>
 <h2 id="voices-channels-and-buses">Voices, channels and buses<a class="headerlink" href="#voices-channels-and-buses" title="Permanent link">#</a></h2>
 <p>The mixer's channels are partitioned once at startup: the live voice pool (<code>--live-voice-pool</code>,
 4), then the sound library's channels (<code>--sound-channels</code>, 32), then pygame's 8 for legacy
@@ -4343,11 +4386,19 @@ from. Each module's docstring is its contract.</p>
 </tr>
 <tr>
 <td><code>disk_cache.py</code></td>
-<td>The disk layer: one <abbr title="Waveform Audio File Format">WAV</abbr> per sound, its peak, the per-game folder and limit.</td>
+<td>The disk layer: one <abbr title="Waveform Audio File Format">WAV</abbr> per sound, its peak, the per-game folder and limit. What is not about sound is shared (below).</td>
 </tr>
 <tr>
 <td><code>cache_inventory.py</code></td>
 <td>The cache's operations (<code>inventory</code>, <code>clear</code>, <code>verify</code>, <code>fill</code>), the one <abbr title="Application programming interface">API</abbr> the tools and the tests call.</td>
+</tr>
+<tr>
+<td><code>../disk_cache_files.py</code></td>
+<td>Shared with every disk cache (the sprite cache will use it): the root variable's three states, the game-folder rule, the atomic write, the write lock, the prune and the write observers.</td>
+</tr>
+<tr>
+<td><code>../cache_inventory_kinds.py</code></td>
+<td>Shared with every disk cache: the folder walk behind <code>inventory</code>, <code>clear</code> and <code>keep_newest_engine_versions</code>, parameterized by a <code>CacheKind</code> (folder name, file suffix).</td>
 </tr>
 <tr>
 <td><code>accounting.py</code></td>
@@ -4458,7 +4509,7 @@ once per sound).</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 29, 2026 04:34:30 UTC">December 29, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 29, 2026 08:06:38 UTC">December 29, 2026</span>
   </span>
 
     

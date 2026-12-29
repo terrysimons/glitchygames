@@ -1655,6 +1655,8 @@
       
         
       
+        
+      
     
     
     
@@ -1750,6 +1752,34 @@
     
   
     glitchygames.audio
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../../glitchygames/camera/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    glitchygames.camera
   
 
     
@@ -2204,7 +2234,7 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_18" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_19" >
         
           
           <div class="md-nav__link md-nav__container">
@@ -2226,14 +2256,14 @@
             </a>
             
               
-              <label class="md-nav__link " for="__nav_5_18" id="__nav_5_18_label" tabindex="0">
+              <label class="md-nav__link " for="__nav_5_19" id="__nav_5_19_label" tabindex="0">
                 <span class="md-nav__icon md-icon"></span>
               </label>
             
           </div>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_18_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_5_18">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_19_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_19">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -3351,9 +3381,19 @@ asked to exit.</p>
   polled-input snapshot. <code>GameEngine.process_events</code> (<code>src/glitchygames/engine/game_engine.py</code>)
   sets the snapshot right after the pump, so it agrees with this frame's events and stays fixed
   until the next pump.</li>
+<li>A game that ticks its group calls <code>Scene.tick_sprites(dt=...)</code>: each sprite's <code>dt_tick</code> in turn,
+  skipping one an earlier sprite's tick removed this frame (a ball that breaks a brick leaves the
+  brick no tick), as input dispatch and collision do (docs/architecture/event_system.md).</li>
 <li><code>scene_dt</code> is <code>self.dt</code> capped at the scene's <code>MAX_FRAME_SECONDS</code> when it sets one
   (<code>_scene_frame_seconds</code>); <code>self.dt</code> keeps the whole frame time for pacing, statistics and
   services.</li>
+<li>Positioning (<code>position_world_sprites</code>, <code>src/glitchygames/world.py</code>) reads the engine's default
+  snap mode once for the whole group, not once per sprite
+  (bugs/2026-12-28-world-positioning-read-the-snap-settings-per-sprite.md); the rules are in
+  <a href="../../../glitchygames/camera/#pixel-snapping">Camera &amp; World</a>.</li>
+<li>A parallax layer may declare a <code>band</code>, opt in to <code>reuse_tiles</code>, or be <code>animated</code>; both options
+  are pixel-for-pixel equal to a direct redraw
+  (<a href="../../../glitchygames/camera/#parallax-layers">Camera &amp; World</a>).</li>
 <li>The supervisor slot runs after logic and events, before positioning, so what a supervisor
   changes is drawn this frame (<code>src/glitchygames/supervision.py</code>).</li>
 <li>A scene switched to during the frame (resuming from the pause screen, or closing a dialog,
@@ -3400,6 +3440,14 @@ dirty, and the background under where they were:</p>
 <li><strong>The scene</strong> marks every sprite dirty once, on the frame after it becomes active or after
   <code>SceneManager._force_scene_redraw</code> (<code>Scene.dirty</code>), then not again; becoming active also
   repaints its whole background and presents the whole surface once.</li>
+<li><strong>A busy frame is covered by one rect.</strong> The scene's group is a
+  <code>glitchygames.dirty_area_group.DirtyAreaGroup</code> (a plain <code>LayeredDirty</code> a game hands in is turned
+  into one, <code>pin_dirty_rect_drawing</code>). pygame finds the area to redraw by merging each dirty sprite's
+  rect and old rect into a list, which costs more than linearly in the dirty sprites; with more than
+  <code>DIRTY_SPRITE_LIMIT</code> dirty sprites the group clears and redraws the one clipped box around all of
+  them instead. The limit is a count, never a time (BUGS.md #190), and the pixels are the same either
+  way: only more of them are redrawn
+  (bugs/2026-12-28-dirty-rect-draw-covers-a-busy-frame-at-once.md).</li>
 <li><strong><code>Scene.rects</code></strong> decides only what the present sends (None: the whole screen, for a scene that
   draws outside its sprites; a list: those rects). Every window the engine opens is SCALED, and
   the browser's canvas shows the whole surface on any update, so it never changes the window's
@@ -3545,7 +3593,7 @@ scope pushes <code>PlaybackSources</code> on top of the live doors for its frame
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 16, 2026 19:08:10 UTC">December 16, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 29, 2026 08:06:38 UTC">December 29, 2026</span>
   </span>
 
     

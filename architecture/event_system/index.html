@@ -2256,6 +2256,8 @@
       
         
       
+        
+      
     
     
     
@@ -2351,6 +2353,34 @@
     
   
     glitchygames.audio
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../glitchygames/camera/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    glitchygames.camera
   
 
     
@@ -2805,7 +2835,7 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_18" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_19" >
         
           
           <div class="md-nav__link md-nav__container">
@@ -2827,14 +2857,14 @@
             </a>
             
               
-              <label class="md-nav__link " for="__nav_5_18" id="__nav_5_18_label" tabindex="0">
+              <label class="md-nav__link " for="__nav_5_19" id="__nav_5_19_label" tabindex="0">
                 <span class="md-nav__icon md-icon"></span>
               </label>
             
           </div>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_18_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_5_18">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_19_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_19">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -5828,6 +5858,16 @@ changes, the one left gets <code>on_mouse_unfocus_event(event)</code> and the on
 <code>sprites_under_pointer()</code> (<code>src/glitchygames/events/mouse.py</code>), the one hit test of the proxy, of
 <code>Scene.sprites_at_position()</code> and of the menus, leaves it out, and what is below gets the event and
 the focus.</p>
+<p><code>sprites_under_pointer()</code> does not loop over the group per event. <code>src/glitchygames/hit_test_rects.py</code>
+keeps one list of the group's rect objects and asks pygame's C-level <code>Rect.collidelistall</code> which
+the pointer touches, so a frame of 60 motion events over 1,000 sprites costs about a tenth of what
+<code>pygame.sprite.spritecollide</code> did (bugs/2026-12-28-the-mouse-hit-test-looped-over-every-sprite-per-event.md).
+The answer is the same sprites in the same drawing order. The list is read again when the group's
+sprites change (added, removed, moved to another layer: compared on every call) or when any sprite
+assigns a new rect object (<code>RootSprite</code> and <code>AnimatedSprite</code> report it from their <code>rect</code> setters;
+the count is per engine context). A rect moved in place, as the engine moves a world sprite, needs
+no rebuild. A subclass that overrides the <code>rect</code> property must call <code>note_rect_replaced()</code>; a group
+holding a pygame sprite that is not a <code>RootSprite</code> falls back to <code>spritecollide</code>.</p>
 <p><strong>Every engine path asks a sprite for a method before calling it.</strong> A scene's group may hold any
 sprite pygame's groups take: the engine's own (each a <code>RootSprite</code>, with every handler and hook), a
 replay's ghost, and pygame's own sprites, which have none of them. So the scene's frame
@@ -5886,8 +5926,37 @@ closes a dialog removes the dialog's buttons). The rule, the same as for collisi
 <p><code>glitchygames.sprite_calls.skipping_removed</code> is the one walk; <code>Scene.sprites_not_removed</code> applies
 it to the scene's sprites (<code>hand_press_to_sprites</code>, every drag and drop handler, the focus loss in
 <code>_unfocus_sprites</code>, Bitmappy's own sprite loops); <code>ui/menus.py</code>'s loops over the sprites under the
-pointer use <code>skipping_removed</code> directly, and <code>SceneManager.record_control_event</code> to the control event handlers. A release
+pointer use <code>skipping_removed_from_group</code>, and <code>SceneManager.record_control_event</code> uses <code>skipping_removed</code> for the control event handlers. A release
 already asked each sprite as it was reached (<code>hand_release_to_pressed_sprites</code>).</p>
+<p>The per-frame tick is the same rule (the owner, 2026-12-28): <code>Scene.tick_sprites(dt=...)</code> is the one
+walk of a scene's group calling <code>dt_tick</code> (a snapshot of the group, each sprite checked against the group's <code>spritedict</code> as it is reached). A sprite an earlier
+sprite's tick removed (a ball that breaks a brick) gets no tick that frame; one removed and added
+back is ticked; one added by a tick waits for the next frame. PaddleSlap, Brave Adventurer and
+Clockwork Keep call it.</p>
+<p><code>Scene.update</code>'s first pass, <code>update_nested_sprites</code> on each sprite, is the same rule (the owner,
+2026-12-28): a sprite an earlier sprite's hook removed from the group gets no call that frame (it
+was called anyway before). It is <code>SpriteHandlerPlans.call_on_each_present</code> too
+(bugs/2026-12-28-scene-update-asked-every-sprite-every-frame.md).</p>
+<p>The presence question for a group is <code>glitchygames.sprite_calls.membership_check(group)</code>: a pygame
+group's own <code>spritedict.__contains__</code> (half the cost of <code>sprite in group</code>, which runs <code>has()</code> in
+Python for every sprite), <code>in</code> for any other container. A walk over a group that is not the
+engine's uses it (measured in bugs/2026-12-28-a-sprite-removed-in-a-dispatch-still-got-the-event.md).</p>
+<p>The engine's own group, <code>glitchygames.sprite_calls.RemovalNotingGroup</code> (a <code>LayeredDirty</code>, what a
+<code>Scene</code> makes when it is given none, and what the games' and demos' scenes make), notes who left and
+who joined while a walk is open: every pygame removal (<code>kill()</code>, <code>remove()</code>, <code>empty()</code>) goes through
+<code>remove_internal</code> and every addition through <code>add_internal</code>. A walk over it
+(<code>SpriteHandlerPlans.call_on_each_present</code>, behind <code>tick_sprites</code>, and
+<code>skipping_removed_from_group</code>, behind the dispatch walks) asks no membership question per sprite
+until something has left or joined, and then asks as before, so the three rules above hold exactly.
+A group a game hands a scene that is not this class is still asked per sprite
+(bugs/2026-12-28-removal-hook-marks-who-left-during-a-walk.md).</p>
+<p><code>tick_sprites</code> and <code>Scene.update</code> (its nested-sprites pass, and its animated-or-not check, read from
+the plans' per-class table) ask what a sprite's class needs once per class, not each sprite
+each frame: <code>SpriteHandlerPlans</code> (<code>sprite_calls.py</code>, one per scene). <code>tick_sprites</code> is
+<code>SpriteHandlerPlans.call_on_each_present</code>, the walk and the ask-first rule in one place; a class
+that defines <code>dt_tick</code> is called with no per-sprite lookup by name
+(bugs/2026-12-28-tick-pass-asked-every-sprite-every-frame.md). The lighting step decides the same
+way whether a sprite's class is an <code>AnimatedSprite</code>.</p>
 <h2 id="a-press-takes-the-keyboard-focus">A press takes the keyboard focus<a class="headerlink" href="#a-press-takes-the-keyboard-focus" title="Permanent link">#</a></h2>
 <p>A sprite with <code>is_active</code> True has the keyboard focus: the keys go to it. Mouse focus, above, is
 another thing. <strong>A press of any mouse button, the wheel's included, takes the focus from every
@@ -7747,7 +7816,7 @@ the type and returns whether it handled it.</p>
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 29, 2026 04:34:30 UTC">December 29, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 29, 2026 08:06:38 UTC">December 29, 2026</span>
   </span>
 
     

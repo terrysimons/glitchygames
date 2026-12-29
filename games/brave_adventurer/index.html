@@ -1882,6 +1882,8 @@
       
         
       
+        
+      
     
     
     
@@ -1977,6 +1979,34 @@
     
   
     glitchygames.audio
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../glitchygames/camera/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    glitchygames.camera
   
 
     
@@ -2431,7 +2461,7 @@
       
         
         
-        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_18" >
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_19" >
         
           
           <div class="md-nav__link md-nav__container">
@@ -2453,14 +2483,14 @@
             </a>
             
               
-              <label class="md-nav__link " for="__nav_5_18" id="__nav_5_18_label" tabindex="0">
+              <label class="md-nav__link " for="__nav_5_19" id="__nav_5_19_label" tabindex="0">
                 <span class="md-nav__icon md-icon"></span>
               </label>
             
           </div>
         
-        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_18_label" aria-expanded="false">
-          <label class="md-nav__title" for="__nav_5_18">
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_19_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_19">
             <span class="md-nav__icon md-icon"></span>
             
   
@@ -4050,6 +4080,16 @@ functions in <code>brave_adventurer_core/drawing.py</code> (both editions draw t
 draw function depends only on its arguments (the layer's
 offset), so the engine redraws a layer only when its offset changes; none needs
 <code>animated=True</code>.</p>
+<p>The three scrolling layers each declare a band, the rows they ever draw in
+(<code>PYRAMIDS_BAND_ROWS</code>, <code>DUNES_BAND_ROWS</code>, <code>NEAR_GROUND_BAND_ROWS</code> in <code>drawing.py</code>), so only that
+strip of the screen is cleared and blitted each frame; in strict mode (the tests) a draw outside
+the band raises. A layer's recorded rect is its band.</p>
+<p>The dunes layer also opts in to <code>reuse_tiles=TileAxes.X</code>: its frames are composed from cached
+800-px tiles of its drawing instead of redrawing it (about a third of the cost; the cache is
+<code>DUNES_TILE_CACHE_BYTES</code> = 20 MiB, its measured working set 16 MiB). The pyramids and the near
+ground do not: the pyramids' wide band costs more composed than drawn, and the near ground's
+sixteen rows are cheap either way. The tests prove the tiles equal a direct redraw at every
+camera position of the level.</p>
 <table>
 <thead>
 <tr>
@@ -4291,6 +4331,10 @@ drawn size:</p>
 <tr>
 <td>Snapping</td>
 <td>Terrain edges are taken where the engine draws them (<code>snapped_world_position</code>), so collision agrees with the picture</td>
+</tr>
+<tr>
+<td>Scarabs and terrain</td>
+<td>Each piece's snapped left edge is read once per pass, however many scarabs there are. A scarab finds the ground under its center by bisecting the sorted left edges, and reads only the walls from the first one it can touch to the first one right of it (the whole list, in order, when it is not sorted). The result is the same as checking every piece (<code>test_results_match_the_every_piece_check</code>)</td>
 </tr>
 <tr>
 <td>Enemies</td>
@@ -5165,7 +5209,7 @@ names; and its one browser page, the title screen, ships all four archives, the 
     <span class="md-icon" title="Last update">
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M21 13.1c-.1 0-.3.1-.4.2l-1 1 2.1 2.1 1-1c.2-.2.2-.6 0-.8l-1.3-1.3c-.1-.1-.2-.2-.4-.2m-1.9 1.8-6.1 6V23h2.1l6.1-6.1zM12.5 7v5.2l4 2.4-1 1L11 13V7zM11 21.9c-5.1-.5-9-4.8-9-9.9C2 6.5 6.5 2 12 2c5.3 0 9.6 4.1 10 9.3-.3-.1-.6-.2-1-.2s-.7.1-1 .2C19.6 7.2 16.2 4 12 4c-4.4 0-8 3.6-8 8 0 4.1 3.1 7.5 7.1 7.9l-.1.2z"/></svg>
     </span>
-    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 22, 2026 11:10:26 UTC">December 22, 2026</span>
+    <span class="git-revision-date-localized-plugin git-revision-date-localized-plugin-date" title="December 29, 2026 08:06:38 UTC">December 29, 2026</span>
   </span>
 
     
