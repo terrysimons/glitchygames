@@ -339,19 +339,9 @@ local branches are deleted. The decisions made on the way, for the record:
 - ~~A plain scene raises on a mouse release under `--no-unhandled-events`, even one a widget took~~
   Fixed 2026-12-16 (the owner's choice: `Scene` hands it to the sprites under it, and one over
   nothing still raises): bugs/2026-12-16-a-plain-scene-raises-on-a-release-its-widget-took.md.
-- **A mouse release kept for a plain scene raises under `--no-unhandled-events`** (found 2026-12-16 in
-  review, reproduced with buttons 1, 4 and 6): a widget's press handler opens a dialog with
-  `switch_to_scene`, so the button is let go on the dialog. The release is kept for the scene, and at the
-  hand-back `Scene.on_mouse_button_up_event` reports it as over nothing, since a kept release is not
-  hit-tested. Off by default for players. Fix: don't report a kept release.
-  - The same with no dialog (found 2026-12-17 in the review of
-    bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md; on main too): a press made
-    in the game and let go while the pause screen is up is a kept release. No sprite gets it, so at
-    the resume it falls to the stub and raises (`Scene._receive_kept_mouse_release` in
-    `src/glitchygames/scenes/scene.py`; `test_the_generic_handler_does_not_hit_test_a_kept_release_either`
-    in `tests/scenes/builtin_scenes/test_pause_screen.py` is marked `unhandled_events_allowed` for
-    it). Letting go during a pause is a normal player action, so a kept release should count as
-    consumed, as a lone release does (`Scene.release_is_lone`).
+- ~~**A mouse release kept for a plain scene raises under `--no-unhandled-events`**~~ Fixed 2026-12-29,
+  with its pause-screen sub-bullet: a kept release counts as consumed, as a lone one does
+  (bugs/2026-12-29-a-scene-change-a-kept-release-asks-for-is-lost.md).
 - ~~Bitmappy's editor raises on the mouse wheel under `--no-unhandled-events`~~ Fixed
   2026-12-16: the editor says it ignores the wheel's turn, and is given no press of buttons 4 and 5
   (`Scene.WHEEL_NOTCHES_ARE_CLICKS`). The engine's own scenes already did; a game's plain scene
@@ -483,21 +473,10 @@ local branches are deleted. The decisions made on the way, for the record:
 - ~~**An ordinary `next_scene` switch can still quit on a one-frame Escape**~~ Fixed 2026-12-29: a scene
   that asked to leave in an event gets none of the frame's later releases
   (bugs/2026-12-29-a-one-frame-escape-quits-after-a-next-scene-switch.md).
-- **A scene change asked for by a kept release is lost** (found 2026-12-15 in review; older than
-  `SceneManager.deliver_event`): a key is held, a takeover opens, the key is let go there, and the
-  takeover closes. The release is delivered during the hand-back, and if the game's release handler
-  calls `switch_to_scene` for another scene, the hand-back overwrites it. Reproduced with RIGHT held:
-  - the pause screen, resumed in an event (`unpause()`): the game resumes (or the switch asked for
-    after the `unpause()` is made) and the other scene is never set up (pinned by
-    `test_a_switch_a_kept_release_asks_for_is_not_made`). Outside an event, and before 2026-12-15
-    always: the game is cleaned up, the other scene set up and cleaned up, and the game set up again;
-  - a delete dialog (`switch_to_scene`) and an input dialog (`next_scene`): the dialog is cleaned up
-    twice, and the other scene is set up and never cleaned up, while the game is active. Whatever
-    its `setup()` started goes on.
-  A handler that sets `next_scene` instead works in all three. No workspace game does it. One way
-  out: make the change the release asked for once the hand-back is done. `switch_to_scene(None)`
-  asked for during an `unpause()` in an event is lost the same way; a `stop()` is not, however the
-  takeover closes (bugs/2026-12-15-stop-during-a-frame-crashes-or-is-ignored.md).
+- ~~**A scene change asked for by a kept release is lost**~~ Fixed 2026-12-29 in every hand-back (pause
+  `unpause()` in and out of an event, delete and input dialogs, a fade back), `switch_to_scene(None)`
+  included: the change is made once the scene is back
+  (bugs/2026-12-29-a-scene-change-a-kept-release-asks-for-is-lost.md).
 - ~~**A transition asked for in the `setup()` of a scene a transition leads to is lost**~~ Fixed
   2026-12-16 (bugs/2026-12-16-a-transition-asked-for-on-arrival-is-lost.md).
 - **`switch_to_scene` in a scene's `setup()` is ignored** (found 2026-12-16, older than that): a title

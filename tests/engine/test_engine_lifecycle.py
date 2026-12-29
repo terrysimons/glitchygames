@@ -444,8 +444,7 @@ ENDING_WAYS: dict[str, Callable[[Scene], None]] = {
     'terminate': lambda scene: scene.scene_manager.terminate(),
     'switch to None': lambda scene: scene.scene_manager.switch_to_scene(None),
 }
-# A run ended in its first setup() draws no frame. A scene change a kept release asks for is lost,
-# None included, a known gap (plans/future-work.md): that pair joins these as it closes
+# A run ended in its first setup() draws no frame
 ENDING_CASES = [
     pytest.param(
         place,
@@ -455,7 +454,6 @@ ENDING_CASES = [
     )
     for way in ENDING_WAYS
     for place in ENDING_PLACES
-    if (way, place) != ('switch to None', 'kept release')
 ]
 
 

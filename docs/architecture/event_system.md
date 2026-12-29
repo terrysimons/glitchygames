@@ -319,7 +319,20 @@ it once as it is handed back, before its next frame
   event is made: a drag the scene began and the
   player ended over the takeover ends as the button's release only. The ruling covers the base
   scene's handlers: a game that overrides a mouse-up handler and hit-tests by itself still does
-  so for a kept release.
+  so for a kept release. A kept release counts as consumed, as a lone one does
+  (`Scene.release_is_lone`): the base scene reports it as unhandled to nobody, so it never raises
+  under `--no-unhandled-events`
+  (bugs/2026-12-29-a-scene-change-a-kept-release-asks-for-is-lost.md).
+- **A scene change a kept release asks for is made after the hand-back.** A release's handler
+  that calls `switch_to_scene(other)` (or `switch_to_scene(None)`) while the scene is being handed
+  back does not undo the hand-back, nor is the change lost: it is made from the scene once it is
+  active again, in every kind of hand-back (`Scene.unpause()` in or out of an event, a dialog
+  that switches back itself or sets `next_scene`, a fade back; for a fade, as the ride ends). The
+  game is cleaned up once and `other` set up once. The release is delivered last, so its switch
+  is the later one and wins over one asked for earlier in the same event. A `stop()` is kept as
+  always. A handler that sets `next_scene` was never affected. The Escape rule does not apply: it
+  withholds releases from the *active* scene that asked to leave in an event
+  (`SceneManager.note_departure_asked`), and the scene being handed back is not active yet.
 - **Not delivered:** the keyboard chord handlers. A kept key release reaches
   `on_key_up_event` only, not `on_key_chord_up_event`, which a live release also reaches (with
   the keys held at that moment, which the game behind a takeover no longer knows). A to-do in

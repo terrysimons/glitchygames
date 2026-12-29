@@ -813,6 +813,14 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         self._delivering_key_repeat: bool = False
         self._unpause_asked_for_in_event: Scene | None = None
         self._switch_asked_for_in_event: tuple[Scene | None] | None = None
+        # While a scene is handed what was kept for it during a takeover (a hand-back): the
+        # switch its handlers ask for, in a tuple, is kept here and made once the hand-back is done
+        # (bugs/2026-12-29-a-scene-change-a-kept-release-asks-for-is-lost.md)
+        self._is_handing_back_kept_input: bool = False
+        self._switch_asked_by_kept_input: tuple[Scene | None] | None = None
+        self._switch_to_make_after_hand_back: tuple[Scene | None] | None = None
+        # The same, for a hand-back made by a transition: made as the transition ends
+        self._switch_to_make_after_transition: tuple[Scene | None] | None = None
         self._stop_asked_for_in_event: bool = False
         # While a transition plays: the latest motion of each stick axis, trigger and hat, with
         # its origin (hold_latest_control), delivered as the transition ends
@@ -1460,7 +1468,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         self._leave_current_scene(next_scene=scene)
         unpausing = scene is not None and scene is self._paused_scene
         if unpausing:
-            self._unpause_scene(scene=scene)
+            self._switch_to_make_after_transition = self._unpause_scene(scene=scene)
         else:
             self._setup_new_scene(scene)
         # Its first logic frame comes after the ride, which its playback repeats the arrival of
@@ -1653,6 +1661,13 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
                 mark_dirty_for_redraw(sprite)
         held_motion, self._motion_held_during_transition = self._motion_held_during_transition, []
         self._deliver_held_motion(motions=[motion for motion, _origin in held_motion])
+        # What a kept release asked for at the hand-back that began this transition
+        switch_after_transition, self._switch_to_make_after_transition = (
+            self._switch_to_make_after_transition,
+            None,
+        )
+        if switch_after_transition is not None:
+            self.switch_to_scene(*switch_after_transition)
 
     def _deliver_held_motion(self: Self, *, motions: Sequence[pygame.event.Event]) -> None:
         """Deliver motion held during a transition, each as an event of its own.
@@ -1808,6 +1823,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         self._display_is_stale = False
         self._active_transition = None
         self._pending_transition = None
+        self._switch_to_make_after_transition = None
         if self.active_scene is not None:
             # A run that ended in an error can leave its scene here
             self.active_scene.forget_changes_asked_for()
@@ -2412,6 +2428,11 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
 
         """
         scene = required_scene(next_scene=next_scene)
+        if self._is_handing_back_kept_input:
+            # The scene is not back yet (it is being given what was kept for it): the switch is
+            # made from it once it is, so nothing is cleaned up or set up twice
+            self._switch_asked_by_kept_input = (scene,)
+            return
         if self._delivering_event:
             if self._switch_asked_for_in_event is not None:
                 self.log.debug(
@@ -2432,11 +2453,54 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             self._reset_scene_timers()
             self._log_scene_switch(scene)
             was_in_progress, self._switch_in_progress = self._switch_in_progress, True
+            self._switch_to_make_after_hand_back = None
             try:
                 self._leave_current_scene(next_scene=scene)
                 self._activate_new_scene(scene)
             finally:
                 self._switch_in_progress = was_in_progress
+            # What the hand-back's kept release asked for, now that the scene is back
+            switch_after_hand_back = self._take_switch_to_make_after_hand_back()
+            if switch_after_hand_back is not None:
+                self.switch_to_scene(*switch_after_hand_back)
+
+    def _take_switch_to_make_after_hand_back(self: Self) -> tuple[Scene | None] | None:
+        """Return the switch a kept release asked for during the hand-back just made, and forget it.
+
+        Returns:
+            The scene asked for, in a tuple, or None for no switch.
+
+        """
+        asked, self._switch_to_make_after_hand_back = self._switch_to_make_after_hand_back, None
+        return asked
+
+    def _receive_kept_input_for(
+        self: Self, *, scene: Scene, takeover: Scene | None = None
+    ) -> tuple[Scene | None] | None:
+        """Give a scene what was kept for it while a takeover was up; return the switch it asked.
+
+        A switch a kept release's handler asks for is not made while the hand-back is under way,
+        or it would be overwritten by the hand-back's own (and a dialog cleaned up twice, the
+        scene asked for set up and never cleaned up). It is returned, for the caller to make once
+        the scene is back. The last one asked for wins, as in any event. A stop is not touched:
+        it is kept as always (``_stop_asked_for_in_event``).
+
+        Args:
+            scene: The scene being handed back.
+            takeover: The takeover being left (None: whichever the scene waits behind).
+
+        Returns:
+            The scene asked for, in a tuple (None is the end of the run), or None for no switch.
+
+        """
+        was_handing_back, self._is_handing_back_kept_input = self._is_handing_back_kept_input, True
+        asked_before, self._switch_asked_by_kept_input = self._switch_asked_by_kept_input, None
+        try:
+            scene.receive_input_kept_while_away(takeover=takeover)
+        finally:
+            self._is_handing_back_kept_input = was_handing_back
+            asked, self._switch_asked_by_kept_input = self._switch_asked_by_kept_input, asked_before
+        return asked
 
     def unpause_scene(self: Self, *, scene: Scene) -> None:
         """Hand a paused scene back (``Scene.unpause`` calls it; games call that).
@@ -2455,24 +2519,28 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             self._unpause_asked_for_in_event = scene
             self._switch_asked_for_in_event = None
             return
-        scene.receive_input_kept_while_away()
+        asked_by_kept_input = self._receive_kept_input_for(scene=scene)
         self.switch_to_scene(scene)
+        if asked_by_kept_input is not None:
+            self.switch_to_scene(*asked_by_kept_input)
 
     def _deliver_input_kept_for_unpausing_scene(self: Self) -> None:
         """Give the scene an event unpaused what was kept for it, as that event ends.
 
         Still part of the event, so before the switch, as outside an event. The unpause and the
-        switch asked for after it go on whatever scene a kept release's handler asks for
-        (plans/future-work.md, "A scene change asked for by a kept release is lost"); a stop it
-        asks for is kept.
+        switch asked for after it go on, and a switch a kept release's handler asks for is made
+        after them, from the resumed scene: it is delivered last, so it is the later one and
+        wins; a stop it asks for is kept.
         """
         unpausing_scene = self._unpause_asked_for_in_event
         if unpausing_scene is None:
             return
         switch_asked_for = self._switch_asked_for_in_event
-        unpausing_scene.receive_input_kept_while_away()
+        asked_by_kept_input = self._receive_kept_input_for(scene=unpausing_scene)
         self._unpause_asked_for_in_event = unpausing_scene
-        self._switch_asked_for_in_event = switch_asked_for
+        self._switch_asked_for_in_event = (
+            switch_asked_for if asked_by_kept_input is None else asked_by_kept_input
+        )
 
     def _make_changes_asked_for_in_event(
         self: Self,
@@ -2507,7 +2575,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         """
         unpausing = scene is not None and scene is self._paused_scene
         if unpausing:
-            self._unpause_scene(scene=scene)
+            self._switch_to_make_after_hand_back = self._unpause_scene(scene=scene)
         else:
             self._setup_new_scene(scene)
         self._log_blocked_events(scene)
@@ -4306,11 +4374,15 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             paused_scene.waits_behind_shown_takeover = False
             self._clean_up(scene=paused_scene)
 
-    def _unpause_scene(self: Self, *, scene: Scene | None) -> None:
+    def _unpause_scene(self: Self, *, scene: Scene | None) -> tuple[Scene | None] | None:
         """Take the scene from behind the pause screen: no setup(), it never was cleaned up.
 
         Args:
             scene: The paused scene.
+
+        Returns:
+            The switch a kept release asked for, in a tuple, for the caller to make once the
+            scene is active (``_receive_kept_input_for``), or None.
 
         """
         unpaused = required(scene, what='the paused scene')
@@ -4322,8 +4394,11 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         # What changed while it waited: a dialog that switches back itself, not through the
         # scene's unpause(), hands it back here. Only what the takeover being left kept: after
         # unpause() delivered it, a takeover a delivered event asked for keeps its own
-        unpaused.receive_input_kept_while_away(takeover=self.previous_scene)
+        asked_by_kept_input = self._receive_kept_input_for(
+            scene=unpaused, takeover=self.previous_scene
+        )
         self._activate_scene_snap_mode(unpaused)
+        return asked_by_kept_input
 
     def _setup_new_scene(self, next_scene: Scene | None) -> None:
         """Set up the new scene.
@@ -6103,7 +6178,9 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         A release whose press reached this scene but went to no sprite goes on to the stub, which
         reports it: the mouse stays strict, so a game that means to ignore it says so. One whose
         press never reached this scene (``release_is_lone``) goes nowhere, quietly, as a key
-        release whose press never reached the scene does (``on_key_up_event``).
+        release whose press never reached the scene does (``on_key_up_event``). So does a release
+        kept while a takeover was up and handed back (``_receive_kept_mouse_release``): it is
+        consumed, as a pause the player let go in is a normal thing to do.
 
         A scene that overrides this and calls it must not also hand the release to its sprites
         itself, or they get it twice.
@@ -6114,9 +6191,13 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
         """
         # MOUSEBUTTONUP    pos, button
         self.log.debug('%s: Mouse Button Up Event: %s', type(self), event)
-        if not self.hand_release_to_pressed_sprites(
-            event=event, release_handler='on_mouse_button_up_event'
-        ) and not self.release_is_lone(event=event):
+        if (
+            not self.hand_release_to_pressed_sprites(
+                event=event, release_handler='on_mouse_button_up_event'
+            )
+            and not self.release_is_lone(event=event)
+            and event is not self._kept_event_being_delivered
+        ):
             super().on_mouse_button_up_event(event)
 
     @override
