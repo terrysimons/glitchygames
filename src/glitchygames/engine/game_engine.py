@@ -4648,15 +4648,20 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
                 if self._power_on_plays():
                     sound_cues = self._power_on_sound_cues()
                     startup_sounds = self._prepared_startup_sounds()
+                    idle_work = None if startup_sounds is None else startup_sounds.compile_for
+                    if startup_sounds is not None and sound_cues is not None:
+                        # The mixer shares the page's one thread: a compile slice during the
+                        # power-on sound starves it and the sound pops (audio/startup.py, rule
+                        # 5), so the sounds compile first, silent
+                        await startup_sounds.compile_between_ticks(wait_for_tick=wait_for_tick)
+                        idle_work = None
                     self._hand_back_power_on(
                         outcome=await play_power_on_async(
                             screen=self.screen,
                             sources=self._pump_before_the_game(inner=active_sources()),
                             wait_for_tick=wait_for_tick,
                             sound_cues=sound_cues,
-                            idle_work=(
-                                None if startup_sounds is None else startup_sounds.compile_for
-                            ),
+                            idle_work=idle_work,
                         )
                     )
                 if self.host is not None and not self._fonts_let_the_game_start(

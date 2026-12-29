@@ -7,6 +7,7 @@ before the game is built (``finish``).
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING
 
 import pytest
@@ -81,6 +82,40 @@ def test_a_slice_always_compiles_one_sound(mocker):
     startup.compile_for(0.0)
 
     assert audio.requested == [EFFECTS[0]]
+
+
+def test_compiling_between_ticks_hands_the_thread_back_after_every_slice(mocker):
+    """A browser page gets a tick between slices, and every sound is compiled once, in order."""
+    audio = CostlyAudio(mocker, seconds_per_sound=0.003)
+    startup = _startup(audio)
+    requested_at_each_tick: list[int] = []
+
+    async def wait_for_tick() -> float:
+        await asyncio.sleep(0)
+        requested_at_each_tick.append(len(audio.requested))
+        return 0.0
+
+    asyncio.run(startup.compile_between_ticks(wait_for_tick=wait_for_tick, seconds=0.007))
+
+    assert audio.requested == list(EFFECTS)
+    assert requested_at_each_tick == [3, 5]
+    assert startup.remaining == 0
+
+
+def test_compiling_between_ticks_with_nothing_declared_awaits_no_tick(mocker):
+    """Nothing to compile: the start-up does not wait a frame for it."""
+    audio = CostlyAudio(mocker, seconds_per_sound=0.003)
+    startup = _startup(audio, sources=())
+    ticks: list[float] = []
+
+    async def wait_for_tick() -> float:
+        await asyncio.sleep(0)
+        ticks.append(0.0)
+        return 0.0
+
+    asyncio.run(startup.compile_between_ticks(wait_for_tick=wait_for_tick))
+
+    assert ticks == []
 
 
 def test_finish_compiles_the_rest_once_in_order(mocker):
