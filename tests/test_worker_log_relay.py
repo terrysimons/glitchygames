@@ -14,13 +14,14 @@ import struct
 import sys
 import textwrap
 import threading
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from glitchygames.exit_codes import ExitCode
 from glitchygames.process import OutputCapture, run_command
 from glitchygames.worker_log_relay import (
+    POLL_SECONDS,
     ParentLoggerForwarder,
     PipeHandler,
     WorkerLogRelay,
@@ -32,7 +33,7 @@ from tests.ast_scanning import PROJECT_ROOT
 from tests.worker_log_relay_stand_ins import WORKER_LOGGER_NAME
 
 if TYPE_CHECKING:
-    from collections.abc import Generator
+    from collections.abc import Callable, Generator
     from pathlib import Path
 
     from pytest_mock import MockerFixture
@@ -83,6 +84,33 @@ def worker_logger() -> Generator[tuple[logging.Logger, CollectingHandler]]:
     logger.removeHandler(handler)
     logger.setLevel(saved[0])
     logger.propagate = saved[1]
+
+
+@pytest.fixture(autouse=True)
+def every_relay_is_stopped(mocker: MockerFixture) -> Generator[None]:
+    """Stop each relay a test made, even when the test failed before its own ``stop``.
+
+    Windows CI (job 9157, 2026-12-28) showed a test that crashed mid-way leaving its relay thread
+    running, which then failed the tests after it ("left process-wide state changed"). The real
+    ``__init__`` runs; this only remembers the instance so the finalizer can close both pipe ends
+    and stop the thread.
+
+    Yields:
+        Nothing.
+
+    """
+    made: list[WorkerLogRelay] = []
+    real_init = WorkerLogRelay.__init__
+
+    def remembering_init(self: WorkerLogRelay, **keywords: Any) -> None:
+        real_init(self, **keywords)
+        made.append(self)
+
+    mocker.patch.object(WorkerLogRelay, '__init__', remembering_init)
+    yield
+    for relay in made:
+        relay.log_connection.close()
+        relay.stop()
 
 
 def relay_threads() -> list[threading.Thread]:
@@ -228,8 +256,12 @@ def test_stopping_before_starting_closes_the_pipe_only():
 def test_the_default_context_is_the_one_a_process_is_started_from():
     """With no context the pipe is multiprocessing's own, as ``multiprocessing.Process`` uses."""
     relay = WorkerLogRelay()
+    own_writer, own_reader = multiprocessing.Pipe()
 
-    assert isinstance(relay.log_connection, multiprocessing.connection.Connection)
+    # The class is the platform's own (Connection on POSIX, PipeConnection on Windows)
+    assert type(relay.log_connection) is type(own_writer)
+    own_writer.close()
+    own_reader.close()
     relay.stop()
 
 
@@ -263,19 +295,108 @@ def test_a_worker_killed_in_the_middle_of_a_record_leaves_no_thread(worker_logge
     assert relay_threads() == []
 
 
-def test_a_record_cut_short_ends_the_thread_once_the_worker_end_is_closed(worker_logger):
-    """Half a record in the pipe, then no writer left: the read ends instead of waiting."""
+ON_WINDOWS = sys.platform == 'win32'
+
+
+def write_cut_short_record(*, connection: multiprocessing.connection.Connection) -> None:
+    """Write a length header promising 100 bytes, and 3 of them: what a killed worker leaves.
+
+    POSIX only: there a record is a length header and its bytes in a byte stream, and the
+    connection's file number is a descriptor.
+    """
+    os.write(connection.fileno(), struct.pack('!i', 100) + b'abc')
+
+
+def relay_errors(caplog: pytest.LogCaptureFixture) -> list[str]:
+    """Return what the relay itself reported at ERROR or above (not the worker's own records).
+
+    Returns:
+        The messages.
+
+    """
+    return [
+        record.getMessage()[:200]
+        for record in caplog.records
+        if record.name == 'game.worker_log_relay' and record.levelno >= logging.ERROR
+    ]
+
+
+def kill_a_real_writer_mid_stream(
+    *, relay: WorkerLogRelay, handler: CollectingHandler, worker_end_stays_open: bool
+) -> None:
+    """Kill a spawned worker that sends numbered records without pause, then stop the relay.
+
+    The worker is killed (a process kill, not an exit) once records are arriving, so it dies in
+    the middle of one almost every time. The delivered records must be whole ones, numbered 0, 1,
+    2, ... without a gap, each with all its filler and its end marker.
+
+    Args:
+        relay: The relay, started.
+        handler: What collects the records the relay delivers.
+        worker_end_stays_open: Whether this process keeps its copy of the worker's end open
+            (``worker_started`` not called), as the relay's own reader then has a writer left.
+    """
+    ready = SPAWN.Event()
+    worker = SPAWN.Process(
+        target=worker_log_relay_stand_ins.log_numbered_records_until_killed,
+        args=(relay.log_connection, ready),
+    )
+    worker.start()
+    if not worker_end_stays_open:
+        relay.worker_started()
+    try:
+        assert ready.wait(timeout=WORKER_SECONDS)
+        assert handler.received.wait(timeout=WORKER_SECONDS)
+    finally:
+        worker.kill()
+        worker.join(timeout=WORKER_SECONDS)
+    assert not worker.is_alive()
+
+    relay.stop()
+
+    delivered = messages(handler)
+    assert delivered, 'no record arrived before the kill'
+    assert delivered == [
+        worker_log_relay_stand_ins.numbered_record_message(number)
+        for number in range(len(delivered))
+    ]
+
+
+def test_a_killed_real_writer_delivers_only_whole_records_and_the_thread_ends(worker_logger):
+    """On every platform: a record is whole or lost, never half, and no thread is left.
+
+    A real spawned writer is killed in the middle of its stream. On Windows a message pipe makes
+    a half record impossible (the claim this test proves there); on POSIX the reader drops a
+    record cut short.
+    """
     _logger, handler = worker_logger
     relay = WorkerLogRelay(context=SPAWN)
     relay.start()
-    # A length header promising 100 bytes, and 3 of them: what a killed worker leaves
-    os.write(relay.log_connection.fileno(), struct.pack('!i', 100) + b'abc')
 
-    relay.worker_started()
-    relay.stop()
+    kill_a_real_writer_mid_stream(relay=relay, handler=handler, worker_end_stays_open=False)
 
     assert relay_threads() == []
-    assert handler.records == []
+
+
+def test_a_record_cut_short_ends_the_thread_once_the_worker_end_is_closed(worker_logger):
+    """Half a record in the pipe, then no writer left: the read ends instead of waiting.
+
+    Two branches, one per platform: POSIX writes half a record by hand; Windows, where a message
+    pipe cannot hold half a record, kills a real writer mid-stream and finds only whole records.
+    """
+    _logger, handler = worker_logger
+    relay = WorkerLogRelay(context=SPAWN)
+    relay.start()
+
+    if ON_WINDOWS:
+        kill_a_real_writer_mid_stream(relay=relay, handler=handler, worker_end_stays_open=False)
+    else:
+        write_cut_short_record(connection=relay.log_connection)
+        relay.worker_started()
+        relay.stop()
+        assert handler.records == []
+
+    assert relay_threads() == []
 
 
 def test_a_thread_stuck_in_a_cut_short_record_is_reported_not_hidden(
@@ -283,24 +404,166 @@ def test_a_thread_stuck_in_a_cut_short_record_is_reported_not_hidden(
 ):
     """A worker end kept open (``worker_started`` never called) is the one way a read can hang.
 
-    ``stop`` then gives up after its limit, says so at ERROR, and the thread ends once the end is
-    closed.
+    Two branches, one per platform. POSIX: ``stop`` then gives up after its limit, says so at
+    ERROR, and the thread ends once the end is closed. Windows: a message pipe cannot be read
+    half way by ``poll``, but CPython's read can still trip over a writer killed mid-record
+    (round 4: it raises ``AssertionError``, which the relay treats as end of pipe); a real writer
+    is killed mid-stream with the editor's end open, only whole records arrive, ``stop`` ends
+    the thread, and nothing is reported at ERROR.
     """
+    _logger, handler = worker_logger
     relay = WorkerLogRelay(context=SPAWN)
     relay.start()
-    os.write(relay.log_connection.fileno(), struct.pack('!i', 100) + b'abc')
-    mocker.patch('glitchygames.worker_log_relay.STOP_JOIN_SECONDS', 0.3)
 
-    with caplog.at_level(logging.ERROR, logger='game.worker_log_relay'):
+    if ON_WINDOWS:
+        with caplog.at_level(logging.ERROR, logger='game.worker_log_relay'):
+            kill_a_real_writer_mid_stream(relay=relay, handler=handler, worker_end_stays_open=True)
+        assert 'did not end' not in caplog.text
+        assert relay_errors(caplog) == []
+    else:
+        write_cut_short_record(connection=relay.log_connection)
+        mocker.patch('glitchygames.worker_log_relay.STOP_JOIN_SECONDS', 0.3)
+
+        with caplog.at_level(logging.ERROR, logger='game.worker_log_relay'):
+            relay.stop()
+
+        assert 'did not end in 0.3 s' in caplog.text
+        assert relay.is_running
+
+        relay.worker_started()
         relay.stop()
 
-    assert 'did not end in 0.3 s' in caplog.text
-    assert relay.is_running
+    assert relay_threads() == []
 
-    relay.worker_started()
-    relay.stop()
+
+class StubReader:
+    """A reader whose ``poll`` is scripted, so a branch is forced, not left to thread timing."""
+
+    def __init__(
+        self,
+        *,
+        release: threading.Event | None = None,
+        idle_polls: int = 0,
+        recv_error: BaseException | None = None,
+    ) -> None:
+        """Script the reader: block until ``release``, go idle ``idle_polls`` times, or fail.
+
+        With ``recv_error`` the reader reports a record ready and ``recv`` raises that error.
+        """
+        self.release = release
+        self.recv_error = recv_error
+        self.idle_polls = idle_polls
+        self.polls = 0
+        self.timeouts: list[float] = []
+        self.on_last_idle_poll: Callable[[], None] | None = None
+
+    def poll(self, timeout: float) -> bool:
+        """Report nothing ready, after waiting for ``release`` when there is one.
+
+        Returns:
+            True when ``recv_error`` is scripted (a record is "ready"), else False.
+
+        """
+        self.polls += 1
+        self.timeouts.append(timeout)
+        if self.recv_error is not None:
+            return True
+        if self.release is not None:
+            self.release.wait(timeout=30)
+        elif self.polls >= self.idle_polls and self.on_last_idle_poll is not None:
+            self.on_last_idle_poll()
+        return False
+
+    def recv(self) -> object:
+        """Raise the scripted error, as a read cut short by a killed writer does.
+
+        The scripted error is raised as is.
+
+        Raises:
+            AssertionError: When no error was scripted (a misuse of the stub).
+
+        """
+        if self.recv_error is None:
+            message = 'StubReader.recv called with no recv_error scripted'
+            raise AssertionError(message)
+        raise self.recv_error
+
+    def close(self) -> None:
+        """Close nothing (the relay closes its reader at the end of ``stop``)."""
+
+
+def test_a_thread_that_outlives_the_stop_wait_is_reported_on_every_platform(
+    caplog, mocker: MockerFixture
+):
+    """``stop`` logs at ERROR and returns when the thread has not ended within its limit.
+
+    The thread is held in its read by a reader that blocks until released, so the thread is
+    alive at the join on every OS (no killed worker, no platform pipe behavior, no timing).
+    """
+    release = threading.Event()
+    relay = WorkerLogRelay(context=SPAWN)
+    mocker.patch.object(relay, '_reader', StubReader(release=release))
+    mocker.patch('glitchygames.worker_log_relay.STOP_JOIN_SECONDS', 0.05)
+    relay.start()
+
+    try:
+        with caplog.at_level(logging.ERROR, logger='game.worker_log_relay'):
+            relay.stop()
+
+        assert 'did not end in 0.05 s' in caplog.text
+        assert relay.is_running
+    finally:
+        release.set()
+        relay.stop()
 
     assert relay_threads() == []
+
+
+def test_a_read_that_trips_cpythons_windows_assert_ends_the_thread_quietly(
+    caplog, mocker: MockerFixture
+):
+    """A killed writer mid-record makes CPython's Windows read raise a bare ``AssertionError``.
+
+    CircleCI job 9200 (2026-12-28): ``PipeConnection._get_more_data`` asserts ``left > 0`` after
+    ERROR_MORE_DATA, and ``PeekNamedPipe`` reported nothing left because the writer was killed
+    half way through a record. The relay treats it as the end of the pipe, as for ``EOFError``:
+    the thread ends by itself, ``stop`` returns, nothing is reported at ERROR and no exception
+    escapes the thread (pytest reports one as ``PytestUnhandledThreadExceptionWarning``).
+    """
+    thread_exceptions = mocker.patch('threading.excepthook')
+    relay = WorkerLogRelay(context=SPAWN)
+    mocker.patch.object(relay, '_reader', StubReader(recv_error=AssertionError()))
+
+    with caplog.at_level(logging.ERROR, logger='game.worker_log_relay'):
+        relay.start()
+        thread = relay._thread
+        assert thread is not None
+        thread.join(timeout=WORKER_SECONDS)
+        ended_by_itself = not thread.is_alive()
+        relay.stop()
+
+    assert ended_by_itself
+    assert not relay.is_running
+    assert 'game.worker_log_relay' not in {record.name for record in caplog.records}
+    thread_exceptions.assert_not_called()
+    assert relay_threads() == []
+
+
+def test_an_idle_poll_is_repeated_until_the_relay_is_stopped(mocker: MockerFixture):
+    """A poll that finds nothing, with no stop asked for, polls again; the stop ends the loop.
+
+    The reader reports nothing ready a counted number of times, then the stop is set: the loop
+    must have polled once per idle report, with no waiting.
+    """
+    relay = WorkerLogRelay(context=SPAWN)
+    reader = StubReader(idle_polls=3)
+    reader.on_last_idle_poll = relay._stopping.set
+    mocker.patch.object(relay, '_reader', reader)
+
+    relay._deliver_until_stopped()
+
+    assert reader.polls == 3
+    assert reader.timeouts == [POLL_SECONDS] * 3
 
 
 def test_a_record_that_cannot_be_pickled_is_reported_and_the_worker_and_relay_go_on(

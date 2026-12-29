@@ -27,10 +27,23 @@ Why a pipe and not the usual ``QueueHandler`` with a ``multiprocessing.Queue`` a
 With a pipe the parent closes its own copy of the write end once the worker has started
 (``worker_started``), so the worker's end is the only one: when the worker dies, whole or in the
 middle of a record, the read ends in ``EOFError`` and the thread ends by itself. A record a
-killed worker had half written, and any it never wrote, are lost with it. ``stop`` delivers
-everything the worker wrote before it ended, without sending anything through the pipe, and
-logs at ERROR if the thread has not ended within ``STOP_JOIN_SECONDS`` (only when ``worker_started``
-was never called for a worker that was started).
+killed worker had half written, and any it never wrote, are lost with it. On Windows a record cut
+short can make CPython's own read raise a bare ``AssertionError`` (``assert left > 0`` in
+``PipeConnection._get_more_data``) instead of ``EOFError``: the relay ends the thread on that
+too, silently. ``stop`` delivers everything the worker wrote before it ended, without sending
+anything through the pipe, and logs at ERROR if the thread has not ended within
+``STOP_JOIN_SECONDS`` (only when ``worker_started`` was never called for a worker that was
+started).
+
+The pre-start window (Windows, CircleCI job 9180, 2026-12-28): starting a spawned worker pickles
+the write end with ``multiprocessing.reduction.DupHandle`` and no process id, which duplicates the
+handle into the editor; the worker closes that duplicate only when it unpickles its arguments,
+about a second after the start. A worker killed before then leaves the duplicate open in the
+editor, so the thread sees no end of the pipe and runs until ``stop`` ends it (the cause is read
+from CPython's source, and tests/ print the process's handle counts on Windows to confirm it). On
+macOS and Linux the worker inherits the descriptor and the editor holds no duplicate, so there
+is no such window. The editor's cleanup always ends the thread; a worker killed in its first
+second costs the thread its lifetime until then.
 
 The parent's levels decide, twice: the worker sends only records at or above the lowest level
 any logger had in the parent when the relay was made (``lowest_level_in_use``), so no DEBUG record
@@ -233,6 +246,15 @@ class WorkerLogRelay:
                 record = self._reader.recv()
             except EOFError, OSError, ValueError:
                 # The worker ended (a record cut short with it), or the pipe was closed
+                return
+            except AssertionError:
+                # CPython's Windows ``PipeConnection._get_more_data`` (multiprocessing/
+                # connection.py) does ``assert left > 0`` after ERROR_MORE_DATA. A worker killed
+                # half way through writing a large record leaves ``PeekNamedPipe`` reporting
+                # nothing left, so the read raises a bare AssertionError instead of EOFError
+                # (CircleCI job 9200, 2026-12-28). It is the same end of pipe: the partial
+                # record is lost with the worker. Caught around the read only, and silent like
+                # the two cases above (the module docstring is the contract).
                 return
             self._forwarder.forward(record)
 

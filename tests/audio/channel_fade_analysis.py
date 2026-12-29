@@ -14,8 +14,6 @@ import dataclasses
 import logging
 import os
 import shutil
-import sys
-from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 import numpy as np
@@ -27,7 +25,6 @@ from glitchygames.audio.diagnostics import (
     find_discontinuities,
     find_silent_gaps,
 )
-from glitchygames.process import OutputCapture, run_command
 from tests.audio import channel_fade_probe
 from tests.audio.channel_fade_probe import (
     TONE_AMPLITUDE,
@@ -35,12 +32,17 @@ from tests.audio.channel_fade_probe import (
     own_largest_step,
     tones_for,
 )
+from tests.audio.disk_driver_recording import (
+    REPOSITORY_ROOT,
+    DiskRecording,
+    record_with_disk_driver,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Generator
+    from pathlib import Path
 
 LOG = logging.getLogger(__name__)
-REPOSITORY_ROOT = Path(__file__).resolve().parents[2]
 # Where the steal benchmarks write each run's per-trial reports (test-results/ is untracked, as
 # for every test artifact; the same place as tests/benchmarks/test_logging_cost.py's report)
 TRIAL_REPORT_DIRECTORY = REPOSITORY_ROOT / 'test-results'
@@ -209,6 +211,32 @@ def record(case: str, *, path: Path, failed: Path, attempt: RecordingAttempt | N
     raise AssertionError(message)
 
 
+# What one probe run left (tests/audio/disk_driver_recording.py reads the file SDL names)
+ProbeRun = DiskRecording
+
+
+def run_probe(
+    case: str, *, partial: Path, extra_environment: dict[str, str] | None = None
+) -> ProbeRun:
+    """Run a probe case once, through SDL's disk audio driver in a child process.
+
+    The output is kept whether or not the child failed: on Windows (CircleCI job 9157,
+    2026-12-28) the child exited 0 and left no recording, and its output was thrown away. The
+    recording is the file SDL names (``ProbeRun.recording``), which is ``partial`` unless SDL
+    wrote another (see tests/audio/disk_driver_recording.py).
+
+    Returns:
+        The child's exit status, its output, the SDL_* variables it was given and its recording.
+    """
+    return record_with_disk_driver(
+        module=channel_fade_probe.__name__,
+        arguments=[case],
+        requested=partial,
+        timeout_seconds=RECORDING_TIMEOUT_SECONDS,
+        extra_environment=extra_environment,
+    )
+
+
 def record_attempt(case: str, *, partial: Path) -> str | None:
     """Record a probe case once, through SDL's disk audio driver in a child process.
 
@@ -217,22 +245,10 @@ def record_attempt(case: str, *, partial: Path) -> str | None:
         None: the recording is in ``partial``.
 
     """
-    environment = {
-        **os.environ,
-        'SDL_AUDIODRIVER': 'disk',
-        'SDL_DISKAUDIOFILE': str(partial),
-        'SDL_VIDEODRIVER': 'dummy',
-    }
-    result = run_command(
-        command=[sys.executable, '-m', channel_fade_probe.__name__, case],
-        environment=environment,
-        timeout_seconds=RECORDING_TIMEOUT_SECONDS,
-        capture_output=OutputCapture.TOGETHER,
-        working_directory=REPOSITORY_ROOT,
-    )
-    if result.returncode != 0:
-        return result.stdout or f'exit {result.returncode}'
-    return None
+    probe = run_probe(case, partial=partial)
+    if probe.failure is None and probe.recording != partial:
+        return f'SDL wrote {probe.recording}, not the {partial} it was asked for:\n{probe.output}'
+    return probe.failure
 
 
 def read_recording(path: Path) -> np.ndarray:

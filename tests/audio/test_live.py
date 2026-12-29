@@ -8,7 +8,6 @@ engine context.
 
 import gc
 import logging
-import os
 import sys
 import weakref
 from typing import TYPE_CHECKING, TypedDict, Unpack
@@ -40,10 +39,10 @@ from glitchygames.audio.voices import (
 )
 from glitchygames.checks import required
 from glitchygames.engine_context import EngineContext
-from glitchygames.process import OutputCapture, run_command
 from glitchygames.randomness import numpy_stream, reset_streams
 from tests.audio import live_pan_probe, live_restart_probe
-from tests.audio.channel_fade_analysis import RECORDING_TIMEOUT_SECONDS, REPOSITORY_ROOT
+from tests.audio.channel_fade_analysis import RECORDING_TIMEOUT_SECONDS
+from tests.audio.disk_driver_recording import record_with_disk_driver
 from tests.audio.library_support import start_mixer, stop_mixer
 from tests.audio.pending_callback import (
     MAXIMUM_STAGING_ATTEMPTS,
@@ -1694,19 +1693,14 @@ class TestChunksHeardWhole:
 
     def test_every_chunk_is_heard_from_its_first_sample_to_its_last(self, tmp_path):
         path = tmp_path / 'restarts.raw'
-        result = run_command(
-            command=[sys.executable, '-m', live_restart_probe.__name__],
-            environment={
-                **os.environ,
-                'SDL_AUDIODRIVER': 'disk',
-                'SDL_DISKAUDIOFILE': str(path),
-                'SDL_VIDEODRIVER': 'dummy',
-            },
+        result = record_with_disk_driver(
+            module=live_restart_probe.__name__,
+            arguments=[],
+            requested=path,
             timeout_seconds=RECORDING_TIMEOUT_SECONDS,
-            capture_output=OutputCapture.TOGETHER,
-            working_directory=REPOSITORY_ROOT,
         )
-        assert result.returncode == 0, result.stdout
+        assert result.failure is None, result.failure
+        path = required(result.recording, what='the file SDL named')
         heard = np.fromfile(path, dtype='<i2')[::2] / FULL_SCALE
         numbers = np.rint(heard[heard > 0.0] / np.sqrt(0.5) / live_restart_probe.LEVEL_STEP)
         order = numbers[np.insert(np.diff(numbers) != 0, 0, values=True)].astype(int).tolist()
@@ -2093,19 +2087,14 @@ class TestHeardPans:
 
         def record(case):
             path = tmp_path / f'{case}.raw'
-            result = run_command(
-                command=[sys.executable, '-m', live_pan_probe.__name__, case],
-                environment={
-                    **os.environ,
-                    'SDL_AUDIODRIVER': 'disk',
-                    'SDL_DISKAUDIOFILE': str(path),
-                    'SDL_VIDEODRIVER': 'dummy',
-                },
+            result = record_with_disk_driver(
+                module=live_pan_probe.__name__,
+                arguments=[case],
+                requested=path,
                 timeout_seconds=RECORDING_TIMEOUT_SECONDS,
-                capture_output=OutputCapture.TOGETHER,
-                working_directory=REPOSITORY_ROOT,
             )
-            assert result.returncode == 0, result.stdout
+            assert result.failure is None, result.failure
+            path = required(result.recording, what='the file SDL named')
             raw = np.fromfile(path, dtype='<i2')
             frames = raw[: raw.size - raw.size % 2].reshape(-1, 2) / FULL_SCALE
             sounding = frames[np.abs(frames).max(axis=1) > 0.0]

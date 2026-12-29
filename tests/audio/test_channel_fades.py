@@ -32,7 +32,6 @@ from __future__ import annotations
 
 import itertools
 import logging
-import os
 import re
 from typing import TYPE_CHECKING
 
@@ -55,6 +54,7 @@ from tests.audio.channel_fade_analysis import (
     MAXIMUM_CRT_FADE_PLATEAUS,
     MINIMUM_DELAYED_STEAL_TRIALS,
     MINIMUM_ON_TIME_STEAL_TRIALS,
+    ProbeRun,
     action_chunk,
     check_no_chunk_louder_than_its_gains,
     check_on_the_chunk_grid,
@@ -69,6 +69,7 @@ from tests.audio.channel_fade_analysis import (
     recording_directory,
     recording_kept_on_failure,
     recording_path,
+    run_probe,
     shared_recording,
     steal_cut_the_stolen_voice,
     trial_chunks,
@@ -1024,7 +1025,7 @@ def test_a_recording_of_every_trial_is_moved_into_place(tmp_path):
 
 
 @pytest.mark.parametrize('case', [CRT_SKIP, STEAL_DELAYED])
-def test_a_disk_driver_far_slower_than_real_time_still_records_every_trial(tmp_path, mocker, case):
+def test_a_disk_driver_far_slower_than_real_time_still_records_every_trial(tmp_path, case):
     """The probe's waits are mixer chunks, so a starved disk driver thread cannot shorten them.
 
     SDL's disk driver sleeps ``SDL_DISKAUDIODELAY`` ms after each chunk (11 by default, a chunk's
@@ -1032,16 +1033,32 @@ def test_a_disk_driver_far_slower_than_real_time_still_records_every_trial(tmp_p
     old probe, which slept on the wall clock, recorded one trial of six (the silences between
     trials were gone). The recording must hold every trial and the whole length the probe waited.
     """
-    mocker.patch.dict(os.environ, {'SDL_DISKAUDIODELAY': '30'})
     partial = tmp_path / f'{case}.raw'
 
-    child_failure = record_attempt(case, partial=partial)
+    # Windows CI (job 9157, 2026-12-28): the child exited 0 and left no file, with no word why:
+    # SDL's Windows getenv shares one buffer, so with both variables set it wrote a file named by
+    # the delay ("30"); the recording is the file SDL names (tests/audio/disk_driver_recording.py)
+    probe = run_probe(case, partial=partial, extra_environment={'SDL_DISKAUDIODELAY': '30'})
 
-    assert child_failure is None, child_failure
-    samples = read_recording(partial)
+    assert probe.failure is None, probe.failure
+    recording = probe.recording
+    assert recording is not None
+    samples = read_recording(recording)
     assert len(trial_chunks(samples, case=case)) == TRIAL_COUNT
     # The probe's waits are 5.4 s (about 465 chunks); on the wall clock at 30 ms: about 180
     assert samples.size // DEFAULT_BUFFER_SAMPLES > 400
+
+
+@pytest.mark.parametrize(
+    ('returncode', 'output', 'failure'),
+    [(0, 'fine', None), (1, 'boom', 'boom'), (3, '', 'exit 3')],
+)
+def test_a_probe_run_fails_only_on_a_nonzero_exit_and_says_why(returncode, output, failure):
+    """The output is kept on success too; a failure is the output, or the status when none."""
+    probe = ProbeRun(returncode=returncode, output=output, sdl_environment={}, recording=None)
+
+    assert probe.failure == failure
+    assert probe.output == output
 
 
 def test_a_probe_that_fails_is_not_recorded_again(tmp_path):

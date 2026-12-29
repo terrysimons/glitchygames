@@ -846,13 +846,15 @@ STORED_FILES = {
 
 
 def left_in(folders: list[Path]) -> list[str]:
-    """Return what each folder still holds (its files' paths below it), sorted.
+    """Return what each folder still holds (its files' paths below it, with ``/``), sorted.
+
+    The browser's filesystem is POSIX (Pyodide), so the paths compare as POSIX on Windows too.
 
     Returns:
         The paths.
     """
     return sorted(
-        str(path.relative_to(folder))
+        path.relative_to(folder).as_posix()
         for folder in folders
         for path in folder.rglob('*')
         if path.is_file()
