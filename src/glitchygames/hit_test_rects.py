@@ -91,14 +91,20 @@ def _capture_hit_test_rects(hit_test_rects: HitTestRects) -> SlotRestore:
         hit_test_rects: The context's value.
 
     Returns:
-        Puts the count back in place and drops every list (each is re-read on demand).
+        Puts the exact count back. The lists come back as they were when no rect was replaced
+        since the capture; otherwise every list is dropped (each is re-read on demand), so no
+        list read before a replaced rect can look fresh.
 
     """
     replacement_count = hit_test_rects.replacement_count
+    lists_at_capture = dict(hit_test_rects.by_group.items())
 
     def restore() -> None:
-        hit_test_rects.replacement_count = replacement_count + 1
+        replaced_during_build = hit_test_rects.replacement_count != replacement_count
+        hit_test_rects.replacement_count = replacement_count
         hit_test_rects.by_group.clear()
+        if not replaced_during_build:
+            hit_test_rects.by_group.update(lists_at_capture)
 
     return restore
 

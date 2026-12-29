@@ -58,3 +58,24 @@
   same load, but the absolute numbers are inflated; the prototype's 11-12x on a quiet machine is
   5x here. The rest of the new cost is the group's sprite-list copy and comparison, the pointer's
   rect and the `takes_mouse_events` filter.
+
+## Regression of this fix: a failed engine build left the hit-test slot changed
+
+- **Cause**: the slot's restore (`_capture_hit_test_rects`, `src/glitchygames/hit_test_rects.py`)
+  put back `captured count + 1` and cleared every list, so each failed engine build left
+  `HIT_TEST_RECTS_SLOT` different from how it was found, against rule 7 of
+  `glitchygames/engine_context.py` (a failed build puts every slot back as it found it). 21 tests
+  in `tests/engine/test_failed_engine_build.py` failed on bundle/10 (main passed: the slot did
+  not exist there).
+- **Test gap**: the item's checks never ran `tests/engine`, which holds the invariant over every
+  slot, and `tests/test_engine_context.py` only checked the slot's isolation between contexts,
+  not its capture and restore.
+- **Fix**: the restore puts back the exact captured count. The lists captured come back too when
+  no rect was replaced since the capture (the count did not move); otherwise every list is dropped
+  (each is re-read on demand), so no list read before a replaced rect can look fresh.
+- **Tests** (`tests/test_engine_context.py`, both failed first on the old restore):
+  `test_hit_test_capture_restore_puts_back_the_exact_count_and_lists` and
+  `test_hit_test_capture_restore_drops_lists_when_a_rect_was_replaced_during_the_build`; the 21
+  tests above pass again.
+- **Sweep**: Bundle 10 adds no other `ContextSlot` (checked against main's slot list: only
+  `glitchygames.hit_test_rects.lists` is new), so no sibling restore is affected.

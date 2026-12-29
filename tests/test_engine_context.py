@@ -112,7 +112,7 @@ from glitchygames.fonts.resolver import (
 )
 from glitchygames.fonts.shaping import SHAPED_FONTS_SLOT, shaped_font
 from glitchygames.game_frames import game_frame_clock
-from glitchygames.hit_test_rects import HIT_TEST_RECTS_SLOT, note_rect_replaced
+from glitchygames.hit_test_rects import HIT_TEST_RECTS_SLOT, hits, note_rect_replaced
 from glitchygames.input.devices import JOYSTICK_COUNT_CALL, EnumerationAnswer
 from glitchygames.input.state import IDLE_INPUT, current_input, set_current_input
 from glitchygames.lighting.ambient import ambient_declarations, set_ambient
@@ -1870,6 +1870,56 @@ def check_hit_test_rects(*, first: EngineContext, second: EngineContext) -> None
     with second.active():
         assert current_context().value(slot=HIT_TEST_RECTS_SLOT).replacement_count == 0
     assert current_context().value(slot=HIT_TEST_RECTS_SLOT).replacement_count == default_count
+
+
+def _group_of_sprites() -> pygame.sprite.LayeredDirty:
+    """Return a group of three sprites (making each replaces its rect, so it counts)."""
+    group = pygame.sprite.LayeredDirty()
+    for index in range(3):
+        Sprite(x=index * 8, y=0, width=16, height=16, groups=group)
+    return group
+
+
+def _group_with_read_rect_list() -> pygame.sprite.LayeredDirty:
+    """Return a group of sprites whose rect list the hit test has read into the slot."""
+    group = _group_of_sprites()
+    hits(group=group, pointer_rect=pygame.Rect(0, 0, 1, 1))
+    return group
+
+
+def test_hit_test_capture_restore_puts_back_the_exact_count_and_lists() -> None:
+    """A build that replaces no rect: the count and the lists come out as they went in (rule 7)."""
+    group = _group_with_read_rect_list()
+    hit_test_rects = current_context().value(slot=HIT_TEST_RECTS_SLOT)
+    other_group = _group_of_sprites()
+    count_before = hit_test_rects.replacement_count
+    lists_before = hit_test_rects.by_group[group]
+
+    captured = current_context().capture_slots()
+    hits(group=other_group, pointer_rect=pygame.Rect(0, 0, 1, 1))  # a list the build read
+    captured.held[HIT_TEST_RECTS_SLOT][1]()
+
+    assert hit_test_rects.replacement_count == count_before
+    assert hit_test_rects.by_group.get(group) is lists_before
+    assert other_group not in hit_test_rects.by_group  # gone: it was not there before
+
+
+def test_hit_test_capture_restore_drops_lists_when_a_rect_was_replaced_during_the_build() -> None:
+    """A rect replaced in the build: the count rolls back, the lists go, the next hit re-reads."""
+    group = _group_with_read_rect_list()
+    hit_test_rects = current_context().value(slot=HIT_TEST_RECTS_SLOT)
+    count_before = hit_test_rects.replacement_count
+    sprites = group.sprites()
+
+    captured = current_context().capture_slots()
+    sprites[0].rect = pygame.Rect(100, 0, 16, 16)  # the build moves a sprite's rect object
+    captured.held[HIT_TEST_RECTS_SLOT][1]()
+
+    assert hit_test_rects.replacement_count == count_before
+    assert group not in hit_test_rects.by_group
+    # The next hit test re-reads the rects, so it sees the replaced rect, not a stale list
+    assert hits(group=group, pointer_rect=pygame.Rect(100, 0, 1, 1)) == [sprites[0]]
+    assert hits(group=group, pointer_rect=pygame.Rect(0, 0, 1, 1)) == []
 
 
 ISOLATION_CHECKS: dict[str, Callable[..., None]] = {
