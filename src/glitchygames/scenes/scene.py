@@ -805,6 +805,9 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         # a scene to unpause; then the last switch, its scene in a tuple (None is a scene to
         # switch to: it ends the run); and a stop, which nothing asked for later undoes
         self._delivering_event: bool = False
+        # The scene that asked to leave (next_scene) in an event, and what it asked for: the
+        # frame's later releases are withheld from it (_withholds_release_from_leaving_scene)
+        self._departure_asked_in_event: tuple[Scene, object] | None = None
         # Whether the event being delivered is SDL's repeat of a key already down: a quit asked
         # for meanwhile posts no QUIT (quit_game), as the key's press already asked
         self._delivering_key_repeat: bool = False
@@ -3908,7 +3911,9 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
           made here, all of it: none does a part at once.
         - A takeover that asked (``next_scene``) to hand back to the scene waiting behind it does
           so here, not at the frame's end, so the frame's later events reach that scene. Every
-          other ``next_scene`` waits for the frame's end: a pause screen needs its picture.
+          other ``next_scene`` waits for the frame's end: a pause screen needs its picture. A
+          scene that asked to leave in an event gets none of the frame's later releases
+          (``_withholds_release_from_leaving_scene``).
 
         - A quit asked for while a key's repeat is delivered, by any of its handlers, posts no
           QUIT (``quit_game``): a held key asks once, for its press
@@ -3994,6 +3999,57 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         ):
             self.switch_to_scene(self._paused_scene)
 
+    def note_departure_asked(self: Self, *, scene: Scene, next_scene: Scene | None) -> None:
+        """Note that the event being delivered made its scene ask to leave (``next_scene``).
+
+        ``Scene.ask_for_change`` calls it. From then on the frame's releases are withheld from that
+        scene (``_withholds_release_from_leaving_scene``). Only a departure counts: a scene that
+        asks for a takeover keeps getting the frame's input, which the takeover then keeps for it.
+        A takeover opening another takeover, or going back to the one under it, is a departure. A
+        takeover handing back to the scene waiting behind it is made as its event ends
+        (``_hand_back_to_paused_scene``), so it never has a release left to withhold. Games never
+        call it.
+
+        Args:
+            scene: The scene that asked.
+            next_scene: The scene it asked for.
+
+        """
+        if (
+            self._delivering_event
+            and scene is self.active_scene
+            and next_scene is not None
+            and (not is_takeover(scene=next_scene) or scene.takes_over_input is True)
+        ):
+            self._departure_asked_in_event = (scene, next_scene)
+
+    def _withholds_release_from_leaving_scene(self: Self, *, event: pygame.event.Event) -> bool:
+        """Report whether this release is withheld because its scene asked to leave in an event.
+
+        The scene stays active until the frame's end, so Escape's release in the frame that
+        Escape's press left the scene would reach its ``on_key_up_event``, which quits
+        (bugs/2026-12-29-a-one-frame-escape-quits-after-a-next-scene-switch.md). Presses and
+        motion still arrive: a pause pressed in the frame the game ends is shown first
+        (the two-changes rule). ``HeldPresses`` has noted the release already, so the scene it
+        goes to never gets it later as a lone release.
+
+        Args:
+            event: A raw pygame event.
+
+        Returns:
+            True for a release of a key or button, when the active scene asked to leave in an
+            event of this frame (its asked-for departure is still the one noted).
+
+        """
+        asked = self._departure_asked_in_event
+        return (
+            asked is not None
+            and event.type in TAKEOVER_RELEASE_EVENT_TYPES
+            and asked[0] is self.active_scene
+            and asked[0].change_asked_for is not None
+            and asked[0].change_asked_for[0] is asked[1]
+        )
+
     def _process_events(self) -> None:
         """Process game engine events."""
         if self.game_engine is not None:
@@ -4006,7 +4062,8 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             event: A raw pygame event.
 
         Returns:
-            True only for the release of a press no scene was given.
+            True for the release of a press no scene was given, and for a release withheld from
+            a scene that asked to leave in this frame (``_withholds_release_from_leaving_scene``).
 
         """
         is_taking_over = self.active_scene is not None and self.active_scene.takes_over_input
@@ -4019,7 +4076,10 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             # The mouse manager withholds the press, which still comes to it
             # (withholds_wheel_notch), and its release is dropped here, wherever it lands
             press_goes_to = PressGivenTo.NOBODY
-        return self._held_presses.drops_release(event=event, press_goes_to=press_goes_to)
+        release_of_dropped_press = self._held_presses.drops_release(
+            event=event, press_goes_to=press_goes_to
+        )
+        return release_of_dropped_press or self._withholds_release_from_leaving_scene(event=event)
 
     def is_key_repeat(self: Self, *, event: events.KeyEvent) -> bool:
         """Report whether the key press being delivered is SDL's repeat of a key already down.
@@ -6687,7 +6747,9 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
 
         One switch comes sooner: a takeover handing back to the scene waiting behind it does so
         as the current event ends (or the frame's next one), so the frame's later events reach
-        that scene (``SceneManager.deliver_event``).
+        that scene (``SceneManager.deliver_event``). A scene that asked to leave in an event gets
+        none of the frame's later key and button releases, though it stays active until the
+        frame's end.
 
         Set to a scene that takes over and hands this one back (``PAUSES_PREVIOUS_SCENE``: the
         pause screen ``pause()`` asks for, a dialog scene), it makes this scene wait behind it:
@@ -6751,6 +6813,8 @@ class Scene(SceneInterface, SpriteInterface, events.AllEventStubs):
             self.takeover_asked_for = (next_scene, transition)
         else:
             self.change_after_takeover = (next_scene, transition)
+        if transition is None:
+            SceneManager().note_departure_asked(scene=self, next_scene=next_scene)
 
     def forget_changes_asked_for(self: Self) -> None:
         """Forget both the takeover and the departure, as the scene is left for good.

@@ -1410,3 +1410,167 @@ class TestAClosingTakeoverHandsBackAsItsEventEnds:
         step_until_transition_ends(isolated_scene_manager)
         step(isolated_scene_manager)
         assert isolated_scene_manager.active_scene is game
+
+
+class LeavesOnEscapeScene(Scene):
+    """A scene that goes to ``destination`` on Escape's press, as a title or menu scene does."""
+
+    def __init__(self: Self, *, options: dict[str, Any], destination: Scene) -> None:
+        """Remember where Escape leads."""
+        super().__init__(options=options)
+        self.destination = destination
+
+    @override
+    def _handle_scene_key_events(self: Self, event: KeyEvent) -> None:
+        """Ask to leave on Escape (the base scene's key press hook, after it noted the press)."""
+        if event.key == pygame.K_ESCAPE:
+            self.next_scene = self.destination
+
+
+class ReleaseCountingTakeover(KeyActionScene):
+    """A takeover (a dialog) that runs the test's action on a key press and counts releases."""
+
+    PAUSES_PREVIOUS_SCENE = True
+
+
+class TestALeavingSceneNeverGetsTheFramesLaterEvents:
+    """Rule 3: a press that switches scenes never delivers its same-frame release to the old one.
+
+    bugs/2026-12-29-a-one-frame-escape-quits-after-a-next-scene-switch.md
+    """
+
+    @pytest.mark.draws_frames
+    def test_escape_pressed_and_let_go_in_one_frame_leaves_without_quitting(
+        self, isolated_scene_manager
+    ):
+        """The scene leaves on the press; the release is the scene it went to's, never quits."""
+        game = _start_held_input_game(isolated_scene_manager)
+        destination = SetupCountingScene(options=game.options)
+        leaving = LeavesOnEscapeScene(options=game.options, destination=destination)
+        isolated_scene_manager.switch_to_scene(leaving)
+
+        step(
+            isolated_scene_manager,
+            _posted_key(event_type=pygame.KEYDOWN, key=pygame.K_ESCAPE),
+            _posted_key(event_type=pygame.KEYUP, key=pygame.K_ESCAPE),
+        )
+        step(isolated_scene_manager, frames=2)
+
+        assert isolated_scene_manager.active_scene is destination
+        assert isolated_scene_manager.quit_requested is False
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('key', [pygame.K_ESCAPE, pygame.K_q])
+    def test_a_press_that_switches_never_delivers_its_release_to_the_scene_left(
+        self, isolated_scene_manager, key
+    ):
+        """Invariant: the scene left gets the press and none of the frame's later events."""
+        game = _start_held_input_game(isolated_scene_manager)
+        destination = SetupCountingScene(options=game.options)
+        scene = KeyActionScene(options=game.options)
+        isolated_scene_manager.switch_to_scene(scene)
+        scene.action = lambda: setattr(scene, 'next_scene', destination)
+
+        step(
+            isolated_scene_manager,
+            _posted_key(event_type=pygame.KEYDOWN, key=key),
+            _posted_key(event_type=pygame.KEYUP, key=key),
+        )
+
+        assert scene.released_keys == []
+        assert isolated_scene_manager.active_scene is destination
+
+    @pytest.mark.draws_frames
+    def test_a_switch_asked_for_in_dt_tick_still_waits_for_the_frames_end(
+        self, isolated_scene_manager
+    ):
+        """Only a change an event asked for is made as it ends; dt_tick's keeps its frame."""
+        game = _start_held_input_game(isolated_scene_manager)
+        destination = SetupCountingScene(options=game.options)
+        scene = KeyActionScene(options=game.options)
+        isolated_scene_manager.switch_to_scene(scene)
+        scene.next_scene = destination
+        presses: list[int] = []
+        scene.action = lambda: presses.append(1)
+
+        step(
+            isolated_scene_manager,
+            _posted_key(event_type=pygame.KEYDOWN, key=pygame.K_a),
+            _posted_key(event_type=pygame.KEYUP, key=pygame.K_a),
+        )
+
+        assert presses == [1]
+        assert scene.released_keys == [pygame.K_a]
+        assert isolated_scene_manager.active_scene is destination
+        assert destination.setup_count == 1
+
+    @pytest.mark.draws_frames
+    def test_a_withheld_release_never_reaches_the_next_scene_as_a_stray(
+        self, isolated_scene_manager
+    ):
+        """The release is dropped for good: not now, and not in a later frame."""
+        game = _start_held_input_game(isolated_scene_manager)
+        destination = KeyActionScene(options=game.options)
+        scene = KeyActionScene(options=game.options)
+        isolated_scene_manager.switch_to_scene(scene)
+        scene.action = lambda: setattr(scene, 'next_scene', destination)
+
+        step(
+            isolated_scene_manager,
+            _posted_key(event_type=pygame.KEYDOWN, key=pygame.K_a),
+            _posted_key(event_type=pygame.KEYUP, key=pygame.K_a),
+        )
+        step(isolated_scene_manager, frames=3)
+
+        assert isolated_scene_manager.active_scene is destination
+        assert destination.released_keys == []
+
+    @pytest.mark.draws_frames
+    def test_a_press_after_the_ask_still_arrives(self, isolated_scene_manager):
+        """A press after the ask arrives: a pause pressed then is shown first (two-changes rule)."""
+        game = _start_held_input_game(isolated_scene_manager)
+        destination = SetupCountingScene(options=game.options)
+        scene = KeyActionScene(options=game.options)
+        isolated_scene_manager.switch_to_scene(scene)
+        presses: list[int] = []
+
+        def press_then_ask_to_leave_the_first_time() -> None:
+            presses.append(1)
+            if len(presses) == 1:
+                scene.next_scene = destination
+
+        scene.action = press_then_ask_to_leave_the_first_time
+
+        step(
+            isolated_scene_manager,
+            _posted_key(event_type=pygame.KEYDOWN, key=pygame.K_a),
+            _posted_key(event_type=pygame.KEYDOWN, key=pygame.K_b),
+        )
+
+        assert presses == [1, 1]
+
+    @pytest.mark.draws_frames
+    @pytest.mark.parametrize('key', [pygame.K_ESCAPE, pygame.K_RETURN])
+    def test_a_dialog_leaving_for_another_dialog_withholds_the_release_from_both(
+        self, isolated_scene_manager, key
+    ):
+        """The release is the first dialog's to lose, and never reaches the second as a stray."""
+        game = _start_held_input_game(isolated_scene_manager)
+        first = ReleaseCountingTakeover(options=game.options)
+        second = ReleaseCountingTakeover(options=game.options)
+        game.next_scene = first
+        step(isolated_scene_manager)
+        if isolated_scene_manager.active_scene is not first:
+            pytest.fail(f'The first dialog never came up: {isolated_scene_manager.active_scene}')
+        first.action = lambda: setattr(first, 'next_scene', second)
+
+        step(
+            isolated_scene_manager,
+            _posted_key(event_type=pygame.KEYDOWN, key=key),
+            _posted_key(event_type=pygame.KEYUP, key=key),
+        )
+        step(isolated_scene_manager, frames=3)
+
+        assert isolated_scene_manager.active_scene is second
+        assert first.released_keys == []
+        assert second.released_keys == []
