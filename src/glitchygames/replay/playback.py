@@ -1139,6 +1139,10 @@ class PlaybackSources:
         """
         return self.base.hold_frame()
 
+    def draw_under_overlays(self: Self, *, surface: pygame.Surface) -> None:
+        """Let the installed doors draw what sits under the debug overlay."""
+        self.base.draw_under_overlays(surface=surface)
+
     def draw_overlay(self: Self, *, surface: pygame.Surface) -> None:
         """Let the installed doors draw their overlay."""
         self.base.draw_overlay(surface=surface)

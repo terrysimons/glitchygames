@@ -167,6 +167,9 @@ class RecordingDoors:
         self._record('draws_overlay')
         return True
 
+    def draw_under_overlays(self: Self, *, surface: pygame.Surface) -> None:
+        self._record('draw_under_overlays', surface=surface)
+
     def draw_overlay(self: Self, *, surface: pygame.Surface) -> None:
         self._record('draw_overlay', surface=surface)
 
@@ -218,6 +221,7 @@ class TestHostSources:
         assert host.hold_frame() is True
         assert host.presents_frames is False
         assert host.draws_overlay is True
+        host.draw_under_overlays(surface=surface)
         host.draw_overlay(surface=surface)
         assert host.input_snapshot() is inner.snapshot
         assert host.devices() is inner.registry
@@ -255,6 +259,7 @@ class TestHostSources:
             ('hold_frame', {}),
             ('presents_frames', {}),
             ('draws_overlay', {}),
+            ('draw_under_overlays', {'surface': surface}),
             ('draw_overlay', {'surface': surface}),
             ('input_snapshot', {}),
             ('devices', {}),
@@ -929,7 +934,7 @@ class TestHostOverlay:
         host = HostSources(inner=live, overlay=RecordingOverlay(calls=calls))
         mocker.patch.object(
             live,
-            'draw_overlay',
+            'draw_under_overlays',
             side_effect=lambda **_: calls.append(('inner overlay', host.frames_ended)),
         )
         mocker.patch.object(
@@ -953,7 +958,7 @@ class TestHostOverlay:
             game_scene,
         ]):
             clock.begin_frame(logic_scene=logic_scene)
-            host.draw_overlay(surface=surface)
+            host.draw_under_overlays(surface=surface)
             host.end_frame(frame_number=frame_number, dt=0.1, scene=None, control_events=[])
 
         assert host.frames_ended == 5

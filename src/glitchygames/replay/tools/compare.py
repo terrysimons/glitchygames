@@ -8,10 +8,12 @@ The contract (decision 18 of plans/2026-10-26-workspace-packages-3-demos.md, Tas
    same number are drawn over it at ``PERCENT`` opacity (``DEFAULT_COMPARE_ALPHA_PERCENT`` when
    not given; 0 to 100, the parser refuses any other:
    ``argument_types.percent_from_zero_to_one_hundred``; which pixels are items: rule 10), then
-   the viewer's status bar over both (``ReplaySources.draw_overlay``; the debug overlay, drawn
-   before the doors' overlay, is under OLD too). Only the presented copy is drawn on, so nothing
-   in NEW's replay changes: its frames, comparisons, result and exit code are a plain watched
-   replay's. While a restarted replay rebuilds, nothing is drawn over its progress screen.
+   the debug overlay over OLD (OLD is drawn first, by ``EngineSources.draw_under_overlays``:
+   ``HostSources`` in live play, ``ReplaySources`` in a watched replay) and the viewer's status
+   bar over both (``ReplaySources.draw_overlay``, drawn last). Only the presented copy is drawn
+   on, so nothing in NEW's replay changes: its frames, comparisons, result and exit code are a
+   plain watched replay's. While a restarted replay rebuilds, nothing is drawn over its progress
+   screen.
 2. **OLD's child.** OLD is replayed headless by a child process (``OnionSkin``): OLD's own game,
    the console script that starts the module its header names (``traces.find_recorded_game``),
    or, when none does (a game started as a script), this game started again
@@ -111,7 +113,8 @@ The contract (decision 18 of plans/2026-10-26-workspace-packages-3-demos.md, Tas
     (glitchygames/game_frames.py), not by the frame number a recording counts: a frame whose
     logic ran on a pause screen shows the game frame before it, so OLD's frame stays drawn
     (no label) until the game runs again. Every side reads the same clock: live play
-    (``HostSources.draw_overlay``), a watched replay (``ReplaySources.draw_overlay``) and OLD's
+    (``HostSources.draw_under_overlays``), a watched replay
+    (``ReplaySources.draw_under_overlays``) and OLD's
     child, whose stream sends only game frames, numbered by it (``ReplaySources``'s frame sink),
     so OLD's own pauses are skipped too and NEW's game frame N pairs with OLD's game frame N.
     Recordings are unchanged: they count every frame.

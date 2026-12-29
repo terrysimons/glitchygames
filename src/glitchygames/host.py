@@ -270,14 +270,21 @@ class HostSources:  # ruff: ignore[too-many-public-methods] - every EngineSource
         """Whether these doors draw an ``overlay``, or ``inner`` an overlay of its own."""
         return self.overlay is not None or self.inner.draws_overlay
 
-    def draw_overlay(self: Self, *, surface: pygame.Surface) -> None:
-        """Draw the ``overlay`` over the game frame shown now, then let ``inner`` draw its own."""
+    def draw_under_overlays(self: Self, *, surface: pygame.Surface) -> None:
+        """Draw the ``overlay`` over the game frame shown now, then let ``inner`` draw its own.
+
+        Under the debug overlay, which stays readable over OLD's frame.
+        """
         # Paired by game frames (glitchygames/game_frames.py): a pause screen's frame shows the
         # game frame before it, so OLD's stays; nothing before the first game frame
         shown_game_frame = game_frame_clock().shown_game_frame
         if self.overlay is not None and shown_game_frame is not None:
             self.overlay.draw(surface=surface, frame_index=shown_game_frame)
-        # Asked even when ``inner`` draws none (live doors' draw_overlay draws nothing)
+        # Asked even when ``inner`` draws none (live doors' draw_under_overlays draws nothing)
+        self.inner.draw_under_overlays(surface=surface)
+
+    def draw_overlay(self: Self, *, surface: pygame.Surface) -> None:
+        """Let ``inner`` draw its overlay, over the debug overlay (the host draws none there)."""
         self.inner.draw_overlay(surface=surface)
 
     def input_snapshot(self: Self) -> InputSnapshot:

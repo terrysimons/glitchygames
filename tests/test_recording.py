@@ -1478,6 +1478,10 @@ class OverlayDrawingSources(LiveSources):
         """These doors draw an overlay."""
         return True
 
+    def draw_under_overlays(self, *, surface: pygame.Surface) -> None:
+        """Mark the second pixel of the top row white."""
+        surface.set_at((1, 0), (255, 255, 255))
+
     def draw_overlay(self, *, surface: pygame.Surface) -> None:
         """Mark the top-left pixel white."""
         surface.set_at((0, 0), (255, 255, 255))
@@ -1494,12 +1498,14 @@ class TestRecordingSources:
         surface = pygame.Surface((4, 4))
         surface.fill((0, 0, 0))
 
+        sources.draw_under_overlays(surface=surface)
         sources.draw_overlay(surface=surface)
         _end_frame(sources, frame_number=0)
         recorder.close()
 
         assert sources.draws_overlay
         assert tuple(surface.get_at((0, 0))) == (255, 255, 255, 255)
+        assert tuple(surface.get_at((1, 0))) == (255, 255, 255, 255)
         assert tuple(surface.get_at((1, 1))) == (0, 0, 0, 255)
         (frame,) = read_trace_result(path=path).trace['frames']
         assert 'overlay' not in json.dumps(frame)
