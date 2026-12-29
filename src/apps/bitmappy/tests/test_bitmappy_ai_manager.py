@@ -4888,7 +4888,12 @@ class TestKilledRealWorker:
         assert [error.split(' (')[0] for error in result['errors']] == [
             'The AI worker ended while the editor was waiting for it'
         ]
-        assert 'got end of file during message' in result['errors'][0]
+        # The cause is named in the platform's own words: CPython's POSIX pipe read reports the
+        # cut-short message, Windows' named pipe reports the writer gone (PR #438, CI job 9272).
+        cut_short_cause = (
+            'BrokenPipeError' if sys.platform == 'win32' else 'got end of file during message'
+        )
+        assert cut_short_cause in result['errors'][0]
         assert result['shown'] == 'AI process not available'
         assert result['pending_requests'] == 0
         assert result['errors_after_a_second_check'] == 1
