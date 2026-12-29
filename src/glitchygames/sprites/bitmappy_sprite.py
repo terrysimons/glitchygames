@@ -33,7 +33,7 @@ from glitchygames.color import TRANSPARENCY_KEY_COLOR
 from glitchygames.engine_context import ContextSlot, capture_dict_items, current_context
 
 from .constants import DEFAULT_FILE_FORMAT
-from .pixel_utils import PADDING_GLYPH, normalize_pixel_rows
+from .pixel_utils import PADDING_GLYPH, create_alpha_surface, normalize_pixel_rows
 from .sprite import Sprite
 from .sprite_file_schema import validate_sprite_file
 from .sprite_text import surface_rgba_pixels
@@ -73,12 +73,22 @@ def _glyph_colors(rows: list[str], color_map: dict[str, Any]) -> list[list[Any]]
                 unknown_glyphs.add(glyph)
                 row_colors.append(TRANSPARENCY_KEY_COLOR)
         colors.append(row_colors)
+    _warn_unknown_glyphs(unknown_glyphs)
+    return colors
+
+
+def _warn_unknown_glyphs(unknown_glyphs: set[str]) -> None:
+    """Log the glyphs a sprite's colors lack, once, as drawn transparent (nothing if none).
+
+    Args:
+        unknown_glyphs: The glyphs the color map does not hold.
+
+    """
     if unknown_glyphs:
         LOG.warning(
             "Pixel glyphs %s are not in the sprite's colors; drawing them transparent (the key)",
             sorted(unknown_glyphs),
         )
-    return colors
 
 
 # Error message constants for TRY003 compliance
@@ -436,7 +446,7 @@ class BitmappySprite(Sprite):
         width: int,
         height: int,
         pixels: list[str],
-        color_map: dict[str, Any],
+        color_map: Mapping[str, Any],
     ) -> tuple[pygame.Surface, pygame.Rect]:
         """Inflate a sprite from a list of pixels.
 
@@ -455,11 +465,12 @@ class BitmappySprite(Sprite):
 
         """
         # Keep convert_alpha()'s result: the converted copy is in the display's format (#178.1)
-        image = pygame.Surface((width, height), pygame.SRCALPHA).convert_alpha()
-
-        for y, row_colors in enumerate(_glyph_colors(pixels, color_map)):
-            for x, color in enumerate(row_colors):
-                image.set_at((x, y), color)
+        # One array write, the color map read once per distinct glyph; a pixel no row reaches is
+        # transparent black, as in a new surface
+        _warn_unknown_glyphs(set(''.join(pixels)) - set(color_map))
+        image = create_alpha_surface(
+            width, height, pixels, color_map, unreached=(0, 0, 0, 0)
+        ).convert_alpha()
 
         return (image, image.get_rect())
 

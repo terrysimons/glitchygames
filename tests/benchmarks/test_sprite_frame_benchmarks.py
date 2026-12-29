@@ -21,12 +21,19 @@ from __future__ import annotations
 import pytest
 
 from glitchygames.color import TRANSPARENCY_KEY_COLOR
+from glitchygames.sprites import BitmappySprite
 from glitchygames.sprites.frame_surface import build_frame_surface
-from glitchygames.sprites.pixel_utils import create_alpha_surface, create_indexed_surface
+from glitchygames.sprites.pixel_utils import (
+    create_alpha_surface,
+    create_indexed_surface,
+    create_surface_from_colors,
+)
 from tests.sprites.frame_surface_reference import (
     alpha_surface_pixel_by_pixel,
+    canvas_surface_pixel_by_pixel,
     frame_surface_pixel_by_pixel,
     indexed_surface_pixel_by_pixel,
+    inflate_pixel_by_pixel,
 )
 
 
@@ -123,3 +130,37 @@ def test_building_a_loaded_image_pixel_by_pixel(benchmark, frame_name):
         alpha_surface_pixel_by_pixel(width, height, rows, translucent)
 
     benchmark(build)
+
+
+@pytest.mark.parametrize('frame_name', list(LOADED_IMAGES))
+def test_inflating_a_static_sprite_in_one_array_write(benchmark, frame_name):
+    """``BitmappySprite.inflate``: one array write from the glyph rows."""
+    width, height = LOADED_IMAGES[frame_name]
+    rows, colors = _glyph_frame(width=width, height=height)
+
+    benchmark(BitmappySprite.inflate, width=width, height=height, pixels=rows, color_map=colors)
+
+
+@pytest.mark.parametrize('frame_name', list(LOADED_IMAGES))
+def test_inflating_a_static_sprite_pixel_by_pixel(benchmark, frame_name):
+    """The loop it replaced: one set_at per pixel."""
+    width, height = LOADED_IMAGES[frame_name]
+    rows, colors = _glyph_frame(width=width, height=height)
+
+    benchmark(inflate_pixel_by_pixel, width, height, rows, colors)
+
+
+@pytest.mark.parametrize('frame_name', list(FRAMES))
+def test_building_a_canvas_surface_in_one_array_write(benchmark, frame_name):
+    """Bitmappy's canvas surface (frame image, film strip): one array write from the pixels."""
+    width, height, pixels = FRAMES[frame_name]
+
+    benchmark(create_surface_from_colors, width=width, height=height, colors=pixels)
+
+
+@pytest.mark.parametrize('frame_name', list(FRAMES))
+def test_building_a_canvas_surface_pixel_by_pixel(benchmark, frame_name):
+    """The two loops it replaced: one set_at per pixel."""
+    width, height, pixels = FRAMES[frame_name]
+
+    benchmark(canvas_surface_pixel_by_pixel, width, height, pixels)
