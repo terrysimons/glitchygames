@@ -95,6 +95,9 @@ LAUNCHING_CALLS = frozenset({
     'multiprocessing.get_context',
     'concurrent.futures.ProcessPoolExecutor',
 })
+# Files whose ``multiprocessing.get_context`` call makes a context for a queue's locks and starts
+# no worker (no ``.Process`` on it), so the two worker checks below leave it be
+CONTEXT_WITHOUT_WORKERS = frozenset({'src/apps/bitmappy/src/bitmappy/ai_response_reader.py'})
 # Those that start a Python worker of this program, by their first names
 WORKER_MODULES = ('multiprocessing.', 'concurrent.futures.')
 # What such a worker's target calls before anything else (glitchygames.process)
@@ -112,6 +115,14 @@ ALLOWED_LAUNCHES: dict[str, tuple[frozenset[str], str]] = {
     'src/apps/bitmappy/src/bitmappy/ai_manager.py': (
         frozenset({'multiprocessing.Process'}),
         'the AI worker, which ends with the editor (ai_worker.run_ai_worker_process)',
+    ),
+    'src/apps/bitmappy/src/bitmappy/ai_response_reader.py': (
+        frozenset({'multiprocessing.get_context'}),
+        (
+            "the AI worker's response queue takes the default context only to make its Lock and "
+            "BoundedSemaphore: no process starts (the worker is ai_manager.py's), and it runs "
+            "only after AIManager.setup's AI-off check"
+        ),
     ),
     'ansible/roles/ai_service/files/smoke_test.py': (
         frozenset({'subprocess.run', 'subprocess.Popen'}),
@@ -338,6 +349,10 @@ def workers_failing(*, module: Path, check: Callable[[ast.FunctionDef], bool]) -
     found = []
     for call, name in launching_calls(tree=ast.parse(module.read_text(encoding='utf-8'))):
         if not name.startswith(WORKER_MODULES):
+            continue
+        if name == 'multiprocessing.get_context' and any(
+            module.as_posix().endswith(file) for file in CONTEXT_WITHOUT_WORKERS
+        ):
             continue
         targets = [keyword.value for keyword in call.keywords if keyword.arg == 'target']
         function = (

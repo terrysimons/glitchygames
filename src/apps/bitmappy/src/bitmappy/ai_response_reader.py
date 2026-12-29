@@ -56,11 +56,9 @@ class ResponseQueue(multiprocessing.queues.Queue[tuple[str, 'AIResponse']]):
 
     def __init__(self) -> None:
         """Make the queue on the default context, as ``multiprocessing.Queue()`` does."""
-        # The queue asks its context only for ``Lock`` and ``BoundedSemaphore``, which the module
-        # itself offers, bound to the default context: the same locks ``multiprocessing.Queue()``
-        # makes. (Naming the context with ``get_context`` would make this a worker start for
-        # tests/test_child_launches_go_through_process.py, which it is not)
-        super().__init__(ctx=multiprocessing)
+        # The queue asks its context only for ``Lock`` and ``BoundedSemaphore``: no process starts
+        # here (tests/test_child_launches_go_through_process.py lists this call for that reason)
+        super().__init__(ctx=multiprocessing.get_context())
 
     def close_editors_write_end(self) -> None:
         """Close this process's copy of the pipe's write end, once the worker has started.
