@@ -196,7 +196,7 @@ def protocol_isinstance_sites() -> Counter[tuple[str, str]]:
                 if isinstance(name, ast.Attribute):
                     asked = name.attr
                 if asked in protocols:
-                    sites[(relative.as_posix(), asked)] += 1
+                    sites[relative.as_posix(), asked] += 1
     return sites
 
 
