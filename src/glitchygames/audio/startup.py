@@ -24,16 +24,16 @@ Rules:
    task longer than about 24 ms while a sound plays starves it and the sound pops, and a sound
    cannot be compiled in pieces smaller than itself (Zombies' mixes take about 350 ms each in
    Chrome). So where the power-on plays its own sound the sounds are not compiled under it: the
-   loading screen compiles them once the sound has fully ended (glitchygames/loading/loader.py,
-   ``SoundLoadStep``), a sound at a time. A later launch reads each sound from the disk cache and
-   has little to compile.
+   loading screen compiles them once the sound has fully ended (``SoundLoadStep`` below, a step
+   of glitchygames/loading/loader.py), a sound at a time. A later launch reads each sound from
+   the disk cache and has little to compile.
 """
 
 from __future__ import annotations
 
 import math
 from collections import deque
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Final
 
 from glitchygames import clock
 
@@ -87,6 +87,65 @@ class StartupSounds:
         """Compile every declared sound still pending."""
         while self._pending:
             self._audio.sound(self._pending.popleft())
+
+    def _now(self) -> float:
+        return clock.raw_counter_seconds() if self._counter is None else self._counter()
+
+
+class SoundLoadStep:
+    """The game's declared sounds' compile, a sound at a time (rule 3)."""
+
+    LABEL: Final[str] = 'Loading sounds'
+    # A warm disk cache still reads each sound in a few frames: that must not flash a screen
+    GRACE_SECONDS: Final[float] = 0.25
+
+    def __init__(
+        self,
+        *,
+        sounds: StartupSounds,
+        grace_seconds: float = GRACE_SECONDS,
+        counter: Callable[[], float] | None = None,
+    ) -> None:
+        """Hold the compile.
+
+        Args:
+            sounds: The game's start-up sounds (glitchygames/audio/startup.py); what is left to
+                compile when this is made is the step's total.
+            grace_seconds: How long the step may run before it shows a line, so a load that is
+                over at once (every sound read back from the disk cache) shows no screen.
+            counter: Reads seconds; None is glitchygames/clock.py's raw counter, looked up when
+                called.
+        """
+        self._sounds = sounds
+        self._total = sounds.remaining
+        self._grace_seconds = grace_seconds
+        self._counter = counter
+        self._started_at: float | None = None
+
+    @property
+    def done(self) -> bool:
+        """Whether every declared sound is compiled."""
+        return self._sounds.remaining == 0
+
+    @property
+    def line(self) -> str | None:
+        """Say where the compile stands, for example ``'Loading sounds: 3 of 12'``.
+
+        Returns:
+            The line, or None until the step has run for its grace time.
+        """
+        if self._started_at is None or self._now() - self._started_at < self._grace_seconds:
+            return None
+        return f'{self.LABEL}: {self._total - self._sounds.remaining} of {self._total}'
+
+    def step(self, seconds: float) -> None:
+        """Compile sounds for about ``seconds``, and always at least one."""
+        if self._started_at is None:
+            self._started_at = self._now()
+        self._sounds.compile_for(seconds)
+
+    def close(self) -> None:
+        """Leave the rest to ``StartupSounds.finish``, which the engine runs before the game."""
 
     def _now(self) -> float:
         return clock.raw_counter_seconds() if self._counter is None else self._counter()

@@ -25,8 +25,9 @@ Rules:
    frame drivers; the blocking driver never suspends, so its flow completes in one send
    (``completed_without_suspending``).
 3. A ``LoadStep`` (a ``done`` flag, ``step(seconds)`` and ``close()``) is one kind of work a
-   stage steps a slice at a time: the declared sounds' compile (``SoundLoadStep``) is one, a font
-   download session another, the sprite cache will be a third. ``steps_stage`` runs each step
+   stage steps a slice at a time: the declared sounds' compile (``SoundLoadStep``,
+   glitchygames/audio/startup.py) is one, a font download session another, the sprite cache will
+   be a third. ``steps_stage`` runs each step
    that has work left, in order, on its own frames (``StepLoader``): pump the events, step it,
    draw its one progress line (``Loading sounds: 3 of 12``), which a step may hold back for a
    grace time (``SoundLoadStep.GRACE_SECONDS``: sounds read back from a warm disk cache are over
@@ -52,8 +53,6 @@ from glitchygames import clock
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Coroutine, Sequence
-
-    from glitchygames.audio.startup import StartupSounds
 
 # Rule 2: one loader frame, and the slice of it the work may use (a few milliseconds: the rest is
 # the frame's own pacing, so the loop never spins)
@@ -227,65 +226,6 @@ class LineLoadStep(LoadStep, Protocol):
     def line(self) -> str | None:
         """Where the step stands, for the screen; None while there is nothing to show yet."""
         ...
-
-
-class SoundLoadStep:
-    """The game's declared sounds' compile, a sound at a time (rule 3)."""
-
-    LABEL: Final[str] = 'Loading sounds'
-    # A warm disk cache still reads each sound in a few frames: that must not flash a screen
-    GRACE_SECONDS: Final[float] = 0.25
-
-    def __init__(
-        self,
-        *,
-        sounds: StartupSounds,
-        grace_seconds: float = GRACE_SECONDS,
-        counter: Callable[[], float] | None = None,
-    ) -> None:
-        """Hold the compile.
-
-        Args:
-            sounds: The game's start-up sounds (glitchygames/audio/startup.py); what is left to
-                compile when this is made is the step's total.
-            grace_seconds: How long the step may run before it shows a line, so a load that is
-                over at once (every sound read back from the disk cache) shows no screen.
-            counter: Reads seconds; None is glitchygames/clock.py's raw counter, looked up when
-                called.
-        """
-        self._sounds = sounds
-        self._total = sounds.remaining
-        self._grace_seconds = grace_seconds
-        self._counter = counter
-        self._started_at: float | None = None
-
-    @property
-    def done(self) -> bool:
-        """Whether every declared sound is compiled."""
-        return self._sounds.remaining == 0
-
-    @property
-    def line(self) -> str | None:
-        """Say where the compile stands, for example ``'Loading sounds: 3 of 12'``.
-
-        Returns:
-            The line, or None until the step has run for its grace time.
-        """
-        if self._started_at is None or self._now() - self._started_at < self._grace_seconds:
-            return None
-        return f'{self.LABEL}: {self._total - self._sounds.remaining} of {self._total}'
-
-    def step(self, seconds: float) -> None:
-        """Compile sounds for about ``seconds``, and always at least one."""
-        if self._started_at is None:
-            self._started_at = self._now()
-        self._sounds.compile_for(seconds)
-
-    def close(self) -> None:
-        """Leave the rest to ``StartupSounds.finish``, which the engine runs before the game."""
-
-    def _now(self) -> float:
-        return clock.raw_counter_seconds() if self._counter is None else self._counter()
 
 
 class StepLoader:
@@ -543,7 +483,6 @@ __all__ = [
     'LoadOutcome',
     'LoadStage',
     'LoadStep',
-    'SoundLoadStep',
     'StepEnd',
     'StepLoader',
     'completed_without_suspending',

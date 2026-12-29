@@ -287,13 +287,14 @@ Probed once per process from the running build, never assumed from the platform 
 
 - **It is generic pre-game work, not a font feature (the owner, 2026-12-29).** The generic
   screen and loader live in `glitchygames/loading/` (`loader.py`, `loading_screen.py`) and name no
-  font; everything font-specific (the plan, consent, prompts, report and the download flow) lives
+  font, sound or sprite (the engine hands the stages and the screen's line renderer in; guarded by
+  `tests/test_loading_holds_no_kind_of_work_guard.py`); everything font-specific (the plan, consent, prompts, report and the download flow) lives
   in `glitchygames/fonts/` (`font_loader.py`, `font_loading_screen.py`) and plugs in as the first
   `LoadStage` of the host's loader (`GameHost.load_before_the_game`; a stage may run its own
   prompts through the loader's frames, so the sprite cache needs no change in `loading/`). Font
   downloads are one kind of work, a `LoadStep` (`done`, `step(seconds)`, `close()`); a game's
   declared sounds' compile is the second
-  (`SoundLoadStep`: `Loading sounds: 3 of 12`), and the sprite cache will be a third. The steps
+  (`SoundLoadStep` in `audio/startup.py`: `Loading sounds: 3 of 12`), and the sprite cache will be a third. The steps
   run in order on one screen, the same frames on the desktop and in the browser; the screen
   shows the line of the step running now; a step with no work shows nothing; with no step having
   work there is no screen. Esc skips the sound step (the engine compiles the rest before the
