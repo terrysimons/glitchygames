@@ -162,7 +162,7 @@ every event through, raw `process_event()` scenes included):
   arrives. Opening a takeover always waits for the frame's end, because the pause screen shows that
   frame's picture.
 - **A scene that asked to leave in an event gets none of the frame's later releases.** A
-  `next_scene` (to a scene that is no takeover) asked for during an event still switches at the frame's end, but the scene is active
+  `next_scene` (to any scene, a dialog opening or going back to another dialog included) asked for during an event still switches at the frame's end, but the scene is active
   until then, so Escape's release in the frame Escape's press left it would reach its default
   `on_key_up_event`, which quits. The releases are dropped (`SceneManager._withholds_release_from_leaving_scene`;
   `HeldPresses` has noted them, so the next scene never gets one as a lone release). Presses and

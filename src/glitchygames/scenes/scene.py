@@ -3999,11 +3999,12 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
         """Note that the event being delivered made its scene ask to leave (``next_scene``).
 
         ``Scene.ask_for_change`` calls it. From then on the frame's releases are withheld from that
-        scene (``_withholds_release_from_leaving_scene``). Only a departure to a scene that is no
-        takeover counts: a scene that asks for a takeover (a dialog opening the next one too) keeps
-        getting the frame's input, which the takeover then keeps for it. A takeover handing back to
-        the scene waiting behind it is made as its event ends (``_hand_back_to_paused_scene``),
-        so it never has a release left to withhold. Games never call it.
+        scene (``_withholds_release_from_leaving_scene``). Only a departure counts: a scene that
+        asks for a takeover keeps getting the frame's input, which the takeover then keeps for it.
+        A takeover opening another takeover, or going back to the one under it, is a departure. A
+        takeover handing back to the scene waiting behind it is made as its event ends
+        (``_hand_back_to_paused_scene``), so it never has a release left to withhold. Games never
+        call it.
 
         Args:
             scene: The scene that asked.
@@ -4014,7 +4015,7 @@ class SceneManager(SceneInterface, events.EventManager, metaclass=ReadOnlyViews)
             self._delivering_event
             and scene is self.active_scene
             and next_scene is not None
-            and not is_takeover(scene=next_scene)
+            and (not is_takeover(scene=next_scene) or scene.takes_over_input is True)
         ):
             self._departure_asked_in_event = (scene, next_scene)
 

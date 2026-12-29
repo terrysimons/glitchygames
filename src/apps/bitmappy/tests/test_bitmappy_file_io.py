@@ -48,6 +48,7 @@ from glitchygames.ui.dialogs import (
 )
 from glitchygames.ui.menus import MenuItem
 from glitchygames.user_files import install_user_files
+from tests.running_game_support import ExpectedDiscards, key_event
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
@@ -1988,13 +1989,40 @@ class TestAPictureOpensWithNoFileNameAndWritesNothingBesideIt:
             )
 
 
-def _save_as(editor: PlayerDrivenEditor, *, file_name: str) -> None:
-    """Click Save in the menu, type the name and press Enter, as the player does."""
+WITHHELD_RELEASE_REASON = (
+    "a dialog that leaves for another dialog on a key's press is given none of the frame's later "
+    'releases (SceneManager._withholds_release_from_leaving_scene, '
+    'bugs/2026-12-29-a-one-frame-escape-quits-after-a-next-scene-switch.md)'
+)
+
+
+def _press_and_settle_leaving_the_dialog(editor: PlayerDrivenEditor, key: int) -> None:
+    """Press and release a key in one frame that leaves a dialog for another, then settle.
+
+    The key's release is withheld from the dialog it leaves, so it is declared as discarded.
+    """
+    release = key_event(event_type=pygame.KEYUP, key=key)
+    editor.run_frame(
+        key_event(event_type=pygame.KEYDOWN, key=key),
+        release,
+        expected_discards=ExpectedDiscards(events=(release,), reason=WITHHELD_RELEASE_REASON),
+    )
+    editor.settle()
+
+
+def _save_as(editor: PlayerDrivenEditor, *, file_name: str, asks_first: bool = True) -> None:
+    """Click Save in the menu, type the name and press Enter, as the player does.
+
+    ``asks_first``: the name is taken, so Enter leaves the Save dialog for the question.
+    """
     editor.click_menu('Save')
     save_dialog = editor.manager.active_scene
     assert isinstance(save_dialog, SaveDialogScene)
     editor.type_text(file_name)
-    editor.press_and_settle(pygame.K_RETURN)
+    if asks_first:
+        _press_and_settle_leaving_the_dialog(editor, pygame.K_RETURN)
+    else:
+        editor.press_and_settle(pygame.K_RETURN)
 
 
 def _the_question(editor: PlayerDrivenEditor) -> ConfirmationDialogScene:
@@ -2029,7 +2057,7 @@ class TestSaveAsksBeforeReplacingAFile:
             _save_as(editor, file_name='hero.toml')
             question = _the_question(editor)
             assert question.choices[question.cancel_choice].label == 'Cancel'
-            editor.press_and_settle(pygame.K_ESCAPE)
+            _press_and_settle_leaving_the_dialog(editor, pygame.K_ESCAPE)
 
             save_dialog = editor.manager.active_scene
             assert isinstance(save_dialog, SaveDialogScene)
@@ -2045,7 +2073,7 @@ class TestSaveAsksBeforeReplacingAFile:
 
             _save_as(editor, file_name='hero.toml')
             _the_question(editor)
-            editor.press_and_settle(pygame.K_RETURN)
+            _press_and_settle_leaving_the_dialog(editor, pygame.K_RETURN)
 
             assert isinstance(editor.manager.active_scene, SaveDialogScene)
             _assert_nothing_written_for(
@@ -2087,7 +2115,7 @@ class TestSaveAsksBeforeReplacingAFile:
         with player_driven_editor() as editor:
             _drop_the_picture_on_the_canvas(editor, picture_beside_a_sprite)
 
-            _save_as(editor, file_name='villain.toml')
+            _save_as(editor, file_name='villain.toml', asks_first=False)
 
             assert editor.manager.active_scene is editor.scene
             assert (picture_beside_a_sprite.parent / 'villain.toml').is_file()
@@ -2107,10 +2135,10 @@ class TestSaveAsksBeforeReplacingAFile:
             editor.run_frame(pygame.event.Event(pygame.QUIT))
             editor.settle()
             # The quit prompt's focus starts on Save...
-            editor.press_and_settle(pygame.K_RETURN)
+            _press_and_settle_leaving_the_dialog(editor, pygame.K_RETURN)
             assert isinstance(editor.manager.active_scene, SaveDialogScene)
             editor.type_text('hero.toml')
-            editor.press_and_settle(pygame.K_RETURN)
+            _press_and_settle_leaving_the_dialog(editor, pygame.K_RETURN)
 
             question = _the_question(editor)
             assert editor.manager.quit_requested is False

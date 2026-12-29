@@ -31,11 +31,15 @@
     The quit comes only from a release.
   - Only changes asked for during an event count (`dt_tick`'s keep their frame, releases included),
     and a takeover being opened from a non-takeover does not (the takeover keeps the releases for the
-    scene behind it). A dialog opening or going back to another dialog is not withheld either:
-    Bitmappy's Save, replace-question and quit-prompt tests (`test_bitmappy_file_io.py`) post a press
-    and release of Return or Escape in one frame there, and withholding fails them as undelivered
-    input. The measured dialog-over-dialog quit was not reproducible (the input box's focus
-    consumed the key), so only a switch to a scene that is no takeover is covered.
+    scene behind it). A dialog opening the next one, or going back to the one under it, is withheld
+    too, so every scene that leaves on an event follows one rule (the owner, 2026-12-29). The four
+    Bitmappy Save and replace-question tests (`test_bitmappy_file_io.py`) post Return or Escape press
+    and release in one frame there; they declare the withheld release with `ExpectedDiscards`
+    (`_press_and_settle_leaving_the_dialog`) and still check which dialog comes up.
+    `test_a_dialog_leaving_for_another_dialog_withholds_the_release_from_both` pins the
+    dialog-to-dialog case: neither dialog gets the release. The measured dialog-over-dialog quit was
+    not reproducible with a real input box (its focus consumed the key), so the plain-scene case is
+    the reproduction.
 - **Sweep**: every `next_scene = ...` in the workspace: Brave Adventurer's title (Enter starts the
   chosen game) and death, Mr. Muncher and Clockwork Keep's level changes, PaddleSlap's game over, the
   Zombies scenes' title, intro, attract, feature card, game over and neighborhood switches, Bitmappy's
