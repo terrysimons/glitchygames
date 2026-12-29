@@ -198,6 +198,28 @@ layer, as before. Rules:
 - Where the opaque pixels are the transparent layer's, the layer shows the same pixels
   (`tests/test_camera.py`, `TestParallaxLayerOpaque`).
 
+### Hard-edged layers
+
+`hard_edged=True` is for a transparent layer whose art has only fully transparent (alpha 0) and
+fully opaque (alpha 255) pixels: pixel art drawn with plain fills. The layer is then blitted with
+`pygame.BLEND_ALPHA_SDL2` (LayeredDirty blits each sprite with its `blendmode`). pygame's default
+blit of a per-pixel-alpha surface takes a slow path in the browser's build; the SDL2 blend on the
+same surface is about 8 times faster there (Brave Adventurer's bands: a 300-row blit 1.52 to
+0.195 ms: `bugs/2026-12-29-brave-bands-sdl2-blend.md`). The default is `False`: the default blend,
+as before. Rules:
+
+- On alpha 0/255 art both blends give the same pixels (a pixel is skipped or copied). For partly
+  transparent art the SDL2 blend rounds by up to 1 per channel, so the setting is an opt-in per
+  layer, never a default.
+- `verify_band=True` checks, after every draw, that a hard-edged layer drew no pixel with an
+  alpha from 1 to 254, with or without a band, and raises `ValueError` when it did (the games
+  turn it on in strict mode, which the tests run in). Without it nothing checks.
+- It composes with `band` (the band is what is blitted) and with `reuse_tiles` (tiles are composed
+  onto the layer's surface; the blend is only the layer's own blit).
+- `opaque=True` with `hard_edged=True` raises `ValueError`: an opaque layer has no alpha to blend.
+- The layer shows the default blend's pixels at every camera position
+  (`tests/test_camera.py`, `TestParallaxLayerHardEdged`).
+
 ### Reusing tiles
 
 `reuse_tiles=TileAxes.X` (or `TileAxes.BOTH`) is for a layer whose drawing is a pure translation

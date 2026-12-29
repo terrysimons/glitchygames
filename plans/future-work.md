@@ -1863,16 +1863,12 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
   (bugs/2026-12-28-editor-per-pixel-loops-sweep-two.md); the save-from-surface transparent-key
   step and the canvas's RGBA copies followed (bugs/2026-12-29-editor-save-pixel-loops-sweep-three.md,
   which lists what was measured and left).
-- **Brave Adventurer in the browser: compose the pyramids and dunes into one cached opaque band**
-  (2026-12-29, the triage of the 75-80% busy main thread: Classic is 11.7 ms of a 16.7 ms frame in
-  the browser against 2.8 ms native; 8.9 ms of it is the blits of four per-pixel-alpha layers: sky
-  4.3 ms, pyramids 2.78, dunes 1.63, near ground 0.16; the sky is now opaque,
-  bugs/2026-12-29-brave-sky-layer-per-pixel-alpha.md). The pyramids and dunes are drawn over one
-  another and the opaque sky, so one opaque band holding both would be one blit instead of two
-  per-pixel-alpha ones: an estimated frame of about 3 ms less. Decided 2026-12-29 (the owner,
-  after a design triage): not a composed band (the camera moves every frame, so it would never be
-  reused) but an opt-in SDL2 blend (`BLEND_ALPHA_SDL2`) on the hard-edged bands, about 8x faster in
-  the browser and pixel-identical for alpha 0/255 art (moving frame 5.15 -> 2.9 ms); in progress.
+- **Other games' parallax layers: `hard_edged=True` where the art is alpha 0/255 only**
+  (2026-12-29, bugs/2026-12-29-brave-bands-sdl2-blend.md). Brave's three band layers use the SDL2
+  blend (about 8x faster per blit in the browser). Zombies' yard (`neighborhood.py`) and Clockwork
+  Keep's backgrounds (`game.py`) are `add_background_layer` users that were not measured in the
+  browser or checked for partial alpha; `verify_band=True` now raises on a hard-edged layer that
+  draws one, so each can opt in once measured.
 - **`DirtyAreaGroup._cover_with_one_rect` repaints the whole band between the HUD and the ground**
   (2026-12-29, same triage). Brave's dirty rects are covered by one rect, so a HUD label at the top
   and the ground sprites at the bottom make the whole band between them dirty, and every layer in it
