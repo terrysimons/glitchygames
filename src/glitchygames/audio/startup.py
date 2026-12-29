@@ -1,10 +1,11 @@
-"""A game's declared sounds, compiled at start: in slices during the CRT power-on, then the rest.
+"""A game's declared sounds, compiled at start: on the loading screen, or in a silent power-on.
 
 plans/2026-11-14-sound-migration.md, decision 6. A game declares every sound it plays
 (``Scene.SOUNDS`` on the class it hands ``GameEngine``: effects, instruments, mixes or paths to a
 sound file's entry; never a short name, which resolves through a scene and none is active yet). The
-engine makes a ``StartupSounds`` over the context's audio engine before the power-on and gives
-``compile_for`` to it as idle work, so each frame's spare time compiles sounds; ``finish``
+engine makes a ``StartupSounds`` over the context's audio engine. Where the power-on plays
+its sound the compile waits for the loading screen after it (rule 5); a silent power-on gives
+``compile_for`` to it as idle work, so each frame's spare time compiles sounds. ``finish``
 compiles whatever is left before the game is built, which is everything where the power-on is
 skipped. The game's own requests then find each sound compiled (and, under ``--sound-cache
 disk``, a later launch reads them back instead).

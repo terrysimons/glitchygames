@@ -88,7 +88,9 @@ Rules:
    (``SoundLoadStep``), and the sprite cache will be a third. After the fonts (rules 1 to 7; a
    sound compile needs nothing from a font), each step with work left runs its own frames, the
    same ones on the desktop and in the browser (``StepLoader``): pump the events, step it
-   ``LOADER_STEP_SECONDS``, draw its one progress line (``Loading sounds: 3 of 12``). The screen
+   ``LOADER_STEP_SECONDS``, draw its one progress line (``Loading sounds: 3 of 12``), which a step
+   may hold back for a grace time (``SoundLoadStep.GRACE_SECONDS``: sounds read back from a warm
+   disk cache are over in a few frames and must not flash a screen). The screen
    shows the line of the step that is running; a step with nothing to do shows nothing, and with
    no step having work there is no screen. Esc skips the step (what it did not finish the engine
    finishes before the first scene, ``StartupSounds.finish``) and the steps after it; closing the
@@ -613,6 +615,13 @@ async def _run_awaited[T](
         await wait_for_tick()
 
 
+def draw_line_when_shown(*, screens: FontScreens, step: LineLoadStep) -> None:
+    """Draw a step's line, unless it has nothing to show yet (a load that is over at once)."""
+    line = step.line
+    if line is not None:
+        screens.draw_line(line)
+
+
 class StepEnd(enum.Enum):
     """How one step's frames ended (rules 3 and 8)."""
 
@@ -642,8 +651,8 @@ class LineLoadStep(LoadStep, Protocol):
     """A step whose progress is one line of text."""
 
     @property
-    def line(self) -> str:
-        """Where the step stands, for the screen."""
+    def line(self) -> str | None:
+        """Where the step stands, for the screen; None while there is nothing to show yet."""
         ...
 
 
@@ -651,16 +660,31 @@ class SoundLoadStep:
     """The game's declared sounds' compile, a sound at a time (rule 8)."""
 
     LABEL: Final[str] = 'Loading sounds'
+    # A warm disk cache still reads each sound in a few frames: that must not flash a screen
+    GRACE_SECONDS: Final[float] = 0.25
 
-    def __init__(self, *, sounds: StartupSounds) -> None:
+    def __init__(
+        self,
+        *,
+        sounds: StartupSounds,
+        grace_seconds: float = GRACE_SECONDS,
+        counter: Callable[[], float] | None = None,
+    ) -> None:
         """Hold the compile.
 
         Args:
             sounds: The game's start-up sounds (glitchygames/audio/startup.py); what is left to
                 compile when this is made is the step's total.
+            grace_seconds: How long the step may run before it shows a line, so a load that is
+                over at once (every sound read back from the disk cache) shows no screen.
+            counter: Reads seconds; None is glitchygames/clock.py's raw counter, looked up when
+                called.
         """
         self._sounds = sounds
         self._total = sounds.remaining
+        self._grace_seconds = grace_seconds
+        self._counter = counter
+        self._started_at: float | None = None
 
     @property
     def done(self) -> bool:
@@ -668,16 +692,27 @@ class SoundLoadStep:
         return self._sounds.remaining == 0
 
     @property
-    def line(self) -> str:
-        """Say where the compile stands, for example ``'Loading sounds: 3 of 12'``."""
+    def line(self) -> str | None:
+        """Say where the compile stands, for example ``'Loading sounds: 3 of 12'``.
+
+        Returns:
+            The line, or None until the step has run for its grace time.
+        """
+        if self._started_at is None or self._now() - self._started_at < self._grace_seconds:
+            return None
         return f'{self.LABEL}: {self._total - self._sounds.remaining} of {self._total}'
 
     def step(self, seconds: float) -> None:
         """Compile sounds for about ``seconds``, and always at least one."""
+        if self._started_at is None:
+            self._started_at = self._now()
         self._sounds.compile_for(seconds)
 
     def close(self) -> None:
         """Leave the rest to ``StartupSounds.finish``, which the engine runs before the game."""
+
+    def _now(self) -> float:
+        return clock.raw_counter_seconds() if self._counter is None else self._counter()
 
 
 class StepLoader:
@@ -868,12 +903,10 @@ class _BlockingFrames:
         )
 
     async def run_step(self, *, step: LineLoadStep, screens: FontScreens) -> StepEnd:
-        # Up before the first slice: a slice can take longer than a frame
-        screens.draw_line(step.line)
         return StepLoader(
             step=step,
             pump_events=self._pump_events,
-            draw=lambda: screens.draw_line(step.line),
+            draw=lambda: draw_line_when_shown(screens=screens, step=step),
             counter=self._counter,
             sleep=self._sleep,
         ).run()
@@ -902,11 +935,10 @@ class _AwaitedFrames:
         return FontLoader(session=session, pump_events=self._pump_events, draw=draw)
 
     async def run_step(self, *, step: LineLoadStep, screens: FontScreens) -> StepEnd:
-        screens.draw_line(step.line)
         return await StepLoader(
             step=step,
             pump_events=self._pump_events,
-            draw=lambda: screens.draw_line(step.line),
+            draw=lambda: draw_line_when_shown(screens=screens, step=step),
         ).run_async(wait_for_tick=self._wait_for_tick)
 
 

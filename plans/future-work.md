@@ -2157,8 +2157,8 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
   next are `_draw_frame_time_graph`, `_call_hooks` and about 30 blits a frame. Two runtime Protocol
   `isinstance` checks, `hit_test_rects._read_group` (once per sprite when a group's rect list is
   rebuilt) and `effects/tween.py` (once per tween step), are unmeasured. A sound compile cannot be
-  split below one sound (a mix is about 350 ms in Chrome): resumable compiles would let a first
-  visit's power-on start at once instead of after the compile (Zombies: about 0.8 s).
+  split below one sound (a mix is about 350 ms in Chrome), so a first visit's loading screen
+  freezes for that long between its line's updates; resumable compiles would smooth it.
 
 ## Sprite tags (user request, 2026-11-02)
 

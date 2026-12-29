@@ -57,9 +57,10 @@ Declare every sound the game plays on the scene class it hands `GameEngine`, as 
 (effects, a sound file's `path#name` entries, mixes, live instruments and unpitched ones; a
 pitched sound needs a sound file's entry or a mix's part, which holds its notes): the engine
 compiles them when the game starts,
-in the CRT power-on's spare time, a slice a frame, and finishes them before the game is built (at
-once where the power-on is skipped; in a browser, before the power-on's sound begins:
-[the page's one thread](#the-browsers-audio-runs-on-the-pages-one-thread)). The game's own requests then find each one compiled. A game
+on the loading screen after the CRT power-on's sound has ended, a sound a frame
+([the page's one thread](#the-browsers-audio-runs-on-the-pages-one-thread); in a silent power-on,
+in its spare time), and finishes them before the game is built (at once where the power-on is
+skipped). The game's own requests then find each one compiled. A game
 that declares none makes no audio engine for them. A sound first asked for during gameplay still
 compiles in that frame, and the engine counts it and lists it by name in the Audio panel as a
 gameplay compile, so you can add it to `SOUNDS`. A setup whose compiles take more than 50 ms logs
@@ -516,11 +517,19 @@ Chrome (`.ledger/triage/web-audio/`'s hooks: every audio callback, long task and
 - **Compiles during the CRT power-on's sound.** Compiling a sound is one task (a mix takes about
   350 ms in Chrome), and a slice of the power-on's spare time cannot be shorter than the sound it
   compiles. Zombies' first visit stalled 750-850 ms at 0.7 s and 190 ms at 1.6 s, with the power-on
-  sound at 0.24 of full scale. So in a browser (`GameEngine.start_async`) the declared sounds
-  compile before the power-on's sound starts, a slice and then a tick at a time
-  (`StartupSounds.compile_between_ticks`, `audio/startup.py` rule 5), while nothing is audible;
-  the power-on is given no idle work. Where no power-on sound plays they still compile in its
-  idle time. A later visit reads them from the disk cache and has nothing to compile.
+  sound at 0.24 of full scale. So where the power-on plays its own sound it is given no idle work
+  (`GameEngine._power_on_idle_work`), on every platform, and the declared sounds compile on the
+  loading screen once the power-on has fully ended, its sound included (the engine's
+  `is_sounding()` is false): a sound at a time, `Loading sounds: 3 of 12`, the same screen and
+  frames on the desktop and in the browser (`SoundLoadStep`, `loading/loader.py` rule 8, after the
+  fonts). A silent power-on (`--crt-power-on-sound off`) still compiles them in its idle time. A
+  later launch reads the sounds back from the disk cache in a few frames; the step shows its line
+  only after a grace time (`SoundLoadStep.GRACE_SECONDS`, 0.25 s), so a load that is over by then
+  shows no screen. Esc on that screen skips it (the engine compiles what is left before the first scene,
+  `StartupSounds.finish`, a short freeze but no sound to pop); closing the window quits. Runs
+  with no power-on (a replay, a recording, the dummy driver) compile in the game's build as
+  before. Bug record:
+  `bugs/2026-12-29-browser-startup-compiles-pop-the-power-on-sound.md`.
 - **First-use costs inside a frame.** The first `importlib.metadata.version` call compiles the
   metadata modules (about 120 ms in Pyodide); a save made it, in Mr. Muncher's first lost life
   (a repeatable 53-70 ms stall about 55 s into a scripted run). The save manager now reads the

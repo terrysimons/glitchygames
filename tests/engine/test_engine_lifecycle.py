@@ -1658,7 +1658,7 @@ class TestCrtPowerOnBeforeEveryGame:
             mocker, game=self.game_declaring_a_sound(), extra_arguments=('--crt-power-on', 'on')
         )
         run_log: list[str] = []
-        lines_when_loading: list[str] = []
+        steps_when_loading: list[str] = []
 
         async def play_async(**_arguments):
             await asyncio.sleep(0)
@@ -1670,7 +1670,7 @@ class TestCrtPowerOnBeforeEveryGame:
 
             await asyncio.sleep(0)
             run_log.append('loading screen')
-            lines_when_loading.extend(step.line for step in arguments['steps'])
+            steps_when_loading.extend(type(step).__name__ for step in arguments['steps'])
             return FontStartOutcome.START
 
         mocker.patch.object(game_engine_module, 'play_power_on_async', side_effect=play_async)
@@ -1680,7 +1680,7 @@ class TestCrtPowerOnBeforeEveryGame:
         asyncio.run(engine.start_async(wait_for_tick=wait_for_tick))
 
         assert run_log == ['power on', 'loading screen']
-        assert lines_when_loading == ['Loading sounds: 0 of 1']
+        assert steps_when_loading == ['SoundLoadStep']
 
     @pytest.mark.draws_frames
     def test_start_hands_the_loading_screen_the_sounds_after_the_power_on(self, mocker):
@@ -1693,10 +1693,10 @@ class TestCrtPowerOnBeforeEveryGame:
         )
         from glitchygames.loading.loader import FontStartOutcome
 
-        lines_when_loading: list[str] = []
+        steps_when_loading: list[str] = []
 
         def prepare(**arguments):
-            lines_when_loading.extend(step.line for step in arguments['steps'])
+            steps_when_loading.extend(type(step).__name__ for step in arguments['steps'])
             return FontStartOutcome.START
 
         mocker.patch.object(engine.host, 'prepare_fonts', side_effect=prepare)
@@ -1704,7 +1704,7 @@ class TestCrtPowerOnBeforeEveryGame:
         engine.start()
 
         assert player.call_args.kwargs['idle_work'] is None
-        assert lines_when_loading == ['Loading sounds: 0 of 1']
+        assert steps_when_loading == ['SoundLoadStep']
 
     @pytest.mark.draws_frames
     def test_a_silent_power_on_still_compiles_in_its_idle_time(self, mocker):

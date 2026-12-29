@@ -126,6 +126,15 @@ def sounds_to_compile(
     return compiles, sounds
 
 
+def shown_at_once(*, sounds: StartupSounds) -> SoundLoadStep:
+    """Make a sound step that shows its line from its first slice (no grace time).
+
+    Returns:
+        The step.
+    """
+    return SoundLoadStep(sounds=sounds, grace_seconds=0.0)
+
+
 def key_down(key: int) -> pygame.event.Event:
     """Make a key press."""
     return pygame.event.Event(pygame.KEYDOWN, key=key, mod=0, unicode='', scancode=0)
@@ -176,15 +185,14 @@ class TestTheSoundStep:
 
     def test_its_line_counts_the_sounds_compiled_of_the_sounds_declared(self, mocker):
         _, sounds = sounds_to_compile(mocker)
-        step = SoundLoadStep(sounds=sounds)
+        step = shown_at_once(sounds=sounds)
 
-        lines = [step.line]
+        lines = []
         while not step.done:
             step.step(0.004)
             lines.append(step.line)
 
         assert lines == [
-            'Loading sounds: 0 of 3',
             'Loading sounds: 1 of 3',
             'Loading sounds: 2 of 3',
             'Loading sounds: 3 of 3',
@@ -192,7 +200,7 @@ class TestTheSoundStep:
 
     def test_a_slice_compiles_one_sound_at_a_time_in_order(self, mocker):
         audio, sounds = sounds_to_compile(mocker)
-        step = SoundLoadStep(sounds=sounds)
+        step = shown_at_once(sounds=sounds)
 
         step.step(0.004)
 
@@ -201,11 +209,11 @@ class TestTheSoundStep:
     def test_nothing_declared_is_already_done(self, mocker):
         _, sounds = sounds_to_compile(mocker, names=())
 
-        assert SoundLoadStep(sounds=sounds).done
+        assert shown_at_once(sounds=sounds).done
 
     def test_closing_leaves_the_rest_for_the_engine_to_finish(self, mocker):
         audio, sounds = sounds_to_compile(mocker)
-        step = SoundLoadStep(sounds=sounds)
+        step = shown_at_once(sounds=sounds)
         step.step(0.004)
 
         step.close()
@@ -222,13 +230,11 @@ class TestTheLoadingScreenRunsEachStep:
         audio, sounds = sounds_to_compile(mocker)
         screens = LineScreens()
 
-        outcome = run(screens=screens, events=Events(), steps=[SoundLoadStep(sounds=sounds)])
+        outcome = run(screens=screens, events=Events(), steps=[shown_at_once(sounds=sounds)])
 
         assert outcome is FontStartOutcome.START
         assert audio.compiled == list(SOUND_NAMES)
-        # Up before the first slice (a slice can take longer than a frame), then after each
         assert screens.lines == [
-            'Loading sounds: 0 of 3',
             'Loading sounds: 1 of 3',
             'Loading sounds: 2 of 3',
             'Loading sounds: 3 of 3',
@@ -239,7 +245,7 @@ class TestTheLoadingScreenRunsEachStep:
         screens = LineScreens()
         events = Events()
 
-        outcome = run(screens=screens, events=events, steps=[SoundLoadStep(sounds=sounds)])
+        outcome = run(screens=screens, events=events, steps=[shown_at_once(sounds=sounds)])
 
         assert outcome is FontStartOutcome.START
         assert screens.lines == []
@@ -264,7 +270,7 @@ class TestTheLoadingScreenRunsEachStep:
             sounds._audio, 'sound', side_effect=lambda source: order.append(f'sound {source.name}')
         )
 
-        run(screens=LineScreens(), events=Events(), steps=[SoundLoadStep(sounds=sounds)])
+        run(screens=LineScreens(), events=Events(), steps=[shown_at_once(sounds=sounds)])
 
         assert order == ['fonts', 'sound only']
 
@@ -274,7 +280,7 @@ class TestTheLoadingScreenRunsEachStep:
         audio, sounds = sounds_to_compile(mocker)
         screens = LineScreens()
 
-        result = run(screens=screens, events=Events(), steps=[SoundLoadStep(sounds=sounds)])
+        result = run(screens=screens, events=Events(), steps=[shown_at_once(sounds=sounds)])
 
         assert result is outcome
         assert audio.compiled == []
@@ -285,7 +291,7 @@ class TestTheLoadingScreenRunsEachStep:
         screens = LineScreens()
         events = Events(batches=[[], [key_down(pygame.K_ESCAPE)]])
 
-        outcome = run(screens=screens, events=events, steps=[SoundLoadStep(sounds=sounds)])
+        outcome = run(screens=screens, events=events, steps=[shown_at_once(sounds=sounds)])
 
         assert outcome is FontStartOutcome.START
         assert audio.compiled == ['first']
@@ -299,7 +305,7 @@ class TestTheLoadingScreenRunsEachStep:
         outcome = run(
             screens=LineScreens(),
             events=events,
-            steps=[SoundLoadStep(sounds=first), SoundLoadStep(sounds=second)],
+            steps=[shown_at_once(sounds=first), shown_at_once(sounds=second)],
         )
 
         assert outcome is FontStartOutcome.START
@@ -309,7 +315,7 @@ class TestTheLoadingScreenRunsEachStep:
         _, sounds = sounds_to_compile(mocker)
         events = Events(batches=[[pygame.event.Event(pygame.QUIT)]])
 
-        outcome = run(screens=LineScreens(), events=events, steps=[SoundLoadStep(sounds=sounds)])
+        outcome = run(screens=LineScreens(), events=events, steps=[shown_at_once(sounds=sounds)])
 
         assert outcome is FontStartOutcome.QUIT
 
@@ -321,18 +327,61 @@ class TestTheLoadingScreenRunsEachStep:
         run(
             screens=screens,
             events=Events(),
-            steps=[SoundLoadStep(sounds=first), SoundLoadStep(sounds=second)],
+            steps=[shown_at_once(sounds=first), shown_at_once(sounds=second)],
         )
 
         assert first_audio.compiled == ['a']
         assert second_audio.compiled == ['b', 'c']
         assert screens.lines == [
-            'Loading sounds: 0 of 1',
             'Loading sounds: 1 of 1',
-            'Loading sounds: 0 of 2',
             'Loading sounds: 1 of 2',
             'Loading sounds: 2 of 2',
         ]
+
+
+class TestAQuickLoadShowsNoScreen:
+    """A warm disk cache reads every sound in a few frames: no flash of a loading screen."""
+
+    @staticmethod
+    def step_with_clock(mocker, *, seconds_per_read: float, names=SOUND_NAMES):
+        """Make a sound step whose clock advances ``seconds_per_read`` a read.
+
+        Returns:
+            The step, and the screens it draws on.
+        """
+        _, sounds = sounds_to_compile(mocker, names=names)
+        now = [0.0]
+
+        def clock() -> float:
+            now[0] += seconds_per_read
+            return now[0]
+
+        return SoundLoadStep(sounds=sounds, counter=clock), LineScreens()
+
+    def test_it_has_no_line_before_it_has_run(self, mocker):
+        step, _ = self.step_with_clock(mocker, seconds_per_read=1.0)
+
+        assert step.line is None
+
+    def test_a_load_over_within_the_grace_time_draws_nothing(self, mocker):
+        step, screens = self.step_with_clock(
+            mocker, seconds_per_read=SoundLoadStep.GRACE_SECONDS / 100
+        )
+
+        outcome = run_blocking(screens=screens, events=Events(), steps=[step])
+
+        assert outcome is FontStartOutcome.START
+        assert screens.lines == []
+
+    def test_a_load_past_the_grace_time_draws_from_then_on(self, mocker):
+        step, screens = self.step_with_clock(
+            mocker, seconds_per_read=SoundLoadStep.GRACE_SECONDS * 2
+        )
+
+        run_blocking(screens=screens, events=Events(), steps=[step])
+
+        assert screens.lines[-1] == 'Loading sounds: 3 of 3'
+        assert screens.lines
 
 
 class TestTheScreenDrawsALine:

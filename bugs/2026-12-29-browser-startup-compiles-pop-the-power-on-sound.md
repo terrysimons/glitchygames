@@ -22,11 +22,23 @@ stall.
   the sound. What stays above 24 ms is silent (the game's build, 150-1200 ms; the power-on's first
   frame) or a scene change (brave-adventurer 26-27 ms twice, the game-over scenes 28-29 ms, 21 ms
   of it the present): covered by no test, left as they are (see the item's report).
-- **Fix:** in `GameEngine.start_async`, where the power-on's sound plays, the declared sounds
-  compile before the sequence begins, a slice and then a tick at a time
-  (`StartupSounds.compile_between_ticks`); the power-on gets no idle work. Without the sound they
-  still compile in the picture's idle time. A first visit's picture starts later by the compile
-  time (Zombies: about 0.8 s), hidden before.
-- **Tests:** `TestCrtPowerOnBeforeEveryGame` in `tests/engine/test_engine_lifecycle.py` (the
-  sounds are compiled when the sequence begins, no idle work; the picture-only start keeps its
-  idle work), `tests/audio/test_startup_sounds.py` (a tick between slices, none for nothing).
+- **Fix:** the declared sounds are no longer compiled under the power-on's sound, on any
+  platform (`GameEngine._power_on_idle_work`: no idle work while the sound plays). They are a
+  load step (`SoundLoadStep`, `glitchygames/loading/loader.py` rule 8) the loading screen runs
+  after the power-on has fully ended, after the fonts, a sound at a time as `Loading sounds: 3 of
+  12`, by the one frame loop (`StepLoader`) the font downloads use, on the desktop and in the
+  browser alike. The loading screen and the loader moved out of `fonts/` into `loading/`, as the
+  owner decided on 2026-12-29: it is generic pre-game work, and the sprite cache will join it. Esc
+  skips the step (the engine finishes the rest before the first scene), closing the window quits,
+  and the step shows its line only after a grace time (0.25 s), so a warm cache, which reads every
+  sound back in a few frames, shows no screen and no delay (without the grace a desktop warm
+  launch flashed the screen for 3 frames). A first
+  visit's picture starts as fast as before; the compile shows as the loading screen after it. A
+  first design compiled before the power-on instead and delayed its picture by the compile time
+  (Zombies: 0.8 s); the owner rejected it.
+- **Tests:** `TestCrtPowerOnBeforeEveryGame` in `tests/engine/test_engine_lifecycle.py` (no idle
+  work under the sound and the sounds still pending when it begins; the sounds handed to the
+  loading screen as a step after the power-on, blocking and awaited; a silent power-on keeps its
+  idle work; a run with no power-on has no step) and `tests/loading/test_load_steps.py` (the
+  step's line and order, no screen with no work, fonts before steps, Esc and close, the same on
+  both frame drivers). Each failed before the change.

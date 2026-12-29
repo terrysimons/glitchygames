@@ -285,6 +285,19 @@ Probed once per process from the running build, never assumed from the platform 
 
 ### The loading screen (the wrapper game)
 
+- **It is generic pre-game work, not a font feature (the owner, 2026-12-29).** The screen and the
+  loader that drives it live in `glitchygames/loading/` (`loader.py`, `loading_screen.py`), not in
+  `fonts/`. Font downloads are the first kind of work, behind the loader's `LoadStep` interface
+  (`done`, `step(seconds)`, `close()`); a game's declared sounds' compile is the second
+  (`SoundLoadStep`: `Loading sounds: 3 of 12`), and the sprite cache will be a third. The steps
+  run in order on one screen, the same frames on the desktop and in the browser; the screen
+  shows the line of the step running now; a step with no work shows nothing; with no step having
+  work there is no screen. Esc skips the sound step (the engine compiles the rest before the
+  first scene); closing the window quits. The sounds compile here, after the power-on's sound has
+  fully ended, because a browser mixes on the page's one thread and a compile under the sound
+  pops it (bugs/2026-12-29-browser-startup-compiles-pop-the-power-on-sound.md). Sound compiles
+  need nothing from a font, so the order (fonts first) is a convention. The text below describes
+  the font steps; sub-plan 8's vignettes go on this same screen.
 - The core of the loading screen is in sub-plan 3 (done; the owner, 2026-12-06): the loader logic
   in `GameHost` and a simple screen with a progress line, events pumped every frame
   (single-threaded), the game started when the downloads finish or fail. Sub-plan 8 adds the
@@ -433,7 +446,8 @@ Each gets its own implementation plan, linking back here; ordered by what they u
    the owner's review of the library's license.
 7. **Our mirror**: the to-do in plans/future-work.md; it never carries a fetch-only face.
 8. **The loading screen's vignettes and polish**: the animated pixel-art scenes on the simple
-   screen sub-plan 3 builds (it already drives the fetcher and shows progress); designed with the
+   screen sub-plan 3 builds, now generic pre-work in `glitchygames/loading/` (it already drives
+   the fetcher and the sound compile and shows progress; owner, 2026-12-29); designed with the
    owner (which games, how long, what moves), as presentation.
 
 ## Tests named as behaviors (all sub-plans)
