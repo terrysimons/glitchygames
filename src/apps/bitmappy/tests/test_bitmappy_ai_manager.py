@@ -5001,7 +5001,7 @@ class TestResponseReader:
         assert reader_threads() == []
 
     def test_cleanup_stops_the_reader_before_it_closes_the_response_queue(self, mocker):
-        """Closing a pipe under a blocked read does not wake it, so the reader ends first."""
+        """The reader ends first: closing a pipe under a blocked read does not always wake it."""
         manager = _manager_with_queues(_editor())
         steps: list[str] = []
         reader = AIResponseReader(source=_fake_responses(manager))
@@ -5016,7 +5016,7 @@ class TestResponseReader:
         assert steps == ['stop', 'close']
 
     def test_a_reader_that_cannot_be_stopped_leaves_the_response_queue_open(self, mocker):
-        """A thread still blocked in a read keeps the queue it reads: closing would not wake it."""
+        """A thread still blocked in a read keeps the queue it reads open for the manager."""
         manager = _manager_with_queues(_editor())
         responses = _fake_responses(manager)
         requests = _fake_requests(manager)

@@ -168,7 +168,10 @@ record at or above the lowest level the editor logs at, when the relay was made
 and `AIManager.setup()` starts a `WorkerLogRelay` thread, before the worker, that hands each record
 to the logger of the same name in the editor, so the editor's handlers write it and the editor's
 levels (`--log-level`) decide. `AIManager.cleanup()` stops the thread after the worker has ended;
-the thread also ends by itself when the worker dies, and a record cut short by a kill is lost. The
+the thread also ends by itself when the worker dies, and a record cut short by a kill is lost.
+If the thread is stuck in a read (a record cut short while another writer handle is open) `stop`
+closes the reader under it after `STOP_JOIN_SECONDS`, which ends that read, and logs an ERROR only
+if the thread still has not ended `CLOSE_JOIN_SECONDS` later. The
 AI is off in the browser, so nothing starts there.
 
 The worker's answers come back on a second queue, which the frame loop never reads itself: a read
@@ -182,7 +185,8 @@ queue, once per frame, and never waits. When the thread ends because the worker 
 a cut-short message, or on Windows CPython's bare `AssertionError`), `check_responses` logs one
 ERROR, drops the requests that will get no answer and shows "AI process not available"; the next
 request cleans up and starts a new worker. `cleanup()` stops the thread after the worker has
-ended and before it closes the queue.
+ended and before it closes the queue; a thread still in a read after `STOP_JOIN_SECONDS` has the
+queue closed under it (macOS wakes the read; Linux does not, and the ERROR says so).
 
 ### AI requests: seeds and failure logs
 

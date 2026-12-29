@@ -31,9 +31,14 @@ killed worker had half written, and any it never wrote, are lost with it. On Win
 short can make CPython's own read raise a bare ``AssertionError`` (``assert left > 0`` in
 ``PipeConnection._get_more_data``) instead of ``EOFError``: the relay ends the thread on that
 too, silently. ``stop`` delivers everything the worker wrote before it ended, without sending
-anything through the pipe, and logs at ERROR if the thread has not ended within
-``STOP_JOIN_SECONDS`` (only when ``worker_started`` was never called for a worker that was
-started).
+anything through the pipe. A thread that has not ended within ``STOP_JOIN_SECONDS`` is stuck in a
+read (``stop`` sets a flag the loop reads only between reads), so ``stop`` closes the reader under
+it and waits ``CLOSE_JOIN_SECONDS`` more; only a thread that still has not ended is logged at ERROR
+and left. Whether a close wakes a blocked read is the OS's: macOS does (measured); Linux does not
+(measured: the thread stays until the writer end closes); Windows is meant to (CPython's
+``PipeConnection`` read waits with no limit there, CircleCI job 9272, #438) but is unverified. It
+only matters while a writer end stays open, as when ``worker_started`` was never called for a
+worker that was started (bugs/2026-12-29-log-relay-stop-could-not-end-a-thread-stuck-in-a-read.md).
 
 The pre-start window (Windows, CircleCI job 9180, 2026-12-28): starting a spawned worker pickles
 the write end with ``multiprocessing.reduction.DupHandle`` and no process id, which duplicates the
@@ -80,6 +85,8 @@ DEFAULT_PIPE = multiprocessing.Pipe
 POLL_SECONDS = 0.05
 # How long ``stop`` waits for the forwarding thread to deliver what is left
 STOP_JOIN_SECONDS = 5.0
+# How long ``stop`` waits again, once it has closed the reader under a thread stuck in a read
+CLOSE_JOIN_SECONDS = 1.0
 
 LOG = logging.getLogger('game.worker_log_relay')
 
@@ -225,10 +232,19 @@ class WorkerLogRelay:
         if self._thread is not None:
             self._thread.join(timeout=STOP_JOIN_SECONDS)
             if self._thread.is_alive():
+                # The thread looks at ``_stopping`` only between reads, so a read that waits for
+                # the rest of a record (a writer killed half way, another writer handle still
+                # open) cannot see it: closing the reader under it ends that read with the
+                # OSError / EOFError / ValueError the loop already takes for the end of the pipe
+                self._reader.close()
+                self._thread.join(timeout=CLOSE_JOIN_SECONDS)
+            if self._thread.is_alive():
                 LOG.error(
-                    'The worker log relay thread did not end in %s s and is left running '
-                    '(a worker still holds the pipe, or the editor kept its end open)',
+                    'The worker log relay thread did not end in %s s, nor %s s after its reader '
+                    'was closed, and is left running (a worker still holds the pipe, or the '
+                    'editor kept its end open)',
                     STOP_JOIN_SECONDS,
+                    CLOSE_JOIN_SECONDS,
                 )
                 return
             self._thread = None

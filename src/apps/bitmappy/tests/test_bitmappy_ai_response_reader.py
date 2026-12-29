@@ -71,6 +71,37 @@ class BlockedSource:
         raise EOFError(message)
 
 
+class ClosableBlockedSource:
+    """A source whose ``get`` blocks until ``close``, then fails as a closed queue's read does.
+
+    No platform pipe and no timing: the close is the only thing that releases the thread.
+    """
+
+    def __init__(self, *, error: BaseException) -> None:
+        """Say which error the released ``get`` raises."""
+        self.error = error
+        self.in_get = threading.Event()
+        self.closed = threading.Event()
+
+    def get(self, *, timeout: float | None = None) -> tuple[str, AIResponse]:
+        """Block until ``close``, then raise the error given at construction.
+
+        Raises:
+            AssertionError: When ``close`` is never called (a misuse of the stand-in).
+
+        """
+        del timeout
+        self.in_get.set()
+        if not self.closed.wait(timeout=WAIT_SECONDS):
+            message = 'ClosableBlockedSource.close was never called'
+            raise AssertionError(message)
+        raise self.error
+
+    def close(self) -> None:
+        """Release a blocked ``get``."""
+        self.closed.set()
+
+
 def wait_for_the_end(reader: AIResponseReader) -> None:
     """Wait, bounded, until the reader's thread has ended."""
     wait_until(lambda: not reader.is_running, what='the reader thread to end')
@@ -172,6 +203,53 @@ class TestTheReaderThread:
 
         assert reader.is_running
         assert 'did not end in 0.2 s' in caplog.text
+        source.released.set()
+        wait_for_the_end(reader)
+        assert reader.stop()
+
+    @pytest.mark.parametrize(
+        'error', [OSError('handle is closed'), EOFError(), ValueError('closed')]
+    )
+    def test_stop_closes_the_source_so_a_thread_stuck_in_a_read_ends(self, error, caplog, mocker):
+        """A read waiting for the rest of a response is reached by closing the source under it.
+
+        The source blocks until it is closed, then fails as a closed queue's read does. Before
+        the fix ``stop`` only set the flag the loop reads between reads: it logged "did not end"
+        and left the thread (the same defect as ``WorkerLogRelay.stop``,
+        bugs/2026-12-29-log-relay-stop-could-not-end-a-thread-stuck-in-a-read.md).
+        """
+        mocker.patch('bitmappy.ai_response_reader.STOP_JOIN_SECONDS', 0.05)
+        source = ClosableBlockedSource(error=error)
+        reader = AIResponseReader(source=source, close_source=source.close)
+        reader.start()
+        assert source.in_get.wait(timeout=WAIT_SECONDS)
+
+        with caplog.at_level(logging.ERROR, logger=LOG.name):
+            assert reader.stop()
+
+        assert source.closed.is_set()
+        assert not reader.is_running
+        assert reader.end_reason is None
+        assert not caplog.text
+
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_response_reader', 'nor 0.05 s after close'
+    )
+    def test_a_source_that_stays_blocked_after_the_close_is_still_reported(self, caplog, mocker):
+        """Closing is an attempt: only a thread that still has not ended is reported and left."""
+        mocker.patch('bitmappy.ai_response_reader.STOP_JOIN_SECONDS', 0.05)
+        mocker.patch('bitmappy.ai_response_reader.CLOSE_JOIN_SECONDS', 0.05)
+        source = BlockedSource()
+        closes: list[bool] = []
+        reader = AIResponseReader(source=source, close_source=lambda: closes.append(True))
+        reader.start()
+
+        with caplog.at_level(logging.ERROR, logger=LOG.name):
+            assert not reader.stop()
+
+        assert closes == [True]
+        assert reader.is_running
+        assert 'did not end in 0.05 s, nor 0.05 s after close' in caplog.text
         source.released.set()
         wait_for_the_end(reader)
         assert reader.stop()
