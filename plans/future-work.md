@@ -1276,21 +1276,26 @@ only replays; Part 2 Task 1).
 
 Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
 
-- **Build and host Pyodide ourselves** (the owner, 2026-10-28; needs a brainstorm first).
-  - Done (2026-12-28, the owner: "Serve PyScript ourselves"): PyScript's own files (`core.js`,
-    `core.css` and the chunks it loads, the pinned release 2026.7.3) are in every browser bundle
-    (`pyscript/`, with its Apache-2.0 licence), checked against pinned SHA-256s
-    (`PYSCRIPT_FILES`), and the load check blocks `pyscript.net`. Left: Pyodide and its packages
-    (numpy, pydantic, tomlkit) still come from `cdn.jsdelivr.net`; the release's offline zip
-    holds Pyodide itself (about 17 MB of wasm and stdlib), not the packages; the
-    Content-Security-Policy and COEP follow-ups below wait on that.
-  - Today `play.glitchy.games` therefore still depends on that CDN being up and unchanged, and
-    can't send cross-origin isolation headers (COOP/COEP): COEP would block its files.
-  - Self-hosting them (built or vendored, served from our own S3/CloudFront) removes that
-    dependency and makes COOP/COEP (SharedArrayBuffer, threads) and a strict
-    Content-Security-Policy possible.
-  - To brainstorm: build from source or vendor release files; where the build runs (CircleCI
-    beside the pygame-ce WebAssembly wheel); version pinning; the bundle size it adds to the site.
+- **Build and host Pyodide ourselves** (the owner, 2026-10-28): Done (2026-12-28, the owner:
+  "Serve PyScript ourselves", then "Bundle Pyodide and its packages next" and "Cache it in
+  CircleCI").
+  - Every browser bundle carries PyScript 2026.7.3 (`pyscript/`, Apache-2.0) and tomlkit's wheel
+    (`wheels/`, from uv.lock); every game of a site shares one Pyodide 314.0.3 (`<site>/pyodide/`:
+    its runtime, standard library, the packages numpy, pydantic and what it needs, and micropip;
+    MPL-2.0), each file checked
+    against a pinned SHA-256 (`scripts/browser_runtime_pins.py`). The load check blocks
+    `pyscript.net`, `cdn.jsdelivr.net`, `pypi.org` and `files.pythonhosted.org`; all seven games
+    load with them blocked. CircleCI caches the fetched files, keyed on the pins' checksum.
+  - Left: a strict Content-Security-Policy and COOP/COEP (SharedArrayBuffer, threads) are now
+    possible for the page's own files; the font to-do below blocks them.
+- **Ship the browser-promptable fonts in the bundle** (the owner, 2026-12-28, "to-do for later"):
+  after a player presses Download, Brave Adventurer's Tiny5 and the engine's Noto faces still
+  come from `cdn.jsdelivr.net` (and a GitHub-sourced font from `raw.githubusercontent.com`), so
+  the load check must leave jsdelivr reachable for that game (`blocked_hosts_for`) and a strict
+  Content-Security-Policy or COEP would have to allow those hosts. Shipping these fonts in the
+  bundle (or the shared folder) means no page needs either host, as no page needs pyscript.net
+  or jsdelivr for its runtime now. Check each font's licence (font license policy) and the
+  size it adds; then drop `FONT_DOWNLOAD_HOST` from the check and the font-prompt exception.
 - **Ideas from pygodide** (the owner, 2026-11-22; PyPI 0.1.0, github.com/Elan456/pygodide; we
   don't need the tool itself: it is build tooling over Pyodide, which we already run on through
   PyScript, and its 2.5x frame-rate claim is against pygbag's runtime, not Pyodide's).

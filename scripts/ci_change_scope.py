@@ -60,8 +60,9 @@ ALWAYS_TESTED_BRANCH: Final = 'main'
 # the games' and apps' members (the bundled packages and their pyproject.toml), the browser
 # shell, the pygame-ce submodule (its pointer, and .gitmodules), the lock (the download client's
 # wheels, every version), the project's settings, the bundle, measurement and check scripts and
-# the scripts modules they import (workspace_packages finds the members, git_checkout lists their
-# files), the nox session, and the CI job itself
+# the scripts modules they import (browser_runtime_pins holds the pinned runtime files,
+# workspace_packages finds the members, git_checkout lists their files), the nox session, and
+# the CI job itself
 BROWSER_PATH_PATTERNS: Final = (
     r'^src/glitchygames/',
     r'^src/games/',
@@ -74,6 +75,7 @@ BROWSER_PATH_PATTERNS: Final = (
     r'^noxfile\.py$',
     r'^\.circleci/',
     r'^scripts/build_browser_bundle\.py$',
+    r'^scripts/browser_runtime_pins\.py$',
     r'^scripts/measure_browser_frames\.py$',
     r'^scripts/frame_phase_probe\.py$',
     r'^scripts/check_browser_games_load\.py$',

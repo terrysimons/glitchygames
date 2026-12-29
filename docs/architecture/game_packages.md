@@ -329,9 +329,25 @@ uv run nox -s browser-load-check -- --game <console-script>   # loads in headles
 The bundle built without serving must list `<package>.zip` in its `pyscript.toml`. The load
 check (`scripts/check_browser_games_load.py`) builds the game's bundle, loads it in headless
 Chrome as a player's first visit and fails unless it reaches its first frame with no page error;
-it needs Chrome and the network (the page loads Pyodide and its packages from cdn.jsdelivr.net;
-PyScript itself is the bundle's own `pyscript/` folder, and Chrome cannot reach `pyscript.net`
-during the check, so a page that asks it for anything fails).
+it needs Chrome, and the bundle build needs the network once (below). A page loads nothing from
+outside: PyScript is the bundle's own `pyscript/` folder and Pyodide, with the packages the games
+load (numpy, pydantic and what it needs, micropip) is one `pyodide/` folder every game of a site
+shares (`<site>/pyodide/`, published as `play/pyodide/`; each game's `pyscript.toml` names
+`../pyodide/pyodide.mjs`), and tomlkit's wheel is in each game's `wheels/`, every file checked against a pinned SHA-256 (`scripts/browser_runtime_pins.py`,
+the one file holding the pins; a file with other bytes stops the build). Pyodide is MPL-2.0 and
+PyScript Apache-2.0; their licence texts ship with them (`pyscript/LICENSE` in each bundle,
+`pyodide/LICENSE` in the shared folder). A bundle built alone (`nox -s browser -- <game>`) is
+written the same way, as `<output>` with `pyodide/` beside it, and served from that parent. Chrome cannot reach `pyscript.net`, `cdn.jsdelivr.net`, `pypi.org` or
+`files.pythonhosted.org` during the check, so a page that asks one for anything fails; the one
+exception is a game that prompts for a font download (Brave Adventurer's Tiny5): the check
+answers Download, and that font comes from `cdn.jsdelivr.net`.
+The shared folder is 18 MB, so a site is 55 MB (measured 2026-12-28: Paddle Slap 5.1 MB,
+Bitmappy 6.9 MB, each game about that; a copy per game would have made it 161 MB) and a player
+downloads Pyodide once for all the games.
+The build fetches the files once into `~/.cache/glitchygames-pyodide-build` (`pyscript/`,
+`pyodide-packages/`, `download-client-wheels/`); CircleCI caches those folders, keyed on the
+checksum of `scripts/browser_runtime_pins.py` (and `uv.lock` for the wheels), so a pin change
+refetches and nothing else does (`restore-browser-build-caches` in `.circleci/continue_config.yml`).
 CircleCI runs it over every game in two places, with one definition (the `linux-browsers`
 executor and the `check-browser-games-load` command in `.circleci/continue_config.yml`):
 deploy-docs, before it publishes from main, and `browser-load-check`, in a branch's pipeline

@@ -123,6 +123,41 @@ class TestBundle:
             add_probe_to_pyscript_files(pyscript_path=pyscript_path)
 
 
+class TestMeasurementBundle:
+    """The measured bundle is written as a site's game is: with the shared Pyodide beside it."""
+
+    def test_the_bundle_and_the_pyodide_it_names_are_written_side_by_side(self, tmp_path, mocker):
+        events: list[tuple[str, Path]] = []
+        fetched = mocker.Mock()
+        mocker.patch.object(measure_browser_frames, 'fetch_bundle_files', return_value=fetched)
+        mocker.patch.object(
+            measure_browser_frames, 'resolve_wheel', return_value=tmp_path / 'x.whl'
+        )
+        mocker.patch.object(
+            measure_browser_frames,
+            'write_pyodide',
+            side_effect=lambda **arguments: events.append(('pyodide', arguments['directory'])),
+        )
+        mocker.patch.object(
+            measure_browser_frames,
+            'write_bundle',
+            side_effect=lambda **arguments: events.append((
+                'bundle',
+                arguments['output_directory'],
+            )),
+        )
+        mocker.patch.object(measure_browser_frames, 'add_frame_probe')
+
+        measure_browser_frames.write_measurement_bundle(
+            game='paddleslap',
+            output_directory=tmp_path / 'site',
+            game_arguments=[],
+            probe_settings={},
+        )
+
+        assert events == [('pyodide', tmp_path / 'pyodide'), ('bundle', tmp_path / 'site')]
+
+
 class TestFrameProbeInABuiltBundle:
     """add_frame_probe: the probe beside boot.py, switched on, and fetched by PyScript."""
 
