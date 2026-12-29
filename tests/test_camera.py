@@ -344,6 +344,182 @@ class TestParallaxLayerOpaque:
             )
 
 
+class HardEdgedDrawFunction:
+    """A real hard-edged layer: opaque fills on transparency, moving with the offset."""
+
+    def __call__(self, surface, offset_x, _offset_y):
+        left = round(offset_x) % 150
+        pygame.draw.rect(surface, (200, 40, 40, 255), (left, 10, 30, 30))
+        pygame.draw.rect(surface, (30, 160, 70, 255), (left + 17, 25, 40, 30))
+
+
+class PartlyTransparentDrawFunction:
+    """A layer that draws one pixel at alpha 128, between transparent and opaque."""
+
+    def __call__(self, surface, _offset_x, _offset_y):
+        surface.fill((200, 40, 40, 255), (0, 0, 10, 10))
+        surface.set_at((50, 50), (10, 20, 30, 128))
+
+
+def _hard_edged_layer(*, camera, draw_function=None, hard_edged=True, **options):
+    """Add a layer over a display; return (layer, group)."""
+    if not pygame.get_init():
+        pygame.init()
+    if pygame.display.get_surface() is None:
+        set_display_mode(size=(200, 100))
+    group = pygame.sprite.LayeredDirty()
+    layer = camera.add_background_layer(
+        scroll_factor=0.5,
+        draw_function=draw_function or HardEdgedDrawFunction(),
+        layer_depth=0,
+        groups=group,
+        hard_edged=hard_edged,
+        **options,
+    )
+    return layer, group
+
+
+def _rendered_over_gradient(group) -> bytes:
+    """Draw the group over a gradient (so the blend decides every edge pixel's color)."""
+    target = pygame.Surface((200, 100), depth=32)
+    GradientDrawFunction()(target, 0.0, 0.0)
+    group.draw(target)
+    return pygame.image.tobytes(target, 'RGB')
+
+
+class TestParallaxLayerHardEdged:
+    """A hard-edged layer is blitted with the SDL2 blend: ~8x faster in the browser."""
+
+    def test_a_layer_blits_with_the_default_blend_by_default(self):
+        camera = Camera2D(screen_width=200, screen_height=100)
+        layer, _group = _hard_edged_layer(camera=camera, hard_edged=False)
+
+        assert layer.blendmode == 0
+        assert not layer.hard_edged
+
+    def test_a_hard_edged_layer_blits_with_the_sdl2_blend(self):
+        camera = Camera2D(screen_width=200, screen_height=100)
+        layer, _group = _hard_edged_layer(camera=camera)
+
+        assert layer.blendmode == pygame.BLEND_ALPHA_SDL2
+        assert layer.hard_edged
+
+    def test_a_hard_edged_layer_shows_the_default_blends_pixels_at_every_camera_x(self):
+        plain_camera = Camera2D(screen_width=200, screen_height=100)
+        _plain, plain_group = _hard_edged_layer(camera=plain_camera, hard_edged=False)
+        hard_camera = Camera2D(screen_width=200, screen_height=100)
+        _hard, hard_group = _hard_edged_layer(camera=hard_camera)
+
+        for camera_x in range(0, 700, 3):
+            plain_camera.snap_to(target_x=float(camera_x), target_y=0.0)
+            hard_camera.snap_to(target_x=float(camera_x), target_y=0.0)
+            assert _rendered_over_gradient(hard_group) == _rendered_over_gradient(plain_group)
+
+    def test_a_hard_edged_banded_layer_with_tiles_shows_the_default_blends_pixels(self):
+        options = {'band': BAND, 'verify_band': True, 'reuse_tiles': TileAxes.X}
+        plain_camera = Camera2D(screen_width=200, screen_height=100)
+        _plain, plain_group = _hard_edged_layer(
+            camera=plain_camera,
+            hard_edged=False,
+            draw_function=HardEdgedBandDrawFunction(),
+            **options,
+        )
+        hard_camera = Camera2D(screen_width=200, screen_height=100)
+        hard, hard_group = _hard_edged_layer(
+            camera=hard_camera, draw_function=HardEdgedBandDrawFunction(), **options
+        )
+
+        for camera_x in range(0, 700, 5):
+            plain_camera.snap_to(target_x=float(camera_x), target_y=0.0)
+            hard_camera.snap_to(target_x=float(camera_x), target_y=0.0)
+            assert _rendered_over_gradient(hard_group) == _rendered_over_gradient(plain_group)
+        assert hard.tile_misses > 0
+
+    def test_verifying_refuses_a_partly_transparent_pixel(self):
+        camera = Camera2D(screen_width=200, screen_height=100)
+
+        _hard_edged_layer(
+            camera=camera, draw_function=PartlyTransparentDrawFunction(), verify_band=True
+        )
+
+        with pytest.raises(ValueError, match='hard_edged but drew 1 partly transparent'):
+            camera.snap_to(target_x=100.0, target_y=0.0)
+
+    def test_verifying_refuses_a_partly_transparent_pixel_in_a_banded_layer(self):
+        camera = Camera2D(screen_width=200, screen_height=100)
+        band = pygame.Rect(0, 0, 200, 60)
+
+        _hard_edged_layer(
+            camera=camera,
+            draw_function=PartlyTransparentDrawFunction(),
+            verify_band=True,
+            band=band,
+        )
+
+        with pytest.raises(ValueError, match='partly transparent'):
+            camera.snap_to(target_x=100.0, target_y=0.0)
+
+    def test_without_verifying_a_partly_transparent_pixel_is_not_checked(self):
+        camera = Camera2D(screen_width=200, screen_height=100)
+
+        layer, _group = _hard_edged_layer(
+            camera=camera, draw_function=PartlyTransparentDrawFunction()
+        )
+        camera.snap_to(target_x=100.0, target_y=0.0)
+
+        assert layer.hard_edged
+
+    def test_a_partly_transparent_layer_that_is_not_hard_edged_verifies(self):
+        camera = Camera2D(screen_width=200, screen_height=100)
+
+        layer, _group = _hard_edged_layer(
+            camera=camera,
+            draw_function=PartlyTransparentDrawFunction(),
+            hard_edged=False,
+            verify_band=True,
+        )
+        camera.snap_to(target_x=100.0, target_y=0.0)
+
+        assert layer.blendmode == 0
+
+    def test_a_hard_edged_layer_still_checks_its_band(self):
+        camera = Camera2D(screen_width=200, screen_height=100)
+        _hard_edged_layer(camera=camera, hard_edged=False)  # makes sure a display exists
+
+        with pytest.raises(ValueError, match='outside its band'):
+            _hard_edged_static_outside_band(camera=camera)
+
+    def test_an_opaque_layer_cannot_be_hard_edged(self):
+        """An opaque layer has no alpha to blend."""
+        camera = Camera2D(screen_width=200, screen_height=100)
+
+        with pytest.raises(ValueError, match='hard_edged'):
+            _hard_edged_layer(camera=camera, opaque=True)
+
+
+class HardEdgedBandDrawFunction:
+    """Hard-edged fills inside BAND's rows, moving sideways with the offset."""
+
+    def __call__(self, surface, offset_x, _offset_y):
+        left = round(offset_x) % 150
+        pygame.draw.rect(surface, (200, 40, 40, 255), (left, 55, 30, 10))
+        pygame.draw.rect(surface, (30, 160, 70, 255), (left + 17, 60, 40, 20))
+
+
+def _hard_edged_static_outside_band(*, camera):
+    """Add a static hard-edged layer whose drawing is outside its band."""
+    group = pygame.sprite.LayeredDirty()
+    return camera.add_background_layer(
+        scroll_factor=0.0,
+        draw_function=HardEdgedDrawFunction(),
+        layer_depth=0,
+        groups=group,
+        band=pygame.Rect(0, 80, 200, 10),
+        verify_band=True,
+        hard_edged=True,
+    )
+
+
 class TestParallaxLayerRedrawsOnlyOnChange:
     """A layer redraws when its offset changes; an animated layer redraws every frame."""
 

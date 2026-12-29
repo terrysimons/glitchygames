@@ -54,6 +54,10 @@ ROUNDING_TIE_FRACTION = 0.5
 # between a tile's coordinates and the screen's. Such an offset is redrawn directly
 THRESHOLD_GUARD = 1e-6
 
+# pygame.mask.from_surface(threshold=...) sets a bit for an alpha above the threshold: above 254
+# is exactly alpha 255
+HARD_EDGE_OPAQUE_THRESHOLD = 254
+
 
 class TileAxes(enum.Enum):
     """The axes along which a layer's drawing is a translation of itself (`reuse_tiles`)."""
@@ -116,6 +120,17 @@ class ParallaxLayer(Sprite):
     pixel the draw function leaves alone keeps what the last drawing put there. An opaque layer
     may not `reuse_tiles` (tiles are composed by adding alpha pixels onto transparency), and
     `verify_band` does not check it (outside its band it has no transparent pixels to find).
+
+    A transparent layer whose art is `hard_edged` (every pixel alpha 0 or alpha 255, nothing
+    between: pixel art drawn with plain fills) is blitted with `pygame.BLEND_ALPHA_SDL2`. pygame's
+    default blit of a per-pixel-alpha surface takes a slow path in the browser's build, and the
+    SDL2 blend on the same surface is about 8 times faster there. On such art both blends give
+    the same pixels (a pixel is either skipped or copied); for partly transparent art the SDL2
+    blend rounds by up to 1 per channel, so it is an opt-in per layer, never a default.
+    `verify_band=True` also checks that a hard-edged layer drew no partly transparent pixel
+    (with or without a band) and raises ValueError when it did. It composes with `reuse_tiles`
+    (the tiles are composed onto the layer's surface; the blend is only the layer's blit), and
+    an opaque layer may not be hard-edged (it has no alpha to blend).
     """
 
     def __init__(
@@ -133,6 +148,7 @@ class ParallaxLayer(Sprite):
         reuse_tiles: TileAxes | None = None,
         tile_cache_bytes: int = DEFAULT_TILE_CACHE_BYTES,
         opaque: bool = False,
+        hard_edged: bool = False,
     ) -> None:
         """Initialize a parallax background layer.
 
@@ -157,11 +173,16 @@ class ParallaxLayer(Sprite):
             opaque: True for a layer whose draw function paints every pixel of its band at full
                 alpha: its surface then has no per-pixel alpha (see the class docstring).
                 False (the default) is a transparent layer, as before.
+            hard_edged: True for a transparent layer whose art has only fully transparent
+                (alpha 0) and fully opaque (alpha 255) pixels: it is then blitted with
+                ``pygame.BLEND_ALPHA_SDL2`` (see the class docstring). False (the default)
+                blits with pygame's default blend, as before.
 
         Raises:
             ValueError: If the band is not inside the surface, or (when verifying) the draw
-                function drew outside it, or tiles are asked for an animated layer or
-                (TileAxes.BOTH) with a band, or for an opaque layer.
+                function drew outside it or a hard-edged layer drew a partly transparent
+                pixel, or tiles are asked for an animated layer or (TileAxes.BOTH) with a
+                band, or for an opaque layer, or an opaque layer is asked to be hard-edged.
 
         """
         super().__init__(
@@ -177,11 +198,10 @@ class ParallaxLayer(Sprite):
             message = 'ParallaxLayer reuse_tiles needs a transparent layer, not an opaque one'
             raise ValueError(message)
         self.opaque = opaque
-        if opaque:
-            # No flags: the display's pixel format, without per-pixel alpha
-            self.image = pygame.Surface((screen_width, screen_height))
-        else:
-            self.image = pygame.Surface((screen_width, screen_height), pygame.SRCALPHA)
+        self.hard_edged = hard_edged
+        self.image = self._make_surface(
+            width=screen_width, height=screen_height, opaque=opaque, hard_edged=hard_edged
+        )
         self.band: pygame.Rect | None = None
         self.verify_band = verify_band
         if band is not None:
@@ -236,6 +256,37 @@ class ParallaxLayer(Sprite):
             self._check_drawn_inside_band(surface=self.image)
         else:
             self.dirty = 2
+
+    def _make_surface(
+        self, *, width: int, height: int, opaque: bool, hard_edged: bool
+    ) -> pygame.Surface:
+        """Return the layer's surface, and set how LayeredDirty blits it.
+
+        Args:
+            width: The layer's width.
+            height: The layer's height.
+            opaque: True for a surface with no per-pixel alpha, in the display's pixel format.
+            hard_edged: True to blit with ``pygame.BLEND_ALPHA_SDL2`` (a transparent layer's).
+
+        Returns:
+            The surface.
+
+        Raises:
+            ValueError: If the layer is both opaque and hard-edged (no alpha to blend).
+
+        """
+        if opaque and hard_edged:
+            message = (
+                'ParallaxLayer hard_edged is a blend for a transparent layer, not an opaque one'
+            )
+            raise ValueError(message)
+        if hard_edged:
+            # LayeredDirty blits every sprite with its blendmode
+            self.blendmode = pygame.BLEND_ALPHA_SDL2
+        if opaque:
+            # No flags: the display's pixel format, without per-pixel alpha
+            return pygame.Surface((width, height))
+        return pygame.Surface((width, height), pygame.SRCALPHA)
 
     def update_scroll(self, camera_x: float, camera_y: float) -> None:
         """Recalculate the parallax offset and redraw the layer if it changed (or is animated).
@@ -458,8 +509,12 @@ class ParallaxLayer(Sprite):
             ValueError: If any pixel outside the band is not transparent.
 
         """
-        if self.band is None or not self.verify_band or self.opaque:
+        if not self.verify_band or self.opaque:
             # An opaque layer has no transparent pixels to tell a band's outside by
+            return
+        if self.hard_edged:
+            self._check_has_no_partly_transparent_pixel(surface=surface)
+        if self.band is None:
             return
         for drawn in pygame.mask.from_surface(surface, 0).get_bounding_rects():
             if not self.band.contains(drawn):
@@ -468,6 +523,28 @@ class ParallaxLayer(Sprite):
                     f'or keep the draw function inside it'
                 )
                 raise ValueError(message)
+
+    def _check_has_no_partly_transparent_pixel(self, *, surface: pygame.Surface) -> None:
+        """Check that every pixel is alpha 0 or alpha 255 (a hard-edged layer's contract).
+
+        The pixels above alpha 0 and the pixels above alpha 254 are the same set exactly when
+        none has an alpha from 1 to 254.
+
+        Args:
+            surface: The surface the draw function drew on.
+
+        Raises:
+            ValueError: If any pixel has an alpha between 0 and 255.
+
+        """
+        visible = pygame.mask.from_surface(surface, 0).count()
+        fully_opaque = pygame.mask.from_surface(surface, HARD_EDGE_OPAQUE_THRESHOLD).count()
+        if visible != fully_opaque:
+            message = (
+                f'{self.name} is hard_edged but drew {visible - fully_opaque} partly '
+                f'transparent pixels: draw with alpha 0 or 255 only, or drop hard_edged'
+            )
+            raise ValueError(message)
 
     @override
     def update(self: Self) -> None:
@@ -944,6 +1021,7 @@ class Camera2D:
         reuse_tiles: TileAxes | None = None,
         tile_cache_bytes: int = DEFAULT_TILE_CACHE_BYTES,
         opaque: bool = False,
+        hard_edged: bool = False,
     ) -> ParallaxLayer:
         """Add a parallax background layer managed by this camera.
 
@@ -974,6 +1052,9 @@ class Camera2D:
             opaque: True when the draw function paints every pixel of the layer's band at full
                 alpha (a sky): the layer has no per-pixel alpha, which blits much faster in the
                 browser (ParallaxLayer's class docstring has the contract). Default False.
+            hard_edged: True when the layer's art has only alpha 0 and alpha 255 pixels: it is
+                then blitted with the SDL2 blend, about 8 times faster in the browser with the
+                same pixels (ParallaxLayer's class docstring has the contract). Default False.
 
         Returns:
             The created ParallaxLayer.
@@ -992,6 +1073,7 @@ class Camera2D:
             reuse_tiles=reuse_tiles,
             tile_cache_bytes=tile_cache_bytes,
             opaque=opaque,
+            hard_edged=hard_edged,
         )
         self._parallax_layers.append(layer)
         return layer
