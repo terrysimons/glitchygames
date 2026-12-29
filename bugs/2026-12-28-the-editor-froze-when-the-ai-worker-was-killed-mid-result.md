@@ -39,7 +39,10 @@
      worker. `cleanup` stops the reader before it closes the queue. `stop` waits `STOP_JOIN_SECONDS`;
      a thread still in a read then has the queue closed under it (`close_source`) and gets
      `CLOSE_JOIN_SECONDS` more, and only one that still has not ended is reported at ERROR and
-     leaves the queue to the manager. (The first version said "closing a pipe under a blocked read
+     left running. (The manager's earlier rule, "leave the response queue open when the reader
+     cannot stop", existed because the first version never closed under a read; once `stop` closes
+     the queue itself the rule was dead, and 2026-12-29 `cleanup` always closes both queues: a
+     second close of a closed queue is harmless.) (The first version said "closing a pipe under a blocked read
      does not wake it" and never closed. Measured 2026-12-29: macOS wakes the read on close, Linux
      does not (a `python:3.13-slim` container); Windows is unverified.
      bugs/2026-12-29-log-relay-stop-could-not-end-a-thread-stuck-in-a-read.md.)
