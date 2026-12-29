@@ -7,6 +7,7 @@ import pytest
 
 from glitchygames.camera import Camera2D
 from glitchygames.collision.layers import CollisionManager, get_sprite_collision_rect
+from glitchygames.debug import HasPhysicsBody
 from glitchygames.debug.overlay import load_debug_font
 from glitchygames.debug.panels import (
     AIRBORNE_COLOR,
@@ -466,6 +467,24 @@ class TestPhysicsPanel:
         scene = build_scene(camera=camera, layers={'a': [WorldSprite(world_x=10, world_y=10)]})
         self.draw_physics(surface=surface, scene=scene, camera=camera, font=font)
         font.render.assert_not_called()
+
+    def test_a_frame_checks_no_sprite_against_a_protocol(self, surface, camera, font, mocker):
+        """No sprite pays a runtime Protocol check: it is the overlay's biggest cost in a browser.
+
+        ``isinstance(sprite, <runtime_checkable Protocol>)`` walks every member through
+        ``inspect.getattr_static`` (about 55 microseconds profiled in Pyodide). The physics
+        panel made one per sprite per frame: 267 for Mr. Muncher's maze, 63% of the All panel's
+        time in the web audio triage (2026-12-29). A sprite exposes ``physics`` or it does not.
+        """
+        walls = [WorldSprite(world_x=10 * index, world_y=10) for index in range(30)]
+        mover = PhysicsSprite(body=Body(velocity_x=300), world_x=100, world_y=100)
+        scene = build_scene(camera=camera, layers={'a': [*walls, mover]})
+        protocol_checks = mocker.spy(type(HasPhysicsBody), '__instancecheck__')
+
+        self.draw_physics(surface=surface, scene=scene, camera=camera, font=font)
+
+        assert protocol_checks.call_count == 0
+        assert surface.get_at((110 + 30, 110))[:3] == ARROW_COLOR
 
     def test_scene_without_all_sprites_draws_nothing(self, surface, camera, font):
         """A scene lacking all_sprites is tolerated."""

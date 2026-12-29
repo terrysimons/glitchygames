@@ -100,6 +100,7 @@ from glitchygames.backgrounds import (
     set_active_default_background_pattern,
 )
 from glitchygames.clipboard import InProcessClipboard, install_clipboard
+from glitchygames.debug.panels import RENDERED_TEXT_SLOT
 from glitchygames.engine import GameEngine
 from glitchygames.engine.game_engine import (
     CURRENT_ENGINE_SLOT,
@@ -590,6 +591,9 @@ def _reset_all_singleton_instances():
     default_context().reset_value(slot=UNREADABLE_GAME_CATALOGS_SLOT)
     # ...and a replay's pinned fonts (glitchygames.fonts.resolver)
     default_context().reset_value(slot=PINNED_FONTS_SLOT)
+    # ...and the debug overlay's rendered lines, which hold the fonts they were made with (see
+    # glitchygames.debug.panels)
+    default_context().reset_value(slot=RENDERED_TEXT_SLOT)
 
     # Reset FontManager class-level caches that may hold mock objects
     FontManager._font_cache.clear()

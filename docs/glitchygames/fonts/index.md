@@ -172,8 +172,8 @@ counterpart: the harness turns it off, and a test wanting it uses `disk_sound_ca
 
 Before a game is built, the wrapper (`GameHost.prepare_fonts`, `src/glitchygames/host.py`) makes
 the fonts it declares ready: `Scene.FONTS` and a `--font-name` that is a catalog id. The loader is
-`src/glitchygames/fonts/loader.py`, whose docstring is the contract; the screen is
-`src/glitchygames/fonts/loading_screen.py`.
+`src/glitchygames/loading/loader.py`, whose docstring is the contract; the screen is
+`src/glitchygames/loading/loading_screen.py`.
 
 - **Nothing missing, nothing shown.** A game whose declared fonts are all cached or bundled starts
   at once: no screen, no event pumped. Every game declaring none is such a game (Vera is bundled).

@@ -83,6 +83,41 @@ class TestSaveAndLoad:
         assert result == data
 
 
+class TestEngineVersionLookup:
+    """The engine's installed version is read once, when the manager is made, never in a save."""
+
+    def test_saving_never_looks_the_version_up(self, tmp_path: Path, mocker) -> None:
+        """A save is made in a game's frame (Mr. Muncher's lost life): no first-use cost there.
+
+        The browser's first ``importlib.metadata.version`` call compiles the metadata modules
+        (about 120 ms in Pyodide): a stall in the frame that saves, found by the web audio triage
+        (2026-12-29: Mr. Muncher's repeatable 53 ms stall at its first lost life).
+        """
+        version = mocker.patch('importlib.metadata.version', return_value='1.2.3')
+        saves = DiskSaveManager(app_name='test-game', save_dir=tmp_path)
+        lookups_when_made = version.call_count
+
+        saves.save('slot_1', {'score': 1})
+        saves.save('slot_2', {'score': 2})
+
+        assert lookups_when_made == 1
+        assert version.call_count == lookups_when_made
+        assert saves.load_raw('slot_1')['_meta']['engine_version'] == '1.2.3'
+
+    def test_an_uninstalled_engine_is_unknown(self, tmp_path: Path, mocker) -> None:
+        """Without an installed package the version reads as unknown, and saving still works."""
+        import importlib.metadata
+
+        mocker.patch(
+            'importlib.metadata.version', side_effect=importlib.metadata.PackageNotFoundError
+        )
+        saves = DiskSaveManager(app_name='test-game', save_dir=tmp_path)
+
+        saves.save('slot_1', {'score': 1})
+
+        assert saves.load_raw('slot_1')['_meta']['engine_version'] == 'unknown'
+
+
 class TestLoadErrors:
     """Tests for error handling during load."""
 

@@ -29,11 +29,13 @@ when inner frames run, never what they do.
 
 Before the inner game is built, the host makes its declared fonts ready: ``prepare_fonts``
 (blocking) or ``prepare_fonts_async`` (one awaited tick per loader frame, the browser) runs the
-wrapper's font loader (glitchygames/fonts/loader.py, whose docstring is the contract) on the
+wrapper's font loader (glitchygames/loading/loader.py, whose docstring is the contract) on the
 game's display, pumping the host's own doors each loader frame. The engine calls it after the CRT
 power-on and before ``_build_game``, so the game's constructors already find the downloaded fonts
 and a requested recording has not started: the loader is presentation, never recorded, and never
-inside an inner frame. A game whose declared fonts are all on disk passes straight through.
+inside an inner frame. A game whose declared fonts are all on disk passes straight through. The
+same screen then runs the game's other pre-game work, the declared sounds' compile, once the
+power-on's sound has ended.
 """
 
 from __future__ import annotations
@@ -51,13 +53,13 @@ from glitchygames.live_sources import LiveSources
 from glitchygames.sources import active_sources
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Mapping
+    from collections.abc import Awaitable, Callable, Mapping, Sequence
     from datetime import datetime
 
     from glitchygames.audio.accounting import AudioFrameAccount
-    from glitchygames.fonts.loader import EventPump, FontStart, FontStartOutcome
     from glitchygames.input.devices import DeviceRegistry
     from glitchygames.input.state import InputSnapshot
+    from glitchygames.loading.loader import EventPump, FontStart, FontStartOutcome, LineLoadStep
     from glitchygames.replay.driver import FrameOverlay
     from glitchygames.scenes import Scene, SceneManager
     from glitchygames.sources import EngineSources, SourcesLifecycle
@@ -494,10 +496,11 @@ class GameHost:
         start: FontStart,
         screen: pygame.Surface,
         pump_events: EventPump | None = None,
+        steps: Sequence[LineLoadStep] = (),
     ) -> FontStartOutcome:
-        """Make the inner game's declared fonts ready, blocking, before it is built.
+        """Make the inner game's declared fonts, then its other pre-game work, ready, blocking.
 
-        The wrapper's font loader (glitchygames/fonts/loader.py ``prepare_fonts``) draws on
+        The wrapper's font loader (glitchygames/loading/loader.py ``prepare_fonts``) draws on
         ``screen`` and pumps these doors each loader frame; a plan with nothing missing returns
         at once, drawing nothing.
 
@@ -506,6 +509,8 @@ class GameHost:
             screen: The game's display surface.
             pump_events: These doors' pump as the engine hands it (following device events:
                 ``GameEngine.follow_device_events``); None pumps the doors as they are.
+            steps: The other pre-game work (the declared sounds' compile), run in order after
+                the fonts on the same screen (glitchygames/loading/loader.py, rule 8).
 
         Returns:
             Whether the game starts, the run ends (the window was closed), or the engine refuses
@@ -513,13 +518,14 @@ class GameHost:
 
         """
         # Imported here: a replay, which has no host, never loads the loader
-        from glitchygames.fonts.loader import prepare_fonts
-        from glitchygames.fonts.loading_screen import LoadingScreen
+        from glitchygames.loading.loader import prepare_fonts
+        from glitchygames.loading.loading_screen import LoadingScreen
 
         return prepare_fonts(
             start=start,
             screens=LoadingScreen(screen=screen),
             pump_events=self.sources.pump_events if pump_events is None else pump_events,
+            steps=steps,
         )
 
     async def prepare_fonts_async(
@@ -529,30 +535,33 @@ class GameHost:
         screen: pygame.Surface,
         wait_for_tick: Callable[[], Awaitable[float]],
         pump_events: EventPump | None = None,
+        steps: Sequence[LineLoadStep] = (),
     ) -> FontStartOutcome:
-        """Make the inner game's declared fonts ready one awaited tick per loader frame.
+        """Make the inner game's declared fonts, then its other work, ready one tick per frame.
 
         As ``prepare_fonts``, for a host that must not block (a browser): the download session
-        runs on the running loop and each tick steps it (glitchygames/fonts/loader.py, rule 4).
+        runs on the running loop and each tick steps it (glitchygames/loading/loader.py, rule 4).
 
         Args:
             start: The engine's plan of the declared fonts, ``--missing-fonts`` and who can answer.
             screen: The game's display surface.
             wait_for_tick: Waits for the next outer tick and returns its timestamp (seconds).
             pump_events: As ``prepare_fonts``'s.
+            steps: As ``prepare_fonts``'s.
 
         Returns:
             As ``prepare_fonts``.
 
         """
-        from glitchygames.fonts.loader import prepare_fonts_async
-        from glitchygames.fonts.loading_screen import LoadingScreen
+        from glitchygames.loading.loader import prepare_fonts_async
+        from glitchygames.loading.loading_screen import LoadingScreen
 
         return await prepare_fonts_async(
             start=start,
             screens=LoadingScreen(screen=screen),
             pump_events=self.sources.pump_events if pump_events is None else pump_events,
             wait_for_tick=wait_for_tick,
+            steps=steps,
         )
 
     def run(self: Self, *, scene_manager: SceneManager) -> None:

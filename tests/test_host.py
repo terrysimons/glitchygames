@@ -33,8 +33,6 @@ from glitchygames.fonts.catalog import (
 )
 from glitchygames.fonts.fetch import font_client
 from glitchygames.fonts.font_cache import FONT_CACHE_ROOT_VARIABLE
-from glitchygames.fonts.loader import FontPlan, FontStart, FontStartOutcome, MissingFontsPolicy
-from glitchygames.fonts.loading_screen import LoadingScreen
 from glitchygames.fonts.resolver import FontRequest
 from glitchygames.game_frames import restart_game_frame_clock
 from glitchygames.host import (
@@ -47,6 +45,8 @@ from glitchygames.host import (
 from glitchygames.input.devices import ReplayDeviceRegistry
 from glitchygames.input.state import IDLE_INPUT
 from glitchygames.live_sources import LiveSources
+from glitchygames.loading.loader import FontPlan, FontStart, FontStartOutcome, MissingFontsPolicy
+from glitchygames.loading.loading_screen import LoadingScreen
 from glitchygames.scenes import Scene, SceneManager
 from glitchygames.sources import install_sources
 from glitchygames.state.sandbox import MemorySaveManager

@@ -520,8 +520,8 @@ wrapper runs a game: `src/glitchygames/host.py` (`GameHost.run` / `run_async`, `
 inner game, before `scene_manager.start()`, never inside the inner game's frames.
 
 **Files:**
-- Create: `src/glitchygames/fonts/loader.py` (the loader logic: plan, drive the session, report;
-  no pygame drawing), `src/glitchygames/fonts/loading_screen.py` (the screen: a text line on a
+- Create: `src/glitchygames/loading/loader.py` (the loader logic: plan, drive the session, report;
+  no pygame drawing), `src/glitchygames/loading/loading_screen.py` (the screen: a text line on a
   plain background, drawn by the wrapper through its own surface and `FontManager` with the core
   face)
 - Modify: `src/glitchygames/host.py` (call the loader at the host's start, blocking path and

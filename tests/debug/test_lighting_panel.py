@@ -22,10 +22,12 @@ from glitchygames.debug.panels import (
     LIGHTING_STRIP_GAP,
     LIGHTING_STRIP_TOP,
     LIGHTING_TEXT_MAXIMUM_CHARACTERS,
+    RENDERED_TEXT_SLOT,
     DebugFrameInfo,
     draw_lighting_panel,
     lighting_picture_scale,
 )
+from glitchygames.engine_context import current_context
 from glitchygames.lighting.lights import AmbientLight, LightSet, PointLight
 from glitchygames.lighting.parameters import ParameterLayer
 from glitchygames.lighting.scene import LitPolicy
@@ -139,6 +141,16 @@ def rendered_text(mocker, *, overlay: DebugOverlay) -> list[str]:
     )
     mocker.patch.object(DebugOverlay, 'font', new_callable=mocker.PropertyMock, return_value=spy)
     return rendered
+
+
+def forget_rendered(rendered: list[str]) -> None:
+    """Start recording again: empty the list and the overlay's cache of rendered lines.
+
+    The overlay renders a line once and reuses it while it does not change, so a second draw of
+    the same lines renders (and records) nothing unless the cache is emptied too.
+    """
+    rendered.clear()
+    current_context().value(slot=RENDERED_TEXT_SLOT).clear()
 
 
 def draw_panel(
@@ -311,10 +323,10 @@ def test_without_the_mouse_on_a_lit_sprite_the_panel_shows_the_first(mocker) -> 
 
     off_the_lamps = strip_and_parameters(mouse_position=(600, 20))
     assert rendered[7].startswith('sprite: AnimatedSprite (first lit)')
-    rendered.clear()
+    forget_rendered(rendered)
     no_mouse = strip_and_parameters(mouse_position=None)
     assert rendered[7].startswith('sprite: AnimatedSprite (first lit)')
-    rendered.clear()
+    forget_rendered(rendered)
     on_the_first = strip_and_parameters(
         mouse_position=(int(first.rect.left) + 1, int(first.rect.top) + 1)
     )
@@ -338,7 +350,7 @@ def test_a_hidden_sprite_under_the_mouse_is_not_shown(mocker) -> None:
     rendered = rendered_text(mocker, overlay=overlay)
 
     def sprite_line() -> str:
-        rendered.clear()
+        forget_rendered(rendered)
         draw_lighting_panel(
             surface=pygame.Surface((640, 480)),
             overlay=overlay,
@@ -496,7 +508,7 @@ def test_the_panel_says_when_nothing_is_lit(mocker) -> None:
     )
     assert rendered == ['lighting: nothing lit (the scene has no lights)']
 
-    rendered.clear()
+    forget_rendered(rendered)
     scene.lighting.lights = BETWEEN_THE_LAMPS
     scene.lighting.policy = LitPolicy.OPT_IN
     scene.light_sprites()

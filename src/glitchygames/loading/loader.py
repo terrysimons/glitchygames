@@ -1,11 +1,14 @@
-"""The wrapper's font loader: a game's declared fonts made ready before the game is built.
+"""The wrapper's loader: a game's pre-game work, made ready before the game is built.
 
-plans/2026-12-05-font-library.md, sub-plan 3 (the owner's decisions 1, 10, 11 and 15). The host
+plans/2026-12-05-font-library.md, sub-plan 3 (the owner's decisions 1, 10, 11 and 15), made
+generic pre-work by the owner on 2026-12-29: this package is not about fonts. The host
 (``GameHost.prepare_fonts``, glitchygames/host.py) runs this before it builds the game, after
-the CRT power-on: the fonts a game declares (``Scene.FONTS`` and a catalog ``--font-name``) are on
-disk before any of its code asks for one, and nothing here runs inside a game frame. This module
-decides and drives; it draws nothing itself. The screens are ``FontScreens``
-(glitchygames/fonts/loading_screen.py's ``LoadingScreen``).
+the CRT power-on has fully ended (its sound included). Two kinds of work run, in this order, behind
+one screen: the fonts a game declares (``Scene.FONTS`` and a catalog ``--font-name``) are on disk
+before any of its code asks for one (rules 1 to 7), then its declared sounds are compiled
+(rule 8). Nothing here runs inside a game frame. This module decides and drives; it draws nothing
+itself. The screens are ``FontScreens`` (glitchygames/loading/loading_screen.py's
+``LoadingScreen``).
 
 Rules:
 
@@ -80,6 +83,19 @@ Rules:
    with substitute fonts**: pressing it starts the game as under ``fallback``; nothing else
    answers it (a missed click must not leave a dead page), and closing the page's window
    refuses the run. Desktop, headless and CI never ask (rule 2's consent prompt aside).
+8. Every other kind of work is a ``LoadStep`` (a ``done`` flag, ``step(seconds)`` and ``close()``):
+   the font session is one (it has all three), the declared sounds' compile is another
+   (``SoundLoadStep``), and the sprite cache will be a third. After the fonts (rules 1 to 7; a
+   sound compile needs nothing from a font), each step with work left runs its own frames, the
+   same ones on the desktop and in the browser (``StepLoader``): pump the events, step it
+   ``LOADER_STEP_SECONDS``, draw its one progress line (``Loading sounds: 3 of 12``), which a step
+   may hold back for a grace time (``SoundLoadStep.GRACE_SECONDS``: sounds read back from a warm
+   disk cache are over in a few frames and must not flash a screen). The screen
+   shows the line of the step that is running; a step with nothing to do shows nothing, and with
+   no step having work there is no screen. Esc skips the step (what it did not finish the engine
+   finishes before the first scene, ``StartupSounds.finish``) and the steps after it; closing the
+   window quits. A step that fails has no failure of its own: a sound that does not compile
+   raises as it does in the game's own first request.
 """
 
 from __future__ import annotations
@@ -118,6 +134,7 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Coroutine, Sequence
     from pathlib import Path
 
+    from glitchygames.audio.startup import StartupSounds
     from glitchygames.fonts.session import FetchProgress, FontDownloadSession
     from glitchygames.scenes import Scene
 
@@ -247,13 +264,17 @@ class FontStartOutcome(enum.StrEnum):
 
 
 class FontScreens(Protocol):
-    """What the loader shows (glitchygames/fonts/loading_screen.py ``LoadingScreen``).
+    """What the loader shows (glitchygames/loading/loading_screen.py ``LoadingScreen``).
 
     Each call draws one frame and presents it.
     """
 
     def draw_progress(self, progress: FetchProgress) -> None:
         """Draw the progress line (and the waiting note) for this loader frame."""
+        ...
+
+    def draw_line(self, line: str) -> None:
+        """Draw one step's progress line for this loader frame (rule 8)."""
         ...
 
     def consent_answer(
@@ -594,8 +615,176 @@ async def _run_awaited[T](
         await wait_for_tick()
 
 
+def draw_line_when_shown(*, screens: FontScreens, step: LineLoadStep) -> None:
+    """Draw a step's line, unless it has nothing to show yet (a load that is over at once)."""
+    line = step.line
+    if line is not None:
+        screens.draw_line(line)
+
+
+class StepEnd(enum.Enum):
+    """How one step's frames ended (rules 3 and 8)."""
+
+    COMPLETED = 'completed'
+    SKIPPED = 'skipped'
+    QUIT = 'quit'
+
+
+class LoadStep(Protocol):
+    """One kind of pre-game work the loader steps a slice at a time (rule 8)."""
+
+    @property
+    def done(self) -> bool:
+        """Whether the step has nothing left to do."""
+        ...
+
+    def step(self, seconds: float, /) -> None:
+        """Work for about ``seconds`` (and always make progress)."""
+        ...
+
+    def close(self) -> None:
+        """Stop, leaving what is unfinished unfinished (Esc, a window close)."""
+        ...
+
+
+class LineLoadStep(LoadStep, Protocol):
+    """A step whose progress is one line of text."""
+
+    @property
+    def line(self) -> str | None:
+        """Where the step stands, for the screen; None while there is nothing to show yet."""
+        ...
+
+
+class SoundLoadStep:
+    """The game's declared sounds' compile, a sound at a time (rule 8)."""
+
+    LABEL: Final[str] = 'Loading sounds'
+    # A warm disk cache still reads each sound in a few frames: that must not flash a screen
+    GRACE_SECONDS: Final[float] = 0.25
+
+    def __init__(
+        self,
+        *,
+        sounds: StartupSounds,
+        grace_seconds: float = GRACE_SECONDS,
+        counter: Callable[[], float] | None = None,
+    ) -> None:
+        """Hold the compile.
+
+        Args:
+            sounds: The game's start-up sounds (glitchygames/audio/startup.py); what is left to
+                compile when this is made is the step's total.
+            grace_seconds: How long the step may run before it shows a line, so a load that is
+                over at once (every sound read back from the disk cache) shows no screen.
+            counter: Reads seconds; None is glitchygames/clock.py's raw counter, looked up when
+                called.
+        """
+        self._sounds = sounds
+        self._total = sounds.remaining
+        self._grace_seconds = grace_seconds
+        self._counter = counter
+        self._started_at: float | None = None
+
+    @property
+    def done(self) -> bool:
+        """Whether every declared sound is compiled."""
+        return self._sounds.remaining == 0
+
+    @property
+    def line(self) -> str | None:
+        """Say where the compile stands, for example ``'Loading sounds: 3 of 12'``.
+
+        Returns:
+            The line, or None until the step has run for its grace time.
+        """
+        if self._started_at is None or self._now() - self._started_at < self._grace_seconds:
+            return None
+        return f'{self.LABEL}: {self._total - self._sounds.remaining} of {self._total}'
+
+    def step(self, seconds: float) -> None:
+        """Compile sounds for about ``seconds``, and always at least one."""
+        if self._started_at is None:
+            self._started_at = self._now()
+        self._sounds.compile_for(seconds)
+
+    def close(self) -> None:
+        """Leave the rest to ``StartupSounds.finish``, which the engine runs before the game."""
+
+    def _now(self) -> float:
+        return clock.raw_counter_seconds() if self._counter is None else self._counter()
+
+
+class StepLoader:
+    """The loader frames of one step (rules 3, 4 and 8): the one frame loop for every kind."""
+
+    def __init__(
+        self,
+        *,
+        step: LoadStep,
+        pump_events: EventPump,
+        draw: Callable[[], None],
+        counter: Callable[[], float] | None = None,
+        sleep: Callable[[float], None] | None = None,
+    ) -> None:
+        """Hold a step and how each frame pumps, draws and paces.
+
+        Args:
+            step: The work.
+            pump_events: The host's doors' event pump.
+            draw: Draws and presents the step's progress.
+            counter: Reads seconds for the blocking frames' pacing; None is the raw counter.
+            sleep: Waits out the blocking frames' rest; None is the raw sleep.
+        """
+        self._step = step
+        self._pump_events = pump_events
+        self._draw = draw
+        self._counter = counter
+        self._sleep = sleep
+
+    def run(self) -> StepEnd:
+        """Run the frames, blocking.
+
+        Returns:
+            StepEnd: How it ended.
+        """
+        return _run_paced(
+            next_frame=self._frame,
+            pump_events=self._pump_events,
+            counter=self._counter,
+            sleep=self._sleep,
+        )
+
+    async def run_async(self, *, wait_for_tick: Callable[[], Awaitable[float]]) -> StepEnd:
+        """Run the frames one per awaited tick (rule 4).
+
+        Args:
+            wait_for_tick: Waits for the next outer tick.
+
+        Returns:
+            StepEnd: How it ended.
+        """
+        return await _run_awaited(
+            next_frame=self._frame, pump_events=self._pump_events, wait_for_tick=wait_for_tick
+        )
+
+    def _frame(self, events: Sequence[pygame.event.Event]) -> StepEnd | None:
+        """Run one loader frame: the events, a slice of the work, the progress.
+
+        Returns:
+            StepEnd | None: How the step ended, or None while it goes on.
+        """
+        quit_requested = _ends_in_a_quit(events)
+        if quit_requested or _presses_esc(events):
+            self._step.close()
+            return StepEnd.QUIT if quit_requested else StepEnd.SKIPPED
+        self._step.step(LOADER_STEP_SECONDS)
+        self._draw()
+        return StepEnd.COMPLETED if self._step.done else None
+
+
 class FontLoader:
-    """The loader frames of one session (rule 3)."""
+    """The loader frames of one font session (rule 3): a ``StepLoader`` over the session."""
 
     def __init__(
         self,
@@ -618,10 +807,13 @@ class FontLoader:
                 sleep, looked up when called.
         """
         self._session = session
-        self._pump_events = pump_events
-        self._draw = draw
-        self._counter = counter
-        self._sleep = sleep
+        self._steps = StepLoader(
+            step=session,
+            pump_events=pump_events,
+            draw=lambda: draw(session.progress),
+            counter=counter,
+            sleep=sleep,
+        )
 
     def run(self) -> LoaderResult:
         """Run the loader frames, blocking, on the session's private loop.
@@ -629,12 +821,7 @@ class FontLoader:
         Returns:
             LoaderResult: How it ended.
         """
-        return _run_paced(
-            next_frame=self._frame,
-            pump_events=self._pump_events,
-            counter=self._counter,
-            sleep=self._sleep,
-        )
+        return self._result(self._steps.run())
 
     async def run_async(self, *, wait_for_tick: Callable[[], Awaitable[float]]) -> LoaderResult:
         """Run the loader frames one per awaited tick, the session on the running loop (rule 4).
@@ -646,32 +833,15 @@ class FontLoader:
             LoaderResult: How it ended.
         """
         self._session.start_on_running_loop()
-        return await _run_awaited(
-            next_frame=self._frame, pump_events=self._pump_events, wait_for_tick=wait_for_tick
+        return self._result(await self._steps.run_async(wait_for_tick=wait_for_tick))
+
+    def _result(self, end: StepEnd) -> LoaderResult:
+        return LoaderResult(
+            completed=end is StepEnd.COMPLETED,
+            skipped=end is StepEnd.SKIPPED,
+            quit=end is StepEnd.QUIT,
+            unavailable=self._session.unavailable,
         )
-
-    def _frame(self, events: Sequence[pygame.event.Event]) -> LoaderResult | None:
-        """Run one loader frame: the events, a slice of the downloads, the progress line.
-
-        Returns:
-            LoaderResult | None: How the loader ended, or None while it goes on.
-        """
-        quit_requested = _ends_in_a_quit(events)
-        if quit_requested or _presses_esc(events):
-            self._session.close()
-            return LoaderResult(
-                completed=False,
-                skipped=not quit_requested,
-                quit=quit_requested,
-                unavailable=self._session.unavailable,
-            )
-        self._session.step(LOADER_STEP_SECONDS)
-        self._draw(self._session.progress)
-        if self._session.done:
-            return LoaderResult(
-                completed=True, skipped=False, quit=False, unavailable=self._session.unavailable
-            )
-        return None
 
 
 class _FrameDrivers(Protocol):
@@ -689,6 +859,10 @@ class _FrameDrivers(Protocol):
         self, *, session: FontDownloadSession, draw: Callable[[FetchProgress], None]
     ) -> FontLoader:
         """Make a loader over a session with these drivers' pump and pacing."""
+        ...
+
+    async def run_step(self, *, step: LineLoadStep, screens: FontScreens) -> StepEnd:
+        """Run one step's frames, drawing its line, to their end (rule 8)."""
         ...
 
 
@@ -728,6 +902,15 @@ class _BlockingFrames:
             sleep=self._sleep,
         )
 
+    async def run_step(self, *, step: LineLoadStep, screens: FontScreens) -> StepEnd:
+        return StepLoader(
+            step=step,
+            pump_events=self._pump_events,
+            draw=lambda: draw_line_when_shown(screens=screens, step=step),
+            counter=self._counter,
+            sleep=self._sleep,
+        ).run()
+
 
 class _AwaitedFrames:
     """Frames one per awaited tick (the browser)."""
@@ -750,6 +933,13 @@ class _AwaitedFrames:
         self, *, session: FontDownloadSession, draw: Callable[[FetchProgress], None]
     ) -> FontLoader:
         return FontLoader(session=session, pump_events=self._pump_events, draw=draw)
+
+    async def run_step(self, *, step: LineLoadStep, screens: FontScreens) -> StepEnd:
+        return await StepLoader(
+            step=step,
+            pump_events=self._pump_events,
+            draw=lambda: draw_line_when_shown(screens=screens, step=step),
+        ).run_async(wait_for_tick=self._wait_for_tick)
 
 
 class _FrameEnd(enum.Enum):
@@ -998,9 +1188,35 @@ def _session_for(
 
 
 async def _prepared(
+    *,
+    start: FontStart,
+    screens: FontScreens,
+    drivers: _FrameDrivers,
+    steps: Sequence[LineLoadStep],
+) -> FontStartOutcome:
+    """The host's pre-game work, the one flow both paths run: the fonts, then each step (rule 8).
+
+    Returns:
+        FontStartOutcome: How it ended.
+    """
+    outcome = await _prepared_fonts(start=start, screens=screens, drivers=drivers)
+    if outcome is not FontStartOutcome.START:
+        return outcome
+    for step in steps:
+        if step.done:
+            continue
+        end = await drivers.run_step(step=step, screens=screens)
+        if end is StepEnd.QUIT:
+            return FontStartOutcome.QUIT
+        if end is StepEnd.SKIPPED:
+            break
+    return FontStartOutcome.START
+
+
+async def _prepared_fonts(
     *, start: FontStart, screens: FontScreens, drivers: _FrameDrivers
 ) -> FontStartOutcome:
-    """The host's font step, the one flow both paths run (rules 1 to 5).
+    """The host's font step (rules 1 to 5).
 
     Returns:
         FontStartOutcome: How it ended.
@@ -1073,23 +1289,25 @@ def prepare_fonts(
     start: FontStart,
     screens: FontScreens,
     pump_events: EventPump,
-    counter: Callable[[], float] | None = None,
     sleep: Callable[[float], None] | None = None,
+    steps: Sequence[LineLoadStep] = (),
 ) -> FontStartOutcome:
-    """Make the declared fonts ready, blocking, before the game is built (rules 1 to 5).
+    """Make the declared fonts, then each step, ready, blocking, before the game is built.
 
     Args:
         start: The plan, the policy and who can answer.
         screens: What is shown.
         pump_events: The host's doors' event pump.
-        counter: Reads seconds for the frames' pacing; None is the raw counter.
         sleep: Waits out each frame's rest; None is the raw sleep.
+        steps: The other work, run in order after the fonts (rule 8).
 
     Returns:
         FontStartOutcome: Whether the game starts, the run ends, or the engine refuses it.
     """
-    drivers = _BlockingFrames(pump_events=pump_events, counter=counter, sleep=sleep)
-    return completed_without_suspending(_prepared(start=start, screens=screens, drivers=drivers))
+    drivers = _BlockingFrames(pump_events=pump_events, counter=None, sleep=sleep)
+    return completed_without_suspending(
+        _prepared(start=start, screens=screens, drivers=drivers, steps=steps)
+    )
 
 
 async def prepare_fonts_async(
@@ -1098,20 +1316,22 @@ async def prepare_fonts_async(
     screens: FontScreens,
     pump_events: EventPump,
     wait_for_tick: Callable[[], Awaitable[float]],
+    steps: Sequence[LineLoadStep] = (),
 ) -> FontStartOutcome:
-    """Make the declared fonts ready one awaited tick per frame (rules 1 to 5; the browser).
+    """Make the declared fonts, then each step, ready one awaited tick per frame (the browser).
 
     Args:
         start: The plan, the policy and who can answer.
         screens: What is shown.
         pump_events: The host's doors' event pump.
         wait_for_tick: Waits for the next outer tick.
+        steps: The other work, run in order after the fonts (rule 8).
 
     Returns:
         FontStartOutcome: Whether the game starts, the run ends, or the engine refuses it.
     """
     drivers = _AwaitedFrames(pump_events=pump_events, wait_for_tick=wait_for_tick)
-    return await _prepared(start=start, screens=screens, drivers=drivers)
+    return await _prepared(start=start, screens=screens, drivers=drivers, steps=steps)
 
 
 __all__ = [
@@ -1129,9 +1349,14 @@ __all__ = [
     'FontScreens',
     'FontStart',
     'FontStartOutcome',
+    'LineLoadStep',
+    'LoadStep',
     'LoaderResult',
     'MissingFontsOutcome',
     'MissingFontsPolicy',
+    'SoundLoadStep',
+    'StepEnd',
+    'StepLoader',
     'SubstituteChoice',
     'asks_before_downloading',
     'completed_without_suspending',

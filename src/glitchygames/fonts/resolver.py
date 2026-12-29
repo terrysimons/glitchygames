@@ -65,7 +65,7 @@ is only not on disk, and draws it with today's file when no catalog lists it any
 (``fallback.recorded_font``).
 
 ``MissingFontsPolicy`` is what ``--missing-fonts`` chooses for a declared font still not on disk
-after the wrapper's loader (the owner's decision 15, ``glitchygames/fonts/loader.py``): ``error``
+after the wrapper's loader (the owner's decision 15, ``glitchygames/loading/loader.py``): ``error``
 (the default) stops the game before its first frame, ``fallback`` starts it with the fallback
 face. It is defined here, beside ``missing_fonts``, because the engine's options import it and
 the loader's own module is imported only by a live start.

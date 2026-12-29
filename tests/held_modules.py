@@ -5,7 +5,7 @@ what it held at the snapshot: ``mock.patch.dict(sys.modules)`` at the patch's en
 ``mocker.patch.dict(sys.modules)``), and pytester's ``SysModulesSnapshot.restore`` at the end of
 every in-process inner run (``runpytest_inprocess``) and of every test that uses ``pytester``
 (which keeps only ``zope*`` and ``readline*``). A project module imported meanwhile for the first
-time, one only a lazy import brings in (``glitchygames.fonts.loading_screen``, imported inside a
+time, one only a lazy import brings in (``glitchygames.loading.loading_screen``, imported inside a
 method when a game prepares its fonts), is dropped, while its package keeps it as an attribute:
 the module is held but is not the one ``sys.modules`` gives the next import, so the next inner
 run's start finds the project loaded twice and stops (tests/module_copies_guard.py;

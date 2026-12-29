@@ -1,7 +1,7 @@
 """A restore of ``sys.modules`` keeps the modules a surviving package holds (tests/held_modules.py).
 
 The end of ``mock.patch.dict(sys.modules)`` is planted here in this process, with a package made
-in ``tmp_path`` (and the engine's lazily imported ``glitchygames.fonts.loading_screen`` for the
+in ``tmp_path`` (and the engine's lazily imported ``glitchygames.loading.loading_screen`` for the
 case that failed #348's Windows job); pytester's restore is tested in tests/test_inner_runs.py.
 """
 
@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 
     from pytest_mock import MockerFixture
 
-LAZILY_IMPORTED_MODULE = 'glitchygames.fonts.loading_screen'
+LAZILY_IMPORTED_MODULE = 'glitchygames.loading.loading_screen'
 
 
 def write_package(*, directory: Path, name: str) -> None:

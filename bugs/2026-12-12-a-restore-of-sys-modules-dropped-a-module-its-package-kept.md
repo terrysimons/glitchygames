@@ -1,7 +1,7 @@
 # A Restore of sys.modules Dropped a Module Its Package Kept
 
 - **Description**: Every in-process inner pytest run (pytester) in tests/test_leaked_state_guard.py
-  (35 tests, plus 1 that counted 0 items) ended at its start with `glitchygames.fonts.loading_screen
+  (35 tests, plus 1 that counted 0 items) ended at its start with `glitchygames.loading.loading_screen
   loaded twice`, then pytester's `parse_summary_nouns` raised `ValueError: Pytest terminal summary
   report not found`. First seen on #348's Windows job (machine 1, 2026-12-11; triage:
   `.ledger/briefs/item-348-windows-triage-report.md`). On main (ae8db196d),
@@ -13,7 +13,7 @@
   failure of whatever changed the split.
 - **Root Cause**: A restore of `sys.modules` clears the dictionary and puts back the snapshot.
   A project module imported for the first time inside the restored block, one only a lazy
-  import brings in (`glitchygames.fonts.loading_screen`: `GameHost.prepare_fonts` imports it
+  import brings in (`glitchygames.loading.loading_screen`: `GameHost.prepare_fonts` imports it
   inside a method, host.py 513 and 545, with `browser_hosts`, `download_client`, `fetch_results`,
   `loader` and one more), is dropped, while its package (`glitchygames.fonts`) keeps it as an
   attribute. The module is held but is not the one the next import gets, so the next inner
@@ -23,7 +23,7 @@
      pytester's (the triage had only the second): tests/replay/tools/test_compare_trace.py's
      `color_game` fixture and its steadying test call `mocker.patch.dict(sys.modules)`, import the
      stand-in game, and run an engine start that prepares fonts. A probe plugin printing, after
-     each test, whether `glitchygames.fonts.loading_screen` is in `sys.modules` and an attribute
+     each test, whether `glitchygames.loading.loading_screen` is in `sys.modules` and an attribute
      of its package showed `(True, True)` inside such a test and `(False, True)` after it.
   2. pytester's `SysModulesSnapshot.restore` (the end of every `runpytest_inprocess`, and of every
      test using `pytester`), which keeps only `zope*` and `readline*`. This is the triage's

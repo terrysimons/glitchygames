@@ -15,9 +15,9 @@ import pygame
 
 from glitchygames.collision.detection import is_world_rect_sprite, snapped_world_position
 from glitchygames.collision.layers import get_sprite_collision_rect
-from glitchygames.debug.protocols import HasPhysicsBody
+from glitchygames.engine_context import ContextSlot, capture_dict_items, current_context
 from glitchygames.fonts import FontManager
-from glitchygames.fonts.font_manager import TextFont, bundled_font, render_line
+from glitchygames.fonts.font_manager import TextFont, bundled_font
 from glitchygames.lighting.parameters import ParameterLayer
 from glitchygames.lighting.pipeline import LIT_FRAME_CACHE, SHAPE_CACHE
 from glitchygames.lighting.pools import LIGHT_POOL_CACHE
@@ -49,6 +49,24 @@ TEXT_BACKING_PADDING = 2
 # cleared when it reaches this many sizes rather than growing without limit
 BACKING_SURFACE_CACHE_LIMIT = 64
 _BACKING_SURFACES: dict[tuple[int, int], pygame.Surface] = {}
+
+# Rendered lines of overlay text, per engine context, keyed on the font, the text, the color and
+# the antialias setting (_rendered_text). Rendering a line is the overlay's cost in the browser
+# (every line of every panel, every frame, on the main thread the audio callback also needs); a
+# line that did not change is blitted again, not rendered again. A counter that changes every
+# frame (frame times, voice counts) would grow the cache without limit, so it is emptied when it
+# reaches this many lines.
+RENDERED_TEXT_CACHE_LIMIT = 256
+# The key names the font by identity, and the entry keeps the font alive, so the identity is never
+# reused by another font while the line is cached
+type RenderedTextKey = tuple[int, str, bool, tuple[int, ...]]
+RENDERED_TEXT_SLOT: ContextSlot[dict[RenderedTextKey, tuple[TextFont, pygame.Surface]]] = (
+    ContextSlot(
+        name='glitchygames.debug.panels.rendered_text',
+        factory=dict,
+        capture=capture_dict_items,
+    )
+)
 
 PHYSICS_ARROW_SECONDS = 0.1
 PHYSICS_ARROW_MAXIMUM_PIXELS = 80
@@ -339,6 +357,33 @@ def _backing_surface(size: tuple[int, int]) -> pygame.Surface:
     return backing
 
 
+def _rendered_text(*, font: TextFont, text: str, color: tuple[int, ...]) -> pygame.Surface:
+    """Return a line of overlay text, rendered once and reused while it does not change.
+
+    The caller only blits the surface (the overlay never draws on or changes a rendered line).
+
+    Args:
+        font: The font.
+        text: The text.
+        color: Its color.
+
+    Returns:
+        pygame.Surface: The rendered line, shared with every later request for the same font,
+        text, color and antialias setting.
+
+    """
+    antialias = FontManager.antialias()
+    key = (id(font), text, antialias, tuple(color))
+    cache = current_context().value(slot=RENDERED_TEXT_SLOT)
+    entry = cache.get(key)
+    if entry is None:
+        if len(cache) >= RENDERED_TEXT_CACHE_LIMIT:
+            cache.clear()
+        entry = (font, font.render(text, antialias=antialias, color=color))
+        cache[key] = entry
+    return entry[1]
+
+
 def blit_text(
     *, surface: pygame.Surface, text_surface: pygame.Surface, position: tuple[int, int]
 ) -> None:
@@ -361,8 +406,8 @@ def _draw_legend(
     """Draw one legend row per layer along the bottom-left, last layer lowest."""
     row_bottom = surface.get_height() - LEGEND_MARGIN
     for name, layer_color, layer_sprites in reversed(layers):
-        text_surface = font.render(
-            f'{name}: {len(layer_sprites)}', antialias=FontManager.antialias(), color=layer_color
+        text_surface = _rendered_text(
+            font=font, text=f'{name}: {len(layer_sprites)}', color=layer_color
         )
         row_height = max(text_surface.get_height(), LEGEND_SWATCH_SIZE)
         row_top = row_bottom - row_height
@@ -406,7 +451,8 @@ def draw_physics_panel(
 
     The arrow is the distance travelled in PHYSICS_ARROW_SECONDS, capped at
     PHYSICS_ARROW_MAXIMUM_PIXELS. The bar under the sprite is green when it is on the ground
-    and red otherwise. Sprites without a physics body are skipped.
+    and red otherwise. Sprites without a ``physics`` body (``HasPhysicsBody``'s shape) are
+    skipped.
 
     Args:
         surface (pygame.Surface): The presented frame to draw onto.
@@ -416,9 +462,12 @@ def draw_physics_panel(
 
     """
     for sprite in getattr(scene, 'all_sprites', ()):
-        if not isinstance(sprite, HasPhysicsBody):
+        # Not isinstance(sprite, HasPhysicsBody): a runtime Protocol check walks every member
+        # through inspect.getattr_static, about 55 microseconds a sprite in the browser, once
+        # per sprite per frame (63% of the All panel's time with Mr. Muncher's 267 sprites)
+        body = getattr(sprite, 'physics', None)
+        if body is None:
             continue
-        body = sprite.physics
         sprite_rect = screen_rect_for(sprite=sprite, screen_offset=screen_offset)
 
         vector_x = body.velocity_x * PHYSICS_ARROW_SECONDS
@@ -444,9 +493,7 @@ def draw_physics_panel(
         velocity_text = f'({round(body.velocity_x)}, {round(body.velocity_y)})'
         blit_text(
             surface=surface,
-            text_surface=font.render(
-                velocity_text, antialias=FontManager.antialias(), color=ARROW_COLOR
-            ),
+            text_surface=_rendered_text(font=font, text=velocity_text, color=ARROW_COLOR),
             position=(sprite_rect.right + 2, sprite_rect.top),
         )
 
@@ -561,10 +608,8 @@ def draw_camera_panel(
         # Unshaken camera position plus the raw mouse position, drawn next to the cursor.
         mouse_world_x = round(camera.world_x) + mouse_position[0]
         mouse_world_y = round(camera.world_y) + mouse_position[1]
-        mouse_text = font.render(
-            f'mouse world: ({mouse_world_x}, {mouse_world_y})',
-            antialias=FontManager.antialias(),
-            color=HUD_TEXT_COLOR,
+        mouse_text = _rendered_text(
+            font=font, text=f'mouse world: ({mouse_world_x}, {mouse_world_y})', color=HUD_TEXT_COLOR
         )
         text_left = min(
             mouse_position[0] + MOUSE_TEXT_OFFSET, surface.get_width() - mouse_text.get_width()
@@ -591,7 +636,7 @@ def _draw_text_lines(
     """
     line_top = top
     for line in lines:
-        text_surface = font.render(line, antialias=FontManager.antialias(), color=HUD_TEXT_COLOR)
+        text_surface = _rendered_text(font=font, text=line, color=HUD_TEXT_COLOR)
         line_left = (
             surface.get_width() - HUD_MARGIN - text_surface.get_width()
             if right_aligned
@@ -612,9 +657,7 @@ def _draw_text_block(*, surface: pygame.Surface, font: TextFont, lines: list[str
         int: The y coordinate just below the last line.
 
     """
-    text_surfaces = [
-        font.render(line, antialias=FontManager.antialias(), color=HUD_TEXT_COLOR) for line in lines
-    ]
+    text_surfaces = [_rendered_text(font=font, text=line, color=HUD_TEXT_COLOR) for line in lines]
     block_width = max(text_surface.get_width() for text_surface in text_surfaces)
     block_height = (len(text_surfaces) - 1) * HUD_LINE_HEIGHT + text_surfaces[-1].get_height()
     _blit_backing(
@@ -803,9 +846,7 @@ def draw_performance_panel(
     )
 
     graph_rect = _draw_frame_time_graph(surface=surface, overlay=overlay, target_fps=target_fps)
-    footnote = font.render(
-        'overlay drawing included', antialias=FontManager.antialias(), color=HUD_TEXT_COLOR
-    )
+    footnote = _rendered_text(font=font, text='overlay drawing included', color=HUD_TEXT_COLOR)
     blit_text(
         surface=surface,
         text_surface=footnote,
@@ -839,7 +880,7 @@ def draw_audio_header(
 
     cache_mode_color = AUDIO_COMPILE_COLOR if audio.cache_mode.value == 'none' else HUD_TEXT_COLOR
     # Rendered at the larger size, not scaled up from the small one: scaling blurs antialiased text
-    large_text = render_line(
+    large_text = _rendered_text(
         font=bundled_font(bold=False, size=DEBUG_FONT_SIZE * AUDIO_HEADER_SCALE, relative=True),
         text=f'CACHE: {audio.cache_mode.value.upper()}',
         color=cache_mode_color,
@@ -883,9 +924,7 @@ def _draw_channel_strip(
     for group in ('live', 'library', 'legacy'):
         blit_text(
             surface=surface,
-            text_surface=font.render(
-                group, antialias=FontManager.antialias(), color=HUD_TEXT_COLOR
-            ),
+            text_surface=_rendered_text(font=font, text=group, color=HUD_TEXT_COLOR),
             position=(HUD_MARGIN, row_top),
         )
         cell_left = HUD_MARGIN + AUDIO_LABEL_WIDTH
@@ -925,7 +964,7 @@ def _draw_bus_meters(
         is_muted = name in audio.muted_buses
         blit_text(
             surface=surface,
-            text_surface=font.render(name, antialias=FontManager.antialias(), color=HUD_TEXT_COLOR),
+            text_surface=_rendered_text(font=font, text=name, color=HUD_TEXT_COLOR),
             position=(HUD_MARGIN, row_top),
         )
         track_left = HUD_MARGIN + AUDIO_LABEL_WIDTH
@@ -975,7 +1014,7 @@ def _draw_bus_mark(
     if color is not None:
         pygame.draw.rect(surface, color, pygame.Rect(left, top, AUDIO_CELL_SIZE, AUDIO_CELL_SIZE))
         text_left += AUDIO_CELL_SIZE + AUDIO_LEGEND_SWATCH_GAP
-    text_surface = font.render(label, antialias=FontManager.antialias(), color=HUD_TEXT_COLOR)
+    text_surface = _rendered_text(font=font, text=label, color=HUD_TEXT_COLOR)
     blit_text(surface=surface, text_surface=text_surface, position=(text_left, top))
     return text_left - left + text_surface.get_width() + HUD_MARGIN
 
@@ -988,9 +1027,9 @@ def _draw_compile_log(
     for record in audio.compile_log:
         frame = '-' if record.frame_number is None else str(record.frame_number)
         phase = 'setup' if record.during_setup else 'gameplay'
-        text_surface = font.render(
-            f'{frame:>6}  {record.name}  {record.milliseconds:.1f} ms  {phase}',
-            antialias=FontManager.antialias(),
+        text_surface = _rendered_text(
+            font=font,
+            text=f'{frame:>6}  {record.name}  {record.milliseconds:.1f} ms  {phase}',
             color=HUD_TEXT_COLOR if record.during_setup else AUDIO_COMPILE_COLOR,
         )
         blit_text(surface=surface, text_surface=text_surface, position=(HUD_MARGIN, line_top))
@@ -1097,7 +1136,7 @@ def _draw_audio_graph_legend(
         )
         blit_text(
             surface=surface,
-            text_surface=font.render(label, antialias=FontManager.antialias(), color=color),
+            text_surface=_rendered_text(font=font, text=label, color=color),
             position=(entry_left + AUDIO_CELL_SIZE + AUDIO_LEGEND_SWATCH_GAP, entry_top),
         )
         entry_left += AUDIO_LEGEND_ENTRY_WIDTH
@@ -1410,9 +1449,7 @@ def _draw_stage_strip(*, surface: pygame.Surface, font: TextFont, stages: Lighti
         surface.blit(pygame.transform.scale(picture, scaled_size), cell.topleft)
         blit_text(
             surface=surface,
-            text_surface=font.render(
-                label, antialias=FontManager.antialias(), color=HUD_TEXT_COLOR
-            ),
+            text_surface=_rendered_text(font=font, text=label, color=HUD_TEXT_COLOR),
             position=(left, cell.bottom + TEXT_BACKING_PADDING + 1),
         )
         left += scaled_size[0] + LIGHTING_STRIP_GAP
@@ -1544,11 +1581,7 @@ def draw_mode_line(
     mode_text = f'DEBUG: {title} (F3 off, F4 next)'
     if inspected_scene_label is not None:
         mode_text += f' | paused: {inspected_scene_label}'
-    text_surface = font.render(
-        mode_text,
-        antialias=FontManager.antialias(),
-        color=HUD_TEXT_COLOR,
-    )
+    text_surface = _rendered_text(font=font, text=mode_text, color=HUD_TEXT_COLOR)
     blit_text(
         surface=surface,
         text_surface=text_surface,

@@ -202,7 +202,7 @@ class FrameProbe:
 
     def _wrap_loader_screens(self) -> None:
         """Announce each of the font loader's waiting screens on its first frame."""
-        from glitchygames.fonts.loading_screen import LoadingScreen
+        from glitchygames.loading.loading_screen import LoadingScreen
 
         for name in LOADER_SCREENS:
             self.announce_first_call(owner=LoadingScreen, name=name)

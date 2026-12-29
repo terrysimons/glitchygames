@@ -57,8 +57,10 @@ Declare every sound the game plays on the scene class it hands `GameEngine`, as 
 (effects, a sound file's `path#name` entries, mixes, live instruments and unpitched ones; a
 pitched sound needs a sound file's entry or a mix's part, which holds its notes): the engine
 compiles them when the game starts,
-in the CRT power-on's spare time, a slice a frame, and finishes them before the game is built (at
-once where the power-on is skipped). The game's own requests then find each one compiled. A game
+on the loading screen after the CRT power-on's sound has ended, a sound a frame
+([the page's one thread](#the-browsers-audio-runs-on-the-pages-one-thread); in a silent power-on,
+in its spare time), and finishes them before the game is built (at once where the power-on is
+skipped). The game's own requests then find each one compiled. A game
 that declares none makes no audio engine for them. A sound first asked for during gameplay still
 compiles in that frame, and the engine counts it and lists it by name in the Audio panel as a
 gameplay compile, so you can add it to `SOUNDS`. A setup whose compiles take more than 50 ms logs
@@ -502,6 +504,48 @@ cell per channel (idle, playing, fading, paused; a stolen channel flashes); the 
 soloed bus is marked); and the compile log, with gameplay compiles in red. Under the All panel
 only its header lines are drawn. The panel is built from `AudioEngine.snapshot()` only while
 the overlay is visible, and never appears in screenshots.
+
+## The browser's audio runs on the page's one thread
+
+SDL's Emscripten audio is a Web Audio `ScriptProcessor` of 512 frames at the device's rate
+(48 kHz: 10.7 ms), and its callback runs on the page's main thread, where the game runs too. Any
+task longer than about 24 ms (the callback is served two buffers ahead) starves it, and a sound
+playing at that moment pops: the output drops to silence mid-wave. Threads are never used in the
+browser, so the rule is for the game's code: no stall during a sound. Measured 2026-12-29 in headed
+Chrome (`.ledger/triage/web-audio/`'s hooks: every audio callback, long task and frame):
+
+- **Compiles during the CRT power-on's sound.** Compiling a sound is one task (a mix takes about
+  350 ms in Chrome), and a slice of the power-on's spare time cannot be shorter than the sound it
+  compiles. Zombies' first visit stalled 750-850 ms at 0.7 s and 190 ms at 1.6 s, with the power-on
+  sound at 0.24 of full scale. So where the power-on plays its own sound it is given no idle work
+  (`GameEngine._power_on_idle_work`), on every platform, and the declared sounds compile on the
+  loading screen once the power-on has fully ended, its sound included (the engine's
+  `is_sounding()` is false): a sound at a time, `Loading sounds: 3 of 12`, the same screen and
+  frames on the desktop and in the browser (`SoundLoadStep`, `loading/loader.py` rule 8, after the
+  fonts). A silent power-on (`--crt-power-on-sound off`) still compiles them in its idle time. A
+  later launch reads the sounds back from the disk cache in a few frames; the step shows its line
+  only after a grace time (`SoundLoadStep.GRACE_SECONDS`, 0.25 s), so a load that is over by then
+  shows no screen. Esc on that screen skips it (the engine compiles what is left before the first scene,
+  `StartupSounds.finish`, a short freeze but no sound to pop); closing the window quits. Runs
+  with no power-on (a replay, a recording, the dummy driver) compile in the game's build as
+  before. Bug record:
+  `bugs/2026-12-29-browser-startup-compiles-pop-the-power-on-sound.md`.
+- **First-use costs inside a frame.** The first `importlib.metadata.version` call compiles the
+  metadata modules (about 120 ms in Pyodide); a save made it, in Mr. Muncher's first lost life
+  (a repeatable 53-70 ms stall about 55 s into a scripted run). The save manager now reads the
+  version when it is made (`SaveManager.__init__`), which a game does at its build.
+- **The debug overlay.** Open, it made the All panel up to 26 points busier (Mr. Muncher 18% to
+  70%). Profiled in Chrome, 63% of that was one `isinstance(sprite, HasPhysicsBody)` (a runtime
+  Protocol check, 55 microseconds a sprite) per sprite per frame in the Physics panel, and text
+  was 2%. The panel now reads `sprite.physics` directly, and each rendered line of text is kept
+  per context (`debug/panels.py` `_rendered_text`, keyed on font, text, color and antialias
+  setting) and redrawn until its text changes. Bugs:
+  `bugs/2026-12-29-debug-overlay-costs-a-runtime-protocol-check-per-sprite-per-frame.md`.
+
+What remains is silent: the game's build (its sprites compile, 150-1200 ms in the browser, until
+the sprite compile cache lands: plans/2026-12-28-persistent-sprite-compile-cache.md) and the
+power-on's first frame. Both run when no sound is audible, so nothing pops; a sound the game
+starts in `setup()` begins after them.
 
 ## The CRT power-on sound
 
