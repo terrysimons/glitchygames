@@ -2146,6 +2146,19 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
   file, so the class cannot say which instance. The PaddleSlap golden (622 frames) measures the
   paddle's bounds about 1,100 times; the ball recolors, so it cannot be declared
   (bugs/2026-12-28-games-did-not-declare-their-fixed-images.md).
+- **Web audio follow-ups** (found 2026-12-29 fixing the start-up stall, the overlay's cost and Mr.
+  Muncher's stall; bugs/2026-12-29-browser-startup-compiles-pop-the-power-on-sound.md and its two
+  siblings). A browser mixes on the page's one thread, so a task over about 24 ms is a pop when a
+  sound is audible. Still above that, all silent today: a game's build (150-1200 ms until the sprite
+  compile cache lands) and the power-on's first frame (150-350 ms); scene changes in four games
+  (brave-adventurer 26-27 ms, the game-over scenes 28-29 ms, 21 ms of it a present). Brave
+  Adventurer runs at 85% main-thread load with the overlay off (its own frames; not looked at). The
+  overlay's All panel still costs 17-20 points over the overlay off (Mr. Muncher 36% against 18%):
+  next are `_draw_frame_time_graph`, `_call_hooks` and about 30 blits a frame. Two runtime Protocol
+  `isinstance` checks, `hit_test_rects._read_group` (once per sprite when a group's rect list is
+  rebuilt) and `effects/tween.py` (once per tween step), are unmeasured. A sound compile cannot be
+  split below one sound (a mix is about 350 ms in Chrome): resumable compiles would let a first
+  visit's power-on start at once instead of after the compile (Zombies: about 0.8 s).
 
 ## Sprite tags (user request, 2026-11-02)
 
