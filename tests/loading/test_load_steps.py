@@ -35,6 +35,9 @@ if TYPE_CHECKING:
 
     from pytest_mock import MockerFixture
 
+    from glitchygames.loading.loader import ConsentChoice, DownloadChoice, SubstituteChoice
+
+NO_FONT_PROMPTS = 'a font prompt was drawn for a load with no fonts'
 SOUND_NAMES = ('first', 'second', 'third')
 
 NO_FONTS = FontStart(
@@ -96,6 +99,18 @@ class LineScreens:
     def draw_progress(self, progress: object) -> None:
         message = f'the font screen was drawn for a sound-only load: {progress}'
         raise AssertionError(message)
+
+    def consent_answer(self, **_arguments: object) -> ConsentChoice | None:
+        raise AssertionError(NO_FONT_PROMPTS)
+
+    def report_dismissed(self, **_arguments: object) -> bool:
+        raise AssertionError(NO_FONT_PROMPTS)
+
+    def download_answer(self, **_arguments: object) -> DownloadChoice | None:
+        raise AssertionError(NO_FONT_PROMPTS)
+
+    def substitute_answer(self, **_arguments: object) -> SubstituteChoice | None:
+        raise AssertionError(NO_FONT_PROMPTS)
 
 
 class Events:
