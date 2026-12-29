@@ -14,8 +14,10 @@ from bitmappy import SPRITE_CONFIG_DIR
 from bitmappy.controllers.manager import ControllerInfo, ControllerStatus, MultiControllerManager
 from bitmappy.controllers.selection import ControllerSelection
 from bitmappy.indicators.collision import VisualCollisionManager
+from bitmappy.slider_manager import SliderManager
 from glitchygames.display_mode import set_display_mode
 from glitchygames.sprites import SpriteFactory
+from tests.sprites.frame_surface_reference import slider_border_pixel_by_pixel
 
 
 # ---------------------------------------------------------------------------
@@ -521,3 +523,27 @@ class TestSpriteLibraryBenchmarks:
 
         surface = benchmark(load_and_render)
         assert surface.get_width() > 0
+
+
+# ---------------------------------------------------------------------------
+# Alpha slider border: one array write against one set_at a pixel
+# ---------------------------------------------------------------------------
+class TestAlphaSliderBorderBenchmarks:
+    """Time the alpha slider's gradient border (drawn on every hover over the slider)."""
+
+    SIZE = (204, 18)
+
+    def test_border_in_one_array_write(self, benchmark, mocker):
+        """The slider manager's border."""
+        bounding_box = mocker.Mock(
+            image=pygame.Surface(self.SIZE, pygame.SRCALPHA), rect=pygame.Rect((0, 0), self.SIZE)
+        )
+        manager = SliderManager(editor=mocker.Mock())
+
+        benchmark(manager._draw_alpha_slider_gradient_border, bounding_box)
+
+    def test_border_pixel_by_pixel(self, benchmark):
+        """The loops it replaced."""
+        surface = pygame.Surface(self.SIZE, pygame.SRCALPHA)
+
+        benchmark(slider_border_pixel_by_pixel, surface, *self.SIZE)

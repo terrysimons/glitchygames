@@ -1895,7 +1895,9 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
   frame images built in one array write, the load split into plan and frame; the cold load of the
   shipped sprites about a third faster, bugs/2026-12-28-sprite-frame-images-were-built-pixel-by-pixel.md)
   are done; the disk cache itself (steps 2-6) is not started. The plan stage (colors and pixel tuples
-  per pixel in Python) is now the biggest cold-load cost left.
+  per pixel in Python) is now the biggest cold-load cost left. Bitmappy's per-pixel `set_at` loops
+  (`BitmappySprite.inflate`, the canvas's two surface builders, the alpha slider's border) are
+  one array write each too (bugs/2026-12-28-bitmappy-pixel-loops-were-built-one-set-at-per-pixel.md).
 - **A faster ball-collision pass** (2026-12-28). The multi-ball tests' collision pass tests every
   pair of balls every frame (`MultiBallTestBase.handle_ball_collisions`), so its cost grows with
   the square of the ball count: about 3.4 seconds per simulated second at 500 balls. The extreme

@@ -23,6 +23,11 @@ from glitchygames.checks import required
 from glitchygames.display_mode import set_display_mode
 from glitchygames.ui.dialogs import ConfirmationDialogScene
 from glitchygames.ui.text_widgets import CURSOR_BLINK_FRAME_INTERVAL
+from tests.sprites.frame_surface_reference import (
+    CountingSurface,
+    slider_border_pixel_by_pixel,
+    surface_identity,
+)
 
 SCREEN_WIDTH = 800
 SCREEN_HEIGHT = 600
@@ -160,6 +165,38 @@ class TestHoverEffects:
         left_alpha = bounding_box.image.get_at((1, 0)).a
         right_alpha = bounding_box.image.get_at((width - 2, 0)).a
         assert left_alpha < right_alpha
+
+    @pytest.mark.parametrize('size', [(1, 1), (1, 4), (2, 1), (2, 3), (7, 5), (204, 18)])
+    def test_the_gradient_border_is_the_per_pixel_border(self, editor, size):
+        """The border written in one array write is the set_at loops' border, every pixel."""
+        width, height = size
+        bounding_box = SimpleNamespace(
+            image=pygame.Surface(size, pygame.SRCALPHA),
+            rect=pygame.Rect(0, 0, width, height),
+            visible=False,
+            dirty=0,
+        )
+        reference = pygame.Surface(size, pygame.SRCALPHA)
+        slider_border_pixel_by_pixel(reference, width, height)
+
+        editor._slider_manager._draw_alpha_slider_gradient_border(bounding_box)
+
+        assert surface_identity(bounding_box.image) == surface_identity(reference)
+        assert bounding_box.visible is True
+        assert bounding_box.dirty == 1
+
+    def test_the_gradient_border_is_written_without_a_call_per_pixel(self, editor):
+        """The border takes its pixels in one array write: no set_at at all."""
+        bounding_box = SimpleNamespace(
+            image=CountingSurface((204, 18), pygame.SRCALPHA),
+            rect=pygame.Rect(0, 0, 204, 18),
+            visible=False,
+            dirty=0,
+        )
+
+        editor._slider_manager._draw_alpha_slider_gradient_border(bounding_box)
+
+        assert bounding_box.image.set_at_calls == 0
 
     def test_leaving_alpha_slider_hides_its_border(self, editor):
         """Moving off the alpha slider clears and hides its border."""

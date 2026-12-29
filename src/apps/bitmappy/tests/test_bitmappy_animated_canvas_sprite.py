@@ -43,6 +43,11 @@ from glitchygames.sprites.animated import (
     SpriteFrame,
 )
 from glitchygames.sprites.sprite_text import sprite_from_text
+from tests.sprites.frame_surface_reference import (
+    CountingSurface,
+    canvas_surface_pixel_by_pixel,
+    surface_identity,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -1200,6 +1205,57 @@ class TestBuildSurfaceFromCanvasPixels:
         surface = canvas._build_surface_from_canvas_pixels()
         pixel_color = surface.get_at((0, 0))
         assert pixel_color[3] == 255  # Opaque magenta
+
+
+CANVAS_PIXEL_LISTS = {
+    'rgba': [(1, 2, 3, 255), (4, 5, 6, 128), (7, 8, 9, 0), (255, 0, 255, 255)] * 4,
+    'rgb': [(1, 2, 3), (4, 5, 6), (7, 8, 9), (255, 0, 255)] * 4,
+    'mixed': [(1, 2, 3), (4, 5, 6, 77), (7, 8, 9, 0), (255, 0, 255)] * 4,
+    'short-list': [(1, 2, 3, 255), (4, 5, 6, 128), (7, 8, 9)] * 3,
+    'empty-list': [],
+    'long-list': [(1, 2, 3, 255)] * (PIXEL_COUNT + 5),
+}
+
+
+@pytest.mark.parametrize('case_name', list(CANVAS_PIXEL_LISTS))
+class TestCanvasSurfacesMatchThePerPixelLoops:
+    """Both canvas surface builders write in one array write what their set_at loops wrote."""
+
+    def test_the_frame_image_is_the_per_pixel_surface(self, mocker, case_name):
+        """_build_surface_from_canvas_pixels: size, flags and every pixel."""
+        canvas, _ = _make_canvas(mocker)
+        canvas.pixels = list(CANVAS_PIXEL_LISTS[case_name])
+
+        built = canvas._build_surface_from_canvas_pixels()
+        reference = canvas_surface_pixel_by_pixel(CANVAS_SIZE, CANVAS_SIZE, canvas.pixels)
+
+        assert surface_identity(built) == surface_identity(reference)
+
+    def test_the_film_strip_surface_is_the_per_pixel_surface(self, mocker, case_name):
+        """get_canvas_surface: size, flags and every pixel."""
+        canvas, _ = _make_canvas(mocker)
+        canvas.pixels = list(CANVAS_PIXEL_LISTS[case_name])
+
+        built = canvas.get_canvas_surface()
+        reference = canvas_surface_pixel_by_pixel(CANVAS_SIZE, CANVAS_SIZE, canvas.pixels)
+
+        assert surface_identity(built) == surface_identity(reference)
+
+
+@pytest.mark.parametrize(
+    'builder_name', ['_build_surface_from_canvas_pixels', 'get_canvas_surface']
+)
+def test_a_canvas_surface_is_written_without_a_call_per_pixel(mocker, builder_name):
+    """The canvas's surfaces take their pixels in one array write: no set_at at all."""
+    canvas, _ = _make_canvas(mocker)
+    canvas.pixels = [RED_RGBA] * PIXEL_COUNT
+    mocker.patch.object(pygame, 'Surface', CountingSurface)
+
+    surface = getattr(canvas, builder_name)()
+
+    assert isinstance(surface, CountingSurface)
+    assert surface.set_at_calls == 0
+    assert tuple(surface.get_at((3, 3))) == RED_RGBA
 
 
 # ---------------------------------------------------------------------------

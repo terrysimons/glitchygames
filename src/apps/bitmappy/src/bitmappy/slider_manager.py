@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
+import numpy as np
 import pygame
 
 from bitmappy.controllers.modes import SLIDER_MODE_VALUES
@@ -18,6 +19,7 @@ from glitchygames.color import RGBA_COMPONENT_COUNT, TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites import (
     BitmappySprite,
 )
+from glitchygames.sprites.pixel_utils import write_rgba_rows
 from glitchygames.ui import (
     ColorWellSprite,
     SliderSprite,
@@ -523,30 +525,20 @@ class SliderManager:
             bbox: The alpha slider bounding box sprite
 
         """
+        # The whole border as one array write: top and bottom lines fade from the left (alpha 0)
+        # to the right (opaque), the left edge is transparent, the right edge opaque magenta
+        width = int(bbox.rect.width)
+        height = int(bbox.rect.height)
+        border = np.zeros((height, width, 4), dtype=np.uint8)
+        # Alpha by position (right side = 255, left side = 0); the last pixel is left out of the
+        # lines to avoid overlap with the right edge
+        fade = ((255 * np.arange(width - 1)) // width).astype(np.uint8)
+        for line in (0, height - 1):
+            border[line, : width - 1] = np.stack([fade, np.zeros_like(fade), fade, fade], axis=1)
+        border[:, 0] = (0, 0, 0, 0)  # Left border (transparent)
+        border[:, width - 1] = (255, 0, 255, 255)  # Right border (opaque magenta)
         bbox.image.fill((0, 0, 0, 0))  # Clear surface
-
-        # Draw individual pixels to create gradient effect
-        width = bbox.rect.width
-        height = bbox.rect.height
-
-        # Draw border pixels with fixed gradient from right (255) to left (0)
-        for x in range(int(width)):
-            # Calculate opacity based on position: right side = 255, left side = 0
-            pixel_alpha = int((255 * x) / width) if width > 0 else 0
-            pixel_color = (pixel_alpha, 0, pixel_alpha, pixel_alpha)  # RGBA
-
-            # Draw top and bottom border lines
-            if x < width - 1:  # Don't draw the last pixel to avoid overlap
-                bbox.image.set_at((x, 0), pixel_color)  # Top border
-                bbox.image.set_at((x, height - 1), pixel_color)  # Bottom border
-
-        # Draw left and right border lines
-        for y in range(int(height)):
-            # Left border (transparent)
-            bbox.image.set_at((0, y), (0, 0, 0, 0))  # Transparent
-            # Right border (opaque magenta)
-            right_color = (255, 0, 255, 255)
-            bbox.image.set_at((width - 1, y), right_color)
+        write_rgba_rows(surface=bbox.image, width=width, rgba=border.reshape(-1, 4))
 
         bbox.visible = True
         bbox.dirty = 1

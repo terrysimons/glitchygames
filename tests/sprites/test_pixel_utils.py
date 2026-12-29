@@ -4,8 +4,6 @@ Tests bounding box computation, pixel transparency detection,
 envelope bounding box calculation, and the pixel-row rule (normalize_pixel_rows).
 """
 
-from collections import UserDict
-
 import pygame
 import pytest
 
@@ -18,6 +16,7 @@ from glitchygames.sprites.pixel_utils import (
     convert_pixels_to_rgba_if_needed,
     create_alpha_surface,
     create_indexed_surface,
+    create_surface_from_colors,
     extract_pixel_colors,
     is_color_transparent,
     is_pixel_transparent,
@@ -27,7 +26,9 @@ from glitchygames.sprites.pixel_utils import (
     palette_key_problems,
 )
 from tests.sprites.frame_surface_reference import (
+    CountingColorMap,
     alpha_surface_pixel_by_pixel,
+    canvas_surface_pixel_by_pixel,
     indexed_surface_pixel_by_pixel,
     surface_identity,
 )
@@ -505,22 +506,6 @@ class TestSurfaceCreationClipsToTheFrame:
         assert tuple(surface.get_at((0, 0)))[:3] == (10, 20, 30)
 
 
-class CountingColorMap(UserDict):
-    """A color map that counts how many times it is asked for a glyph."""
-
-    lookups = 0
-
-    def __getitem__(self, key):
-        """Count the lookup, then answer it.
-
-        Returns:
-            The glyph's color.
-
-        """
-        self.lookups += 1
-        return super().__getitem__(key)
-
-
 # Frames the two builders must agree on: (width, height, rows). The rows may be ragged, shorter
 # or longer than the frame, empty, or hold glyphs the palette lacks (the spec of the builders:
 # a pixel no row reaches keeps the fill, a glyph without a color is the key, characters outside
@@ -573,6 +558,54 @@ class TestArrayBuildersMatchThePerPixelOnes:
 
         assert surface_identity(built) == surface_identity(reference)
         assert pygame.image.tobytes(built, 'RGB') == pygame.image.tobytes(reference, 'RGB')
+
+
+# Canvas pixel lists the builder must agree with the set_at loops on: (width, height, colors)
+CANVAS_CASES = {
+    'rgba': (2, 2, [(1, 2, 3, 255), (4, 5, 6, 128), (7, 8, 9, 0), (255, 0, 255, 255)]),
+    'rgb': (2, 2, [(1, 2, 3), (4, 5, 6), (7, 8, 9), (255, 0, 255)]),
+    'mixed': (2, 2, [(1, 2, 3), (4, 5, 6, 77), (7, 8, 9, 0), (255, 0, 255)]),
+    'short-list': (3, 2, [(1, 2, 3, 255), (4, 5, 6, 128), (7, 8, 9)]),
+    'short-list-whole-rows': (2, 3, [(1, 2, 3, 255)] * 4),
+    'long-list': (2, 1, [(1, 2, 3, 255), (4, 5, 6, 128), (7, 8, 9), (7, 8, 9)]),
+    'one-pixel': (1, 1, [(9, 8, 7, 6)]),
+    'colors-as-lists': (2, 1, [[1, 2, 3], [4, 5, 6, 7]]),
+    'no-pixels': (3, 3, []),
+    'no-width': (0, 3, [(1, 2, 3)]),
+    'no-height': (3, 0, [(1, 2, 3)]),
+}
+
+
+@pytest.mark.parametrize('case_name', list(CANVAS_CASES))
+class TestSurfaceFromColorsMatchesThePerPixelLoop:
+    """create_surface_from_colors builds what Bitmappy's two set_at loops built."""
+
+    def test_surface_is_the_per_pixel_surface(self, case_name):
+        """The same pixels, alpha, flags and size, whatever the list holds."""
+        width, height, colors = CANVAS_CASES[case_name]
+
+        built = create_surface_from_colors(width=width, height=height, colors=colors)
+        reference = canvas_surface_pixel_by_pixel(width, height, colors)
+
+        assert surface_identity(built) == surface_identity(reference)
+        assert pygame.image.tobytes(built, 'RGBA') == pygame.image.tobytes(reference, 'RGBA')
+
+
+class TestUnreachedPixels:
+    """A pixel no row reaches is what the caller says (the transparency key unless told)."""
+
+    def test_default_is_the_transparency_key(self):
+        """Without a keyword the unreached pixel is the key, as it was."""
+        surface = create_alpha_surface(2, 1, ['#'], BUILDER_COLORS)
+
+        assert tuple(surface.get_at((1, 0))) == TRANSPARENCY_KEY_COLOR
+
+    def test_a_caller_may_leave_them_transparent_black(self):
+        """``BitmappySprite.inflate`` leaves an unreached pixel as a new surface has it."""
+        surface = create_alpha_surface(2, 1, ['#'], BUILDER_COLORS, unreached=(0, 0, 0, 0))
+
+        assert tuple(surface.get_at((1, 0))) == (0, 0, 0, 0)
+        assert tuple(surface.get_at((0, 0))) == (10, 20, 30, 255)
 
 
 class TestSurfaceBuildersLookUpEachGlyphOnce:
