@@ -22,7 +22,17 @@ skipped a `[[transition]]` entry (counted by the state machine, whether or not i
 stored, as the owner's rule of 2026-12-29 says; every golden and bundled demo replays cold then
 warm under `disk` with equal frame digests (`tests/replay/test_golden_replays.py`). Not in step 3,
 left for steps 4-6: the sweep of older compile versions' folders and the inventory (step 5), the
-tools (step 5), the browser (step 6). Steps 4-6 are not started.
+tools (step 5), the browser (step 6).
+Step 5 (2026-12-29, branch `fix/sprite-cache-inventory-and-tools`): built. `sprites/cache_inventory.py`
+(`inventory`, `clear`, `keep_newest_engine_versions`, `verify`, `fill`) on the shared walk, with
+`verify_folders` and `DamagedFile` now shared by the sound cache's `verify` too; the five
+`sprite-cache-{list,size,verify,clear,fill}` tools (`replay/tools/sprite_cache_tools.py`, one
+registry row each, `--stale-only` shared with `sound-cache-clear`); the sweep of older compile
+versions on a game's first load (`disk_cache._sweep_older_versions`: its own game's, and the
+engine folder's but its own version and the newest other). "Declared" for `fill` is every sprite
+file the game's package holds, found by content (the plan's "Where sprites differ", item 2), plus
+the engine package's own, compiled as `SpriteFactory` loads them (class `AnimatedSprite`, so a
+game's own subclass keyed by its class is not covered). Steps 4 and 6 are not started.
 
 ## Intent
 

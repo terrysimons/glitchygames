@@ -37,6 +37,7 @@ from glitchygames.replay.tools.registry import (
     tool_named,
 )
 from glitchygames.scenes import Scene
+from glitchygames.sprites.disk_cache import SPRITE_CACHE_ROOT_VARIABLE
 from tests.stand_in_games import (
     STAND_IN_GAME_FRAMES,
     STAND_IN_GAME_RESOLUTION,
@@ -272,6 +273,11 @@ def test_each_subcommands_project_root_help_says_what_its_tool_does_with_it():
         'sound-cache-verify': 'working-directory',
         'sound-cache-clear': 'working-directory',
         'sound-cache-fill': 'project',
+        'sprite-cache-list': 'working-directory',
+        'sprite-cache-size': 'working-directory',
+        'sprite-cache-verify': 'working-directory',
+        'sprite-cache-clear': 'working-directory',
+        'sprite-cache-fill': 'project',
         'font-cache-list': 'working-directory',
         'font-cache-verify': 'working-directory',
         'font-cache-clear': 'working-directory',
@@ -299,6 +305,7 @@ def test_a_tool_that_reads_the_settings_finds_the_project_above_the_current_dire
     # sound-cache-fill refuses without a disk cache before it reads anything (the harness's root
     # is empty): give it one, so it reaches the settings
     monkeypatch.setenv(SOUND_CACHE_ROOT_VARIABLE, str(tmp_path / 'sound-cache'))
+    monkeypatch.setenv(SPRITE_CACHE_ROOT_VARIABLE, str(tmp_path / 'sprite-cache'))
     # font-cache-fill refuses first without a disk cache and under the harness's downloads
     # never: give it a root and lift the variable (no game starts, so nothing is downloaded)
     monkeypatch.setenv(FONT_CACHE_ROOT_VARIABLE, str(tmp_path / 'font-cache'))

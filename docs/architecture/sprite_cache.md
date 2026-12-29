@@ -8,11 +8,11 @@ design is in
 [the persistent sprite compile cache plan](https://github.com/terrysimons/glitchygames/blob/main/plans/2026-12-28-persistent-sprite-compile-cache.md);
 it is the sound cache's model ([Sound](sound.md)), and shares its code.
 
-!!! note "Built so far: the layer, its file format and the load (build steps 2 and 3)"
+!!! note "Built so far: the layer, its file format, the load, the inventory and the tools (build steps 2, 3 and 5)"
     `AnimatedSprite.load_text` consults the disk layer between the memory cache and the compile,
-    and the loading card's `compile_file_in_slices` does too. Not built yet: the inventory and the
-    five tools, the sweep of older compile versions' folders, the browser mount, and the
-    measurement of whether storing surfaces reads faster (the plan's steps 4-6).
+    and the loading card's `compile_file_in_slices` does too; the cache's operations are one API
+    and five tools (below). Not built yet: the browser mount, and the measurement of whether
+    storing surfaces reads faster (the plan's steps 4 and 6).
 
 ## Turning it on and off
 
@@ -68,6 +68,38 @@ A game's folder holds at most 64 MB (the oldest files are pruned) and the engine
 game may be named `engine`. The root variable, the folder rule, the atomic write, the write
 lock, the prune and the write observers are the sound cache's code
 (`src/glitchygames/disk_cache_files.py`), not copies.
+
+A game's first load removes its own folders of older compile versions, and the engine folder's
+but its own version and the newest other (the engine folder is shared by games of different
+builds, so two builds alternating never recompile each other's sprites; the sound cache's rule).
+
+## Managing the disk cache
+
+Five tools work on the cache, each a flag on every game (acting on that game's own folder) and a
+`glitchygames` subcommand, as the sound cache's do ([Sound](sound.md)). With no game named, the
+subcommand works on the whole root; with `--game GAME` (given once per game) it starts each game
+with the flag. All five refuse (exit 64) when `GLITCHYGAMES_SPRITE_CACHE_ROOT` is empty, since
+there is then no disk cache.
+
+| Command | What it does |
+| --- | --- |
+| `glitchygames sprite-cache-list` | One line per game and compile version (sprites, size, whether stale), then the total. The engine folder is listed as the game `engine`. |
+| `glitchygames sprite-cache-size` | The whole cache in one line, stale versions counted apart. |
+| `glitchygames sprite-cache-verify` | Reads every file back and lists each damaged one and why; removes nothing (a game's read already replaces a damaged file, silently). Exits 65 when a file is damaged. |
+| `glitchygames sprite-cache-clear [--stale-only]` | Removes cache folders, and never anything else under the root (it may be a folder of the player's). A game's clear leaves the engine folder; a clear of everything removes it. `--stale-only` removes only older compile versions. |
+| `glitchygames sprite-cache-fill` | Compiles the sprite files a game's package holds (found by content, as sprites have no declared list) into its folder, and the engine's own once into the engine folder, so even a first launch reads them. With no `--game` it fills the project's `[tool.glitchygames] games`. Running it twice writes nothing more. |
+
+A fill compiles each file as `SpriteFactory.load_sprite` does (an `AnimatedSprite`, the class in
+the file's key) and stores it by the call a load makes, so a launch reads exactly what a load would
+have written. A sprite whose compile is never written (it repaired its text or skipped a
+transition) or that the loader refuses is counted as never cached. A game's own sprite class that
+overrides a loader step is keyed by its class and loads from memory only, so a fill never covers
+it.
+
+The logic is one engine API, `glitchygames.sprites.cache_inventory` (`inventory`, `clear`,
+`keep_newest_engine_versions`, `verify`, `fill`, returning frozen models), which the tools and the
+tests call; the folder walk and the verify loop are the sound cache's own code
+(`glitchygames.cache_inventory_kinds`).
 
 ## Which folder a sprite is read from and written to
 

@@ -61,9 +61,12 @@ observers are the shared kit's, not copies. What is a sprite's is here:
    are made. A class that overrides a loader step (``LOADER_STEPS``) uses none
    (``class_may_use_the_disk``, decision 7).
 
-Not here yet, by the plan's order: the folder sweeps of older compile versions and the tools
-(step 5), the browser mount (step 6). The write observers are held by each cache object, so the
-only module state is the context slot.
+A game's first load sweeps its own folders of older compile versions, and the engine folder's but
+its own version and the newest other (``_sweep_older_versions``, through ``cache_inventory``, which
+holds the inventory, ``verify`` and ``fill`` the ``sprite-cache-*`` tools call).
+
+Not here yet, by the plan's order: the browser mount (step 6). The write observers are held by
+each cache object, so the only module state is the context slot.
 
 This module imports numpy, pydantic, pygame, the standard library and
 ``glitchygames.disk_cache_files``, which imports ``filelock`` only when it takes a write lock
@@ -994,7 +997,7 @@ def layers_in(*, root: Path, game: str) -> SpriteDiskLayers:
 
     Returns:
         The layers, with the game's limit (64 MB) and the engine's (8 MB). Nothing is pruned or
-        swept here (the folder sweeps are build step 5).
+        swept here (``current_layers`` does that, on the first load).
 
         A game name that is not one plain name, or is ``engine``, is refused with a
         ``ValueError`` (``sprites_directory``).
@@ -1075,9 +1078,39 @@ def _new_layers(*, root: Path, game: str) -> SpriteDiskLayers | None:
     except ValueError as error:
         log.warning('--sprite-cache disk runs as ram for the game %r: %s', game, error)
         return None
+    _sweep_older_versions(root=root, game=game)
     layers.game.prune()
     layers.engine.prune()
     return layers
+
+
+def _sweep_older_versions(*, root: Path, game: str) -> None:
+    """Remove a game's folders of older compile versions, and the engine's but two (decision 2).
+
+    Pruning looks only at the current version's folder, so a launch sweeps its own game's older
+    ones; the engine folder is shared by games of different builds, so it keeps its own version and
+    the newest other (the sound cache's rule: ``audio.engine._disk_layers``).
+    """
+    # Imported here: the inventory imports this module for its names
+    from glitchygames.sprites import cache_inventory
+
+    swept = cache_inventory.clear(root=root, game=game, stale_only=True)
+    if swept.removed_sprites:
+        log.info(
+            'Removed %d sprites of older compile versions from the %s sprite cache (%d bytes)',
+            swept.removed_sprites,
+            game,
+            swept.freed_bytes,
+        )
+    engine_swept = cache_inventory.keep_newest_engine_versions(
+        root=root, compile_version=SPRITE_COMPILE_VERSION
+    )
+    if engine_swept.removed_sprites:
+        log.info(
+            'Removed %d sprites of older compile versions from the engine sprite cache (%d bytes)',
+            engine_swept.removed_sprites,
+            engine_swept.freed_bytes,
+        )
 
 
 def disk_layers_for(*, sprite_class: type) -> SpriteDiskLayers | None:

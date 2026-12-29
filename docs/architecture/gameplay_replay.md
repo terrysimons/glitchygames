@@ -1084,12 +1084,13 @@ Each tool is reachable two ways, with the same name and the same options:
   the game as a child process with the tool's flag. Arguments after a bare `--` go to that game
   unchanged (`glitchygames record-trace paddleslap run.jsonl.gz -- --resolution 640x480`).
   `--project-root DIR` is, for the tools that read the project's settings (`verify`, `measure`,
-  `unmeasured`, `clear-published`, `performance-pages`, `sound-cache-fill`, `font-cache-fill`),
+  `unmeasured`, `clear-published`, `performance-pages`, `sound-cache-fill`, `sprite-cache-fill`,
+  `font-cache-fill`),
   the project they work on (default: the
   nearest directory at or above the current one whose `pyproject.toml` has
   `[tool.glitchygames]`, else the nearest with a `pyproject.toml`, else the current directory);
   for `record-trace`, `replay-trace`, `record-golden-trace`, `record-session`, the other
-  `sound-cache-*` and `font-cache-*` tools and `font-credits`, the directory the game runs in
+  `sound-cache-*`, `sprite-cache-*` and `font-cache-*` tools and `font-credits`, the directory the game runs in
   (default: the current directory);
   `report`, `sound-render`, `sound-migrate`, `listening-instruments` and `listening-pipes` read
   only what they are given.
@@ -1121,6 +1122,11 @@ own git repository.
 | `sound-cache-verify` | no | `--sound-cache-verify` (exit 65 for a damaged file) | `glitchygames sound-cache-verify [--game GAME ...]` (default: the whole cache root) |
 | `sound-cache-clear` | no | `--sound-cache-clear [--stale-only]` (`--listening` is refused: those files are no game's) | `glitchygames sound-cache-clear [--stale-only] [--listening] [--game GAME ...]` (default: the whole cache root; `--listening`: the listening WAVs instead of the games' sounds, never with `--game`) |
 | `sound-cache-fill` | no | `--sound-cache-fill` (the game's declared sounds into its folder, and the engine's own, the CRT power-on's, once into the engine folder) | `glitchygames sound-cache-fill [--game GAME ...]` (default: `[tool.glitchygames] games`) |
+| `sprite-cache-list` | no | `--sprite-cache-list` (the game's own sprite cache folders) | `glitchygames sprite-cache-list [--game GAME ...]` (default: the whole cache root) |
+| `sprite-cache-size` | no | `--sprite-cache-size` | `glitchygames sprite-cache-size [--game GAME ...]` (default: the whole cache root) |
+| `sprite-cache-verify` | no | `--sprite-cache-verify` (exit 65 for a damaged file; removes nothing) | `glitchygames sprite-cache-verify [--game GAME ...]` (default: the whole cache root) |
+| `sprite-cache-clear` | no | `--sprite-cache-clear [--stale-only]` (the game's own folders; the engine's stay) | `glitchygames sprite-cache-clear [--stale-only] [--game GAME ...]` (default: the whole cache root, the engine folder included) |
+| `sprite-cache-fill` | no | `--sprite-cache-fill` (the sprite files the game's package holds into its folder, and the engine's own once into the engine folder) | `glitchygames sprite-cache-fill [--game GAME ...]` (default: `[tool.glitchygames] games`) |
 | `font-cache-list` | no | `--font-cache-list` (the game's own faces: its declared fonts and its own catalog's) | `glitchygames font-cache-list [--game GAME ...]` (default: the whole font cache root) |
 | `font-cache-verify` | no | `--font-cache-verify` (exit 65 for a damaged file; removes nothing) | `glitchygames font-cache-verify [--game GAME ...]` (default: the whole font cache root, pinned against the engine's catalog) |
 | `font-cache-clear` | no | `--font-cache-clear` (the game's own faces, but those another project game declares and the engine's core faces; the remembered font consent stays) | `glitchygames font-cache-clear [--game GAME ...]` (default: every face in the font cache root) |

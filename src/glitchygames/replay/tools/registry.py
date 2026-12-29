@@ -100,6 +100,18 @@ from glitchygames.replay.tools.sound_tools import (
     sound_render_command,
     sound_render_on_the_game,
 )
+from glitchygames.replay.tools.sprite_cache_tools import (
+    sprite_cache_clear_command,
+    sprite_cache_clear_on_the_game,
+    sprite_cache_fill_command,
+    sprite_cache_fill_on_the_game,
+    sprite_cache_list_command,
+    sprite_cache_list_on_the_game,
+    sprite_cache_size_command,
+    sprite_cache_size_on_the_game,
+    sprite_cache_verify_command,
+    sprite_cache_verify_on_the_game,
+)
 from glitchygames.replay.tools.traces import (
     record_golden_trace_command,
     record_golden_trace_on_the_game,
@@ -1119,6 +1131,18 @@ SOUND_CACHE_GAMES_OPTION = ToolOption(
         f'{GAME_FORMS_TEXT}'
     ),
 )
+# The sprite-cache-* commands' games (glitchygames/replay/tools/sprite_cache_tools.py): each one
+# named works on its own cache folder, run as a child
+SPRITE_CACHE_GAMES_OPTION = ToolOption(
+    flag='--game',
+    kind='games',
+    metavar='GAME',
+    help=(
+        'a game whose own sprite cache folder to work on, given once per game (default: the '
+        "whole cache root; for sprite-cache-fill, the project's [tool.glitchygames] games): "
+        f'{GAME_FORMS_TEXT}'
+    ),
+)
 # The font-cache-* and font-credits commands' games (glitchygames/replay/tools/font_cache_tools.py):
 # each one named works on its own faces, run as a child
 FONT_CACHE_GAMES_OPTION = ToolOption(
@@ -1177,7 +1201,8 @@ STALE_ONLY_OPTION = ToolOption(
     kind='flag',
     help=(
         "with --sound-cache-clear: remove only render versions older than this engine's (a "
-        'newer one may belong to another engine sharing the folder)'
+        'newer one may belong to another engine sharing the folder); with --sprite-cache-clear: '
+        "the same for compile versions older than this engine's"
     ),
     default=False,
 )
@@ -1563,6 +1588,92 @@ TOOLS: tuple[Tool, ...] = (
         command_handler=sound_cache_fill_command,
         value_kind='flag',
         command_arguments=(SOUND_CACHE_GAMES_OPTION,),
+        project_root_use='project',
+    ),
+    Tool(
+        name='sprite-cache-list',
+        help=(
+            "list the sprite cache's folders, one line each (game, compile version, sprites, "
+            'size, whether stale), then the total; on a game, its own folders; the cache root is '
+            "GLITCHYGAMES_SPRITE_CACHE_ROOT's (unset: the platform cache folder); exits "
+            f'{ExitCode.SUCCESS:d}, {ExitCode.OPTIONS_REFUSED:d} when that is empty (no disk '
+            'cache); runs no game (default: off)'
+        ),
+        options=(),
+        runs_game=False,
+        game_handler=sprite_cache_list_on_the_game,
+        command_handler=sprite_cache_list_command,
+        value_kind='flag',
+        command_arguments=(SPRITE_CACHE_GAMES_OPTION,),
+        # --project-root is only where a named game runs: no settings are read
+        project_root_use='working-directory',
+    ),
+    Tool(
+        name='sprite-cache-size',
+        help=(
+            'say in one line how much the sprite cache holds, stale compile versions counted '
+            'apart; on a game, its own folders; exits '
+            f'{ExitCode.SUCCESS:d}, {ExitCode.OPTIONS_REFUSED:d} with no disk cache; runs no game '
+            '(default: off)'
+        ),
+        options=(),
+        runs_game=False,
+        game_handler=sprite_cache_size_on_the_game,
+        command_handler=sprite_cache_size_command,
+        value_kind='flag',
+        command_arguments=(SPRITE_CACHE_GAMES_OPTION,),
+        # --project-root is only where a named game runs: no settings are read
+        project_root_use='working-directory',
+    ),
+    Tool(
+        name='sprite-cache-verify',
+        help=(
+            'read every sprite cache file back and list each damaged one and why, removing '
+            f'nothing; on a game, its own folders; exits {ExitCode.SUCCESS:d}, '
+            f'{ExitCode.UNUSABLE_INPUT:d} when a file is damaged, {ExitCode.OPTIONS_REFUSED:d} '
+            'with no disk cache; runs no game (default: off)'
+        ),
+        options=(),
+        runs_game=False,
+        game_handler=sprite_cache_verify_on_the_game,
+        command_handler=sprite_cache_verify_command,
+        value_kind='flag',
+        command_arguments=(SPRITE_CACHE_GAMES_OPTION,),
+        # --project-root is only where a named game runs: no settings are read
+        project_root_use='working-directory',
+    ),
+    Tool(
+        name='sprite-cache-clear',
+        help=(
+            "remove the sprite cache's folders (every game's, or with --game each game's own; "
+            '--stale-only: only older compile versions), never anything else under the root; '
+            f'exits {ExitCode.SUCCESS:d}, {ExitCode.OPTIONS_REFUSED:d} with no disk cache; runs '
+            'no game (default: off)'
+        ),
+        options=(STALE_ONLY_OPTION,),
+        runs_game=False,
+        game_handler=sprite_cache_clear_on_the_game,
+        command_handler=sprite_cache_clear_command,
+        value_kind='flag',
+        command_arguments=(SPRITE_CACHE_GAMES_OPTION,),
+        # --project-root is only where a named game runs: no settings are read
+        project_root_use='working-directory',
+    ),
+    Tool(
+        name='sprite-cache-fill',
+        help=(
+            "compile the sprite files a game's package holds, and the engine's own, into the "
+            "sprite cache ahead of time (the engine's once, in the engine folder), so even a "
+            "first launch reads them (the command: each --game, else the project's "
+            f'[tool.glitchygames] games); exits {ExitCode.SUCCESS:d}, '
+            f'{ExitCode.OPTIONS_REFUSED:d} with no disk cache; runs no game (default: off)'
+        ),
+        options=(),
+        runs_game=False,
+        game_handler=sprite_cache_fill_on_the_game,
+        command_handler=sprite_cache_fill_command,
+        value_kind='flag',
+        command_arguments=(SPRITE_CACHE_GAMES_OPTION,),
         project_root_use='project',
     ),
     Tool(

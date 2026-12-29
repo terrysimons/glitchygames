@@ -21,17 +21,20 @@ import pytest
 from glitchygames import cache_inventory_kinds, disk_cache_files
 from glitchygames.audio import cache_inventory, disk_cache
 from glitchygames.audio.disk_cache import DiskSoundCache
+from glitchygames.sprites import cache_inventory as sprite_cache_inventory
 
 if TYPE_CHECKING:
     from pytest_mock import MockerFixture
 
 SOURCE_ROOT = Path(__file__).resolve().parent.parent / 'src' / 'glitchygames'
 
-# Every module of a cache of some kind; the sprite cache's two join when they exist
+# Every module of a cache of some kind
 CACHE_MODULES = (
     SOURCE_ROOT / 'audio' / 'disk_cache.py',
     SOURCE_ROOT / 'audio' / 'cache_inventory.py',
     SOURCE_ROOT / 'fonts' / 'font_cache.py',
+    SOURCE_ROOT / 'sprites' / 'disk_cache.py',
+    SOURCE_ROOT / 'sprites' / 'cache_inventory.py',
 )
 SHARED_MODULES = (
     SOURCE_ROOT / 'disk_cache_files.py',
@@ -57,6 +60,7 @@ NAMES_ONLY_THE_SHARED_CODE_DEFINES = {
     'remove_folders',
     'find_version_folders',
     'engine_versions_to_remove',
+    'verify_folders',
     'write_whole_or_raise',
 }
 
@@ -163,6 +167,49 @@ def test_the_sound_inventory_reaches_the_shared_folder_walk(
     for name, spy in spies.items():
         assert spy.call_count >= 1, name
     assert not (tmp_path / 'game').exists()
+
+
+def test_the_sprite_inventory_reaches_the_shared_folder_walk(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    """The sprite inventory lists, verifies and removes folders through the same shared walk."""
+    spies = {
+        name: mocker.spy(cache_inventory_kinds, name)
+        for name in (
+            'find_version_folders',
+            'remove_folders',
+            'verify_folders',
+            'engine_versions_to_remove',
+        )
+    }
+    # sprites.cache_inventory imported the names, so the spies must be on the names it calls
+    for name, spy in spies.items():
+        mocker.patch.object(sprite_cache_inventory, name, spy)
+    version_folder = tmp_path / 'game' / 'sprites' / '1'
+    version_folder.mkdir(parents=True)
+    (version_folder / 'ab').mkdir()
+    (version_folder / 'ab' / 'abcdef.gsc').write_bytes(b'x')
+
+    sprite_cache_inventory.inventory(root=tmp_path)
+    sprite_cache_inventory.verify(root=tmp_path)
+    sprite_cache_inventory.keep_newest_engine_versions(root=tmp_path, compile_version=1)
+    sprite_cache_inventory.clear(root=tmp_path)
+
+    for name, spy in spies.items():
+        assert spy.call_count >= 1, name
+    assert not (tmp_path / 'game').exists()
+
+
+def test_both_caches_verify_through_the_one_shared_walk(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    """The sound cache's ``verify`` reads its files through ``verify_folders`` too."""
+    spy = mocker.spy(cache_inventory_kinds, 'verify_folders')
+    mocker.patch.object(cache_inventory, 'verify_folders', spy)
+
+    cache_inventory.verify(root=tmp_path)
+
+    assert spy.call_count == 1
 
 
 def test_the_font_cache_reaches_the_shared_files_code(
