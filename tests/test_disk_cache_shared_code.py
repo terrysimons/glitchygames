@@ -31,6 +31,7 @@ SOURCE_ROOT = Path(__file__).resolve().parent.parent / 'src' / 'glitchygames'
 CACHE_MODULES = (
     SOURCE_ROOT / 'audio' / 'disk_cache.py',
     SOURCE_ROOT / 'audio' / 'cache_inventory.py',
+    SOURCE_ROOT / 'fonts' / 'font_cache.py',
 )
 SHARED_MODULES = (
     SOURCE_ROOT / 'disk_cache_files.py',
@@ -56,6 +57,7 @@ NAMES_ONLY_THE_SHARED_CODE_DEFINES = {
     'remove_folders',
     'find_version_folders',
     'engine_versions_to_remove',
+    'write_whole_or_raise',
 }
 
 
@@ -161,3 +163,51 @@ def test_the_sound_inventory_reaches_the_shared_folder_walk(
     for name, spy in spies.items():
         assert spy.call_count >= 1, name
     assert not (tmp_path / 'game').exists()
+
+
+def test_the_font_cache_reaches_the_shared_files_code(
+    tmp_path: Path, mocker: MockerFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The font cache's root, write, observers and folder removal are the shared ones."""
+    from glitchygames.fonts import font_cache
+
+    spies = {
+        'cache_root': mocker.spy(disk_cache_files, 'cache_root'),
+        'write_whole_or_raise': mocker.spy(disk_cache_files, 'write_whole_or_raise'),
+        'notify': mocker.spy(disk_cache_files.WriteObservers, 'notify'),
+        'remove_if_empty': mocker.spy(cache_inventory_kinds, 'remove_if_empty'),
+    }
+    monkeypatch.setenv(font_cache.FONT_CACHE_ROOT_VARIABLE, str(tmp_path))
+    assert font_cache.font_cache_root() == tmp_path
+
+    font_cache.write_text_atomically(destination=tmp_path / 'fonts' / 'a.toml', text='a = 1\n')
+    (tmp_path / 'fonts' / 'a.toml').unlink()
+    font_cache.clear(root=tmp_path, font_ids=['no-such-face'])
+    # A clear that removed a file goes on to the folders it left empty
+    face = tmp_path / 'fonts' / 'a-face'
+    face.mkdir()
+    (face / f'{"0" * 16}.ttf').write_bytes(b'x')
+    font_cache.clear(root=tmp_path)
+
+    for name, spy in spies.items():
+        assert spy.call_count >= 1, name
+
+
+def test_a_shared_write_raises_what_the_system_refuses_and_leaves_no_temporary_file(
+    tmp_path: Path, mocker: MockerFixture
+) -> None:
+    """``write_whole_or_raise`` raises ``OSError``; ``write_aside_then_replace`` reports it."""
+    import logging
+
+    target = tmp_path / 'ab' / 'file.bin'
+    mocker.patch.object(Path, 'replace', side_effect=OSError('refused'))
+
+    with pytest.raises(OSError, match='refused'):
+        disk_cache_files.write_whole_or_raise(path=target, content=b'abc')
+    assert list(target.parent.iterdir()) == []
+
+    written = disk_cache_files.write_aside_then_replace(
+        path=target, data=b'abc', logger=logging.getLogger('test'), description='File'
+    )
+    assert written is False
+    assert list(target.parent.iterdir()) == []

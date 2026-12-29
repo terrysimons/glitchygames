@@ -14,7 +14,9 @@ same way we do for sound"). What is not about one kind of cached thing lives her
 4. A write goes to a temporary file of its own in the same folder (``<name>.writing-*``) and is
    then moved into place (``write_aside_then_replace``), so a reader never sees half a file and
    two writers of one file never share a temporary file. A write the system refuses (Windows will
-   not replace a file another process has open) is logged and reported, never raised.
+   not replace a file another process has open) is logged and reported, never raised; a cache
+   whose callers decide what a refusal means calls ``write_whole_or_raise`` and gets the
+   ``OSError``.
 5. Writers of one file in several processes take its lock file first (``write_lock``, a kernel
    lock through ``filelock``, released if its process dies). A lock not had in time gives way:
    the caller compiles without writing. In the browser (``sys.platform`` is ``emscripten``) a
@@ -159,6 +161,37 @@ def total_bytes(*, directory: Path, suffix: str) -> int:
     return sum(path.stat().st_size for path in kind_files(directory=directory, suffix=suffix))
 
 
+def write_whole_or_raise(*, path: Path, content: bytes | str) -> None:
+    """Write a file whole or not at all, and raise what the system refuses (rule 4).
+
+    The write ``write_aside_then_replace`` makes, for a cache whose callers decide what a refused
+    write means (the font cache reports it as the reason a face failed).
+
+    Args:
+        path: The file's final path; its folder is made.
+        content: Bytes, written as they are, or text, written in plain text mode (UTF-8, the
+            platform's line ends).
+
+    A write or move the system refuses raises ``OSError``, and no temporary file is left behind.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary_name = tempfile.mkstemp(
+        prefix=f'{path.name}{TEMPORARY_MARKER}', dir=path.parent
+    )
+    temporary = Path(temporary_name)
+    try:
+        if isinstance(content, bytes):
+            with os.fdopen(descriptor, 'wb') as binary_file:
+                binary_file.write(content)
+        else:
+            with os.fdopen(descriptor, 'w', encoding='utf-8') as text_file:
+                text_file.write(content)
+        temporary.replace(path)
+    finally:
+        with contextlib.suppress(OSError):
+            temporary.unlink(missing_ok=True)
+
+
 def write_aside_then_replace(
     *, path: Path, data: bytes, logger: logging.Logger, description: str
 ) -> bool:
@@ -174,19 +207,11 @@ def write_aside_then_replace(
         Whether it was written (a write the system refused is logged instead).
     """
     path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary_name = tempfile.mkstemp(
-        prefix=f'{path.name}{TEMPORARY_MARKER}', dir=path.parent
-    )
-    temporary = Path(temporary_name)
     try:
-        with os.fdopen(descriptor, 'wb') as stream:
-            stream.write(data)
-        temporary.replace(path)
+        write_whole_or_raise(path=path, content=data)
     except OSError as error:
         logger.warning('%s was not written to the disk cache: %s', description, error)
         return False
-    finally:
-        temporary.unlink(missing_ok=True)
     return True
 
 
