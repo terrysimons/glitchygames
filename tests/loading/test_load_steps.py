@@ -1,6 +1,6 @@
-"""The loader's load steps: the pre-game work after the fonts, behind one screen.
+"""The generic loader: stages, and the load steps they run behind one screen.
 
-glitchygames/loading/loader.py rule 8 (the owner, 2026-12-29: the loading screen is generic
+glitchygames/loading/loader.py rules 1 to 3 (the owner, 2026-12-29: the loading screen is generic
 pre-work; fonts and sounds both show it). The same flow runs on the desktop (blocking) and in the
 browser (one awaited tick per frame).
 """
@@ -18,15 +18,13 @@ from glitchygames.audio.engine import AudioEngine
 from glitchygames.audio.startup import StartupSounds
 from glitchygames.audio.synth import Envelope, Waveform
 from glitchygames.audio.voices import ChannelPartition
-from glitchygames.loading import loader as loader_module
+from glitchygames.fonts.font_loader import FontPlan, FontStart, MissingFontsPolicy, font_stage
 from glitchygames.loading.loader import (
-    FontPlan,
-    FontStart,
-    FontStartOutcome,
-    MissingFontsPolicy,
+    LoadOutcome,
     SoundLoadStep,
-    prepare_fonts,
-    prepare_fonts_async,
+    prepare,
+    prepare_async,
+    steps_stage,
 )
 from glitchygames.loading.loading_screen import BACKGROUND_COLOR, LoadingScreen
 
@@ -35,7 +33,8 @@ if TYPE_CHECKING:
 
     from pytest_mock import MockerFixture
 
-    from glitchygames.loading.loader import ConsentChoice, DownloadChoice, SubstituteChoice
+    from glitchygames.fonts.font_loader import ConsentChoice, DownloadChoice, SubstituteChoice
+    from glitchygames.loading.loader import LoadFrames, LoadStage
 
 NO_FONT_PROMPTS = 'a font prompt was drawn for a load with no fonts'
 SOUND_NAMES = ('first', 'second', 'third')
@@ -87,7 +86,7 @@ def effect(name: str) -> Effect:
 
 
 class LineScreens:
-    """The loader's screens, keeping each line it was asked to draw."""
+    """The loader's line screen, keeping each line it was asked to draw."""
 
     def __init__(self) -> None:
         """Start with nothing drawn."""
@@ -95,6 +94,10 @@ class LineScreens:
 
     def draw_line(self, line: str) -> None:
         self.lines.append(line)
+
+
+class FontAndLineScreens(LineScreens):
+    """Both screens of the engine's stages: any font screen drawn here is a failure."""
 
     def draw_progress(self, progress: object) -> None:
         message = f'the font screen was drawn for a sound-only load: {progress}'
@@ -155,23 +158,33 @@ def key_down(key: int) -> pygame.event.Event:
     return pygame.event.Event(pygame.KEYDOWN, key=key, mod=0, unicode='', scancode=0)
 
 
-def run_blocking(*, screens: LineScreens, events: Events, steps: Sequence[Any]) -> FontStartOutcome:
-    """Run the blocking start (no frame sleeps).
+def run_blocking(
+    *,
+    screens: LineScreens,
+    events: Events,
+    steps: Sequence[Any],
+    before: Sequence[LoadStage] = (),
+) -> LoadOutcome:
+    """Run the blocking start (no frame sleeps): the ``before`` stages, then the steps.
 
     Returns:
         How it ended.
     """
-    return prepare_fonts(
-        start=NO_FONTS,
-        screens=screens,
+    return prepare(
+        stages=(*before, steps_stage(steps=steps, screens=screens)),
         pump_events=events,
         sleep=lambda _seconds: None,
-        steps=steps,
     )
 
 
-def run_awaited(*, screens: LineScreens, events: Events, steps: Sequence[Any]) -> FontStartOutcome:
-    """Run the browser's start, one awaited tick per frame.
+def run_awaited(
+    *,
+    screens: LineScreens,
+    events: Events,
+    steps: Sequence[Any],
+    before: Sequence[LoadStage] = (),
+) -> LoadOutcome:
+    """Run the browser's start, one awaited tick per frame: the ``before`` stages, the steps.
 
     Returns:
         How it ended.
@@ -182,12 +195,10 @@ def run_awaited(*, screens: LineScreens, events: Events, steps: Sequence[Any]) -
         return 0.0
 
     return asyncio.run(
-        prepare_fonts_async(
-            start=NO_FONTS,
-            screens=screens,
+        prepare_async(
+            stages=(*before, steps_stage(steps=steps, screens=screens)),
             pump_events=events,
             wait_for_tick=wait_for_tick,
-            steps=steps,
         )
     )
 
@@ -247,7 +258,7 @@ class TestTheLoadingScreenRunsEachStep:
 
         outcome = run(screens=screens, events=Events(), steps=[shown_at_once(sounds=sounds)])
 
-        assert outcome is FontStartOutcome.START
+        assert outcome is LoadOutcome.START
         assert audio.compiled == list(SOUND_NAMES)
         assert screens.lines == [
             'Loading sounds: 1 of 3',
@@ -262,40 +273,53 @@ class TestTheLoadingScreenRunsEachStep:
 
         outcome = run(screens=screens, events=events, steps=[shown_at_once(sounds=sounds)])
 
-        assert outcome is FontStartOutcome.START
+        assert outcome is LoadOutcome.START
         assert screens.lines == []
         assert events.pumps == 0
 
     def test_no_steps_is_no_screen(self, run, mocker):
         screens = LineScreens()
 
-        assert run(screens=screens, events=Events(), steps=[]) is FontStartOutcome.START
+        assert run(screens=screens, events=Events(), steps=[]) is LoadOutcome.START
         assert screens.lines == []
 
-    def test_the_fonts_run_before_the_steps(self, run, mocker):
+    def test_the_stages_run_before_the_steps(self, run, mocker):
         order: list[str] = []
 
-        mocker.patch.object(
-            loader_module,
-            '_prepared_fonts',
-            side_effect=lambda **_arguments: order.append('fonts') or FontStartOutcome.START,
-        )
+        async def earlier_stage(frames: LoadFrames) -> LoadOutcome:
+            # One frame through the frames the loader hands every stage (rule 1)
+            await frames.frames(lambda _events: order.append('earlier stage') or True)
+            return LoadOutcome.START
+
         _, sounds = sounds_to_compile(mocker, names=('only',))
         mocker.patch.object(
             sounds._audio, 'sound', side_effect=lambda source: order.append(f'sound {source.name}')
         )
 
-        run(screens=LineScreens(), events=Events(), steps=[shown_at_once(sounds=sounds)])
+        run(
+            screens=LineScreens(),
+            events=Events(),
+            steps=[shown_at_once(sounds=sounds)],
+            before=[earlier_stage],
+        )
 
-        assert order == ['fonts', 'sound only']
+        assert order == ['earlier stage', 'sound only']
 
-    @pytest.mark.parametrize('outcome', [FontStartOutcome.QUIT, FontStartOutcome.REFUSED])
-    def test_a_font_step_that_ends_the_run_starts_no_sound_compile(self, run, mocker, outcome):
-        mocker.patch.object(loader_module, '_prepared_fonts', return_value=outcome)
+    @pytest.mark.parametrize('outcome', [LoadOutcome.QUIT, LoadOutcome.REFUSED])
+    def test_a_stage_that_ends_the_run_starts_no_sound_compile(self, run, mocker, outcome):
+        async def ending_stage(frames: LoadFrames) -> LoadOutcome:
+            await frames.frames(lambda _events: True)
+            return outcome
+
         audio, sounds = sounds_to_compile(mocker)
         screens = LineScreens()
 
-        result = run(screens=screens, events=Events(), steps=[shown_at_once(sounds=sounds)])
+        result = run(
+            screens=screens,
+            events=Events(),
+            steps=[shown_at_once(sounds=sounds)],
+            before=[ending_stage],
+        )
 
         assert result is outcome
         assert audio.compiled == []
@@ -308,7 +332,7 @@ class TestTheLoadingScreenRunsEachStep:
 
         outcome = run(screens=screens, events=events, steps=[shown_at_once(sounds=sounds)])
 
-        assert outcome is FontStartOutcome.START
+        assert outcome is LoadOutcome.START
         assert audio.compiled == ['first']
         assert sounds.remaining == 2  # the engine compiles these before the game is built
 
@@ -323,7 +347,7 @@ class TestTheLoadingScreenRunsEachStep:
             steps=[shown_at_once(sounds=first), shown_at_once(sounds=second)],
         )
 
-        assert outcome is FontStartOutcome.START
+        assert outcome is LoadOutcome.START
         assert audio.compiled == []
 
     def test_closing_the_window_quits(self, run, mocker):
@@ -332,7 +356,7 @@ class TestTheLoadingScreenRunsEachStep:
 
         outcome = run(screens=LineScreens(), events=events, steps=[shown_at_once(sounds=sounds)])
 
-        assert outcome is FontStartOutcome.QUIT
+        assert outcome is LoadOutcome.QUIT
 
     def test_each_step_with_work_runs_in_order(self, run, mocker):
         first_audio, first = sounds_to_compile(mocker, names=('a',))
@@ -352,6 +376,26 @@ class TestTheLoadingScreenRunsEachStep:
             'Loading sounds: 1 of 2',
             'Loading sounds: 2 of 2',
         ]
+
+
+@RUNNERS
+class TestTheEnginesStages:
+    """The engine's stages, the fonts then the steps (``GameEngine._load_stages``)."""
+
+    def test_a_game_declaring_no_fonts_goes_straight_to_the_steps(self, run, mocker):
+        audio, sounds = sounds_to_compile(mocker)
+        screens = FontAndLineScreens()
+
+        outcome = run(
+            screens=screens,
+            events=Events(),
+            steps=[shown_at_once(sounds=sounds)],
+            before=[font_stage(start=NO_FONTS, screens=screens)],
+        )
+
+        assert outcome is LoadOutcome.START
+        assert audio.compiled == list(SOUND_NAMES)
+        assert screens.lines[-1] == 'Loading sounds: 3 of 3'
 
 
 class TestAQuickLoadShowsNoScreen:
@@ -385,7 +429,7 @@ class TestAQuickLoadShowsNoScreen:
 
         outcome = run_blocking(screens=screens, events=Events(), steps=[step])
 
-        assert outcome is FontStartOutcome.START
+        assert outcome is LoadOutcome.START
         assert screens.lines == []
 
     def test_a_load_past_the_grace_time_draws_from_then_on(self, mocker):

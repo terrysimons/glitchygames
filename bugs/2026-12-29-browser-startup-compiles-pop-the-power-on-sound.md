@@ -24,7 +24,7 @@ stall.
   of it the present): covered by no test, left as they are (see the item's report).
 - **Fix:** the declared sounds are no longer compiled under the power-on's sound, on any
   platform (`GameEngine._power_on_idle_work`: no idle work while the sound plays). They are a
-  load step (`SoundLoadStep`, `glitchygames/loading/loader.py` rule 8) the loading screen runs
+  load step (`SoundLoadStep`, `glitchygames/loading/loader.py` rule 3) the loading screen runs
   after the power-on has fully ended, after the fonts, a sound at a time as `Loading sounds: 3 of
   12`, by the one frame loop (`StepLoader`) the font downloads use, on the desktop and in the
   browser alike. The loading screen and the loader moved out of `fonts/` into `loading/`, as the

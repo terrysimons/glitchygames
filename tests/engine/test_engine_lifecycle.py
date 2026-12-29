@@ -1663,16 +1663,20 @@ class TestCrtPowerOnBeforeEveryGame:
             run_log.append('power on')
             return PowerOnOutcome.FINISHED
 
-        async def prepare_async(**arguments):
-            from glitchygames.loading.loader import FontStartOutcome
+        stages_made = mocker.spy(engine, '_load_stages')
+
+        async def prepare_async(**_arguments):
+            from glitchygames.loading.loader import LoadOutcome
 
             await asyncio.sleep(0)
             run_log.append('loading screen')
-            steps_when_loading.extend(type(step).__name__ for step in arguments['steps'])
-            return FontStartOutcome.START
+            steps_when_loading.extend(
+                type(step).__name__ for step in stages_made.call_args.kwargs['load_steps']
+            )
+            return LoadOutcome.START
 
         mocker.patch.object(game_engine_module, 'play_power_on_async', side_effect=play_async)
-        mocker.patch.object(engine.host, 'prepare_fonts_async', side_effect=prepare_async)
+        mocker.patch.object(engine.host, 'load_before_the_game_async', side_effect=prepare_async)
         _, wait_for_tick = async_ticks()
 
         asyncio.run(engine.start_async(wait_for_tick=wait_for_tick))
@@ -1689,15 +1693,18 @@ class TestCrtPowerOnBeforeEveryGame:
         player = mocker.patch.object(
             game_engine_module, 'play_power_on', return_value=PowerOnOutcome.FINISHED
         )
-        from glitchygames.loading.loader import FontStartOutcome
+        from glitchygames.loading.loader import LoadOutcome
 
         steps_when_loading: list[str] = []
+        stages_made = mocker.spy(engine, '_load_stages')
 
-        def prepare(**arguments):
-            steps_when_loading.extend(type(step).__name__ for step in arguments['steps'])
-            return FontStartOutcome.START
+        def prepare(**_arguments):
+            steps_when_loading.extend(
+                type(step).__name__ for step in stages_made.call_args.kwargs['load_steps']
+            )
+            return LoadOutcome.START
 
-        mocker.patch.object(engine.host, 'prepare_fonts', side_effect=prepare)
+        mocker.patch.object(engine.host, 'load_before_the_game', side_effect=prepare)
 
         engine.start()
 
@@ -1730,15 +1737,14 @@ class TestCrtPowerOnBeforeEveryGame:
     def test_no_power_on_means_no_load_step(self, mocker):
         """A run without the power-on (a replay, a recording, dummy) compiles in the build."""
         engine = build_engine(mocker, game=self.game_declaring_a_sound())
-        from glitchygames.loading.loader import FontStartOutcome
+        from glitchygames.loading.loader import LoadOutcome
 
-        prepare = mocker.patch.object(
-            engine.host, 'prepare_fonts', return_value=FontStartOutcome.START
-        )
+        stages_made = mocker.spy(engine, '_load_stages')
+        mocker.patch.object(engine.host, 'load_before_the_game', return_value=LoadOutcome.START)
 
         engine.start()
 
-        assert prepare.call_args.kwargs['steps'] == ()
+        assert stages_made.call_args.kwargs['load_steps'] == ()
         assert engine._startup_sounds.remaining == 0
 
     @pytest.mark.draws_frames

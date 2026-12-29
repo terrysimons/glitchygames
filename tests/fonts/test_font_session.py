@@ -41,6 +41,7 @@ from glitchygames.fonts.downloads import FONT_DOWNLOADS_VARIABLE, reason_there_i
 from glitchygames.fonts.fetch import NO_REMOTE_SOURCE, FontClient, font_client
 from glitchygames.fonts.font_cache import FONT_CACHE_ROOT_VARIABLE, cached_font_path
 from glitchygames.fonts.font_licenses import fetched_artifact_path, missing_artifacts
+from glitchygames.fonts.font_loader import _session_for as session_for_the_decision
 from glitchygames.fonts.font_manager import RESOLVED_FONT_PATHS_SLOT
 from glitchygames.fonts.resolver import (
     FontRequest,
@@ -53,7 +54,6 @@ from glitchygames.fonts.session import (
     FetchProgress,
     FontDownloadSession,
 )
-from glitchygames.loading.loader import _session_for as session_for_the_decision
 from tests.fonts.font_hosts import FontHosts
 
 if TYPE_CHECKING:

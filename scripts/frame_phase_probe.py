@@ -73,7 +73,8 @@ REPORT_MARKER: Final = 'FRAME_PHASE_REPORT '
 # game whose faces are not bundled shows the download prompt, and nothing else would say so
 LOADER_SCREEN_MARKER: Final = 'FRAME_PHASE_LOADER_SCREEN '
 # The font loader's screens that wait for the player: the methods of glitchygames/fonts/
-# loading_screen.py's LoadingScreen (the loader's FontScreens) that draw one and read its answer
+# font_loading_screen.py's FontLoadingScreen (the font flow's FontScreens) that draw one and read
+# its answer
 LOADER_SCREENS: Final = (
     'consent_answer',
     'report_dismissed',
@@ -257,10 +258,10 @@ class FrameProbe:
 
     def _wrap_loader_screens(self) -> None:
         """Announce each of the font loader's waiting screens on its first frame."""
-        from glitchygames.loading.loading_screen import LoadingScreen
+        from glitchygames.fonts.font_loading_screen import FontLoadingScreen
 
         for name in LOADER_SCREENS:
-            self.announce_first_call(owner=LoadingScreen, name=name)
+            self.announce_first_call(owner=FontLoadingScreen, name=name)
 
     def announce_first_call(self, *, owner: object, name: str) -> None:
         """Wrap ``owner``'s method ``name`` to emit ``LOADER_SCREEN_MARKER`` and ``name`` once.

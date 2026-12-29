@@ -521,7 +521,7 @@ Chrome (`.ledger/triage/web-audio/`'s hooks: every audio callback, long task and
   (`GameEngine._power_on_idle_work`), on every platform, and the declared sounds compile on the
   loading screen once the power-on has fully ended, its sound included (the engine's
   `is_sounding()` is false): a sound at a time, `Loading sounds: 3 of 12`, the same screen and
-  frames on the desktop and in the browser (`SoundLoadStep`, `loading/loader.py` rule 8, after the
+  frames on the desktop and in the browser (`SoundLoadStep`, `loading/loader.py` rule 3, after the
   fonts). A silent power-on (`--crt-power-on-sound off`) still compiles them in its idle time. A
   later launch reads the sounds back from the disk cache in a few frames; the step shows its line
   only after a grace time (`SoundLoadStep.GRACE_SECONDS`, 0.25 s), so a load that is over by then

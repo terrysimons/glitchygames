@@ -3985,7 +3985,7 @@ the font step (`GameEngine.open_input_devices_before_the_game`), through the dev
 before, and the game is built with those same managers and devices; device events the screens
 pump meanwhile go to the managers (`follow_device_events`). A or Start says yes, B or Back no
 (the pause and game-over screens' `gamepad_choice` buttons), Y "don't ask again", the shoulders
-and the d-pad's left and right turn the pages (loading/loading_screen.py rule 7); the desktop's
+and the d-pad's left and right turn the pages (fonts/font_loading_screen.py rule 7); the desktop's
 report and the power-on take any button. A recording's device records are unchanged: they go
 into its header as recording starts, after the game is built; a recorded run in which a device
 came or went before the build opens its devices again at the build
@@ -3995,7 +3995,7 @@ game had.
 **To do (found 2026-12-08; the owner's call): an unmapped joystick answers the font screens.**
 A joystick SDL has no mapping for (its joystick layer only), or any pad under `--input-mode
 joystick` (controller events are blocked at SDL), cannot answer the font screens: they read the
-controller layer's button ids (loading/loading_screen.py rule 7), and joystick button numbers
+controller layer's button ids (fonts/font_loading_screen.py rule 7), and joystick button numbers
 mean nothing in common. In `auto` mode a mapped pad sends both layers, so reading the joystick
 layer too would count a press twice; the screens would need the engine's per-device layer choice
 (`InputDevices.dispatches`) or the `ActionMap` the pause and game-over screens use
@@ -4086,7 +4086,7 @@ ledger went; each was judged not to block a push), by area:
   per context by other two-game tests); the engine's refusal message is not tested for naming
   the id; the designer invariant covers bundled faces only; the catalog tool skips an empty pin
   without saying so.
-- The loader (`loading/loader.py`): a fetch-only face with downloads off is reported as "no window
+- The font loader (`fonts/font_loader.py`): a fetch-only face with downloads off is reported as "no window
   to answer in" (`CONSENT_NOT_ASKED_REASON`) rather than "downloads are off"; Esc does nothing at
   the consent prompt; under `python -m` the command the fixes name is read from `argv[0]`
   (`__main__.py`); each missing font can be logged twice under `--missing-fonts fallback`; the
@@ -4218,7 +4218,7 @@ first:**
   module (beside `engine_context` or in `src/glitchygames/game_identity.py`), so the fonts
   (`font_manager.current_game_package`) and audio (`SceneManager.audio_for`) import it at module
   level instead of inside a function to dodge the replay package's import cycle.
-- The loading screen's prompts (sub-plan 3, `loading/loading_screen.py`) show a face's family,
+- The loading screen's prompts (sub-plan 3, `fonts/font_loading_screen.py`) show a face's family,
   description, scripts, designer and copyright line (one shared description), its site and its
   license; the catalog has no player-facing use-terms field (`license.review` is the owner's note
   and is not shown). Add one if a prompt should say what a license's terms allow.
