@@ -689,7 +689,7 @@ class DiskSpriteCache:
         key = disk_key(text=text, sprite_class=sprite_class)
         path = self.path_for(key=key)
         try:
-            data = path.read_bytes()
+            data = disk_cache_files.read_whole(path=path)
         except OSError:
             return None
         compiled = _read_compiled(data=data, key=key, text=text, source_name=source_name)

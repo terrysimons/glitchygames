@@ -74,7 +74,7 @@ from glitchygames.cache_inventory_kinds import (
     remove_folders,
     remove_if_empty,
 )
-from glitchygames.disk_cache_files import ENGINE_CACHE_FOLDER
+from glitchygames.disk_cache_files import ENGINE_CACHE_FOLDER, read_whole
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -379,7 +379,7 @@ def verify(*, root: Path | str, game: str | None = None) -> VerifyReport:
         for path in sorted(folder.path.rglob(f'*{SOUND_SUFFIX}')):
             checked += 1
             try:
-                data = path.read_bytes()
+                data = read_whole(path=path)
             except OSError as error:
                 damaged.append(
                     DamagedFile(path=path, reason=f'cannot be read: {error.strerror or error}')

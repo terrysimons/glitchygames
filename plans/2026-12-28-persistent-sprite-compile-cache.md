@@ -227,6 +227,12 @@ browser's first visit, costs no disk, and the cache needs the same builder for d
    written (checked at write time, in memory, before the file is made); the compile is not empty
    by an error. A text the loader refuses raises every time and writes nothing, as today.
 
+   **Extension (owner, 2026-12-29), for step 3:** a compile that logged any ERROR (the skipped or
+   bad `[[transition]]` entries the state machine reports, `game.animation.state_machine`) is
+   never stored either, nor is one with any repair: otherwise a later launch would load it from
+   disk with no ERROR logged and the bad entry would go unnoticed after the first run. Step 3
+   detects it while the compile runs (it cannot be seen from the finished compile) and tests it.
+
 7. **Subclasses.** The loader steps a class may override are listed once (`build_color_map` and
    the others `compiled_sprites.py` names). The disk layer is used for a class only when none of
    them differs from `AnimatedSprite`'s (checked by identity on the class, once per class); its
