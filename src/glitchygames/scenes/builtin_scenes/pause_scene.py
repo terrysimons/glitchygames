@@ -82,6 +82,13 @@ class PauseScene(BuiltInScene):
 
         # Create the pause overlay using the previous scene's screenshot
         previous_scene = self.scene_manager.previous_scene
+        if isinstance(previous_scene, PauseScene):
+            # Opened over another pause screen: the scene shown before is that screen, not the
+            # game it froze (the scene manager still holds that game as the paused scene), so
+            # resuming goes to the game, never back and forth between the two pause screens
+            # Bug record: bugs/2026-12-16-a-pause-screen-over-a-pause-screen-never-resumes-the
+            # -game.md
+            previous_scene = previous_scene.paused_scene
         self._paused_scene = previous_scene
         if previous_scene:
             # Use the scene's screenshot property (which will use custom screenshot if set)
@@ -110,6 +117,11 @@ class PauseScene(BuiltInScene):
             self.log.warning('No paused scene found to unpause')
             return
         self._paused_scene.unpause()
+
+    @property
+    def paused_scene(self: Self) -> Scene | None:
+        """The scene this pause screen froze (None before setup)."""
+        return self._paused_scene
 
     @property
     @override
