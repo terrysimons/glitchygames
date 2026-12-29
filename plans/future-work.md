@@ -308,13 +308,6 @@ local branches are deleted. The decisions made on the way, for the record:
   step may be recorded per call. No test counts the shows on the real path: a fix needs a "one
   selection, one show" test on the running editor, and two handler-contract tests in
   test_bitmappy_film_strip_sprite.py expect one show on a strip with no scene.
-- **The BUGS.md #120 release route is reached only by strokes begun off the canvas** (found
-  2026-12-17): with real input, a press on the canvas gives it pointer capture
-  (`hand_release_to_pressed_sprites`), so the canvas gets the release anyway, and
-  `test_a_drag_released_outside_the_canvas_is_finished` (test_bitmappy_editor_scene.py) passes
-  with the route at `editor.py:764` removed; its docstring describes the old path. Three
-  animated-canvas tests still reach the route, none naming #120. Give #120 a test whose stroke
-  starts off the canvas (or name it in those tests), and decide whether the route is still needed.
 - **A wheel notch is still a click in every scene but Bitmappy's and the dialogs** (found 2026-12-16):
   one off a text box being edited ends the edit, and the text input demo's box opens on it. Setting
   `Scene.WHEEL_NOTCHES_ARE_CLICKS` to False by default would end that for all. It changes what a game
