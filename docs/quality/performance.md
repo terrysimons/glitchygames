@@ -297,3 +297,56 @@ It prints each demo's builds, each player's frames, loops and effective speed, a
 frames the posters took. The numbers of the first run (2026-11-20) are in the engine context
 page's [Performance](../architecture/engine_context.md#performance) section; its table's
 ten-player row is checked against the 11 ms budget in the normal test run.
+
+## Browser audio and main-thread load
+
+The browser's pygame feeds the audio device from the page's main thread, so a busy main thread
+stalls the audio (a cut or crackling sound), and a game whose frames cost most of a 16.7 ms
+slot leaves the sound nothing to work in. Two tools measure it, both in `scripts/`:
+
+- `scripts/measure_browser_frames.py` times the game's own frames from inside the page (the
+  frame-phase probe, `scripts/frame_phase_probe.py`; `--blit-timing` there, and the browser
+  probe's `--frame-probe --blit-timing`, add each blit by size and per-pixel alpha).
+- `scripts/browser_probe.py` drives a page in Chrome as a player does and records what the
+  *browser* does around it: audio-callback gaps (and whether a sound was playing through each),
+  start-up stalls after the click, long tasks, the main thread's busy share, every Chrome
+  process's CPU, an optional Chrome trace.
+
+```bash
+uv run python -m scripts.browser_probe run zombies-aint-my-neighbors --label before --headed
+uv run python -m scripts.browser_probe run mr-muncher --serve ../other-checkout/build/browser \
+    --label after --headed
+uv run python -m scripts.browser_probe run brave-adventurer --site https://play.glitchy.games/games \
+    --press-download-key --headed          # the deployed site
+uv run python -m scripts.browser_probe startup build/browser-probe/*.json   # stalls after the click
+uv run python -m scripts.browser_probe compare before.json after.json
+uv run python -m scripts.browser_probe summary build/browser-probe/mr-muncher-after.json
+uv run python -m scripts.browser_probe trace build/browser-probe/trace.json  # with run --trace
+```
+
+`run --help` lists every option. A run loads the page (a bundle built here by default, a built
+folder of `GAME/` bundles with `--serve`, or a deployed site with `--site`), clicks the start
+overlay, waits `--settle` seconds (the game's start-up: fonts, sound compiles, the power-on),
+presses Space and Enter, then plays `--seconds` of the `play` phase and `--debug-panels` more
+phases with the debug overlay's panels. Reports are `build/browser-probe/GAME-LABEL.json`
+(`contract_version` 1; `scripts/browser_probe_report.py` says what each number means). Notes:
+
+- Use `--headed`. A headless Chrome schedules differently; audio stalls under main-thread load
+  are what this measures. A loaded machine stalls its browser too: the report records the load
+  average before and after, so compare runs made at similar load and repeat a surprising one.
+- A first visit to a game whose fonts are not bundled shows the font loader's download prompt:
+  `--press-download-key` answers it (with `--frame-probe` the prompt is answered by itself).
+- A game that plays through an AudioWorklet instead of a script processor shows no audio data.
+- The frame probe's own report (`--frame-probe`) comes with the run's scene and edition fields
+  where `measure_browser_frames.py` records them (its report's `environment`).
+- With `--frame-probe` the probe measures one scene's frames: a game that opens on a title or
+  launcher screen needs its play scene named (`--scene CLASS_NAME`; Brave Adventurer's Classic
+  game and Zombies already have a default), or the window closes on the title screen before the
+  play phase and no blit is timed. `--screenshots` saves each phase's last screen beside the
+  report, to check what was on screen while it was measured.
+- Compare main-thread busy percentages only between runs that agree on the report's `Window:`
+  line and its `Machine speed` line (the time of one fixed JavaScript loop, before the click and
+  after the run). The same game on the same deployed site read 80% busy in one hour and 43% in
+  another (2026-12-29); the window, the browser, the page and the load average (up to 252 on 16
+  cores) did not explain it, so a run made in a slower machine state is only comparable with
+  another made in it. Alternate the two builds being compared, back to back.

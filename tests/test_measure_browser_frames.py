@@ -161,6 +161,25 @@ class TestMeasurementBundle:
 
         assert events == [('pyodide', tmp_path / 'pyodide'), ('bundle', tmp_path / 'site')]
 
+    def test_without_probe_settings_the_bundle_is_a_players(self, tmp_path, mocker):
+        """scripts/browser_probe.py measures the page as a player gets it: no probe in it."""
+        mocker.patch.object(measure_browser_frames, 'fetch_bundle_files')
+        mocker.patch.object(
+            measure_browser_frames, 'resolve_wheel', return_value=tmp_path / 'x.whl'
+        )
+        mocker.patch.object(measure_browser_frames, 'write_pyodide')
+        mocker.patch.object(measure_browser_frames, 'write_bundle')
+        add_probe = mocker.patch.object(measure_browser_frames, 'add_frame_probe')
+
+        measure_browser_frames.write_measurement_bundle(
+            game='paddleslap',
+            output_directory=tmp_path / 'site',
+            game_arguments=[],
+            probe_settings=None,
+        )
+
+        add_probe.assert_not_called()
+
 
 class TestFrameProbeInABuiltBundle:
     """add_frame_probe: the probe beside boot.py, switched on, and fetched by PyScript."""
@@ -553,6 +572,40 @@ class TestThePageLoop:
 
 class TestChrome:
     """Finding and starting Chrome."""
+
+    def test_a_driver_takes_the_page_and_the_extra_flags_join_chromes_command(self, mocker):
+        """run_chrome's ``drive`` gets DevTools' port; ``extra_arguments`` reach Chrome."""
+        listening = io.StringIO('DevTools listening on ws://127.0.0.1:4242/devtools/browser/x\n')
+        started = mocker.patch.object(
+            measure_browser_frames, 'start_command', return_value=mocker.Mock(stderr=listening)
+        )
+        stopped = mocker.patch.object(measure_browser_frames, 'stop_command')
+        ports: list[int] = []
+
+        async def drive(devtools_port: int) -> dict[str, Any]:
+            await asyncio.sleep(0)
+            ports.append(devtools_port)
+            return {'driven': True}
+
+        report_data = measure_browser_frames.run_chrome(
+            run=measure_browser_frames.ChromeRun(
+                chrome='chrome',
+                url='',
+                headed=True,
+                timeout_seconds=5.0,
+                trace_path=None,
+                echo_console=False,
+                extra_arguments=('--disable-renderer-backgrounding',),
+            ),
+            drive=drive,
+        )
+
+        assert report_data == {'driven': True}
+        assert ports == [4242]
+        command = started.call_args.kwargs['command']
+        assert '--disable-renderer-backgrounding' in command
+        assert '--remote-debugging-port=0' in command
+        stopped.assert_called_once()
 
     def test_headless_unless_headed(self, tmp_path: Path):
         headless = chrome_command(chrome='chrome', profile_directory=tmp_path, headed=False)

@@ -1423,6 +1423,16 @@ SCRIPT_TEST_FILES: dict[str, tuple[str, ...]] = {
         'scripts/frame_phase_probe.py',
         'scripts/measure_browser_frames.py',
     ),
+    'tests/test_browser_probe.py': (
+        'scripts/browser_probe.py',
+        'scripts/browser_probe_report.py',
+        'scripts/frame_phase_probe.py',
+        'scripts/measure_browser_frames.py',
+    ),
+    'tests/test_browser_probe_report.py': (
+        'scripts/browser_probe_report.py',
+        'scripts/frame_phase_probe.py',
+    ),
     'tests/test_build_browser_bundle.py': ('scripts/build_browser_bundle.py',),
     'tests/test_build_sprite_glyphs.py': ('scripts/build_sprite_glyphs.py',),
     'tests/test_build_info.py': ('scripts/write_build_stamp.py',),
