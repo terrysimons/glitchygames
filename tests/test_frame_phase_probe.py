@@ -105,8 +105,8 @@ class TestWrappedNames:
 
     def test_every_loader_screen_the_probe_announces_is_a_screen_of_the_loader(self):
         """Each is a method of the loader's FontScreens protocol and of its LoadingScreen."""
-        from glitchygames.fonts.loader import FontScreens
-        from glitchygames.fonts.loading_screen import LoadingScreen
+        from glitchygames.loading.loader import FontScreens
+        from glitchygames.loading.loading_screen import LoadingScreen
 
         for name in frame_phase_probe.LOADER_SCREENS:
             assert callable(getattr(FontScreens, name, None)), name
@@ -170,7 +170,7 @@ class TestLoaderScreenAnnouncements:
 
     def test_installing_announces_every_waiting_screen_of_the_loading_screen(self, mocker):
         """Installing wraps each of LoadingScreen's LOADER_SCREENS (restored after the test)."""
-        from glitchygames.fonts.loading_screen import LoadingScreen
+        from glitchygames.loading.loading_screen import LoadingScreen
 
         originals = {
             name: getattr(LoadingScreen, name) for name in frame_phase_probe.LOADER_SCREENS

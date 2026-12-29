@@ -230,7 +230,7 @@ def test_an_inner_run_writes_no_junit_report(pytester):
 
 # A project module only a lazy import brings in (glitchygames/host.py imports it inside a method,
 # when a game prepares its fonts), so the first inner run to need it is the one that imports it
-LAZILY_IMPORTED_MODULE = 'glitchygames.fonts.loading_screen'
+LAZILY_IMPORTED_MODULE = 'glitchygames.loading.loading_screen'
 IMPORTS_THE_LAZY_MODULE = f"""
 def test_imports_it():
     import {LAZILY_IMPORTED_MODULE}
@@ -344,7 +344,7 @@ def test_no_project_module_holds_the_module_the_inner_run_test_reimports():
 
     The inner-run test takes the module out of ``sys.modules`` and its package so that its first
     inner run imports it again. A module that bound the old module object (``from
-    glitchygames.fonts import loading_screen`` at its top) keeps the old copy, and the inner run's
+    glitchygames.loading import loading_screen`` at its top) keeps the old copy, and the inner run's
     harness, finding two, stops it: the test then failed only when that module had been imported
     before it (2026-12-19: tests/test_measure_browser_frames.py, run first on the same worker).
     Read from every Python file under src, tests and scripts, not from what is imported, so it

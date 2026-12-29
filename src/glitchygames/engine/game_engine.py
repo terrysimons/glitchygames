@@ -236,9 +236,9 @@ if TYPE_CHECKING:
     from glitchygames.audio.startup import StartupSounds
     from glitchygames.audio.voices import ChannelPartition
     from glitchygames.crt_power_on_sound import CrtPowerOnSound
-    from glitchygames.fonts.loader import FontStart, FontStartOutcome
     from glitchygames.input.devices import OpenedController, ReplayDeviceRegistry
     from glitchygames.input.state import InputSnapshot
+    from glitchygames.loading.loader import FontStart, FontStartOutcome
     from glitchygames.sources import EngineSources
 
 LOG: logging.Logger = logging.getLogger('game.engine')
@@ -5033,7 +5033,7 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
     def _font_start(self: Self) -> FontStart:
         """Plan the game's declared fonts, beside its declared sounds (``Scene.FONTS``).
 
-        The plan (glitchygames/fonts/loader.py ``plan_declared_fonts``) is what the host's loader
+        The plan (glitchygames/loading/loader.py ``plan_declared_fonts``) is what the host's loader
         fetches before the game is built. An id in no catalog raises ``UnknownFontError`` here,
         inside the crash boundary, before the power-on plays (a programmer's error, refused at
         start as an undeclarable sound is).
@@ -5043,7 +5043,7 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             player can answer the window (not ``--headless``, not the dummy driver), and whether
             the player chooses before any download (the browser: the loader's rule 7).
         """
-        from glitchygames.fonts.loader import (
+        from glitchygames.loading.loader import (
             FontStart,
             MissingFontsPolicy,
             asks_before_downloading,
@@ -5067,7 +5067,7 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
         )
 
     def _fonts_let_the_game_start(self: Self, *, outcome: FontStartOutcome) -> bool:
-        """Act on how the host's font step ended (glitchygames/fonts/loader.py, rules 3 and 5).
+        """Act on how the host's font step ended (glitchygames/loading/loader.py, rules 3 and 5).
 
         Args:
             outcome: The host's answer.
@@ -5077,7 +5077,7 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             ends normally with nothing built.
 
         """
-        from glitchygames.fonts.loader import FontStartOutcome
+        from glitchygames.loading.loader import FontStartOutcome
 
         if outcome is FontStartOutcome.REFUSED:
             # A declared font is missing under --missing-fonts error (decision 15); the loader

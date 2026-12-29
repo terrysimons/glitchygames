@@ -192,7 +192,7 @@ The engine never reads font files it has not cataloged, except a game's own (lay
   doubles built from the hosts' documented responses, and read the core faces from a font
   cache that CI and the pre-push gate fill (decision 14).
 - Fetches happen at load, before the first scene, behind the wrapper game's loading screen (its
-  core is in sub-plan 3, `fonts/loader.py`), with a short timeout per source, never mid-frame and never during a
+  core is in sub-plan 3, `loading/loader.py`), with a short timeout per source, never mid-frame and never during a
   replay. A font first asked for mid-game is never fetched then: it resolves or falls back.
   Everything fetched is written under the engine's cache locations (`font_cache_root`), never a
   path built into the package (the owner, 2026-12-06). A recording

@@ -44,7 +44,7 @@ no httpx2). The test harness sets `GLITCHYGAMES_FONT_DOWNLOADS=never` and warms
 `front_end_capabilities`, so no test downloads or probes at its first font.
 
 A game's declared fonts (`Scene.FONTS`) that are not cached are fetched by the loading screen
-(`fonts/loader.py`, its docstring is the contract) before the game is built; one still missing
+(`loading/loader.py`, its docstring is the contract) before the game is built; one still missing
 then ends the run with `ExitCode.SERVICE_UNAVAILABLE` unless `--missing-fonts fallback`. A
 recording's header names each declared font as it resolved (`fonts`); its replay pins them in its
 engine context (`resolver.pin_fonts`) or refuses with `ExitCode.UNUSABLE_INPUT`, never fetching.

@@ -2,7 +2,7 @@
 
 plans/2026-12-05-font-library.md, sub-plan 3 (the owner's decision 1; the animated vignettes and
 polish are sub-plan 8's). ``LoadingScreen`` is the loader's ``FontScreens``
-(glitchygames/fonts/loader.py): the host makes one over the game's display surface. Rules:
+(glitchygames/loading/loader.py): the host makes one over the game's display surface. Rules:
 
 1. Everything is drawn on a plain, opaque background (``BACKGROUND_COLOR``) with the core face,
    Vera, through ``FontManager`` (never a face being downloaded: Vera is bundled, so it is what
@@ -89,13 +89,13 @@ from glitchygames.fonts.browser_hosts import face_unreadable_in_the_browser
 from glitchygames.fonts.credits import font_notices
 from glitchygames.fonts.font_licenses import ACCEPTED_FONT_LICENSES, license_name
 from glitchygames.fonts.font_manager import DEFAULT_FONT_NAME, FontManager, render_line
-from glitchygames.fonts.loader import (
+from glitchygames.fonts.scripts import scripts_in_plain_words
+from glitchygames.loading.loader import (
     BYTES_PER_KILOBYTE,
     face_site,
     planned_download_bytes,
     progress_line,
 )
-from glitchygames.fonts.scripts import scripts_in_plain_words
 from glitchygames.opacity import make_opaque
 from glitchygames.scenes.builtin_scenes.gamepad_choice import CONTINUE_BUTTONS, QUIT_BUTTONS
 
@@ -104,9 +104,9 @@ if TYPE_CHECKING:
 
     from glitchygames.fonts.catalog import FontEntry
     from glitchygames.fonts.font_manager import TextFont
-    from glitchygames.fonts.loader import ConsentChoice, DownloadChoice, SubstituteChoice
     from glitchygames.fonts.resolver import FontRequest
     from glitchygames.fonts.session import FetchProgress
+    from glitchygames.loading.loader import ConsentChoice, DownloadChoice, SubstituteChoice
 
 # Rule 5: the browser's prompt's buttons: its two answers, and the page turns of a paged list;
 # rule 3: the consent prompt's, its three answers and the same page turns

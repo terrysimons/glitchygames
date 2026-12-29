@@ -45,7 +45,7 @@ from scripts.measure_browser_frames import (
 )
 
 from glitchygames.browser_platform import BROWSER_PLATFORM
-from glitchygames.fonts.loading_screen import DOWNLOAD_CHOICE_KEYS
+from glitchygames.loading.loading_screen import DOWNLOAD_CHOICE_KEYS
 from tests.connected_child import PLAIN_PYTHON, connected_child, running_program
 
 if TYPE_CHECKING:

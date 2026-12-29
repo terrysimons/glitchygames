@@ -29,7 +29,7 @@ when inner frames run, never what they do.
 
 Before the inner game is built, the host makes its declared fonts ready: ``prepare_fonts``
 (blocking) or ``prepare_fonts_async`` (one awaited tick per loader frame, the browser) runs the
-wrapper's font loader (glitchygames/fonts/loader.py, whose docstring is the contract) on the
+wrapper's font loader (glitchygames/loading/loader.py, whose docstring is the contract) on the
 game's display, pumping the host's own doors each loader frame. The engine calls it after the CRT
 power-on and before ``_build_game``, so the game's constructors already find the downloaded fonts
 and a requested recording has not started: the loader is presentation, never recorded, and never
@@ -55,9 +55,9 @@ if TYPE_CHECKING:
     from datetime import datetime
 
     from glitchygames.audio.accounting import AudioFrameAccount
-    from glitchygames.fonts.loader import EventPump, FontStart, FontStartOutcome
     from glitchygames.input.devices import DeviceRegistry
     from glitchygames.input.state import InputSnapshot
+    from glitchygames.loading.loader import EventPump, FontStart, FontStartOutcome
     from glitchygames.replay.driver import FrameOverlay
     from glitchygames.scenes import Scene, SceneManager
     from glitchygames.sources import EngineSources, SourcesLifecycle
@@ -490,7 +490,7 @@ class GameHost:
     ) -> FontStartOutcome:
         """Make the inner game's declared fonts ready, blocking, before it is built.
 
-        The wrapper's font loader (glitchygames/fonts/loader.py ``prepare_fonts``) draws on
+        The wrapper's font loader (glitchygames/loading/loader.py ``prepare_fonts``) draws on
         ``screen`` and pumps these doors each loader frame; a plan with nothing missing returns
         at once, drawing nothing.
 
@@ -506,8 +506,8 @@ class GameHost:
 
         """
         # Imported here: a replay, which has no host, never loads the loader
-        from glitchygames.fonts.loader import prepare_fonts
-        from glitchygames.fonts.loading_screen import LoadingScreen
+        from glitchygames.loading.loader import prepare_fonts
+        from glitchygames.loading.loading_screen import LoadingScreen
 
         return prepare_fonts(
             start=start,
@@ -526,7 +526,7 @@ class GameHost:
         """Make the inner game's declared fonts ready one awaited tick per loader frame.
 
         As ``prepare_fonts``, for a host that must not block (a browser): the download session
-        runs on the running loop and each tick steps it (glitchygames/fonts/loader.py, rule 4).
+        runs on the running loop and each tick steps it (glitchygames/loading/loader.py, rule 4).
 
         Args:
             start: The engine's plan of the declared fonts, ``--missing-fonts`` and who can answer.
@@ -538,8 +538,8 @@ class GameHost:
             As ``prepare_fonts``.
 
         """
-        from glitchygames.fonts.loader import prepare_fonts_async
-        from glitchygames.fonts.loading_screen import LoadingScreen
+        from glitchygames.loading.loader import prepare_fonts_async
+        from glitchygames.loading.loading_screen import LoadingScreen
 
         return await prepare_fonts_async(
             start=start,

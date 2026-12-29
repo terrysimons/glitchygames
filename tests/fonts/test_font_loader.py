@@ -1,4 +1,4 @@
-"""Tests for the wrapper's font loader (glitchygames/fonts/loader.py) and its loading screen.
+"""Tests for the wrapper's font loader (glitchygames/loading/loader.py) and its loading screen.
 
 The loader runs in the host before the game is built (glitchygames/host.py ``prepare_fonts``):
 it fetches the declared fonts not on disk with a ``FontDownloadSession``, one slice per loader
@@ -45,7 +45,6 @@ from glitchygames.engine_context import EngineContext, current_context
 from glitchygames.events.game import GameEventManager
 from glitchygames.exit_codes import ExitCode
 from glitchygames.feature_flags import take_flag_options
-from glitchygames.fonts import loader as loader_module
 from glitchygames.fonts.catalog import (
     ENGINE_CATALOG_PATH,
     BundledSource,
@@ -80,7 +79,12 @@ from glitchygames.fonts.font_manager import (
     pygame_default_font_path,
     render_line,
 )
-from glitchygames.fonts.loader import (
+from glitchygames.fonts.resolver import FontRequest, missing_fonts, resolve_font_file
+from glitchygames.fonts.session import FetchProgress, FontDownloadSession
+from glitchygames.input.devices import CONTROLLER_COUNT_CALL, JOYSTICK_COUNT_CALL, EnumerationAnswer
+from glitchygames.input.stand_in_devices import StandInDeviceRegistry, stand_in_registry
+from glitchygames.loading import loader as loader_module
+from glitchygames.loading.loader import (
     BYTES_PER_KILOBYTE,
     CANCELLED_REASON,
     CONSENT_FILE_NAME,
@@ -109,8 +113,8 @@ from glitchygames.fonts.loader import (
     progress_line,
     remember_consent,
 )
-from glitchygames.fonts.loader import _session_for as session_for_the_decision
-from glitchygames.fonts.loading_screen import (
+from glitchygames.loading.loader import _session_for as session_for_the_decision
+from glitchygames.loading.loading_screen import (
     BACKGROUND_COLOR,
     BUNDLED_TERMS_NOTE,
     DETAIL_SIZE,
@@ -138,10 +142,6 @@ from glitchygames.fonts.loading_screen import (
     prompt_pages,
     wrapped,
 )
-from glitchygames.fonts.resolver import FontRequest, missing_fonts, resolve_font_file
-from glitchygames.fonts.session import FetchProgress, FontDownloadSession
-from glitchygames.input.devices import CONTROLLER_COUNT_CALL, JOYSTICK_COUNT_CALL, EnumerationAnswer
-from glitchygames.input.stand_in_devices import StandInDeviceRegistry, stand_in_registry
 from glitchygames.recording import (
     DEVICE_ENUMERATION_FIELD,
     DEVICES_HEADER_FIELD,
@@ -164,7 +164,7 @@ if TYPE_CHECKING:
     from pytest_mock import MockerFixture
 
     from glitchygames.engine import GameEngine
-    from glitchygames.fonts.loader import ConsentChoice, DownloadChoice, SubstituteChoice
+    from glitchygames.loading.loader import ConsentChoice, DownloadChoice, SubstituteChoice
     from glitchygames.scenes import Scene
 
 CHUNK_SIZE = 1024
@@ -1805,8 +1805,8 @@ class TestTheDownloadClientLoadsOnlyForASession:
         """
         closure = import_closure(
             entry_points=[
-                'glitchygames.fonts.loader',
-                'glitchygames.fonts.loading_screen',
+                'glitchygames.loading.loader',
+                'glitchygames.loading.loading_screen',
                 'glitchygames.engine.game_engine',
             ],
             followed_packages=frozenset({'glitchygames'}),

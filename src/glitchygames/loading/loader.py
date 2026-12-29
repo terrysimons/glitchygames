@@ -5,7 +5,7 @@ plans/2026-12-05-font-library.md, sub-plan 3 (the owner's decisions 1, 10, 11 an
 the CRT power-on: the fonts a game declares (``Scene.FONTS`` and a catalog ``--font-name``) are on
 disk before any of its code asks for one, and nothing here runs inside a game frame. This module
 decides and drives; it draws nothing itself. The screens are ``FontScreens``
-(glitchygames/fonts/loading_screen.py's ``LoadingScreen``).
+(glitchygames/loading/loading_screen.py's ``LoadingScreen``).
 
 Rules:
 
@@ -247,7 +247,7 @@ class FontStartOutcome(enum.StrEnum):
 
 
 class FontScreens(Protocol):
-    """What the loader shows (glitchygames/fonts/loading_screen.py ``LoadingScreen``).
+    """What the loader shows (glitchygames/loading/loading_screen.py ``LoadingScreen``).
 
     Each call draws one frame and presents it.
     """

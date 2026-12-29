@@ -30,7 +30,7 @@ runs inside a frame, so neither is recorded. The font step pumps the host's door
 frame and discards what it pumped (Esc cancels the downloads; a window close ends the run with
 nothing built); a
 missing font under `--missing-fonts error` ends it with `ExitCode.SERVICE_UNAVAILABLE`
-(`src/glitchygames/fonts/loader.py`). A replay has no host and runs neither.
+(`src/glitchygames/loading/loader.py`). A replay has no host and runs neither.
 
 ## One frame step
 
