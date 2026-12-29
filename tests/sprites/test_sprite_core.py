@@ -39,6 +39,11 @@ from glitchygames.sprites.bitmappy_sprite import SINGLETONS_SLOT
 from glitchygames.sprites.factory import SpriteFactory
 from glitchygames.sprites.pixel_utils import TRANSPARENCY_KEY_COLOR
 from glitchygames.sprites.sprite import sprite_counters
+from tests.sprites.frame_surface_reference import (
+    CountingColorMap,
+    inflate_pixel_by_pixel,
+    surface_identity,
+)
 from tests.ui.running_widgets_support import held_buttons, running_widgets
 
 if TYPE_CHECKING:
@@ -1127,6 +1132,74 @@ class TestBitmappySpriteInflate:
             [(0, 0, 0), (255, 255, 255)],
             [(255, 255, 255), (0, 0, 0)],
         ]
+
+
+INFLATE_COLORS = {
+    '#': (10, 20, 30),
+    '.': (200, 100, 50, 255),
+    '@': (255, 0, 255),
+    '~': (1, 2, 3, 77),
+    '\u2588': (255, 0, 255, 0),
+}
+INFLATE_CASES = {
+    'rectangle': (3, 2, ['#.@', '~\u2588#']),
+    'one-pixel': (1, 1, ['~']),
+    'missing-glyph': (2, 2, ['#?', '?.']),
+    'short-row': (3, 2, ['#.@', '#']),
+    'fewer-rows-than-height': (2, 3, ['#.']),
+    'empty': (0, 0, []),
+}
+MISSING_GLYPH_WARNING = pytest.mark.expected_log(
+    'WARNING', 'game.sprites', 'are not in the sprite', count=1
+)
+
+
+class TestBitmappySpriteInflateMatchesThePerPixelLoop:
+    """inflate writes its image in one array write, as its set_at loop wrote it."""
+
+    @pytest.mark.parametrize(
+        'case_name',
+        [
+            pytest.param(name, marks=MISSING_GLYPH_WARNING) if name == 'missing-glyph' else name
+            for name in INFLATE_CASES
+        ],
+    )
+    def test_image_is_the_per_pixel_image(self, case_name):
+        """The same size, flags and pixels, whatever the rows hold."""
+        width, height, rows = INFLATE_CASES[case_name]
+
+        image, rect = BitmappySprite.inflate(
+            width=width, height=height, pixels=rows, color_map=dict(INFLATE_COLORS)
+        )
+        reference = inflate_pixel_by_pixel(width, height, rows, INFLATE_COLORS)
+
+        assert surface_identity(image) == surface_identity(reference)
+        assert rect.size == (width, height)
+
+    def test_the_palette_is_read_once_per_distinct_glyph(self):
+        """Three glyphs in 2,304 pixels: three lookups, never one a pixel."""
+        color_map = CountingColorMap(INFLATE_COLORS)
+
+        BitmappySprite.inflate(width=48, height=48, pixels=['#.@' * 16] * 48, color_map=color_map)
+
+        assert color_map.lookups == 3
+
+    @MISSING_GLYPH_WARNING
+    def test_a_missing_glyph_is_reported_once_and_drawn_transparent(self, caplog):
+        """Both unknown glyphs in one warning; their pixels are the key."""
+        with caplog.at_level('WARNING', logger='game.sprites'):
+            image, _ = BitmappySprite.inflate(
+                width=2, height=1, pixels=['?!'], color_map=dict(INFLATE_COLORS)
+            )
+
+        messages = [record.getMessage() for record in caplog.records]
+        expected = (
+            "Pixel glyphs ['!', '?'] are not in the sprite's colors; "
+            'drawing them transparent (the key)'
+        )
+        assert messages == [expected]
+        assert image.get_at((0, 0)).a == 0
+        assert image.get_at((1, 0)).a == 0
 
 
 class TestBitmappySpriteStr:

@@ -32,9 +32,10 @@ import pygame
 import pytest
 
 from glitchygames.display_mode import set_display_mode
-from glitchygames.sprites import sprite_toml
+from glitchygames.sprites import BitmappySprite, sprite_toml
 from glitchygames.sprites.animated import AnimatedSprite
 from glitchygames.sprites.frame_surface import build_frame_surface
+from glitchygames.sprites.pixel_utils import create_surface_from_colors
 from glitchygames.sprites.sprite_toml import (
     parse_sprite_toml,
     split_sprite_text,
@@ -72,8 +73,11 @@ from tests.repository_sprite_files import (
     repository_sprite_file_id,
 )
 from tests.sprites.frame_surface_reference import (
+    canvas_surface_pixel_by_pixel,
     frame_pixels_per_pixel,
     frame_surface_pixel_by_pixel,
+    glyph_rows_of_pixels,
+    inflate_pixel_by_pixel,
     loaded_image_pixel_by_pixel,
     surface_identity,
 )
@@ -745,6 +749,33 @@ def test_every_loaded_frame_image_is_the_per_pixel_image(sprite_file):
             assert surface_identity(frame.read_only_image) == surface_identity(reference), (
                 f'{repository_sprite_file_id(sprite_file)} {animation_name}[{frame_index}]'
             )
+
+
+@pytest.mark.usefixtures('display')
+@pytest.mark.parametrize('sprite_file', ACTUAL_SPRITE_FILES, ids=repository_sprite_file_id)
+def test_every_frame_inflates_and_paints_as_the_per_pixel_loops_did(sprite_file):
+    """``BitmappySprite.inflate`` and Bitmappy's canvas surface match their ``set_at`` loops.
+
+    Every frame of every repository sprite, as glyph rows (``inflate``) and as the canvas's
+    pixel list (``create_surface_from_colors``): size, kind and every pixel.
+    """
+    sprite = AnimatedSprite(str(sprite_file))
+    for animation_name, frames in sprite.animations.items():
+        for frame_index, frame in enumerate(frames):
+            width, height = frame.get_size()
+            pixels = frame.read_only_pixels
+            rows, color_map = glyph_rows_of_pixels(width, height, pixels)
+            where = f'{repository_sprite_file_id(sprite_file)} {animation_name}[{frame_index}]'
+            inflated, _ = BitmappySprite.inflate(
+                width=width, height=height, pixels=rows, color_map=color_map
+            )
+            assert surface_identity(inflated) == surface_identity(
+                inflate_pixel_by_pixel(width, height, rows, color_map)
+            ), where
+            painted = create_surface_from_colors(width=width, height=height, colors=pixels)
+            assert surface_identity(painted) == surface_identity(
+                canvas_surface_pixel_by_pixel(width, height, pixels)
+            ), where
 
 
 @pytest.mark.usefixtures('display')

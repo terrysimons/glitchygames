@@ -106,7 +106,9 @@ glyph and shares one tuple per color, whatever the pixel count) and *plan to fra
 result is byte for byte what the per-pixel loops built; the plan's pixels are tuple for tuple what
 `extract_pixel_colors` and `convert_pixels_to_*` gave (both checked on every repository sprite frame,
 `tests/test_workspace_sprite_files.py`). `scripts/benchmark_sprite_cache.py` times a cold load
-stage by stage.
+stage by stage. A static sprite's image (`BitmappySprite.inflate`) and Bitmappy's canvas surfaces
+(`pixel_utils.create_surface_from_colors`, from a list of pixel colors: the editor's frame image
+and film-strip surface) are written the same way, and so is the alpha slider's border.
 
 A frame's `image` and `pixels` copy the shared surface and pixels on their first read
 (copy-on-write), so whatever a game or the editor then does with them, drawing into the surface

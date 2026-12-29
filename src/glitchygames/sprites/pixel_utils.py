@@ -663,25 +663,79 @@ def create_alpha_surface(
     height: int,
     pixel_lines: Sequence[str],
     color_map: Mapping[str, tuple[int, ...]],
+    *,
+    unreached: tuple[int, ...] = TRANSPARENCY_KEY_COLOR,
 ) -> pygame.Surface:
     """Create a per-pixel alpha surface from TOML pixel data, written in one array write.
 
     A glyph the palette lacks is transparent; an RGB color is opaque.
+
+    Args:
+        width: The surface's width.
+        height: The surface's height.
+        pixel_lines: The glyph rows.
+        color_map: Glyph to color.
+        unreached: What a pixel no row reaches is (the transparency key unless a caller says).
 
     Returns:
         pygame.Surface with SRCALPHA.
 
     """
     surface = pygame.Surface((width, height), pygame.SRCALPHA)
-    surface.fill(TRANSPARENCY_KEY_COLOR)
+    surface.fill(unreached)
     if width * height:
         rgba = glyph_codes_to_rgba(
             codes=_glyph_codes(width=width, height=height, pixel_lines=pixel_lines),
             color_map=color_map,
             rgba_of_color=_with_alpha,
-            unreached=TRANSPARENCY_KEY_COLOR,
+            unreached=unreached,
         )
         write_rgba_rows(surface=surface, width=width, rgba=rgba)
+    return surface
+
+
+def create_surface_from_colors(
+    *,
+    width: int,
+    height: int,
+    colors: Sequence[Sequence[int]],
+) -> pygame.Surface:
+    """Create a per-pixel alpha surface from row-major colors, written in one array write.
+
+    A color is (red, green, blue) (opaque) or (red, green, blue, alpha), mixed as they come. The
+    colors past width x height are ignored; a pixel they do not reach stays fully transparent
+    black, as a new per-pixel alpha surface is (what the ``set_at`` loop this replaced left).
+
+    Args:
+        width: The surface's width.
+        height: The surface's height.
+        colors: The colors, row by row.
+
+    Returns:
+        pygame.Surface with SRCALPHA.
+
+    """
+    surface = pygame.Surface((width, height), pygame.SRCALPHA)
+    wanted = colors[: width * height]
+    if not wanted:
+        return surface
+    try:
+        distinct = list(dict.fromkeys(wanted))
+    except TypeError:  # colors held as lists: tuples, as a dictionary key needs
+        wanted = [tuple(color) for color in wanted]
+        distinct = list(dict.fromkeys(wanted))
+    # The cost follows the distinct colors, not the pixels: each is made RGBA once, and each pixel
+    # is only its color's number
+    number_of = {color: number for number, color in enumerate(distinct)}
+    numbers = np.fromiter(map(number_of.__getitem__, wanted), dtype=np.intp, count=len(wanted))
+    rgba_palette = np.array([_with_alpha(tuple(color)) for color in distinct], dtype=np.uint8)
+    write_rgba_rows(surface=surface, width=width, rgba=rgba_palette[numbers])
+    return surface
+    if {len(color) for color in wanted} == {RGBA_COMPONENT_COUNT}:
+        rgba = np.array(wanted, dtype=np.uint8)
+    else:
+        rgba = np.array([_with_alpha(tuple(color)) for color in wanted], dtype=np.uint8)
+    write_rgba_rows(surface=surface, width=width, rgba=rgba)
     return surface
 
 
