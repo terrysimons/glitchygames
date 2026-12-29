@@ -467,7 +467,7 @@ Added by `GameEventManager.args()` in `src/glitchygames/events/game.py`.
   the dummy driver), the log and standard error say it; the game then exits with
   `ExitCode.SERVICE_UNAVAILABLE`, so CI fails. `fallback` starts the game, each missing font
   logged once and drawn by the fallback font. The owner's decision 15 (2026-12-06); the loader is
-  `src/glitchygames/loading/loader.py`, whose docstring is the contract. A replay never runs the
+  `src/glitchygames/fonts/font_loader.py`, whose docstring is the contract. A replay never runs the
   loader and never takes a recorded value of this option (`REPLAY_LOCAL_OPTIONS`)
 
 #### Midi Options

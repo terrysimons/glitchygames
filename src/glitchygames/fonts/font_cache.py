@@ -26,7 +26,7 @@ and app name. The rules:
    as it does for the sound cache. Nothing else here knows about the browser's storage.
 5. A file with no bundled source and no valid cached copy has no path (None): lookups never
    fetch. The loading screen fetches a game's declared fonts before it is built
-   (glitchygames/loading/loader.py, through ``session``), and ``fill`` fetches for the tools.
+   (glitchygames/fonts/font_loader.py, through ``session``), and ``fill`` fetches for the tools.
 6. Fetched bytes are stored by ``store_fetched`` (a font file) and by
    ``font_licenses.store_artifact`` (a license artifact) at the same place a bundled file is
    cached or an artifact is looked up, under the cache root only (never a path built from the
@@ -67,7 +67,7 @@ the tests all call these functions, so they never disagree. Results are frozen p
    clear that names it. So a caller clearing one game's faces names in ``keep_font_ids`` every
    face it must keep (the other games' declared faces, the engine's core faces); then the other
    games' faces stay. No clear forgets the player's
-   remembered consent (``<root>/fonts/font-consent.toml``, glitchygames/loading/loader.py rule 2):
+   remembered consent (``<root>/fonts/font-consent.toml``, fonts/font_loader.py rule 2):
    it is the player's answer, not a copy of anything a fill could fetch again, and forgetting it
    would ask about a face the player declined for good on the next launch; it is not of a cache
    file's shape, so rule 7 already keeps it.

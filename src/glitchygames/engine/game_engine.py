@@ -236,9 +236,10 @@ if TYPE_CHECKING:
     from glitchygames.audio.startup import StartupSounds
     from glitchygames.audio.voices import ChannelPartition
     from glitchygames.crt_power_on_sound import CrtPowerOnSound
+    from glitchygames.fonts.font_loader import FontStart
     from glitchygames.input.devices import OpenedController, ReplayDeviceRegistry
     from glitchygames.input.state import InputSnapshot
-    from glitchygames.loading.loader import FontStart, FontStartOutcome, LineLoadStep
+    from glitchygames.loading.loader import LineLoadStep, LoadOutcome, LoadStage
     from glitchygames.sources import EngineSources
 
 LOG: logging.Logger = logging.getLogger('game.engine')
@@ -4673,13 +4674,11 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
                         )
                     )
                     load_steps = self._load_steps_after_the_power_on()
-                if self.host is not None and not self._fonts_let_the_game_start(
-                    outcome=await self.host.prepare_fonts_async(
-                        start=font_start,
-                        screen=self.screen,
+                if self.host is not None and not self._loading_let_the_game_start(
+                    outcome=await self.host.load_before_the_game_async(
+                        stages=self._load_stages(font_start=font_start, load_steps=load_steps),
                         wait_for_tick=wait_for_tick,
                         pump_events=self._pump_before_the_game(inner=self.host.sources).pump_events,
-                        steps=load_steps,
                     )
                 ):
                     return
@@ -4865,12 +4864,10 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
                 )
             )
             load_steps = self._load_steps_after_the_power_on()
-        if self.host is not None and not self._fonts_let_the_game_start(
-            outcome=self.host.prepare_fonts(
-                start=font_start,
-                screen=self.screen,
+        if self.host is not None and not self._loading_let_the_game_start(
+            outcome=self.host.load_before_the_game(
+                stages=self._load_stages(font_start=font_start, load_steps=load_steps),
                 pump_events=self._pump_before_the_game(inner=self.host.sources).pump_events,
-                steps=load_steps,
             )
         ):
             return
@@ -4943,7 +4940,7 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
     def _load_steps_after_the_power_on(self: Self) -> tuple[LineLoadStep, ...]:
         """Return the pre-game work the loading screen runs after the power-on, in order.
 
-        The declared sounds' compile (glitchygames/loading/loader.py, rule 8). Only where the
+        The declared sounds' compile (glitchygames/loading/loader.py, rule 3). Only where the
         power-on played: a run without it (a replay, a recording, the dummy driver) compiles them
         in ``_build_game`` where it always did.
 
@@ -5083,17 +5080,17 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
     def _font_start(self: Self) -> FontStart:
         """Plan the game's declared fonts, beside its declared sounds (``Scene.FONTS``).
 
-        The plan (glitchygames/loading/loader.py ``plan_declared_fonts``) is what the host's loader
-        fetches before the game is built. An id in no catalog raises ``UnknownFontError`` here,
-        inside the crash boundary, before the power-on plays (a programmer's error, refused at
-        start as an undeclarable sound is).
+        The plan (glitchygames/fonts/font_loader.py ``plan_declared_fonts``) is what the host's
+        loader fetches before the game is built. An id in no catalog raises ``UnknownFontError``
+        here, inside the crash boundary, before the power-on plays (a programmer's error, refused
+        at start as an undeclarable sound is).
 
         Returns:
             The plan with ``--missing-fonts``, the command the report's fixes name, whether a
             player can answer the window (not ``--headless``, not the dummy driver), and whether
             the player chooses before any download (the browser: the loader's rule 7).
         """
-        from glitchygames.loading.loader import (
+        from glitchygames.fonts.font_loader import (
             FontStart,
             MissingFontsPolicy,
             asks_before_downloading,
@@ -5116,8 +5113,34 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             asks_before_downloading=asks_before_downloading(),
         )
 
-    def _fonts_let_the_game_start(self: Self, *, outcome: FontStartOutcome) -> bool:
-        """Act on how the host's font step ended (glitchygames/loading/loader.py, rules 3 and 5).
+    def _load_stages(
+        self: Self, *, font_start: FontStart, load_steps: tuple[LineLoadStep, ...]
+    ) -> tuple[LoadStage, ...]:
+        """Return the host's pre-game work, in order: the declared fonts, then the steps.
+
+        Each stage draws on the game's display surface (glitchygames/loading/loader.py, rule 1):
+        the fonts on their own screens (glitchygames/fonts/font_loader.py), the steps' lines on
+        the generic one.
+
+        Args:
+            font_start: The plan of the declared fonts (``_font_start``).
+            load_steps: The other pre-game work (``_load_steps_after_the_power_on``).
+
+        Returns:
+            The stages for ``GameHost.load_before_the_game``.
+        """
+        from glitchygames.fonts.font_loader import font_stage
+        from glitchygames.fonts.font_loading_screen import FontLoadingScreen
+        from glitchygames.loading.loader import steps_stage
+        from glitchygames.loading.loading_screen import LoadingScreen
+
+        return (
+            font_stage(start=font_start, screens=FontLoadingScreen(screen=self.screen)),
+            steps_stage(steps=load_steps, screens=LoadingScreen(screen=self.screen)),
+        )
+
+    def _loading_let_the_game_start(self: Self, *, outcome: LoadOutcome) -> bool:
+        """Act on how the host's pre-game work ended (glitchygames/loading/loader.py, rule 1).
 
         Args:
             outcome: The host's answer.
@@ -5127,13 +5150,13 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             ends normally with nothing built.
 
         """
-        from glitchygames.loading.loader import FontStartOutcome
+        from glitchygames.loading.loader import LoadOutcome
 
-        if outcome is FontStartOutcome.REFUSED:
+        if outcome is LoadOutcome.REFUSED:
             # A declared font is missing under --missing-fonts error (decision 15); the loader
             # logged and showed (or wrote) the report
             exit_with(exit_code=ExitCode.SERVICE_UNAVAILABLE)
-        return outcome is FontStartOutcome.START
+        return outcome is LoadOutcome.START
 
     def _prepared_startup_sounds(self: Self) -> StartupSounds | None:
         """Make, once, the compile of the game's declared sounds (``Scene.SOUNDS``).

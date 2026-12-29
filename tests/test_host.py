@@ -33,6 +33,13 @@ from glitchygames.fonts.catalog import (
 )
 from glitchygames.fonts.fetch import font_client
 from glitchygames.fonts.font_cache import FONT_CACHE_ROOT_VARIABLE
+from glitchygames.fonts.font_loader import (
+    FontPlan,
+    FontStart,
+    MissingFontsPolicy,
+    font_stage,
+)
+from glitchygames.fonts.font_loading_screen import FontLoadingScreen
 from glitchygames.fonts.resolver import FontRequest
 from glitchygames.game_frames import restart_game_frame_clock
 from glitchygames.host import (
@@ -45,8 +52,7 @@ from glitchygames.host import (
 from glitchygames.input.devices import ReplayDeviceRegistry
 from glitchygames.input.state import IDLE_INPUT
 from glitchygames.live_sources import LiveSources
-from glitchygames.loading.loader import FontPlan, FontStart, FontStartOutcome, MissingFontsPolicy
-from glitchygames.loading.loading_screen import LoadingScreen
+from glitchygames.loading.loader import LoadOutcome, LoadStage
 from glitchygames.scenes import Scene, SceneManager
 from glitchygames.sources import install_sources
 from glitchygames.state.sandbox import MemorySaveManager
@@ -1037,16 +1043,23 @@ def font_start(*, requests: tuple[FontRequest, ...] = ()) -> FontStart:
     )
 
 
+def font_stages(*, start: FontStart, screen: pygame.Surface) -> tuple[LoadStage, ...]:
+    """Return the engine's font stage over a screen (``GameEngine._load_stages``'s first)."""
+    return (font_stage(start=start, screens=FontLoadingScreen(screen=screen)),)
+
+
 class TestHostFontStep:
-    """GameHost.prepare_fonts runs the wrapper's font loader on the host's own doors."""
+    """GameHost.load_before_the_game runs the font stage on the host's own doors."""
 
     def test_nothing_missing_starts_at_once_pumping_nothing(self):
         doors = RecordingDoors()
         host = GameHost(sources=HostSources(inner=doors))
 
-        outcome = host.prepare_fonts(start=font_start(), screen=pygame.Surface((32, 32)))
+        outcome = host.load_before_the_game(
+            stages=font_stages(start=font_start(), screen=pygame.Surface((32, 32)))
+        )
 
-        assert outcome is FontStartOutcome.START
+        assert outcome is LoadOutcome.START
         assert doors.calls == []
 
     def test_the_async_step_with_nothing_missing_awaits_no_tick(self):
@@ -1060,12 +1073,13 @@ class TestHostFontStep:
             return 0.0
 
         outcome = asyncio.run(
-            host.prepare_fonts_async(
-                start=font_start(), screen=pygame.Surface((32, 32)), wait_for_tick=wait_for_tick
+            host.load_before_the_game_async(
+                stages=font_stages(start=font_start(), screen=pygame.Surface((32, 32))),
+                wait_for_tick=wait_for_tick,
             )
         )
 
-        assert outcome is FontStartOutcome.START
+        assert outcome is LoadOutcome.START
         assert ticks == []
         assert doors.calls == []
 
@@ -1092,14 +1106,16 @@ class TestHostFontStep:
             side_effect=lambda: font_client(transport=hosts.transport()),
         )
         mocker.patch('glitchygames.clock.raw_sleep')
-        draw = mocker.spy(LoadingScreen, 'draw_progress')
+        draw = mocker.spy(FontLoadingScreen, 'draw_progress')
         doors = RecordingDoors()
         host = GameHost(sources=HostSources(inner=doors))
         screen = required(pygame.display.get_surface(), what='the harness display')
 
-        outcome = host.prepare_fonts(start=font_start(requests=(request,)), screen=screen)
+        outcome = host.load_before_the_game(
+            stages=font_stages(start=font_start(requests=(request,)), screen=screen)
+        )
 
-        assert outcome is FontStartOutcome.START
+        assert outcome is LoadOutcome.START
         pumps = [name for name, _ in doors.calls if name == 'pump_events']
         assert len(pumps) == draw.call_count >= 1
         assert all(call.args[0].screen is screen for call in draw.call_args_list)

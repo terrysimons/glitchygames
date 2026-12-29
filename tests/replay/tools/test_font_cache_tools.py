@@ -46,8 +46,8 @@ from glitchygames.fonts.font_cache import (
     ensure_cached,
 )
 from glitchygames.fonts.font_licenses import verify_artifact
+from glitchygames.fonts.font_loader import CONSENT_FILE_NAME
 from glitchygames.fonts.resolver import game_catalog
-from glitchygames.loading.loader import CONSENT_FILE_NAME
 from glitchygames.replay.tools import command, font_cache_tools
 from glitchygames.replay.tools.font_cache_tools import (
     font_cache_clear_on_the_game,

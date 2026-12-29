@@ -103,8 +103,8 @@ TRACE_CATEGORIES: Final = (
     'gpu',
 )
 # The key that answers the font loader's download prompt with Download (glitchygames/fonts/
-# loading_screen.py: D or 1), as DevTools' Input.dispatchKeyEvent takes it: its DOM key and code,
-# and the legacy keyCode Emscripten hands SDL
+# font_loading_screen.py: D or 1), as DevTools' Input.dispatchKeyEvent takes it: its DOM key and
+# code, and the legacy keyCode Emscripten hands SDL
 DOWNLOAD_KEY: Final = {'key': 'd', 'code': 'KeyD', 'windowsVirtualKeyCode': 68}
 # Why the page cannot go on, for each loader screen the page's driver does not answer
 # (frame_phase_probe.LOADER_SCREENS but the download prompt)

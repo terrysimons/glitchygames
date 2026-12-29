@@ -45,6 +45,7 @@ from glitchygames.engine.game_engine import CURRENT_ENGINE_SLOT
 from glitchygames.engine_context import current_context
 from glitchygames.exit_codes import ExitCode
 from glitchygames.fonts import FontManager
+from glitchygames.fonts import font_loader as loader_module
 from glitchygames.fonts.catalog import CORE_FACE_IDS, FontEntry, download_url, engine_catalog
 from glitchygames.fonts.downloads import FONT_DOWNLOADS_VARIABLE
 from glitchygames.fonts.fetch import font_client
@@ -60,7 +61,6 @@ from glitchygames.fonts.resolver import (
     missing_fonts,
 )
 from glitchygames.input.input_devices import InputMode
-from glitchygames.loading import loader as loader_module
 from glitchygames.logical_names import logical_name
 from glitchygames.recording import FONTS_HEADER_FIELD, post_input_event
 from glitchygames.replay.tools.font_cache_tools import (
@@ -1045,9 +1045,9 @@ def _title_line(supervisor: CaptureThenQuit) -> CenteredLineSprite:
 class TestTheEngineDownloadsTheGamesFace:
     """From an empty font cache, the engine's own download layer makes Tiny5 ready, then draws it.
 
-    The loader (loading/loader.py), its download session (fonts/session.py), the fetcher and the
-    cache's verified write all run as in a player's first launch; only the network is a double
-    (tests/fonts/font_hosts.py) serving the bytes the catalog pins.
+    The font loader (fonts/font_loader.py), its download session (fonts/session.py), the fetcher
+    and the cache's verified write all run as in a player's first launch; only the network is a
+    double (tests/fonts/font_hosts.py) serving the bytes the catalog pins.
     """
 
     @pytest.mark.draws_frames

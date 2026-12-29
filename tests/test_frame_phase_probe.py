@@ -104,13 +104,13 @@ class TestWrappedNames:
         assert isinstance(getattr(pacer, frame_phase_probe.PACER_TICK_COUNT), int)
 
     def test_every_loader_screen_the_probe_announces_is_a_screen_of_the_loader(self):
-        """Each is a method of the loader's FontScreens protocol and of its LoadingScreen."""
-        from glitchygames.loading.loader import FontScreens
-        from glitchygames.loading.loading_screen import LoadingScreen
+        """Each is a method of the font flow's FontScreens protocol and of its screen."""
+        from glitchygames.fonts.font_loader import FontScreens
+        from glitchygames.fonts.font_loading_screen import FontLoadingScreen
 
         for name in frame_phase_probe.LOADER_SCREENS:
             assert callable(getattr(FontScreens, name, None)), name
-            assert callable(getattr(LoadingScreen, name, None)), name
+            assert callable(getattr(FontLoadingScreen, name, None)), name
 
 
 class StandInScreens:
@@ -169,21 +169,21 @@ class TestLoaderScreenAnnouncements:
         assert report['loader_screens'] == ['download_answer']
 
     def test_installing_announces_every_waiting_screen_of_the_loading_screen(self, mocker):
-        """Installing wraps each of LoadingScreen's LOADER_SCREENS (restored after the test)."""
-        from glitchygames.loading.loading_screen import LoadingScreen
+        """Installing wraps each of FontLoadingScreen's LOADER_SCREENS (restored after the test)."""
+        from glitchygames.fonts.font_loading_screen import FontLoadingScreen
 
         originals = {
-            name: getattr(LoadingScreen, name) for name in frame_phase_probe.LOADER_SCREENS
+            name: getattr(FontLoadingScreen, name) for name in frame_phase_probe.LOADER_SCREENS
         }
         for name, original in originals.items():
-            mocker.patch.object(LoadingScreen, name, original)
+            mocker.patch.object(FontLoadingScreen, name, original)
         probe = frame_phase_probe.FrameProbe(
             measure_seconds=0.0, warmup_seconds=0.0, scene_name=None, emit=lambda _line: None
         )
 
         probe._wrap_loader_screens()
 
-        wrapped = {name: getattr(LoadingScreen, name) for name in originals}
+        wrapped = {name: getattr(FontLoadingScreen, name) for name in originals}
         assert all(wrapped[name] is not originals[name] for name in originals)
         assert all(wrapped[name].__wrapped__ is originals[name] for name in originals)
 

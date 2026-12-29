@@ -483,7 +483,7 @@ FEATURE_FLAGS: MappingProxyType[str, FeatureFlag] = MappingProxyType(
             ),
             # Available everywhere: the browser downloads its fonts too (decision 11 of
             # plans/2026-12-06-font-library-3-fetcher-and-cache-tools.md, Task 17), through the
-            # page's fetch and after its player says yes (loading/loader.py)
+            # page's fetch and after its player says yes (fonts/font_loader.py)
             default=True,
             kind=FlagKind.KILL_SWITCH,
             effect=FlagEffect.EXTERNAL,

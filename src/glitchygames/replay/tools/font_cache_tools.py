@@ -36,7 +36,7 @@ The rules:
 4. A fetch-only face (its license forbids our redistributing it) is fetched only when its terms
    were accepted: ``--accept-terms FACE_ID`` naming it (the operator's yes), passed to the API's
    ``accepted_terms``, which refuses it otherwise. The player's remembered consent file keeps only
-   "don't ask again" answers (glitchygames/loading/loader.py rule 2): a face the player said yes to
+   "don't ask again" answers (fonts/font_loader.py rule 2): a face the player said yes to
    was downloaded then, and a fill counts it kept, so no other remembered yes exists.
 5. A fill reports, from the API's result, what it kept, copied and fetched, and each face it
    could not make ready, one line each with every reason (the download session logs its failures

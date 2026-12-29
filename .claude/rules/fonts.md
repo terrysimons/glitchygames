@@ -45,8 +45,9 @@ no httpx2). The test harness sets `GLITCHYGAMES_FONT_DOWNLOADS=never` and warms
 `front_end_capabilities`, so no test downloads or probes at its first font.
 
 A game's declared fonts (`Scene.FONTS`) that are not cached are fetched by the loading screen
-(`loading/loader.py`, its docstring is the contract; generic pre-game work since 2026-12-29: the
-declared sounds' compile is its second step) before the game is built; one still missing
+(`fonts/font_loader.py`, its docstring is the contract, run as the first stage of the generic
+loader `loading/loader.py` since 2026-12-29; the declared sounds' compile is its second step; the
+screens are `fonts/font_loading_screen.py`) before the game is built; one still missing
 then ends the run with `ExitCode.SERVICE_UNAVAILABLE` unless `--missing-fonts fallback`. A
 recording's header names each declared font as it resolved (`fonts`); its replay pins them in its
 engine context (`resolver.pin_fonts`) or refuses with `ExitCode.UNUSABLE_INPUT`, never fetching.
@@ -54,7 +55,7 @@ So `glitchygames verify` (and any golden or demo replay) of a game whose fonts a
 (Brave Adventurer's Tiny5) needs a filled font cache: run `nox -s font-cache` first on a machine
 whose cache lacks them, or its recordings refuse, naming `font-cache-fill`.
 
-In the browser the player chooses first (`loader.py` rule 7: Download / Play without, a failed
+In the browser the player chooses first (`font_loader.py` rule 7: Download / Play without, a failed
 download offers substitute fonts); the font cache root is kept in IndexedDB
 (`browser/browser_storage.py` `mount_engine_caches`), the session runs only on the running loop
 with no thread, and a host that refuses cross-site reads is skipped (`fetch.py` rule 12,

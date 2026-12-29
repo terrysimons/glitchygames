@@ -23,14 +23,15 @@ unpaced (`GameHost.run_async`, `src/glitchygames/host.py`).
 ## Before the first frame
 
 A live run's host gets the game ready before the loop starts (`GameEngine._run_game`, and
-`start_async` the same way): the CRT power-on plays, then the host's font step
-(`GameHost.prepare_fonts`, or `prepare_fonts_async` in a browser) fetches the declared fonts not on
-disk behind a loading screen, then the game is built and a requested recording starts. Neither
+`start_async` the same way): the CRT power-on plays, then the host's loader stages
+(`GameHost.load_before_the_game`, or `load_before_the_game_async` in a browser): the font stage
+fetches the declared fonts not on disk behind a loading screen, then the declared sounds' compile
+runs on the same screen; then the game is built and a requested recording starts. Neither
 runs inside a frame, so neither is recorded. The font step pumps the host's doors each loader
 frame and discards what it pumped (Esc cancels the downloads; a window close ends the run with
 nothing built); a
 missing font under `--missing-fonts error` ends it with `ExitCode.SERVICE_UNAVAILABLE`
-(`src/glitchygames/loading/loader.py`). A replay has no host and runs neither.
+(`src/glitchygames/fonts/font_loader.py`; the stages are `src/glitchygames/loading/loader.py`). A replay has no host and runs neither.
 
 ## One frame step
 
