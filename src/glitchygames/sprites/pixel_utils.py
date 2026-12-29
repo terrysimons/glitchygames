@@ -776,12 +776,6 @@ def create_surface_from_colors(
     rgba_palette = np.array([_with_alpha(tuple(color)) for color in distinct], dtype=np.uint8)
     write_rgba_rows(surface=surface, width=width, rgba=rgba_palette[numbers])
     return surface
-    if {len(color) for color in wanted} == {RGBA_COMPONENT_COUNT}:
-        rgba = np.array(wanted, dtype=np.uint8)
-    else:
-        rgba = np.array([_with_alpha(tuple(color)) for color in wanted], dtype=np.uint8)
-    write_rgba_rows(surface=surface, width=width, rgba=rgba)
-    return surface
 
 
 # An opaque frame's surface format, the same on every display: 32-bit RGB, no alpha channel. A
