@@ -988,6 +988,13 @@ Found while fixing that review (2026-10-27):
   - Not yet run by anyone: `scripts/ai_behaviour/capture.py` on a real diverging recording end
     to end (its tests patch the entry point), and `scripts/frame_phase_probe.py` on a desktop
     run that ends with an exit code other than SUCCESS.
+- [ ] **Browser probe: what the triage scripts did that `scripts/browser_probe.py` does not yet**
+  (2026-12-29; the probe is documented in docs/quality/performance.md): no cProfile window and
+  no synthetic per-blit benchmark (the old `stage_probe.py`'s `--profile` and `bench_blits`: the
+  per-blit timer now covers the real blits), no opaque-sky experiment switch (a one-off, the
+  fix shipped), the page hooks see only a ScriptProcessorNode (an AudioWorklet game shows no
+  audio), and `run` has not been run in headed Chrome by its builder (its tests drive a
+  stand-in DevTools server): run it once on a game and compare with a known stall.
 - [ ] **Every format's version number is a member of a string enumeration** (the owner, 2026-11-25: "Any
   formats we create need to have their integer based version #s in a string enumeration for
   ease-of-refactor"). Members named for what changed; files keep the same integers, so nothing committed

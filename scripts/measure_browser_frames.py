@@ -65,10 +65,12 @@ from scripts.build_browser_bundle import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Generator, Sequence
+    from collections.abc import Awaitable, Callable, Generator, Sequence
 
     from websockets.asyncio.client import ClientConnection
 
+# How another tool drives the page (``run_chrome``'s ``drive``): DevTools' port in, report out
+type PageDriver = Callable[[int], Awaitable[dict[str, Any]]]
 # Where Chrome is looked for when --chrome is not given, in order
 CHROME_CANDIDATES: Final = (
     '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
@@ -599,12 +601,14 @@ def write_measurement_bundle(
     game: str,
     output_directory: Path,
     game_arguments: list[str],
-    probe_settings: dict[str, object],
+    probe_settings: dict[str, object] | None,
 ) -> None:
     """Write the game's bundle with the probe beside boot.py and switched on in its config.
 
     The Pyodide every game shares is written beside the bundle (``pyodide/``), so serve the
-    folder holding both.
+    folder holding both. ``probe_settings=None`` writes the bundle without the probe, as a player
+    gets it (scripts/browser_probe.py measures audio and main-thread load that way: the probe's
+    own timing would be part of what it measures).
     """
     fetched = fetch_bundle_files()
     write_pyodide(
@@ -617,7 +621,8 @@ def write_measurement_bundle(
         fetched=fetched,
         arguments=game_arguments,
     )
-    add_frame_probe(bundle_directory=output_directory, probe_settings=probe_settings)
+    if probe_settings is not None:
+        add_frame_probe(bundle_directory=output_directory, probe_settings=probe_settings)
 
 
 def add_frame_probe(*, bundle_directory: Path, probe_settings: dict[str, object]) -> None:
@@ -774,10 +779,15 @@ class ChromeRun(BaseModel):
     in_container: bool = False
     # Hosts the page cannot reach (chrome_command): the load check blocks the ones it must not use
     blocked_hosts: tuple[str, ...] = ()
+    # More Chrome flags (scripts/browser_probe.py's: keep a visible window's page unthrottled)
+    extra_arguments: tuple[str, ...] = ()
 
 
-def run_chrome(*, run: ChromeRun) -> dict[str, Any]:
+def run_chrome(*, run: ChromeRun, drive: PageDriver | None = None) -> dict[str, Any]:
     """Start Chrome with a throwaway profile, measure the page, and stop Chrome's whole group.
+
+    ``drive`` replaces the frame measurement with another way to drive the page (it takes
+    DevTools' port and returns the run's report): scripts/browser_probe.py's.
 
     Returns:
         The probe's report.
@@ -795,13 +805,17 @@ def run_chrome(*, run: ChromeRun) -> dict[str, Any]:
         # error (where it prints its DevTools address) once it is reaped. It ends with this
         # process however that ends: nothing else would end it
         chrome_process = start_command(
-            command=chrome_command(
-                chrome=run.chrome,
-                profile_directory=Path(profile),
-                headed=run.headed,
-                in_container=run.in_container,
-                blocked_hosts=run.blocked_hosts,
-            ),
+            command=[
+                *chrome_command(
+                    chrome=run.chrome,
+                    profile_directory=Path(profile),
+                    headed=run.headed,
+                    in_container=run.in_container,
+                    blocked_hosts=run.blocked_hosts,
+                ),
+                # Chrome reads a switch wherever it stands on its command line
+                *run.extra_arguments,
+            ],
             environment=os.environ,
             output=discarded,
             errors=ErrorOutput.PIPED,
@@ -811,7 +825,9 @@ def run_chrome(*, run: ChromeRun) -> dict[str, Any]:
             if chrome_process.stderr is None:  # pragma: no cover - errors=PIPED always gives one
                 message = 'Chrome was started without a standard error pipe'
                 raise RuntimeError(message)
-            return asyncio.run(measure_with_chrome(chrome_errors=chrome_process.stderr, run=run))
+            return asyncio.run(
+                measure_with_chrome(chrome_errors=chrome_process.stderr, run=run, drive=drive)
+            )
         finally:
             stop_command(process=chrome_process)
 
@@ -872,8 +888,12 @@ async def devtools_targets_when_answered(*, devtools_port: int) -> list[dict[str
     return await in_daemon_thread(functools.partial(devtools_targets, devtools_port=devtools_port))
 
 
-async def measure_with_chrome(*, chrome_errors: IO[str], run: ChromeRun) -> dict[str, Any]:
+async def measure_with_chrome(
+    *, chrome_errors: IO[str], run: ChromeRun, drive: PageDriver | None = None
+) -> dict[str, Any]:
     """Wait for Chrome's DevTools, then measure the page, all within ``run.timeout_seconds``.
+
+    ``drive`` (None: ``measure_page``) is given DevTools' port and returns the report.
 
     Returns:
         The probe's report.
@@ -881,6 +901,8 @@ async def measure_with_chrome(*, chrome_errors: IO[str], run: ChromeRun) -> dict
     """
     async with asyncio.timeout(run.timeout_seconds):
         devtools_port = await devtools_port_when_listening(chrome_errors=chrome_errors)
+        if drive is not None:
+            return await drive(devtools_port)
         return await measure_page(
             devtools_port=devtools_port,
             url=run.url,
