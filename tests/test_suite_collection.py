@@ -1473,6 +1473,7 @@ SCRIPT_TEST_FILES: dict[str, tuple[str, ...]] = {
         'scripts/instrument_audit_pages_manifest.py',
     ),
     'tests/test_instrument_audit_quote_check.py': ('scripts/instrument_audit_quote_check.py',),
+    'tests/test_machine_load.py': ('scripts/machine_load.py',),
     'tests/test_measure_browser_frames.py': (
         'scripts/measure_browser_frames.py',
         'scripts/frame_phase_probe.py',

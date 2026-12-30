@@ -123,7 +123,8 @@ class RunInfo(BaseModel):
     # The game command line a built bundle was given (empty for a deployed site)
     game_arguments: tuple[str, ...] = ()
     headed: bool
-    # ``os.getloadavg()`` as the run started and as it ended: a loaded machine slows every number
+    # The load average as the run started and as it ended (None on Windows, which has none:
+    # scripts/machine_load.py): a loaded machine slows every number
     load_average_before: tuple[float, float, float] | None = None
     load_average_after: tuple[float, float, float] | None = None
 

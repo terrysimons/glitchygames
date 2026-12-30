@@ -731,6 +731,7 @@ class TestProbingAPage:
     def test_a_run_clicks_plays_and_measures_each_phase(self, tmp_path: Path, mocker):
         devtools = StandInDevTools(console_lines=[READY])
         options = options_for(tmp_path=tmp_path, debug_panels=2, query='?q=1')
+        mocker.patch.object(browser_probe, 'load_averages', return_value=(3.5, 2.0, 1.0))
 
         data = probe_against(devtools=devtools, options=options, mocker=mocker)
 
@@ -766,7 +767,8 @@ class TestProbingAPage:
         assert data['contract_version'] == CONTRACT_VERSION
         assert data['run']['url'] == 'http://127.0.0.1:1/paddleslap/'
         assert data['run']['query'] == '?q=1'
-        assert data['run']['load_average_before'] is not None
+        assert data['run']['load_average_before'] == [3.5, 2.0, 1.0]
+        assert data['run']['load_average_after'] == [3.5, 2.0, 1.0]
         assert data['user_agent'] == 'Stand-in Chrome'
         assert data['page']['canvas_width'] == 800.0
         # Once before the click, once after the last phase

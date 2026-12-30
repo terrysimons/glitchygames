@@ -51,7 +51,6 @@ import base64
 import contextlib
 import functools
 import json
-import os
 import sys
 import urllib.request
 from pathlib import Path
@@ -69,6 +68,7 @@ from scripts.browser_probe_report import (
     RunInfo,
 )
 from scripts.build_browser_bundle import GAMES, REPOSITORY_DIRECTORY, report
+from scripts.machine_load import LoadAverages, load_averages
 from scripts.measure_browser_frames import (
     DEFAULT_SCENES,
     DEVTOOLS_REQUEST_SECONDS,
@@ -429,7 +429,7 @@ async def probe_page(*, devtools_port: int, options: ProbeOptions, url: str) -> 
     browser_address = await in_daemon_thread(
         functools.partial(browser_websocket_address, devtools_port=devtools_port)
     )
-    load_before = os.getloadavg()
+    load_before = load_averages()
     async with (
         websockets.connect(page['webSocketDebuggerUrl'], max_size=None) as page_connection,
         websockets.connect(browser_address, max_size=None) as browser_connection,
@@ -458,7 +458,7 @@ async def probe_connected(
     browser: DevToolsSession,
     options: ProbeOptions,
     url: str,
-    load_before: tuple[float, float, float],
+    load_before: LoadAverages | None,
 ) -> dict[str, Any]:
     """Run the probe on connected sessions and build the report.
 
@@ -495,7 +495,7 @@ async def probe_connected(
             game_arguments=options.game_arguments,
             headed=options.headed,
             load_average_before=load_before,
-            load_average_after=os.getloadavg(),
+            load_average_after=load_averages(),
         ),
         **page_data,
         calibration_milliseconds=recorder.calibrations,

@@ -52,7 +52,7 @@ import websockets
 from pydantic import BaseModel, ConfigDict
 
 from glitchygames.process import ErrorOutput, StartOptions, start_command, stop_command
-from scripts import frame_phase_probe
+from scripts import frame_phase_probe, machine_load
 from scripts.build_browser_bundle import (
     GAMES,
     PYGAME_CE_DIRECTORY,
@@ -74,6 +74,8 @@ if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable, Generator, Sequence
 
     from websockets.asyncio.client import ClientConnection
+
+    from scripts.machine_load import LoadAverages
 
 # How another tool drives the page (``run_chrome``'s ``drive``): DevTools' port in, report out
 type PageDriver = Callable[[int], Awaitable[dict[str, Any]]]
@@ -297,11 +299,12 @@ def measured_run(
     game: str,
     scene: str | None,
     game_arguments: Sequence[str],
-    load_averages: tuple[tuple[float, float, float], tuple[float, float, float]],
+    load_averages: tuple[LoadAverages | None, LoadAverages | None],
 ) -> dict[str, Any]:
     """Return what the run measured and how loaded the machine was, for the report JSON.
 
-    ``load_averages`` is the (one, five, fifteen minute) load average before the run and after.
+    ``load_averages`` is the (one, five, fifteen minute) load average before the run and after,
+    each None where the platform has none (Windows: scripts/machine_load.py).
     ``scenes`` counts the measured frames by scene class. ``warnings`` is empty for a run that
     measured what was asked: with an expected scene (``expected_scene``), a frame of any other
     scene is a warning; with none, frames of more than one scene are (the rows then mix scenes,
@@ -333,8 +336,8 @@ def measured_run(
         'expected_scene': expected,
         'scenes': scenes,
         'warnings': warnings,
-        'load_average_before': list(load_averages[0]),
-        'load_average_after': list(load_averages[1]),
+        'load_average_before': None if load_averages[0] is None else list(load_averages[0]),
+        'load_average_after': None if load_averages[1] is None else list(load_averages[1]),
     }
 
 
@@ -879,7 +882,7 @@ def main(argv: list[str] | None = None) -> int:
             'scene_name': arguments.scene or DEFAULT_SCENES.get(arguments.game),
         },
     )
-    load_average_before = os.getloadavg()
+    load_average_before = machine_load.load_averages()
     try:
         with served(directory=measure_directory) as served_url:
             url = f'{served_url}{bundle_directory.name}/'
@@ -901,7 +904,7 @@ def main(argv: list[str] | None = None) -> int:
         game=arguments.game,
         scene=arguments.scene,
         game_arguments=arguments.game_arguments,
-        load_averages=(load_average_before, os.getloadavg()),
+        load_averages=(load_average_before, machine_load.load_averages()),
     )
     report_data[MEASURED_RUN_KEY] = run_facts
     output_path.parent.mkdir(parents=True, exist_ok=True)

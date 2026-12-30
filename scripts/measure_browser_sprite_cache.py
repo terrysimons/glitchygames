@@ -50,6 +50,7 @@ from pydantic import BaseModel, ConfigDict
 
 from glitchygames.process import ErrorOutput, StartOptions, start_command, stop_command
 from scripts.build_browser_bundle import GAMES, REPOSITORY_DIRECTORY, report
+from scripts.machine_load import one_minute_load
 from scripts.measure_browser_frames import (
     DEFAULT_SCENES,
     DevToolsSession,
@@ -248,7 +249,7 @@ async def measure_visit(
     """
     clicks: list[float] = []
     keys: list[asyncio.Task[None]] = []
-    load_average = os.getloadavg()[0]
+    load_average = one_minute_load()
 
     def note_the_click() -> None:
         clicks.append(time.monotonic())
@@ -273,7 +274,7 @@ async def measure_visit(
     return {
         **visit_figures(probe_report=probe_report, load=load),
         'stored_in_indexeddb': stored.get('result', {}).get('value'),
-        'load_average': round(load_average, 1),
+        'load_average': None if load_average is None else round(load_average, 1),
         'device_pixel_ratio': await session.evaluate('window.devicePixelRatio'),
         'window': WINDOW_SIZE,
         'inner_size': await session.evaluate('[window.innerWidth, window.innerHeight]'),

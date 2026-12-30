@@ -918,7 +918,9 @@ class TestMainRecordsTheMeasuredRun:
         mocker.patch.object(measure_browser_frames, 'run_chrome', return_value=probe_report)
         mocker.patch.object(measure_browser_frames, 'report')
         mocker.patch.object(
-            measure_browser_frames.os, 'getloadavg', side_effect=[LOAD_BEFORE, LOAD_AFTER]
+            measure_browser_frames.machine_load,
+            'load_averages',
+            side_effect=[LOAD_BEFORE, LOAD_AFTER],
         )
         output = tmp_path / 'report.json'
         status = measure_browser_frames.main(['brave-adventurer', '--output', str(output), *extra])
@@ -1110,8 +1112,9 @@ def test_the_summary_names_each_variant_visit_and_the_conditions_of_its_runs():
     )
 
 
-def test_a_visit_is_timed_from_the_click_and_records_the_window_and_the_load():
+def test_a_visit_is_timed_from_the_click_and_records_the_window_and_the_load(mocker):
     """A visit navigates, clicks, and records its load and window."""
+    mocker.patch.object(measure_browser_sprite_cache, 'one_minute_load', return_value=80.54)
     report_line = REPORT_MARKER + json.dumps(sprite_cache_probe_report(hitches=0))
     session = StandInSession(
         events=[console_event(f'Zombies{READY_TEXT}'), console_event(report_line)]
@@ -1122,6 +1125,7 @@ def test_a_visit_is_timed_from_the_click_and_records_the_window_and_the_load():
     assert record['frames'] == 3
     assert record['load_seconds'] >= SPRITE_CACHE_ROWS[0]['start'] - SPRITE_CACHE_ROWS[-1]['start']
     assert record['window'] == '1024x768'
+    assert record['load_average'] == 80.5
     assert session.sent[0] == ('Page.navigate', {'url': 'http://x/'})
 
 

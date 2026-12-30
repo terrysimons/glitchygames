@@ -39,7 +39,6 @@ from __future__ import annotations
 import faulthandler
 import json
 import os
-import sys
 import tempfile
 import threading
 from pathlib import Path
@@ -49,6 +48,7 @@ import pytest
 
 from glitchygames import ai_link, clock, process
 from glitchygames.engine import GameEngine
+from scripts.machine_load import one_minute_load
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -142,7 +142,7 @@ def timed_link_start(*, timeline: Timeline, links: list[ai_link.AiLink]) -> Call
 
     def start(self: ai_link.AiLink) -> None:
         links.append(self)
-        load = None if sys.platform == 'win32' else os.getloadavg()[0]
+        load = one_minute_load()
         timeline.note('link_start', load=load, wall=str(clock.wall_clock_time()))
         real_start(self)
 
