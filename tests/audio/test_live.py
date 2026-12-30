@@ -1566,8 +1566,8 @@ class TestPendingEndCallback:
             stream.update()
             playing = channel.get_sound()
 
-        assert playing is stranded
         stream.stop_now()
+        assert playing is stranded
 
     def test_a_stopped_voice_leaves_no_stranded_chunk_in_the_table(self):
         stream, channel = self._started()
