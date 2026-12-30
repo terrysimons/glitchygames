@@ -178,6 +178,8 @@ class BraveAdventurerSceneBase(Scene):
             draw_function=draw_sky,
             layer_depth=LAYER_SKY,
             groups=self.all_sprites,
+            # The gradient covers every pixel: no per-pixel alpha, so the browser blits it fast
+            opaque=True,
         )
         self.camera.add_background_layer(
             scroll_factor=PARALLAX_FAR,
@@ -190,6 +192,8 @@ class BraveAdventurerSceneBase(Scene):
                 screen_height=self.screen_height,
             ),
             verify_band=strict_layer_bands,
+            # Plain fills, alpha 0 or 255 only (strict mode checks): the SDL2 blend, same pixels
+            hard_edged=True,
         )
         self.camera.add_background_layer(
             scroll_factor=PARALLAX_MID,
@@ -202,6 +206,8 @@ class BraveAdventurerSceneBase(Scene):
                 screen_height=self.screen_height,
             ),
             verify_band=strict_layer_bands,
+            # Plain fills, alpha 0 or 255 only (strict mode checks): the SDL2 blend, same pixels
+            hard_edged=True,
             # The dunes are the one layer worth reusing tiles for (see
             # bugs/2026-12-28-parallax-layers-draw-less.md): composing a frame from tiles costs a
             # third of redrawing it, but the pyramids' wide band costs more composed than drawn,
@@ -222,6 +228,8 @@ class BraveAdventurerSceneBase(Scene):
                 screen_height=self.screen_height,
             ),
             verify_band=strict_layer_bands,
+            # Plain fills, alpha 0 or 255 only (strict mode checks): the SDL2 blend, same pixels
+            hard_edged=True,
         )
 
         # Build the level (creates ground, walls, enemies, collectibles: the shared terrain,

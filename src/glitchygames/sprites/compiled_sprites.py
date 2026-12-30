@@ -138,6 +138,16 @@ class CompiledSprite(BaseModel):
     # that requires it (SpriteFactory) checks it here instead of parsing the text again
     is_one_sprite: bool
     byte_count: int
+    # How many [[transition]] entries the compile skipped (incomplete or unparsable: it logged
+    # each as a warning or an error). Never stored on disk when not 0, or a later launch would
+    # load the sprite with nothing logged (plans/2026-12-28-persistent-sprite-compile-cache.md,
+    # decision 6). A compile read from disk has none: it was never written with any
+    skipped_transitions: int = 0
+    # What each slice of the compile cost, in pieces, in order (``compile_file_in_slices`` yields
+    # them): stored with the file so a read hands a loading card the same slices a compile does
+    # and the card takes the same ticks, cold or warm (decision 11: a recording cannot see how
+    # long a load took)
+    slice_costs: tuple[int, ...] = ()
 
 
 def compile_sprite_text(

@@ -31,6 +31,11 @@ os.environ.pop('GLITCHYGAMES_AI_USER_ROOT', None)
 # disk_sound_cache fixture (tests/disk_sound_cache.py), which points it at the test's own folder
 os.environ['GLITCHYGAMES_SOUND_CACHE_ROOT'] = ''
 
+# Likewise no test writes to the user's sprite cache folder (glitchygames/sprites/disk_cache.py):
+# an empty root turns --sprite-cache disk's disk layer off. A test of the disk layer asks for the
+# disk_sprite_cache fixture (tests/disk_sprite_cache.py)
+os.environ['GLITCHYGAMES_SPRITE_CACHE_ROOT'] = ''
+
 # Likewise no test writes to the user's font cache folder. The suite reads the folder
 # `glitchygames font-cache-fill` filled before it (nox's test sessions run the fill first; `nox -s
 # font-cache` alone; GLITCHYGAMES_FILLED_FONT_CACHE_FOLDER names it, default .cache/font-cache),
@@ -95,6 +100,7 @@ from glitchygames.backgrounds import (
     set_active_default_background_pattern,
 )
 from glitchygames.clipboard import InProcessClipboard, install_clipboard
+from glitchygames.debug.panels import RENDERED_TEXT_SLOT
 from glitchygames.engine import GameEngine
 from glitchygames.engine.game_engine import (
     CURRENT_ENGINE_SLOT,
@@ -131,6 +137,7 @@ from glitchygames.render_target import RENDER_TARGET_SLOT
 from glitchygames.scenes import Scene, SceneManager
 from glitchygames.sprites.bitmappy_sprite import SINGLETONS_SLOT
 from glitchygames.sprites.compiled_sprites import ENGINE_SPRITE_CACHE
+from glitchygames.sprites.disk_cache import SPRITE_DISK_LAYERS_SLOT, SPRITE_WRITE_OBSERVERS_SLOT
 from glitchygames.sprites.sprite import SPRITE_COUNTERS_SLOT
 from glitchygames.ui.checkerboard import TRANSPARENCY_BACKDROP_SLOT
 from glitchygames.user_files import install_user_files
@@ -152,7 +159,11 @@ from tests.display_canvas import (
     show_canvas_on_new_display,
 )
 from tests.engine_source import ENGINE_DIRECTORY
-from tests.engine_written_state import engine_written_state_for_run, reset_engine_written_state
+from tests.engine_written_state import (
+    engine_written_state_for_run,
+    reset_engine_written_state,
+    reset_mouse_cursor,
+)
 from tests.faulthandler_guard import faulthandler_left_on
 from tests.front_end_probe_warm import settle_front_end_probe
 from tests.garbage_collection import (
@@ -182,6 +193,7 @@ from tests.platform_patched_imports_guard import (
     STAND_IN_MODULES_MARKER_HELP,
     set_up_platform_lazy_state,
 )
+from tests.recorded_pygame_settings import install_recorded_settings
 from tests.sdl_defaults import SDL_DRIVER_ENVIRONMENT_FOR_RUN
 from tests.sdl_driver_isolation import (
     SdlDriverState,
@@ -440,6 +452,8 @@ def pytest_configure(config):
     # Every restore of sys.modules by patch.dict keeps the modules a surviving package holds
     # (tests/held_modules.py); an inner run loading this harness again installs nothing more
     config.add_cleanup(keep_held_modules_in_patch_dict())
+    # The setters of settings pygame cannot read back note their calls (tests/leaked_state_guard.py)
+    install_recorded_settings()
     config.addinivalue_line(
         'markers',
         f"{BLACK_FRAME_EXPECTED_MARKER}(reason): the test's last frame looks entirely black by "
@@ -577,6 +591,9 @@ def _reset_all_singleton_instances():
     default_context().reset_value(slot=UNREADABLE_GAME_CATALOGS_SLOT)
     # ...and a replay's pinned fonts (glitchygames.fonts.resolver)
     default_context().reset_value(slot=PINNED_FONTS_SLOT)
+    # ...and the debug overlay's rendered lines, which hold the fonts they were made with (see
+    # glitchygames.debug.panels)
+    default_context().reset_value(slot=RENDERED_TEXT_SLOT)
 
     # Reset FontManager class-level caches that may hold mock objects
     FontManager._font_cache.clear()
@@ -584,6 +601,11 @@ def _reset_all_singleton_instances():
 
     # The default context's singletons (glitchygames.sprites.bitmappy_sprite; audit C15)
     default_context().reset_value(slot=SINGLETONS_SLOT)
+
+    # No sprite cache folders are held (glitchygames.sprites.disk_cache): the next load finds its
+    # game's folder and the root again
+    default_context().reset_value(slot=SPRITE_DISK_LAYERS_SLOT)
+    default_context().reset_value(slot=SPRITE_WRITE_OBSERVERS_SLOT)
 
     # Transparency shows as the checkerboard again (glitchygames.ui.checkerboard; an editor's
     # held key may have asked for magenta)
@@ -1219,6 +1241,7 @@ def pytest_runtest_setup(item: pytest.Item) -> Generator[None, object, object]:
     if engine_written_state_for_run.cache_info().currsize == 0:
         _start_pygame_and_the_test_display()
         engine_written_state_for_run()
+        reset_mouse_cursor()
     if not isinstance(item, pytest.Function):
         _start_pygame_and_the_test_display()
         show_canvas()

@@ -165,6 +165,11 @@ class LiveSources:
         """Live play draws no overlay of its own."""
         return False
 
+    def draw_under_overlays(self: Self, *, surface: pygame.Surface) -> None:
+        """Draw nothing (``draws_overlay`` is False, so the scene manager never calls this)."""
+        # Live play has nothing to draw (EngineSources signature)
+        del surface
+
     def draw_overlay(self: Self, *, surface: pygame.Surface) -> None:
         """Draw nothing (``draws_overlay`` is False, so the scene manager never calls this)."""
         # Live play has nothing to draw (EngineSources signature)

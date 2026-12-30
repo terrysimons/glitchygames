@@ -4,12 +4,13 @@ Pyodide's filesystem is in memory: files written under ``Path.home()`` (where gl
 keeps saves on this platform: ~/.local/share/<app>) vanish when the page reloads. IDBFS keeps a
 directory in IndexedDB, but only when told: ``FS.syncfs(True)`` loads it into memory before use,
 ``FS.syncfs(False)`` writes changes back. browser/boot.py mounts it before the game starts (over
-the saves' folder, then ``mount_engine_caches``: the sound cache's and the font cache's roots),
+the saves' folder, then ``mount_engine_caches``: every kind in
+``glitchygames.engine_cache_kinds.ENGINE_CACHE_KINDS``, today the sound, font and sprite caches),
 flushes after every save (glitchygames.state ``observe_disk_save_changes``), after every burst
-of written sounds and stored fonts (glitchygames.audio.disk_cache ``observe_sound_writes`` and
-glitchygames.fonts.font_cache ``observe_font_writes``, through ``flush_soon``), and when the
-page is hidden. The page's "Clear saved data" button empties every mounted folder and writes that
-back (``clear_stored_files``, ``install_clear_saved_data_button``).
+of files any of those kinds writes (each kind's ``observe_writes``, through
+``flush_soon``), and when the page is hidden. The page's "Clear saved data" button empties
+every mounted folder and writes that back
+(``clear_stored_files``, ``install_clear_saved_data_button``).
 Verified across reloads in Chromium and WebKit (../pygame-ce-wasm, results V1-*);
 the font cache across reloads in Chrome (Task 17 of
 plans/2026-12-06-font-library-3-fetcher-and-cache-tools.md).
@@ -320,7 +321,7 @@ def flush_on_page_hide() -> None:
 
 
 def flush_after_cache_writes(_path: Path) -> None:
-    """Flush the engine's caches once a burst of written sounds or stored fonts is over."""
+    """Flush the engine's caches once a burst of written sounds, fonts or sprites is over."""
     flush_soon()
 
 
@@ -349,26 +350,27 @@ def cache_folders_to_mount(*, roots: list[Path | None]) -> list[Path]:
 
 
 async def mount_engine_caches() -> list[dict[str, object]]:
-    """Mount the sound cache's and the font cache's roots on IDBFS, then observe their writes.
+    """Mount every engine cache kind's root on IDBFS, then observe its writes.
 
-    Each folder is loaded (what earlier visits stored, so a font is downloaded once, not per
-    visit: decision 11 of the font library's sub-plan 3), and each written sound and stored font
-    asks for a flush (``flush_soon``: one write-back per burst).
+    The kinds are ``glitchygames.engine_cache_kinds.ENGINE_CACHE_KINDS``, the engine's one list
+    of persisted caches (sound, font, sprite): this loop is the only mount and flush wiring, so a
+    kind added there is persisted with no edit here. Each folder is loaded (what earlier visits
+    stored, so a font is downloaded once, not per visit: decision 11 of the font library's
+    sub-plan 3; a sprite compiled once, decision 9 of
+    plans/2026-12-28-persistent-sprite-compile-cache.md), and each file a kind writes asks for a
+    flush (``flush_soon``: one write-back per burst).
 
     Returns:
         Each mount's report, for the log.
     """
-    from glitchygames.audio.disk_cache import observe_sound_writes, sound_cache_root
-    from glitchygames.fonts.font_cache import font_cache_root, observe_font_writes
+    from glitchygames.engine_cache_kinds import ENGINE_CACHE_KINDS
 
-    sound_root = sound_cache_root()
-    font_root = font_cache_root()
+    roots = [(kind, kind.root()) for kind in ENGINE_CACHE_KINDS]
     reports = [
         await mount_persistent_directory(str(folder))
-        for folder in cache_folders_to_mount(roots=[sound_root, font_root])
+        for folder in cache_folders_to_mount(roots=[root for _kind, root in roots])
     ]
-    if sound_root is not None:
-        observe_sound_writes(observer=flush_after_cache_writes)
-    if font_root is not None:
-        observe_font_writes(observer=flush_after_cache_writes)
+    for kind, root in roots:
+        if root is not None:
+            kind.observe_writes(observer=flush_after_cache_writes)
     return reports

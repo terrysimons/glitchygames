@@ -23,14 +23,15 @@ unpaced (`GameHost.run_async`, `src/glitchygames/host.py`).
 ## Before the first frame
 
 A live run's host gets the game ready before the loop starts (`GameEngine._run_game`, and
-`start_async` the same way): the CRT power-on plays, then the host's font step
-(`GameHost.prepare_fonts`, or `prepare_fonts_async` in a browser) fetches the declared fonts not on
-disk behind a loading screen, then the game is built and a requested recording starts. Neither
+`start_async` the same way): the CRT power-on plays, then the host's loader stages
+(`GameHost.load_before_the_game`, or `load_before_the_game_async` in a browser): the font stage
+fetches the declared fonts not on disk behind a loading screen, then the declared sounds' compile
+runs on the same screen; then the game is built and a requested recording starts. Neither
 runs inside a frame, so neither is recorded. The font step pumps the host's doors each loader
 frame and discards what it pumped (Esc cancels the downloads; a window close ends the run with
 nothing built); a
 missing font under `--missing-fonts error` ends it with `ExitCode.SERVICE_UNAVAILABLE`
-(`src/glitchygames/fonts/loader.py`). A replay has no host and runs neither.
+(`src/glitchygames/fonts/font_loader.py`; the stages are `src/glitchygames/loading/loader.py`). A replay has no host and runs neither.
 
 ## One frame step
 
@@ -50,7 +51,7 @@ flowchart TD
 ```
 
 `run_frame_step` first asks the doors whether to hold (`hold_frame`): a paused watched replay
-holds, and the last frame is presented again with the doors' overlay; nothing runs and the frame
+holds, and the last frame is presented again with the doors' overlays; nothing runs and the frame
 clock stands still. Otherwise it asks `paced_frame_seconds` once (None: the target FPS; 0.0: no
 pacing; a positive number: that period), runs the frame (`_run_frame`), measures its processing
 time and ends it in `_finish_frame`. `_run_frame` marks the frame in progress around
@@ -128,7 +129,10 @@ Points that matter for replay:
   handed back in this step with such a change waiting leaves in the same step. All of it follows
   from the events and the logic, so nothing more is recorded.
 - Presenting asks the doors (`presents_frames`): a watched replay's inner frames are not
-  presented; the viewer's outer tick presents the latest one.
+  presented; the viewer's outer tick presents the latest one. A presented copy that has anything
+  drawn on it is drawn in this order: the doors' `draw_under_overlays` (`--compare-trace`'s OLD),
+  the debug overlay, then the doors' `draw_overlay` (a watched replay's status bar, the AI
+  console).
 - Lighting is one step of the render phase (`Scene.light_sprites()`, after `Scene.update()`,
   before `Scene.render`; the owner's decision, 2026-11-24): each lit sprite is lit at most once
   per frame, after all logic and movement, from where it is drawn. Until then, during `dt_tick`,

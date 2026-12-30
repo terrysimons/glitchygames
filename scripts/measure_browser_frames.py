@@ -14,6 +14,12 @@ the compositor dropped.
 
 The report (``--output``, default build/browser-measure/<game>/report.json) holds the probe's
 whole JSON: the environment, the surface audit, the summary and one row per frame.
+``measured_run`` in it says what was measured: the game, its edition (``-- --game papyrus``), the
+scene class it expected (``--scene``, else the edition's scene, else the game's first), the
+frame count of every scene measured, ``warnings`` and the machine's load averages (one, five and
+fifteen minutes) before and after the run. A run that measured another scene than the expected
+one (or, with no expectation, several scenes) prints the warnings, still writes its report and
+exits 1, so a comparison never silently mixes a title screen with a level.
 
 Usage:
     uv run python -m scripts.measure_browser_frames zombies-aint-my-neighbors
@@ -46,7 +52,7 @@ import websockets
 from pydantic import BaseModel, ConfigDict
 
 from glitchygames.process import ErrorOutput, StartOptions, start_command, stop_command
-from scripts import frame_phase_probe
+from scripts import frame_phase_probe, machine_load
 from scripts.build_browser_bundle import (
     GAMES,
     PYGAME_CE_DIRECTORY,
@@ -65,10 +71,14 @@ from scripts.build_browser_bundle import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Generator, Sequence
+    from collections.abc import Awaitable, Callable, Generator, Sequence
 
     from websockets.asyncio.client import ClientConnection
 
+    from scripts.machine_load import LoadAverages
+
+# How another tool drives the page (``run_chrome``'s ``drive``): DevTools' port in, report out
+type PageDriver = Callable[[int], Awaitable[dict[str, Any]]]
 # Where Chrome is looked for when --chrome is not given, in order
 CHROME_CANDIDATES: Final = (
     '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
@@ -102,9 +112,19 @@ TRACE_CATEGORIES: Final = (
     'cc',
     'gpu',
 )
+# Chrome flags that keep the page running at full speed whatever the desktop shows. A headed
+# Chrome started without them, behind another window or from a process that is not the desktop's
+# front app, reports the page ``visibilityState`` "hidden" and runs no animation frames at all
+# (measured 2026-12-29: 0 frames in two seconds, against 241 with them), so the game never ticks
+# and the run waits for its bound. They cost a headless run nothing.
+UNTHROTTLED_FLAGS: Final = (
+    '--disable-backgrounding-occluded-windows',
+    '--disable-renderer-backgrounding',
+    '--disable-background-timer-throttling',
+)
 # The key that answers the font loader's download prompt with Download (glitchygames/fonts/
-# loading_screen.py: D or 1), as DevTools' Input.dispatchKeyEvent takes it: its DOM key and code,
-# and the legacy keyCode Emscripten hands SDL
+# font_loading_screen.py: D or 1), as DevTools' Input.dispatchKeyEvent takes it: its DOM key and
+# code, and the legacy keyCode Emscripten hands SDL
 DOWNLOAD_KEY: Final = {'key': 'd', 'code': 'KeyD', 'windowsVirtualKeyCode': 68}
 # Why the page cannot go on, for each loader screen the page's driver does not answer
 # (frame_phase_probe.LOADER_SCREENS but the download prompt)
@@ -120,9 +140,23 @@ LOGGED_ERROR_TEXT: Final = ' - ERROR - '
 # After a console error, how long and how many more console lines are gathered into the failure
 # (a Python traceback follows its error line, one console line each)
 ERROR_DETAIL_SECONDS: Final = 2.0
+# The socket timeout of the DevTools target lookup (a Chrome that accepts and never answers)
+DEVTOOLS_REQUEST_SECONDS: Final = 10.0
 ERROR_DETAIL_LINES: Final = 40
 # The scene each game's measurement waits for by default (its first scene class)
 DEFAULT_SCENES: Final = {'zombies-aint-my-neighbors': 'TitleScene'}
+# The scene a game's ``--game EDITION`` runs when it plays (brave-adventurer's launcher takes the
+# edition from its command line; without it the page shows the title screen)
+EDITION_SCENES: Final = {
+    'brave-adventurer': {
+        'classic': 'BraveAdventurerScene',
+        'papyrus': 'PapyrusBraveAdventurerScene',
+    }
+}
+# The command-line option that names a game's edition (brave_adventurer_modes/launcher.py)
+EDITION_OPTION: Final = '--game'
+# The key of the report JSON that says what was measured and how loaded the machine was
+MEASURED_RUN_KEY: Final = 'measured_run'
 
 
 def find_chrome(*, candidates: Sequence[str] = CHROME_CANDIDATES) -> str | None:
@@ -227,6 +261,86 @@ def loader_screen_from_console(*, text: str) -> str | None:
     return text[len(frame_phase_probe.LOADER_SCREEN_MARKER) :]
 
 
+def edition_from_arguments(*, game_arguments: Sequence[str]) -> str | None:
+    """Return the edition the game command line names (``--game papyrus``), or None.
+
+    Returns:
+        The edition, as ``--game EDITION`` or ``--game=EDITION`` gives it.
+
+    """
+    for position, argument in enumerate(game_arguments):
+        if argument == EDITION_OPTION and position + 1 < len(game_arguments):
+            return game_arguments[position + 1]
+        if argument.startswith(f'{EDITION_OPTION}='):
+            return argument.removeprefix(f'{EDITION_OPTION}=')
+    return None
+
+
+def expected_scene(*, game: str, scene: str | None, game_arguments: Sequence[str]) -> str | None:
+    """Return the scene class a measurement should land in, or None when nothing says.
+
+    ``--scene`` wins, then the game's edition (``--game papyrus``), then the game's first scene
+    (``DEFAULT_SCENES``).
+
+    Returns:
+        The scene class name, or None.
+
+    """
+    if scene is not None:
+        return scene
+    edition = edition_from_arguments(game_arguments=game_arguments)
+    edition_scene = EDITION_SCENES.get(game, {}).get(edition) if edition is not None else None
+    return edition_scene or DEFAULT_SCENES.get(game)
+
+
+def measured_run(
+    *,
+    report_data: dict[str, Any],
+    game: str,
+    scene: str | None,
+    game_arguments: Sequence[str],
+    load_averages: tuple[LoadAverages | None, LoadAverages | None],
+) -> dict[str, Any]:
+    """Return what the run measured and how loaded the machine was, for the report JSON.
+
+    ``load_averages`` is the (one, five, fifteen minute) load average before the run and after,
+    each None where the platform has none (Windows: scripts/machine_load.py).
+    ``scenes`` counts the measured frames by scene class. ``warnings`` is empty for a run that
+    measured what was asked: with an expected scene (``expected_scene``), a frame of any other
+    scene is a warning; with none, frames of more than one scene are (the rows then mix scenes,
+    such as a title screen and the level).
+
+    Returns:
+        The ``measured_run`` entry: game, edition, expected scene, scene frame counts, the
+        warnings, and the load averages (one, five and fifteen minutes) before and after.
+
+    """
+    scenes: dict[str, int] = {}
+    for row in report_data.get('rows', []):
+        scenes[row['scene']] = scenes.get(row['scene'], 0) + 1
+    expected = expected_scene(game=game, scene=scene, game_arguments=game_arguments)
+    warnings: list[str] = []
+    if expected is not None:
+        warnings.extend(
+            f'measured {count} frames of {name}, not the expected {expected}'
+            for name, count in scenes.items()
+            if name != expected
+        )
+        if expected not in scenes:
+            warnings.append(f'no frame of the expected scene {expected} was measured')
+    elif len(scenes) > 1:
+        warnings.append(f'the frames mix scenes: {", ".join(sorted(scenes))}')
+    return {
+        'game': game,
+        'edition': edition_from_arguments(game_arguments=game_arguments),
+        'expected_scene': expected,
+        'scenes': scenes,
+        'warnings': warnings,
+        'load_average_before': None if load_averages[0] is None else list(load_averages[0]),
+        'load_average_after': None if load_averages[1] is None else list(load_averages[1]),
+    }
+
+
 def milliseconds(seconds: float) -> str:
     """Return seconds as milliseconds with three decimals (the summary's unit).
 
@@ -247,8 +361,21 @@ def summary_lines(*, report_data: dict[str, Any]) -> list[str]:
     summary = report_data['summary']
     audit: dict[str, Any] = report_data.get('surface_audit') or {}
     loader_screens: list[str] = report_data.get('loader_screens') or []
+    run_facts = report_data.get(MEASURED_RUN_KEY)
+    measured_text = (
+        [
+            (
+                f'Measured: {run_facts["game"]} edition {run_facts["edition"]}, '
+                f'scenes {run_facts["scenes"]}; load average before '
+                f'{run_facts["load_average_before"]} after {run_facts["load_average_after"]}'
+            )
+        ]
+        if run_facts
+        else []
+    )
     lines = [
         f'Environment: {report_data["environment"]}',
+        *measured_text,
         f'Font loader screens answered: {", ".join(loader_screens) or "none"}',
         f'Display: {audit.get("display")}',
         *(
@@ -342,6 +469,17 @@ class DevToolsSession:
         return result.get('result', {}).get('value')
 
 
+async def keep_page_running(*, session: DevToolsSession) -> None:
+    """Show the page and give it focus, as a player's tab is, before the game loads.
+
+    Chrome's ``UNTHROTTLED_FLAGS`` stop it pausing a window it thinks is hidden; this also brings
+    the tab to the front and makes the page believe it is focused (no ``blur`` pause, a document
+    that ``hasFocus``). Every driver that loads a game in Chrome calls it before navigating.
+    """
+    await session.send('Page.bringToFront')
+    await session.send('Emulation.setFocusEmulationEnabled', enabled=True)
+
+
 async def click_start_overlay(*, session: DevToolsSession) -> None:
     """Click the middle of the page's start overlay (a real mouse click, as a player's).
 
@@ -421,7 +559,7 @@ async def measure_page(
         RuntimeError: When Chrome has no page target.
 
     """
-    targets = await asyncio.to_thread(devtools_targets, devtools_port=devtools_port)
+    targets = await devtools_targets_when_answered(devtools_port=devtools_port)
     page = next((target for target in targets if target.get('type') == 'page'), None)
     if page is None:
         message = 'Chrome has no page target'
@@ -433,6 +571,7 @@ async def measure_page(
             await session.send('Runtime.enable')
             await session.send('Page.enable')
             await session.send('Log.enable')
+            await keep_page_running(session=session)
             if trace_path is not None:
                 await session.send(
                     'Tracing.start',
@@ -458,15 +597,26 @@ def devtools_targets(*, devtools_port: int) -> list[dict[str, Any]]:
 
     """
     url = f'http://127.0.0.1:{devtools_port}/json/list'
-    with urllib.request.urlopen(url) as response:
+    with urllib.request.urlopen(url, timeout=DEVTOOLS_REQUEST_SECONDS) as response:
         return json.loads(response.read())
 
 
-async def run_until_report(*, session: DevToolsSession, echo_console: bool) -> dict[str, Any]:
+async def run_until_report(
+    *,
+    session: DevToolsSession,
+    echo_console: bool,
+    on_start_click: Callable[[], None] | None = None,
+) -> dict[str, Any]:
     """Read page events: click the start overlay when the game is ready, return the report.
 
     The font loader's download prompt, when the probe announces it, is answered with Download
     (``answer_loader_screen``).
+
+    Args:
+        session: The page's DevTools session.
+        echo_console: Whether the page's console lines are printed as they come.
+        on_start_click: Called once the start overlay has been clicked (the sprite cache
+            measurement times a visit's loading from it).
 
     Returns:
         The report.
@@ -492,6 +642,8 @@ async def run_until_report(*, session: DevToolsSession, echo_console: bool) -> d
             report(f'console: {text[:300]}')
         if text.endswith(READY_TEXT):
             await click_start_overlay(session=session)
+            if on_start_click is not None:
+                on_start_click()
         screen = loader_screen_from_console(text=text)
         if screen is not None:
             await answer_loader_screen(session=session, screen=screen)
@@ -532,6 +684,7 @@ def chrome_command(
             if blocked_hosts
             else []
         ),
+        *UNTHROTTLED_FLAGS,
         '--remote-debugging-port=0',
         f'--user-data-dir={profile_directory}',
         '--no-first-run',
@@ -597,12 +750,14 @@ def write_measurement_bundle(
     game: str,
     output_directory: Path,
     game_arguments: list[str],
-    probe_settings: dict[str, object],
+    probe_settings: dict[str, object] | None,
 ) -> None:
     """Write the game's bundle with the probe beside boot.py and switched on in its config.
 
     The Pyodide every game shares is written beside the bundle (``pyodide/``), so serve the
-    folder holding both.
+    folder holding both. ``probe_settings=None`` writes the bundle without the probe, as a player
+    gets it (scripts/browser_probe.py measures audio and main-thread load that way: the probe's
+    own timing would be part of what it measures).
     """
     fetched = fetch_bundle_files()
     write_pyodide(
@@ -615,7 +770,8 @@ def write_measurement_bundle(
         fetched=fetched,
         arguments=game_arguments,
     )
-    add_frame_probe(bundle_directory=output_directory, probe_settings=probe_settings)
+    if probe_settings is not None:
+        add_frame_probe(bundle_directory=output_directory, probe_settings=probe_settings)
 
 
 def add_frame_probe(*, bundle_directory: Path, probe_settings: dict[str, object]) -> None:
@@ -688,7 +844,8 @@ def main(argv: list[str] | None = None) -> int:
     """Build, serve and measure; print the summary and write the report.
 
     Returns:
-        0 with a report; 1 when Chrome is missing or the measurement failed.
+        0 with a report; 1 when Chrome is missing, the measurement failed, or it landed in an
+        unexpected scene (the report is still written, its ``measured_run`` says which).
 
     """
     parser = argparse.ArgumentParser(description="Measure a game's frames in Chrome.")
@@ -725,6 +882,7 @@ def main(argv: list[str] | None = None) -> int:
             'scene_name': arguments.scene or DEFAULT_SCENES.get(arguments.game),
         },
     )
+    load_average_before = machine_load.load_averages()
     try:
         with served(directory=measure_directory) as served_url:
             url = f'{served_url}{bundle_directory.name}/'
@@ -741,6 +899,14 @@ def main(argv: list[str] | None = None) -> int:
     except (TimeoutError, RuntimeError) as error:
         report(f'Measurement failed: {error!r}')
         return 1
+    run_facts = measured_run(
+        report_data=report_data,
+        game=arguments.game,
+        scene=arguments.scene,
+        game_arguments=arguments.game_arguments,
+        load_averages=(load_average_before, machine_load.load_averages()),
+    )
+    report_data[MEASURED_RUN_KEY] = run_facts
     output_path.parent.mkdir(parents=True, exist_ok=True)
     output_path.write_text(json.dumps(report_data, indent=2) + '\n', encoding='utf-8')
     for line in summary_lines(report_data=report_data):
@@ -748,7 +914,9 @@ def main(argv: list[str] | None = None) -> int:
     report(f'Report: {output_path}')
     if arguments.trace is not None:
         report(f'Chrome trace: {arguments.trace} (DevTools > Performance > Load profile)')
-    return 0
+    for warning in run_facts['warnings']:
+        report(f'WARNING: {warning}')
+    return 1 if run_facts['warnings'] else 0
 
 
 class ChromeRun(BaseModel):
@@ -772,10 +940,15 @@ class ChromeRun(BaseModel):
     in_container: bool = False
     # Hosts the page cannot reach (chrome_command): the load check blocks the ones it must not use
     blocked_hosts: tuple[str, ...] = ()
+    # More Chrome flags (scripts/browser_probe.py's: keep a visible window's page unthrottled)
+    extra_arguments: tuple[str, ...] = ()
 
 
-def run_chrome(*, run: ChromeRun) -> dict[str, Any]:
+def run_chrome(*, run: ChromeRun, drive: PageDriver | None = None) -> dict[str, Any]:
     """Start Chrome with a throwaway profile, measure the page, and stop Chrome's whole group.
+
+    ``drive`` replaces the frame measurement with another way to drive the page (it takes
+    DevTools' port and returns the run's report): scripts/browser_probe.py's.
 
     Returns:
         The probe's report.
@@ -793,13 +966,17 @@ def run_chrome(*, run: ChromeRun) -> dict[str, Any]:
         # error (where it prints its DevTools address) once it is reaped. It ends with this
         # process however that ends: nothing else would end it
         chrome_process = start_command(
-            command=chrome_command(
-                chrome=run.chrome,
-                profile_directory=Path(profile),
-                headed=run.headed,
-                in_container=run.in_container,
-                blocked_hosts=run.blocked_hosts,
-            ),
+            command=[
+                *chrome_command(
+                    chrome=run.chrome,
+                    profile_directory=Path(profile),
+                    headed=run.headed,
+                    in_container=run.in_container,
+                    blocked_hosts=run.blocked_hosts,
+                ),
+                # Chrome reads a switch wherever it stands on its command line
+                *run.extra_arguments,
+            ],
             environment=os.environ,
             output=discarded,
             errors=ErrorOutput.PIPED,
@@ -809,48 +986,75 @@ def run_chrome(*, run: ChromeRun) -> dict[str, Any]:
             if chrome_process.stderr is None:  # pragma: no cover - errors=PIPED always gives one
                 message = 'Chrome was started without a standard error pipe'
                 raise RuntimeError(message)
-            return asyncio.run(measure_with_chrome(chrome_errors=chrome_process.stderr, run=run))
+            return asyncio.run(
+                measure_with_chrome(chrome_errors=chrome_process.stderr, run=run, drive=drive)
+            )
         finally:
             stop_command(process=chrome_process)
 
 
-async def devtools_port_when_listening(*, chrome_errors: IO[str]) -> int:
-    """Wait for Chrome to say where its DevTools listen (``read_devtools_port``), cancellably.
+async def in_daemon_thread[Result](function: Callable[[], Result]) -> Result:
+    """Run a blocking ``function`` in a daemon thread of its own, and wait for it cancellably.
 
-    The read blocks on Chrome's standard error, so it runs in a daemon thread of its own, not
-    asyncio's default executor: when the caller's bound ends the wait, ``asyncio.run`` would
-    otherwise wait up to ``THREAD_JOIN_TIMEOUT`` (300 s) for that read before Chrome could be
-    stopped. The thread ends once Chrome is stopped (its pipe closes).
+    Not asyncio's default executor: when the caller's bound ends the wait, ``asyncio.run`` would
+    otherwise wait up to ``THREAD_JOIN_TIMEOUT`` (300 s) for the blocked call before Chrome could
+    be stopped. The thread ends once Chrome is stopped (its pipe or connection closes).
 
     Returns:
-        The port.
+        What ``function`` returned.
 
     """
     loop = asyncio.get_running_loop()
-    answer: asyncio.Future[int] = loop.create_future()
+    answer: asyncio.Future[Result] = loop.create_future()
 
-    def answer_port(port: int) -> None:
+    def answer_result(result: Result) -> None:
         if not answer.done():  # done: the wait was given up (the bound ended)
-            answer.set_result(port)
+            answer.set_result(result)
 
     def answer_error(error: BaseException) -> None:
         if not answer.done():
             answer.set_exception(error)
 
-    def read() -> None:
+    def run() -> None:
         try:
-            settle = functools.partial(answer_port, read_devtools_port(chrome_errors=chrome_errors))
+            settle = functools.partial(answer_result, function())
         except (RuntimeError, OSError, ValueError) as error:  # the waiting coroutine raises it
             settle = functools.partial(answer_error, error)
         with contextlib.suppress(RuntimeError):  # the loop closed: nobody waits any more
             loop.call_soon_threadsafe(settle)
 
-    threading.Thread(target=read, daemon=True).start()
+    threading.Thread(target=run, daemon=True).start()
     return await answer
 
 
-async def measure_with_chrome(*, chrome_errors: IO[str], run: ChromeRun) -> dict[str, Any]:
+async def devtools_port_when_listening(*, chrome_errors: IO[str]) -> int:
+    """Wait for Chrome to say where its DevTools listen (``read_devtools_port``), cancellably.
+
+    Returns:
+        The port.
+
+    """
+    return await in_daemon_thread(
+        functools.partial(read_devtools_port, chrome_errors=chrome_errors)
+    )
+
+
+async def devtools_targets_when_answered(*, devtools_port: int) -> list[dict[str, Any]]:
+    """Ask Chrome for its DevTools targets (``devtools_targets``), cancellably.
+
+    Returns:
+        The targets.
+
+    """
+    return await in_daemon_thread(functools.partial(devtools_targets, devtools_port=devtools_port))
+
+
+async def measure_with_chrome(
+    *, chrome_errors: IO[str], run: ChromeRun, drive: PageDriver | None = None
+) -> dict[str, Any]:
     """Wait for Chrome's DevTools, then measure the page, all within ``run.timeout_seconds``.
+
+    ``drive`` (None: ``measure_page``) is given DevTools' port and returns the report.
 
     Returns:
         The probe's report.
@@ -858,6 +1062,8 @@ async def measure_with_chrome(*, chrome_errors: IO[str], run: ChromeRun) -> dict
     """
     async with asyncio.timeout(run.timeout_seconds):
         devtools_port = await devtools_port_when_listening(chrome_errors=chrome_errors)
+        if drive is not None:
+            return await drive(devtools_port)
         return await measure_page(
             devtools_port=devtools_port,
             url=run.url,

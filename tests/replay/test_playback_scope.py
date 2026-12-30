@@ -910,7 +910,9 @@ class TestPlaybackSourcesDefersToTheInstalledDoors:
         assert scope.hold_frame()
         surface = pygame.Surface((320, 240))
         base_surface = pygame.Surface((320, 240))
+        scope.draw_under_overlays(surface=surface)
         scope.draw_overlay(surface=surface)
+        base.draw_under_overlays(surface=base_surface)
         base.draw_overlay(surface=base_surface)
         assert pygame.image.tobytes(surface, 'RGB') == pygame.image.tobytes(base_surface, 'RGB')
         assert not scope.stop_requested

@@ -979,7 +979,7 @@ ALLOWED_HANDLER_CALLS: dict[tuple[str, str], tuple[int, str]] = {
     # The game's on_key_up_event set on the instance, calling the bound handler it replaced
     (
         'tests/scenes/test_one_event_one_scene.py',
-        'TestUnpausingInAnEvent.test_a_switch_a_kept_release_asks_for_is_not_made',
+        'TestUnpausingInAnEvent.test_a_switch_a_kept_release_asks_for_is_made',
     ): (1, AN_OVERRIDE_HANDING_ON),
     # The pause screen's stand-in games' own overrides: each hands the event the engine handed it
     # to its parent's handler (super()), and the two-call ones also to the base scene's (Scene's,

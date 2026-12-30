@@ -1940,10 +1940,13 @@ def test_every_browser_game_imports_with_only_the_browser_packages(game: str):
 
 
 # What a page imports once it starts a game, beyond the game's own modules:
-# GameEngine.start_async's font start and GameHost.prepare_fonts_async import these only then
+# GameEngine.start_async's loader stages and GameHost.load_before_the_game_async import these only
+# then
 BROWSER_START_PATH_MODULES: Final[tuple[str, ...]] = (
-    'glitchygames.fonts.loader',
-    'glitchygames.fonts.loading_screen',
+    'glitchygames.fonts.font_loader',
+    'glitchygames.fonts.font_loading_screen',
+    'glitchygames.loading.loader',
+    'glitchygames.loading.loading_screen',
 )
 
 

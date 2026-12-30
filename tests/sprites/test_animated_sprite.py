@@ -70,6 +70,11 @@ from glitchygames.sprites.root_sprite import RootSprite
 from glitchygames.sprites.sprite_text import sprite_from_text
 from glitchygames.sprites.tint import Tint, tinted
 from tests.interrupted_writes import cut_writes_short
+from tests.sprites.frame_surface_reference import (
+    CountingColorMap,
+    surface_pixels_per_pixel,
+    toml_chars_per_pixel,
+)
 
 # The engine's own sprite test data (Bitmappy keeps its sprite library)
 SPRITE_FIXTURES_DIRECTORY = Path(__file__).resolve().parents[1] / 'fixtures' / 'sprites'
@@ -7427,3 +7432,163 @@ class TestCompileFileInSlices:
                 assert pygame.image.tobytes(mine.read_only_image, 'RGBA') == (
                     pygame.image.tobytes(theirs.read_only_image, 'RGBA')
                 )
+
+
+# The key (magenta at alpha 0) and three colors: the glyph map a by-color save writes with
+SAVE_COLORS_RGBA: dict[tuple[int, ...], str] = {
+    TRANSPARENCY_KEY_COLOR: '█',
+    (255, 0, 0, 255): 'R',
+    (0, 255, 0, 255): 'G',
+    (10, 20, 30, 128): 'T',
+}
+SAVE_COLORS_RGB: dict[tuple[int, ...], str] = {
+    TRANSPARENCY_KEY_COLOR: '█',
+    (255, 0, 0): 'R',
+    (0, 255, 0): 'G',
+}
+TOML_CHAR_CASES: dict[str, tuple[list[tuple[int, ...]], int, int, dict[tuple[int, ...], str]]] = {
+    'rgba pixels, rgba map': (
+        [(255, 0, 0, 255), (0, 255, 0, 255), TRANSPARENCY_KEY_COLOR, (10, 20, 30, 128)] * 4,
+        4,
+        4,
+        SAVE_COLORS_RGBA,
+    ),
+    'rgb pixels, rgba map': (
+        [(255, 0, 0), (0, 255, 0), TRANSPARENCY_KEY_COLOR, (255, 0, 0)] * 4,
+        4,
+        4,
+        SAVE_COLORS_RGBA,
+    ),
+    'rgba pixels, rgb map': (
+        [(255, 0, 0, 255), (0, 255, 0, 255), (10, 20, 30, 255), TRANSPARENCY_KEY_COLOR] * 4,
+        4,
+        4,
+        SAVE_COLORS_RGB | {(10, 20, 30): 'T'},
+    ),
+    'rgb pixels, rgb map': ([(255, 0, 0), (0, 255, 0)] * 6, 4, 3, SAVE_COLORS_RGB),
+    'opaque magenta is a color': (
+        [(255, 0, 255, 255), TRANSPARENCY_KEY_COLOR] * 2,
+        2,
+        2,
+        {TRANSPARENCY_KEY_COLOR: '█', (255, 0, 255, 255): 'M'},
+    ),
+    'fewer pixels than the frame holds': ([(255, 0, 0, 255)] * 5, 4, 3, SAVE_COLORS_RGBA),
+    'more pixels than the frame holds': ([(255, 0, 0, 255)] * 20, 3, 2, SAVE_COLORS_RGBA),
+    'no pixels': ([], 3, 2, SAVE_COLORS_RGBA),
+    'no frame': ([], 0, 0, SAVE_COLORS_RGBA),
+    'no colors known': ([], 2, 2, {}),
+}
+
+
+class TestByColorSaveWriterAsksOncePerDistinctPixel:
+    """A frame written by color finds each distinct pixel's glyph once, not once per pixel.
+
+    The loop it replaced asked ``lookup_pixel_char`` for every pixel: a 48 x 48 frame of three
+    colors took 2,304 palette reads on every save of an edited frame.
+    """
+
+    @pytest.mark.parametrize('case_name', list(TOML_CHAR_CASES))
+    def test_the_rows_are_the_per_pixel_rows(self, case_name):
+        """The same rows, glyph for glyph, as the per-pixel loop wrote."""
+        pixels, width, height, color_map = TOML_CHAR_CASES[case_name]
+
+        written = AnimatedSprite._convert_pixels_to_toml_chars(pixels, width, height, color_map)
+
+        assert written == toml_chars_per_pixel(pixels, width, height, color_map)
+
+    def test_three_colors_in_2304_pixels_are_three_palette_reads(self):
+        """A 48 x 48 frame of three colors reads the palette three times (it read 2,304)."""
+        pixels = [(255, 0, 0, 255), (0, 255, 0, 255), (10, 20, 30, 128)] * 768
+        color_map = CountingColorMap(SAVE_COLORS_RGBA)
+
+        AnimatedSprite._convert_pixels_to_toml_chars(pixels, 48, 48, color_map)
+
+        assert color_map.lookups == 3
+
+    def test_a_color_the_palette_lacks_is_refused_as_before(self):
+        """An unmapped color raises the same KeyError, for the same first pixel."""
+        pixels = [(255, 0, 0, 255), (1, 2, 3, 255), (4, 5, 6, 255)]
+
+        with pytest.raises(KeyError) as new_error:
+            AnimatedSprite._convert_pixels_to_toml_chars(pixels, 3, 1, SAVE_COLORS_RGBA)
+        with pytest.raises(KeyError) as old_error:
+            toml_chars_per_pixel(pixels, 3, 1, SAVE_COLORS_RGBA)
+
+        assert str(new_error.value) == str(old_error.value)
+
+
+class CountingGetAtSurface(pygame.Surface):
+    """A surface that counts its ``get_at`` calls: a reader that visits every pixel shows here."""
+
+    get_at_calls = 0
+
+    def get_at(self, *arguments):
+        """Count the call, then read the pixel.
+
+        Returns:
+            The pixel's color.
+
+        """
+        self.get_at_calls += 1
+        return super().get_at(*arguments)
+
+
+def _surface_of_kind(kind):
+    """Return a 5 x 3 surface of one pixel format, each pixel a different color.
+
+    Returns:
+        The surface.
+
+    """
+    if kind == 'per-pixel alpha':
+        surface = pygame.Surface((5, 3), pygame.SRCALPHA)
+    elif kind == 'indexed':
+        surface = pygame.Surface((5, 3), depth=8)
+        surface.set_palette([(index, 255 - index, index // 2) for index in range(256)])
+    else:
+        surface = pygame.Surface((5, 3))
+    for y in range(3):
+        for x in range(5):
+            index = y * 5 + x
+            surface.set_at((x, y), (index * 15, 255 - index * 15, index * 7, 255 - index * 10))
+    if kind == 'colorkeyed':
+        surface.set_colorkey(surface.get_at((2, 1)))
+    if kind == 'surface alpha':
+        surface.set_alpha(100)
+    return surface
+
+
+class TestFramePixelDataIsReadInOneConversion:
+    """A frame with no pixel list reads its surface in one conversion, not one get_at a pixel."""
+
+    @pytest.mark.parametrize(
+        'kind',
+        ['per-pixel alpha', 'opaque', 'indexed', 'colorkeyed', 'surface alpha'],
+    )
+    def test_the_pixels_are_the_per_pixel_reads(self, kind):
+        """RGBA tuples identical to what ``get_at`` gave, on every surface format."""
+        surface = _surface_of_kind(kind)
+
+        assert SpriteFrame(surface).get_pixel_data() == surface_pixels_per_pixel(surface)
+
+    def test_they_are_plain_integer_tuples(self):
+        """Each pixel is a tuple of four ints, as the loop gave (callers hash and compare them)."""
+        pixels = SpriteFrame(_surface_of_kind('per-pixel alpha')).get_pixel_data()
+
+        assert all(
+            isinstance(pixel, tuple) and all(type(channel) is int for channel in pixel)
+            for pixel in pixels
+        )
+
+    def test_a_surface_with_no_pixels_gives_no_pixels(self):
+        """A zero-size frame has no pixels."""
+        assert SpriteFrame(pygame.Surface((0, 0))).get_pixel_data() == []
+
+    def test_no_pixel_is_read_with_its_own_call(self):
+        """A 5 x 3 surface is read with no ``get_at`` (the loop made 15)."""
+        surface = CountingGetAtSurface((5, 3), pygame.SRCALPHA)
+
+        pixels = SpriteFrame(surface).get_pixel_data()
+
+        assert len(pixels) == 15
+        assert surface.get_at_calls == 0

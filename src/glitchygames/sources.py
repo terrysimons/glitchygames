@@ -221,6 +221,15 @@ class EngineSources(Protocol):
         """
         ...
 
+    def draw_under_overlays(self, *, surface: pygame.Surface) -> None:
+        """Draw what sits under the debug overlay on the presented frame (the onion skin's OLD).
+
+        Called before the debug overlay, only when ``draws_overlay`` is True, so the debug
+        overlay's text and boxes stay readable over it. Never on a screenshot or a traced frame
+        (SceneManager._present_frame).
+        """
+        ...
+
     def draw_overlay(self, *, surface: pygame.Surface) -> None:
         """Draw these doors' own overlay on the presented frame, after the debug overlay.
 

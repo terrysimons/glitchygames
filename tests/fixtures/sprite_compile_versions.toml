@@ -1,0 +1,7 @@
+# The digest of every repository sprite's compile, for each SPRITE_COMPILE_VERSION: append-only.
+# tests/test_sprite_compile_version.py fails when the loader's compile changes without a bump (add
+# the line it prints under the new version), and when a bump records the same digest as before.
+# glitchygames/sprites/disk_cache.py says what the version is for.
+
+[versions]
+1 = "3136b9b72c4b4a4f9b72849a4d3b2da56784b70310271fd623a826440fd60d7b"

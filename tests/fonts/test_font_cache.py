@@ -46,7 +46,7 @@ from glitchygames.fonts.font_cache import (
     write_verified,
 )
 from glitchygames.fonts.font_licenses import store_artifact
-from glitchygames.fonts.loader import CONSENT_FILE_NAME
+from glitchygames.fonts.font_loader import CONSENT_FILE_NAME
 from glitchygames.fonts.resolver import FontRequest
 from glitchygames.state.paths import CACHE_APP_NAME, get_cache_directory
 from tests.fonts.font_fixtures import engine_catalog_with_only_an_altered_vera

@@ -170,10 +170,13 @@ counterpart: the harness turns it off, and a test wanting it uses `disk_sound_ca
 
 ## The loading screen
 
-Before a game is built, the wrapper (`GameHost.prepare_fonts`, `src/glitchygames/host.py`) makes
-the fonts it declares ready: `Scene.FONTS` and a `--font-name` that is a catalog id. The loader is
-`src/glitchygames/fonts/loader.py`, whose docstring is the contract; the screen is
-`src/glitchygames/fonts/loading_screen.py`.
+Before a game is built, the wrapper (`GameHost.load_before_the_game`, `src/glitchygames/host.py`)
+makes the fonts it declares ready: `Scene.FONTS` and a `--font-name` that is a catalog id. The font
+flow is a stage of the generic loader (`src/glitchygames/loading/loader.py`, which also runs the
+declared sounds' compile on the same screen): the flow is `src/glitchygames/fonts/font_loader.py`,
+whose docstring is the contract; its screens are
+`src/glitchygames/fonts/font_loading_screen.py`, drawn on the generic
+`src/glitchygames/loading/loading_screen.py`.
 
 - **Nothing missing, nothing shown.** A game whose declared fonts are all cached or bundled starts
   at once: no screen, no event pumped. Every game declaring none is such a game (Vera is bundled).
@@ -215,7 +218,7 @@ the fonts it declares ready: `Scene.FONTS` and a `--font-name` that is a catalog
   when no catalog lists the recorded file any more (a rebaseline draws it with today's file; a
   listed file not on disk refuses the rebaseline too)
   ([gameplay replay](../../architecture/gameplay_replay.md#replay-replay-trace-path)).
-- **The browser** runs the same loader one awaited tick per frame (`prepare_fonts_async`), and
+- **The browser** runs the same loader one awaited tick per frame (`load_before_the_game_async`), and
   downloads its fonts too (the loader's rule 7). A page has no command line, so when a declared
   font is missing the player chooses first: the screen describes each font (its family, a
   one-line description, the scripts it covers, its designer and copyright line, its license by

@@ -256,6 +256,7 @@ def mock_editor(mocker):  # ruff: ignore[too-many-statements]
     ai_integration.ai_process = None
     ai_integration.last_successful_sprite_content = None
     ai_integration.last_conversation_history = None
+    ai_integration.glyph_for_color = {}
     editor._ai_integration = ai_integration
 
     # -- Film strips --
@@ -678,7 +679,8 @@ class TestOnMouseButtonUpEvent:
     def test_a_release_with_no_stroke_is_submitted_by_the_editor_alone(self, idle_editor, mocker):
         """A left release with no stroke in progress is submitted once, by the editor alone.
 
-        The canvas is handed every left release (a drag let go outside it must still end), and
+        The canvas is handed every left release (a drag let go outside it must still end,
+        BUGS.md #120), and
         ``end_stroke`` does nothing with no stroke in progress: it used to submit anyway, so every
         left release submitted twice
         (bugs/2026-12-17-a-stroke-held-over-a-tenth-of-a-second-is-two-undo-steps.md).

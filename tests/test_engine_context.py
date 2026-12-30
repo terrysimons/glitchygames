@@ -15,6 +15,7 @@ import importlib.util
 import random
 import re
 import sys
+import tempfile
 import threading
 from datetime import date
 from pathlib import Path
@@ -175,6 +176,13 @@ from glitchygames.sources import (
 )
 from glitchygames.sprites import AnimatedSprite, Singleton, Sprite
 from glitchygames.sprites.bitmappy_sprite import SINGLETONS_SLOT
+from glitchygames.sprites.disk_cache import (
+    SPRITE_CACHE_ROOT_VARIABLE,
+    SPRITE_DISK_LAYERS_SLOT,
+    SPRITE_WRITE_OBSERVERS_SLOT,
+    current_layers,
+    observe_sprite_writes,
+)
 from glitchygames.sprites.sprite import SPRITE_COUNTERS_SLOT, SpriteCounters
 from glitchygames.state import MemorySaveManager, SaveManager, open_saves
 from glitchygames.ui.input_settings import (
@@ -189,6 +197,7 @@ from tests import harness
 from tests.ast_scanning import PROJECT_ROOT
 from tests.engine_source import ENGINE_DIRECTORY
 from tests.input.test_input_state import snapshot_with
+from tests.sprites.running_engine_double import run_engine_double
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
@@ -1464,6 +1473,24 @@ def check_ink_extents(*, first: EngineContext, second: EngineContext) -> None:
     assert default_context().value(slot=INK_EXTENTS_SLOT) == default_entries
 
 
+def check_rendered_overlay_text(*, first: EngineContext, second: EngineContext) -> None:
+    """Each context keeps its own rendered overlay text for the same font (the default too)."""
+    from glitchygames.debug.panels import RENDERED_TEXT_SLOT, _rendered_text
+    from glitchygames.fonts.font_manager import bundled_font
+
+    default_entries = dict(default_context().value(slot=RENDERED_TEXT_SLOT))
+    font = bundled_font(bold=False, size=12)
+    with first.active():
+        first_line = _rendered_text(font=font, text='isolated', color=(255, 255, 255))
+    assert [line for _font, line in first.value(slot=RENDERED_TEXT_SLOT).values()] == [first_line]
+    assert second.value(slot=RENDERED_TEXT_SLOT) == {}
+    with second.active():
+        second_line = _rendered_text(font=font, text='isolated', color=(255, 255, 255))
+
+    assert second_line is not first_line
+    assert default_context().value(slot=RENDERED_TEXT_SLOT) == default_entries
+
+
 # A face the fallback chain answers for: Vera's license, a downloadable file never on disk
 UNAVAILABLE_FACE_ID = 'standin-unavailable'
 
@@ -1922,6 +1949,36 @@ def test_hit_test_capture_restore_drops_lists_when_a_rect_was_replaced_during_th
     assert hits(group=group, pointer_rect=pygame.Rect(0, 0, 1, 1)) == []
 
 
+def check_sprite_disk_layers(*, first: EngineContext, second: EngineContext) -> None:
+    """Each context holds the layers of its own game's folder, and the default context its own."""
+    default_layers = dict(default_context().value(slot=SPRITE_DISK_LAYERS_SLOT))
+    with tempfile.TemporaryDirectory() as folder, pytest.MonkeyPatch.context() as patch:
+        patch.setenv(SPRITE_CACHE_ROOT_VARIABLE, folder)
+        root = Path(folder)
+        for context, package in ((first, 'first_game'), (second, 'second_game')):
+            run_engine_double(context=context, package=package)
+            with context.active():
+                layers = current_layers()
+            assert layers is not None
+            assert layers.game.directory.parent.parent == root / package
+
+    assert {game for _root, game in first.value(slot=SPRITE_DISK_LAYERS_SLOT)} == {'first_game'}
+    assert {game for _root, game in second.value(slot=SPRITE_DISK_LAYERS_SLOT)} == {'second_game'}
+    assert dict(default_context().value(slot=SPRITE_DISK_LAYERS_SLOT)) == default_layers
+
+
+def check_sprite_write_observers(*, first: EngineContext, second: EngineContext) -> None:
+    """Each context holds its own sprite write observers: one told of a context's writes only."""
+    default_observers = list(default_context().value(slot=SPRITE_WRITE_OBSERVERS_SLOT))
+    heard: list[Path] = []
+    with first.active():
+        observe_sprite_writes(observer=heard.append)
+
+    assert list(first.value(slot=SPRITE_WRITE_OBSERVERS_SLOT)) == [heard.append]
+    assert list(second.value(slot=SPRITE_WRITE_OBSERVERS_SLOT)) == []
+    assert list(default_context().value(slot=SPRITE_WRITE_OBSERVERS_SLOT)) == default_observers
+
+
 ISOLATION_CHECKS: dict[str, Callable[..., None]] = {
     'glitchygames.hit_test_rects.lists': check_hit_test_rects,
     'glitchygames.pixel_snap.default_mode': check_default_snap_mode,
@@ -1943,6 +2000,7 @@ ISOLATION_CHECKS: dict[str, Callable[..., None]] = {
     'glitchygames.fonts.font_manager.system_font_fallbacks': check_system_font_fallbacks,
     'glitchygames.fonts.shaping.fonts': check_shaped_fonts,
     'glitchygames.fonts.font_manager.ink_extents': check_ink_extents,
+    'glitchygames.debug.panels.rendered_text': check_rendered_overlay_text,
     'glitchygames.fonts.fallback.answers': check_fallback_answers,
     'glitchygames.fonts.resolver.unreadable_game_catalogs': check_unreadable_game_catalogs,
     'glitchygames.fonts.resolver.pinned_fonts': check_pinned_fonts,
@@ -1958,6 +2016,8 @@ ISOLATION_CHECKS: dict[str, Callable[..., None]] = {
     'glitchygames.feature_flags.options': check_flag_options,
     'glitchygames.audio.live.live_streams': check_live_streams,
     'glitchygames.ui.checkerboard.transparency_backdrop': check_transparency_backdrop,
+    'glitchygames.sprites.disk_cache.layers': check_sprite_disk_layers,
+    'glitchygames.sprites.disk_cache.write_observers': check_sprite_write_observers,
 }
 
 

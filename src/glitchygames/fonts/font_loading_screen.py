@@ -1,15 +1,19 @@
-"""The wrapper's loading screen: the font loader's frames, drawn before the game is built.
+"""The font flow's screens: its progress line, prompts and reports, drawn before the game is built.
 
 plans/2026-12-05-font-library.md, sub-plan 3 (the owner's decision 1; the animated vignettes and
-polish are sub-plan 8's). ``LoadingScreen`` is the loader's ``FontScreens``
-(glitchygames/fonts/loader.py): the host makes one over the game's display surface. Rules:
+polish are sub-plan 8's). ``FontLoadingScreen`` is the font flow's ``FontScreens``
+(glitchygames/fonts/font_loader.py): the engine makes one over the game's display surface. It is
+the generic ``LoadingScreen`` (glitchygames/loading/loading_screen.py: the plain background and
+one centered line) with the font prompts added. Rules:
 
 1. Everything is drawn on a plain, opaque background (``BACKGROUND_COLOR``) with the core face,
    Vera, through ``FontManager`` (never a face being downloaded: Vera is bundled, so it is what
    the screen can draw before anything arrives), then made opaque (glitchygames/opacity.py) and
    presented. One call is one frame.
-2. The progress screen is one centered line (``loader.progress_line``), and below it a note while
-   the session is waiting for its first byte or a stalled host (``WAITING_NOTE``).
+2. The progress screen is one centered line (``font_loader.progress_line``), and below it a note
+   while the session is waiting for its first byte or a stalled host (``WAITING_NOTE``). Any other
+   step's progress is the same centered line, with no note (``draw_line``: ``Loading sounds: 3 of
+   12``); the screen shows the step that is running.
 3. The consent prompt for a fetch-only face names the face, describes it as the browser's prompt
    does (``font_character_lines``, the one shared description: its description, the scripts it
    covers, its designer and the copyright line of its pinned ``copyright`` artifact), then the
@@ -88,23 +92,28 @@ from glitchygames import clock
 from glitchygames.fonts.browser_hosts import face_unreadable_in_the_browser
 from glitchygames.fonts.credits import font_notices
 from glitchygames.fonts.font_licenses import ACCEPTED_FONT_LICENSES, license_name
-from glitchygames.fonts.font_manager import DEFAULT_FONT_NAME, FontManager, render_line
-from glitchygames.fonts.loader import (
+from glitchygames.fonts.font_loader import (
     BYTES_PER_KILOBYTE,
     face_site,
     planned_download_bytes,
     progress_line,
 )
+from glitchygames.fonts.font_manager import DEFAULT_FONT_NAME, FontManager, render_line
 from glitchygames.fonts.scripts import scripts_in_plain_words
-from glitchygames.opacity import make_opaque
+from glitchygames.loading.loading_screen import (
+    BACKGROUND_COLOR,
+    LINE_SIZE,
+    TEXT_COLOR,
+    LoadingScreen,
+)
 from glitchygames.scenes.builtin_scenes.gamepad_choice import CONTINUE_BUTTONS, QUIT_BUTTONS
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
     from glitchygames.fonts.catalog import FontEntry
+    from glitchygames.fonts.font_loader import ConsentChoice, DownloadChoice, SubstituteChoice
     from glitchygames.fonts.font_manager import TextFont
-    from glitchygames.fonts.loader import ConsentChoice, DownloadChoice, SubstituteChoice
     from glitchygames.fonts.resolver import FontRequest
     from glitchygames.fonts.session import FetchProgress
 
@@ -114,13 +123,9 @@ type PageTurn = Literal['next', 'previous']
 type PromptButton = DownloadChoice | PageTurn
 type ConsentButton = ConsentChoice | PageTurn
 
-# Rule 1: the plain background and the text colors
-BACKGROUND_COLOR: Final[tuple[int, int, int]] = (16, 18, 32)
-TEXT_COLOR: Final[tuple[int, int, int]] = (236, 236, 240)
 NOTE_COLOR: Final[tuple[int, int, int]] = (150, 156, 176)
 CHOICE_COLOR: Final[tuple[int, int, int]] = (255, 214, 102)
-# The progress line's size, and the size of the report's and the prompt's lines (points)
-LINE_SIZE: Final[int] = 14
+# The size of the report's and the prompt's lines (points)
 DETAIL_SIZE: Final[int] = 12
 MARGIN: Final[int] = 8
 # Rule 2: where the note sits, as a fraction of the screen's height
@@ -224,22 +229,6 @@ DISMISSING_EVENT_TYPES: Final[frozenset[int]] = frozenset({
     pygame.JOYBUTTONDOWN,
     pygame.CONTROLLERBUTTONDOWN,
 })
-
-
-def core_font(*, size: int) -> TextFont:
-    """Return Vera at a size, through FontManager (rule 1).
-
-    Returns:
-        The font.
-    """
-    return FontManager.text_font(
-        font_config={
-            'font_name': DEFAULT_FONT_NAME,
-            'font_size': size,
-            'font_bold': False,
-            'font_italic': False,
-        }
-    )
 
 
 def wrapped(*, font: TextFont, text: str, width: int) -> list[str]:
@@ -573,8 +562,35 @@ def fitted_report(
     return (*pieces[: fitting - 1], REPORT_CUT_NOTE)
 
 
-class LoadingScreen:
-    """The loader's screens on one surface (rules in the module docstring)."""
+def core_font(*, size: int) -> TextFont:
+    """Return Vera at a size, through FontManager (glitchygames/loading/loading_screen.py, rule 1).
+
+    Returns:
+        The font.
+    """
+    return FontManager.text_font(
+        font_config={
+            'font_name': DEFAULT_FONT_NAME,
+            'font_size': size,
+            'font_bold': False,
+            'font_italic': False,
+        }
+    )
+
+
+def render_core_line(text: str) -> pygame.Surface:
+    """Draw a line of text with the core face at the progress line's size.
+
+    This is the generic ``LoadingScreen``'s ``render_line``: the engine hands it in.
+
+    Returns:
+        The line's surface.
+    """
+    return render_line(font=core_font(size=LINE_SIZE), text=text, color=TEXT_COLOR)
+
+
+class FontLoadingScreen(LoadingScreen):
+    """The font flow's screens on one surface (rules in the module docstring)."""
 
     def __init__(
         self, *, screen: pygame.Surface, counter: Callable[[], float] | None = None
@@ -586,8 +602,8 @@ class LoadingScreen:
             counter: Reads seconds for the click hold after a page turn (rule 3); None is
                 glitchygames/clock.py's raw counter, looked up when called.
         """
+        super().__init__(screen=screen, render_line=render_core_line)
         self._counter = counter
-        self.screen = screen
         # The consent prompt: its buttons as last drawn, and the page of its text shown
         self.consent_labels: dict[ConsentButton, str] = {}
         self.choice_areas: dict[ConsentButton, pygame.Rect] = {}
@@ -617,7 +633,7 @@ class LoadingScreen:
             self.screen.blit(
                 note, note.get_rect(center=(width // 2, int(height * NOTE_HEIGHT_FRACTION)))
             )
-        self._present()
+        self.present()
 
     @staticmethod
     def consent_lines(*, request: FontRequest) -> tuple[str, ...]:
@@ -697,7 +713,7 @@ class LoadingScreen:
         """
         self.screen.fill(BACKGROUND_COLOR)
         self._draw_report(report=report, bottom=self.screen.get_height() - MARGIN)
-        self._present()
+        self.present()
         return any(event.type in DISMISSING_EVENT_TYPES for event in events)
 
     def download_answer(
@@ -880,7 +896,7 @@ class LoadingScreen:
         self._draw_lines(
             lines=note, color=TEXT_COLOR, top=max(note_top, MARGIN), bottom=text_bottom
         )
-        self._present()
+        self.present()
         return page, labels, areas
 
     def _list_height[Button: str](
@@ -914,7 +930,7 @@ class LoadingScreen:
             'substitute'
         ]
         self._draw_report(report=report, bottom=self.substitute_area.top - MARGIN)
-        self._present()
+        self.present()
         for event in events:
             if event.type == pygame.KEYDOWN and event.key == pygame.K_s:
                 return 'substitute'
@@ -1005,8 +1021,3 @@ class LoadingScreen:
                 self.screen.blit(render_line(font=font, text=piece, color=color), (MARGIN, top))
                 top += line_step
         return top
-
-    def _present(self) -> None:
-        """Make the frame opaque and show it (rule 1)."""
-        make_opaque(surface=self.screen)
-        pygame.display.flip()

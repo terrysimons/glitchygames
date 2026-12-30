@@ -44,10 +44,7 @@ from glitchygames.ai_link import (
 from glitchygames.checks import required
 from glitchygames.engine import NoRunningEngineError, current_engine
 from glitchygames.sources import is_replaying
-from glitchygames.sprites import (
-    SPRITE_GLYPHS,
-    SpriteFactory,
-)
+from glitchygames.sprites import SpriteFactory, glyphs_for_color_count
 from glitchygames.sprites.constants import DEFAULT_FILE_FORMAT
 from glitchygames.sprites.pixel_utils import is_color_transparent
 from glitchygames.sprites.sprite_toml import (
@@ -210,6 +207,8 @@ class AIManager:
         self.worker_log_relay: WorkerLogRelay | None = None
         self.last_successful_sprite_content: str | None = None
         self.last_conversation_history: list[dict[str, str]] | None = None
+        # Each color's glyph, assigned in first-asked order (_get_glyph_for_color)
+        self.glyph_for_color: dict[tuple[int, int, int] | int, str] = {}
 
     def setup(self) -> None:
         """Initialize AI processing components and start the worker process.
@@ -330,10 +329,12 @@ class AIManager:
         _RUNNING_AI_MANAGERS.discard(self)
         self._shutdown_ai_worker()
         self._cleanup_ai_process()
-        # After the worker has ended, so the reader's read has ended too, and before the queue is
-        # closed: closing a pipe another thread is reading from does not wake it
-        reader_has_ended = self._stop_response_reader()
-        self._cleanup_queues(close_responses=reader_has_ended)
+        # After the worker has ended, so the reader's read has ended too. A read that has not ended
+        # in time has the queue closed under it by the reader's own ``stop`` (macOS wakes it,
+        # Linux does not; ``stop`` then reports), so the close below is only a second, harmless
+        # one for that thread: nothing is left open for it
+        self._stop_response_reader()
+        self._cleanup_queues()
         # After the worker has ended, so its last lines (its shutdown) are delivered
         self._stop_worker_log_relay()
         self.ai_process = None
@@ -1236,20 +1237,24 @@ class AIManager:
         )
 
     def _get_glyph_for_color(self, color: tuple[int, int, int] | int) -> str:
-        """Get a glyph for a specific color.
+        """Get the glyph for a color: its own, never shared, the same on every call.
+
+        Colors take the glyph list's glyphs in the order they are first asked for (the core
+        glyphs first), the shared generator's assignment (``glyphs_for_color_count``), so two
+        colors never share a glyph. This manager remembers each assignment. Past the glyph list the
+        generator's ``SpriteGlyphLimitError`` propagates.
 
         Args:
             color: RGB color tuple or integer color value
 
         Returns:
-            Single character glyph from first 64 characters of SPRITE_GLYPHS
+            Single character glyph, one per color
 
         """
-        # Use only first 64 characters for consistent, manageable palette
-        available_glyphs = SPRITE_GLYPHS[:64]
-        # Simple hash-based assignment to ensure consistent glyph for same color
-        color_hash = hash(color) % len(available_glyphs)
-        return available_glyphs[color_hash]
+        if color not in self.glyph_for_color:
+            # The new color's glyph is the last of the glyphs for one more color than known
+            self.glyph_for_color[color] = glyphs_for_color_count(len(self.glyph_for_color) + 1)[-1]
+        return self.glyph_for_color[color]
 
     def _load_temp_toml_as_example(self, temp_toml_path: str) -> dict[str, Any] | None:
         """Load a temporary TOML file as a training example.
@@ -1825,7 +1830,7 @@ class AIManager:
 
     def _abandon_worker_setup(self) -> None:
         """Drop what a failed ``setup`` made: close the queues, stop the log relay, forget all."""
-        # The reader first: closing a pipe under its blocked read does not wake it
+        # The reader first, so its read ends (or is closed under) before the queues are dropped
         self._stop_response_reader()
         # Close the queues before dropping them: each holds a pipe (BUGS.md #178 item 10)
         for unused_queue in (self.ai_request_queue, self.ai_response_queue):
@@ -1851,22 +1856,22 @@ class AIManager:
         """
         responses = required(self.ai_response_queue, what='the AI response queue')
         responses.close_editors_write_end()
-        reader = AIResponseReader(source=responses)
+        reader = AIResponseReader(source=responses, close_source=responses.close)
         self.ai_response_reader = reader
         self.arrived_responses = reader.arrived
         self.worker_end_reported = False
         reader.start()
 
-    def _stop_response_reader(self) -> bool:
+    def _stop_response_reader(self) -> None:
         """End the response reader's thread (a no-op with none).
 
-        Returns:
-            False when the thread is left running (it logged why), else True.
-
+        A thread that cannot end is left running after ``stop`` closed the response queue under it
+        and logged an ERROR: nothing more is done for it here.
         """
         reader = self.ai_response_reader
         self.ai_response_reader = None
-        return True if reader is None else reader.stop()
+        if reader is not None:
+            reader.stop()
 
     def _create_worker_channels(self) -> None:
         """Create the worker's two queues and its log pipe, and start delivering its log lines.
@@ -1901,14 +1906,8 @@ class AIManager:
             self.worker_log_relay.stop()
             self.worker_log_relay = None
 
-    def _cleanup_queues(self, *, close_responses: bool = True) -> None:
-        """Clean up AI queues.
-
-        Args:
-            close_responses: False leaves the response queue open: its reader thread is still
-                reading it (closing a pipe under a blocked read does not wake it).
-
-        """
+    def _cleanup_queues(self) -> None:
+        """Close the AI request and response queues (closing a closed one is harmless)."""
         if self.ai_request_queue:
             try:
                 self.ai_request_queue.close()
@@ -1916,7 +1915,7 @@ class AIManager:
             except OSError, ValueError:
                 self.log.exception('Error closing request queue')
 
-        if self.ai_response_queue and close_responses:
+        if self.ai_response_queue:
             try:
                 self.ai_response_queue.close()
                 self.log.info('AI response queue closed')

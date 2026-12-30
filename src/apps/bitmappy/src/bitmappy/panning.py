@@ -215,15 +215,30 @@ def shift_pixels(
     Returns:
         The moved pixel data.
 
+    Raises:
+        IndexError: If the pixel data is shorter than the move needs to read.
+
     """
     transparent_pixel = transparent_pixel_for(pixels)
+    # A row is the source row's slice between transparent pixels: the columns the move leaves
+    # covered are x from first_column up to (not including) end_column, whose source is x - offset_x
+    first_column = max(0, offset_x)
+    end_column = min(width, width + offset_x)
+    covered_count = max(0, end_column - first_column)
+    blank_row = [transparent_pixel] * width
     shifted_pixels: list[Pixel] = []
     for y in range(height):
         source_y = y - offset_y
-        for x in range(width):
-            source_x = x - offset_x
-            if 0 <= source_x < width and 0 <= source_y < height:
-                shifted_pixels.append(pixels[source_y * width + source_x])
-            else:
-                shifted_pixels.append(transparent_pixel)
+        if not 0 <= source_y < height or covered_count == 0:
+            shifted_pixels.extend(blank_row)
+            continue
+        start = source_y * width + first_column - offset_x
+        covered = pixels[start : start + covered_count]
+        if len(covered) != covered_count:
+            # The pixel data is shorter than width * height: as reading past its end always was
+            message = 'list index out of range'
+            raise IndexError(message)
+        shifted_pixels.extend([transparent_pixel] * first_column)
+        shifted_pixels.extend(covered)
+        shifted_pixels.extend([transparent_pixel] * (width - end_column))
     return shifted_pixels

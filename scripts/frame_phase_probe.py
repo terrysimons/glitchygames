@@ -12,6 +12,11 @@ so one frame's row says where its time went:
       the present step's work (inside present_frame): the whole-screen alpha fill, which runs
       only on a display with per-pixel alpha, and the copy to the window
 
+With ``time_blits`` (``--blit-timing``; the browser's ``time_blits`` setting) each row also holds
+every blit the sprite group's draw made, by the size blitted and whether its image has per-pixel
+alpha (``blits``: key to count and seconds), and the summary totals them: the blit of a
+per-pixel alpha layer costs far more in the browser's pygame than on the desktop.
+
 Each row also has the frame's start (``clock.measured_seconds``, so intervals show hitches), its
 scene, its dirty rects (count and area), how many sprites the draw blitted, and the garbage
 collection pauses that fell inside it (``gc.callbacks``). Once, on the first measured frame, it
@@ -56,6 +61,8 @@ from glitchygames.render_target import display_surface
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
+    from pygame.typing import RectLike
+
     from glitchygames.scenes.scene import Scene, SceneManager
 
 # What starts the report's console line (scripts/measure_browser_frames.py looks for it)
@@ -66,7 +73,8 @@ REPORT_MARKER: Final = 'FRAME_PHASE_REPORT '
 # game whose faces are not bundled shows the download prompt, and nothing else would say so
 LOADER_SCREEN_MARKER: Final = 'FRAME_PHASE_LOADER_SCREEN '
 # The font loader's screens that wait for the player: the methods of glitchygames/fonts/
-# loading_screen.py's LoadingScreen (the loader's FontScreens) that draw one and read its answer
+# font_loading_screen.py's FontLoadingScreen (the font flow's FontScreens) that draw one and read
+# its answer
 LOADER_SCREENS: Final = (
     'consent_answer',
     'report_dismissed',
@@ -85,6 +93,8 @@ MANAGER_PHASES: Final = {
 # sprite group's draw (it counts the sprites blitted)
 FRAME_METHOD: Final = '_run_scene_frame'
 DRAW_METHOD: Final = 'draw'
+# The sprite group's method that blits each sprite (it takes the surface's blit function)
+BLIT_METHOD: Final = '_draw_dirty_internal'
 # The game host's pacing decision (glitchygames/host.py) and the two counts it keeps: the
 # accumulator (periods that are no whole number of ticks) and the ticks since the last frame
 PACER_METHOD: Final = 'should_run_frame'
@@ -140,6 +150,8 @@ class FrameProbe:
         self.rows: list[Row] = []
         self.surface_audit: dict[str, Any] | None = None
         self.reported = False
+        # Whether each blit is timed (``install``'s ``time_blits``)
+        self.time_blits = False
         # The frame being run (None between frames): phases add their times to it
         self._frame: Row | None = None
         self._scene_first_seen: float | None = None
@@ -153,8 +165,14 @@ class FrameProbe:
 
     # The wrappers ----------------------------------------------------------------------------
 
-    def install(self) -> None:
-        """Wrap the scene manager's phases, the sprite group's draw calls and the display's."""
+    def install(self, *, time_blits: bool = False) -> None:
+        """Wrap the scene manager's phases, the sprite group's draw calls and the display's.
+
+        Args:
+            time_blits: Also time each blit of the sprite group's draw (``_wrap_blits``).
+
+        """
+        self.time_blits = time_blits
         from glitchygames.scenes import scene as scene_module
 
         # Wrapped by name (getattr and setattr): the methods are the engine's private ones, and
@@ -196,16 +214,54 @@ class FrameProbe:
         self._wrap(owner=scene_module, name='make_opaque', phase='make_opaque')
         self._wrap(owner=pygame.display, name='update', phase='display_update')
         self._wrap(owner=pygame.display, name='flip', phase='display_flip')
+        if self.time_blits:
+            self._wrap_blits()
         self._wrap_pacer()
         self._wrap_loader_screens()
         gc.callbacks.append(self._on_garbage_collection)
 
+    def _wrap_blits(self) -> None:
+        """Time every blit ``LayeredDirty``'s draw makes (the blit function it is handed)."""
+        group_class = pygame.sprite.LayeredDirty
+        original: Callable[..., object] = getattr(group_class, BLIT_METHOD)
+        probe = self
+
+        def draw_dirty_internal(*arguments: Any) -> object:
+            # The arguments are old_rect, rect_type, sprites, surface_blit, update, special_flags
+            *before, surface_blit, update, special_flags = arguments
+
+            def timed_blit(
+                image: pygame.Surface,
+                destination: RectLike | tuple[float, float],
+                area: RectLike | None = None,
+                flags: int = 0,
+            ) -> pygame.Rect:
+                started = clock.measured_seconds()
+                try:
+                    return surface_blit(image, destination, area, flags)
+                finally:
+                    probe._record_blit(
+                        image=image, area=area, seconds=clock.measured_seconds() - started
+                    )
+
+            return original(*before, timed_blit, update, special_flags)
+
+        setattr(group_class, BLIT_METHOD, staticmethod(draw_dirty_internal))
+
+    def _record_blit(self, *, image: pygame.Surface, area: RectLike | None, seconds: float) -> None:
+        """Add one blit to the frame being run: under its size and alpha (``blit_key``)."""
+        if self._frame is None:
+            return
+        entry = self._frame['blits'].setdefault(blit_key(image=image, area=area), [0, 0.0])
+        entry[0] += 1
+        entry[1] += seconds
+
     def _wrap_loader_screens(self) -> None:
         """Announce each of the font loader's waiting screens on its first frame."""
-        from glitchygames.fonts.loading_screen import LoadingScreen
+        from glitchygames.fonts.font_loading_screen import FontLoadingScreen
 
         for name in LOADER_SCREENS:
-            self.announce_first_call(owner=LoadingScreen, name=name)
+            self.announce_first_call(owner=FontLoadingScreen, name=name)
 
     def announce_first_call(self, *, owner: object, name: str) -> None:
         """Wrap ``owner``'s method ``name`` to emit ``LOADER_SCREEN_MARKER`` and ``name`` once.
@@ -312,6 +368,8 @@ class FrameProbe:
             'rect_count': 0,
             'rect_area': 0,
         }
+        if self.time_blits:
+            self._frame['blits'] = {}
 
     def _end_frame(self, *, manager: SceneManager) -> None:
         frame, self._frame = self._frame, None
@@ -365,6 +423,41 @@ class FrameProbe:
 def _scene_sprites(*, scene: Scene | None) -> list[pygame.sprite.DirtySprite]:
     group = getattr(scene, 'all_sprites', None)
     return [] if group is None else list(group.sprites())
+
+
+def blit_key(*, image: pygame.Surface, area: RectLike | None) -> str:
+    """Return what groups blits in a report: the size blitted and whether the image has alpha.
+
+    Args:
+        image: The surface blitted.
+        area: The part of it blitted (a rectangle or four numbers), or None for all of it.
+
+    Returns:
+        For example ``800x240 per-pixel-alpha`` or ``16x16 opaque``.
+
+    """
+    width, height = image.get_size() if area is None else pygame.Rect(area).size
+    kind = 'per-pixel-alpha' if image.get_flags() & pygame.SRCALPHA else 'opaque'
+    return f'{width}x{height} {kind}'
+
+
+def summarize_blits(*, rows: Sequence[Row]) -> dict[str, dict[str, float]]:
+    """Total the rows' blits by key: the count, the seconds and the seconds a blit took.
+
+    Returns:
+        Each key's ``blits``, ``seconds`` and ``seconds_per_blit``, the most costly first.
+
+    """
+    totals: dict[str, list[float]] = {}
+    for row in rows:
+        for key, (count, seconds) in row.get('blits', {}).items():
+            total = totals.setdefault(key, [0, 0.0])
+            total[0] += count
+            total[1] += seconds
+    return {
+        key: {'blits': count, 'seconds': seconds, 'seconds_per_blit': seconds / count}
+        for key, (count, seconds) in sorted(totals.items(), key=lambda item: -item[1][1])
+    }
 
 
 def surface_format(*, surface: pygame.Surface) -> dict[str, Any]:
@@ -486,7 +579,7 @@ def summarize(*, rows: Sequence[Row]) -> dict[str, Any]:
                 'slowest_phase_seconds': phases.get(slowest, 0.0) if slowest else 0.0,
                 'gc_seconds': sum(pause['seconds'] for pause in earlier['gc_pauses']),
             })
-    return {
+    summary: dict[str, Any] = {
         'frames': len(rows),
         'frame_seconds': distribution(values=[row['duration'] for row in rows]),
         'interval_seconds': distribution(values=intervals),
@@ -504,6 +597,9 @@ def summarize(*, rows: Sequence[Row]) -> dict[str, Any]:
         'sprites_blitted': distribution(values=[row['sprites_blitted'] for row in rows]),
         'hitches': hitches,
     }
+    if any('blits' in row for row in rows):
+        summary['blits'] = summarize_blits(rows=rows)
+    return summary
 
 
 def summarize_ticks(*, ticks: Sequence[dict[str, Any]]) -> dict[str, Any]:
@@ -553,7 +649,8 @@ def install_in_browser(*, settings: dict[str, Any], emit: Callable[[str], None])
     """Install a probe from boot_config.json's ``frame_probe`` settings (browser_boot.py).
 
     Args:
-        settings: ``measure_seconds``, ``warmup_seconds`` and ``scene_name`` (optional).
+        settings: ``measure_seconds``, ``warmup_seconds``, and optionally ``scene_name`` and
+            ``time_blits``.
         emit: Where the report goes (print: the browser console).
 
     Returns:
@@ -566,7 +663,7 @@ def install_in_browser(*, settings: dict[str, Any], emit: Callable[[str], None])
         scene_name=settings.get('scene_name'),
         emit=emit,
     )
-    probe.install()
+    probe.install(time_blits=bool(settings.get('time_blits')))
     return probe
 
 
@@ -585,6 +682,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument('--seconds', type=float, default=8.0, help='how long to measure')
     parser.add_argument('--warmup', type=float, default=2.0, help='seconds before measuring')
     parser.add_argument('--scene', default=None, help='measure only this scene class')
+    parser.add_argument(
+        '--blit-timing', action='store_true', help='also time each blit, by size and alpha'
+    )
     parser.add_argument('game_arguments', nargs='*', help='after --: the game command line')
     arguments = parser.parse_args(argv)
     module_name, scene_class_name = DESKTOP_GAMES[arguments.game]
@@ -603,7 +703,7 @@ def main(argv: list[str] | None = None) -> int:
         scene_name=arguments.scene or scene_class_name,
         emit=emit,
     )
-    probe.install()
+    probe.install(time_blits=arguments.blit_timing)
     from glitchygames.engine import GameEngine
 
     sys.argv = [arguments.game, *arguments.game_arguments]

@@ -173,6 +173,7 @@ class TestRegistry:
         surface.fill((10, 20, 30))
         pixels_before = pygame.image.tobytes(surface, 'RGB')
 
+        sources.draw_under_overlays(surface=surface)
         sources.draw_overlay(surface=surface)
 
         assert not sources.draws_overlay

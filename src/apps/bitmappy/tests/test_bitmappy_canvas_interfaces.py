@@ -30,6 +30,7 @@ from glitchygames.sprites.animated import (
     SpriteFrame,
 )
 from glitchygames.ui.checkerboard import CHECKERBOARD_DARK, CHECKERBOARD_LIGHT, draw_color_over
+from tests.sprites.frame_surface_reference import rgba_pixels_per_pixel
 
 # Constants for test values - large canvas (8x8)
 LARGE_CANVAS_SIZE = 8
@@ -515,6 +516,15 @@ class TestAnimatedCanvasInterfacePixelOps:
         result = canvas.canvas_interface.get_pixel_data()
         assert all(len(p) == 4 for p in result)
         assert result[0] == (255, 0, 0, 255)
+
+    def test_get_pixel_data_equals_the_per_pixel_conversion_of_mixed_pixels(self):
+        """RGB, translucent and transparent pixels convert as the per-pixel loop converted them."""
+        mixed = [RED_RGB, (1, 2, 3, 0), (4, 5, 6, 77), RED_RGB]
+        pixels: list[tuple[int, ...]] = [mixed[index % len(mixed)] for index in range(PIXEL_COUNT)]
+        canvas = make_real_canvas(pixels=pixels)
+        frame_pixels = canvas.animated_sprite.animation_data['idle'][0].get_pixel_data()
+
+        assert canvas.canvas_interface.get_pixel_data() == rgba_pixels_per_pixel(frame_pixels)
 
     def test_set_pixel_data_on_animated_sprite(self):
         """Test set_pixel_data updates animated sprite frame: every pixel, on a real canvas."""

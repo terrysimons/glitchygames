@@ -57,8 +57,10 @@ Declare every sound the game plays on the scene class it hands `GameEngine`, as 
 (effects, a sound file's `path#name` entries, mixes, live instruments and unpitched ones; a
 pitched sound needs a sound file's entry or a mix's part, which holds its notes): the engine
 compiles them when the game starts,
-in the CRT power-on's spare time, a slice a frame, and finishes them before the game is built (at
-once where the power-on is skipped). The game's own requests then find each one compiled. A game
+on the loading screen after the CRT power-on's sound has ended, a sound a frame
+([the page's one thread](#the-browsers-audio-runs-on-the-pages-one-thread); in a silent power-on,
+in its spare time), and finishes them before the game is built (at once where the power-on is
+skipped). The game's own requests then find each one compiled. A game
 that declares none makes no audio engine for them. A sound first asked for during gameplay still
 compiles in that frame, and the engine counts it and lists it by name in the Audio panel as a
 gameplay compile, so you can add it to `SOUNDS`. A setup whose compiles take more than 50 ms logs
@@ -305,7 +307,7 @@ mode):
 | --- | --- |
 | `ram` | Compiled sounds stay in memory. Above `--sound-cache-memory` (256 MB) the least recently played sounds that are not playing are dropped, and compiled again on their next request (counted). |
 | `none` | Nothing is kept: every `play()` compiles in its frame. This is the switch that shows what compiling in gameplay costs. Getting a sound renders nothing, and a sound played 5 times compiles 5 times. What a game reads of a sound never depends on the cache (a replay may run under another mode): a synthesized sound's `length` is worked out without rendering, exactly as a compile would size it; whatever only a compile can tell (every `peak`, and a recorded file's `length` and rate) comes from one compile (a recorded file's, a decode) on its first read, counted like any compile, then kept. A play's compile gives them too, so a read after a play compiles nothing more. |
-| `disk` (default) | As `ram`, and each compiled sound is also kept as a file in the game's own folder, `<root>/<game package>/sounds/<render version>/<key[:2]>/<key>.wav` (the engine's own sounds, those `engine_sound` asks for, once for every game in the engine folder, `<root>/engine/sounds/<render version>/`, limited to 8 MB, where a launch keeps its own render version and the newest other; plans/2026-12-03-engine-sound-cache.md; an audio engine that no game names, a tool's or a test's, uses the game folder `no-game`), so a later launch reads it back instead of compiling (faster on every machine measured, a Raspberry Pi's SD card included: `scripts/benchmark_sound_cache.py`). A read writes nothing; each game's folder is limited to 64 MB, oldest written files pruned at startup. `GLITCHYGAMES_SOUND_CACHE_ROOT` names the root (unset: the platform's cache folder; empty: no disk layer, so `ram`; the test harness sets it empty). In the browser it works the same way: the page mounts IndexedDB at the cache root (`browser/browser_boot.py`) and writes each burst of new sounds back to it, so a later visit reads them instead of compiling (Zombies Ain't My Neighbors' title setup: about 0.6-0.7 s of compiling on a first visit, under 50 ms on the next, in Chromium and WebKit). Compiled sounds are also shared by every engine context in a process (an Arcade tile's restart compiles nothing). |
+| `disk` (default) | As `ram`, and each compiled sound is also kept as a file in the game's own folder, `<root>/<game package>/sounds/<render version>/<key[:2]>/<key>.wav` (the engine's own sounds, those `engine_sound` asks for, once for every game in the engine folder, `<root>/engine/sounds/<render version>/`, limited to 8 MB, where a launch keeps its own render version and the newest other; plans/2026-12-03-engine-sound-cache.md; an audio engine that no game names, a tool's or a test's, uses the game folder `no-game`), so a later launch reads it back instead of compiling (faster on every machine measured, a Raspberry Pi's SD card included: `scripts/benchmark_sound_cache.py`). A read writes nothing; each game's folder is limited to 64 MB, oldest written files pruned at startup. `GLITCHYGAMES_SOUND_CACHE_ROOT` names the root (unset: the platform's cache folder; empty: no disk layer, so `ram`; the test harness sets it empty). In the browser it works the same way: the page mounts IndexedDB at the cache root (`browser/browser_boot.py`; the sound, font and sprite caches are the engine's one list of persisted caches, `engine_cache_kinds.ENGINE_CACHE_KINDS`) and writes each burst of new sounds back to it, so a later visit reads them instead of compiling (Zombies Ain't My Neighbors' title setup: about 0.6-0.7 s of compiling on a first visit, under 50 ms on the next, in Chromium and WebKit). Compiled sounds are also shared by every engine context in a process (an Arcade tile's restart compiles nothing). |
 
 Whichever way a sound is made, compiled or read from the disk, it keeps only its int16 samples
 (and its peak): the float64 render is dropped once those are made from it
@@ -502,6 +504,48 @@ cell per channel (idle, playing, fading, paused; a stolen channel flashes); the 
 soloed bus is marked); and the compile log, with gameplay compiles in red. Under the All panel
 only its header lines are drawn. The panel is built from `AudioEngine.snapshot()` only while
 the overlay is visible, and never appears in screenshots.
+
+## The browser's audio runs on the page's one thread
+
+SDL's Emscripten audio is a Web Audio `ScriptProcessor` of 512 frames at the device's rate
+(48 kHz: 10.7 ms), and its callback runs on the page's main thread, where the game runs too. Any
+task longer than about 24 ms (the callback is served two buffers ahead) starves it, and a sound
+playing at that moment pops: the output drops to silence mid-wave. Threads are never used in the
+browser, so the rule is for the game's code: no stall during a sound. Measured 2026-12-29 in headed
+Chrome (`.ledger/triage/web-audio/`'s hooks: every audio callback, long task and frame):
+
+- **Compiles during the CRT power-on's sound.** Compiling a sound is one task (a mix takes about
+  350 ms in Chrome), and a slice of the power-on's spare time cannot be shorter than the sound it
+  compiles. Zombies' first visit stalled 750-850 ms at 0.7 s and 190 ms at 1.6 s, with the power-on
+  sound at 0.24 of full scale. So where the power-on plays its own sound it is given no idle work
+  (`GameEngine._power_on_idle_work`), on every platform, and the declared sounds compile on the
+  loading screen once the power-on has fully ended, its sound included (the engine's
+  `is_sounding()` is false): a sound at a time, `Loading sounds: 3 of 12`, the same screen and
+  frames on the desktop and in the browser (`SoundLoadStep` in `audio/startup.py`, run by `loading/loader.py` rule 3, after the
+  fonts). A silent power-on (`--crt-power-on-sound off`) still compiles them in its idle time. A
+  later launch reads the sounds back from the disk cache in a few frames; the step shows its line
+  only after a grace time (`SoundLoadStep.GRACE_SECONDS`, 0.25 s), so a load that is over by then
+  shows no screen. Esc on that screen skips it (the engine compiles what is left before the first scene,
+  `StartupSounds.finish`, a short freeze but no sound to pop); closing the window quits. Runs
+  with no power-on (a replay, a recording, the dummy driver) compile in the game's build as
+  before. Bug record:
+  `bugs/2026-12-29-browser-startup-compiles-pop-the-power-on-sound.md`.
+- **First-use costs inside a frame.** The first `importlib.metadata.version` call compiles the
+  metadata modules (about 120 ms in Pyodide); a save made it, in Mr. Muncher's first lost life
+  (a repeatable 53-70 ms stall about 55 s into a scripted run). The save manager now reads the
+  version when it is made (`SaveManager.__init__`), which a game does at its build.
+- **The debug overlay.** Open, it made the All panel up to 26 points busier (Mr. Muncher 18% to
+  70%). Profiled in Chrome, 63% of that was one `isinstance(sprite, HasPhysicsBody)` (a runtime
+  Protocol check, 55 microseconds a sprite) per sprite per frame in the Physics panel, and text
+  was 2%. The panel now reads `sprite.physics` directly, and each rendered line of text is kept
+  per context (`debug/panels.py` `_rendered_text`, keyed on font, text, color and antialias
+  setting) and redrawn until its text changes. Bugs:
+  `bugs/2026-12-29-debug-overlay-costs-a-runtime-protocol-check-per-sprite-per-frame.md`.
+
+What remains is silent: the game's build (its sprites compile, 150-1200 ms in the browser, until
+the sprite compile cache lands: plans/2026-12-28-persistent-sprite-compile-cache.md) and the
+power-on's first frame. Both run when no sound is audible, so nothing pops; a sound the game
+starts in `setup()` begins after them.
 
 ## The CRT power-on sound
 

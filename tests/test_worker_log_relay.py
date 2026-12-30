@@ -404,12 +404,23 @@ def test_a_thread_stuck_in_a_cut_short_record_is_reported_not_hidden(
 ):
     """A worker end kept open (``worker_started`` never called) is the one way a read can hang.
 
-    Two branches, one per platform. POSIX: ``stop`` then gives up after its limit, says so at
-    ERROR, and the thread ends once the end is closed. Windows: a message pipe cannot be read
-    half way by ``poll``, but CPython's read can still trip over a writer killed mid-record
-    (round 4: it raises ``AssertionError``, which the relay treats as end of pipe); a real writer
-    is killed mid-stream with the editor's end open, only whole records arrive, ``stop`` ends
-    the thread, and nothing is reported at ERROR.
+    One branch per platform, each asserting what that platform does when ``stop`` closes the
+    reader under a read stuck in half a record:
+
+    - macOS: the close wakes the blocked read (it fails with ``OSError: got end of file during
+      message``): the thread ends and nothing is reported (measured).
+    - Linux and other POSIX: the close does not wake a ``read`` blocked in the kernel: the thread
+      stays, ``stop`` says so at ERROR, and it ends once the end is closed (measured in a
+      ``python:3.13-slim`` container on Docker Desktop, 2026-12-29: an arm64 VM, not CircleCI's
+      3.15 amd64 image).
+    - Windows: a message pipe cannot be read half way by ``poll``, but CPython's read can still
+      trip over a writer killed mid-record (round 4: it raises ``AssertionError``, which the
+      relay treats as end of pipe); a real writer is killed mid-stream with the editor's end
+      open, only whole records arrive, and the expectation is that closing the reader ends a read
+      pending there, so nothing is reported at ERROR. UNVERIFIED: only a Windows run confirms it.
+
+    The still-blocked case is also forced, with no OS involved, by
+    ``test_a_reader_that_stays_blocked_after_the_close_is_still_reported``.
     """
     _logger, handler = worker_logger
     relay = WorkerLogRelay(context=SPAWN)
@@ -423,12 +434,17 @@ def test_a_thread_stuck_in_a_cut_short_record_is_reported_not_hidden(
     else:
         write_cut_short_record(connection=relay.log_connection)
         mocker.patch('glitchygames.worker_log_relay.STOP_JOIN_SECONDS', 0.3)
+        mocker.patch('glitchygames.worker_log_relay.CLOSE_JOIN_SECONDS', 0.3)
 
         with caplog.at_level(logging.ERROR, logger='game.worker_log_relay'):
             relay.stop()
 
-        assert 'did not end in 0.3 s' in caplog.text
-        assert relay.is_running
+        if sys.platform == 'darwin':
+            assert not relay.is_running
+            assert relay_errors(caplog) == []
+        else:
+            assert relay.is_running
+            assert 'did not end in 0.3 s' in caplog.text
 
         relay.worker_started()
         relay.stop()
@@ -504,6 +520,7 @@ def test_a_thread_that_outlives_the_stop_wait_is_reported_on_every_platform(
     relay = WorkerLogRelay(context=SPAWN)
     mocker.patch.object(relay, '_reader', StubReader(release=release))
     mocker.patch('glitchygames.worker_log_relay.STOP_JOIN_SECONDS', 0.05)
+    mocker.patch('glitchygames.worker_log_relay.CLOSE_JOIN_SECONDS', 0.05)
     relay.start()
 
     try:
@@ -511,6 +528,112 @@ def test_a_thread_that_outlives_the_stop_wait_is_reported_on_every_platform(
             relay.stop()
 
         assert 'did not end in 0.05 s' in caplog.text
+        assert relay.is_running
+    finally:
+        release.set()
+        relay.stop()
+
+    assert relay_threads() == []
+
+
+class BlockingReader:
+    """A reader whose ``recv`` blocks until ``close`` is called, then fails as a closed one does.
+
+    Built from the contract of ``multiprocessing.connection.Connection``: a ``recv`` waiting for the
+    rest of a record raises ``OSError`` ("handle is closed") when the handle is closed under it
+    (``EOFError`` and ``ValueError`` are the other ends of a pipe the loop knows). No platform pipe,
+    no timing: the event is the only thing that releases the thread.
+    """
+
+    def __init__(self, *, error: BaseException) -> None:
+        """Say which error the released ``recv`` raises."""
+        self.error = error
+        self.in_recv = threading.Event()
+        self.closed = threading.Event()
+        self.close_calls = 0
+        self.timeouts: list[float] = []
+
+    def poll(self, timeout: float) -> bool:
+        """Report a record ready, as the first bytes of a record cut short are.
+
+        Returns:
+            True.
+
+        """
+        self.timeouts.append(timeout)
+        return True
+
+    def recv(self) -> object:
+        """Block as a read in the middle of a record does, until ``close``.
+
+        Raises:
+            AssertionError: When ``close`` is never called (a misuse of the stub).
+
+        """
+        self.in_recv.set()
+        if not self.closed.wait(timeout=WORKER_SECONDS):
+            message = 'BlockingReader.close was never called'
+            raise AssertionError(message)
+        raise self.error
+
+    def close(self) -> None:
+        """Release a blocked ``recv`` (idempotent, as a Connection's close is)."""
+        self.close_calls += 1
+        self.closed.set()
+
+
+@pytest.mark.parametrize('error', [OSError('handle is closed'), EOFError(), ValueError('closed')])
+def test_stop_closes_the_reader_so_a_thread_stuck_in_a_read_ends(
+    error, caplog, mocker: MockerFixture
+):
+    """A thread blocked in ``recv`` is reached by ``stop`` closing the reader, and ends quietly.
+
+    The thread waits for the rest of a record (a record cut short, a writer handle still open).
+
+    Before the fix ``stop`` only set the flag the loop reads between reads, so it logged "did not
+    end" and left the thread (Windows CI job 9272, #438).
+    """
+    thread_exceptions = mocker.patch('threading.excepthook')
+    relay = WorkerLogRelay(context=SPAWN)
+    reader = BlockingReader(error=error)
+    mocker.patch.object(relay, '_reader', reader)
+    mocker.patch('glitchygames.worker_log_relay.STOP_JOIN_SECONDS', 0.05)
+    relay.start()
+    assert reader.in_recv.wait(timeout=WORKER_SECONDS)
+
+    with caplog.at_level(logging.ERROR, logger='game.worker_log_relay'):
+        relay.stop()
+
+    assert reader.closed.is_set()
+    assert not relay.is_running
+    assert relay_threads() == []
+    assert 'game.worker_log_relay' not in {record.name for record in caplog.records}
+    thread_exceptions.assert_not_called()
+
+
+def test_a_reader_that_stays_blocked_after_the_close_is_still_reported(
+    caplog, mocker: MockerFixture
+):
+    """Closing is an attempt, not a promise (POSIX: a ``read`` is not woken by a close).
+
+    The reader is closed, the thread is joined once more briefly, and only a thread that STILL
+    did not end is reported at ERROR, with both limits.
+    """
+    release = threading.Event()
+    reader = StubReader(release=release)
+    close = mocker.spy(reader, 'close')
+    relay = WorkerLogRelay(context=SPAWN)
+    mocker.patch.object(relay, '_reader', reader)
+    mocker.patch('glitchygames.worker_log_relay.STOP_JOIN_SECONDS', 0.05)
+    mocker.patch('glitchygames.worker_log_relay.CLOSE_JOIN_SECONDS', 0.05)
+    relay.start()
+
+    try:
+        with caplog.at_level(logging.ERROR, logger='game.worker_log_relay'):
+            relay.stop()
+
+        close.assert_called_once_with()
+        assert 'did not end in 0.05 s, nor 0.05 s after its reader was closed' in caplog.text
         assert relay.is_running
     finally:
         release.set()

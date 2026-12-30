@@ -1,6 +1,6 @@
-"""Tests for the wrapper's font loader (glitchygames/fonts/loader.py) and its loading screen.
+"""Tests for the wrapper's font loader (glitchygames/fonts/font_loader.py) and its loading screen.
 
-The loader runs in the host before the game is built (glitchygames/host.py ``prepare_fonts``):
+The loader runs in the host before the game is built (host.py ``load_before_the_game``):
 it fetches the declared fonts not on disk with a ``FontDownloadSession``, one slice per loader
 frame between event pumps, and then the owner's decision 15 (``--missing-fonts``) decides whether
 the game starts. Every download goes to the host doubles in tests/fonts/font_hosts.py, injected
@@ -45,7 +45,7 @@ from glitchygames.engine_context import EngineContext, current_context
 from glitchygames.events.game import GameEventManager
 from glitchygames.exit_codes import ExitCode
 from glitchygames.feature_flags import take_flag_options
-from glitchygames.fonts import loader as loader_module
+from glitchygames.fonts import font_loader as loader_module
 from glitchygames.fonts.catalog import (
     ENGINE_CATALOG_PATH,
     BundledSource,
@@ -74,28 +74,19 @@ from glitchygames.fonts.font_cache import (
     FONTS_FOLDER,
 )
 from glitchygames.fonts.font_licenses import license_name
-from glitchygames.fonts.font_manager import (
-    RESOLVED_FONT_PATHS_SLOT,
-    bundled_font_path,
-    pygame_default_font_path,
-    render_line,
-)
-from glitchygames.fonts.loader import (
+from glitchygames.fonts.font_loader import (
     BYTES_PER_KILOBYTE,
     CANCELLED_REASON,
     CONSENT_FILE_NAME,
     CONSENT_NOT_ASKED_REASON,
-    LOADER_FRAME_SECONDS,
     PLAYED_WITHOUT_REASON,
     ConsentAnswer,
     FontLoader,
     FontPlan,
     FontStart,
-    FontStartOutcome,
     LoaderResult,
     MissingFontsPolicy,
     asks_before_downloading,
-    completed_without_suspending,
     consent_needed,
     face_site,
     faces_never_to_ask,
@@ -104,14 +95,11 @@ from glitchygames.fonts.loader import (
     plan_declared_fonts,
     planned_download_bytes,
     player_can_answer,
-    prepare_fonts,
-    prepare_fonts_async,
     progress_line,
     remember_consent,
 )
-from glitchygames.fonts.loader import _session_for as session_for_the_decision
-from glitchygames.fonts.loading_screen import (
-    BACKGROUND_COLOR,
+from glitchygames.fonts.font_loader import _session_for as session_for_the_decision
+from glitchygames.fonts.font_loading_screen import (
     BUNDLED_TERMS_NOTE,
     DETAIL_SIZE,
     DOWNLOAD_CHOICE_LABELS,
@@ -123,9 +111,8 @@ from glitchygames.fonts.loading_screen import (
     REPORT_CUT_NOTE,
     SUBSTITUTE_LABEL,
     SUBSTITUTE_NOTE,
-    TEXT_COLOR,
     WIDEST_PAGED_TITLE,
-    LoadingScreen,
+    FontLoadingScreen,
     core_font,
     download_list_lines,
     download_prompt_lines,
@@ -138,10 +125,22 @@ from glitchygames.fonts.loading_screen import (
     prompt_pages,
     wrapped,
 )
+from glitchygames.fonts.font_manager import (
+    RESOLVED_FONT_PATHS_SLOT,
+    bundled_font_path,
+    pygame_default_font_path,
+    render_line,
+)
 from glitchygames.fonts.resolver import FontRequest, missing_fonts, resolve_font_file
 from glitchygames.fonts.session import FetchProgress, FontDownloadSession
 from glitchygames.input.devices import CONTROLLER_COUNT_CALL, JOYSTICK_COUNT_CALL, EnumerationAnswer
 from glitchygames.input.stand_in_devices import StandInDeviceRegistry, stand_in_registry
+from glitchygames.loading.loader import (
+    LOADER_FRAME_SECONDS,
+    LoadOutcome,
+    completed_without_suspending,
+)
+from glitchygames.loading.loading_screen import BACKGROUND_COLOR, TEXT_COLOR
 from glitchygames.recording import (
     DEVICE_ENUMERATION_FIELD,
     DEVICES_HEADER_FIELD,
@@ -155,6 +154,7 @@ from tests import demo_runs
 from tests.ast_scanning import import_closure
 from tests.fonts.font_fixtures import engine_catalog_with_only_an_altered_vera
 from tests.fonts.font_hosts import FontHosts
+from tests.fonts.prepared_fonts import prepare_fonts, prepare_fonts_async
 from tests.input.stand_in_devices import STAND_IN_PAD, STAND_IN_STICK
 from tests.replay.replay_helpers import replay_through_engine
 
@@ -164,7 +164,7 @@ if TYPE_CHECKING:
     from pytest_mock import MockerFixture
 
     from glitchygames.engine import GameEngine
-    from glitchygames.fonts.loader import ConsentChoice, DownloadChoice, SubstituteChoice
+    from glitchygames.fonts.font_loader import ConsentChoice, DownloadChoice, SubstituteChoice
     from glitchygames.scenes import Scene
 
 CHUNK_SIZE = 1024
@@ -698,7 +698,7 @@ class TestTheLoadingScreen:
         return required(pygame.display.get_surface(), what='the harness display')
 
     def test_the_line_is_drawn_on_a_plain_background(self, screen):
-        LoadingScreen(screen=screen).draw_progress(HALF_DONE)
+        FontLoadingScreen(screen=screen).draw_progress(HALF_DONE)
 
         width, height = screen.get_size()
         for corner in ((0, 0), (width - 1, 0), (0, height - 1), (width - 1, height - 1)):
@@ -708,7 +708,7 @@ class TestTheLoadingScreen:
         assert screen_pixels(screen, middle) - {BACKGROUND_COLOR}
 
     def test_the_line_follows_the_progress(self, screen):
-        loading_screen = LoadingScreen(screen=screen)
+        loading_screen = FontLoadingScreen(screen=screen)
         middle = band(screen, top_fraction=0.4, bottom_fraction=0.6)
 
         loading_screen.draw_progress(HALF_DONE)
@@ -719,7 +719,7 @@ class TestTheLoadingScreen:
         assert half != full
 
     def test_a_note_is_drawn_only_while_waiting(self, screen):
-        loading_screen = LoadingScreen(screen=screen)
+        loading_screen = FontLoadingScreen(screen=screen)
         below = band(screen, top_fraction=0.6, bottom_fraction=0.8)
 
         loading_screen.draw_progress(WAITING)
@@ -728,7 +728,7 @@ class TestTheLoadingScreen:
         assert screen_pixels(screen, below) == {BACKGROUND_COLOR}
 
     def test_the_report_stays_until_a_press_dismisses_it(self, screen):
-        loading_screen = LoadingScreen(screen=screen)
+        loading_screen = FontLoadingScreen(screen=screen)
         report = ('FontLoadingGame cannot start: a font is missing.', '  standin-fetched: gone')
 
         assert loading_screen.report_dismissed(report=report, events=()) is False
@@ -744,7 +744,7 @@ class TestTheLoadingScreen:
         [(pygame.K_d, 'download'), (pygame.K_p, 'plain'), (pygame.K_a, 'never_ask')],
     )
     def test_the_consent_prompt_is_answered_by_keys(self, screen, tmp_path, key, choice):
-        loading_screen = LoadingScreen(screen=screen)
+        loading_screen = FontLoadingScreen(screen=screen)
         request = request_for(entry=fetch_only_entry(), tmp_path=tmp_path)
 
         assert loading_screen.consent_answer(request=request, events=()) is None
@@ -756,7 +756,7 @@ class TestTheLoadingScreen:
         assert loading_screen.consent_answer(request=request, events=(key_down(key),)) == choice
 
     def test_the_consent_prompt_is_answered_by_a_click_on_a_choice(self, screen, tmp_path):
-        loading_screen = LoadingScreen(screen=screen)
+        loading_screen = FontLoadingScreen(screen=screen)
         request = request_for(entry=fetch_only_entry(), tmp_path=tmp_path)
         loading_screen.consent_answer(request=request, events=())
 
@@ -771,7 +771,7 @@ def test_the_consent_prompt_names_the_face_its_site_and_terms(tmp_path):
     """The face, where it comes from, its license and the page stating its terms."""
     request = request_for(entry=fetch_only_entry(), tmp_path=tmp_path)
 
-    lines = LoadingScreen.consent_lines(request=request)
+    lines = FontLoadingScreen.consent_lines(request=request)
 
     text = '\n'.join(lines)
     assert 'Stand-in Only' in text
@@ -785,7 +785,7 @@ def test_the_consent_prompt_describes_the_face_as_the_browsers_prompt_does(tmp_p
     entry = entry_with_a_copyright(entry=fetch_only_entry(), folder=tmp_path)
     request = request_for(entry=entry, tmp_path=tmp_path)
 
-    lines = LoadingScreen.consent_lines(request=request)
+    lines = FontLoadingScreen.consent_lines(request=request)
 
     browser_request = request_for(
         entry=entry_with_a_copyright(entry=fetched_entry(), folder=tmp_path), tmp_path=tmp_path
@@ -806,7 +806,7 @@ def test_the_consent_prompt_draws_the_designer_and_copyright_lines_and_keeps_the
     screen = required(pygame.display.get_surface(), what='the harness display')
     entry = entry_with_a_copyright(entry=fetch_only_entry(), folder=tmp_path)
     request = request_for(entry=entry, tmp_path=tmp_path)
-    loading_screen = LoadingScreen(screen=screen)
+    loading_screen = FontLoadingScreen(screen=screen)
     loading_screen.consent_answer(request=request, events=())
 
     credit = font_character_lines(request=request)[-1]
@@ -844,7 +844,7 @@ def test_the_consent_prompt_shows_players_no_review_note_and_no_catalog_path(tmp
     )  # fmt: skip
     request = request_for(entry=entry, tmp_path=tmp_path)
 
-    text = '\n'.join(LoadingScreen.consent_lines(request=request))
+    text = '\n'.join(FontLoadingScreen.consent_lines(request=request))
 
     assert FETCH_ONLY_TERMS not in text
     assert 'LICENSE.txt' not in text
@@ -1340,6 +1340,7 @@ class RecordedScreens:
         self.download_choices = list(download_choices)
         self.substitute_choices = list(substitute_choices)
         self.progress: list[FetchProgress] = []
+        self.lines: list[str] = []
         self.prompts: list[str] = []
         self.download_prompts: list[tuple[str, ...]] = []
         self.reports: list[tuple[str, ...]] = []
@@ -1347,6 +1348,9 @@ class RecordedScreens:
 
     def draw_progress(self, progress: FetchProgress) -> None:
         self.progress.append(progress)
+
+    def draw_line(self, line: str) -> None:
+        self.lines.append(line)
 
     def consent_answer(
         self, *, request: FontRequest, events: Sequence[pygame.event.Event]
@@ -1419,7 +1423,7 @@ def start_for(
 
 def blocking_start(
     *, start: FontStart, screens: RecordedScreens, events: ScriptedEvents | None = None
-) -> FontStartOutcome:
+) -> LoadOutcome:
     """Run the blocking start with frames that never sleep.
 
     Returns:
@@ -1455,7 +1459,7 @@ class TestPrepareFonts:
         start = start_for(package=loading_game_package, fonts=())
 
         assert start.plan.requests == ()
-        assert blocking_start(start=start, screens=screens, events=events) is FontStartOutcome.START
+        assert blocking_start(start=start, screens=screens, events=events) is LoadOutcome.START
         assert screens.progress == screens.prompts == screens.reports == []
         assert events.pumps == 0
 
@@ -1464,7 +1468,7 @@ class TestPrepareFonts:
         screens = RecordedScreens()
         start = start_for(package=loading_game_package, fonts=(FETCHED_ID,))
 
-        assert blocking_start(start=start, screens=screens) is FontStartOutcome.START
+        assert blocking_start(start=start, screens=screens) is LoadOutcome.START
         assert screens.progress[-1].fonts_done == 1
         assert missing_fonts(font_ids=(FETCHED_ID,), game_package=loading_game_package) == ()
         assert hosts.requested == [FETCHED_URL]
@@ -1476,7 +1480,7 @@ class TestPrepareFonts:
         screens = RecordedScreens()
         start = start_for(package=loading_game_package, fonts=(FETCHED_ID,))
 
-        assert blocking_start(start=start, screens=screens) is FontStartOutcome.REFUSED
+        assert blocking_start(start=start, screens=screens) is LoadOutcome.REFUSED
         # Drawn each frame until the press: the same report both times
         (first, *rest), again = screens.reports
         assert again == (first, *rest)
@@ -1499,7 +1503,7 @@ class TestPrepareFonts:
             running_game(game=loading_game(package=loading_game_package)),
             caplog.at_level(logging.INFO, logger='game.fonts'),
         ):
-            assert blocking_start(start=start, screens=screens) is FontStartOutcome.START
+            assert blocking_start(start=start, screens=screens) is LoadOutcome.START
             # The game then draws the face: the same path, its answer remembered, not logged again
             drawn_with = bundled_font_path(font_name=FETCHED_ID)
 
@@ -1519,7 +1523,7 @@ class TestPrepareFonts:
         screens = RecordedScreens()
         start = start_for(package=loading_game_package, fonts=(FETCHED_ID,), answerable=False)
 
-        assert blocking_start(start=start, screens=screens) is FontStartOutcome.REFUSED
+        assert blocking_start(start=start, screens=screens) is LoadOutcome.REFUSED
         make_client.assert_not_called()
         assert screens.progress == screens.reports == []
         standard_error = capsys.readouterr().err
@@ -1540,7 +1544,7 @@ class TestPrepareFonts:
             events=ScriptedEvents(batches=([key_down(pygame.K_ESCAPE)],)),
         )
 
-        assert outcome is FontStartOutcome.REFUSED
+        assert outcome is LoadOutcome.REFUSED
         assert any(CANCELLED_REASON in line for line in screens.reports[0])
 
     @pytest.mark.usefixtures('gate_open')
@@ -1558,7 +1562,7 @@ class TestPrepareFonts:
                 events=ScriptedEvents(batches=([key_down(pygame.K_ESCAPE)],)),
             )
 
-        assert outcome is FontStartOutcome.START
+        assert outcome is LoadOutcome.START
 
     @pytest.mark.usefixtures('gate_open')
     def test_a_quit_during_loading_quits(self, loading_game_package, hosts):
@@ -1571,7 +1575,7 @@ class TestPrepareFonts:
             events=ScriptedEvents(batches=([pygame.event.Event(pygame.QUIT)],)),
         )
 
-        assert outcome is FontStartOutcome.QUIT
+        assert outcome is LoadOutcome.QUIT
 
     @pytest.mark.usefixtures('gate_open')
     def test_the_prompt_comes_before_any_connection_and_download_fetches(
@@ -1580,7 +1584,7 @@ class TestPrepareFonts:
         screens = ConnectionWatchingScreens(hosts=hosts, consent_choices=('download',))
         start = start_for(package=loading_game_package, fonts=(FETCH_ONLY_ID,))
 
-        assert blocking_start(start=start, screens=screens) is FontStartOutcome.START
+        assert blocking_start(start=start, screens=screens) is LoadOutcome.START
         assert screens.requested_at_each_prompt == [[]]
         # The release download, then the redirect it answered with
         assert hosts.requested[0] == FETCH_ONLY_URL
@@ -1596,12 +1600,12 @@ class TestPrepareFonts:
         screens = RecordedScreens(consent_choices=(choice,))
         start = start_for(package=loading_game_package, fonts=(FETCH_ONLY_ID,))
 
-        assert blocking_start(start=start, screens=screens) is FontStartOutcome.START
+        assert blocking_start(start=start, screens=screens) is LoadOutcome.START
         assert hosts.requested == []
         assert screens.prompts == [FETCH_ONLY_ID]
         # Asked again next launch, unless the player said not to
         again = RecordedScreens(consent_choices=('plain',))
-        assert blocking_start(start=start, screens=again) is FontStartOutcome.START
+        assert blocking_start(start=start, screens=again) is LoadOutcome.START
         assert again.prompts == ([FETCH_ONLY_ID] if choice == 'plain' else [])
         assert (cache_root / FONTS_FOLDER / CONSENT_FILE_NAME).exists() is (choice == 'never_ask')
 
@@ -1618,7 +1622,7 @@ class TestPrepareFonts:
         screens = RecordedScreens(consent_choices=('never_ask',))
         start = start_for(package=loading_game_package, fonts=(FETCH_ONLY_ID,))
 
-        assert blocking_start(start=start, screens=screens) is FontStartOutcome.START
+        assert blocking_start(start=start, screens=screens) is LoadOutcome.START
         assert hosts.requested == []
         assert screens.prompts == [FETCH_ONLY_ID]
 
@@ -1627,7 +1631,7 @@ class TestPrepareFonts:
         screens = RecordedScreens()
         start = start_for(package=loading_game_package, fonts=(FETCHED_ID,))
 
-        assert blocking_start(start=start, screens=screens) is FontStartOutcome.START
+        assert blocking_start(start=start, screens=screens) is LoadOutcome.START
         assert screens.prompts == []
 
     @pytest.mark.usefixtures('gate_open')
@@ -1640,7 +1644,7 @@ class TestPrepareFonts:
         screens = RecordedScreens()
         start = start_for(package=loading_game_package, fonts=(FETCHED_ID,))
 
-        assert blocking_start(start=start, screens=screens) is FontStartOutcome.START
+        assert blocking_start(start=start, screens=screens) is LoadOutcome.START
         assert UNREADABLE_CONSENT_WORDS not in caplog.text
 
     @pytest.mark.usefixtures('gate_open')
@@ -1653,7 +1657,7 @@ class TestPrepareFonts:
             events=ScriptedEvents(batches=([pygame.event.Event(pygame.QUIT)],)),
         )
 
-        assert outcome is FontStartOutcome.QUIT
+        assert outcome is LoadOutcome.QUIT
         assert hosts.requested == []
 
     @pytest.mark.expected_log('ERROR', 'game.fonts', 'cannot start')
@@ -1665,7 +1669,7 @@ class TestPrepareFonts:
         screens = RecordedScreens(consent_choices=('download',))
         start = start_for(package=loading_game_package, fonts=(FETCH_ONLY_ID,), answerable=False)
 
-        assert blocking_start(start=start, screens=screens) is FontStartOutcome.REFUSED
+        assert blocking_start(start=start, screens=screens) is LoadOutcome.REFUSED
         assert screens.prompts == []
         assert hosts.requested == []
         assert CONSENT_NOT_ASKED_REASON in capsys.readouterr().err
@@ -1683,7 +1687,7 @@ class TestPrepareFonts:
         screens = RecordedScreens(consent_choices=('download',))
         start = start_for(package=loading_game_package, fonts=(FETCH_ONLY_ID,))
 
-        assert blocking_start(start=start, screens=screens) is FontStartOutcome.REFUSED
+        assert blocking_start(start=start, screens=screens) is LoadOutcome.REFUSED
         assert screens.prompts == []
         assert hosts.requested == []
 
@@ -1707,7 +1711,7 @@ class TestPrepareFonts:
             )
         )
 
-        assert outcome is FontStartOutcome.START
+        assert outcome is LoadOutcome.START
         assert ticks
         assert screens.progress[-1].fonts_done == 1
 
@@ -1732,7 +1736,7 @@ class TestPrepareFonts:
             )
         )
 
-        assert outcome is FontStartOutcome.REFUSED
+        assert outcome is LoadOutcome.REFUSED
         assert screens.prompts == [FETCH_ONLY_ID]
         assert len(screens.reports) == 2
 
@@ -1749,7 +1753,7 @@ class TestPrepareFonts:
             start = start_for(package=loading_game_package, fonts=(FETCHED_ID,))
             outcome = blocking_start(start=start, screens=RecordedScreens())
 
-        assert outcome is FontStartOutcome.START
+        assert outcome is LoadOutcome.START
         assert first_game.value(slot=RESOLVED_FONT_PATHS_SLOT) == {}
         assert second_answers == {memo_key: None}
 
@@ -1776,7 +1780,7 @@ def test_an_altered_vera_declared_under_error_still_starts_and_errs_once_when_dr
 
     assert start.plan.font_ids == ('vera',)
     assert start.plan.requests == ()
-    assert outcome is FontStartOutcome.START
+    assert outcome is LoadOutcome.START
     assert drawn_with == pygame_default_font_path()
     assert [record.levelname for record in caplog.records if record.levelno >= logging.ERROR] == [
         'ERROR'
@@ -1805,8 +1809,10 @@ class TestTheDownloadClientLoadsOnlyForASession:
         """
         closure = import_closure(
             entry_points=[
-                'glitchygames.fonts.loader',
-                'glitchygames.fonts.loading_screen',
+                'glitchygames.fonts.font_loader',
+                'glitchygames.fonts.font_loading_screen',
+                'glitchygames.loading.loader',
+                'glitchygames.loading.loading_screen',
                 'glitchygames.engine.game_engine',
             ],
             followed_packages=frozenset({'glitchygames'}),
@@ -1860,7 +1866,7 @@ class TestTheDownloadClientLoadsOnlyForASession:
             assert reason_font_downloads_are_off() is not None
             outcome = awaited_start(start=start, screens=screens)
 
-        assert outcome is FontStartOutcome.START
+        assert outcome is LoadOutcome.START
         assert screens.progress == screens.reports == screens.download_prompts == []
         assert 'glitchygames.fonts.session' not in sys.modules
 
@@ -1893,7 +1899,7 @@ class TestTheDownloadClientLoadsOnlyForASession:
             assert reason_font_downloads_are_off() is None
             outcome = awaited_start(start=start, screens=screens)
 
-        assert outcome is FontStartOutcome.START
+        assert outcome is LoadOutcome.START
         assert screens.download_prompts == [(FETCHED_ID,)]
         assert screens.progress == screens.substitute_reports == []
         assert 'glitchygames.fonts.session' not in sys.modules
@@ -1929,7 +1935,7 @@ class TestPrepareFontsUnderFallback:
             outcome = blocking_start(start=start, screens=RecordedScreens())
             drawn_with = bundled_font_path(font_name=FETCHED_ID)
 
-        assert outcome is FontStartOutcome.START
+        assert outcome is LoadOutcome.START
         assert drawn_with == pygame_default_font_path()
         (message,) = warning_messages_naming(caplog=caplog, font_id=FETCHED_ID)
         assert 'Vera' in message
@@ -1955,7 +1961,7 @@ class TestPrepareFontsUnderFallback:
             running_game(game=loading_game(package=loading_game_package)),
             caplog.at_level(logging.INFO, logger='game.fonts'),
         ):
-            assert blocking_start(start=start, screens=RecordedScreens()) is FontStartOutcome.START
+            assert blocking_start(start=start, screens=RecordedScreens()) is LoadOutcome.START
             drawn_with = bundled_font_path(font_name=ENGINE_ID_REUSED)
 
         engine_path = resolve_font_file(font_name=ENGINE_ID_REUSED, game_package=None)
@@ -2053,7 +2059,7 @@ class TestTheEngineStart:
 
     @pytest.mark.draws_frames
     def test_all_fonts_on_disk_start_at_once_with_no_loader(self, loading_game_package, mocker):
-        draw = mocker.spy(LoadingScreen, 'draw_progress')
+        draw = mocker.spy(FontLoadingScreen, 'draw_progress')
         loader = mocker.spy(FontLoader, 'run')
         engine = build_engine(mocker, game=loading_game(package=loading_game_package, fonts=()))
 
@@ -2072,7 +2078,7 @@ class TestTheEngineStart:
         self, loading_game_package, hosts, cache_root, mocker
     ):
         mocker.patch('glitchygames.clock.raw_sleep')
-        draw = mocker.spy(LoadingScreen, 'draw_progress')
+        draw = mocker.spy(FontLoadingScreen, 'draw_progress')
         engine = build_engine(mocker, game=loading_game(package=loading_game_package))
 
         engine.start()
@@ -2162,7 +2168,7 @@ class TestTheEngineStart:
         if arguments:
             mocker.patch.dict('os.environ')
             del os.environ[FONT_DOWNLOADS_VARIABLE]
-        draw = mocker.spy(LoadingScreen, 'draw_progress')
+        draw = mocker.spy(FontLoadingScreen, 'draw_progress')
         engine = build_engine(
             mocker, game=loading_game(package=loading_game_package), extra_arguments=arguments
         )
@@ -2333,7 +2339,7 @@ VERA_COPYRIGHT_LINE_START = 'Copyright (c) 2003 by Bitstream, Inc.'
 
 def awaited_start(
     *, start: FontStart, screens: RecordedScreens, events: ScriptedEvents | None = None
-) -> FontStartOutcome:
+) -> LoadOutcome:
     """Run the browser's start, one awaited tick per frame.
 
     Returns:
@@ -2356,7 +2362,7 @@ def awaited_start(
 
 def browser_start_closed_at_the_report(
     *, start: FontStart, screens: RecordedScreens
-) -> FontStartOutcome:
+) -> LoadOutcome:
     """Run the browser's start, closing the page's window once its report is drawn.
 
     Returns:
@@ -2449,7 +2455,7 @@ class TestTheBrowserAsksFirst:
         )
 
         assert start.policy is MissingFontsPolicy.ERROR
-        assert awaited_start(start=start, screens=screens) is FontStartOutcome.START
+        assert awaited_start(start=start, screens=screens) is LoadOutcome.START
         # The prompt is a frame until answered; nothing was asked of a host before the answer
         assert screens.download_prompts == [(FETCHED_ID,), (FETCHED_ID,)]
         assert hosts.requested == [FETCHED_URL]
@@ -2468,7 +2474,7 @@ class TestTheBrowserAsksFirst:
         )
 
         with running_game(game=loading_game(package=loading_game_package)):
-            assert awaited_start(start=start, screens=screens) is FontStartOutcome.START
+            assert awaited_start(start=start, screens=screens) is LoadOutcome.START
             drawn_with = bundled_font_path(font_name=FETCHED_ID)
 
         assert hosts.requested == []
@@ -2487,7 +2493,7 @@ class TestTheBrowserAsksFirst:
             awaited_start(start=start, screens=RecordedScreens(download_choices=('play_without',)))
         again = RecordedScreens(download_choices=('download',))
 
-        assert awaited_start(start=start, screens=again) is FontStartOutcome.START
+        assert awaited_start(start=start, screens=again) is LoadOutcome.START
         assert again.download_prompts == [(FETCHED_ID,)]
         assert hosts.requested == [FETCHED_URL]
 
@@ -2508,7 +2514,7 @@ class TestTheBrowserAsksFirst:
             outcome = awaited_start(start=start, screens=screens)
             drawn_with = bundled_font_path(font_name=FETCHED_ID)
 
-        assert outcome is FontStartOutcome.START
+        assert outcome is LoadOutcome.START
         assert drawn_with is not None
         assert screens.reports == []
         (first, *rest), again = screens.substitute_reports
@@ -2538,7 +2544,7 @@ class TestTheBrowserAsksFirst:
         with running_game(game=loading_game(package=loading_game_package)):
             outcome = awaited_start(start=start, screens=screens, events=events)
 
-        assert outcome is FontStartOutcome.START
+        assert outcome is LoadOutcome.START
         assert len(screens.substitute_reports) == 4
 
     @pytest.mark.expected_log('ERROR', 'game.fonts', 'cannot start')
@@ -2569,7 +2575,7 @@ class TestTheBrowserAsksFirst:
 
         outcome = browser_start_closed_at_the_report(start=start, screens=screens)
 
-        assert outcome is FontStartOutcome.REFUSED
+        assert outcome is LoadOutcome.REFUSED
         assert len(screens.substitute_reports) == 1
 
     def test_a_second_visit_with_the_font_stored_shows_no_prompt(self, loading_game_package, hosts):
@@ -2589,7 +2595,7 @@ class TestTheBrowserAsksFirst:
             screens=second,
         )
 
-        assert outcome is FontStartOutcome.START
+        assert outcome is LoadOutcome.START
         assert second.download_prompts == second.progress == []
         assert hosts.requested == [FETCHED_URL]
 
@@ -2602,7 +2608,7 @@ class TestTheBrowserAsksFirst:
             asks_before_downloading=True,
         )
 
-        assert awaited_start(start=start, screens=screens) is FontStartOutcome.START
+        assert awaited_start(start=start, screens=screens) is LoadOutcome.START
         assert screens.prompts == []
         assert screens.download_prompts == [(FETCHED_ID, FETCH_ONLY_ID)]
         assert FETCH_ONLY_URL in hosts.requested
@@ -2614,7 +2620,7 @@ class TestTheBrowserAsksFirst:
         )
         events = ScriptedEvents(batches=([], [pygame.event.Event(pygame.QUIT)]))
 
-        assert awaited_start(start=start, screens=screens, events=events) is FontStartOutcome.QUIT
+        assert awaited_start(start=start, screens=screens, events=events) is LoadOutcome.QUIT
         assert hosts.requested == []
 
     @pytest.mark.parametrize('awaited', [False, True], ids=['blocking', 'awaited'])
@@ -2626,7 +2632,7 @@ class TestTheBrowserAsksFirst:
         start = start_for(package=loading_game_package, fonts=(FETCHED_ID,))
         run = awaited_start if awaited else blocking_start
 
-        assert run(start=start, screens=screens) is FontStartOutcome.START
+        assert run(start=start, screens=screens) is LoadOutcome.START
         assert screens.download_prompts == []
         assert hosts.requested == [FETCHED_URL]
 
@@ -2643,7 +2649,7 @@ class TestTheClientIsInstalledOnlyForADownload:
             package=loading_game_package, fonts=(FETCHED_ID,), asks_before_downloading=True
         )
 
-        assert awaited_start(start=start, screens=screens) is FontStartOutcome.START
+        assert awaited_start(start=start, screens=screens) is LoadOutcome.START
         assert installed_client_installer.requested_at_each_call == [[]]
         assert hosts.requested == [FETCHED_URL]
 
@@ -2680,7 +2686,7 @@ class TestTheClientIsInstalledOnlyForADownload:
     ):
         start = start_for(package=loading_game_package, fonts=(), asks_before_downloading=True)
 
-        assert awaited_start(start=start, screens=RecordedScreens()) is FontStartOutcome.START
+        assert awaited_start(start=start, screens=RecordedScreens()) is LoadOutcome.START
         assert installed_client_installer.requested_at_each_call == []
 
     @pytest.mark.expected_log('ERROR', 'game.fonts', 'cannot start')
@@ -2716,7 +2722,7 @@ class TestTheClientIsInstalledOnlyForADownload:
 
         outcome = browser_start_closed_at_the_report(start=start, screens=screens)
 
-        assert outcome is FontStartOutcome.REFUSED
+        assert outcome is LoadOutcome.REFUSED
         assert hosts.requested == screens.progress == []
         assert any(
             FETCHED_ID in line and 'httpx2-2.16.2' in line for line in screens.substitute_reports[0]
@@ -2729,7 +2735,7 @@ class TestTheClientIsInstalledOnlyForADownload:
         screens = RecordedScreens()
         start = start_for(package=loading_game_package, fonts=(FETCHED_ID,))
 
-        assert blocking_start(start=start, screens=screens) is FontStartOutcome.START
+        assert blocking_start(start=start, screens=screens) is LoadOutcome.START
         assert hosts.requested == [FETCHED_URL]
 
 
@@ -2748,9 +2754,7 @@ def test_with_downloads_off_the_browser_does_not_ask_and_offers_substitutes(
         package=loading_game_package, fonts=(FETCHED_ID,), asks_before_downloading=True
     )
 
-    assert browser_start_closed_at_the_report(start=start, screens=screens) is (
-        FontStartOutcome.REFUSED
-    )
+    assert browser_start_closed_at_the_report(start=start, screens=screens) is (LoadOutcome.REFUSED)
     assert screens.download_prompts == []
     assert len(screens.substitute_reports) == 1
 
@@ -2835,7 +2839,7 @@ def test_both_prompts_give_a_fetch_only_faces_terms_in_the_same_words(tmp_path):
     terms = [line for line in font_description_lines(request=request) if 'terms' in line]
 
     assert terms == [
-        line for line in LoadingScreen.consent_lines(request=request) if 'terms' in line
+        line for line in FontLoadingScreen.consent_lines(request=request) if 'terms' in line
     ]
 
 
@@ -2925,7 +2929,7 @@ class TestTheBrowserScreens:
         ],
     )
     def test_the_download_prompt_is_drawn_and_answered_by_keys(self, screen, tmp_path, key, choice):
-        loading_screen = LoadingScreen(screen=screen)
+        loading_screen = FontLoadingScreen(screen=screen)
         requests = (request_for(entry=fetched_entry(), tmp_path=tmp_path),)
 
         assert loading_screen.download_answer(requests=requests, events=()) is None
@@ -2938,7 +2942,7 @@ class TestTheBrowserScreens:
         assert loading_screen.download_answer(requests=requests, events=(key_down(key),)) == choice
 
     def test_the_download_prompt_is_answered_by_a_click_on_a_button(self, screen, tmp_path):
-        loading_screen = LoadingScreen(screen=screen)
+        loading_screen = FontLoadingScreen(screen=screen)
         requests = (request_for(entry=fetched_entry(), tmp_path=tmp_path),)
         loading_screen.download_answer(requests=requests, events=())
 
@@ -2952,7 +2956,7 @@ class TestTheBrowserScreens:
         assert loading_screen.download_answer(requests=requests, events=(outside,)) is None
 
     def test_the_error_screen_offers_substitute_fonts(self, screen):
-        loading_screen = LoadingScreen(screen=screen)
+        loading_screen = FontLoadingScreen(screen=screen)
         report = ('The game cannot start: a font it needs is missing.', '  standin-fetched: gone')
 
         assert loading_screen.substitute_answer(report=report, events=()) is None
@@ -2966,7 +2970,7 @@ class TestTheBrowserScreens:
 
     def test_on_the_error_screen_only_its_button_answers(self, screen):
         """Review I4: a missed click or another key leaves the screen up, never a dead page."""
-        loading_screen = LoadingScreen(screen=screen)
+        loading_screen = FontLoadingScreen(screen=screen)
         report = ('The game cannot start: a font it needs is missing.', '  standin-fetched: gone')
         loading_screen.substitute_answer(report=report, events=())
         area = loading_screen.substitute_area
@@ -3067,7 +3071,7 @@ def buttons_alone[Choice: str](
     """
     surface = pygame.Surface(size)
     surface.fill(BACKGROUND_COLOR)
-    LoadingScreen(screen=surface).draw_buttons(labels=labels)
+    FontLoadingScreen(screen=surface).draw_buttons(labels=labels)
     return surface
 
 
@@ -3109,7 +3113,7 @@ class TestTheBrowserScreensFit:
         self, tmp_path, size, count
     ):
         surface = pygame.Surface(size)
-        loading_screen = LoadingScreen(screen=surface)
+        loading_screen = FontLoadingScreen(screen=surface)
 
         loading_screen.download_answer(
             requests=many_requests(count=count, tmp_path=tmp_path), events=()
@@ -3136,7 +3140,7 @@ class TestTheBrowserScreensFit:
         """Not one line of the list fits: nothing to agree to, so only Play without is offered."""
         size = (320, 60)
         surface = pygame.Surface(size)
-        loading_screen = LoadingScreen(screen=surface)
+        loading_screen = FontLoadingScreen(screen=surface)
         requests = many_requests(count=1, tmp_path=tmp_path)
 
         loading_screen.download_answer(requests=requests, events=())
@@ -3166,7 +3170,7 @@ class TestTheBrowserScreensFit:
     def test_a_fetch_only_faces_terms_address_is_on_screen_before_download(self, tmp_path, size):
         """The owner (2026-12-08): the license page is drawn, within the pages, above buttons."""
         surface = pygame.Surface(size)
-        loading_screen = LoadingScreen(screen=surface)
+        loading_screen = FontLoadingScreen(screen=surface)
         requests = (
             *many_requests(count=4, tmp_path=tmp_path),
             *consent_requests(count=1, tmp_path=tmp_path),
@@ -3198,7 +3202,7 @@ class TestTheBrowserScreensFit:
     def test_every_yes_is_read_in_full_before_download_is_offered(self, tmp_path, size):
         """Re-review R1: many fonts needing a yes are paged; Download is on the last page."""
         surface = pygame.Surface(size)
-        loading_screen = LoadingScreen(screen=surface)
+        loading_screen = FontLoadingScreen(screen=surface)
         consent = consent_requests(count=6, tmp_path=tmp_path)
         plain = many_requests(count=6, tmp_path=tmp_path)
         requests = (*consent, *plain)
@@ -3245,7 +3249,7 @@ class TestTheBrowserScreensFit:
     def test_a_click_on_no_button_neither_answers_nor_turns_the_page(self, tmp_path):
         """A missed click, a mouse move or a key release does nothing: the page stays."""
         surface = pygame.Surface((320, 240))
-        loading_screen = LoadingScreen(screen=surface)
+        loading_screen = FontLoadingScreen(screen=surface)
         requests = consent_requests(count=3, tmp_path=tmp_path)
         loading_screen.download_answer(requests=requests, events=())
         before = rows_from(surface, top=0)
@@ -3260,7 +3264,7 @@ class TestTheBrowserScreensFit:
     def test_previous_goes_back_and_a_click_on_next_turns_the_page(self, tmp_path):
         """Re-review R1: B or Previous goes back a page; Next by click as by key."""
         surface = pygame.Surface((320, 240))
-        loading_screen = LoadingScreen(screen=surface)
+        loading_screen = FontLoadingScreen(screen=surface)
         requests = consent_requests(count=3, tmp_path=tmp_path)
 
         loading_screen.download_answer(requests=requests, events=())
@@ -3287,7 +3291,7 @@ class TestTheBrowserScreensFit:
     @pytest.mark.parametrize('size', WINDOW_SIZES, ids=lambda size: f'{size[0]}x{size[1]}')
     def test_the_error_screen_keeps_a_long_report_above_its_button(self, size):
         surface = pygame.Surface(size)
-        loading_screen = LoadingScreen(screen=surface)
+        loading_screen = FontLoadingScreen(screen=surface)
         report = (
             'The game cannot start: fonts it needs are missing.',
             *(
@@ -3330,7 +3334,7 @@ class TestTheConsentPromptFits:
         self, tmp_path, size
     ):
         surface = pygame.Surface(size)
-        loading_screen = LoadingScreen(screen=surface)
+        loading_screen = FontLoadingScreen(screen=surface)
         entry = entry_with_a_copyright(entry=fetch_only_entry(), folder=tmp_path).model_copy(
             update={'description': LONG_DESCRIPTION}
         )
@@ -3339,7 +3343,7 @@ class TestTheConsentPromptFits:
         width = size[0] - 2 * MARGIN
         must_show = {
             piece
-            for line in LoadingScreen.consent_lines(request=request)
+            for line in FontLoadingScreen.consent_lines(request=request)
             for piece in wrapped(font=font, text=line, width=width)
             if piece
         }
@@ -3375,7 +3379,7 @@ class TestTheConsentPromptFits:
 
     def test_the_plain_font_is_an_answer_on_every_page(self, tmp_path):
         surface = pygame.Surface((320, 240))
-        loading_screen = LoadingScreen(screen=surface)
+        loading_screen = FontLoadingScreen(screen=surface)
         entry = entry_with_a_copyright(entry=fetch_only_entry(), folder=tmp_path).model_copy(
             update={'description': LONG_DESCRIPTION}
         )
@@ -3393,7 +3397,7 @@ class TestTheConsentPromptFits:
         """Nothing of the face can be shown, so nothing can be agreed to: Plain font alone."""
         size = (320, 60)
         surface = pygame.Surface(size)
-        loading_screen = LoadingScreen(screen=surface)
+        loading_screen = FontLoadingScreen(screen=surface)
         request = request_for(entry=fetch_only_entry(), tmp_path=tmp_path)
 
         loading_screen.consent_answer(request=request, events=())
@@ -3408,13 +3412,13 @@ class TestTheConsentPromptFits:
             top=buttons_top - MARGIN,
         )
 
-    def long_prompt(self, *, tmp_path: Path) -> tuple[LoadingScreen, FontRequest]:
+    def long_prompt(self, *, tmp_path: Path) -> tuple[FontLoadingScreen, FontRequest]:
         """Make a 320x240 consent prompt long enough to page, drawn once.
 
         Returns:
             The screen and the request it asks about.
         """
-        loading_screen = LoadingScreen(screen=pygame.Surface((320, 240)))
+        loading_screen = FontLoadingScreen(screen=pygame.Surface((320, 240)))
         entry = entry_with_a_copyright(entry=fetch_only_entry(), folder=tmp_path).model_copy(
             update={'description': LONG_DESCRIPTION}
         )
@@ -3466,7 +3470,7 @@ class TestTheConsentPromptFits:
     def test_previous_goes_back_a_page(self, tmp_path):
         """B, as on the browser's prompt, turns back to the page shown before."""
         surface = pygame.Surface((320, 240))
-        loading_screen = LoadingScreen(screen=surface)
+        loading_screen = FontLoadingScreen(screen=surface)
         entry = entry_with_a_copyright(entry=fetch_only_entry(), folder=tmp_path).model_copy(
             update={'description': LONG_DESCRIPTION}
         )
@@ -3657,7 +3661,7 @@ class TestADoubleClickOnNextNeverAnswers:
             update={'description': VERY_LONG_DESCRIPTION}
         )
         request = request_for(entry=entry, tmp_path=tmp_path)
-        loading_screen = LoadingScreen(screen=pygame.Surface((320, 240)))
+        loading_screen = FontLoadingScreen(screen=pygame.Surface((320, 240)))
 
         def frame(events: Sequence[pygame.event.Event]) -> str | None:
             return loading_screen.consent_answer(request=request, events=events)
@@ -3682,7 +3686,7 @@ class TestADoubleClickOnNextNeverAnswers:
             *consent_requests(count=4, tmp_path=tmp_path),
             *many_requests(count=16, tmp_path=tmp_path),
         )
-        loading_screen = LoadingScreen(screen=pygame.Surface((640, 480)))
+        loading_screen = FontLoadingScreen(screen=pygame.Surface((640, 480)))
 
         def frame(events: Sequence[pygame.event.Event]) -> str | None:
             return loading_screen.download_answer(requests=requests, events=events)
@@ -3740,7 +3744,7 @@ class TestADoubleClickOnNextNeverAnswers:
         """
         now = [100.0]
         mocker.patch('glitchygames.clock.raw_counter_seconds', side_effect=lambda: now[0])
-        loading_screen = LoadingScreen(screen=pygame.Surface((320, 240)))
+        loading_screen = FontLoadingScreen(screen=pygame.Surface((320, 240)))
         requests = consent_requests(count=5, tmp_path=tmp_path)
         loading_screen.download_answer(requests=requests, events=())
         for _page in range(PAGE_LIMIT):
@@ -3770,7 +3774,9 @@ class TestADoubleClickOnNextNeverAnswers:
     def test_a_screen_given_its_own_counter_holds_on_it(self, tmp_path):
         """The counter is a parameter (CLAUDE.md's clocks rule); None reads the raw counter."""
         now = [0.0]
-        loading_screen = LoadingScreen(screen=pygame.Surface((640, 480)), counter=lambda: now[0])
+        loading_screen = FontLoadingScreen(
+            screen=pygame.Surface((640, 480)), counter=lambda: now[0]
+        )
         requests = consent_requests(count=1, tmp_path=tmp_path)
         loading_screen.download_answer(requests=requests, events=())
         download = loading_screen.download_choice_areas['download'].center
@@ -3787,7 +3793,7 @@ class TestADoubleClickOnNextNeverAnswers:
 
     def test_a_page_turn_is_never_held(self, tmp_path):
         """Only answers wait: Previous and Next turn at once, frame after frame."""
-        loading_screen = LoadingScreen(screen=pygame.Surface((320, 240)))
+        loading_screen = FontLoadingScreen(screen=pygame.Surface((320, 240)))
         requests = consent_requests(count=6, tmp_path=tmp_path)
         loading_screen.download_answer(requests=requests, events=())
 
@@ -3821,13 +3827,13 @@ class TestAGamepadAnswersTheFontScreens:
     """A/Start says yes, B/Back no, shoulders and the d-pad turn pages, Y says don't ask again."""
 
     @staticmethod
-    def paged_consent_prompt(*, tmp_path: Path) -> tuple[LoadingScreen, FontRequest]:
+    def paged_consent_prompt(*, tmp_path: Path) -> tuple[FontLoadingScreen, FontRequest]:
         """Make a 320x240 consent prompt whose text takes several pages, drawn once.
 
         Returns:
             The screen and its request.
         """
-        loading_screen = LoadingScreen(screen=pygame.Surface((320, 240)))
+        loading_screen = FontLoadingScreen(screen=pygame.Surface((320, 240)))
         entry = entry_with_a_copyright(entry=fetch_only_entry(), folder=tmp_path).model_copy(
             update={'description': VERY_LONG_DESCRIPTION}
         )
@@ -3916,7 +3922,7 @@ class TestAGamepadAnswersTheFontScreens:
         ],
     )
     def test_the_browsers_prompt_answers(self, tmp_path, button, answer):
-        loading_screen = LoadingScreen(screen=pygame.Surface((640, 480)))
+        loading_screen = FontLoadingScreen(screen=pygame.Surface((640, 480)))
         requests = consent_requests(count=1, tmp_path=tmp_path)
         loading_screen.download_answer(requests=requests, events=())
         assert 'next' not in loading_screen.download_labels
@@ -3928,7 +3934,7 @@ class TestAGamepadAnswersTheFontScreens:
     def test_the_browsers_paged_prompt_turns_with_the_pad_and_says_yes_only_at_its_end(
         self, tmp_path
     ):
-        loading_screen = LoadingScreen(screen=pygame.Surface((320, 240)))
+        loading_screen = FontLoadingScreen(screen=pygame.Surface((320, 240)))
         requests = consent_requests(count=6, tmp_path=tmp_path)
         loading_screen.download_answer(requests=requests, events=())
 
@@ -3961,7 +3967,7 @@ class TestAGamepadAnswersTheFontScreens:
         ],
     )
     def test_the_substitute_button_answers_to_a_and_start(self, button, answer):
-        loading_screen = LoadingScreen(screen=pygame.Surface((320, 240)))
+        loading_screen = FontLoadingScreen(screen=pygame.Surface((320, 240)))
 
         assert (
             loading_screen.substitute_answer(report=('Missing',), events=(pad_press(button),))
@@ -3969,7 +3975,7 @@ class TestAGamepadAnswersTheFontScreens:
         )
 
     def test_any_pad_button_dismisses_the_report(self):
-        loading_screen = LoadingScreen(screen=pygame.Surface((320, 240)))
+        loading_screen = FontLoadingScreen(screen=pygame.Surface((320, 240)))
 
         assert loading_screen.report_dismissed(
             report=('Missing',), events=(pad_press(pygame.CONTROLLER_BUTTON_X),)
@@ -3991,7 +3997,7 @@ def pad_engine(
 class PadAtTheScreen:
     """Where a screen first ran: the pad's device as the engine held it, then the pad's press.
 
-    Patched over one ``LoadingScreen`` method (or the engine's power-on): at its first call it
+    Patched over one ``FontLoadingScreen`` method (or the engine's power-on): at its first call it
     notes the engine's stand-in pad (None when not opened yet) and posts ``button`` from the
     pad, which the screen's next frame pumps, as SDL queues a press of an opened pad.
     """
@@ -4074,7 +4080,7 @@ class TestThePadIsOpenBeforeTheFontStep:
         prompt = pad_at(
             mocker,
             engine=engine,
-            owner=LoadingScreen,
+            owner=FontLoadingScreen,
             name='consent_answer',
             button=pygame.CONTROLLER_BUTTON_B,
         )
@@ -4102,7 +4108,7 @@ class TestThePadIsOpenBeforeTheFontStep:
         report = pad_at(
             mocker,
             engine=engine,
-            owner=LoadingScreen,
+            owner=FontLoadingScreen,
             name='report_dismissed',
             button=pygame.CONTROLLER_BUTTON_A,
         )
@@ -4145,7 +4151,7 @@ class TestThePadIsOpenBeforeTheFontStep:
         prompt = pad_at(
             mocker,
             engine=engine,
-            owner=LoadingScreen,
+            owner=FontLoadingScreen,
             name='download_answer',
             button=pygame.CONTROLLER_BUTTON_B,
         )
@@ -4215,11 +4221,11 @@ class TestThePadIsOpenBeforeTheFontStep:
         engine = pad_engine(
             mocker, game=loading_game(package=loading_game_package, fonts=(FETCH_ONLY_ID,))
         )
-        original = LoadingScreen.consent_answer
+        original = FontLoadingScreen.consent_answer
         posted: list[str] = []
 
         def pull_the_pad_out_then_answer(
-            screen: LoadingScreen, *, request: FontRequest, events: Sequence[pygame.event.Event]
+            screen: FontLoadingScreen, *, request: FontRequest, events: Sequence[pygame.event.Event]
         ) -> str | None:
             if not posted:
                 instance_id = STAND_IN_PAD.instance_id
@@ -4238,7 +4244,7 @@ class TestThePadIsOpenBeforeTheFontStep:
                 posted.append('answered')
             return original(screen, request=request, events=events)
 
-        mocker.patch.object(LoadingScreen, 'consent_answer', pull_the_pad_out_then_answer)
+        mocker.patch.object(FontLoadingScreen, 'consent_answer', pull_the_pad_out_then_answer)
 
         engine.start()
 
@@ -4310,7 +4316,7 @@ class TestThePadIsOpenBeforeTheFontStep:
             post_input_event(
                 pygame.event.Event(pygame.JOYDEVICEADDED, device_index=STAND_IN_STICK.device_index)
             )
-        draws = mocker.spy(LoadingScreen, 'draw_progress')
+        draws = mocker.spy(FontLoadingScreen, 'draw_progress')
         recorded_game_devices: list[set[int]] = []
         build = GoldenTraceEngine._build_game
 

@@ -145,6 +145,10 @@ class SaveManager(abc.ABC):
         """Initialize the save manager."""
         self._app_name = app_name
         self._default_serializer: Serializer = default_serializer or JsonSerializer()
+        # Looked up here, once, and not in each save: the first lookup compiles the metadata
+        # modules (about 120 ms in the browser), and a save happens inside a game's frame (Mr.
+        # Muncher's first lost life), where a stall longer than the mixer's buffer pops the sound
+        self._engine_version = _get_engine_version()
 
     @property
     def app_name(self) -> str:
@@ -181,7 +185,7 @@ class SaveManager(abc.ABC):
                 'version': SAVE_FORMAT_VERSION,
                 'timestamp': clock.wall_clock_time().isoformat(),
                 'app_name': self._app_name,
-                'engine_version': _get_engine_version(),
+                'engine_version': self._engine_version,
             },
             _DATA_KEY: data,
         }

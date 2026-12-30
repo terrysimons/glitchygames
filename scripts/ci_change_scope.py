@@ -78,6 +78,7 @@ BROWSER_PATH_PATTERNS: Final = (
     r'^scripts/browser_runtime_pins\.py$',
     r'^scripts/measure_browser_frames\.py$',
     r'^scripts/frame_phase_probe\.py$',
+    r'^scripts/machine_load\.py$',
     r'^scripts/check_browser_games_load\.py$',
     r'^scripts/workspace_packages\.py$',
     r'^scripts/git_checkout\.py$',

@@ -236,9 +236,10 @@ if TYPE_CHECKING:
     from glitchygames.audio.startup import StartupSounds
     from glitchygames.audio.voices import ChannelPartition
     from glitchygames.crt_power_on_sound import CrtPowerOnSound
-    from glitchygames.fonts.loader import FontStart, FontStartOutcome
+    from glitchygames.fonts.font_loader import FontStart
     from glitchygames.input.devices import OpenedController, ReplayDeviceRegistry
     from glitchygames.input.state import InputSnapshot
+    from glitchygames.loading.loader import LineLoadStep, LoadOutcome, LoadStage
     from glitchygames.sources import EngineSources
 
 LOG: logging.Logger = logging.getLogger('game.engine')
@@ -1634,6 +1635,21 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
                 f'(default: {DEFAULT_SOUND_CACHE.value})'
             ),
             default=DEFAULT_SOUND_CACHE.value,
+        )
+        # The sprite compile cache's option (glitchygames/sprites/disk_cache.py), imported here as
+        # the sound engine's are: the sprites package imports the engine's modules
+        from glitchygames.sprites.disk_cache import DEFAULT_SPRITE_CACHE, SpriteCacheMode
+
+        group.add_argument(
+            '--sprite-cache',
+            choices=[mode.value for mode in SpriteCacheMode],
+            help=(
+                'how compiled sprites are kept: ram (in memory) or disk (in memory and in the '
+                "game's cache folder, so a later launch skips most of the sprite loading: "
+                'GLITCHYGAMES_SPRITE_CACHE_ROOT names the root, empty for none) '
+                f'(default: {DEFAULT_SPRITE_CACHE.value})'
+            ),
+            default=DEFAULT_SPRITE_CACHE.value,
         )
         group.add_argument(
             '--sound-cache-memory',
@@ -4645,24 +4661,22 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             if self._begin_run():
                 font_start = self._font_start()
                 self._open_input_devices_for_a_live_run()
+                load_steps: tuple[LineLoadStep, ...] = ()
                 if self._power_on_plays():
                     sound_cues = self._power_on_sound_cues()
-                    startup_sounds = self._prepared_startup_sounds()
                     self._hand_back_power_on(
                         outcome=await play_power_on_async(
                             screen=self.screen,
                             sources=self._pump_before_the_game(inner=active_sources()),
                             wait_for_tick=wait_for_tick,
                             sound_cues=sound_cues,
-                            idle_work=(
-                                None if startup_sounds is None else startup_sounds.compile_for
-                            ),
+                            idle_work=self._power_on_idle_work(sound_cues=sound_cues),
                         )
                     )
-                if self.host is not None and not self._fonts_let_the_game_start(
-                    outcome=await self.host.prepare_fonts_async(
-                        start=font_start,
-                        screen=self.screen,
+                    load_steps = self._load_steps_after_the_power_on()
+                if self.host is not None and not self._loading_let_the_game_start(
+                    outcome=await self.host.load_before_the_game_async(
+                        stages=self._load_stages(font_start=font_start, load_steps=load_steps),
                         wait_for_tick=wait_for_tick,
                         pump_events=self._pump_before_the_game(inner=self.host.sources).pump_events,
                     )
@@ -4838,21 +4852,21 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             return
         font_start = self._font_start()
         self._open_input_devices_for_a_live_run()
+        load_steps: tuple[LineLoadStep, ...] = ()
         if self._power_on_plays():
             sound_cues = self._power_on_sound_cues()
-            startup_sounds = self._prepared_startup_sounds()
             self._hand_back_power_on(
                 outcome=play_power_on(
                     screen=self.screen,
                     sources=self._pump_before_the_game(inner=active_sources()),
                     sound_cues=sound_cues,
-                    idle_work=None if startup_sounds is None else startup_sounds.compile_for,
+                    idle_work=self._power_on_idle_work(sound_cues=sound_cues),
                 )
             )
-        if self.host is not None and not self._fonts_let_the_game_start(
-            outcome=self.host.prepare_fonts(
-                start=font_start,
-                screen=self.screen,
+            load_steps = self._load_steps_after_the_power_on()
+        if self.host is not None and not self._loading_let_the_game_start(
+            outcome=self.host.load_before_the_game(
+                stages=self._load_stages(font_start=font_start, load_steps=load_steps),
                 pump_events=self._pump_before_the_game(inner=self.host.sources).pump_events,
             )
         ):
@@ -4901,6 +4915,44 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             video_driver=pygame.display.get_driver(),
             options=self.options,
         )
+
+    def _power_on_idle_work(
+        self: Self, *, sound_cues: CrtPowerOnSound | None
+    ) -> Callable[[float], None] | None:
+        """Return the work the power-on does in its spare time: none while its own sound plays.
+
+        A compile slice under the sound starves the mixer where it shares the page's one thread
+        (a browser) and the sound pops (glitchygames/audio/startup.py, rule 5). So with a sound the
+        declared sounds wait for the loading screen, after the sound has fully ended; a silent
+        power-on compiles them in its idle time as before.
+
+        Args:
+            sound_cues: The power-on's sound, or None when it plays silently.
+
+        Returns:
+            The compile slice to run in idle frames, or None.
+        """
+        startup_sounds = self._prepared_startup_sounds()
+        if startup_sounds is None or sound_cues is not None:
+            return None
+        return startup_sounds.compile_for
+
+    def _load_steps_after_the_power_on(self: Self) -> tuple[LineLoadStep, ...]:
+        """Return the pre-game work the loading screen runs after the power-on, in order.
+
+        The declared sounds' compile (glitchygames/loading/loader.py, rule 3). Only where the
+        power-on played: a run without it (a replay, a recording, the dummy driver) compiles them
+        in ``_build_game`` where it always did.
+
+        Returns:
+            The steps; none when the game declares no sounds.
+        """
+        startup_sounds = self._prepared_startup_sounds()
+        if startup_sounds is None:
+            return ()
+        from glitchygames.audio.startup import SoundLoadStep
+
+        return (SoundLoadStep(sounds=startup_sounds),)
 
     def _power_on_sound_cues(self: Self) -> CrtPowerOnSound | None:
         """Make the power-on's sound, compiling it, unless ``--crt-power-on-sound off``.
@@ -5028,17 +5080,17 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
     def _font_start(self: Self) -> FontStart:
         """Plan the game's declared fonts, beside its declared sounds (``Scene.FONTS``).
 
-        The plan (glitchygames/fonts/loader.py ``plan_declared_fonts``) is what the host's loader
-        fetches before the game is built. An id in no catalog raises ``UnknownFontError`` here,
-        inside the crash boundary, before the power-on plays (a programmer's error, refused at
-        start as an undeclarable sound is).
+        The plan (glitchygames/fonts/font_loader.py ``plan_declared_fonts``) is what the host's
+        loader fetches before the game is built. An id in no catalog raises ``UnknownFontError``
+        here, inside the crash boundary, before the power-on plays (a programmer's error, refused
+        at start as an undeclarable sound is).
 
         Returns:
             The plan with ``--missing-fonts``, the command the report's fixes name, whether a
             player can answer the window (not ``--headless``, not the dummy driver), and whether
             the player chooses before any download (the browser: the loader's rule 7).
         """
-        from glitchygames.fonts.loader import (
+        from glitchygames.fonts.font_loader import (
             FontStart,
             MissingFontsPolicy,
             asks_before_downloading,
@@ -5061,8 +5113,37 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             asks_before_downloading=asks_before_downloading(),
         )
 
-    def _fonts_let_the_game_start(self: Self, *, outcome: FontStartOutcome) -> bool:
-        """Act on how the host's font step ended (glitchygames/fonts/loader.py, rules 3 and 5).
+    def _load_stages(
+        self: Self, *, font_start: FontStart, load_steps: tuple[LineLoadStep, ...]
+    ) -> tuple[LoadStage, ...]:
+        """Return the host's pre-game work, in order: the declared fonts, then the steps.
+
+        Each stage draws on the game's display surface (glitchygames/loading/loader.py, rule 1):
+        the fonts on their own screens (glitchygames/fonts/font_loader.py), the steps' lines on
+        the generic one.
+
+        Args:
+            font_start: The plan of the declared fonts (``_font_start``).
+            load_steps: The other pre-game work (``_load_steps_after_the_power_on``).
+
+        Returns:
+            The stages for ``GameHost.load_before_the_game``.
+        """
+        from glitchygames.fonts.font_loader import font_stage
+        from glitchygames.fonts.font_loading_screen import FontLoadingScreen, render_core_line
+        from glitchygames.loading.loader import steps_stage
+        from glitchygames.loading.loading_screen import LoadingScreen
+
+        return (
+            font_stage(start=font_start, screens=FontLoadingScreen(screen=self.screen)),
+            steps_stage(
+                steps=load_steps,
+                screens=LoadingScreen(screen=self.screen, render_line=render_core_line),
+            ),
+        )
+
+    def _loading_let_the_game_start(self: Self, *, outcome: LoadOutcome) -> bool:
+        """Act on how the host's pre-game work ended (glitchygames/loading/loader.py, rule 1).
 
         Args:
             outcome: The host's answer.
@@ -5072,13 +5153,13 @@ class GameEngine(events.EventManager, metaclass=ReadOnlyViews):  # ruff: ignore[
             ends normally with nothing built.
 
         """
-        from glitchygames.fonts.loader import FontStartOutcome
+        from glitchygames.loading.loader import LoadOutcome
 
-        if outcome is FontStartOutcome.REFUSED:
+        if outcome is LoadOutcome.REFUSED:
             # A declared font is missing under --missing-fonts error (decision 15); the loader
             # logged and showed (or wrote) the report
             exit_with(exit_code=ExitCode.SERVICE_UNAVAILABLE)
-        return outcome is FontStartOutcome.START
+        return outcome is LoadOutcome.START
 
     def _prepared_startup_sounds(self: Self) -> StartupSounds | None:
         """Make, once, the compile of the game's declared sounds (``Scene.SOUNDS``).

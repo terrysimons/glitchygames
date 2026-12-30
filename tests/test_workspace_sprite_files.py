@@ -35,9 +35,18 @@ from glitchygames.display_mode import set_display_mode
 from glitchygames.sprites import BitmappySprite, animated, sprite_toml
 from glitchygames.sprites.animated import AnimatedSprite
 from glitchygames.sprites.bitmappy_sprite import _glyph_colors
+from glitchygames.sprites.frame import SpriteFrame
 from glitchygames.sprites.frame_surface import build_frame_surface
-from glitchygames.sprites.pixel_utils import create_surface_from_colors, extract_pixel_colors
-from glitchygames.sprites.sprite_text import sprite_to_text
+from glitchygames.sprites.pixel_utils import (
+    create_surface_from_colors,
+    extract_pixel_colors,
+    rgba_pixels_of,
+)
+from glitchygames.sprites.pixel_utils import surface_rgba_pixels as pixel_surface_rgba_pixels
+from glitchygames.sprites.sprite_text import (
+    sprite_to_text,
+    surface_rgba_pixels,
+)
 from glitchygames.sprites.sprite_toml import (
     parse_sprite_toml,
     split_sprite_text,
@@ -75,6 +84,7 @@ from tests.repository_sprite_files import (
     repository_sprite_file_id,
 )
 from tests.sprites.frame_surface_reference import (
+    canonical_pixels_per_pixel,
     canvas_surface_pixel_by_pixel,
     extract_pixel_colors_per_pixel,
     frame_pixels_per_pixel,
@@ -83,7 +93,10 @@ from tests.sprites.frame_surface_reference import (
     glyph_rows_of_pixels,
     inflate_pixel_by_pixel,
     loaded_image_pixel_by_pixel,
+    rgba_pixels_per_pixel,
     surface_identity,
+    surface_pixels_per_pixel,
+    toml_chars_per_pixel,
 )
 from tests.workspace_sprite_files import (
     MEMBER_ANIMATED_SPRITE_FILES,
@@ -824,6 +837,63 @@ def test_every_sprite_saves_the_text_the_per_pixel_check_saved(sprite_file, monk
     )
 
     assert sprite_to_text(sprite=sprite) == text
+
+
+@pytest.mark.usefixtures('display')
+@pytest.mark.parametrize('sprite_file', ACTUAL_SPRITE_FILES, ids=repository_sprite_file_id)
+def test_every_sprite_saved_by_color_saves_the_text_the_per_pixel_writer_saved(
+    sprite_file, monkeypatch
+):
+    """Writing every frame by color gives the same text with the per-pixel writer put back.
+
+    A save keeps a frame's loaded rows when its pixels are unchanged, so the by-color writer
+    (``_convert_pixels_to_toml_chars``) runs only for edited frames. Here every frame is treated
+    as edited, once with the writer and once with the per-pixel loop it replaced; the two texts
+    must be identical, byte for byte.
+    """
+    sprite = AnimatedSprite(str(sprite_file))
+    monkeypatch.setattr(AnimatedSprite, '_rows_kept_from_load', lambda self, *, frame: None)
+
+    text = sprite_to_text(sprite=sprite)
+    monkeypatch.setattr(
+        AnimatedSprite,
+        '_convert_pixels_to_toml_chars',
+        staticmethod(toml_chars_per_pixel),
+    )
+
+    assert sprite_to_text(sprite=sprite) == text
+
+
+@pytest.mark.usefixtures('display')
+@pytest.mark.parametrize('sprite_file', ACTUAL_SPRITE_FILES, ids=repository_sprite_file_id)
+def test_every_frames_pixels_read_back_from_its_surface_as_get_at_gave_them(sprite_file):
+    """A frame with no pixel list reads its surface to the pixels ``get_at`` gave, every frame."""
+    sprite = AnimatedSprite(str(sprite_file))
+    for animation_name, frames in sprite.animations.items():
+        for frame_index, frame in enumerate(frames):
+            image = frame.read_only_image
+            assert SpriteFrame(image.copy()).get_pixel_data() == surface_pixels_per_pixel(image), (
+                f'{repository_sprite_file_id(sprite_file)} {animation_name}[{frame_index}]'
+            )
+
+
+@pytest.mark.usefixtures('display')
+@pytest.mark.parametrize('sprite_file', ACTUAL_SPRITE_FILES, ids=repository_sprite_file_id)
+def test_every_frames_save_from_surface_pixels_are_what_the_per_pixel_loops_made(sprite_file):
+    """Save-from-surface's canonical pixels and the canvas's RGBA pixels match the old loops."""
+    sprite = AnimatedSprite(str(sprite_file))
+    for animation_name, frames in sprite.animations.items():
+        where = f'{repository_sprite_file_id(sprite_file)} {animation_name}'
+        for frame in frames:
+            assert pixel_surface_rgba_pixels(
+                surface=frame.read_only_image, transparent_pixel=(255, 0, 255, 0)
+            ) == canonical_pixels_per_pixel(surface_rgba_pixels(surface=frame.read_only_image)), (
+                where
+            )
+        for frame in frames:
+            assert rgba_pixels_of(frame.read_only_pixels) == rgba_pixels_per_pixel(
+                frame.read_only_pixels
+            ), where
 
 
 @pytest.mark.usefixtures('display')

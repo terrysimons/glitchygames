@@ -7,7 +7,45 @@ plans/future-work.md, "A persistent sprite compile cache".
 
 Build status (2026-12-28): step 0 (`scripts/benchmark_sprite_cache.py`) and step 1 (frame images by
 array write, the load split into plan and frame) are built and measured: cold load 27-32% shorter,
-bugs/2026-12-28-sprite-frame-images-were-built-pixel-by-pixel.md. Steps 2-6 are not started.
+bugs/2026-12-28-sprite-frame-images-were-built-pixel-by-pixel.md. Step 1b (the shared kit) is built.
+Step 2 (2026-12-29, branch `fix/sprite-cache-disk-layer-and-format`): `sprites/disk_cache.py`, the
+file format, its read and write, the game-then-engine lookup, `is_engine_file`, the compile-version
+guard (`tests/test_sprite_compile_version.py`) and docs/architecture/sprite_cache.md are built.
+Surfaces are rebuilt on read, not stored (step 4 measures).
+Step 3 (2026-12-29, branch `fix/sprite-cache-wired-into-loading`): built. `AnimatedSprite.load_text`
+(and the loading card's `compile_file_in_slices`) consult the disk layer between the memory cache
+and the compile; `--sprite-cache {ram,disk}` (replay-local, default `disk`);
+`GLITCHYGAMES_SPRITE_CACHE_ROOT` (the harness sets it empty); the `disk_sprite_cache` fixture; the
+`SPRITE_DISK_LAYERS_SLOT` (layers by cache root and game folder, with its isolation check); decision
+7's `LOADER_STEPS` and the test that follows every `self.<name>` call of the compile; a compile that
+skipped a `[[transition]]` entry (counted by the state machine, whether or not it logged) is never
+stored, as the owner's rule of 2026-12-29 says; every golden and bundled demo replays cold then
+warm under `disk` with equal frame digests (`tests/replay/test_golden_replays.py`). Not in step 3,
+left for steps 4-6: the sweep of older compile versions' folders and the inventory (step 5), the
+tools (step 5), the browser (step 6).
+Step 5 (2026-12-29, branch `fix/sprite-cache-inventory-and-tools`): built. `sprites/cache_inventory.py`
+(`inventory`, `clear`, `keep_newest_engine_versions`, `verify`, `fill`) on the shared walk, with
+`verify_folders` and `DamagedFile` now shared by the sound cache's `verify` too; the five
+`sprite-cache-{list,size,verify,clear,fill}` tools (`replay/tools/sprite_cache_tools.py`, one
+registry row each, `--stale-only` shared with `sound-cache-clear`); the sweep of older compile
+versions on a game's first load (`disk_cache._sweep_older_versions`: its own game's, and the
+engine folder's but its own version and the newest other). "Declared" for `fill` is every sprite
+file the game's package holds, found by content (the plan's "Where sprites differ", item 2), plus
+the engine package's own, compiled as `SpriteFactory` loads them (class `AnimatedSprite`, so a
+game's own subclass keyed by its class is not covered). Step 4 is not started.
+Step 6 (2026-12-29, branch `fix/sprite-cache-in-the-browser`): built, and measured; **the page runs
+with the cache off** (decision 9's condition, open question 3). The sprite root joins
+`mount_engine_caches`; writes flush through `observe_sprite_writes`, held in the engine context
+(`SPRITE_WRITE_OBSERVERS_SLOT`, no allowlist row); "Clear saved data" empties it;
+`browser_boot.set_the_sprite_cache` sets the root empty unless a measurement build asks
+(`sprite_cache_in_the_browser`). `scripts/measure_browser_sprite_cache.py` is the tool. Numbers
+(headless Chrome, three runs, load 11-56): first visit's writes no stall; second visit's read saves
+about 70 ms of frame work over 12 s but has one 97 ms frame in every warm run (50 ms without); the
+loading card is paced by pieces, so the load's wall time is unchanged. Details and the way to
+re-measure: docs/architecture/sprite_cache.md, "In the browser". The owner decides on or off.
+The 97 ms frame was a warm read doing a 94-frame sprite's work in one slice; fixed 2026-12-29
+(`read_in_slices`), and headed numbers are in the same section (the cache stays off).
+
 
 ## Intent
 
@@ -221,6 +259,12 @@ browser's first visit, costs no disk, and the cache needs the same builder for d
    written (checked at write time, in memory, before the file is made); the compile is not empty
    by an error. A text the loader refuses raises every time and writes nothing, as today.
 
+   **Extension (owner, 2026-12-29), for step 3:** a compile that logged any ERROR (the skipped or
+   bad `[[transition]]` entries the state machine reports, `game.animation.state_machine`) is
+   never stored either, nor is one with any repair: otherwise a later launch would load it from
+   disk with no ERROR logged and the bad entry would go unnoticed after the first run. Step 3
+   detects it while the compile runs (it cannot be seen from the finished compile) and tests it.
+
 7. **Subclasses.** The loader steps a class may override are listed once (`build_color_map` and
    the others `compiled_sprites.py` names). The disk layer is used for a class only when none of
    them differs from `AnimatedSprite`'s (checked by identity on the class, once per class); its
@@ -311,7 +355,8 @@ browser's first visit, costs no disk, and the cache needs the same builder for d
      `filelock` is not imported. On by default if the build's headed-Chrome measurement
      (`scripts/measure_browser_frames.py --headed`, 2-3 runs) shows the first visit's writes cost
      no frame stall and the second visit's read is faster than the compile; otherwise the page
-     sets the root empty (open question 3). The new observer list is module state: it gets the
+     sets the root empty (open question 3; built as `browser_boot.set_the_sprite_cache`, the step 6
+     result is in the Build status above). The new observer list is module state: it gets the
      same audit row as the sound and font ones (`tests/test_process_state_guard.py`), or the
      observers are held by the cache object instead (decided in the build; no allowlist row for
      anything else).

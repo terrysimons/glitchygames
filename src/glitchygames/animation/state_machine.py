@@ -125,6 +125,17 @@ class AnimationStateMachine:
         self._scheduler: BehaviorScheduler = BehaviorScheduler()
         self._current_state: str = ''
         self._time_in_state: float = 0.0
+        self._skipped_transition_count = 0
+
+    @property
+    def skipped_transition_count(self) -> int:
+        """How many transitions ``load_from_toml`` skipped, whether or not it logged them.
+
+        A sprite's compile stores nothing on disk when this is not 0 (decision 6 of
+        plans/2026-12-28-persistent-sprite-compile-cache.md): a later launch would load it with
+        no error logged.
+        """
+        return self._skipped_transition_count
 
     @property
     def current_state(self) -> str:
@@ -146,7 +157,8 @@ class AnimationStateMachine:
                 each with 'from', 'to', and 'when' keys.
             log_skipped: Log each transition skipped as incomplete or unparsable. A sprite
                 loaded from a compiled sprite file passes False: the compile logged them once
-                (glitchygames/sprites/compiled_sprites.py).
+                (glitchygames/sprites/compiled_sprites.py). Each skip is counted either way
+                (``skipped_transition_count``).
 
         """
         for transition_dict in transitions_data:
@@ -155,6 +167,7 @@ class AnimationStateMachine:
             when_expr = transition_dict.get('when', '')
 
             if not from_state or not to_state or not when_expr:
+                self._skipped_transition_count += 1
                 if log_skipped:
                     log.warning(
                         'Skipping incomplete transition: %s',
@@ -165,6 +178,7 @@ class AnimationStateMachine:
             try:
                 condition = parse(when_expr)
             except ValueError:
+                self._skipped_transition_count += 1
                 if log_skipped:
                     log.exception(
                         "Failed to parse transition expression '%s'",

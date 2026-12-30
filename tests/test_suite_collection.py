@@ -1423,6 +1423,16 @@ SCRIPT_TEST_FILES: dict[str, tuple[str, ...]] = {
         'scripts/frame_phase_probe.py',
         'scripts/measure_browser_frames.py',
     ),
+    'tests/test_browser_probe.py': (
+        'scripts/browser_probe.py',
+        'scripts/browser_probe_report.py',
+        'scripts/frame_phase_probe.py',
+        'scripts/measure_browser_frames.py',
+    ),
+    'tests/test_browser_probe_report.py': (
+        'scripts/browser_probe_report.py',
+        'scripts/frame_phase_probe.py',
+    ),
     'tests/test_build_browser_bundle.py': ('scripts/build_browser_bundle.py',),
     'tests/test_build_sprite_glyphs.py': ('scripts/build_sprite_glyphs.py',),
     'tests/test_build_info.py': ('scripts/write_build_stamp.py',),
@@ -1463,6 +1473,7 @@ SCRIPT_TEST_FILES: dict[str, tuple[str, ...]] = {
         'scripts/instrument_audit_pages_manifest.py',
     ),
     'tests/test_instrument_audit_quote_check.py': ('scripts/instrument_audit_quote_check.py',),
+    'tests/test_machine_load.py': ('scripts/machine_load.py',),
     'tests/test_measure_browser_frames.py': (
         'scripts/measure_browser_frames.py',
         'scripts/frame_phase_probe.py',

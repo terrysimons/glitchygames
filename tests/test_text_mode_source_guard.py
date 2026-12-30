@@ -56,14 +56,6 @@ ALLOWED_BINARY = {
         2,
         'writes the generated PNG image and its frames as PNG images',
     ),
-    ('glitchygames/audio/cache_inventory.py', 'verify'): (
-        1,
-        'reads a compiled sound cache file (samples) to check it',
-    ),
-    ('glitchygames/audio/disk_cache.py', 'DiskSoundCache'): (
-        1,
-        'reads a compiled sound cache file (samples)',
-    ),
     ('glitchygames/audio/offline.py', 'write_wave_file'): (
         1,
         'writes a WAV file',
@@ -71,6 +63,13 @@ ALLOWED_BINARY = {
     ('glitchygames/cpu_placement.py', 'read_cpu_placement'): (
         1,
         'reads a JSON placement for pydantic, which takes bytes; line ends are JSON whitespace',
+    ),
+    ('glitchygames/disk_cache_files.py', 'read_whole'): (
+        1,
+        (
+            'reads a binary cache file (compiled sound samples, sprite compile .gsc) for every '
+            'disk cache'
+        ),
     ),
     ('glitchygames/fonts/catalog.py', 'require_font_file'): (
         1,

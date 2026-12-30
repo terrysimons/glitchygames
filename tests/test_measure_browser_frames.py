@@ -9,8 +9,10 @@ from __future__ import annotations
 
 import asyncio
 import asyncio.constants
+import contextlib
 import io
 import json
+import socket
 import sys
 import threading
 from typing import TYPE_CHECKING, Any
@@ -18,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 import httpx2
 import pygame
 import pytest
-from scripts import measure_browser_frames
+from scripts import measure_browser_frames, measure_browser_sprite_cache
 from scripts.build_browser_bundle import boot_config, pyscript_config
 from scripts.frame_phase_probe import LOADER_SCREEN_MARKER, LOADER_SCREENS, REPORT_MARKER
 from scripts.measure_browser_frames import (
@@ -33,8 +35,11 @@ from scripts.measure_browser_frames import (
     chrome_command,
     console_text,
     devtools_port_from_line,
+    edition_from_arguments,
+    expected_scene,
     find_chrome,
     loader_screen_from_console,
+    measured_run,
     page_problem,
     problem_with_detail,
     read_devtools_port,
@@ -43,9 +48,19 @@ from scripts.measure_browser_frames import (
     served,
     summary_lines,
 )
+from scripts.measure_browser_sprite_cache import (
+    VARIANTS,
+    largest_gaps,
+    load_seconds,
+    measure_visit,
+    medians,
+    visit_figures,
+)
+from websockets.asyncio.server import serve
+from websockets.exceptions import ConnectionClosed
 
 from glitchygames.browser_platform import BROWSER_PLATFORM
-from glitchygames.fonts.loading_screen import DOWNLOAD_CHOICE_KEYS
+from glitchygames.fonts.font_loading_screen import DOWNLOAD_CHOICE_KEYS
 from tests.connected_child import PLAIN_PYTHON, connected_child, running_program
 
 if TYPE_CHECKING:
@@ -157,6 +172,25 @@ class TestMeasurementBundle:
 
         assert events == [('pyodide', tmp_path / 'pyodide'), ('bundle', tmp_path / 'site')]
 
+    def test_without_probe_settings_the_bundle_is_a_players(self, tmp_path, mocker):
+        """scripts/browser_probe.py measures the page as a player gets it: no probe in it."""
+        mocker.patch.object(measure_browser_frames, 'fetch_bundle_files')
+        mocker.patch.object(
+            measure_browser_frames, 'resolve_wheel', return_value=tmp_path / 'x.whl'
+        )
+        mocker.patch.object(measure_browser_frames, 'write_pyodide')
+        mocker.patch.object(measure_browser_frames, 'write_bundle')
+        add_probe = mocker.patch.object(measure_browser_frames, 'add_frame_probe')
+
+        measure_browser_frames.write_measurement_bundle(
+            game='paddleslap',
+            output_directory=tmp_path / 'site',
+            game_arguments=[],
+            probe_settings=None,
+        )
+
+        add_probe.assert_not_called()
+
 
 class TestFrameProbeInABuiltBundle:
     """add_frame_probe: the probe beside boot.py, switched on, and fetched by PyScript."""
@@ -243,6 +277,68 @@ def test_a_chrome_that_never_says_where_devtools_listen_ends_at_the_bound(mocker
             )
     finally:
         chrome_errors.released.set()
+
+
+class UnansweringDevToolsServer:
+    """A localhost listener that accepts a connection and never answers (a hung DevTools)."""
+
+    def __init__(self) -> None:
+        """Listen on a free port; ``release`` ends every held connection."""
+        self.listener = socket.socket()
+        self.listener.bind(('127.0.0.1', 0))
+        self.listener.listen()
+        self.port: int = self.listener.getsockname()[1]
+        self.released = threading.Event()
+        self.thread = threading.Thread(target=self.accept_and_hold, daemon=True)
+        self.thread.start()
+
+    def accept_and_hold(self) -> None:
+        """Accept one connection, say nothing, and hold it until released."""
+        try:
+            connection, _address = self.listener.accept()
+        except OSError:  # released before anyone connected: the listener was closed
+            return
+        self.released.wait()
+        connection.close()
+
+    def release(self) -> None:
+        """End the held connection and the listener."""
+        self.released.set()
+        self.listener.close()
+        self.thread.join()
+
+
+def test_a_chrome_that_never_answers_its_target_list_ends_at_the_bound(mocker):
+    """The DevTools target lookup holds the run's bound, with no executor thread left to join.
+
+    Before, the lookup ran in asyncio's default executor: at the bound, asyncio.run waited up to
+    THREAD_JOIN_TIMEOUT (300 s) for the blocked HTTP read, warning, before Chrome could be stopped.
+    """
+    mocker.patch.object(asyncio.constants, 'THREAD_JOIN_TIMEOUT', 0.01)
+    server = UnansweringDevToolsServer()
+
+    async def lookup_until_the_bound() -> None:
+        async with asyncio.timeout(0):
+            await measure_browser_frames.measure_page(
+                devtools_port=server.port, url='', trace_path=None, echo_console=False
+            )
+
+    try:
+        with pytest.raises(TimeoutError):
+            asyncio.run(lookup_until_the_bound())
+    finally:
+        server.release()
+
+
+def test_devtools_targets_gives_up_on_a_chrome_that_never_answers(mocker):
+    """The HTTP read has its own socket timeout, so the lookup's thread ends without Chrome."""
+    mocker.patch.object(measure_browser_frames, 'DEVTOOLS_REQUEST_SECONDS', 0.05)
+    server = UnansweringDevToolsServer()
+    try:
+        with pytest.raises(OSError, match='timed out'):
+            measure_browser_frames.devtools_targets(devtools_port=server.port)
+    finally:
+        server.release()
 
 
 def test_served_serves_the_directory_until_the_block_ends(tmp_path: Path):
@@ -471,6 +567,23 @@ class TestThePageLoop:
             'Input.dispatchKeyEvent',
         ]
 
+    def test_the_start_click_is_reported_to_the_caller_once(self):
+        session = StandInSession(
+            events=[
+                console_event(f'Brave Adventurer{READY_TEXT}'),
+                console_event(REPORT_MARKER + '{"summary": {"frames": 1}}'),
+            ]
+        )
+        clicks: list[str] = []
+
+        asyncio.run(
+            run_until_report(
+                session=session, echo_console=False, on_start_click=lambda: clicks.append('click')
+            )
+        )
+
+        assert clicks == ['click']
+
     def test_a_page_error_ends_it_with_what_followed(self, mocker):
         mocker.patch.object(measure_browser_frames, 'ERROR_DETAIL_SECONDS', 0.0)
         session = StandInSession(
@@ -487,6 +600,40 @@ class TestThePageLoop:
 
 class TestChrome:
     """Finding and starting Chrome."""
+
+    def test_a_driver_takes_the_page_and_the_extra_flags_join_chromes_command(self, mocker):
+        """run_chrome's ``drive`` gets DevTools' port; ``extra_arguments`` reach Chrome."""
+        listening = io.StringIO('DevTools listening on ws://127.0.0.1:4242/devtools/browser/x\n')
+        started = mocker.patch.object(
+            measure_browser_frames, 'start_command', return_value=mocker.Mock(stderr=listening)
+        )
+        stopped = mocker.patch.object(measure_browser_frames, 'stop_command')
+        ports: list[int] = []
+
+        async def drive(devtools_port: int) -> dict[str, Any]:
+            await asyncio.sleep(0)
+            ports.append(devtools_port)
+            return {'driven': True}
+
+        report_data = measure_browser_frames.run_chrome(
+            run=measure_browser_frames.ChromeRun(
+                chrome='chrome',
+                url='',
+                headed=True,
+                timeout_seconds=5.0,
+                trace_path=None,
+                echo_console=False,
+                extra_arguments=('--disable-renderer-backgrounding',),
+            ),
+            drive=drive,
+        )
+
+        assert report_data == {'driven': True}
+        assert ports == [4242]
+        command = started.call_args.kwargs['command']
+        assert '--disable-renderer-backgrounding' in command
+        assert '--remote-debugging-port=0' in command
+        stopped.assert_called_once()
 
     def test_headless_unless_headed(self, tmp_path: Path):
         headless = chrome_command(chrome='chrome', profile_directory=tmp_path, headed=False)
@@ -629,3 +776,457 @@ def test_a_killed_measurement_leaves_no_chrome():
             measurement.kill()
 
             chrome.wait_for_its_end()
+
+
+LOAD_BEFORE = (155.5, 150.25, 120.0)
+LOAD_AFTER = (160.0, 152.0, 121.0)
+
+
+def _rows(**frames_by_scene: int) -> dict[str, Any]:
+    """Return a report holding that many frame rows of each scene, as the probe writes them."""
+    return {
+        'rows': [{'scene': name} for name, count in frames_by_scene.items() for _ in range(count)]
+    }
+
+
+def _measured(*, report_data, game='brave-adventurer', scene=None, game_arguments=()):
+    return measured_run(
+        report_data=report_data,
+        game=game,
+        scene=scene,
+        game_arguments=game_arguments,
+        load_averages=(LOAD_BEFORE, LOAD_AFTER),
+    )
+
+
+class TestMeasuredRun:
+    """The report names the scene and edition it measured and the machine's load around it."""
+
+    @pytest.mark.parametrize(
+        ('game_arguments', 'edition'),
+        [
+            (['--game', 'papyrus'], 'papyrus'),
+            (['--game=classic'], 'classic'),
+            (['--log-level', 'info'], None),
+            (['--game'], None),
+            ([], None),
+        ],
+    )
+    def test_the_edition_is_what_game_names(self, game_arguments: list[str], edition):
+        assert edition_from_arguments(game_arguments=game_arguments) == edition
+
+    @pytest.mark.parametrize(
+        ('game', 'scene', 'game_arguments', 'expected'),
+        [
+            ('brave-adventurer', 'Custom', ['--game', 'papyrus'], 'Custom'),
+            ('brave-adventurer', None, ['--game', 'papyrus'], 'PapyrusBraveAdventurerScene'),
+            ('brave-adventurer', None, ['--game', 'classic'], 'BraveAdventurerScene'),
+            ('brave-adventurer', None, ['--game', 'unknown'], None),
+            ('brave-adventurer', None, [], None),
+            ('zombies-aint-my-neighbors', None, [], 'TitleScene'),
+        ],
+    )
+    def test_the_expected_scene_is_the_scene_asked_for_then_the_edition_then_the_default(
+        self, game, scene, game_arguments, expected
+    ):
+        assert expected_scene(game=game, scene=scene, game_arguments=game_arguments) == expected
+
+    def test_the_load_averages_edition_and_scene_counts_are_recorded(self):
+        facts = _measured(
+            report_data=_rows(PapyrusBraveAdventurerScene=3),
+            game_arguments=['--game', 'papyrus'],
+        )
+
+        assert facts == {
+            'game': 'brave-adventurer',
+            'edition': 'papyrus',
+            'expected_scene': 'PapyrusBraveAdventurerScene',
+            'scenes': {'PapyrusBraveAdventurerScene': 3},
+            'warnings': [],
+            'load_average_before': list(LOAD_BEFORE),
+            'load_average_after': list(LOAD_AFTER),
+        }
+
+    def test_a_run_in_the_wrong_scene_is_flagged(self):
+        facts = _measured(
+            report_data=_rows(TitleScene=40),
+            game_arguments=['--game', 'classic'],
+        )
+
+        assert facts['warnings'] == [
+            'measured 40 frames of TitleScene, not the expected BraveAdventurerScene',
+            'no frame of the expected scene BraveAdventurerScene was measured',
+        ]
+
+    def test_frames_of_another_scene_among_the_expected_ones_are_flagged(self):
+        facts = _measured(
+            report_data=_rows(BraveAdventurerScene=30, PauseScene=5),
+            game_arguments=['--game', 'classic'],
+        )
+
+        assert facts['warnings'] == [
+            'measured 5 frames of PauseScene, not the expected BraveAdventurerScene'
+        ]
+
+    def test_without_an_expectation_one_scene_is_fine_and_mixed_scenes_are_flagged(self):
+        assert _measured(report_data=_rows(TitleScene=9))['warnings'] == []
+        assert _measured(report_data=_rows(TitleScene=9, BraveAdventurerScene=3))['warnings'] == [
+            'the frames mix scenes: BraveAdventurerScene, TitleScene'
+        ]
+
+    def test_the_summary_names_the_measured_run(self):
+        report_data = {
+            'environment': {},
+            'summary': {
+                'frames': 1,
+                'frame_seconds': {'median': 0.0, 'p95': 0.0, 'p99': 0.0, 'max': 0.0},
+                'interval_seconds': {'median': 0.0, 'p95': 0.0, 'p99': 0.0, 'max': 0.0},
+                'phase_seconds': {},
+                'gc_pause_seconds': {'median': 0.0, 'p95': 0.0, 'p99': 0.0, 'max': 0.0},
+                'rects': {'count': {'median': 0}, 'area': {'median': 0}},
+                'sprites_blitted': {'median': 0},
+                'hitches': [],
+            },
+            'measured_run': _measured(
+                report_data=_rows(BraveAdventurerScene=2), game_arguments=['--game', 'classic']
+            ),
+        }
+
+        text = '\n'.join(summary_lines(report_data=report_data))
+
+        assert 'Measured: brave-adventurer edition classic' in text
+        assert "scenes {'BraveAdventurerScene': 2}" in text
+        assert 'load average before [155.5, 150.25, 120.0] after [160.0, 152.0, 121.0]' in text
+
+
+class TestMainRecordsTheMeasuredRun:
+    """main() writes the measured_run into the report and fails a run in an unexpected scene."""
+
+    @staticmethod
+    def run_main(
+        *, mocker, tmp_path: Path, rows: dict[str, Any], extra: list[str]
+    ) -> tuple[int, dict]:
+        probe_report = {
+            'environment': {},
+            'loader_screens': [],
+            'surface_audit': None,
+            'summary': _summary_for_main(),
+            **rows,
+        }
+        mocker.patch.object(measure_browser_frames, 'find_chrome', return_value='chrome')
+        mocker.patch.object(measure_browser_frames, 'write_measurement_bundle')
+        mocker.patch.object(measure_browser_frames, 'run_chrome', return_value=probe_report)
+        mocker.patch.object(measure_browser_frames, 'report')
+        mocker.patch.object(
+            measure_browser_frames.machine_load,
+            'load_averages',
+            side_effect=[LOAD_BEFORE, LOAD_AFTER],
+        )
+        output = tmp_path / 'report.json'
+        status = measure_browser_frames.main(['brave-adventurer', '--output', str(output), *extra])
+        return status, json.loads(output.read_text(encoding='utf-8'))
+
+    def test_a_run_in_the_expected_scene_succeeds_with_the_run_in_its_report(
+        self, mocker, tmp_path: Path
+    ):
+        status, written = self.run_main(
+            mocker=mocker,
+            tmp_path=tmp_path,
+            rows=_rows(PapyrusBraveAdventurerScene=2),
+            extra=['--', '--game', 'papyrus'],
+        )
+
+        assert status == 0
+        assert written['measured_run']['edition'] == 'papyrus'
+        assert written['measured_run']['load_average_before'] == list(LOAD_BEFORE)
+        assert written['measured_run']['load_average_after'] == list(LOAD_AFTER)
+
+    def test_a_run_in_an_unexpected_scene_fails_but_still_writes_its_report(
+        self, mocker, tmp_path: Path
+    ):
+        status, written = self.run_main(
+            mocker=mocker,
+            tmp_path=tmp_path,
+            rows=_rows(TitleScene=2),
+            extra=['--', '--game', 'papyrus'],
+        )
+
+        assert status == 1
+        assert written['measured_run']['warnings']
+
+
+def _summary_for_main() -> dict[str, Any]:
+    statistics = {'median': 0.0, 'p95': 0.0, 'p99': 0.0, 'max': 0.0}
+    return {
+        'frames': 2,
+        'frame_seconds': statistics,
+        'interval_seconds': statistics,
+        'phase_seconds': {},
+        'gc_pause_seconds': statistics,
+        'rects': {'count': {'median': 0}, 'area': {'median': 0}},
+        'sprites_blitted': {'median': 0},
+        'hitches': [],
+    }
+
+
+# --- scripts/measure_browser_sprite_cache.py: how it turns a probe's report into figures
+
+
+SPRITE_CACHE_ROWS: list[dict[str, Any]] = [
+    {'start': 10.0, 'duration': 0.03, 'scene': 'LoadingScene'},
+    {'start': 10.5, 'duration': 0.01, 'scene': 'LoadingScene'},
+    {'start': 12.5, 'duration': 0.5, 'scene': 'TitleScene'},
+]
+
+
+def sprite_cache_probe_report(*, hitches: int = 1) -> dict[str, Any]:
+    """Return a probe report with the fields the figures read.
+
+    Returns:
+        The report.
+    """
+    return {
+        'rows': SPRITE_CACHE_ROWS,
+        'summary': {
+            'frames': 3,
+            'interval_seconds': {'median': 0.0167, 'p99': 0.05, 'max': 0.2},
+            'hitches': [{}] * hitches,
+        },
+    }
+
+
+def test_the_load_time_is_the_click_to_report_wall_time_less_the_measured_span():
+    """Click to report, less the frames measured: what the game spent before them."""
+    assert load_seconds(clicked=100.0, reported=115.0, rows=SPRITE_CACHE_ROWS) == pytest.approx(
+        12.5
+    )
+
+
+def test_a_report_with_one_frame_has_no_span_to_take_off():
+    """One measured frame has no span."""
+    assert load_seconds(clicked=1.0, reported=4.0, rows=SPRITE_CACHE_ROWS[:1]) == pytest.approx(3.0)
+
+
+def test_the_figures_come_in_milliseconds_with_the_hitch_count():
+    """The figures a visit is compared by."""
+    assert visit_figures(probe_report=sprite_cache_probe_report(hitches=2), load=1.23456) == {
+        'load_seconds': 1.235,
+        'frames': 3,
+        'interval_median_ms': 16.7,
+        'interval_p99_ms': 50.0,
+        'interval_max_ms': 200.0,
+        'hitches': 2,
+        'first_frames_mean_ms': 20.0,
+        'first_frames_max_ms': 30.0,
+        'busy_ms_by_scene': {'LoadingScene': 40.0, 'TitleScene': 500.0},
+        'largest_gaps': [
+            {
+                'at_seconds': 0.5,
+                'scene_before': 'LoadingScene',
+                'scene_after': 'TitleScene',
+                'gap_ms': 2000.0,
+                'frame_ms': 10.0,
+                'slowest_phase': None,
+                'slowest_phase_ms': 0.0,
+            },
+            {
+                'at_seconds': 0.0,
+                'scene_before': 'LoadingScene',
+                'scene_after': 'LoadingScene',
+                'gap_ms': 500.0,
+                'frame_ms': 30.0,
+                'slowest_phase': None,
+                'slowest_phase_ms': 0.0,
+            },
+        ],
+    }
+
+
+def test_the_largest_gaps_name_the_frame_before_each_with_its_scene_and_slowest_phase():
+    """A maximum interval alone does not say what ran: the gap's frame and its slowest phase do.
+
+    The 2026-12-29 warm visit's 97 ms was FeatureCardScene's ``update_scene`` phase.
+    """
+    rows = [
+        {'start': 5.0, 'duration': 0.001, 'scene': 'A', 'phases': {'update_scene': 0.001}},
+        {
+            'start': 5.0167,
+            'duration': 0.097,
+            'scene': 'A',
+            'phases': {'dt_tick': 0.0005, 'update_scene': 0.0965},
+        },
+        {'start': 5.1137, 'duration': 0.001, 'scene': 'B', 'phases': {}},
+        {'start': 5.1304, 'duration': 0.001, 'scene': 'B', 'phases': {}},
+    ]
+
+    gaps = largest_gaps(rows=rows, count=2)
+
+    assert [gap['gap_ms'] for gap in gaps] == [97.0, 16.7]
+    assert gaps[0] == {
+        'at_seconds': 0.02,
+        'scene_before': 'A',
+        'scene_after': 'B',
+        'gap_ms': 97.0,
+        'frame_ms': 97.0,
+        'slowest_phase': 'update_scene',
+        'slowest_phase_ms': 96.5,
+    }
+
+
+def test_the_medians_are_taken_per_figure_over_the_runs_and_skip_text():
+    """Medians over the runs, numbers only."""
+    visits = [
+        {'load_seconds': 3.0, 'hitches': 0, 'window': '1024x768', 'busy_ms_by_scene': {'A': 9.0}},
+        {'load_seconds': 1.0, 'hitches': 2, 'window': '1024x768', 'busy_ms_by_scene': {'B': 5.0}},
+        {'load_seconds': 2.0, 'hitches': 1, 'window': '1024x768', 'busy_ms_by_scene': {'A': 3.0}},
+    ]
+
+    assert medians(visits=visits) == {
+        'load_seconds': 2.0,
+        'hitches': 1.0,
+        'A busy_ms': 3.0,
+        'B busy_ms': 0.0,
+    }
+
+
+def test_the_summary_names_each_variant_visit_and_the_conditions_of_its_runs():
+    """Each variant and visit has a line, then its conditions."""
+    visit = {
+        'load_seconds': 1.0,
+        'load_average': 80.5,
+        'device_pixel_ratio': 2,
+        'window': '1024x768',
+        'inner_size': [1024, 700],
+        'busy_ms_by_scene': {'TitleScene': 5.0},
+    }
+    results = {variant: [[visit, visit]] for variant in VARIANTS}
+
+    lines = measure_browser_sprite_cache.summary_lines(results=results)
+
+    assert len(lines) == len(VARIANTS) * 2 * 2
+    assert [line.split(':')[0] for line in lines[::2]] == [
+        f'{variant} visit {number}' for variant in VARIANTS for number in (1, 2)
+    ]
+    assert lines[1] == (
+        '    load averages [80.5], device pixel ratio 2, window 1024x768 (inner [1024, 700])'
+    )
+
+
+def test_a_visit_is_timed_from_the_click_and_records_the_window_and_the_load(mocker):
+    """A visit navigates, clicks, and records its load and window."""
+    mocker.patch.object(measure_browser_sprite_cache, 'one_minute_load', return_value=80.54)
+    report_line = REPORT_MARKER + json.dumps(sprite_cache_probe_report(hitches=0))
+    session = StandInSession(
+        events=[console_event(f'Zombies{READY_TEXT}'), console_event(report_line)]
+    )
+
+    record = asyncio.run(measure_visit(session=session, url='http://x/', echo_console=False))
+
+    assert record['frames'] == 3
+    assert record['load_seconds'] >= SPRITE_CACHE_ROWS[0]['start'] - SPRITE_CACHE_ROWS[-1]['start']
+    assert record['window'] == '1024x768'
+    assert record['load_average'] == 80.5
+    assert session.sent[0] == ('Page.navigate', {'url': 'http://x/'})
+
+
+# --- a headed Chrome's page runs: not hidden, not throttled (2026-12-29 triage)
+#
+# Evidence (a headed Chrome started as chrome_command did, three runs of a two-second
+# requestAnimationFrame count on about:blank): without the flags and without Page.bringToFront the
+# page's visibilityState was "hidden" and it ran 0 animation frames, so the game never ticked and
+# the tool waited at the font download prompt until its bound; with the three flags it ran 241
+# frames (120 Hz); bringToFront alone gave about 90, as the window was still treated as occluded.
+
+
+UNTHROTTLING_FLAGS = (
+    '--disable-backgrounding-occluded-windows',
+    '--disable-renderer-backgrounding',
+    '--disable-background-timer-throttling',
+)
+
+
+@pytest.mark.parametrize('headed', [True, False])
+def test_chrome_is_started_with_the_flags_that_keep_its_page_running(
+    tmp_path: Path, *, headed: bool
+):
+    """Both modes carry the flags: a window behind another (or the desktop's) must not pause."""
+    command = chrome_command(chrome='chrome', profile_directory=tmp_path, headed=headed)
+
+    for flag in UNTHROTTLING_FLAGS:
+        assert flag in command
+
+
+def test_keeping_a_page_running_brings_it_to_the_front_and_emulates_focus():
+    """The page is shown and focused before the game loads, as it is for a player."""
+    session = StandInSession(events=[])
+
+    asyncio.run(measure_browser_frames.keep_page_running(session=session))
+
+    assert session.sent == [
+        ('Page.bringToFront', {}),
+        ('Emulation.setFocusEmulationEnabled', {'enabled': True}),
+    ]
+
+
+class RecordingPageServer:
+    """A DevTools page target over a real WebSocket: answers every command, records the methods."""
+
+    def __init__(self) -> None:
+        """Start with no commands seen."""
+        self.methods: list[str] = []
+
+    async def handle(self, connection: Any) -> None:
+        """Answer each command with an empty result."""
+        # The client's bound ends the run mid-conversation: it closes the connection with an error
+        with contextlib.suppress(ConnectionClosed):
+            async for raw_message in connection:
+                message = json.loads(raw_message)
+                self.methods.append(message['method'])
+                await connection.send(json.dumps({'id': message['id'], 'result': {}}))
+
+
+async def methods_sent_before_the_page_loads(*, drive: Any, server: RecordingPageServer) -> None:
+    """Run ``drive(url)`` against the recording page target until its one-second bound."""
+    async with serve(server.handle, '127.0.0.1', 0) as listener:
+        port = listener.sockets[0].getsockname()[1]
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(1):
+                await drive(f'ws://127.0.0.1:{port}')
+
+
+def test_the_frame_measurement_shows_the_page_before_it_navigates(mocker):
+    """measure_page keeps the page running before Page.navigate (the game's first frame)."""
+    server = RecordingPageServer()
+
+    async def drive(address: str) -> None:
+        targets = mocker.AsyncMock(return_value=[{'type': 'page', 'webSocketDebuggerUrl': address}])
+        mocker.patch.object(measure_browser_frames, 'devtools_targets_when_answered', targets)
+        await measure_browser_frames.measure_page(
+            devtools_port=1, url='http://x/', trace_path=None, echo_console=False
+        )
+
+    asyncio.run(methods_sent_before_the_page_loads(drive=drive, server=server))
+
+    assert 'Page.bringToFront' in server.methods
+    assert server.methods.index('Page.bringToFront') < server.methods.index('Page.navigate')
+    assert 'Emulation.setFocusEmulationEnabled' in server.methods
+
+
+def test_the_sprite_cache_measurement_shows_the_page_before_it_navigates(mocker):
+    """measure_visits keeps the page running before the first visit's Page.navigate."""
+    server = RecordingPageServer()
+
+    async def drive(address: str) -> None:
+        port = mocker.AsyncMock(return_value=1)
+        targets = mocker.AsyncMock(return_value=[{'type': 'page', 'webSocketDebuggerUrl': address}])
+        mocker.patch.object(measure_browser_sprite_cache, 'devtools_port_when_listening', port)
+        mocker.patch.object(measure_browser_sprite_cache, 'devtools_targets_when_answered', targets)
+        await measure_browser_sprite_cache.measure_visits(
+            chrome_errors=io.StringIO(), visits=1, url='http://x/', echo_console=False, presses=()
+        )
+
+    asyncio.run(methods_sent_before_the_page_loads(drive=drive, server=server))
+
+    assert 'Page.bringToFront' in server.methods
+    assert server.methods.index('Page.bringToFront') < server.methods.index('Page.navigate')
+    assert 'Emulation.setFocusEmulationEnabled' in server.methods

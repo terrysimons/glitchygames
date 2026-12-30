@@ -2366,6 +2366,72 @@ class TestParallaxLayerBands:
             set_display_mode(size=(800, 480))
         return request.param(options={'input_mode': 'joystick', 'no_unhandled_events': True})
 
+    def test_the_sky_layer_is_opaque_and_shows_the_skys_pixels(
+        self, strict_scene: BraveAdventurerSceneBase
+    ):
+        """The sky fills the screen opaque, so its layer has no per-pixel alpha.
+
+        A per-pixel-alpha blit is about 21 times slower in the browser's pygame than an opaque
+        one: the sky layer's blit alone was 4.3 ms of a 16.7 ms frame
+        (bugs/2026-12-29-brave-sky-layer-per-pixel-alpha.md).
+        """
+        sky_layer = next(
+            layer
+            for layer in strict_scene.camera._parallax_layers
+            if layer.draw_function is draw_sky
+        )
+        reference = pygame.Surface(sky_layer.image.get_size(), pygame.SRCALPHA)
+        draw_sky(reference, 0.0, 0.0)
+
+        assert not sky_layer.image.get_flags() & pygame.SRCALPHA
+        assert pygame.image.tobytes(sky_layer.image, 'RGB') == pygame.image.tobytes(
+            reference, 'RGB'
+        )
+
+    def test_the_three_band_layers_are_hard_edged_and_the_sky_is_not(
+        self, strict_scene: BraveAdventurerSceneBase
+    ):
+        """The bands' art is plain fills (alpha 0 or 255), so they blit with the SDL2 blend.
+
+        pygame's default per-pixel-alpha blit takes a slow path in the browser's build; the SDL2
+        blend is about 8 times faster there (bugs/2026-12-29-brave-bands-sdl2-blend.md).
+        """
+        scrolling = [layer for layer in strict_scene.camera._parallax_layers if not layer.is_static]
+        sky_layer = next(
+            layer
+            for layer in strict_scene.camera._parallax_layers
+            if layer.draw_function is draw_sky
+        )
+
+        assert len(scrolling) == 3
+        assert all(layer.hard_edged for layer in scrolling)
+        assert all(layer.blendmode == pygame.BLEND_ALPHA_SDL2 for layer in scrolling)
+        assert not sky_layer.hard_edged
+        assert sky_layer.blendmode == 0
+
+    def test_the_sdl2_blend_shows_the_default_blends_screen_pixels_at_every_camera_x(
+        self, strict_scene: BraveAdventurerSceneBase
+    ):
+        """On the screen: the sky with the three bands over it, each blend, every camera x."""
+        scrolling = [layer for layer in strict_scene.camera._parallax_layers if not layer.is_static]
+        sky = pygame.Surface((strict_scene.screen_width, strict_scene.screen_height))
+        draw_sky(sky, 0.0, 0.0)
+
+        def screen_with(*, use_sdl2_blend: bool) -> bytes:
+            screen = sky.copy()
+            for layer in scrolling:
+                screen.blit(
+                    layer.image,
+                    layer.rect,
+                    layer.source_rect,
+                    pygame.BLEND_ALPHA_SDL2 if use_sdl2_blend else 0,
+                )
+            return pygame.image.tobytes(screen, 'RGB')
+
+        for camera_x in (*range(0, 3300, 7), *range(3300, 30000, 53)):
+            strict_scene.camera.snap_to(target_x=float(camera_x), target_y=0.0)
+            assert screen_with(use_sdl2_blend=True) == screen_with(use_sdl2_blend=False)
+
     def test_the_three_scrolling_layers_declare_a_band_and_verify_it(
         self, strict_scene: BraveAdventurerSceneBase
     ):

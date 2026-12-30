@@ -94,6 +94,15 @@ class SliceResult[Result]:
         """Keep what the work made."""
         self._made = value
 
+    def was_made(self) -> bool:
+        """Say whether the work has set its result.
+
+        Returns:
+            False for work that ended without one (a disk read that found no good file).
+
+        """
+        return self._made is not None
+
     def made(self) -> Result:
         """Return what the work made.
 
@@ -700,6 +709,9 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         # save writes the animation state machine back; transitions games add in code are not
         # part of it
         self.transition_data: list[dict[str, Any]] = []
+        # How many of those the last load skipped as incomplete or unparsable (_finish_load): a
+        # compile that skipped any is never stored on disk (CompiledSprite.skipped_transitions)
+        self._skipped_transition_count = 0
         # What the last load had to repair in its pixel rows, one entry per repair, each
         # '<label>: <repair>' (label 'sprite', '<namespace> frame <frame_index>' or 'palette');
         # see normalize_pixel_rows. Bitmappy shows a notice when it isn't empty
@@ -1371,6 +1383,25 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
 
         # Fallback to frame's existing surface
         return frame.read_only_image.copy()
+
+    @staticmethod
+    def freeze_frame_for_compile(frame: SpriteFrame) -> pygame.Surface:
+        """Make a compile's frame read-only and return its drawn surface at scale 1.
+
+        The one step every compile takes per frame, whether the loader made the frame from the
+        text or the disk layer made it from a file (``sprites/disk_cache.py``): the drawn surface
+        (``_create_optimized_surface``) is made from the frame's pixels, then the pixels become a
+        tuple (a compile's templates hold them so, shared by every sprite loaded from it).
+
+        Args:
+            frame: A frame built by ``frame_plan.frame_from_plan``, its pixels set.
+
+        Returns:
+            The frame's drawn surface; the frame's pixels are now a tuple.
+        """
+        drawn_surface = AnimatedSprite._create_optimized_surface(frame)
+        frame.pixels = tuple(frame.read_only_pixels)
+        return drawn_surface
 
     @property
     def source_name(self: Self) -> str:
@@ -2148,14 +2179,23 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         ``_read_sprite_text`` and ``load_text`` document.
         """
         text = self._read_sprite_text(filename)
+        source_path = Path(filename).resolve().as_posix()
         self.load_text(
-            text=text, source_name=filename, require_sprite_content=require_sprite_content
+            text=text,
+            source_name=filename,
+            require_sprite_content=require_sprite_content,
+            source_path=source_path,
         )
         # After load_text, which clears it: the file this text was read from
-        self._source_path = Path(filename).resolve().as_posix()
+        self._source_path = source_path
 
     def load_text(
-        self: Self, *, text: str, source_name: str, require_sprite_content: bool = False
+        self: Self,
+        *,
+        text: str,
+        source_name: str,
+        require_sprite_content: bool = False,
+        source_path: str | None = None,
     ) -> None:
         """Load animated sprite from the text of a sprite file.
 
@@ -2169,6 +2209,11 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         loader run on the first such sprite, so a subclass's loader overrides run as they always
         did. A text the loader refuses raises every time and is never kept.
 
+        Between the memory cache and the compile is the disk layer (glitchygames/sprites/
+        disk_cache.py): a launch after the first reads the compile from the running game's cache
+        folder, then the engine's, and a fresh compile is written to one of them, unless the
+        class overrides a loader step or the compile logged anything the file could not repeat.
+
         Args:
             text: The sprite file's TOML text.
             source_name: What the text came from (a file name, a console); it names the text in
@@ -2177,6 +2222,9 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
                 (``sprite_toml.is_one_sprite``), as SpriteFactory does: checked on the
                 compile's parse, before the loader validates the text, and kept with the
                 compile, so a cached load checks without parsing.
+            source_path: The real path of the file the text was read from, for a load from a
+                file (information about the text: a file inside the engine package's directory
+                is stored in the engine's cache folder); None for a text with no file.
 
         Raises:
             ValueError: If require_sprite_content and the text holds no sprite, or a static
@@ -2191,20 +2239,38 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             compile_sprite_text,
             sprite_key,
         )
+        from glitchygames.sprites.disk_cache import disk_layers_for
 
         key = sprite_key(text=text, source_name=source_name, sprite_class=type(self))
         compiled = ENGINE_SPRITE_CACHE.compiled(key=key)
         if compiled is None:
-            compiled = ENGINE_SPRITE_CACHE.keep(
-                key=key,
-                compiled=compile_sprite_text(
-                    sprite=self,
-                    text=text,
-                    source_name=source_name,
-                    require_sprite_content=require_sprite_content,
-                ),
+            layers = disk_layers_for(sprite_class=type(self))
+            compiled = (
+                None
+                if layers is None
+                else layers.read(text=text, source_name=source_name, sprite_class=type(self))
             )
-        elif require_sprite_content and not compiled.is_one_sprite:
+            if compiled is None:
+                compiled = ENGINE_SPRITE_CACHE.keep(
+                    key=key,
+                    compiled=compile_sprite_text(
+                        sprite=self,
+                        text=text,
+                        source_name=source_name,
+                        require_sprite_content=require_sprite_content,
+                    ),
+                )
+                if layers is not None:
+                    layers.store(
+                        text=text,
+                        sprite_class=type(self),
+                        compiled=compiled,
+                        source_path=source_path,
+                    )
+            else:
+                compiled = ENGINE_SPRITE_CACHE.keep(key=key, compiled=compiled)
+        # A compile kept by a load that did not require a sprite is not one for a load that does
+        if require_sprite_content and not compiled.is_one_sprite:
             raise ValueError(sprite_toml.INVALID_SPRITE_FILE_ERROR)
         # Even the sprite that compiled takes sharing frames: the templates stay the cache's
         self._apply_compiled_sprite(compiled, key=key)
@@ -2262,14 +2328,17 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
 
         """
         is_one_sprite: SliceResult[bool] = SliceResult()
-        yield from self._load_text_in_slices(
+        slice_costs: list[int] = []
+        for cost in self._load_text_in_slices(
             text=text,
             source_name=source_name,
             result=is_one_sprite,
             require_sprite_content=require_sprite_content,
-        )
+        ):
+            slice_costs.append(cost)
+            yield cost
         yield from self._compile_of_this_load_in_slices(
-            is_one_sprite=is_one_sprite.made(), result=result
+            is_one_sprite=is_one_sprite.made(), result=result, slice_costs=slice_costs
         )
 
     @classmethod
@@ -2293,19 +2362,44 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         """
         # Imported here: compiled_sprites imports this module
         from glitchygames.sprites.compiled_sprites import ENGINE_SPRITE_CACHE, sprite_key
+        from glitchygames.sprites.disk_cache import disk_layers_for
 
         text = cls._read_sprite_text(filename)
         key = sprite_key(text=text, source_name=filename, sprite_class=cls)
         if ENGINE_SPRITE_CACHE.compiled(key=key) is not None:
             return
+        # The disk layer, as load_text consults it. A file read from it yields the slices a compile
+        # yields (stored with it), its frames built one to a slice: a loading card takes the same
+        # ticks cold and warm, so what a recording holds never depends on the cache, and no tick
+        # holds the whole sprite's read
+        layers = disk_layers_for(sprite_class=cls)
+        from_disk: SliceResult[CompiledSprite] = SliceResult()
+        if layers is not None:
+            yield from layers.read_in_slices(
+                text=text, source_name=filename, sprite_class=cls, result=from_disk
+            )
+        if from_disk.was_made():
+            ENGINE_SPRITE_CACHE.keep(key=key, compiled=from_disk.made())
+            return
         blank = cls.__new__(cls)
         cls._set_up_without_a_file(blank)
         compiled: SliceResult[CompiledSprite] = SliceResult()
         yield from blank.compile_text_in_slices(text=text, source_name=filename, result=compiled)
-        ENGINE_SPRITE_CACHE.keep(key=key, compiled=compiled.made())
+        kept = ENGINE_SPRITE_CACHE.keep(key=key, compiled=compiled.made())
+        if layers is not None:
+            layers.store(
+                text=text,
+                sprite_class=cls,
+                compiled=kept,
+                source_path=Path(filename).resolve().as_posix(),
+            )
 
     def _compile_of_this_load_in_slices(
-        self: Self, *, is_one_sprite: bool, result: SliceResult[CompiledSprite]
+        self: Self,
+        *,
+        is_one_sprite: bool,
+        result: SliceResult[CompiledSprite],
+        slice_costs: list[int],
     ) -> Generator[int]:
         """Make what this sprite's load set read-only, its frames the compile's templates.
 
@@ -2313,6 +2407,8 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             is_one_sprite: Whether the text is one static or animated sprite
                 (``sprite_toml.is_one_sprite``), for loads that require it.
             result: Where the compile is left when the work ends.
+            slice_costs: What the load's own slices cost so far; this method's are added, and
+                the whole list is the compile's ``slice_costs``.
 
         Yields:
             int: ``ONE_PIECE``, after each frame's drawn surface is made.
@@ -2324,8 +2420,8 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         drawn_surfaces: dict[tuple[str, int], pygame.Surface] = {}
         for name, frames in self._animations.items():
             for index, frame in enumerate(frames):
-                drawn_surfaces[name, index] = AnimatedSprite._create_optimized_surface(frame)
-                frame.pixels = tuple(frame.read_only_pixels)
+                drawn_surfaces[name, index] = AnimatedSprite.freeze_frame_for_compile(frame)
+                slice_costs.append(ONE_PIECE)
                 yield ONE_PIECE
             animations[name] = tuple(frames)
         compiled = CompiledSprite(
@@ -2355,6 +2451,8 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
                 drawn_surfaces=drawn_surfaces,
                 text=self._loaded_text or '',
             ),
+            skipped_transitions=self._skipped_transition_count,
+            slice_costs=tuple(slice_costs),
         )
         result.make(compiled)
 
@@ -2567,9 +2665,11 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
         self._forget_what_an_editor_noted()
         # Auto-create animation state machine if [[transition]] sections exist
         self.state_machine: AnimationStateMachine | None = None
+        self._skipped_transition_count = 0
         if transitions:
             self.state_machine = AnimationStateMachine(self)
             self.state_machine.load_from_toml(transitions, log_skipped=log_skipped_transitions)
+            self._skipped_transition_count = self.state_machine.skipped_transition_count
 
         # Log if no animations found
         if log_missing_animations and not self._animations:
@@ -3720,10 +3820,10 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
 
     @staticmethod
     def _convert_pixels_to_toml_chars(
-        pixels: list[tuple[int, ...]],
+        pixels: Sequence[tuple[int, ...]],
         width: int,
         height: int,
-        color_map: dict[tuple[int, ...], str],
+        color_map: Mapping[tuple[int, ...], str],
     ) -> list[str]:
         """Convert pixels to TOML character representation.
 
@@ -3731,24 +3831,23 @@ class AnimatedSprite(AnimatedSpriteInterface, RootSprite):  # ruff: ignore[too-m
             list: The result.
 
         """
-        pixel_chars: list[str] = []
         # Determine whether the color map expects RGBA or RGB tuples
         # If any key in the color_map has length 4, we assume alpha-aware mapping
         map_uses_alpha = (
             any(len(k) == RGBA_COMPONENT_COUNT for k in color_map) if color_map else False
         )
-        for y in range(height):
-            row_chars: list[str] = []
-            for x in range(width):
-                pixel_idx = y * width + x
-                if pixel_idx < len(pixels):
-                    pixel = pixels[pixel_idx]
-                    color_char = lookup_pixel_char(pixel, color_map, map_uses_alpha=map_uses_alpha)
-                    row_chars.append(color_char)
-                else:
-                    row_chars.append('.')
-            pixel_chars.append(''.join(row_chars))
-        return pixel_chars
+        # A frame holds few colors in many pixels: each distinct pixel's glyph is looked up once
+        # (in first-seen order, so a color the map lacks fails on the pixel it always failed on)
+        # and taken by pixel from there. Pixels past width * height are not written.
+        place_count = width * height
+        visible_pixels = list(map(tuple, pixels[:place_count]))
+        glyph_of_pixel = {
+            pixel: lookup_pixel_char(pixel, color_map, map_uses_alpha=map_uses_alpha)
+            for pixel in dict.fromkeys(visible_pixels)
+        }
+        # A place no pixel reaches is a dot
+        text = ''.join(map(glyph_of_pixel.__getitem__, visible_pixels)).ljust(place_count, '.')
+        return [text[row * width : (row + 1) * width] for row in range(height)]
 
     @staticmethod
     def _color_definition(*, color: tuple[int, ...]) -> dict[str, int]:

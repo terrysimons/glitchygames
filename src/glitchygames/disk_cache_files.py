@@ -161,6 +161,21 @@ def total_bytes(*, directory: Path, suffix: str) -> int:
     return sum(path.stat().st_size for path in kind_files(directory=directory, suffix=suffix))
 
 
+def read_whole(*, path: Path) -> bytes:
+    """Read a cache file's bytes: the one binary read for every cache file (sounds, sprites).
+
+    A cache file is a whole file or absent (rule 4), so it is read whole, never held open.
+
+    Args:
+        path: The file.
+
+    Returns:
+        Its bytes. A file that is missing or cannot be read raises ``OSError``; the caller
+        decides what that means (a miss, or a damaged file reported).
+    """
+    return path.read_bytes()
+
+
 def write_whole_or_raise(*, path: Path, content: bytes | str) -> None:
     """Write a file whole or not at all, and raise what the system refuses (rule 4).
 

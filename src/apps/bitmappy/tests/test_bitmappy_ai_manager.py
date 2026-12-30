@@ -25,7 +25,7 @@ import tomllib
 from collections import deque
 from pathlib import Path
 from types import SimpleNamespace
-from typing import IO, TYPE_CHECKING, override
+from typing import IO, TYPE_CHECKING, NoReturn, override
 
 import pygame
 import pytest
@@ -75,7 +75,13 @@ from glitchygames.process import (
     stop_command,
 )
 from glitchygames.sources import pop_scoped_sources, push_scoped_sources
-from glitchygames.sprites import SPRITE_GLYPHS, SpriteFactory
+from glitchygames.sprites import (
+    CORE_SPRITE_GLYPHS,
+    SPRITE_GLYPHS,
+    SpriteFactory,
+    SpriteGlyphLimitError,
+    sprite_glyphs,
+)
 from glitchygames.sprites.animated import AnimatedSprite
 from glitchygames.sprites.constants import DEFAULT_FILE_FORMAT
 from glitchygames.sprites.sprite_text import sprite_from_text, sprite_to_text
@@ -197,6 +203,37 @@ class FakeQueue[ItemT]:
     def cancel_join_thread(self) -> None:
         """Let the exit go on without the queue's writing."""
         self.exit_waits_for_it = False
+
+
+class StuckResponses(FakeQueue[tuple[str, AIResponse]]):
+    """A response queue whose read never ends until ``release`` (a worker holding the pipe)."""
+
+    def __init__(self) -> None:
+        """Start open, with the read not yet entered."""
+        super().__init__()
+        self.in_get = threading.Event()
+        self.release = threading.Event()
+        self.close_calls = 0
+
+    @override
+    def get(self, *, timeout: float | None = None) -> NoReturn:
+        """Block as a read waiting for the rest of a response does, then fail as a closed one.
+
+        Raises:
+            OSError: When released.
+
+        """
+        del timeout
+        self.in_get.set()
+        self.release.wait()
+        message = 'handle is closed'
+        raise OSError(message)
+
+    @override
+    def close(self) -> None:
+        """Count the close (the reader's stop and the manager's cleanup both make one)."""
+        self.close_calls += 1
+        super().close()
 
 
 class FakeProcess:
@@ -3026,6 +3063,34 @@ class TestSmallHelpers:
         assert glyph == manager._get_glyph_for_color((1, 2, 3))
         assert glyph in SPRITE_GLYPHS[:64]
 
+    def test_colors_that_hashed_to_one_slot_get_distinct_glyphs(self):
+        """(2, 0, 0) and (14, 0, 0) shared a glyph under ``hash(color) % 64``: now they differ."""
+        manager = AIManager(_editor())
+
+        first = manager._get_glyph_for_color((2, 0, 0))
+        second = manager._get_glyph_for_color((14, 0, 0))
+
+        assert first != second
+        assert manager._get_glyph_for_color((2, 0, 0)) == first
+
+    def test_every_color_gets_its_own_glyph_in_first_seen_order(self):
+        """65 colors get 65 distinct glyphs, the core glyphs first, in the order first asked."""
+        manager = AIManager(_editor())
+
+        glyphs = [manager._get_glyph_for_color((red, 0, 0)) for red in range(65)]
+
+        assert len(set(glyphs)) == 65
+        assert ''.join(glyphs)[:64] == CORE_SPRITE_GLYPHS
+
+    def test_more_colors_than_the_glyph_list_raises(self):
+        """Past the glyph list the shared generator's refusal is raised, not wrapped."""
+        manager = AIManager(_editor())
+        for red in range(len(sprite_glyphs())):
+            manager._get_glyph_for_color((red, 0, 0))
+
+        with pytest.raises(SpriteGlyphLimitError, match='glyph list holds'):
+            manager._get_glyph_for_color((len(sprite_glyphs()), 0, 0))
+
     def test_debug_text_change_becomes_the_sprite_description(self, tmp_path):
         """Editing the prompt text updates the loaded sprite's description."""
         canvas = _canvas_with_sprite(tmp_path=tmp_path, content=STATIC_SPRITE_TOML)
@@ -3551,9 +3616,9 @@ REAL_RUN_PROGRAM = textwrap.dedent("""
 
 # One run with the game's logging in a file, as game_engine.py's basicConfig makes it, whose real
 # worker is started and shut down: what the file holds, and the threads left at the end. At INFO
-# the shutdown waits for the worker's first relayed record (a bounded wait): shut down at once, a
-# worker still importing on a loaded machine is terminated after the 2 s join before it logs
-# anything (2026-12-29, load ~165: importing the worker alone took 2.4-3.3 s).
+# the shutdown waits (bounded) for the worker to finish starting: shut down sooner, a worker
+# still importing or making its client on a loaded machine is terminated after the 2 s join
+# before its shutdown line (2026-12-29, load ~165: importing the worker alone took 2.4-3.3 s).
 LOGGING_RUN_PROGRAM = textwrap.dedent("""
     import json
     import logging
@@ -3566,14 +3631,22 @@ LOGGING_RUN_PROGRAM = textwrap.dedent("""
     arguments = json.loads(Path(sys.argv[1]).read_text(encoding='utf-8'))
     sys.argv = ['bitmappy', '--no-unhandled-events', *arguments['command_line']]
 
+    # The worker's last start-up lines: after either it waits on its request queue, so the
+    # shutdown is read at once. Its first line alone is not enough: a loaded machine was seen
+    # still starting the AI client past the 2 s join, so the shutdown line never came.
+    WORKER_READY_MESSAGES = (
+        'AI client initialized',
+        'AI features disabled: the local AI service is not installed',
+    )
+
     class WorkerSpoke(logging.Handler):
-        # Set by the worker's first relayed record
+        # Set once the worker has started (its client is made, or AI is off)
         def __init__(self):
             super().__init__()
             self.event = threading.Event()
 
         def emit(self, record):
-            if record.name == 'game.ai':
+            if record.name == 'game.ai' and record.getMessage() in WORKER_READY_MESSAGES:
                 self.event.set()
 
     if __name__ == '__main__':
@@ -4989,7 +5062,7 @@ class TestResponseReader:
         assert reader_threads() == []
 
     def test_cleanup_stops_the_reader_before_it_closes_the_response_queue(self, mocker):
-        """Closing a pipe under a blocked read does not wake it, so the reader ends first."""
+        """The reader's stop comes first: it ends a read before the queue goes, then the close."""
         manager = _manager_with_queues(_editor())
         steps: list[str] = []
         reader = AIResponseReader(source=_fake_responses(manager))
@@ -5003,19 +5076,35 @@ class TestResponseReader:
 
         assert steps == ['stop', 'close']
 
-    def test_a_reader_that_cannot_be_stopped_leaves_the_response_queue_open(self, mocker):
-        """A thread still blocked in a read keeps the queue it reads: closing would not wake it."""
+    @pytest.mark.expected_log(
+        'ERROR', 'game.tools.bitmappy.ai_response_reader', 'did not end in 0.05 s'
+    )
+    def test_cleanup_closes_both_queues_when_the_reader_cannot_end(self, mocker):
+        """A reader stuck in a read: its own stop closed the queue, and the manager's close agrees.
+
+        The real reader, wired as ``setup`` wires it (``close_source`` is the response queue's
+        ``close``), against a response queue whose read never ends. ``stop`` closes the queue under
+        the read and reports; ``cleanup`` then still closes both queues and leaves nothing of the
+        worker's channels behind (the bug record about the
+        AI worker killed mid-result, dated 2026-12-28).
+        """
+        mocker.patch('bitmappy.ai_response_reader.STOP_JOIN_SECONDS', 0.05)
+        mocker.patch('bitmappy.ai_response_reader.CLOSE_JOIN_SECONDS', 0.05)
         manager = _manager_with_queues(_editor())
-        responses = _fake_responses(manager)
+        responses = StuckResponses()
+        manager.ai_response_queue = responses
         requests = _fake_requests(manager)
-        reader = AIResponseReader(source=responses)
-        manager.ai_response_reader = reader
-        mocker.patch.object(reader, 'stop', return_value=False)
+        manager._start_reading_responses()
+        assert responses.in_get.wait(timeout=5)
 
         manager.cleanup()
 
-        assert responses.closed is False
+        assert responses.close_calls >= 1
+        assert responses.closed is True
         assert requests.closed is True
+        assert (manager.ai_response_queue, manager.ai_request_queue) == (None, None)
+        responses.release.set()
+        wait_until(lambda: reader_threads() == [], what='the stuck reader thread to end')
 
     def test_a_failed_setup_stops_a_reader_before_closing_the_queues(self, mocker):
         """The same order when a setup is abandoned after the reader started."""

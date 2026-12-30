@@ -1,11 +1,13 @@
-"""The wrapper's font loader: a game's declared fonts made ready before the game is built.
+"""The wrapper's font flow: a game's declared fonts, made ready before the game is built.
 
-plans/2026-12-05-font-library.md, sub-plan 3 (the owner's decisions 1, 10, 11 and 15). The host
-(``GameHost.prepare_fonts``, glitchygames/host.py) runs this before it builds the game, after
-the CRT power-on: the fonts a game declares (``Scene.FONTS`` and a catalog ``--font-name``) are on
-disk before any of its code asks for one, and nothing here runs inside a game frame. This module
-decides and drives; it draws nothing itself. The screens are ``FontScreens``
-(glitchygames/fonts/loading_screen.py's ``LoadingScreen``).
+plans/2026-12-05-font-library.md, sub-plan 3 (the owner's decisions 1, 10, 11 and 15). The
+generic loader (glitchygames/loading/loader.py) runs ``font_stage`` as the first of the host's
+``LoadStage``s, after the CRT power-on has fully ended (its sound included), so the fonts a game
+declares (``Scene.FONTS`` and a catalog ``--font-name``) are on disk before any of its code asks
+for one. Nothing here runs inside a game frame. This module decides and drives; it draws nothing
+itself. The screens are ``FontScreens`` (glitchygames/fonts/font_loading_screen.py's
+``FontLoadingScreen``); the frames, the other steps and the outcome are the generic loader's
+(``LoadFrames``, ``LoadOutcome``: its rules 1 to 4).
 
 Rules:
 
@@ -31,17 +33,17 @@ Rules:
    read-only: ``loading_screen_needed``). The loader then imports the session module and makes it
    with ``session.font_download_session`` (``_session_for``); ``FontLoader`` then
    runs one loader frame at a time: pump the events, step the session ``LOADER_STEP_SECONDS``,
-   draw the progress line, and on the blocking path sleep what is left of
-   ``LOADER_FRAME_SECONDS`` through glitchygames/clock.py. It ends when the session is ``done``
+   draw the progress line, and on the blocking path sleep what is left of the frame (the generic
+   loader's rule 2, glitchygames/loading/loader.py). It ends when the session is ``done``
    (never on the bytes reaching their total), on Esc (the downloads are cancelled; nothing
    unfinished is stored), or on a window close (the run then ends normally without building the
    game, as a quit would end it).
-4. On the browser's path (``prepare_fonts_async``, under ``GameHost.run_async``: decision 11) the
+4. On the browser's path (``prepare_async``, under ``GameHost.run_async``: decision 11) the
    session runs on the running loop (``start_on_running_loop``) and every loader frame is one
    awaited tick that also steps it, which is what enforces each download's deadline there. The
-   blocking path and the awaited one are one flow (``_prepared``), driven by two frame drivers;
-   the blocking driver never suspends, so the flow completes in one send
-   (``completed_without_suspending``).
+   blocking path and the awaited one are one flow (``_prepared_fonts``), driven by the two frame
+   drivers of glitchygames/loading/loader.py (``LoadFrames``); the blocking driver never
+   suspends, so the flow completes in one send (``completed_without_suspending``).
 5. After the loader, the plan is asked again: each declared font still missing (a failed
    download, Esc, no connection, downloads off, the cache disabled, a fetch-only face no one could
    be asked about) is one ``FetchFailure`` with its reasons, and ``missing_fonts_outcome`` applies
@@ -66,7 +68,7 @@ Rules:
 7. In the browser the player chooses (decision 15, Task 17; ``FontStart.asks_before_downloading``,
    which the engine sets from ``asks_before_downloading()``: a page has no command line). When a
    session would be made (rule 3) and a player can answer, the screen first asks, describing
-   each font (decision 16: ``loading_screen.download_prompt_lines``), with two choices:
+   each font (decision 16: ``font_loading_screen.download_prompt_lines``), with two choices:
    **Download** makes the download client importable (the page installs httpx2 from its bundle
    only now: ``download_client``; one that cannot be installed is every face's reason), runs
    the session as rule 3 does and then rule 5 with the run's ``--missing-fonts`` (``error``
@@ -89,13 +91,12 @@ import logging
 import math
 import sys
 import tomllib
-from typing import TYPE_CHECKING, Any, Final, Literal, Protocol
+from typing import TYPE_CHECKING, Final, Literal, Protocol
 
-import pygame
 import tomlkit
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from glitchygames import browser_platform, clock
+from glitchygames import browser_platform
 from glitchygames.fonts.browser_hosts import planned_file_download
 from glitchygames.fonts.download_client import download_client_ready
 from glitchygames.fonts.downloads import reason_there_is_no_session
@@ -113,20 +114,20 @@ from glitchygames.fonts.resolver import (
     game_font_package,
     missing_fonts,
 )
+from glitchygames.loading.loader import LoadOutcome, StepEnd, StepLoader, ends_in_a_quit
 
 if TYPE_CHECKING:
-    from collections.abc import Awaitable, Callable, Coroutine, Sequence
+    from collections.abc import Awaitable, Callable, Sequence
     from pathlib import Path
 
+    import pygame
+
     from glitchygames.fonts.session import FetchProgress, FontDownloadSession
+    from glitchygames.loading.loader import EventPump, LoadFrames, LoadStage
     from glitchygames.scenes import Scene
 
 log: logging.Logger = logging.getLogger('game.fonts')
 
-# Rule 3: one loader frame, and the slice of it the session's downloads may use (a few
-# milliseconds: the rest is the frame's own pacing, so the loop never spins)
-LOADER_FRAME_SECONDS: Final[float] = 1.0 / 60.0
-LOADER_STEP_SECONDS: Final[float] = 0.004
 BYTES_PER_KILOBYTE: Final[int] = 1024
 
 # Rule 2: the consent file under the font cache root, and its one key
@@ -144,11 +145,11 @@ CONSENT_NOT_ASKED_REASON: Final[str] = (
 )
 NOT_DOWNLOADED_REASON: Final[str] = 'it was not downloaded'
 
+
 type ConsentChoice = Literal['download', 'plain', 'never_ask']
 # Rule 7: the browser's prompt, and its error screen's choices
 type DownloadChoice = Literal['download', 'play_without']
 type SubstituteChoice = Literal['substitute']
-type EventPump = Callable[[], Sequence[pygame.event.Event]]
 
 
 class LoaderResult(BaseModel):
@@ -235,19 +236,8 @@ class MissingFontsOutcome(BaseModel):
     report: tuple[str, ...]
 
 
-class FontStartOutcome(enum.StrEnum):
-    """How the host's font step ended."""
-
-    # Build and run the game
-    START = 'start'
-    # The window was closed: end the run normally, building nothing
-    QUIT = 'quit'
-    # A declared font is missing under --missing-fonts error: exit SERVICE_UNAVAILABLE
-    REFUSED = 'refused'
-
-
 class FontScreens(Protocol):
-    """What the loader shows (glitchygames/fonts/loading_screen.py ``LoadingScreen``).
+    """What the font flow shows (glitchygames/fonts/font_loading_screen.py ``FontLoadingScreen``).
 
     Each call draws one frame and presents it.
     """
@@ -541,61 +531,8 @@ def missing_fonts_outcome(
     )
 
 
-def _ends_in_a_quit(events: Sequence[pygame.event.Event]) -> bool:
-    return any(event.type == pygame.QUIT for event in events)
-
-
-def _presses_esc(events: Sequence[pygame.event.Event]) -> bool:
-    return any(event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE for event in events)
-
-
-def _run_paced[T](
-    *,
-    next_frame: Callable[[Sequence[pygame.event.Event]], T | None],
-    pump_events: EventPump,
-    counter: Callable[[], float] | None,
-    sleep: Callable[[float], None] | None,
-) -> T:
-    """Run frames, blocking, until one returns an answer (rule 3).
-
-    Each frame pumps the events, runs, then sleeps what is left of ``LOADER_FRAME_SECONDS``.
-
-    Returns:
-        The answer.
-    """
-    while True:
-        started = clock.raw_counter_seconds() if counter is None else counter()
-        answer = next_frame(pump_events())
-        if answer is not None:
-            return answer
-        ended = clock.raw_counter_seconds() if counter is None else counter()
-        left = max(0.0, LOADER_FRAME_SECONDS - (ended - started))
-        if sleep is None:
-            clock.raw_sleep(left)
-        else:
-            sleep(left)
-
-
-async def _run_awaited[T](
-    *,
-    next_frame: Callable[[Sequence[pygame.event.Event]], T | None],
-    pump_events: EventPump,
-    wait_for_tick: Callable[[], Awaitable[float]],
-) -> T:
-    """Run frames, one per awaited tick, until one returns an answer (rule 4).
-
-    Returns:
-        The answer.
-    """
-    while True:
-        answer = next_frame(pump_events())
-        if answer is not None:
-            return answer
-        await wait_for_tick()
-
-
 class FontLoader:
-    """The loader frames of one session (rule 3)."""
+    """The loader frames of one font session (rule 3): a ``StepLoader`` over the session."""
 
     def __init__(
         self,
@@ -618,10 +555,13 @@ class FontLoader:
                 sleep, looked up when called.
         """
         self._session = session
-        self._pump_events = pump_events
-        self._draw = draw
-        self._counter = counter
-        self._sleep = sleep
+        self._steps = StepLoader(
+            step=session,
+            pump_events=pump_events,
+            draw=lambda: draw(session.progress),
+            counter=counter,
+            sleep=sleep,
+        )
 
     def run(self) -> LoaderResult:
         """Run the loader frames, blocking, on the session's private loop.
@@ -629,12 +569,7 @@ class FontLoader:
         Returns:
             LoaderResult: How it ended.
         """
-        return _run_paced(
-            next_frame=self._frame,
-            pump_events=self._pump_events,
-            counter=self._counter,
-            sleep=self._sleep,
-        )
+        return self._result(self._steps.run())
 
     async def run_async(self, *, wait_for_tick: Callable[[], Awaitable[float]]) -> LoaderResult:
         """Run the loader frames one per awaited tick, the session on the running loop (rule 4).
@@ -646,110 +581,15 @@ class FontLoader:
             LoaderResult: How it ended.
         """
         self._session.start_on_running_loop()
-        return await _run_awaited(
-            next_frame=self._frame, pump_events=self._pump_events, wait_for_tick=wait_for_tick
+        return self._result(await self._steps.run_async(wait_for_tick=wait_for_tick))
+
+    def _result(self, end: StepEnd) -> LoaderResult:
+        return LoaderResult(
+            completed=end is StepEnd.COMPLETED,
+            skipped=end is StepEnd.SKIPPED,
+            quit=end is StepEnd.QUIT,
+            unavailable=self._session.unavailable,
         )
-
-    def _frame(self, events: Sequence[pygame.event.Event]) -> LoaderResult | None:
-        """Run one loader frame: the events, a slice of the downloads, the progress line.
-
-        Returns:
-            LoaderResult | None: How the loader ended, or None while it goes on.
-        """
-        quit_requested = _ends_in_a_quit(events)
-        if quit_requested or _presses_esc(events):
-            self._session.close()
-            return LoaderResult(
-                completed=False,
-                skipped=not quit_requested,
-                quit=quit_requested,
-                unavailable=self._session.unavailable,
-            )
-        self._session.step(LOADER_STEP_SECONDS)
-        self._draw(self._session.progress)
-        if self._session.done:
-            return LoaderResult(
-                completed=True, skipped=False, quit=False, unavailable=self._session.unavailable
-            )
-        return None
-
-
-class _FrameDrivers(Protocol):
-    """How the one flow runs its frames: blocking, or one per awaited tick (rule 4)."""
-
-    async def frames[T](self, next_frame: Callable[[Sequence[pygame.event.Event]], T | None]) -> T:
-        """Run frames until one answers."""
-        ...
-
-    async def load(self, loader: FontLoader) -> LoaderResult:
-        """Run a loader to its end."""
-        ...
-
-    def loader(
-        self, *, session: FontDownloadSession, draw: Callable[[FetchProgress], None]
-    ) -> FontLoader:
-        """Make a loader over a session with these drivers' pump and pacing."""
-        ...
-
-
-class _BlockingFrames:
-    """Frames paced by sleeping; nothing awaited here ever suspends."""
-
-    def __init__(
-        self,
-        *,
-        pump_events: EventPump,
-        counter: Callable[[], float] | None,
-        sleep: Callable[[float], None] | None,
-    ) -> None:
-        self._pump_events = pump_events
-        self._counter = counter
-        self._sleep = sleep
-
-    async def frames[T](self, next_frame: Callable[[Sequence[pygame.event.Event]], T | None]) -> T:
-        return _run_paced(
-            next_frame=next_frame,
-            pump_events=self._pump_events,
-            counter=self._counter,
-            sleep=self._sleep,
-        )
-
-    async def load(self, loader: FontLoader) -> LoaderResult:
-        return loader.run()
-
-    def loader(
-        self, *, session: FontDownloadSession, draw: Callable[[FetchProgress], None]
-    ) -> FontLoader:
-        return FontLoader(
-            session=session,
-            pump_events=self._pump_events,
-            draw=draw,
-            counter=self._counter,
-            sleep=self._sleep,
-        )
-
-
-class _AwaitedFrames:
-    """Frames one per awaited tick (the browser)."""
-
-    def __init__(
-        self, *, pump_events: EventPump, wait_for_tick: Callable[[], Awaitable[float]]
-    ) -> None:
-        self._pump_events = pump_events
-        self._wait_for_tick = wait_for_tick
-
-    async def frames[T](self, next_frame: Callable[[Sequence[pygame.event.Event]], T | None]) -> T:
-        return await _run_awaited(
-            next_frame=next_frame, pump_events=self._pump_events, wait_for_tick=self._wait_for_tick
-        )
-
-    async def load(self, loader: FontLoader) -> LoaderResult:
-        return await loader.run_async(wait_for_tick=self._wait_for_tick)
-
-    def loader(
-        self, *, session: FontDownloadSession, draw: Callable[[FetchProgress], None]
-    ) -> FontLoader:
-        return FontLoader(session=session, pump_events=self._pump_events, draw=draw)
 
 
 class _FrameEnd(enum.Enum):
@@ -760,7 +600,7 @@ class _FrameEnd(enum.Enum):
 
 
 async def _consent_answers(
-    *, requests: Sequence[FontRequest], screens: FontScreens, drivers: _FrameDrivers
+    *, requests: Sequence[FontRequest], screens: FontScreens, drivers: LoadFrames
 ) -> tuple[ConsentAnswer, ...] | None:
     """Ask the player about each fetch-only face, one prompt each (rule 2).
 
@@ -773,7 +613,7 @@ async def _consent_answers(
         def prompt_frame(
             events: Sequence[pygame.event.Event], request: FontRequest = request
         ) -> ConsentChoice | _FrameEnd | None:
-            if _ends_in_a_quit(events):
+            if ends_in_a_quit(events):
                 return _FrameEnd.QUIT
             return screens.consent_answer(request=request, events=events)
 
@@ -800,7 +640,7 @@ class _Consent(BaseModel):
 
 
 async def _asked_consent(
-    *, start: FontStart, screens: FontScreens, drivers: _FrameDrivers
+    *, start: FontStart, screens: FontScreens, drivers: LoadFrames
 ) -> _Consent | None:
     """Settle the fetch-only faces: stored answers, then a prompt each where one can be shown.
 
@@ -888,7 +728,7 @@ def _still_missing(
     )
 
 
-def _started_with_the_fallback(*, unavailable: Sequence[FetchFailure]) -> FontStartOutcome:
+def _started_with_the_fallback(*, unavailable: Sequence[FetchFailure]) -> LoadOutcome:
     """Start the game with the fallback chain drawing each missing font (rule 5's ``fallback``).
 
     Returns:
@@ -904,7 +744,7 @@ def _started_with_the_fallback(*, unavailable: Sequence[FetchFailure]) -> FontSt
         # WARNING (naming this reason) is logged before the game starts, and the game's own
         # lookups find the answer remembered. A damaged file never raises here.
         bundled_font_path(font_name=missing.font_id, missing_reason='; '.join(missing.reasons))
-    return FontStartOutcome.START
+    return LoadOutcome.START
 
 
 async def _decided(
@@ -912,9 +752,9 @@ async def _decided(
     start: FontStart,
     unavailable: Sequence[FetchFailure],
     screens: FontScreens,
-    drivers: _FrameDrivers,
+    drivers: LoadFrames,
     policy: MissingFontsPolicy,
-) -> FontStartOutcome:
+) -> LoadOutcome:
     """Apply decision 15, then log, show or write the report (rules 5 and 7).
 
     Returns:
@@ -933,33 +773,31 @@ async def _decided(
     log.error('%s', '\n'.join(outcome.report))
     if not start.player_can_answer:
         sys.stderr.write('\n'.join(outcome.report) + '\n')
-        return FontStartOutcome.REFUSED
+        return LoadOutcome.REFUSED
     if in_browser:
 
         def substitute_frame(
             events: Sequence[pygame.event.Event],
         ) -> SubstituteChoice | _FrameEnd | None:
-            if _ends_in_a_quit(events):
+            if ends_in_a_quit(events):
                 return _FrameEnd.QUIT
             return screens.substitute_answer(report=outcome.report, events=events)
 
         if await drivers.frames(substitute_frame) is _FrameEnd.QUIT:
-            return FontStartOutcome.REFUSED
+            return LoadOutcome.REFUSED
         return _started_with_the_fallback(unavailable=unavailable)
 
     def report_frame(events: Sequence[pygame.event.Event]) -> _FrameEnd | None:
-        if _ends_in_a_quit(events) or screens.report_dismissed(
-            report=outcome.report, events=events
-        ):
+        if ends_in_a_quit(events) or screens.report_dismissed(report=outcome.report, events=events):
             return _FrameEnd.DISMISSED
         return None
 
     await drivers.frames(report_frame)
-    return FontStartOutcome.REFUSED
+    return LoadOutcome.REFUSED
 
 
 async def _download_answer(
-    *, requests: Sequence[FontRequest], screens: FontScreens, drivers: _FrameDrivers
+    *, requests: Sequence[FontRequest], screens: FontScreens, drivers: LoadFrames
 ) -> DownloadChoice | None:
     """Ask the browser's player whether to download these fonts (rule 7).
 
@@ -968,7 +806,7 @@ async def _download_answer(
     """
 
     def prompt_frame(events: Sequence[pygame.event.Event]) -> DownloadChoice | _FrameEnd | None:
-        if _ends_in_a_quit(events):
+        if ends_in_a_quit(events):
             return _FrameEnd.QUIT
         return screens.download_answer(requests=requests, events=events)
 
@@ -997,20 +835,20 @@ def _session_for(
     return font_download_session(requests=requests, root=root)
 
 
-async def _prepared(
-    *, start: FontStart, screens: FontScreens, drivers: _FrameDrivers
-) -> FontStartOutcome:
-    """The host's font step, the one flow both paths run (rules 1 to 5).
+async def prepared_fonts(
+    *, start: FontStart, screens: FontScreens, drivers: LoadFrames
+) -> LoadOutcome:
+    """The host's font step (rules 1 to 5).
 
     Returns:
-        FontStartOutcome: How it ended.
+        LoadOutcome: How it ended.
     """
     plan = start.plan
     if not plan.requests:
-        return FontStartOutcome.START
+        return LoadOutcome.START
     consent = await _asked_consent(start=start, screens=screens, drivers=drivers)
     if consent is None:
-        return FontStartOutcome.QUIT
+        return LoadOutcome.QUIT
     to_fetch = tuple(
         request
         for request in plan.requests
@@ -1022,7 +860,7 @@ async def _prepared(
     if no_session_reason is None and start.asks_before_downloading and start.player_can_answer:
         choice = await _download_answer(requests=to_fetch, screens=screens, drivers=drivers)
         if choice is None:
-            return FontStartOutcome.QUIT
+            return LoadOutcome.QUIT
         if choice == 'play_without':
             # Rule 7: no connection; the game starts as under fallback, and nothing is kept
             no_session_reason = PLAYED_WITHOUT_REASON
@@ -1034,9 +872,17 @@ async def _prepared(
     session = _session_for(requests=to_fetch, root=root, no_session_reason=no_session_reason)
     result: LoaderResult | None = None
     if session is not None:
-        result = await drivers.load(drivers.loader(session=session, draw=screens.draw_progress))
+        result = await drivers.run(
+            FontLoader(
+                session=session,
+                pump_events=drivers.pump_events,
+                draw=screens.draw_progress,
+                counter=drivers.counter,
+                sleep=drivers.sleep,
+            )
+        )
         if result.quit:
-            return FontStartOutcome.QUIT
+            return LoadOutcome.QUIT
     for font_id in sorted(consent.declined):
         log.info('Font %r: the player chose the plain font; the fallback draws it', font_id)
     unavailable = _still_missing(
@@ -1047,104 +893,20 @@ async def _prepared(
     )
 
 
-def completed_without_suspending[T](coroutine: Coroutine[Any, Any, T]) -> T:
-    """Run a coroutine that never suspends to its end, in one send (rule 4).
-
-    Args:
-        coroutine: The blocking path's flow: everything it awaits completes at once.
-
-    Returns:
-        Its result.
-
-    Raises:
-        RuntimeError: If it suspended after all (it is closed first).
-    """
-    try:
-        coroutine.send(None)
-    except StopIteration as finished:
-        return finished.value
-    coroutine.close()
-    message = 'the blocking font start suspended on an await; it must never wait on a loop'
-    raise RuntimeError(message)
-
-
-def prepare_fonts(
-    *,
-    start: FontStart,
-    screens: FontScreens,
-    pump_events: EventPump,
-    counter: Callable[[], float] | None = None,
-    sleep: Callable[[float], None] | None = None,
-) -> FontStartOutcome:
-    """Make the declared fonts ready, blocking, before the game is built (rules 1 to 5).
+def font_stage(*, start: FontStart, screens: FontScreens) -> LoadStage:
+    """Make the loader stage that readies the declared fonts (rules 1 to 7).
 
     Args:
         start: The plan, the policy and who can answer.
         screens: What is shown.
-        pump_events: The host's doors' event pump.
-        counter: Reads seconds for the frames' pacing; None is the raw counter.
-        sleep: Waits out each frame's rest; None is the raw sleep.
 
     Returns:
-        FontStartOutcome: Whether the game starts, the run ends, or the engine refuses it.
+        The stage for ``glitchygames.loading.loader.prepare`` or ``prepare_async``: START to go
+        on, QUIT when the window was closed, REFUSED when a font is missing under
+        ``--missing-fonts error``.
     """
-    drivers = _BlockingFrames(pump_events=pump_events, counter=counter, sleep=sleep)
-    return completed_without_suspending(_prepared(start=start, screens=screens, drivers=drivers))
 
+    async def run_fonts(frames: LoadFrames) -> LoadOutcome:
+        return await prepared_fonts(start=start, screens=screens, drivers=frames)
 
-async def prepare_fonts_async(
-    *,
-    start: FontStart,
-    screens: FontScreens,
-    pump_events: EventPump,
-    wait_for_tick: Callable[[], Awaitable[float]],
-) -> FontStartOutcome:
-    """Make the declared fonts ready one awaited tick per frame (rules 1 to 5; the browser).
-
-    Args:
-        start: The plan, the policy and who can answer.
-        screens: What is shown.
-        pump_events: The host's doors' event pump.
-        wait_for_tick: Waits for the next outer tick.
-
-    Returns:
-        FontStartOutcome: Whether the game starts, the run ends, or the engine refuses it.
-    """
-    drivers = _AwaitedFrames(pump_events=pump_events, wait_for_tick=wait_for_tick)
-    return await _prepared(start=start, screens=screens, drivers=drivers)
-
-
-__all__ = [
-    'CANCELLED_REASON',
-    'CONSENT_FILE_NAME',
-    'CONSENT_NOT_ASKED_REASON',
-    'LOADER_FRAME_SECONDS',
-    'LOADER_STEP_SECONDS',
-    'PLAYED_WITHOUT_REASON',
-    'ConsentAnswer',
-    'ConsentChoice',
-    'DownloadChoice',
-    'FontLoader',
-    'FontPlan',
-    'FontScreens',
-    'FontStart',
-    'FontStartOutcome',
-    'LoaderResult',
-    'MissingFontsOutcome',
-    'MissingFontsPolicy',
-    'SubstituteChoice',
-    'asks_before_downloading',
-    'completed_without_suspending',
-    'consent_needed',
-    'face_site',
-    'faces_never_to_ask',
-    'loading_screen_needed',
-    'missing_fonts_outcome',
-    'plan_declared_fonts',
-    'planned_download_bytes',
-    'player_can_answer',
-    'prepare_fonts',
-    'prepare_fonts_async',
-    'progress_line',
-    'remember_consent',
-]
+    return run_fonts

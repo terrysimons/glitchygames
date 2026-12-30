@@ -37,8 +37,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
+import pygame
 import pytest
 
+import glitchygames
 from glitchygames.audio.disk_cache import (
     SOUND_CACHE_ROOT_VARIABLE,
     DiskSoundCache,
@@ -47,6 +49,7 @@ from glitchygames.audio.disk_cache import (
 )
 from glitchygames.audio.spec import AUDIO_RENDER_VERSION
 from glitchygames.checks import required
+from glitchygames.display_mode import set_display_mode
 from glitchygames.exit_codes import ExitCode
 from glitchygames.fonts.catalog import engine_catalog
 from glitchygames.fonts.downloads import FONT_DOWNLOADS_VARIABLE
@@ -62,9 +65,18 @@ from glitchygames.replay.tools.settings import (
     LOCAL_DIRECTORY_NAME,
     ensure_local_directory,
 )
+from glitchygames.sprites.disk_cache import (
+    SPRITE_CACHE_ROOT_VARIABLE,
+    SPRITE_COMPILE_VERSION,
+    SPRITE_SUFFIX,
+    engine_sprites_directory,
+    sprites_directory,
+)
+from glitchygames.testing.sprite_files import sprite_files_by_content
 from glitchygames.tracing import read_trace_result
 from tests.child_games_raise import CHILD_GAME_WATCH_FILE
 from tests.ledger_repositories import environment_without_git_variables, git
+from tests.sprites.sprite_cache_support import write_sprites
 from tests.stand_in_games import (
     STAND_IN_GAME_FRAMES,
     UNPACED_TARGET_FPS,
@@ -1141,6 +1153,121 @@ def check_sound_cache_fill(world: World, run: Run) -> None:
     assert f'{PACKAGE}: {POWER_ON_SOUNDS} sounds written' in run.output, run.output
 
 
+# The sprite-cache-* tools' cache root: beside the project, as the sound cache's is
+SPRITE_CACHE_FOLDER = 'sprite-cache'
+# An older compile version than the children's (the folder name is all a stale version needs)
+STALE_COMPILE_VERSION = SPRITE_COMPILE_VERSION - 1
+
+
+def sprite_cache_root(world: World) -> Path:
+    """The cache root the sprite-cache-* tools' children use.
+
+    Returns:
+        The root.
+    """
+    return world.project.parent / SPRITE_CACHE_FOLDER
+
+
+def sprite_cache_environment(world: World) -> dict[str, str]:
+    """The children's sprite cache root (the harness empties it: no disk cache).
+
+    Returns:
+        The variable.
+    """
+    return {SPRITE_CACHE_ROOT_VARIABLE: str(sprite_cache_root(world))}
+
+
+def stand_in_sprites(world: World, *, compile_version: int = SPRITE_COMPILE_VERSION) -> list[Path]:
+    """The stand-in's sprite cache files, for one compile version.
+
+    Returns:
+        Their paths, in order.
+    """
+    folder = sprites_directory(
+        root=sprite_cache_root(world), game=PACKAGE, compile_version=compile_version
+    )
+    return sorted(folder.rglob(f'*{SPRITE_SUFFIX}'))
+
+
+def cache_two_sprites(world: World, *, compile_version: int = SPRITE_COMPILE_VERSION) -> None:
+    """The stand-in's folder holds two sprites, written as a game writes them."""
+    pygame.init()
+    if pygame.display.get_surface() is None:
+        set_display_mode(size=(96, 64))
+    write_sprites(sprite_cache_root(world), game=PACKAGE, version=compile_version, count=2)
+
+
+def cache_a_damaged_sprite(world: World) -> None:
+    """The stand-in's folder holds two sprites, one of them damaged."""
+    cache_two_sprites(world)
+    stand_in_sprites(world)[0].write_bytes(b'not a sprite')
+
+
+def cache_a_stale_sprite_version(world: World) -> None:
+    """The stand-in's folder holds two current sprites and two of an older compile version."""
+    cache_two_sprites(world)
+    cache_two_sprites(world, compile_version=STALE_COMPILE_VERSION)
+
+
+def check_sprite_cache_list(world: World, run: Run) -> None:
+    """The stand-in's folder is listed with its two sprites, then the total."""
+    assert run.status == ExitCode.SUCCESS, run.output + run.errors
+    assert f'{PACKAGE} compile {SPRITE_COMPILE_VERSION}: 2 sprites' in run.output, run.output
+    assert 'total: 1 folders' in run.output, run.output
+
+
+def check_sprite_cache_size(world: World, run: Run) -> None:
+    """Two sprites, none stale."""
+    assert run.status == ExitCode.SUCCESS, run.output + run.errors
+    # A game started with the flag prints pygame's banner first
+    assert any(line.startswith('2 sprites, ') for line in run.output.splitlines()), run.output
+    assert '(0.0 KB stale)' in run.output, run.output
+
+
+def check_sprite_cache_verify(world: World, run: Run) -> None:
+    """The damaged file is named, kept, and the exit code says so (through a child too)."""
+    assert run.status == ExitCode.UNUSABLE_INPUT, run.output + run.errors
+    damaged = stand_in_sprites(world)[0]
+    assert f'{damaged}: too short to be a sprite cache file' in run.output, run.output
+    assert 'checked 2 sprites: 1 damaged' in run.output, run.output
+    assert damaged.exists()
+
+
+def check_sprite_cache_clear(world: World, run: Run) -> None:
+    """With --stale-only, the older version goes and the current one stays."""
+    assert run.status == ExitCode.SUCCESS, run.output + run.errors
+    assert 'removed 2 sprites' in run.output, run.output
+    assert stand_in_sprites(world, compile_version=STALE_COMPILE_VERSION) == []
+    assert len(stand_in_sprites(world)) == 2
+
+
+def engine_folder_sprites(world: World) -> list[Path]:
+    """The engine folder's cache files, for the current compile version.
+
+    Returns:
+        Their paths, in order.
+    """
+    folder = engine_sprites_directory(
+        root=sprite_cache_root(world), compile_version=SPRITE_COMPILE_VERSION
+    )
+    return sorted(folder.rglob(f'*{SPRITE_SUFFIX}'))
+
+
+def check_sprite_cache_fill(world: World, run: Run) -> None:
+    """The engine's own sprites are compiled ahead of the first launch, once, in the engine folder.
+
+    The stand-in's package holds no sprite files, so its own folder holds none.
+    """
+    assert run.status == ExitCode.SUCCESS, run.output + run.errors
+    engine_assets = sprite_files_by_content(
+        candidate_files=Path(glitchygames.__file__ or '').parent.rglob('*.toml')
+    )
+    assert len(engine_assets) > 0
+    assert len(engine_folder_sprites(world)) == len(engine_assets)
+    assert stand_in_sprites(world) == []
+    assert f'{PACKAGE}: {len(engine_assets)} sprites written' in run.output, run.output
+
+
 def listening_files(world: World) -> list[Path]:
     """The listening WAVs in the cache root beside the project.
 
@@ -1456,6 +1583,65 @@ SCENARIOS = (
         check=check_sound_cache_fill,
         unnamed_game_starts=True,
         environment=sound_cache_environment,
+    ),
+    Scenario(
+        name='sprite-cache-list',
+        tool='sprite-cache-list',
+        values=no_values,
+        options=(),
+        game_on_the_command='option',
+        expected_written=nothing_written,
+        check=check_sprite_cache_list,
+        prepare=cache_two_sprites,
+        unnamed_game_starts=False,
+        environment=sprite_cache_environment,
+    ),
+    Scenario(
+        name='sprite-cache-size',
+        tool='sprite-cache-size',
+        values=no_values,
+        options=(),
+        game_on_the_command='option',
+        expected_written=nothing_written,
+        check=check_sprite_cache_size,
+        prepare=cache_two_sprites,
+        unnamed_game_starts=False,
+        environment=sprite_cache_environment,
+    ),
+    Scenario(
+        name='sprite-cache-verify',
+        tool='sprite-cache-verify',
+        values=no_values,
+        options=(),
+        game_on_the_command='option',
+        expected_written=nothing_written,
+        check=check_sprite_cache_verify,
+        prepare=cache_a_damaged_sprite,
+        unnamed_game_starts=False,
+        environment=sprite_cache_environment,
+    ),
+    Scenario(
+        name='sprite-cache-clear',
+        tool='sprite-cache-clear',
+        values=no_values,
+        options=('--stale-only',),
+        game_on_the_command='option',
+        expected_written=nothing_written,
+        check=check_sprite_cache_clear,
+        prepare=cache_a_stale_sprite_version,
+        unnamed_game_starts=False,
+        environment=sprite_cache_environment,
+    ),
+    Scenario(
+        name='sprite-cache-fill',
+        tool='sprite-cache-fill',
+        values=no_values,
+        options=(),
+        game_on_the_command='option',
+        expected_written=nothing_written,
+        check=check_sprite_cache_fill,
+        unnamed_game_starts=True,
+        environment=sprite_cache_environment,
     ),
     Scenario(
         name='font-cache-list',

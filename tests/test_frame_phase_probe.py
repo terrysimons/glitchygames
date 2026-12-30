@@ -12,8 +12,10 @@ from scripts.frame_phase_probe import (
     HITCH_FACTOR,
     PHASE_NAMES,
     audit_surfaces,
+    blit_key,
     distribution,
     summarize,
+    summarize_blits,
     summarize_ticks,
     surface_format,
 )
@@ -95,6 +97,10 @@ class TestWrappedNames:
         ]
         assert missing == []
 
+    def test_the_sprite_groups_blit_method_the_blit_timer_wraps_exists(self):
+        """``_draw_dirty_internal`` is pygame-ce's own; a pygame-ce that drops it fails here."""
+        assert callable(getattr(pygame.sprite.LayeredDirty, frame_phase_probe.BLIT_METHOD, None))
+
     def test_the_pacer_method_and_both_counts_the_probe_reads_exist(self):
         from glitchygames import host
 
@@ -104,13 +110,13 @@ class TestWrappedNames:
         assert isinstance(getattr(pacer, frame_phase_probe.PACER_TICK_COUNT), int)
 
     def test_every_loader_screen_the_probe_announces_is_a_screen_of_the_loader(self):
-        """Each is a method of the loader's FontScreens protocol and of its LoadingScreen."""
-        from glitchygames.fonts.loader import FontScreens
-        from glitchygames.fonts.loading_screen import LoadingScreen
+        """Each is a method of the font flow's FontScreens protocol and of its screen."""
+        from glitchygames.fonts.font_loader import FontScreens
+        from glitchygames.fonts.font_loading_screen import FontLoadingScreen
 
         for name in frame_phase_probe.LOADER_SCREENS:
             assert callable(getattr(FontScreens, name, None)), name
-            assert callable(getattr(LoadingScreen, name, None)), name
+            assert callable(getattr(FontLoadingScreen, name, None)), name
 
 
 class StandInScreens:
@@ -169,21 +175,21 @@ class TestLoaderScreenAnnouncements:
         assert report['loader_screens'] == ['download_answer']
 
     def test_installing_announces_every_waiting_screen_of_the_loading_screen(self, mocker):
-        """Installing wraps each of LoadingScreen's LOADER_SCREENS (restored after the test)."""
-        from glitchygames.fonts.loading_screen import LoadingScreen
+        """Installing wraps each of FontLoadingScreen's LOADER_SCREENS (restored after the test)."""
+        from glitchygames.fonts.font_loading_screen import FontLoadingScreen
 
         originals = {
-            name: getattr(LoadingScreen, name) for name in frame_phase_probe.LOADER_SCREENS
+            name: getattr(FontLoadingScreen, name) for name in frame_phase_probe.LOADER_SCREENS
         }
         for name, original in originals.items():
-            mocker.patch.object(LoadingScreen, name, original)
+            mocker.patch.object(FontLoadingScreen, name, original)
         probe = frame_phase_probe.FrameProbe(
             measure_seconds=0.0, warmup_seconds=0.0, scene_name=None, emit=lambda _line: None
         )
 
         probe._wrap_loader_screens()
 
-        wrapped = {name: getattr(LoadingScreen, name) for name in originals}
+        wrapped = {name: getattr(FontLoadingScreen, name) for name in originals}
         assert all(wrapped[name] is not originals[name] for name in originals)
         assert all(wrapped[name].__wrapped__ is originals[name] for name in originals)
 
@@ -384,3 +390,143 @@ def test_a_desktop_run_that_ends_successfully_before_the_report_returns_one(mock
     monkeypatch.setattr(frame_phase_probe.sys, 'argv', list(frame_phase_probe.sys.argv))
 
     assert frame_phase_probe.main(['zombies-aint-my-neighbors']) == 1
+
+
+class TestBlitTiming:
+    """``time_blits``: each blit of the sprite group's draw, by the size blitted and the alpha."""
+
+    def test_a_key_names_the_size_blitted_and_whether_the_image_has_alpha(self):
+        alpha = pygame.Surface((8, 4), pygame.SRCALPHA)
+        opaque = pygame.Surface((8, 4))
+
+        assert blit_key(image=alpha, area=None) == '8x4 per-pixel-alpha'
+        assert blit_key(image=opaque, area=None) == '8x4 opaque'
+        assert blit_key(image=opaque, area=(1, 1, 3, 2)) == '3x2 opaque'
+        assert blit_key(image=opaque, area=pygame.Rect(0, 0, 5, 6)) == '5x6 opaque'
+
+    def test_rows_total_by_key_the_most_costly_first(self):
+        rows = [
+            {'blits': {'a': [2, 0.002], 'b': [1, 0.010]}},
+            {'blits': {'a': [3, 0.003]}},
+            {},
+        ]
+
+        totals = summarize_blits(rows=rows)
+
+        assert list(totals) == ['b', 'a']
+        assert totals['a'] == {'blits': 5, 'seconds': 0.005, 'seconds_per_blit': 0.001}
+        assert totals['b']['blits'] == 1
+
+    def test_the_summary_has_blits_only_when_a_row_timed_them(self):
+        plain = [frame_row(start=index * FRAME_SECONDS) for index in range(3)]
+        timed = [{**row, 'blits': {'8x4 opaque': [1, 0.001]}} for row in plain]
+
+        assert 'blits' not in summarize(rows=plain)
+        assert summarize(rows=timed)['blits'] == {
+            '8x4 opaque': {'blits': 3, 'seconds': pytest.approx(0.003), 'seconds_per_blit': 0.001}
+        }
+
+    def test_a_group_draws_the_same_pixels_while_each_blit_is_timed(self, mocker):
+        """Wrapping changes nothing drawn: the target holds the sprites' pixels either way."""
+        # The probe wraps this private pygame method by name (BLIT_METHOD), so the test reads it
+        # the same way: ty does not know the private name (the owner allowed it, 2026-12-29)
+        method = frame_phase_probe.BLIT_METHOD
+        original = getattr(pygame.sprite.LayeredDirty, method)
+        mocker.patch.object(pygame.sprite.LayeredDirty, method, staticmethod(original))
+        probe = frame_phase_probe.FrameProbe(
+            measure_seconds=0.0, warmup_seconds=0.0, scene_name=None, emit=lambda _line: None
+        )
+        probe._frame = {'blits': {}}
+
+        def drawn(*, timed: bool) -> bytes:
+            if timed:
+                probe._wrap_blits()
+            target = pygame.Surface((16, 16))
+            target.fill((0, 0, 0))
+            group: pygame.sprite.LayeredDirty[pygame.sprite.DirtySprite] = (
+                pygame.sprite.LayeredDirty()
+            )
+            sprite = pygame.sprite.DirtySprite(group)
+            image = pygame.Surface((4, 4), pygame.SRCALPHA)
+            image.fill((200, 100, 50, 255))
+            sprite.image = image
+            sprite.rect = pygame.Rect(2, 2, 4, 4)
+            group.draw(target)
+            sprite.rect = pygame.Rect(6, 6, 4, 4)
+            sprite.dirty = 1
+            group.draw(target)
+            return pygame.image.tobytes(target, 'RGB')
+
+        plain_pixels = drawn(timed=False)
+        timed_pixels = drawn(timed=True)
+
+        assert timed_pixels == plain_pixels
+        assert probe._frame['blits']
+        assert all(key.endswith('per-pixel-alpha') for key in probe._frame['blits'])
+
+    def test_a_blit_between_frames_is_not_recorded(self):
+        probe = frame_phase_probe.FrameProbe(
+            measure_seconds=0.0, warmup_seconds=0.0, scene_name=None, emit=lambda _line: None
+        )
+
+        probe._record_blit(image=pygame.Surface((2, 2)), area=None, seconds=0.001)
+
+        assert probe._frame is None
+
+    def test_installing_with_time_blits_wraps_them_and_without_does_not(self, mocker):
+        from glitchygames.scenes import scene as scene_module
+
+        for owner, name in (
+            (scene_module.SceneManager, frame_phase_probe.FRAME_METHOD),
+            *(
+                (scene_module.SceneManager, method)
+                for method in frame_phase_probe.MANAGER_PHASES.values()
+            ),
+            (pygame.sprite.LayeredDirty, 'clear'),
+            (pygame.sprite.LayeredDirty, frame_phase_probe.DRAW_METHOD),
+            (pygame.sprite.LayeredDirty, frame_phase_probe.BLIT_METHOD),
+            (scene_module, 'make_opaque'),
+            (pygame.display, 'update'),
+            (pygame.display, 'flip'),
+        ):
+            mocker.patch.object(owner, name, getattr(owner, name))
+        mocker.patch.object(frame_phase_probe.FrameProbe, '_wrap_pacer')
+        mocker.patch.object(frame_phase_probe.FrameProbe, '_wrap_loader_screens')
+        mocker.patch.object(frame_phase_probe.gc, 'callbacks', [])
+        wrap_blits = mocker.patch.object(frame_phase_probe.FrameProbe, '_wrap_blits')
+        make = frame_phase_probe.FrameProbe
+
+        make(measure_seconds=0.0, warmup_seconds=0.0, scene_name=None, emit=print).install()
+        wrap_blits.assert_not_called()
+        timing = make(measure_seconds=0.0, warmup_seconds=0.0, scene_name=None, emit=print)
+        timing.install(time_blits=True)
+
+        wrap_blits.assert_called_once()
+        assert timing.time_blits is True
+
+    def test_the_browsers_setting_turns_blit_timing_on(self, mocker):
+        install = mocker.patch.object(frame_phase_probe.FrameProbe, 'install')
+
+        frame_phase_probe.install_in_browser(
+            settings={'measure_seconds': 1, 'warmup_seconds': 0, 'time_blits': True},
+            emit=print,
+        )
+        frame_phase_probe.install_in_browser(
+            settings={'measure_seconds': 1, 'warmup_seconds': 0}, emit=print
+        )
+
+        assert [call.kwargs for call in install.call_args_list] == [
+            {'time_blits': True},
+            {'time_blits': False},
+        ]
+
+    def test_a_frame_that_times_blits_starts_with_none(self, mocker):
+        probe = frame_phase_probe.FrameProbe(
+            measure_seconds=0.0, warmup_seconds=0.0, scene_name=None, emit=lambda _line: None
+        )
+        probe.time_blits = True
+
+        probe._begin_frame(manager=mocker.Mock(active_scene=None))
+
+        assert probe._frame is not None
+        assert probe._frame['blits'] == {}

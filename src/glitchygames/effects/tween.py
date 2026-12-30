@@ -7,7 +7,7 @@ animating any numeric property on any object using easing functions.
 from __future__ import annotations
 
 import logging
-from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, cast
 
 from glitchygames.dirty_marks import mark_dirty_for_redraw
 from glitchygames.effects.easing import get_easing
@@ -15,17 +15,12 @@ from glitchygames.effects.easing import get_easing
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from glitchygames.dirty_marks import HasDirtyMark
+
 log: logging.Logger = logging.getLogger('game.effects.tween')
 
 # Repeat forever
 REPEAT_INFINITE = -1
-
-
-@runtime_checkable
-class HasDirtyFlag(Protocol):
-    """Protocol for objects that support dirty-rect rendering."""
-
-    dirty: int
 
 
 class Tween[TargetT]:
@@ -134,8 +129,10 @@ class Tween[TargetT]:
         setattr(self._target, self._property_name, current_value)
 
         # Mark sprite dirty for re-rendering if applicable (one pinned at 2 stays pinned)
-        if isinstance(self._target, HasDirtyFlag):
-            mark_dirty_for_redraw(self._target)
+        # An attribute test, not isinstance(..., HasDirtyFlag): a runtime Protocol check is
+        # about 50 times slower, and a tween updates every frame
+        if hasattr(self._target, 'dirty'):
+            mark_dirty_for_redraw(cast('HasDirtyMark', self._target))
 
         # Check if this iteration is complete.
         # Floating-point accumulation means sum(dt) may not exactly reach

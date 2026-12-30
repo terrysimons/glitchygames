@@ -9,7 +9,6 @@ import pygame
 
 from glitchygames.checks import required
 from glitchygames.color import (
-    RGBA_COMPONENT_COUNT,
     TRANSPARENCY_KEY_COLOR,
 )
 from glitchygames.dirty_marks import mark_dirty_for_redraw
@@ -18,7 +17,7 @@ from glitchygames.render_target import display_surface
 from glitchygames.sprites import BitmappySprite, SpriteFactory
 from glitchygames.sprites.animated import AnimatedSprite, SpriteFrame
 from glitchygames.sprites.file_format import detect_file_format
-from glitchygames.sprites.pixel_utils import create_surface_from_colors
+from glitchygames.sprites.pixel_utils import create_surface_from_colors, rgba_pixels_of
 
 from .canvas_fit import (
     available_canvas_height,
@@ -507,15 +506,8 @@ class AnimatedCanvasSprite(BitmappySprite):  # ruff: ignore[too-many-public-meth
             )
 
         # Ensure all pixels are RGBA format
-        rgba_pixels: list[tuple[int, int, int, int]] = []
-        for pixel in pixels:
-            if len(pixel) == RGBA_COMPONENT_COUNT:
-                rgba_pixels.append((pixel[0], pixel[1], pixel[2], pixel[3]))
-            else:
-                # Convert RGB to RGBA with full opacity
-                rgba_pixels.append((pixel[0], pixel[1], pixel[2], 255))
-
-        return rgba_pixels
+        # (each distinct pixel converted once, an RGB pixel fully opaque)
+        return rgba_pixels_of(pixels)
 
     def _update_canvas_from_current_frame(self) -> None:
         """Update the canvas pixels with the current frame data."""

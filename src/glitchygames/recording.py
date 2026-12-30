@@ -1984,6 +1984,10 @@ class RecordingSources:
         """Whether ``inner`` draws an overlay of its own."""
         return self.inner.draws_overlay
 
+    def draw_under_overlays(self, *, surface: pygame.Surface) -> None:
+        """Let ``inner`` draw what sits under the debug overlay (never recorded)."""
+        self.inner.draw_under_overlays(surface=surface)
+
     def draw_overlay(self, *, surface: pygame.Surface) -> None:
         """Let ``inner`` draw its overlay (never recorded: it is drawn on the presented frame)."""
         self.inner.draw_overlay(surface=surface)

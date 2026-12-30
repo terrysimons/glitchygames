@@ -1808,7 +1808,9 @@ class TestMouseEditing:
         """Dragging paints each pixel once and release flushes them into the frame.
 
         The press is off the canvas, as the stand-in canvas's was, and the four drag motions
-        arrive in one frame: the frame's once-a-frame rebuild tells the film strips once.
+        arrive in one frame: the frame's once-a-frame rebuild tells the film strips once. The
+        release reaches the canvas only by the editor's release route for a stroke begun off the
+        canvas (BUGS.md #120).
         """
         with running_editor_with_posted_input(UndoingEditor) as editor:
             editor.settle()
@@ -1926,8 +1928,9 @@ class TestMouseEditing:
     def test_release_of_an_empty_drag_syncs_and_notifies(self, mocker):
         """Releasing a drag that tracked no pixels syncs the frame and tells the film strips.
 
-        The release reaches the canvas from the engine's frame; that the canvas is redrawn is
-        read on the screen, as the player sees it.
+        The release reaches the canvas from the engine's frame, by the editor's release route
+        for a press off the canvas (BUGS.md #120); that the canvas is redrawn is read on the
+        screen, as the player sees it.
         """
         with running_editor_with_posted_input(UndoingEditor) as editor:
             editor.settle()
@@ -3375,7 +3378,10 @@ class TestDragEdges:
 
     @pytest.mark.draws_frames
     def test_mouse_up_without_drag_pixels_or_scene_syncs_the_frame(self):
-        """Releasing a drag with no batched pixels and no scene still updates the frame image."""
+        """Releasing a drag with no batched pixels and no scene still updates the frame image.
+
+        The press is off the canvas, so the release reaches it by the editor's route (BUGS.md #120).
+        """
         with running_editor_with_posted_input(UndoingEditor) as editor:
             editor.settle()
             canvas = editor.scene.canvas

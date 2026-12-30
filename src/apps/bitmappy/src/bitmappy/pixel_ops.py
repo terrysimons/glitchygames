@@ -171,8 +171,9 @@ def _build_color_to_glyph_map(pixels: Sequence[tuple[int, ...]]) -> dict[tuple[i
     """
     from glitchygames.sprites import glyphs_for_color_count
 
-    # dict.fromkeys keeps each color once, in first-seen order
-    distinct_colors = list(dict.fromkeys(_rgba_of(pixel) for pixel in pixels))
+    # dict.fromkeys keeps each pixel, then each color, once, in first-seen order: a frame holds
+    # few colors in many pixels, so the RGBA form is worked out per distinct pixel
+    distinct_colors = list(dict.fromkeys(map(_rgba_of, dict.fromkeys(map(tuple, pixels)))))
 
     # One glyph per color, never wrapped: two colors sharing a glyph drew one in the other's color
     glyphs = glyphs_for_color_count(len(distinct_colors))
@@ -188,7 +189,7 @@ def _build_ascii_grid(
     pixels: Sequence[tuple[int, ...]],
     width: int,
     height: int,
-    color_map: dict[tuple[int, ...], str],
+    color_map: Mapping[tuple[int, ...], str],
 ) -> str:
     """Build an ASCII grid string from pixel data and a color-to-glyph map.
 
@@ -202,15 +203,14 @@ def _build_ascii_grid(
         Multiline string of glyph characters.
 
     """
-    pixel_lines: list[str] = []
-    for y in range(height):
-        line: list[str] = []
-        for x in range(width):
-            idx = y * width + x
-            if idx < len(pixels):
-                line.append(color_map.get(_rgba_of(pixels[idx]), ' '))
-        pixel_lines.append(''.join(line))
-    return '\n'.join(pixel_lines)
+    # Each distinct pixel's glyph is looked up once and taken by pixel; a row is a slice, and a
+    # pixel the data lacks leaves its row short, as it always did
+    visible_pixels = list(map(tuple, pixels[: width * height]))
+    glyph_of_pixel = {
+        pixel: color_map.get(_rgba_of(pixel), ' ') for pixel in dict.fromkeys(visible_pixels)
+    }
+    glyphs = ''.join(map(glyph_of_pixel.__getitem__, visible_pixels))
+    return '\n'.join(glyphs[row * width : (row + 1) * width] for row in range(height))
 
 
 def _build_renderer_color_dict(

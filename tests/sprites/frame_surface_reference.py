@@ -28,6 +28,7 @@ from glitchygames.sprites.pixel_utils import (
     convert_pixels_to_rgb_if_possible,
     convert_pixels_to_rgba_if_needed,
     is_color_transparent,
+    lookup_pixel_char,
     needs_alpha_channel,
     opaque_surface,
 )
@@ -309,6 +310,55 @@ def frame_pixels_per_pixel(
     return convert_pixels_to_rgb_if_possible(raw_pixels), needs_alpha
 
 
+def toml_chars_per_pixel(
+    pixels: Sequence[tuple[int, ...]],
+    width: int,
+    height: int,
+    color_map: Mapping[tuple[int, ...], str],
+) -> list[str]:
+    """Write each pixel's glyph one lookup at a time, as ``_convert_pixels_to_toml_chars`` did.
+
+    ``AnimatedSprite._convert_pixels_to_toml_chars`` now finds each distinct pixel's glyph once;
+    the conservation tests compare the two on synthetic pixels and every repository sprite frame.
+
+    Returns:
+        One string per row; a place past the last pixel is a dot.
+
+    """
+    map_uses_alpha = (
+        any(len(key) == RGBA_COMPONENT_COUNT for key in color_map) if color_map else False
+    )
+    rows: list[str] = []
+    for y in range(height):
+        row_chars: list[str] = []
+        for x in range(width):
+            pixel_index = y * width + x
+            if pixel_index < len(pixels):
+                row_chars.append(
+                    lookup_pixel_char(pixels[pixel_index], color_map, map_uses_alpha=map_uses_alpha)
+                )
+            else:
+                row_chars.append('.')
+        rows.append(''.join(row_chars))
+    return rows
+
+
+def surface_pixels_per_pixel(surface: pygame.Surface) -> list[tuple[int, int, int, int]]:
+    """Read a surface one ``get_at`` at a time, as ``SpriteFrame.get_pixel_data`` did.
+
+    Returns:
+        The surface's (red, green, blue, alpha) pixels, row by row.
+
+    """
+    width, height = surface.get_size()
+    pixels: list[tuple[int, int, int, int]] = []
+    for y in range(height):
+        for x in range(width):
+            color = surface.get_at((x, y))
+            pixels.append((color.r, color.g, color.b, color.a))
+    return pixels
+
+
 def surface_identity(surface: pygame.Surface) -> tuple[object, ...]:
     """Return what makes two frame surfaces draw the same: size, flags, key, bytes.
 
@@ -322,3 +372,43 @@ def surface_identity(surface: pygame.Surface) -> tuple[object, ...]:
         surface.get_colorkey(),
         pygame.image.tobytes(surface, 'RGBA'),
     )
+
+
+def canonical_pixels_per_pixel(
+    pixels: Sequence[tuple[int, int, int, int]],
+) -> list[tuple[int, int, int, int]]:
+    """Make each pixel canonical one call at a time, as ``sprite_text_from_frames`` did.
+
+    Returns:
+        The pixels; a fully transparent one is the transparency key.
+
+    """
+    return [canonical_pixel_per_pixel(pixel=pixel) for pixel in pixels]
+
+
+def canonical_pixel_per_pixel(*, pixel: tuple[int, int, int, int]) -> tuple[int, int, int, int]:
+    """The old ``sprite_text._canonical_pixel``: alpha 0 is the key, whatever its RGB.
+
+    Returns:
+        The pixel, or the transparency key (magenta at alpha 0) when its alpha is 0.
+
+    """
+    if pixel[3] == 0:
+        return (*MAGENTA_TRANSPARENCY_KEY, 0)
+    return pixel
+
+
+def rgba_pixels_per_pixel(pixels: Sequence[tuple[int, ...]]) -> list[tuple[int, int, int, int]]:
+    """Convert pixels to RGBA one at a time, as the canvas's ``get_pixel_data`` did.
+
+    Returns:
+        Each pixel as RGBA, an RGB pixel fully opaque.
+
+    """
+    rgba_pixels: list[tuple[int, int, int, int]] = []
+    for pixel in pixels:
+        if len(pixel) == RGBA_COMPONENT_COUNT:
+            rgba_pixels.append((pixel[0], pixel[1], pixel[2], pixel[3]))
+        else:
+            rgba_pixels.append((pixel[0], pixel[1], pixel[2], MAX_COLOR_CHANNEL_VALUE))
+    return rgba_pixels

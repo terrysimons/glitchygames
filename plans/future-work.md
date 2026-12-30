@@ -308,16 +308,6 @@ local branches are deleted. The decisions made on the way, for the record:
   step may be recorded per call. No test counts the shows on the real path: a fix needs a "one
   selection, one show" test on the running editor, and two handler-contract tests in
   test_bitmappy_film_strip_sprite.py expect one show on a strip with no scene.
-- **The BUGS.md #120 release route is reached only by strokes begun off the canvas** (found
-  2026-12-17): with real input, a press on the canvas gives it pointer capture
-  (`hand_release_to_pressed_sprites`), so the canvas gets the release anyway, and
-  `test_a_drag_released_outside_the_canvas_is_finished` (test_bitmappy_editor_scene.py) passes
-  with the route at `editor.py:764` removed; its docstring describes the old path. Three
-  animated-canvas tests still reach the route, none naming #120. Give #120 a test whose stroke
-  starts off the canvas (or name it in those tests), and decide whether the route is still needed.
-- **Each sprite load adds another up scroll arrow** (bugs/2026-12-17-each-load-adds-another-up-scroll-arrow.md):
-  `_create_scroll_arrows` makes a new one per load and never kills the old; one left visible by a
-  scrolled strip list stays drawn. Fix with the sweep the record names.
 - **A wheel notch is still a click in every scene but Bitmappy's and the dialogs** (found 2026-12-16):
   one off a text box being edited ends the edit, and the text input demo's box opens on it. Setting
   `Scene.WHEEL_NOTCHES_ARE_CLICKS` to False by default would end that for all. It changes what a game
@@ -349,19 +339,9 @@ local branches are deleted. The decisions made on the way, for the record:
 - ~~A plain scene raises on a mouse release under `--no-unhandled-events`, even one a widget took~~
   Fixed 2026-12-16 (the owner's choice: `Scene` hands it to the sprites under it, and one over
   nothing still raises): bugs/2026-12-16-a-plain-scene-raises-on-a-release-its-widget-took.md.
-- **A mouse release kept for a plain scene raises under `--no-unhandled-events`** (found 2026-12-16 in
-  review, reproduced with buttons 1, 4 and 6): a widget's press handler opens a dialog with
-  `switch_to_scene`, so the button is let go on the dialog. The release is kept for the scene, and at the
-  hand-back `Scene.on_mouse_button_up_event` reports it as over nothing, since a kept release is not
-  hit-tested. Off by default for players. Fix: don't report a kept release.
-  - The same with no dialog (found 2026-12-17 in the review of
-    bugs/2026-12-16-a-widget-pressed-and-let-go-elsewhere-stays-dragging.md; on main too): a press made
-    in the game and let go while the pause screen is up is a kept release. No sprite gets it, so at
-    the resume it falls to the stub and raises (`Scene._receive_kept_mouse_release` in
-    `src/glitchygames/scenes/scene.py`; `test_the_generic_handler_does_not_hit_test_a_kept_release_either`
-    in `tests/scenes/builtin_scenes/test_pause_screen.py` is marked `unhandled_events_allowed` for
-    it). Letting go during a pause is a normal player action, so a kept release should count as
-    consumed, as a lone release does (`Scene.release_is_lone`).
+- ~~**A mouse release kept for a plain scene raises under `--no-unhandled-events`**~~ Fixed 2026-12-29,
+  with its pause-screen sub-bullet: a kept release counts as consumed, as a lone one does
+  (bugs/2026-12-29-a-scene-change-a-kept-release-asks-for-is-lost.md).
 - ~~Bitmappy's editor raises on the mouse wheel under `--no-unhandled-events`~~ Fixed
   2026-12-16: the editor says it ignores the wheel's turn, and is given no press of buttons 4 and 5
   (`Scene.WHEEL_NOTCHES_ARE_CLICKS`). The engine's own scenes already did; a game's plain scene
@@ -487,34 +467,16 @@ local branches are deleted. The decisions made on the way, for the record:
     would write it often. The owner decides.
   - Not the way without a field (count a takeover's keys as the scene's when a new scene begins): it
     brings the lone release back to the live game.
-- **A pause screen over a pause screen never resumes the game** (found 2026-12-16, reproduced, a strict
-  xfail): bugs/2026-12-16-a-pause-screen-over-a-pause-screen-never-resumes-the-game.md.
 - ~~**A run stopped in mid-transition leaves its held stick, trigger and hat motion for the next run
   on the same scene manager**~~ Fixed 2026-12-16: `SceneManager.begin_run` clears it, with the
   leftover transition (`test_a_run_ended_during_a_transition_leaves_no_motion_for_the_next_run`).
-- **An ordinary `next_scene` switch can still quit on a one-frame Escape** (found 2026-12-15): a scene
-  that leaves on Escape's press through `next_scene` stays active until the frame's end, so a release
-  in the same frame reaches its `on_key_up_event`, which quits by default. Only a takeover's hand-back
-  to the scene waiting behind it was fixed
-  (bugs/2026-12-15-escape-pressed-and-let-go-in-one-frame-closes-the-dialog-and-the-game.md).
-  Measured: an input dialog opened over another dialog quits this way when Escape takes it back to
-  the first one (no workspace app opens one so). The games' own `next_scene` switches on a press are
-  not swept.
-- **A scene change asked for by a kept release is lost** (found 2026-12-15 in review; older than
-  `SceneManager.deliver_event`): a key is held, a takeover opens, the key is let go there, and the
-  takeover closes. The release is delivered during the hand-back, and if the game's release handler
-  calls `switch_to_scene` for another scene, the hand-back overwrites it. Reproduced with RIGHT held:
-  - the pause screen, resumed in an event (`unpause()`): the game resumes (or the switch asked for
-    after the `unpause()` is made) and the other scene is never set up (pinned by
-    `test_a_switch_a_kept_release_asks_for_is_not_made`). Outside an event, and before 2026-12-15
-    always: the game is cleaned up, the other scene set up and cleaned up, and the game set up again;
-  - a delete dialog (`switch_to_scene`) and an input dialog (`next_scene`): the dialog is cleaned up
-    twice, and the other scene is set up and never cleaned up, while the game is active. Whatever
-    its `setup()` started goes on.
-  A handler that sets `next_scene` instead works in all three. No workspace game does it. One way
-  out: make the change the release asked for once the hand-back is done. `switch_to_scene(None)`
-  asked for during an `unpause()` in an event is lost the same way; a `stop()` is not, however the
-  takeover closes (bugs/2026-12-15-stop-during-a-frame-crashes-or-is-ignored.md).
+- ~~**An ordinary `next_scene` switch can still quit on a one-frame Escape**~~ Fixed 2026-12-29: a scene
+  that asked to leave in an event gets none of the frame's later releases
+  (bugs/2026-12-29-a-one-frame-escape-quits-after-a-next-scene-switch.md).
+- ~~**A scene change asked for by a kept release is lost**~~ Fixed 2026-12-29 in every hand-back (pause
+  `unpause()` in and out of an event, delete and input dialogs, a fade back), `switch_to_scene(None)`
+  included: the change is made once the scene is back
+  (bugs/2026-12-29-a-scene-change-a-kept-release-asks-for-is-lost.md).
 - ~~**A transition asked for in the `setup()` of a scene a transition leads to is lost**~~ Fixed
   2026-12-16 (bugs/2026-12-16-a-transition-asked-for-on-arrival-is-lost.md).
 - **`switch_to_scene` in a scene's `setup()` is ignored** (found 2026-12-16, older than that): a title
@@ -775,20 +737,6 @@ arc was lost. What follows is left.
     before this change; measured). Stopping the earlier voices at once, not fading them, would
     free the mixer; the owner's call, since it cuts a sound short.
 
-- **Process-wide pygame settings the leaked-state guard does not watch yet** (found 2026-12-10,
-  #346, when it began watching `pygame.freetype`'s default resolution). The guard is
-  `tests/leaked_state_guard.py` (`watch_process_state`, its `SETTINGS`; tested by
-  `tests/test_leaked_state_guard.py`'s `PLANTED_LEAKS`); what running an engine changes is reset by
-  `tests/engine_written_state.py` instead. Not yet watched or reset, so a test that changes one
-  passes it to every later test on its worker: `pygame.mixer.set_reserved` (`audio/voices.py`),
-  `pygame.mouse.set_visible` (Bitmappy's `animated_canvas.py`), `pygame.mouse.set_cursor` and
-  `pygame.display.set_icon` (`engine/game_engine.py`), and text input start and stop
-  (`pygame.key.start_text_input` / `stop_text_input`, `ui/text_widgets.py`). Each needs a reader, a planted-leak case, and a
-  check that no current test leaks it. pygame-ce 2.5.8 reads only the mouse's
-  (`mouse.get_visible`, `mouse.get_cursor`); text input, the icon and the reserved channel count
-  have no reader (`set_text_input_rect`, `set_icon` and `set_reserved` only), so for those the
-  guard would track its own record of the calls, or the reset would set them back each test.
-
 - **Dig into the scene manager's `options` versus `engine_options`** (the owner, 2026-10-28:
   "dig into options vs engine_options on the manager later on"). Sub-plan 2
   (`plans/2026-10-27-engine-context-2-engine-state.md`, C7) names the scene manager's copy of the
@@ -870,12 +818,6 @@ Stage D moved every recording, replay and measurement tool into the engine
 - **`tests/replay/tools/test_an_unseen_game.py` is slow:** about 94 s serial (20 s under
   `-n auto`), against a 60 s target. Share the built project and installed console script
   between cases, or run fewer `GAME` forms per tool.
-- **The debug overlay draws under OLD in `--compare-trace`.** `ReplaySources.draw_overlay` draws
-  the onion skin, and `SceneManager` draws the debug overlay before the doors' overlay, so OLD
-  covers it. A correct fix is a new doors hook called before the debug overlay, say
-  `EngineSources.draw_under_overlays(*, surface)`, implemented by the five `EngineSources`
-  (`LiveSources` as a no-op; `HostSources`, `RecordingSources` and `PlaybackSources` forwarding;
-  `ReplaySources` drawing the onion skin), with the onion skin moved from `draw_overlay` to it.
 - **`--compare-trace` in the browser.** It is not refused up front under Pyodide, where there are
   no child processes; today a browser path has no options to give it. If one ever does, add
   `sys.platform == 'emscripten'` to `compare.compare_trace_refusal`.
@@ -1025,6 +967,13 @@ Found while fixing that review (2026-10-27):
   - Not yet run by anyone: `scripts/ai_behaviour/capture.py` on a real diverging recording end
     to end (its tests patch the entry point), and `scripts/frame_phase_probe.py` on a desktop
     run that ends with an exit code other than SUCCESS.
+- [ ] **Browser probe: what the triage scripts did that `scripts/browser_probe.py` does not yet**
+  (2026-12-29; the probe is documented in docs/quality/performance.md): no cProfile window and
+  no synthetic per-blit benchmark (the old `stage_probe.py`'s `--profile` and `bench_blits`: the
+  per-blit timer now covers the real blits), no opaque-sky experiment switch (a one-off, the
+  fix shipped), the page hooks see only a ScriptProcessorNode (an AudioWorklet game shows no
+  audio), and `run` has not been run in headed Chrome by its builder (its tests drive a
+  stand-in DevTools server): run it once on a game and compare with a known stall.
 - [ ] **Every format's version number is a member of a string enumeration** (the owner, 2026-11-25: "Any
   formats we create need to have their integer based version #s in a string enumeration for
   ease-of-refactor"). Members named for what changed; files keep the same integers, so nothing committed
@@ -1530,11 +1479,6 @@ Design: `docs/specs/2026-10-27-glitchy-games-website-design.md` (2026-10-27/28).
   model sleep), and what it returns while a model sleeps (a 503 would read as "gone" to the
   watcher, which cancels a pending wait; the next poll arms it again).
 
-- **Ctrl-C is slow to end a browser measurement whose Chrome never starts listening** (found
-  2026-12-16): `scripts/measure_browser_frames.py` reads Chrome's standard error in a thread, and
-  `asyncio.run` waits for that thread before the `finally` that stops Chrome runs. `--timeout` waits
-  the same way. Stop Chrome first, which ends the read.
-
 - **Keep the game, the mirror and the AI apart on macOS too** (the owner, 2026-11-18), as
   plans/lucid-circuit-linux.md 6.2 does on Linux (game on the fastest core, mirror on the next, the
   AI on the rest). macOS has no hard CPU affinity: `thread_policy_set` with
@@ -1904,14 +1848,67 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
   frame images built in one array write, the load split into plan and frame; the cold load of the
   shipped sprites about a third faster, bugs/2026-12-28-sprite-frame-images-were-built-pixel-by-pixel.md)
   and the plan stage (colors and pixel tuples, once per glyph:
-  bugs/2026-12-28-sprite-plan-stage-looked-up-every-pixel.md) are done; the disk cache itself
-  (steps 2-6) is not started. Bitmappy's per-pixel `set_at` loops
+  bugs/2026-12-28-sprite-plan-stage-looked-up-every-pixel.md) are done; the disk cache's layer and
+  file format (step 2), its use by every load (step 3: `--sprite-cache`) and the inventory API and
+  the five `sprite-cache-*` tools with the sweep of older compile versions (step 5) are built;
+  step 6 (the browser: mount, observer, measurement) is built and the page runs with the cache off
+  (docs/architecture/sprite_cache.md, "In the browser"; the owner decides); step 4 (the measurement
+  of stored surfaces) is not started. Bitmappy's per-pixel `set_at` loops
   (`BitmappySprite.inflate`, the canvas's two surface builders, the alpha slider's border) are
   one array write each too (bugs/2026-12-28-bitmappy-pixel-loops-were-built-one-set-at-per-pixel.md).
   The editor's two glyph decoders (the save's kept-rows check and `_glyph_colors`) read the
-  palette once per glyph too (bugs/2026-12-28-editor-glyph-decoders-looked-up-every-pixel.md); its
-  "not covered" list (the by-color save writer, `SpriteFrame.get_pixel_data`, the editor's pan and
-  pixel-op loops) is the next sweep.
+  palette once per glyph too (bugs/2026-12-28-editor-glyph-decoders-looked-up-every-pixel.md), and
+  so do the by-color save writer, `SpriteFrame.get_pixel_data` (and `surface_rgba_pixels`) and
+  the editor's pan, ASCII-view and pixel-string loops
+  (bugs/2026-12-28-editor-per-pixel-loops-sweep-two.md); the save-from-surface transparent-key
+  step and the canvas's RGBA copies followed (bugs/2026-12-29-editor-save-pixel-loops-sweep-three.md,
+  which lists what was measured and left).
+- **Other games' parallax layers: `hard_edged=True` where the art is alpha 0/255 only**
+  (2026-12-29, bugs/2026-12-29-brave-bands-sdl2-blend.md). Brave's three band layers use the SDL2
+  blend (about 8x faster per blit in the browser). Zombies' yard (`neighborhood.py`) and Clockwork
+  Keep's backgrounds (`game.py`) are `add_background_layer` users that were not measured in the
+  browser or checked for partial alpha; `verify_band=True` now raises on a hard-edged layer that
+  draws one, so each can opt in once measured.
+- **`DirtyAreaGroup._cover_with_one_rect` repaints the whole band between the HUD and the ground**
+  (2026-12-29, same triage). Brave's dirty rects are covered by one rect, so a HUD label at the top
+  and the ground sprites at the bottom make the whole band between them dirty, and every layer in it
+  is blitted again every frame. Splitting the cover into several rects would blit less. Golden risk:
+  a replay records each sprite's drawn rects, so every recording that draws a cover changes; needs a
+  reviewed `ExpectedDifference` or a rebaseline.
+- **A faster per-pixel-alpha blit in our pygame-ce WebAssembly build** (2026-12-29, same triage;
+  outside this repository: the pygame-ce fork's build). A per-pixel-alpha blit is about 21 times
+  slower in the browser's pygame than on the desktop, while an opaque same-format blit costs the
+  same on both. It would help every game, not only Brave's layers (Zombies' sprites and Bitmappy's
+  canvas blit per-pixel-alpha surfaces too); file it upstream with the triage's blit timings.
+- **The unexplained 44% reading of 2026-12-29 00:59, and why the triage's driver read 75-80%**
+  (same triage). After Bundle 10 Brave Classic's busy share in the browser was read once as 44%;
+  the triage's driver read 75-80% on the same code (machine load 155-186). The sky-opaque
+  measurement (bugs/2026-12-29-brave-sky-layer-per-pixel-alpha.md), with the same driver
+  (`drive2.py`) on bundles of this tree, read the base at 43-44% at load 24-60 in eleven runs
+  (Classic and Papyrus), so machine load alone did not move it between 24 and 60; the 75-80%
+  and the 44% are two readings of one game that nobody has matched yet. The coordinator's open
+  suspects: window size, devicePixelRatio (2 here, window 1100x813, canvas 800x480), page
+  visibility, Chrome flags (here the occlusion and background-throttling flags are off). The
+  measurement now records the scene, the edition and the load averages (`measured_run` in
+  `scripts/measure_browser_frames.py`'s report); find the cause and record the window, ratio and
+  flags there too. Found 2026-12-29 (the browser probe item): 44% is today's reproducible reading
+  (nine runs, both drivers, load up to 252); the triage's hour ran everything about 1.75x slower
+  (sky blit 4.3 vs 2.4 ms), a machine state not identified. Its back-to-back relative A/B holds. The
+  probe now records the window, page visibility and a fixed-loop machine-speed number.
+- **A sprite load step on the generic loading screen** (the owner, 2026-12-29: sprites can join it
+  later, as sound compiles do). The loader (`src/glitchygames/loading/`) runs pre-work as steps behind
+  one screen; compiling a game's declared sprites would be one more, in the slices the Zombies
+  loading card already takes (`compile_file_in_slices`). What the measurement suggests
+  (docs/architecture/sprite_cache.md, "In the browser"): in the browser a cached read saves little
+  (about 70 ms of frame work for Zombies' 12 sprites; the card is paced by pieces, so its wall time
+  is the same), so the step's value is a cold first visit showing the compile progress rather than a
+  stall, not the cache; decide with the step-4 measurement of stored surfaces. Do it with the
+  persistent cache's browser decision (off today).
+- **`sprite-cache-fill` does not cover a game's own `AnimatedSprite` subclasses** (the owner,
+  2026-12-29: to-do for now). A sprite's cache key includes the class that loads it, so a sprite a
+  game loads through its own subclass compiles on the first launch and hits from the second: `fill`
+  compiles as `SpriteFactory` loads (class `AnimatedSprite`). Covering them needs each game to
+  declare its sprite classes (a list in the game's package, read by `fill`).
 - **A faster ball-collision pass** (2026-12-28). The multi-ball tests' collision pass tests every
   pair of balls every frame (`MultiBallTestBase.handle_ball_collisions`), so its cost grows with
   the square of the ball count: about 3.4 seconds per simulated second at 500 balls. The extreme
@@ -2147,6 +2144,19 @@ The two bugs it found are in the bugs table: Bitmappy's tile diverges at frame 0
   file, so the class cannot say which instance. The PaddleSlap golden (622 frames) measures the
   paddle's bounds about 1,100 times; the ball recolors, so it cannot be declared
   (bugs/2026-12-28-games-did-not-declare-their-fixed-images.md).
+- **Web audio follow-ups** (found 2026-12-29 fixing the start-up stall, the overlay's cost and Mr.
+  Muncher's stall; bugs/2026-12-29-browser-startup-compiles-pop-the-power-on-sound.md and its two
+  siblings). A browser mixes on the page's one thread, so a task over about 24 ms is a pop when a
+  sound is audible. Still above that, all silent today: a game's build (150-1200 ms until the sprite
+  compile cache lands) and the power-on's first frame (150-350 ms); scene changes in four games
+  (brave-adventurer 26-27 ms, the game-over scenes 28-29 ms, 21 ms of it a present). Brave
+  Adventurer runs at 85% main-thread load with the overlay off (its own frames; not looked at). The
+  overlay's All panel still costs 17-20 points over the overlay off (Mr. Muncher 36% against 18%):
+  next are `_draw_frame_time_graph`, `_call_hooks` and about 30 blits a frame. Two runtime Protocol
+  `isinstance` checks, `hit_test_rects._read_group` (once per sprite when a group's rect list is
+  rebuilt) and `effects/tween.py` (once per tween step), are unmeasured. A sound compile cannot be
+  split below one sound (a mix is about 350 ms in Chrome), so a first visit's loading screen
+  freezes for that long between its line's updates; resumable compiles would smooth it.
 
 ## Sprite tags (user request, 2026-11-02)
 
@@ -3050,14 +3060,6 @@ Its own branch after `feature/zombies-aint-my-neighbors`. Decided in conversatio
     - Appending is the only change ever allowed (a new chunk, or a range extended at its end), so
       no existing file's glyphs change.
   - Clamped by profile: more colors than the profile or the list allows raises, naming both.
-- **A bug it fixes: Bitmappy's terminal preview gives two colors one glyph above 64.**
-  `_build_color_to_glyph_map` (`src/apps/bitmappy/src/bitmappy/pixel_ops.py:264`) picks
-  `SPRITE_GLYPHS[char_index % len(SPRITE_GLYPHS)]`: reproduced 2026-11-16, 65 colors gave
-  `(0,0,0)` and `(64,0,0)` both `.`, so `sprite_inspection.py`'s preview draws one in the other's
-  color (preview only: saving refuses above 64). The test gap: nothing renders a preview with more
-  colors than glyphs; write that test first. Sweep the same assignment at `animated.py:2037`,
-  `bitmappy_sprite.py:709` and `toml_processing.py:828` (not checked yet) and move all of them to
-  the generator.
 - **Palette features: what the indexed format makes cheap.** A sprite file's pixels are glyphs and
   its `[colors]` map says what each means, so changing the map recolors the art. In order of
   value (my recommendation; the owner agreed to record them, 2026-11-16, order not decided):
@@ -3971,7 +3973,7 @@ the font step (`GameEngine.open_input_devices_before_the_game`), through the dev
 before, and the game is built with those same managers and devices; device events the screens
 pump meanwhile go to the managers (`follow_device_events`). A or Start says yes, B or Back no
 (the pause and game-over screens' `gamepad_choice` buttons), Y "don't ask again", the shoulders
-and the d-pad's left and right turn the pages (fonts/loading_screen.py rule 7); the desktop's
+and the d-pad's left and right turn the pages (fonts/font_loading_screen.py rule 7); the desktop's
 report and the power-on take any button. A recording's device records are unchanged: they go
 into its header as recording starts, after the game is built; a recorded run in which a device
 came or went before the build opens its devices again at the build
@@ -3981,7 +3983,7 @@ game had.
 **To do (found 2026-12-08; the owner's call): an unmapped joystick answers the font screens.**
 A joystick SDL has no mapping for (its joystick layer only), or any pad under `--input-mode
 joystick` (controller events are blocked at SDL), cannot answer the font screens: they read the
-controller layer's button ids (fonts/loading_screen.py rule 7), and joystick button numbers
+controller layer's button ids (fonts/font_loading_screen.py rule 7), and joystick button numbers
 mean nothing in common. In `auto` mode a mapped pad sends both layers, so reading the joystick
 layer too would count a press twice; the screens would need the engine's per-device layer choice
 (`InputDevices.dispatches`) or the `ActionMap` the pause and game-over screens use
@@ -4072,7 +4074,7 @@ ledger went; each was judged not to block a push), by area:
   per context by other two-game tests); the engine's refusal message is not tested for naming
   the id; the designer invariant covers bundled faces only; the catalog tool skips an empty pin
   without saying so.
-- The loader (`fonts/loader.py`): a fetch-only face with downloads off is reported as "no window
+- The font loader (`fonts/font_loader.py`): a fetch-only face with downloads off is reported as "no window
   to answer in" (`CONSENT_NOT_ASKED_REASON`) rather than "downloads are off"; Esc does nothing at
   the consent prompt; under `python -m` the command the fixes name is read from `argv[0]`
   (`__main__.py`); each missing font can be logged twice under `--missing-fonts fallback`; the
@@ -4204,7 +4206,7 @@ first:**
   module (beside `engine_context` or in `src/glitchygames/game_identity.py`), so the fonts
   (`font_manager.current_game_package`) and audio (`SceneManager.audio_for`) import it at module
   level instead of inside a function to dodge the replay package's import cycle.
-- The loading screen's prompts (sub-plan 3, `fonts/loading_screen.py`) show a face's family,
+- The loading screen's prompts (sub-plan 3, `fonts/font_loading_screen.py`) show a face's family,
   description, scripts, designer and copyright line (one shared description), its site and its
   license; the catalog has no player-facing use-terms field (`license.review` is the owner's note
   and is not shown). Add one if a prompt should say what a license's terms allow.

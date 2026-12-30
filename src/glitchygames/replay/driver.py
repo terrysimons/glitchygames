@@ -272,15 +272,15 @@ session again, and every frame's sprites are compared with the recorded frame. T
     rebaseline's summary of what differed. ``--audit`` is a check, so the engine refuses one
     under another seed.
 20. Onion skin (``--compare-trace OLD``; glitchygames/replay/tools/compare.py, whose docstring
-    is the contract): a watched replay's ``onion_skin`` draws OLD's frame of the same number
-    over the presented copy of the frame shown (``draw_overlay``, before the status bar; not
-    while rebuilding, though ``hold_frame`` begins it as a rebuild starts, so OLD's child
-    rebuilds alongside), and a headless child's ``frame_sink`` takes each replayed game frame
+    is the contract): a watched replay's ``onion_skin`` draws OLD's frame of the same number over
+    the presented copy of the frame shown (``draw_under_overlays``, before the debug overlay and the
+    status bar; not while rebuilding, though ``hold_frame`` begins it as a rebuild starts, so OLD's
+    child rebuilds alongside), and a headless child's ``frame_sink`` takes each replayed game frame
     (glitchygames/game_frames.py) as it is presented: the engine makes such a replay draw its
-    overlay (``draws_overlay``), and its ``draw_overlay`` hands the presented frame over instead
-    of drawing (a scene switched to after the frame was presented never shows in it); ``False``
-    back stops the replay at the frame's end (``frame_sink_closed``: nobody reads). Neither
-    changes what is replayed or compared.
+    overlay (``draws_overlay``), and its ``draw_overlay`` hands the presented frame over instead of
+    drawing (a scene switched to after the frame was presented never shows in it); ``False`` back
+    stops the replay at the frame's end (``frame_sink_closed``: nobody reads). Neither changes what
+    is replayed or compared.
 """
 
 from __future__ import annotations
@@ -491,6 +491,8 @@ REPLAY_LOCAL_OPTIONS: frozenset[str] = frozenset({
     # watched, never what the game does, so a recording replays under any cache mode
     'sound_cache',
     'sound_diagnostics',
+    # How compiled sprites are kept (the memory layer always is): only how long a load takes
+    'sprite_cache',
     # What a live start does with a declared font still missing after the wrapper's loader. The
     # loader never runs in a replay: a replay pins its recorded fonts or refuses (rule 1)
     'missing_fonts',
@@ -2041,24 +2043,19 @@ class ReplaySources:
             self._refresh_status_line()
         return not runs_inner_frame
 
-    def draw_overlay(self: Self, *, surface: pygame.Surface) -> None:
-        """Draw the watched replay's status bar, banner and start screen (rule 14).
+    def draw_under_overlays(self: Self, *, surface: pygame.Surface) -> None:
+        """Draw ``--compare-trace``'s OLD (rule 20) under the debug overlay.
 
-        What is drawn changes once per control tick (``hold_frame``); it is drawn on every
-        presented frame.
-
-        With ``--compare-trace`` (rule 20) OLD's frame is drawn first, over the frame the replay
-        shows (the last one run), but never over a rebuild's progress screen. OLD's frame is
-        the one of the game frame shown (glitchygames/game_frames.py): through a pause screen's
-        frames, the game frame before them.
+        OLD's frame is drawn over the frame the replay shows (the last one run), but never over
+        a rebuild's progress screen. OLD's frame is the one of the game frame shown
+        (glitchygames/game_frames.py): through a pause screen's frames, the game frame before
+        them. A headless replay has no onion skin to draw.
 
         Args:
             surface: The presented frame (never a screenshot or a traced frame).
 
         """
         if self.options.headless:
-            # Only a frame sink makes a headless replay draw an overlay: it takes the frame
-            self._hand_frame_to_sink(surface=surface)
             return
         shown_game_frame = game_frame_clock().shown_game_frame
         if (
@@ -2068,6 +2065,21 @@ class ReplaySources:
             and shown_game_frame is not None
         ):
             self.onion_skin.draw(surface=surface, frame_index=shown_game_frame)
+
+    def draw_overlay(self: Self, *, surface: pygame.Surface) -> None:
+        """Draw the watched replay's status bar, banner and start screen (rule 14).
+
+        What is drawn changes once per control tick (``hold_frame``); it is drawn on every
+        presented frame, over the debug overlay and OLD (``draw_under_overlays``).
+
+        Args:
+            surface: The presented frame (never a screenshot or a traced frame).
+
+        """
+        if self.options.headless:
+            # Only a frame sink makes a headless replay draw an overlay: it takes the frame
+            self._hand_frame_to_sink(surface=surface)
+            return
         self.controls.draw(surface=surface)
 
     def input_snapshot(self: Self) -> InputSnapshot:

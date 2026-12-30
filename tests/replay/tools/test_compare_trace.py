@@ -34,9 +34,12 @@ import pytest
 
 from glitchygames.argument_types import percent_from_zero_to_one_hundred
 from glitchygames.checks import MissingValueError, required
+from glitchygames.debug.overlay import DebugOverlay
+from glitchygames.debug.panels import HUD_LINE_HEIGHT, HUD_MARGIN
 from glitchygames.engine import GameEngine
 from glitchygames.engine import game_engine as game_engine_module
 from glitchygames.exit_codes import ExitCode
+from glitchygames.host import HostSources
 from glitchygames.process import OutputCapture, run_command
 from glitchygames.replay import viewer as viewer_module
 from glitchygames.replay.driver import ReplaySources
@@ -2228,7 +2231,10 @@ class LiveRun:
 
 
 def live_play(
-    *, mocker: MockerFixture, scene_class: type[Scene], arguments: tuple[str, ...]
+    *,
+    mocker: MockerFixture,
+    scene_class: type[Scene],
+    arguments: tuple[str, ...],
 ) -> LiveRun:
     """Play the color game live, in this process, on SDL's dummy driver (it quits itself).
 
@@ -3138,3 +3144,123 @@ def test_the_child_streams_only_game_frames(color_game, mocker, tmp_path, frame_
     for frame in frames:
         # Each game frame's own picture, as presented (never a pause screen's)
         assert frame.sample == frame_color(seed=PAUSING_SEED, frame_index=frame.frame_index)
+
+
+# What the watcher stamps over OLD's marker (the marker is MARKER_RECT, around SAMPLE_POINT)
+OVERLAY_STAMP_COLOR = (0, 255, 255)
+OVERLAY_STAMP_RECT = (4, 96, 8, 8)
+
+
+class OverlayWatcher:
+    """Records what the real debug overlay drew on each frame, to compare with the presented one.
+
+    Wraps ``DebugOverlay.draw`` (the real one runs, then a stamp over OLD's marker, which the
+    panel's text may miss): the pixels it changed, and their colors right after it drew. The
+    doors' ``draw_overlay`` is the last thing drawn before the flip, so the frame as it leaves it
+    is the frame presented: ``check_presented`` reads it there.
+
+    Attributes:
+        drawn: Per overlay draw, the pixels it changed and the colors it gave them.
+        checked: How many presented frames were checked.
+
+    """
+
+    def __init__(self, *, mocker: MockerFixture) -> None:
+        """Wrap the overlay's draw."""
+        self.drawn: list[tuple[Any, Any]] = []
+        self.checked = 0
+        real_draw = DebugOverlay.draw
+        watcher = self
+
+        def watched_draw(overlay: DebugOverlay, surface: pygame.Surface, *args, **kwargs) -> Any:
+            before = pygame.surfarray.array3d(surface)
+            result = real_draw(overlay, surface, *args, **kwargs)
+            # The panel's text may miss OLD's marker: stamp one overlay pixel block on it
+            surface.fill(OVERLAY_STAMP_COLOR, OVERLAY_STAMP_RECT)
+            after = pygame.surfarray.array3d(surface)
+            changed = (before != after).any(axis=2)
+            watcher.drawn.append((changed, after))
+            return result
+
+        mocker.patch.object(DebugOverlay, 'draw', watched_draw)
+        for doors_class in (ReplaySources, HostSources):
+            mocker.patch.object(
+                doors_class, 'draw_overlay', self.checking(real=doors_class.draw_overlay)
+            )
+
+    def checking(self, *, real: Callable[..., None]) -> Callable[..., None]:
+        """Return ``real`` (a doors' ``draw_overlay``) followed by the check of the frame.
+
+        Returns:
+            The wrapping method.
+
+        """
+
+        def draw_then_check(doors: object, *, surface: pygame.Surface) -> None:
+            real(doors, surface=surface)
+            self.check_presented(surface)
+
+        return draw_then_check
+
+    def check_presented(self, surface: pygame.Surface) -> None:
+        """Fail unless every pixel the overlay changed is, as presented, the color it drew."""
+        if not self.drawn:
+            return
+        changed, after = self.drawn.pop()
+        # Only the latest draw belongs to this flip
+        self.drawn.clear()
+        sources = active_sources()
+        if isinstance(sources, ReplaySources) and sources.controls.awaiting_start:
+            # The start screen's message is drawn over the whole frame, by design
+            return
+        presented = pygame.surfarray.array3d(surface)
+        # The viewer's status line, message and banner are drawn over the debug overlay by design
+        # (the bottom centre); everything above them must be the overlay's own
+        changed[:, surface.get_height() - HUD_MARGIN - 3 * HUD_LINE_HEIGHT :] = False
+        assert changed.any(), 'the overlay drew nothing: the test shows nothing'
+        assert (presented[changed] == after[changed]).all(), 'OLD covers the debug overlay'
+        self.checked += 1
+
+
+@pytest.mark.draws_frames
+def test_the_debug_overlay_is_drawn_over_old_in_a_watched_replay(color_game, mocker):
+    """The overlay's pixels reach the screen exactly as drawn: OLD's ghost is under them."""
+    watcher = OverlayWatcher(mocker=mocker)
+    run = watched_replay(
+        mocker=mocker,
+        scene_class=color_game.scene_class,
+        recording=color_game.old,
+        arguments=(
+            '--random-seed',
+            str(NEW_SEED),
+            '--debug-overlay',
+            '--compare-trace',
+            str(color_game.old),
+        ),
+    )
+
+    assert run.exit_status == ExitCode.SUCCESS
+    assert watcher.checked > 0
+    # The ghost is drawn at all (the control: the blend of the other tests still holds)
+    assert any(frame.old_frame_index is not None for frame in run.presented)
+
+
+@pytest.mark.draws_frames
+def test_the_debug_overlay_is_drawn_over_old_in_live_play(color_game, mocker):
+    """Live play against OLD: the overlay's pixels reach the screen exactly as drawn."""
+    watcher = OverlayWatcher(mocker=mocker)
+    run = live_play(
+        mocker=mocker,
+        scene_class=color_game.scene_class,
+        arguments=(
+            '--random-seed',
+            str(NEW_SEED),
+            '--debug-overlay',
+            '--compare-trace',
+            str(color_game.old),
+        ),
+    )
+
+    assert live_run_succeeded(run=run), run.exit_status
+    assert watcher.checked > 0
+    assert any(frame.old_frame_index is not None for frame in run.presented)

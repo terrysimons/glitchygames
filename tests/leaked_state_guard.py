@@ -11,7 +11,9 @@ one test.
 What it judges: the environment (names only are told, never values), key repeat, text input, the
 input focus (a widget still holding it), live threads (one in ``WAITED_FOR_THREAD_NAMES`` is waited
 for until it ends, failing only as hung), the global random states, the interpreter's settings and
-pygame.freetype's default resolution (``SETTINGS``), logging and signal handlers. It does not judge
+pygame.freetype's default resolution (``SETTINGS``), the mixer's reserved channels, the window's
+icon and the mouse cursor's shape when a test sets them directly (``watch_recorded_settings``: the
+engine's own writes are not judged), logging and signal handlers. It does not judge
 what pytest or the harness puts back itself (warnings filters, sys.stdout, the SDL driver variables,
 faulthandler, child processes), nor what running an engine changes, which is reset
 (tests/engine_written_state.py).
@@ -50,7 +52,18 @@ from glitchygames.ui.input_settings import (
     set_text_input,
     text_input_is_on,
 )
-from tests.engine_written_state import reset_input_settings, show_mouse_cursor
+from tests.engine_written_state import (
+    TEST_MOUSE_CURSOR,
+    reset_input_settings,
+    reset_mouse_cursor,
+    show_mouse_cursor,
+)
+from tests.recorded_pygame_settings import (
+    MOUSE_CURSOR,
+    RECORDS,
+    RESERVED_CHANNELS,
+    WINDOW_ICON,
+)
 from tests.sdl_text_input_probe import sdl_text_input_is_active
 
 if TYPE_CHECKING:
@@ -186,6 +199,55 @@ def watch_mouse_cursor_visibility() -> LeakCheck:
         if not pygame.display.get_init() or pygame.mouse.get_visible():
             return []
         return ['the mouse cursor was shown and is hidden']
+
+    return check
+
+
+def watch_recorded_settings() -> LeakCheck:
+    """Watch the settings pygame cannot be asked: the reserved channels, the icon, the cursor.
+
+    Read from the record of the calls (tests/recorded_pygame_settings.py), except the cursor,
+    which SDL can tell. A change the engine made as it ran is not a leak (a game sets its icon and
+    its cursor, the mixer's partition reserves channels); one made by any other caller is, unless
+    the test put it back. The cursor is put back (the harness starts every test on
+    TEST_MOUSE_CURSOR). The reservation is judged by the last value a test set: the harness hands
+    the mixer's reservation back after every test (release_channels), before this check. The
+    window's icon has no way back: it is told, and the next test's watch starts with the icon as it
+    is.
+
+    Returns:
+        The check.
+
+    """
+    outside_before = {name: record.writes_outside_the_engine for name, record in RECORDS.items()}
+    reserved_before = RECORDS[RESERVED_CHANNELS].outside_value
+    icon_before = RECORDS[WINDOW_ICON].outside_value
+
+    def written_outside(name: str) -> bool:
+        return RECORDS[name].writes_outside_the_engine != outside_before[name]
+
+    def check() -> list[str]:
+        leaks: list[str] = []
+        reserved = RECORDS[RESERVED_CHANNELS]
+        # The last value a test set, not the mixer's now: the harness has handed the reservation
+        # back (release_channels) by this check, so it is told, and the mixer is not touched
+        if written_outside(RESERVED_CHANNELS) and reserved.outside_value != reserved_before:
+            leaks.append(
+                f'the mixer reserved channels were {reserved_before} and a test set '
+                f'{reserved.outside_value}'
+            )
+            reserved.outside_value = reserved_before
+        if written_outside(WINDOW_ICON) and RECORDS[WINDOW_ICON].outside_value is not icon_before:
+            leaks.append('the window icon was set (it cannot be put back)')
+        # Safe to skip with the display down: it has no cursor to leak
+        if (
+            written_outside(MOUSE_CURSOR)
+            and pygame.display.get_init()
+            and pygame.mouse.get_cursor() != TEST_MOUSE_CURSOR
+        ):
+            reset_mouse_cursor()
+            leaks.append('the mouse cursor was changed (pygame.mouse.set_cursor)')
+        return leaks
 
     return check
 
@@ -586,6 +648,7 @@ def watch_process_state(
         watch_key_repeat(),
         watch_text_input(),
         watch_mouse_cursor_visibility(),
+        watch_recorded_settings(),
         watch_global_random(reseeded_for_each_test=random_reseeded_for_each_test),
         watch_settings(),
         watch_list(name='path'),
@@ -601,6 +664,7 @@ def watch_process_state(
         # After the checks: a widget left holding the focus was failed by name above
         reset_input_settings()
         show_mouse_cursor()
+        reset_mouse_cursor()
         return leaks
 
     return check

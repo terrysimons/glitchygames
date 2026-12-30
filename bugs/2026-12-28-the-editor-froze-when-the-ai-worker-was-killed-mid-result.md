@@ -36,8 +36,16 @@
   3. When the reader ended by itself, `check_responses` (once everything that arrived is handled)
      logs one ERROR, drops the requests that will get no answer and shows what a dead worker
      shows at a request ("AI process not available"). The next request cleans up and starts a new
-     worker. `cleanup` stops the reader before it closes the queue (closing a pipe under a blocked
-     read does not wake it); a reader that cannot be stopped leaves the response queue open.
+     worker. `cleanup` stops the reader before it closes the queue. `stop` waits `STOP_JOIN_SECONDS`;
+     a thread still in a read then has the queue closed under it (`close_source`) and gets
+     `CLOSE_JOIN_SECONDS` more, and only one that still has not ended is reported at ERROR and
+     left running. (The manager's earlier rule, "leave the response queue open when the reader
+     cannot stop", existed because the first version never closed under a read; once `stop` closes
+     the queue itself the rule was dead, and 2026-12-29 `cleanup` always closes both queues: a
+     second close of a closed queue is harmless.) (The first version said "closing a pipe under a blocked read
+     does not wake it" and never closed. Measured 2026-12-29: macOS wakes the read on close, Linux
+     does not (a `python:3.13-slim` container); Windows is unverified.
+     bugs/2026-12-29-log-relay-stop-could-not-end-a-thread-stuck-in-a-read.md.)
 - **Test gap**: every test of `check_responses` read a fake queue, and the real-worker tests
   killed an idle worker or ended the editor; none killed a worker in the middle of a message.
   The child-process tests that read answers from the manager's queue now read what the reader

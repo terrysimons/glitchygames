@@ -2685,3 +2685,87 @@ class TestOnTheScreen:
             running_editor.settle()
 
             assert _screen_digest(area=second_slot) != second_slot_before
+
+
+class TestEachLoadLeavesOneLoadsSprites:
+    """A load rebuilds the film strips and the up arrow: the scene holds one load's sprites.
+
+    The test gap: the up arrow's tests looked only at visible arrows, and nothing counted the
+    editor's sprites across a load (bugs/2026-12-17-each-load-adds-another-up-scroll-arrow.md).
+    The defect class: a sprite rebuilt on a load without the old one killed. The invariant: the
+    editor's sprites, by class, are the same after any number of identical loads.
+    """
+
+    @staticmethod
+    def _sprites_by_class(editor: BitmapEditorScene) -> dict[str, int]:
+        """Count the sprites in the editor's group by class name.
+
+        Returns:
+            dict[str, int]: Class name to the number of sprites of it.
+
+        """
+        counts: dict[str, int] = {}
+        for sprite in editor.all_sprites:
+            counts[type(sprite).__name__] = counts.get(type(sprite).__name__, 0) + 1
+        return counts
+
+    @pytest.mark.draws_frames
+    def test_loading_again_leaves_the_same_sprites_by_class(self, tmp_path):
+        """A second and a third load of one file leave each class as many sprites as the first."""
+        with running_editor_manager() as manager:
+            running_editor = RunningEditor(manager)
+            editor = running_editor.scene
+            sprite_file = write_sprite_of_colored_animations(
+                directory=tmp_path, animation_names=['a', 'b', 'c', 'd']
+            )
+            counts = []
+            for _load in range(3):
+                editor.load_opened_file(sprite_file)
+                running_editor.discard_changes_if_asked()
+                running_editor.settle()
+                counts.append(self._sprites_by_class(editor))
+
+            assert counts[1] == counts[0]
+            assert counts[2] == counts[0]
+            assert counts[0]['ScrollArrowSprite'] == 1
+
+    @pytest.mark.draws_frames
+    def test_a_load_made_while_scrolled_leaves_no_arrow_drawn_at_the_top(self, tmp_path):
+        """A scrolled list's arrow does not outlive a load: the one arrow follows the scroll."""
+        with running_editor_manager() as manager:
+            running_editor = RunningEditor(manager)
+            editor = running_editor.scene
+            sprite_file = write_sprite_of_colored_animations(
+                directory=tmp_path, animation_names=['a', 'b', 'c', 'd']
+            )
+            editor.load_opened_file(sprite_file)
+            running_editor.settle()
+            editor.film_strip_scroll_offset = 1
+            editor.film_strip_coordinator.update_scroll_arrows()
+            editor.load_opened_file(sprite_file)
+            running_editor.discard_changes_if_asked()
+            running_editor.settle()
+
+            arrows = [
+                sprite
+                for sprite in editor.all_sprites
+                if type(sprite).__name__ == 'ScrollArrowSprite'
+            ]
+            assert arrows == [editor.scroll_up_arrow]
+            assert not any(arrow.visible for arrow in arrows)
+
+    @pytest.mark.draws_frames
+    def test_new_canvases_leave_the_same_sprites_by_class(self):
+        """A New canvas rebuilds the strips as a load does: the second leaves what the first did."""
+        with running_editor_manager() as manager:
+            running_editor = RunningEditor(manager)
+            editor = running_editor.scene
+            counts = []
+            for _new_canvas in range(2):
+                editor.on_new_file_event('8x8')
+                running_editor.discard_changes_if_asked()
+                running_editor.settle()
+                counts.append(self._sprites_by_class(editor))
+
+            assert counts[1] == counts[0]
+            assert counts[0]['ScrollArrowSprite'] == 1

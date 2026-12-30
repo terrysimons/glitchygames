@@ -46,6 +46,7 @@ from typing import TYPE_CHECKING
 
 from glitchygames.exit_codes import ExitCode
 from glitchygames.testing.sprite_fingerprints import sprite_loading_display
+from scripts.machine_load import format_load, one_minute_load
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Generator, Sequence
@@ -208,9 +209,9 @@ def benchmark(*, repository_root: Path, runs: int, match: str) -> ExitCode:
         _say(f'no shipped sprite file matches {match!r}')
         return ExitCode.MISSING_INPUT
     seconds_by_stage: dict[str, float] = collections.defaultdict(float)
-    load_average = os.getloadavg()[0] if hasattr(os, 'getloadavg') else float('nan')
     _say(f'machine: {platform.node()} {platform.machine()} {platform.python_version()}')
-    _say(f'load average at start: {load_average:.1f}; best of {runs} runs per file')
+    load_at_start = format_load(load=one_minute_load())
+    _say(f'load average at start: {load_at_start}; best of {runs} runs per file')
     totals: dict[str, dict[str, float]] = collections.defaultdict(
         lambda: collections.defaultdict(float)
     )
@@ -242,8 +243,7 @@ def benchmark(*, repository_root: Path, runs: int, match: str) -> ExitCode:
             for column in columns
         ]
         _say(f'{name:28s} {int(group["sprites"]):8d} ' + ' '.join(cells))
-    load_average = os.getloadavg()[0] if hasattr(os, 'getloadavg') else float('nan')
-    _say(f'load average at end: {load_average:.1f}')
+    _say(f'load average at end: {format_load(load=one_minute_load())}')
     for failure in failures:
         _say(f'FAIL {failure}')
     return ExitCode.UNUSABLE_INPUT if failures else ExitCode.SUCCESS
