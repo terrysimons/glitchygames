@@ -3,9 +3,9 @@
 A loaded machine slows every number a measurement takes, so the measuring tools note the load
 average beside their results. The one rule here: ``os.getloadavg`` exists only on POSIX systems
 (Windows has none), so a tool asks this module, never ``os.getloadavg`` itself, and records
-``None`` where the platform has no load average (bugs/2026-12-29-browser-tools-read-the-load-
-average-windows-lacks.md). ``tests/test_machine_load.py`` fails any script that calls
-``os.getloadavg`` directly.
+``None`` where the platform has no load average
+(bugs/2026-12-29-browser-tools-read-the-load-average-windows-lacks.md).
+``tests/test_machine_load.py`` fails any script that calls ``os.getloadavg`` directly.
 """
 
 from __future__ import annotations
